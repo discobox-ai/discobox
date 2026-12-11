@@ -116,11 +116,8 @@ type rexLauncher struct {
 	logger      *AsyncLogger
 	closeLogger func()
 
-	mu       sync.Mutex
-	outputAt time.Time
-	// streamEnded is set when the data connection ended before the program
-	// had exited: rex went away under the run.
-	streamEnded bool
+	mu          sync.Mutex
+	outputAt    time.Time
 	programDone bool
 	watchers    map[chan struct{}]struct{}
 	// outputDone closes once the data connection has ended.
@@ -227,7 +224,7 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 	l.programDone = true
 	l.mu.Unlock()
 	l.drainOutput()
-	streamEnded := l.rexWentAway(exit)
+	rexGone := l.rexWentAway(stream)
 	// The transcript is whole before the record says the run ended, as a
 	// shim's is: a caller reads the end as the output being complete.
 	l.closeLogger()
@@ -236,7 +233,7 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 	code := exit.ExitCode
 	record := Exec{Status: StatusExited, ExitCode: &code, ExitedAt: &now}
 	switch {
-	case streamEnded:
+	case rexGone:
 		// The terminal went away under the program, which is what ended it:
 		// rex stopped. A run that rex ends is lost, as one a reboot ends is,
 		// and a terminal revives; it never reads as the program exiting on
@@ -257,28 +254,33 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 // whatever became of rex.
 var launcherStopped atomic.Bool
 
-// hangupGrace is how long, after a program a hangup ended, the launcher
-// waits to see its data connection end too: rex going away closes both the
-// terminal and the connection, in no set order.
-const hangupGrace = time.Second
+// streamGrace is how long, once the run's data stream has ended, the
+// launcher waits to see whether its rex client went with it.
+const streamGrace = time.Second
 
-// rexWentAway reports whether rex-server went away under the program, which
-// is what ended it. A program's own exit leaves its block, and so the data
-// connection, open (exit.on_completion is off), so the connection's end says
-// rex went; a hangup is what a program sees of it first, and the connection
-// may end a moment after the program has been reaped.
-func (l *rexLauncher) rexWentAway(exit procio.Status) bool {
-	if !launcherStopped.Load() && (exit.Signal == syscall.SIGHUP || exit.ExitCode == 128+int64(syscall.SIGHUP)) {
+// rexWentAway reports whether rex-server went away under the program: rex
+// dropped the launcher's own client (rexexec.RunData.Gone). rex going away
+// drops its clients before it hangs up its blocks' programs, so by the time
+// the program has exited the client is gone, whatever the program made of
+// the hangup: killed by it, or exiting cleanly on it. Neither the exit
+// status nor the data stream decides it: rex may end a stream while it is
+// up, and a program then exits on its own. Only a stream that has ended
+// holds the answer back, for as long as the client takes to go too.
+func (l *rexLauncher) rexWentAway(stream *rexexec.RunData) bool {
+	select {
+	case <-l.outputDone:
 		select {
-		case <-l.outputDone:
-		case <-time.After(hangupGrace):
+		case <-stream.Gone():
+		case <-time.After(streamGrace):
 		}
+	default:
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	// Asked after the grace, by when the stop's SIGTERM, sent with its
-	// SIGHUP, has been seen.
-	return l.streamEnded && !launcherStopped.Load()
+	select {
+	case <-stream.Gone():
+		return !launcherStopped.Load()
+	default:
+		return false
+	}
 }
 
 // notRunnable ends a run whose program could not be run as a shell would:
@@ -337,9 +339,6 @@ func (l *rexLauncher) copyOutput(stream *rexexec.RunData) {
 		if err != nil {
 			// Whenever it ends: the launcher closes it only once the run's
 			// end is decided (rexWentAway).
-			l.mu.Lock()
-			l.streamEnded = true
-			l.mu.Unlock()
 			slog.Warn("the run's rex data connection ended", "execID", l.spec.ExecID, "error", err)
 			return
 		}

@@ -568,6 +568,17 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   early reads as rex gone, and the run's exit as `lost`. rex keeps a client
   whose connection merely dropped for about a minute, so a test of this has
   to make the client leave with a close frame (`control.close`).
+- **A start that took time re-reads the record before recording itself.**
+  A rex launch runs for up to half a minute (the line-editor wait), and a
+  stop in that time finds no program, records the end and retires the
+  unit; the launch then wrote `running` over it, leaving a program no stop
+  would end. Under the record's lock, a start records itself only over a
+  record still `starting`, and otherwise ends what it made.
+- **Whether rex went away is read from rex, never from how the program
+  exited.** The launcher asks whether rex dropped its own client
+  (`RunData.Gone`): an exit status of 129 misses a shell that exits cleanly
+  on the hangup, recording `exited` and powering the box down, and a data
+  stream's end is not rex's end.
 - **An end a run's own process wrote is never overwritten by its unit's
   state.** `settled` covers every ended status, `lost` included: a rex run's
   launcher writes `lost` while it is still in the run's scope, and an

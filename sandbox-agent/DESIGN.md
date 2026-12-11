@@ -329,22 +329,29 @@ sequenceDiagram
   Input is recorded in the transcript by the agent.
 - A start first stops any scope of the run's unit, and closes any block
   with its label, that an agent which died mid-start left: one block and
-  one scope per run.
-- A run whose rex-server went away (the launcher's data connection ended,
-  around the program's end, while no stop was asked) is `lost`, never
-  `exited`: a terminal revives, and the
-  primary does not power the box down. The agent's restart loses nothing:
+  one scope per run. A stop that lands while the launch is in flight stands:
+  the launch ends the block and scope it made instead of recording a start.
+- A run whose rex-server went away is `lost`, never `exited`: a terminal
+  revives, and the primary does not power the box down. The launcher
+  decides it from its own rex client: rex drops its clients before it hangs
+  up its blocks' programs, so a client gone by the program's end (and no
+  stop asked) is rex gone, however the program took the hangup. Neither the
+  exit status nor the data stream decides it. The agent's restart loses nothing:
   the launcher records the transcript, on a data connection it opened on a
   rex client of its own (`rexexec.OpenRunData`) because rex ends a stream
   when the client that opened it leaves, and the next agent takes the same
-  session up, closing only blocks no current run claims. The agent's own
+  session up, closing only blocks no current run claims. An agent whose
+  box's rex-server already answers takes the session up at once rather than
+  after provisioning settles again, so live runs are read and typed into
+  meanwhile; a terminal call made while there is no session is `ErrNotUp`
+  (409, for the caller to make again). The agent's own
   client leaves with a close frame, so rex drops it at once rather than
   keeping it a minute for a reconnect.
 - An ended run is refused screen, input and wait as a shim whose socket is
   gone is (`ErrSessionGone`), and the agent never takes up again a run it
   retired.
-- Not yet on rex: attach and one-shot attach (`ErrNoAttach`: the console's
-  pane cannot attach to a terminal on rex), signals from the agent, pipe
+- Not yet on rex: attach and one-shot attach (`ErrNoAttach`, a 409: the
+  console's pane cannot attach to a terminal on rex), signals from the agent, pipe
   execs, and execs that are not terminals.
 
 ## A macOS Sandbox

@@ -57,6 +57,11 @@ func OpenRunData(ctx context.Context, socket, session, block string) (*RunData, 
 }
 
 // Close ends the stream and its client.
+// Gone closes once rex-server has dropped the client this stream was opened
+// on, which it keeps attached for as long as it is up: rex went away. The
+// data stream alone does not say so, since rex may end it while it is up.
+func (d *RunData) Gone() <-chan struct{} { return d.ctl.done }
+
 func (d *RunData) Close() error {
 	err := d.DataStream.Close()
 	d.ctl.close()

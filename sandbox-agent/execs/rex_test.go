@@ -291,6 +291,90 @@ func TestStopAndRelaunchRex(t *testing.T) {
 	}
 }
 
+// A stop that lands while the launch is in flight stands: the launch ends
+// the block and scope it made rather than recording the run as running.
+func TestStopDuringARexLaunchStands(t *testing.T) {
+	rex := &fakeRex{ready: true, launch: make(chan struct{})}
+	manager, units := newRexManager(t, rex)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		exec Exec
+		err  error
+	}
+	results := make(chan result, 1)
+	go func() {
+		started, err := manager.Start(ctx, created.ID)
+		results <- result{started, err}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if _, err := manager.Stop(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(rex.launch)
+	got := <-results
+	if got.err != nil || got.exec.Status != StatusExited || !got.exec.Stopped {
+		t.Fatalf("start after a stop: %+v, %v", got.exec, got.err)
+	}
+	current, _ := manager.Get(created.ID)
+	if current.Status != StatusExited || !current.Stopped || current.BlockID != "" {
+		t.Fatalf("record: %s stopped=%v block %q", current.Status, current.Stopped, current.BlockID)
+	}
+	scope := created.Unit + ".scope"
+	units.mu.Lock()
+	stops := 0
+	for _, unit := range units.stopped {
+		if unit == scope {
+			stops++
+		}
+	}
+	units.mu.Unlock()
+	// The start's own stop of what an earlier start left, the Stop, and the
+	// launch's stop of the scope it made.
+	if stops < 3 {
+		t.Fatalf("scope stopped %d times: %q", stops, units.stopped)
+	}
+	if !containsString(rex.closed, scope+" block-"+unitBaseName(created.Unit)) {
+		t.Fatalf("launched block not closed: %q", rex.closed)
+	}
+}
+
+// A stop that ends the launcher mid-launch fails the launch, and the stop's
+// record still stands.
+func TestStopThatFailsARexLaunchStands(t *testing.T) {
+	rex := &fakeRex{ready: true, launch: make(chan struct{}), fail: errors.New("launcher went away")}
+	manager, _ := newRexManager(t, rex)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		exec Exec
+		err  error
+	}
+	results := make(chan result, 1)
+	go func() {
+		started, err := manager.Start(ctx, created.ID)
+		results <- result{started, err}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if _, err := manager.Stop(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(rex.launch)
+	got := <-results
+	if got.err != nil || got.exec.Status != StatusExited || !got.exec.Stopped {
+		t.Fatalf("start after a stop: %+v, %v", got.exec, got.err)
+	}
+	if current, _ := manager.Get(created.ID); current.Status != StatusExited || !current.Stopped || current.Error != "" {
+		t.Fatalf("record: %s stopped=%v %q", current.Status, current.Stopped, current.Error)
+	}
+}
+
 func TestUnitNames(t *testing.T) {
 	rex := Exec{Unit: "discobox-exec-ex_a-g2", Runtime: RuntimeRex}
 	if got := unitName(rex); got != "discobox-exec-ex_a-g2.scope" {

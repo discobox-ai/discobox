@@ -176,16 +176,19 @@ func (r *Runtime) awaitSession(ctx context.Context) (*session, error) {
 		select {
 		case <-up:
 		case <-ctx.Done():
-			return nil, fmt.Errorf("rex-server is not up: %w", ctx.Err())
+			return nil, fmt.Errorf("%w: %w", ErrNotUp, ctx.Err())
 		}
 	}
 }
 
 // Run brings the runtime up once the box's rex feature is ready, and keeps
 // its control connection and session up until ctx ends. A box that did not
-// ask for rex returns at once.
+// ask for rex returns at once. One whose rex-server already answers comes up
+// at once: an agent restarted under live runs provisions again, and those
+// runs are read and typed into meanwhile. A new run still goes to rex only
+// once the feature reads ready (Ready).
 func (r *Runtime) Run(ctx context.Context) {
-	if !r.awaitFeatureReady(ctx) {
+	if !r.answering() && !r.awaitFeatureReady(ctx) {
 		return
 	}
 	listener, err := listenLaunch(ctx, r.cfg.LaunchSocket)
@@ -196,6 +199,20 @@ func (r *Runtime) Run(ctx context.Context) {
 	defer func() { _ = listener.Close() }()
 	go r.serveLaunch(ctx, listener)
 	r.keepSession(ctx)
+}
+
+// answering reports whether the box asked for rex and its rex-server already
+// accepts a connection: one that a run may be live in.
+func (r *Runtime) answering() bool {
+	if wanted, _ := r.wanted(); !wanted {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", r.cfg.Socket, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // awaitFeatureReady waits for the box's rex feature to be ready: through
@@ -618,7 +635,7 @@ func (r *Runtime) connected() (*session, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.current == nil {
-		return nil, errors.New("rex-server is not up")
+		return nil, ErrNotUp
 	}
 	return r.current, nil
 }

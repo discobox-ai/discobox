@@ -65,11 +65,13 @@ func newBox(t *testing.T) box {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return reopenBox(t, dir)
+	return reopenBox(t, dir, provisionspec.StateReady)
 }
 
-// reopenBox starts an agent over a box's state, as a restart does.
-func reopenBox(t *testing.T, dir string) box {
+// reopenBox starts an agent over a box's state, as a restart does, with the
+// box's rex feature in state: one other than ready is still provisioning,
+// and stays so.
+func reopenBox(t *testing.T, dir string, feature provisionspec.State) box {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	databasePath := filepath.Join(dir, "agent.db")
@@ -93,8 +95,14 @@ func reopenBox(t *testing.T, dir string) box {
 		LaunchSocket: filepath.Join(dir, "launch.sock"),
 		Launcher:     launcher,
 		Label:        "rexlive",
-		Feature:      func() (provisionspec.State, bool) { return provisionspec.StateReady, true },
-		AwaitFeature: func(context.Context) error { return nil },
+		Feature:      func() (provisionspec.State, bool) { return feature, true },
+		AwaitFeature: func(ctx context.Context) error {
+			if feature == provisionspec.StateReady {
+				return nil
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		},
 		Adopt: func(ctx context.Context, unit string, pid int) error {
 			return manager.AdoptRun(ctx, unit, pid)
 		},
@@ -322,7 +330,9 @@ func TestRunOutlivesTheAgent(t *testing.T) {
 	first.stop()
 
 	time.Sleep(2 * time.Second)
-	next := reopenBox(t, dir)
+	// The restarted agent provisions again: its runs are read and typed into
+	// while the rex feature is still being provisioned.
+	next := reopenBox(t, dir, provisionspec.StatePending)
 	got, ok := next.manager.Get(run.ID)
 	if !ok || got.Status != execs.StatusRunning || got.BlockID != run.BlockID {
 		t.Fatalf("after the restart: %+v, %v", got, ok)
@@ -371,26 +381,40 @@ func TestNotRunnable(t *testing.T) {
 // exiting: a primary's would power the box down. Last: it restarts the box's
 // rex-server.
 func TestRexRestartLosesTheRun(t *testing.T) {
-	b := newBox(t)
-	run := b.start(t)
-	b.awaitScreen(t, run.ID, "rexlive$")
-	if err := exec.CommandContext(t.Context(), "systemctl", "restart", "discobox-rex.service").Run(); err != nil {
-		t.Fatalf("restart rex: %v", err)
-	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		got, _ := b.manager.Get(run.ID)
-		if got.Status.Ended() {
-			if got.Status != execs.StatusLost {
-				t.Fatalf("ended as %s (%v, %q), not lost", got.Status, got.ExitCode, got.Error)
+	// However the program ends when its terminal goes: killed by the hangup,
+	// or exiting cleanly on it.
+	for _, tc := range []struct{ name, setup string }{
+		{name: "hangup"},
+		{name: "clean exit on hangup", setup: "trap 'exit 0' HUP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBox(t)
+			run := b.start(t)
+			b.awaitScreen(t, run.ID, "rexlive$")
+			if tc.setup != "" {
+				b.send(t, run.ID, shimruntime.InputPart{Text: tc.setup + "; echo set-$((1+1))"}, shimruntime.InputPart{Key: "Enter"})
+				b.awaitScreen(t, run.ID, "set-2")
 			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("still %s after rex restarted", got.Status)
-		}
-		time.Sleep(100 * time.Millisecond)
+			if err := exec.CommandContext(t.Context(), "systemctl", "restart", "discobox-rex.service").Run(); err != nil {
+				t.Fatalf("restart rex: %v", err)
+			}
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				got, _ := b.manager.Get(run.ID)
+				if got.Status.Ended() {
+					if got.Status != execs.StatusLost {
+						t.Fatalf("ended as %s (%v, %q), not lost", got.Status, got.ExitCode, got.Error)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("still %s after rex restarted", got.Status)
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			// The agent's side comes back with rex: the next terminal runs
+			// there.
+			b.awaitScreen(t, b.start(t).ID, "rexlive$")
+		})
 	}
-	// The agent's side comes back with rex: the next terminal runs there.
-	b.awaitScreen(t, b.start(t).ID, "rexlive$")
 }
