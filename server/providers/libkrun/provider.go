@@ -71,7 +71,7 @@ const (
 //
 // A digest rather than a tag, for the reason the guest image is one: a tag
 // would let whoever runs the server decide which kernel they boot.
-const DefaultKernelImage = "ghcr.io/discobox-ai/discobox-vm-kernel@sha256:f905883490ef43a1e08429cbb2c4d95b43d7cba1b12fff99b467ce44c402ca73"
+const DefaultKernelImage = "ghcr.io/discobox-ai/discobox-vm-kernel@sha256:a75b0eaa684c3e7e6811c69bf8c4f56d720c72589a253056e362253c12dad9fc"
 
 // guestImageDockerfile is the Dockerfile in a discobox checkout that produces
 // the guest artifact set, in the path form BuildKit's frontend wants. Its
