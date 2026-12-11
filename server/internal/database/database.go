@@ -933,7 +933,7 @@ func harnessTemplateRemedy(column, slug, path string) string {
 func migrateLibkrunProviderType(db *gorm.DB) error {
 	return db.Model(&model.SandboxProviderInstance{}).
 		Where("type = ?", legacyLibkrunProviderType).
-		Update("type", libkrunProviderType).Error
+		Updates(map[string]any{"type": libkrunProviderType, "revision": gorm.Expr("revision + 1")}).Error
 }
 
 // migrateMacOSProviderType replaces the placeholder installed on macOS before a
@@ -948,7 +948,7 @@ func migrateLibkrunProviderType(db *gorm.DB) error {
 func migrateMacOSProviderType(db *gorm.DB) error {
 	return db.Model(&model.SandboxProviderInstance{}).
 		Where("type = ?", placeholderMacOSProviderType).
-		Updates(map[string]any{"type": vzProviderType, "disabled": false}).Error
+		Updates(map[string]any{"type": vzProviderType, "disabled": false, "revision": gorm.Expr("revision + 1")}).Error
 }
 
 // dropPoolBootstrapTokens removes the retired pool bootstrap token table: a

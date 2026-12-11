@@ -177,9 +177,12 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `ErrGenerationConflict` the same way.
 - A secret's `revision` advances in SQL on every write that moves `updated_at`
   (`UpdateSecret`, `UpdateSecretValueIfUnchanged`), and so does a binding's
-  (`UpdateSecretBinding`), which marks the grants a pool holds. Checks
-  compare it, never a timestamp: a coarse clock (Windows) stamps two writes in
-  one tick alike.
+  (`UpdateSecretBinding`), which marks the grants a pool holds. So does a
+  provider instance's, on every write that changes what it resolves to
+  (`saveSandboxProviderInstance`, and the migrations' column updates; not a
+  key rotation's re-seal of the same values): it is the version the servers
+  sharing a database poll for an instance another changed. Checks compare it, never a timestamp: a coarse clock (Windows)
+  stamps two writes in one tick alike.
 - A binding's events carry a per-history `seq` beside their clock time `at`,
   and listings order by `at`, then `seq`: one binding's history stays in order
   when a coarse clock stamps two of its changes alike. A history includes the

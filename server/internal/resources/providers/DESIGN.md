@@ -119,7 +119,7 @@ flowchart LR
   engine's backoff and carry the error. Only a store error fails the start.
   On a database other servers share, the server runs it again every third of
   a cluster lease's TTL while it runs. Each run lists every instance's
-  version (id, project, type, `UpdatedAt`) in one query, and reads and
+  version (id, project, type, `Revision`) in one query, and reads and
   resolves only an instance created or updated since the last one tried it: one made or changed through another
   server sharing the database. One that failed is tried again after a
   backoff (30s, doubling to 10 minutes), since its pools' reconciles, which
