@@ -27,3 +27,8 @@
   clears the newer claim or deletes its row; a run canceled by its lapse
   returns with its lease nearly gone, so nothing else keeps the row from
   being claimed again in that window (#2288 review).
+- Bound every settle write (`settleContext`), and never on `e.ctx`. Why: a
+  row stays in `running` until its settle is written, so a settle hung on a
+  dead connection holds its type's concurrency until TCP gives up, and the
+  fence fires exactly when the database is unhealthy; on `e.ctx` a settle
+  made while the engine stops would be dropped (#2288 rebase review).

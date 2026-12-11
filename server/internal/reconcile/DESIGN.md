@@ -122,11 +122,11 @@ stops when its reconciler next checks its context, so the guarantee is only
 as tight as the reconcilers' attention to it (bounded provider calls, no
 work started after `ctx` ends).
 
-Leases are written from each node's own clock, so no overlap holds only
-while two nodes' clocks differ by less than a third of the lease minus the
-time a canceled run takes to stop (10s in all at the default lease), and no
-node is suspended or frozen mid-run. That is an operating requirement of a
-multi-node deployment.
+A claim is held by the cluster's hold rule ([cluster](../cluster/DESIGN.md),
+Lease) and under its clock requirement (Clocks): the servers' clocks within
+5s of each other, and no server frozen mid-run. The engine's own budget is
+looser, a third of its 30s lease less the time a canceled run takes to stop,
+so the cluster's 5s is what a deployment must meet.
 
 - **Lapsed**: a claim counts as held until a third of the lease before the
   lease it last wrote expires (two thirds of the lease from the renewal's
@@ -135,7 +135,19 @@ multi-node deployment.
   within a second (a fifth of the interval, at most 1s), so a hold outlasts
   several attempts. A claim not renewed by its lapse has its run canceled; the
   remaining third of the lease is what the run has to stop in, and the margin
-  for the servers' clocks, before any other node can claim the row.
+  for the servers' clocks, before any other node can claim the row. Two
+  differences from the cluster's leases: an attempt is waited on for a third
+  of the renewal interval (a ninth of the lease, about 3.3s at 30s) rather
+  than a sixth of the TTL (2.5s at 15s), so the ten seconds between a missed
+  renewal and the lapse still hold several attempts (the retry is 1s in
+  both); and an attempt is not cut off at the lapse. One that answers after the
+  lapse fired finds the run already canceled, and the lease it wrote is
+  measured from its start, so it cannot extend the hold.
+- **Settles are bounded** by the lease (`settleContext`), on a context of
+  their own rather than `e.ctx`, so a settle written while the engine stops
+  still lands. A row stays in flight until its settle is written (below), so
+  a settle hung on a dead connection would otherwise hold its type's
+  concurrency until TCP gives up. One that times out fails like any other.
 - **Lost**: a renewal that touches fewer rows than are in flight re-reads
   which are still `claimed_by = me`, and cancels the run of any other at once.
   A claim is lost only past the lapse's margin (clocks further apart than a
@@ -164,11 +176,12 @@ startup, because no other process can hold a valid lease, so rows claimed by a
 crashed previous run are claimable at once instead of after their lease. The
 server sets it on SQLite only (`internal/server/router.go`): on PostgreSQL
 other servers may share the database (ADR 26-12-08-417), and their claims are
-theirs until they lapse. It also turns off the lapse and the renewal attempt's
-bound: with no other process to fence against, a renewal stalled behind a long
-write (SQLite has one write connection) waits rather than canceling every run.
-Lost-claim detection, `notInFlight` and the `claimed_by` guards stay in both
-modes. Nothing else branches on it.
+theirs until they lapse. It also turns off the lapse, as the cluster's
+SingleNode keeps a hold from lapsing: with no other process to fence against,
+renewals timed out behind a long write (SQLite has one write connection) are
+tried again and cancel nothing. The attempt bound, lost-claim detection,
+`notInFlight` and the `claimed_by` guards stay in both modes. Nothing else
+branches on it.
 
 ## Completion, failure, re-marks
 

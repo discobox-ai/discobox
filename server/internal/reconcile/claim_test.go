@@ -384,3 +384,59 @@ func TestSingleNodeRenewalStalledPastTheHoldCancelsNothing(t *testing.T) {
 		t.Fatal("a stalled renewal canceled the run on a single node")
 	}
 }
+
+// A settle that hangs, as one on a connection that died without a word does,
+// gives up at the lease instead of holding the row in flight until TCP gives
+// up, and is bounded even when the engine is stopping (#2288 rebase review).
+func TestHungSettleGivesUpAtTheLease(t *testing.T) {
+	e, db := testEngine(t)
+	e.opt.Lease = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	e.ctx = ctx
+	if err := e.MarkDirty(ctx, "sandbox", "sbx_1"); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	row, ok := e.claimOne([]string{"sandbox"})
+	if !ok {
+		t.Fatal("claim failed")
+	}
+	// Every settle write hangs until its context ends.
+	var hung atomic.Int32
+	hang := func(tx *gorm.DB) {
+		hung.Add(1)
+		<-tx.Statement.Context.Done()
+		_ = tx.AddError(tx.Statement.Context.Err())
+	}
+	if err := db.Callback().Delete().Before("gorm:delete").Register("test:hang", hang); err != nil {
+		t.Fatalf("register delete callback: %v", err)
+	}
+	if err := db.Callback().Update().Before("gorm:update").Register("test:hang", hang); err != nil {
+		t.Fatalf("register update callback: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = db.Callback().Delete().Remove("test:hang")
+		_ = db.Callback().Update().Remove("test:hang")
+	})
+	cancel() // the engine is stopping: the settle must not be on e.ctx
+
+	for name, settle := range map[string]func(){
+		"complete": func() { e.complete(row, Result{}) },
+		"release":  func() { e.release(row, errors.New("failed")) },
+	} {
+		before := hung.Load()
+		done := make(chan time.Duration, 1)
+		began := time.Now()
+		go func() { settle(); done <- time.Since(began) }()
+		select {
+		case took := <-done:
+			if took < e.opt.Lease/2 {
+				t.Fatalf("%s returned after %v: its write ended with e.ctx, not at the lease", name, took)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s hung past its lease", name)
+		}
+		if hung.Load() == before {
+			t.Fatalf("%s made no settle write", name)
+		}
+	}
+}
