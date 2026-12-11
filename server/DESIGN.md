@@ -971,9 +971,19 @@ may do is coordinated in the database
 | Pool health and the upgrade watch | Reset and watched only by a server that starts with no other member live (`service.Start`). |
 
 Not shared yet, and so outside what several servers support: iroh (one
-identity, #2232), local-VM providers (#2237). `go tool task dev:ha` runs the
+identity, #2232), local-VM providers (#2237). A peer revoked through a server
+that does not run iroh is re-checked only on the iroh server's 15-second
+pass, not at once (ADR 26-12-10-585 §2: `PeerRevoked` reaches this process's
+gate only). `go tool task dev:ha` runs the
 servers behind the local socket and restarts them one at a time
 (`internal/cmd/discobox-dev-ha` at the repository root).
+
+A rolling upgrade holds between releases that both lease. The first upgrade
+onto the release that brought leases, and a rollback from it, stop every
+server first: a server from before it takes no lease, so a new one beside it
+would think it started alone (ADR 26-12-08-417 §7). A server stopping on
+purpose drains once it stops serving, handing its pools' channels over as
+its services stop rather than after.
 
 ## Why the Server Stopped
 
@@ -1401,8 +1411,9 @@ image: it has no Docker socket or hypervisor.
 `container/compose.yaml` publishes only UDP and requires external PostgreSQL,
 GCP KMS and a read-only bootstrap peer file. Data and cache are writable volumes;
 runtime sockets use tmpfs. The database and KMS key own durable identity; the
-allowlist is operator-owned. Run one active server per database: the local
-singleton lock and reconciliation mode do not coordinate replicas.
+allowlist is operator-owned. Run one active server per database: the image
+listens only on iroh, and iroh is one server at most until #2232 (see
+"Several Servers on One Database").
 
 Releases and main builds publish and prune the image (root
 [DESIGN.md "Build, Check, and Release"](../DESIGN.md#build-check-and-release)).

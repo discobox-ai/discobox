@@ -3,7 +3,11 @@
 - **Status**: Accepted with #2345 (supersedes
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §6, "Revocation
   takes effect on the next connection, not the current one", for the iroh
-  layer; its deferral for the SSH key layer is carried here, §5)
+  layer; its deferral for the SSH key layer is carried here, §5; §2's re-check
+  at once narrowed by
+  [26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
+  to a revoke taken by the server that runs iroh: one taken by another
+  server sharing its database is re-checked at the 15-second pass)
 - **§5 superseded by**: [26-12-10-628](26-12-10-628-removing-an-ssh-key-ends-the-connections-it-admitted.md) — removing an SSH key ends the connections it admitted
 - **Date**: 2026-12-10
 - **Issue**: [#2337](https://github.com/discobox-ai/discobox/issues/2337)

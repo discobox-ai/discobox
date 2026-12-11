@@ -7,7 +7,9 @@
   share it with", and
   [ADR 26-11-14-624](26-11-14-624-after-an-upgrade-the-server-is-not-ready-until-its-pools-are.md)
   §§1–2 to a server that starts with no other server live: one joining
-  running servers waits on no pool)
+  running servers waits on no pool, and
+  [ADR 26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
+  §2's re-check at once to a revoke taken by the server that runs iroh)
 - **Date**: 2026-12-08
 - Accepted with #2247
 - **Issue**: [#2218](https://github.com/discobox-ai/discobox/issues/2218)
@@ -166,8 +168,19 @@ may install a libkrun one instead, whose VMs stop with that server (§7).
   a rolling upgrade an older server runs against the newer schema until it is
   restarted, so a migration stays additive for one release. Removing or
   repurposing a column takes two releases.
+- **The first release that leases** can't be rolled onto, or back from: a
+  server from before it takes no lease and keeps no member row, so a new
+  server beside one would believe it started alone and reset pool health,
+  and both would dial every pool's channel and refresh OAuth secrets. Every
+  older server is stopped before the first one on this release starts, and
+  a rollback stops every server first. Rolling upgrades and rollbacks hold
+  between releases that both lease.
 - **Draining**: a server stops as it does today (SIGTERM, HTTP shutdown,
-  services stopped), then releases its leases and its member lease.
+  services stopped). Once it stops serving, it drains (`Member.Drain`): it
+  takes no lease from then on, a wait for one ends, and the pools' channels,
+  whose streams it no longer takes, close and release their leases as it
+  drains, alongside its services stopping rather than after them. It releases its other leases as each duty
+  stops, then its member lease.
 
 ## Alternatives rejected
 
@@ -208,7 +221,16 @@ may install a libkrun one instead, whose VMs stop with that server (§7).
 
 - A crashed server's duties wait out its leases: up to 20 seconds for a pool's
   channel (its lease's TTL and a waiter's poll), and the engine's 30-second
-  claim lease for a reconcile it was running. A server stopped on purpose releases them at once.
+  claim lease for a reconcile it was running. A server stopped on purpose
+  releases its pools' channels as it drains, once it stops serving, and its
+  other leases as its services stop.
+- Revoking a peer ends what it holds open at once only on the server that
+  runs iroh ([ADR 26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
+  §2): the revoke signal stays in the process that took it, so one taken
+  through another server reaches the iroh server's gate at its 15-second
+  re-check. A new request from the peer is refused at once on every server,
+  as admission reads the database. Signalling the iroh server is for #2232,
+  which shares iroh across servers.
 - Lease expiry uses each server's own clock, as the engine's claims do. A
   holder gives a lease up a third of a TTL (5 seconds) before it expires, so
   the servers' clocks must agree to within that.
