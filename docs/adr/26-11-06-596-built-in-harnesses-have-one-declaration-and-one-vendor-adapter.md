@@ -1,6 +1,10 @@
 # 26-11-06-596 — Built-in harnesses have one declaration and one vendor adapter
 
-- **Status**: Proposed (would narrow [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md) §3's authored feature layout for built-ins: those files become generated bundle content; its provision protocol and script-file rule remain)
+- **Status**: Rejected by the owner on [#1474](https://github.com/discobox-ai/discobox/pull/1474)
+  (2026-12-11): save back is to be removed from discobox first, since it holds
+  much of this logic, and then this topic is revisited. It would have narrowed
+  [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
+  §3's authored feature layout for built-ins; that ADR stands unchanged
 - **Date**: 2026-11-06
 - **Issue**: [#745](https://github.com/discobox-ai/discobox/issues/745)
 
