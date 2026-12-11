@@ -22,6 +22,7 @@ require (
 	github.com/klauspost/compress v1.20.0
 	github.com/ogen-go/ogen v1.20.3
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
+	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/net v0.61.0
 	golang.org/x/sync v0.24.0
 	golang.org/x/sys v0.49.0

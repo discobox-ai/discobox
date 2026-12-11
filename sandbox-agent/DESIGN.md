@@ -1535,6 +1535,26 @@ but promises no conversation transfer. Exec responses and session status expose
 historical `harnessId`. Revival uses that resolved harness; the provisioning
 readiness gate still holds its launch until its required features are ready.
 
+## Rex Terminal Protocol
+
+`rexterminal` serves the primary exec through the pool's sandbox-agent route.
+This route requires the exec-write scope. The control plane handles project
+admission and consumes one-time Rex tickets before relaying data from the agent.
+The agent uses the existing framed shim attach and holds sandbox activity for
+the attachment's lifetime.
+
+A Rex attach requests a sized screen replay from the shim. The dimensions and
+VT replay are captured at the same output fence, before queued live output.
+The agent restores that replay into libghostty-vt and uses its encoder to send
+a GHOSTSNP snapshot. Buffered live VT follows the snapshot. The Rex attach
+skips the legacy attach redraw because it starts with a client-renderable
+snapshot. Regular Discobox attaches still use the VT replay path.
+
+The Ghostty encoder runs as an isolated WebAssembly instance for each snapshot.
+It does not own a second persistent emulator or handle PTY IO. Rex block calls
+act through the existing primary terminal service and exec shim. The portal
+does not create a separate shell for each viewer.
+
 ## Primary source launch gate
 
 On Linux, `terminal.Service` composes every primary terminal's resolved

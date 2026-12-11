@@ -88,6 +88,22 @@ clients still receive the same final status/body. See the
 [sandbox service](internal/resources/sandboxes/DESIGN.md#power-is-not-orchestrated)
 for wait and ordering policy.
 
+### Rex Project Endpoint
+
+`/rex/{projectId}/api/{help,control,data}` implements the Rex client protocol
+behind the same project membership check as `/projects/{projectId}`. Each
+unarchived discobox is a session with one window and one block backed by the virtual
+`primary` exec. IDs derive from the project and sandbox identities. Labels
+come from the sandbox's listed name. Discovery reads the project and does not
+wake sandboxes.
+
+The control WebSocket issues short-lived, one-use data tickets bound to
+the user and project. The data WebSocket relays the sandbox agent's Rex
+terminal stream over the existing leased sandbox-agent transport. Terminal
+block calls follow the same transport. The sandbox agent owns snapshot
+encoding, input, and resize. See the
+[sandbox agent terminal protocol](../sandbox-agent/DESIGN.md#rex-terminal-protocol).
+
 ### Hand-Wired Sandbox Proxies
 
 Sandbox proxy routes are project-scoped control-plane routes and are authorized

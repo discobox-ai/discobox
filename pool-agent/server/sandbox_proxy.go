@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/discobox-ai/discobox/pkg/rexproto"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/go-chi/chi/v5"
 )
@@ -29,6 +30,9 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	// refuses them (ADR 26-10-11-657 §4); the unbounded reads — logs, events,
 	// resource samples — start the sandbox, as every action does.
 	// Capture uses the same token-directed lifecycle boundary as other agent operations.
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"+rexproto.TerminalPath, service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"+rexproto.TerminalPath, service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/harness-config-changes", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/harness-config-capture", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/harness-config-ack", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
@@ -213,6 +217,9 @@ func authorizeProxyScope(r *http.Request, scope string) error {
 }
 
 func sandboxAgentRequiredScope(r *http.Request) string {
+	if rexproto.IsPoolTerminalPath(r.URL.Path) {
+		return ScopeExecWrite
+	}
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/harness-config-capture"):
 		return "harness-config:capture"

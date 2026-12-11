@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"os"
 	"path"
@@ -1117,19 +1119,48 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err := checkAttachable(exec); err != nil {
 		return err
 	}
+	closeAudit := m.recordAttach(ctx, exec, replay)
+	defer closeAudit()
+	return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachPingInterval, attachPingTimeout)
+}
+
+// OpenTerminalAttach connects an in-agent caller to the same framed exec attach
+// as an HTTP client. The caller owns the returned connection.
+func (m *Manager) OpenTerminalAttach(ctx context.Context, id, replay string) (net.Conn, func(), error) {
+	exec, ok := m.Get(id)
+	if !ok {
+		return nil, nil, ErrNotFound
+	}
+	if err := checkAttachable(exec); err != nil {
+		return nil, nil, err
+	}
+	conn, reader, err := shimproxy.OpenAttach(ctx, exec.SocketPath, "discobox-sandbox-exec", replay)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &terminalAttachConn{Conn: conn, reader: reader}, m.recordAttach(ctx, exec, replay != "false"), nil
+}
+
+type terminalAttachConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c *terminalAttachConn) Read(data []byte) (int, error) { return c.reader.Read(data) }
+
+func (m *Manager) recordAttach(ctx context.Context, exec Exec, replay bool) func() {
 	opened := time.Now()
 	_ = m.recordEvent(ctx, exec, "exec.attach.opened", "attach opened", map[string]any{"unit": exec.Unit, "replay": replay})
-	defer func() {
+	return func() {
 		// Described as it is now: the title a program sets is often what the
 		// session was doing, and it has usually changed since the attach.
-		if current, ok := m.Get(id); ok {
+		if current, ok := m.Get(exec.ID); ok {
 			exec = current
 		}
 		held := time.Since(opened)
 		_ = m.recordEvent(context.Background(), exec, "exec.attach.closed", "attach closed after "+held.Round(time.Second).String(),
 			map[string]any{"unit": exec.Unit, "durationMs": held.Milliseconds()})
-	}()
-	return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachPingInterval, attachPingTimeout)
+	}
 }
 
 // attachPingInterval paces the keepalive pings on a websocket exec attach, and

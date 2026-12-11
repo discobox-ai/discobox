@@ -68,6 +68,7 @@ COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/pprofserve ./pkg/pprofserve
 COPY pkg/requestprogress ./pkg/requestprogress
+COPY pkg/rexproto ./pkg/rexproto
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig

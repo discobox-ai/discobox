@@ -108,9 +108,8 @@ func IsPublicPath(path string) bool {
 type defaultProjectIDContextKey struct{}
 
 func projectIDFromPath(path string) (string, bool) {
-	prefix := "/projects/"
-	rest := strings.TrimPrefix(path, prefix)
-	if rest == path || rest == "" {
+	rest, ok := strings.CutPrefix(path, "/projects/")
+	if !ok || rest == "" {
 		return "", false
 	}
 	projectID, _, _ := strings.Cut(rest, "/")
@@ -118,8 +117,12 @@ func projectIDFromPath(path string) (string, bool) {
 }
 
 func replaceDefaultProjectInPath(r *http.Request, projectID string) bool {
-	const prefix = "/projects/"
+	prefix := "/projects/"
 	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
+	if !ok {
+		prefix = "/rex/"
+		rest, ok = strings.CutPrefix(r.URL.EscapedPath(), prefix)
+	}
 	segment, suffix, hasSuffix := strings.Cut(rest, "/")
 	project, err := url.PathUnescape(segment)
 	// Replace the same project segment the authorizer checked. A separator

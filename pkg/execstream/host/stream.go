@@ -19,6 +19,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -198,6 +199,10 @@ type AttachOptions struct {
 	// Replay asks for the current state to be repainted before live output. It
 	// is honored only when the Stream has a Replayer.
 	Replay bool
+	// Screen, when set, supplies typed initial screen data in place of the
+	// legacy VT repaint and skips the program redraw. It runs at the same
+	// output fence as Replay; it must never perform IO or block.
+	Screen func() []byte
 	// Ready is called once this attacher has joined the broadcast set and is
 	// holding its output, and before any frame reaches conn. A transport that must
 	// announce itself — writing an HTTP 101, say — does it here.
@@ -224,13 +229,14 @@ type AttachOptions struct {
 // ErrStalled, or the write that failed).
 func (s *Stream) Attach(ctx context.Context, conn execstream.Conn, opts AttachOptions) error {
 	attach := s.newAttacher(conn)
+	attach.sizedScreen = opts.Screen != nil
 
 	// Register before announcing: see AttachOptions.Ready. A joining attacher
 	// queues live frames but does not write them, so they cannot race the
 	// announcement onto the wire.
 	replay := s.replayer()
 	wantReplay := opts.Replay && replay != nil
-	s.addAttacher(attach, wantReplay)
+	s.addAttacher(attach, wantReplay, opts.Screen)
 	defer s.removeAttacher(attach)
 	go attach.write()
 
@@ -254,7 +260,7 @@ func (s *Stream) Attach(ctx context.Context, conn execstream.Conn, opts AttachOp
 	// registration goes out in order, behind the snapshot when there was one,
 	// and a repaint asked for from here on has a screen of its own to send.
 	attach.joined()
-	if wantReplay {
+	if wantReplay && opts.Screen == nil {
 		replay.AfterReplay()
 	}
 
@@ -308,7 +314,7 @@ func (s *Stream) repaint(attach *Attacher) {
 		return
 	}
 	if snapshot := replay.Snapshot(); len(snapshot) > 0 {
-		attach.beginReplay(s.observed, snapshot)
+		attach.beginReplay(s.observed, frame.Stdout, snapshot)
 	}
 	s.mu.Unlock()
 	replay.AfterReplay()
@@ -344,13 +350,29 @@ func (s *Stream) Broadcast(typ byte, payload []byte) {
 		at = s.observed
 	}
 	attachers := s.snapshotAttachersLocked()
-	s.mu.Unlock()
 	if len(attachers) == 0 {
+		s.mu.Unlock()
 		return
 	}
 	// One copy, shared by every queue: a queued frame is never modified.
 	payload = append([]byte(nil), payload...)
+	// Sized-screen viewers also receive resize frames. Queue both under
+	// this lock so a resize cannot overtake output. Replayable queues never
+	// block their producer if a viewer falls behind.
+	if replayable {
+		for _, attach := range attachers {
+			if attach.sizedScreen {
+				if err := attach.broadcast(typ, payload, at, true); err != nil {
+					delete(s.attachers, attach)
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
 	for _, attach := range attachers {
+		if replayable && attach.sizedScreen {
+			continue
+		}
 		if err := attach.broadcast(typ, payload, at, replayable); err != nil {
 			s.removeAttacher(attach)
 		}
@@ -397,14 +419,18 @@ func (s *Stream) snapshotAttachersLocked() []*Attacher {
 // the Replayer snapshot captured at that instant as its first frame. Both
 // happen under one lock so the repaint and the live output queued behind it are
 // exactly contiguous.
-func (s *Stream) addAttacher(attach *Attacher, replay bool) {
+func (s *Stream) addAttacher(attach *Attacher, replay bool, screen func() []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.attachers[attach] = struct{}{}
 	if !replay || s.replay == nil {
 		return
 	}
-	attach.beginReplay(s.observed, s.replay.Snapshot())
+	if screen != nil {
+		attach.beginReplay(s.observed, frame.ScreenReplay, screen())
+		return
+	}
+	attach.beginReplay(s.observed, frame.Stdout, s.replay.Snapshot())
 }
 
 func (s *Stream) removeAttacher(attach *Attacher) {
@@ -414,9 +440,32 @@ func (s *Stream) removeAttacher(attach *Attacher) {
 }
 
 // ApplyResize records the size a client asked for and releases WaitForResize.
-func (s *Stream) ApplyResize(resize frame.ResizePayload) {
+func (s *Stream) ApplyResize(resize frame.ResizePayload, apply func()) {
 	s.mu.Lock()
 	s.resize = &resize
+	if apply != nil {
+		apply()
+	}
+	// Sized-screen viewers consume the authoritative resize in the same
+	// stream as output. Queue it before any output the PTY resize triggered.
+	if s.replay != nil {
+		var payload []byte
+		for attach := range s.attachers {
+			if !attach.sizedScreen {
+				continue
+			}
+			if payload == nil {
+				var err error
+				payload, err = json.Marshal(resize)
+				if err != nil {
+					break
+				}
+			}
+			if err := attach.broadcast(frame.Resize, payload, 0, true); err != nil {
+				delete(s.attachers, attach)
+			}
+		}
+	}
 	s.mu.Unlock()
 	s.resizeOnce.Do(func() { close(s.resizeReady) })
 }
@@ -564,6 +613,7 @@ func (s *Stream) waitForReady(attach *Attacher) {
 // resumable client must receive SessionOK before it can send the Ready that
 // ends the join. Both count against one byte budget.
 type Attacher struct {
+	sizedScreen  bool // immutable after registration
 	conn         execstream.Conn
 	stream       *Stream
 	maxPending   int
@@ -657,14 +707,14 @@ func (s *Stream) newAttacher(conn execstream.Conn) *Attacher {
 // falling behind a budget its own repaint had already spent. Only one is,
 // though: a second asked for while one is still queued counts. Only a
 // terminal stream has a Replayer, so this is always a replayable attacher.
-func (a *Attacher) beginReplay(through uint64, snapshot []byte) {
+func (a *Attacher) beginReplay(through uint64, typ byte, snapshot []byte) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.replayedThrough = through
 	if len(snapshot) == 0 || a.endedLocked() {
 		return
 	}
-	f := queuedFrame{typ: frame.Stdout, payload: append([]byte(nil), snapshot...)}
+	f := queuedFrame{typ: typ, payload: append([]byte(nil), snapshot...)}
 	if a.snapshotQueued {
 		// One repaint at a time rides outside the budget. A client asking for
 		// another before it has taken the last is paying for it, or every

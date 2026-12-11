@@ -23,6 +23,7 @@ import (
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/rexproto"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 
@@ -48,6 +49,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
 	"github.com/discobox-ai/discobox/sandbox-agent/resources"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexterminal"
 	"github.com/discobox-ai/discobox/sandbox-agent/secretswatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/services"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
@@ -484,6 +486,9 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	})
 	router.Group(func(protected chi.Router) {
 		protected.Use(authenticator.Middleware)
+		rex := rexterminal.New(manager, execManager, idleStop)
+		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexproto.TerminalPath, rex.ServeData)
+		protected.Post("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexproto.TerminalPath, rex.ServeCall)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/attach", func(w http.ResponseWriter, r *http.Request) {
 			handler.attachExecHTTP(w, r, chi.URLParam(r, "execId"))
 		})
