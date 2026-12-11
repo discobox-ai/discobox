@@ -115,9 +115,9 @@ checkouts nor its remote credentials.
 
 Only project-member creates can request or use a warm image, and only when
 their authorized source delivery covers the warmed commit. A create of a box
-imported from a container (ADR 26-12-08-382) is not a new box: its own data
-root is placed over the machine's, where it would bury what a warm image's
-script left, so it never asks for one. A matching remote
+imported from a container (ADR 26-12-08-382) never asks for one: its own data
+root is placed over the machine's (382 §2), where it would bury what a warm
+image's script left. A matching remote
 and account do not confer access. Sandbox-principal creates keep their
 per-caller source isolation under ADR 26-10-23-948 §6 and always use the
 normal plan snapshot path. Background refreshes build only from the trusted
