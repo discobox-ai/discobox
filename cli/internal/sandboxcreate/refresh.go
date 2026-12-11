@@ -193,8 +193,13 @@ func (r refresher) local(ctx context.Context, unreachable bool) (RefreshResult, 
 	}
 	// --prune drops from this client's cache what the remote no longer has,
 	// tags included, so a tag the remote dropped is never pushed back. With
-	// one branch named, its exact refspec prunes nothing else.
-	fetch := []string{"--git-dir=.", "fetch", "--progress", "--no-tags", "--prune", r.remote, heads, "+refs/tags/*:refs/tags/*"}
+	// one branch named, its exact refspec prunes nothing else. The remote's
+	// HEAD comes too, into this cache only: a later create of this remote
+	// from this cache (deliverRemote) delivers the cache's, and a stale one
+	// there is recorded as the remote's default tip, which a warm build pins.
+	// It is not pushed: a refresh made here sends the remote's branches and
+	// tags alone (ADR 26-11-24-142).
+	fetch := []string{"--git-dir=.", "fetch", "--progress", "--no-tags", "--prune", r.remote, heads, "+refs/tags/*:refs/tags/*", "+HEAD*:" + sourcecache.DefaultHeadRef + "*"}
 	if err := gitTransfer(ctx, cache, sandboxgit.NoPromptEnv, StepFetchingSource, report, fetch...); err != nil {
 		if branch != "" && strings.Contains(err.Error(), "couldn't find remote ref") {
 			return RefreshResult{}, fmt.Errorf("%s has no branch %q", displaySafe(r.remote), branch)
