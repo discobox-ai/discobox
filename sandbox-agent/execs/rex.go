@@ -136,8 +136,10 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 	launched, err := m.rex.Launch(ctx, rexexec.LaunchRequest{Spec: spec, Label: unitBaseName(exec.Unit), Rows: rows, Cols: cols})
 	if err != nil {
 		// A stop that ended the launcher mid-launch fails the launch: the
-		// stop's record stands.
+		// stop's record stands, and the scope the launch may have made after
+		// the stop looked for one is ended too.
 		if current, ok := m.readRuntime(exec.ID); ok && current.Unit == exec.Unit && current.Stopped {
+			_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
 			return cloneExec(current), nil
 		}
 		return m.rexStartFailed(ctx, exec, err)

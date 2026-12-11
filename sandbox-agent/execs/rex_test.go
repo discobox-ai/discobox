@@ -85,9 +85,17 @@ type rexUnits struct {
 	fakeUnitManager
 	mu      sync.Mutex
 	stopped []string
+	// hold, when set, is called before each stop: a stop that takes time.
+	hold func(n int)
 }
 
 func (u *rexUnits) Stop(_ context.Context, unit string) error {
+	u.mu.Lock()
+	hold, n := u.hold, len(u.stopped)
+	u.mu.Unlock()
+	if hold != nil {
+		hold(n)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.stopped = append(u.stopped, unit)
@@ -339,6 +347,57 @@ func TestStopDuringARexLaunchStands(t *testing.T) {
 	}
 	if !containsString(rex.closed, scope+" block-"+unitBaseName(created.Unit)) {
 		t.Fatalf("launched block not closed: %q", rex.closed)
+	}
+}
+
+// A stop whose scope stop outlasts the launch, which records its run in that
+// time, closes that run's block: it writes over the record as it is then,
+// not as it read it.
+func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
+	rex := &fakeRex{ready: true, launch: make(chan struct{})}
+	manager, units := newRexManager(t, rex)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The start's own stop of what an earlier start left is the first; the
+	// Stop's is held until the launch has recorded its run.
+	held := make(chan struct{})
+	units.mu.Lock()
+	units.hold = func(n int) {
+		if n == 1 {
+			<-held
+		}
+	}
+	units.mu.Unlock()
+	starts := make(chan Exec, 1)
+	go func() {
+		started, _ := manager.Start(ctx, created.ID)
+		starts <- started
+	}()
+	time.Sleep(50 * time.Millisecond)
+	stops := make(chan Exec, 1)
+	go func() {
+		stopped, err := manager.Stop(ctx, created.ID)
+		if err != nil {
+			t.Error(err)
+		}
+		stops <- stopped
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(rex.launch)
+	started := <-starts
+	if started.BlockID == "" {
+		t.Fatalf("the launch recorded no run: %+v", started)
+	}
+	close(held)
+	stopped := <-stops
+	if stopped.Status != StatusExited || !stopped.Stopped || stopped.BlockID != started.BlockID {
+		t.Fatalf("stopped: %s stopped=%v block %q", stopped.Status, stopped.Stopped, stopped.BlockID)
+	}
+	if !containsString(rex.closed, created.Unit+".scope "+started.BlockID) {
+		t.Fatalf("the run's block was not closed: %q", rex.closed)
 	}
 }
 

@@ -381,11 +381,16 @@ func TestNotRunnable(t *testing.T) {
 // exiting: a primary's would power the box down. Last: it restarts the box's
 // rex-server.
 func TestRexRestartLosesTheRun(t *testing.T) {
-	// However the program ends when its terminal goes: killed by the hangup,
-	// or exiting cleanly on it.
-	for _, tc := range []struct{ name, setup string }{
-		{name: "hangup"},
-		{name: "clean exit on hangup", setup: "trap 'exit 0' HUP"},
+	// However the program ends when its terminal goes (killed by the hangup,
+	// or exiting cleanly on it), and however rex goes: stopped, or killed
+	// with nothing shut down in order.
+	for _, tc := range []struct {
+		name, setup string
+		rex         []string
+	}{
+		{name: "hangup", rex: []string{"restart", "discobox-rex.service"}},
+		{name: "clean exit on hangup", setup: "trap 'exit 0' HUP", rex: []string{"restart", "discobox-rex.service"}},
+		{name: "rex killed", setup: "trap 'exit 0' HUP", rex: []string{"kill", "--signal=KILL", "discobox-rex.service"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBox(t)
@@ -395,8 +400,8 @@ func TestRexRestartLosesTheRun(t *testing.T) {
 				b.send(t, run.ID, shimruntime.InputPart{Text: tc.setup + "; echo set-$((1+1))"}, shimruntime.InputPart{Key: "Enter"})
 				b.awaitScreen(t, run.ID, "set-2")
 			}
-			if err := exec.CommandContext(t.Context(), "systemctl", "restart", "discobox-rex.service").Run(); err != nil {
-				t.Fatalf("restart rex: %v", err)
+			if err := exec.CommandContext(t.Context(), "systemctl", tc.rex...).Run(); err != nil { //nolint:gosec // G204: this test's own fixed arguments.
+				t.Fatalf("systemctl %v: %v", tc.rex, err)
 			}
 			deadline := time.Now().Add(20 * time.Second)
 			for {

@@ -254,33 +254,27 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 // whatever became of rex.
 var launcherStopped atomic.Bool
 
-// streamGrace is how long, once the run's data stream has ended, the
-// launcher waits to see whether its rex client went with it.
-const streamGrace = time.Second
+// rexAnswerWait bounds how long the launcher waits for rex to answer it once
+// the program has exited.
+const rexAnswerWait = time.Second
 
-// rexWentAway reports whether rex-server went away under the program: rex
-// dropped the launcher's own client (rexexec.RunData.Gone). rex going away
-// drops its clients before it hangs up its blocks' programs, so by the time
-// the program has exited the client is gone, whatever the program made of
-// the hangup: killed by it, or exiting cleanly on it. Neither the exit
-// status nor the data stream decides it: rex may end a stream while it is
-// up, and a program then exits on its own. Only a stream that has ended
-// holds the answer back, for as long as the client takes to go too.
+// rexWentAway reports whether rex-server went away under the program, asked
+// of rex itself once the program has exited (rexexec.RunData.Answers): rex
+// going away drops its clients before it hangs up its blocks' programs, and
+// a rex that crashed answers nothing. So the answer does not depend on what
+// the program made of the hangup (killed by it, or exiting cleanly on it),
+// nor on how quickly anything was seen. Neither the exit status nor the
+// data stream decides it: rex may end a stream while it is up. A rex that
+// does not answer in time reads as gone: a lost terminal revives, where one
+// wrongly read as exited powers the box down.
 func (l *rexLauncher) rexWentAway(stream *rexexec.RunData) bool {
-	select {
-	case <-l.outputDone:
-		select {
-		case <-stream.Gone():
-		case <-time.After(streamGrace):
-		}
-	default:
-	}
-	select {
-	case <-stream.Gone():
-		return !launcherStopped.Load()
-	default:
+	if launcherStopped.Load() {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), rexAnswerWait)
+	defer cancel()
+	up := stream.Answers(ctx)
+	return !up && !launcherStopped.Load()
 }
 
 // notRunnable ends a run whose program could not be run as a shell would:
