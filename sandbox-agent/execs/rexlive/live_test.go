@@ -253,6 +253,18 @@ func TestTerminalUnderRex(t *testing.T) {
 		t.Fatalf("C-c did not interrupt: %q", screen.Lines)
 	}
 
+	// A scrollback far longer than one format call is read from its end:
+	// the screen and the last of the scrollback are the output's last rows.
+	b.send(t, run.ID, shimruntime.InputPart{Text: "seq -f 'row-%06g' 1 60000; echo seq-done"}, shimruntime.InputPart{Key: "Enter"})
+	b.awaitScreen(t, run.ID, "seq-done")
+	long, err := b.manager.Screen(t.Context(), run.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(long.Scrollback) != 50 || !slices.Contains(long.Lines, "row-060000") || long.Scrollback[len(long.Scrollback)-1] == "" {
+		t.Fatalf("long scrollback: %d rows ending %q, screen %q", len(long.Scrollback), long.Scrollback[len(long.Scrollback)-1:], long.Lines)
+	}
+
 	b.send(t, run.ID, shimruntime.InputPart{Text: "exit 7"}, shimruntime.InputPart{Key: "Enter"})
 	ended := b.awaitEnd(t, run.ID)
 	// As a shim records it: a non-zero exit is a failure, with its code.

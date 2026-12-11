@@ -303,9 +303,13 @@ type Screen struct {
 	Scrollback           []string
 }
 
-// formatChunk is how much of a format result one call asks for. A screen and
-// some scrollback fits; a long scrollback is read from its end.
+// formatChunk is the most of a format result the first call asks for. A
+// screen and some scrollback fits; a long scrollback is read from its end.
 const formatChunk = 256 << 10
+
+// rowBytes is how much of a vt result one row is allowed, styling included,
+// when sizing a read meant to hold a number of rows.
+const rowBytes = 4096
 
 // maxFormatChunk is the most rex returns in one call (960 KiB).
 const maxFormatChunk = 983040
@@ -348,8 +352,12 @@ func (c *control) formatTail(ctx context.Context, session, block string, rowCoun
 		Total   int64  `json:"total"`
 		EOF     *bool  `json:"eof"`
 	}
+	// The first call asks for no more than the rows need, so a result too
+	// long for it, whose start it then drops to read the end, drops little:
+	// a long scrollback would otherwise cost a whole chunk on every read.
+	want := int64(rowCount+1) * rowBytes
 	if err := c.terminalMethod(ctx, session, block, "format", map[string]any{
-		"format": "vt", "extra_cursor": true, "max_bytes": formatChunk,
+		"format": "vt", "extra_cursor": true, "max_bytes": min(want, formatChunk),
 	}, &first); err != nil {
 		return "", err
 	}
@@ -358,7 +366,6 @@ func (c *control) formatTail(ctx context.Context, session, block string, rowCoun
 	}
 	// The result is longer than one call: read back from its end until it
 	// holds a row separator more than the rows asked for, or its start.
-	want := int64(rowCount+1) * 4096
 	for {
 		offset := max(first.Total-want, 0)
 		tail, err := c.blobRange(ctx, session, block, first.ID, offset, first.Total)

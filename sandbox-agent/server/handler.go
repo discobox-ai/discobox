@@ -202,20 +202,23 @@ func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID 
 	release := h.autostop.Hold("attach to exec " + execID)
 	defer release()
 	if err := h.execs.Attach(r.Context(), w, r, execID, replay); err != nil {
-		if errors.Is(err, execs.ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
-			return
-		}
-		if errors.Is(err, execs.ErrSessionGone) {
-			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
-			return
-		}
-		if errors.Is(err, execs.ErrNoAttach) {
-			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: execs.ErrNoAttach.Error()})
-			return
-		}
+		h.writeAttachError(w, execID, err)
+	}
+}
+
+// writeAttachError answers an attach, or a one-shot's, that could not
+// connect: an exec that is gone is not found, and one whose session ended,
+// or that runs where nothing can attach to it yet, is a conflict.
+func (h *handler) writeAttachError(w http.ResponseWriter, execID string, err error) {
+	switch {
+	case errors.Is(err, execs.ErrNotFound):
+		writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
+	case errors.Is(err, execs.ErrSessionGone):
+		writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
+	case errors.Is(err, execs.ErrNoAttach):
+		writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: execs.ErrNoAttach.Error()})
+	default:
 		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})
-		return
 	}
 }
 
@@ -269,19 +272,7 @@ func (h *handler) oneShotExecHTTP(w http.ResponseWriter, r *http.Request, execID
 	// start second, then run the attach to completion.
 	oneShot, err := h.execs.ConnectOneShot(r.Context(), execID)
 	if err != nil {
-		if errors.Is(err, execs.ErrNotFound) {
-			writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
-			return
-		}
-		if errors.Is(err, execs.ErrSessionGone) {
-			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
-			return
-		}
-		if errors.Is(err, execs.ErrNoAttach) {
-			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: execs.ErrNoAttach.Error()})
-			return
-		}
-		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})
+		h.writeAttachError(w, execID, err)
 		return
 	}
 	defer oneShot.Close()

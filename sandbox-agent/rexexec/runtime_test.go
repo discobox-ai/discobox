@@ -1,0 +1,186 @@
+//go:build linux
+
+package rexexec
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// fakeControl is rex-server's control socket as admission reads it: a
+// welcome, and each block's program pid.
+func fakeControl(t *testing.T, child int) *control {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "rex.sock")
+	var config net.ListenConfig
+	listener, err := config.Listen(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{controlProtocol}})
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		ctx := r.Context()
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+		if err := conn.Write(ctx, websocket.MessageText, []byte(`{"type":"welcome"}`)); err != nil {
+			return
+		}
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var request struct {
+				ID     string `json:"id"`
+				Method string `json:"method"`
+			}
+			if err := json.Unmarshal(data, &request); err != nil {
+				return
+			}
+			payload := "{}"
+			if request.Method == TerminalCreator+".process" {
+				payload = fmt.Sprintf(`{"child":{"pid":%d}}`, child)
+			}
+			answer := fmt.Sprintf(`{"type":"response","id":%q,"payload":%s}`, request.ID, payload)
+			if err := conn.Write(ctx, websocket.MessageText, []byte(answer)); err != nil {
+				return
+			}
+		}
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	ctl, err := dialControl(t.Context(), socket, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ctl.close)
+	return ctl
+}
+
+// launcherConn is the agent's end of a launcher's connection, the launcher
+// being this process.
+func launcherConn(t *testing.T) net.Conn {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "launch.sock")
+	var config net.ListenConfig
+	listener, err := config.Listen(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	var dialer net.Dialer
+	client, err := dialer.DialContext(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	conn, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// A launcher is admitted, and adopted into its run's scope, only when it is
+// in rex-server's control group and is the program of the block its launch
+// opened: anything else that reaches the socket gets no spec.
+func TestAdmitOnlyTheBlocksOwnLauncher(t *testing.T) {
+	self := os.Getpid()
+	for _, tc := range []struct {
+		name    string
+		inGroup bool
+		child   int
+		refused string
+	}{
+		{name: "rex's launcher", inGroup: true, child: self},
+		{name: "outside rex's group", inGroup: false, child: self, refused: "is not rex-server's"},
+		{name: "not the block's program", inGroup: true, child: self + 1, refused: "is not the program of block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu      sync.Mutex
+				adopted []string
+			)
+			r := New(Config{
+				Socket:     "/run/rex.sock",
+				InRexGroup: func(pid int) bool { return tc.inGroup && pid == self },
+				Adopt: func(_ context.Context, unit string, pid int) error {
+					mu.Lock()
+					defer mu.Unlock()
+					adopted = append(adopted, unit)
+					if pid != self {
+						t.Errorf("adopted pid %d", pid)
+					}
+					return nil
+				},
+			})
+			r.current = &session{ctl: fakeControl(t, tc.child), id: "session-1"}
+			p := &pending{spec: LaunchSpec{ExecID: "ex_1", Unit: "discobox-exec-ex_1.scope"}, block: "block-1"}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			spec, err := r.admit(ctx, launcherConn(t), p)
+			mu.Lock()
+			defer mu.Unlock()
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) || len(adopted) != 0 {
+					t.Fatalf("admitted: %v, adopted %q", err, adopted)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(adopted) != 1 || adopted[0] != p.spec.Unit {
+				t.Fatalf("adopted %q", adopted)
+			}
+			if spec.RexSocket != "/run/rex.sock" || spec.RexSession != "session-1" || spec.RexBlock != "block-1" {
+				t.Fatalf("spec %+v", spec)
+			}
+		})
+	}
+}
+
+// A launcher naming an exec nothing is launching is told so and given no
+// spec.
+func TestLaunchNamingNoPendingExecIsRefused(t *testing.T) {
+	r := New(Config{InRexGroup: func(int) bool { return true }})
+	agent, launcher := net.Pipe()
+	defer launcher.Close()
+	done := make(chan struct{})
+	go func() {
+		r.handleLaunch(t.Context(), agent)
+		close(done)
+	}()
+	if err := WriteLine(launcher, LaunchHello{ExecID: "ex_none"}); err != nil {
+		t.Fatal(err)
+	}
+	var report LaunchReport
+	if err := NewLineReader(launcher).Read(&report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report.Error, "no launch of exec ex_none") {
+		t.Fatalf("report %+v", report)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection was kept")
+	}
+}

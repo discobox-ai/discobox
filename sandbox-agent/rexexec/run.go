@@ -41,8 +41,10 @@ type Run struct {
 	// burst of output is compared once it pauses, and no more often than
 	// compareSpacing.
 	changedAt, comparedAt time.Time
-	textSum               uint64
-	compareTimer          *time.Timer
+	// burstAt is when the output not yet compared began.
+	burstAt      time.Time
+	textSum      uint64
+	compareTimer *time.Timer
 	// activity closes, and is replaced, whenever output, input or a status
 	// report arrives: what a wait wakes on.
 	activity chan struct{}
@@ -233,7 +235,8 @@ func (run *Run) signalLocked() {
 }
 
 // noteOutput records output, and schedules the screen's comparison for when
-// it pauses.
+// it pauses, or, in a burst that does not pause, once it has run for
+// compareSpacing, as the shim compares one at least that often.
 func (run *Run) noteOutput(at time.Time) {
 	run.mu.Lock()
 	defer run.mu.Unlock()
@@ -242,7 +245,14 @@ func (run *Run) noteOutput(at time.Time) {
 	}
 	run.outputAt = at
 	run.signalLocked()
+	if run.burstAt.IsZero() {
+		run.burstAt = at
+	}
 	if run.compareTimer != nil {
+		if at.Sub(run.burstAt) >= compareSpacing {
+			// The comparison already due is left to run, not put off again.
+			return
+		}
 		run.compareTimer.Stop()
 	}
 	delay := screenBurstGap
@@ -255,6 +265,12 @@ func (run *Run) noteOutput(at time.Time) {
 // compare reads the screen and dates a change in it to the output that made
 // it.
 func (run *Run) compare() {
+	// Output from here on is a burst of its own, whatever this comparison
+	// finds, so a failed one does not leave the next put off for good.
+	run.mu.Lock()
+	run.burstAt = time.Time{}
+	run.compareTimer = nil
+	run.mu.Unlock()
 	current, err := run.rt.connected()
 	if err != nil {
 		return
@@ -299,8 +315,16 @@ func (run *Run) event(event Event) {
 			Title string `json:"title"`
 		}
 		if decodeEvent(event.Payload, &payload) {
+			// A new title is a change in what the terminal shows, as the
+			// shim's screen counts it; the same title written again is not.
 			run.mu.Lock()
-			run.title = payload.Title
+			if payload.Title != run.title {
+				run.title = payload.Title
+				if now := time.Now().UTC(); now.After(run.changedAt) {
+					run.changedAt = now
+				}
+				run.signalLocked()
+			}
 			run.mu.Unlock()
 		}
 	case "program_status_changed":
@@ -482,24 +506,24 @@ func (r *Runtime) Input(ctx context.Context, ref RunRef, parts []shimruntime.Inp
 	for i, part := range parts {
 		switch {
 		case part.Text != "" && part.Key != "":
-			return nil, fmt.Errorf("input part %d names both text and a key", i)
+			return nil, fmt.Errorf("%w: part %d names both text and a key", shimruntime.ErrInvalidInput, i)
 		case part.Key != "":
 			key, ok := keyEventFor(part.Key)
 			sequence, known := shimruntime.KeySequence(part.Key, modes.appCursor)
 			if !ok || !known {
-				return nil, fmt.Errorf("input part %d names unknown key %q", i, part.Key)
+				return nil, fmt.Errorf("%w: part %d names unknown key %q", shimruntime.ErrInvalidInput, i, part.Key)
 			}
 			steps = append(steps, step{key: &key})
 			sent = append(sent, sequence...)
 		case part.Text != "":
 			text := part.Text
 			if modes.bracketedPaste {
-				text = "\x1b[200~" + strings.ReplaceAll(text, "\x1b[201~", "") + "\x1b[201~"
+				text = shimruntime.BracketPaste(text)
 			}
 			steps = append(steps, step{text: text})
 			sent = append(sent, text...)
 		default:
-			return nil, fmt.Errorf("input part %d is empty", i)
+			return nil, fmt.Errorf("%w: part %d is empty", shimruntime.ErrInvalidInput, i)
 		}
 	}
 	now := time.Now().UTC()
