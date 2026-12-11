@@ -123,7 +123,7 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn)
 					return
 				case <-ctx.Done():
 					// The request ended (a revoked peer's streams are
-					// cancelled this way) while the queue is full and a
+					// canceled this way) while the queue is full and a
 					// write is held: nothing else is reading, and a quiet
 					// command would keep running. Closing the console ends it.
 					_ = console.Close()

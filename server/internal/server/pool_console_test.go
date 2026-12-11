@@ -544,7 +544,7 @@ func TestPoolConsoleEndsPastAFullInputQueue(t *testing.T) {
 }
 
 // A request that ends while the input queue is full and a write is held ends
-// the command too: a revoked peer's console is cancelled this way, and nothing
+// the command too: a revoked peer's console is canceled this way, and nothing
 // else is reading its frames.
 func TestPoolConsoleClosesWhenItsRequestEndsPastAFullInputQueue(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

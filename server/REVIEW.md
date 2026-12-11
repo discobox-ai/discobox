@@ -60,7 +60,7 @@
   bounded stdin queue is full: dropping input there would cut a large piped
   stdin short. That wait must still end on the command ending and on the
   request's context ending (`ctx.Done`, closing the console): a revoked peer's
-  streams are cancelled through the context, and a quiet command with nothing
+  streams are canceled through the context, and a quiet command with nothing
   reading its frames would otherwise keep running as root.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
