@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -106,6 +107,27 @@ func (c *stubPoolConsole) Close() error {
 		c.releaseHeld.Do(func() { close(c.writeHeld) })
 	}
 	return nil
+}
+
+// endOutput ends the command's output as its exit would, without closing the
+// console, so a held stdin write stays held.
+func (c *stubPoolConsole) endOutput() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed {
+		c.closed = true
+		close(c.output)
+	}
+}
+
+// writeReleased reports whether Close has released the held stdin write.
+func (c *stubPoolConsole) writeReleased() bool {
+	select {
+	case <-c.writeHeld:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *stubPoolConsole) isClosed() bool {
@@ -464,5 +486,86 @@ func TestPoolConsoleClosesPastABlockedStdin(t *testing.T) {
 			t.Fatal("the console was not closed after the client left")
 		case <-time.After(10 * time.Millisecond):
 		}
+	}
+}
+
+// fillHeldConsoleInput starts pumpPoolConsole on one end of a pipe against a
+// console whose stdin write is held, and writes input frames from the other
+// end until the one the pump's reader is left holding for a full queue: the
+// writer's held frame, the queue, and that one. It returns the client end and
+// a channel closed when the pump returns.
+func fillHeldConsoleInput(ctx context.Context, t *testing.T, console *stubPoolConsole) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	console.writeHeld = make(chan struct{})
+	server, client := net.Pipe()
+	t.Cleanup(func() { _ = client.Close() })
+	pumped := make(chan struct{})
+	go func() {
+		defer close(pumped)
+		pumpPoolConsole(ctx, console, server)
+	}()
+	// A pipe write returns once the pump has read the frame, so the last of
+	// these returning means the reader holds a frame it cannot queue.
+	for range consoleInputQueue + 2 {
+		if err := frame.Write(client, frame.Input, []byte("unread\n")); err != nil {
+			t.Fatalf("write input: %v", err)
+		}
+	}
+	return client, pumped
+}
+
+// With the input queue full and a write held, the command ending still ends
+// the pump: the exit is reported and the reader stops waiting for room. The
+// held write is released only by the handler's deferred Close, which the test
+// stands in for.
+func TestPoolConsoleEndsPastAFullInputQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	console := newStubPoolConsole()
+	defer func() {
+		_ = console.Close()
+		if !console.writeReleased() {
+			t.Error("closing the console did not release the held write")
+		}
+	}()
+	console.exitCode = 7
+	client, pumped := fillHeldConsoleInput(context.Background(), t, console)
+	console.endOutput()
+	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	next, err := frame.Read(client)
+	if err != nil || next.Type != frame.Exit {
+		t.Fatalf("frame=%+v err=%v, want the exit", next, err)
+	}
+	select {
+	case <-pumped:
+	case <-ctx.Done():
+		t.Fatal("the session did not end after the command did")
+	}
+}
+
+// A request that ends while the input queue is full and a write is held ends
+// the command too: a revoked peer's console is cancelled this way, and nothing
+// else is reading its frames.
+func TestPoolConsoleClosesWhenItsRequestEndsPastAFullInputQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	console := newStubPoolConsole()
+	requestCtx, endRequest := context.WithCancel(context.Background())
+	client, pumped := fillHeldConsoleInput(requestCtx, t, console)
+	go func() { // the client end drains what the pump reports
+		for {
+			if _, err := frame.Read(client); err != nil {
+				return
+			}
+		}
+	}()
+	endRequest()
+	select {
+	case <-pumped:
+	case <-ctx.Done():
+		t.Fatal("the session did not end after its request did")
+	}
+	if !console.isClosed() || !console.writeReleased() {
+		t.Fatalf("closed=%v writeReleased=%v, want the console closed", console.isClosed(), console.writeReleased())
 	}
 }

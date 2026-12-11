@@ -58,7 +58,10 @@
   stdin, or fails, leaves Signal frames and the client's departure unread, and
   a quiet command runs on as root on the host. Reads wait only once the
   bounded stdin queue is full: dropping input there would cut a large piped
-  stdin short.
+  stdin short. That wait must still end on the command ending and on the
+  request's context ending (`ctx.Done`, closing the console): a revoked peer's
+  streams are cancelled through the context, and a quiet command with nothing
+  reading its frames would otherwise keep running as root.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.
