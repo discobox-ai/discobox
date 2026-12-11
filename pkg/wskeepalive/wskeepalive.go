@@ -40,8 +40,9 @@ import (
 var ErrPingUnanswered = errors.New("keepalive ping unanswered")
 
 // maxReadStallGrace caps the time a read waits before an unanswered ping
-// counts, after the end's reads stopped: Linux's longest retransmission timeout (TCP_RTO_MAX),
-// the longest its TCP waits before sending a dropped segment again.
+// counts, after the end's reads stopped: Linux's longest retransmission
+// timeout (TCP_RTO_MAX), the longest its TCP waits before sending a dropped
+// segment again.
 const maxReadStallGrace = 2 * time.Minute
 
 // Watch records what Keepalive needs to judge an unanswered ping: whether a

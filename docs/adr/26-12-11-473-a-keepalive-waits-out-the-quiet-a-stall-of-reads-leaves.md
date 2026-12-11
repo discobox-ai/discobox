@@ -86,9 +86,12 @@ end.
 
 ### 3. The cost
 
-A peer that dies is found up to `min(S, 2m)` plus an interval and a timeout
-after its last data arrived, where today it is found an interval and a
-timeout after this end went idle.
+A peer that dies is found up to `min(S, 2m)` plus an interval and two
+timeouts after its last data arrived (50s past the grace with the attach's
+30s/10s), where today it is found an interval and a timeout after this end
+went idle. The second timeout is a ping sent just before the grace ran out:
+it is given up only once its own timeout has passed, and the ticker then
+starts a fresh interval.
 
 - **After a stall.** Today a peer that dies during a stall is found only
   once the end reads again at all, so this lengthens a delay that is already
@@ -98,9 +101,13 @@ timeout after this end went idle.
   every ping it gets, a write always pending, can build S up to the cap
   without a stall. A peer that dies in the middle of such a stream is found
   up to 2 minutes later than today.
-- **No cost when idle or answered.** An idle attach, whose read stays
-  waiting, earns no grace. One whose peer answers its pings loses what it
-  earned at each answer.
+- **Into the idle wait that follows.** An attach that goes idle right after
+  such a stream keeps the grace in its idle read until the peer answers a
+  ping: a peer that dies just then is found as late as one that died in the
+  stream.
+- **No cost once answered.** An idle read earns no grace of its own, and an
+  answered ping clears what the reads earned. Once the peer has answered a
+  ping since the reads last stopped, the 30s/10s bound holds as today.
 
 ## Alternatives rejected
 
