@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -114,7 +115,17 @@ func (m *Manager) startRexOnce(ctx context.Context, exec Exec) (Exec, error) {
 		m.recordsMu.Unlock()
 		close(done)
 	}()
-	return m.startRex(ctx, exec)
+	// Start read the record before it took the slot: a start that finished
+	// in between has recorded its run, and launching again would make a
+	// second.
+	current, ok := m.readRuntime(exec.ID)
+	if !ok {
+		return Exec{}, ErrNotFound
+	}
+	if current.Status != StatusStarting {
+		return cloneExec(current), nil
+	}
+	return m.startRex(ctx, current)
 }
 
 // startRex launches a prepared rex run: the block, its launcher adopted into
@@ -190,6 +201,9 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 	if err != nil {
 		return Exec{}, err
 	}
+	// The start is recorded: the launcher may record the run's end from now,
+	// whatever becomes of typing its startup command below.
+	launched.Release()
 	if launched.Started == nil {
 		details := map[string]any{"unit": current.Unit, "error": current.Error}
 		if current.ExitCode != nil {
@@ -199,13 +213,46 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 		return cloneExec(current), nil
 	}
 	if payload := QuoteShellCommand(current.StartupCommand); len(payload) > 0 {
-		if err := m.rex.Type(ctx, rexRef(current), string(payload)); err != nil {
-			return m.rexStartFailed(ctx, current, fmt.Errorf("type the startup command: %w", err))
+		if err := m.typeStartupCommand(ctx, current, string(payload)); err != nil {
+			// The run's start is recorded, so it is not ended now as a failed
+			// start, which would read as the program's own end (a primary's
+			// powers the box down) and could overwrite a stop: the shell is
+			// left at its prompt, and the failure said.
+			slog.Warn("type a rex run's startup command", "execID", current.ID, "error", err)
+			_ = m.recordEvent(ctx, current, "exec.startup.failed", "startup command not typed ("+err.Error()+")", map[string]any{"unit": current.Unit, "error": err.Error()})
+		} else {
+			m.recordInput(ctx, current.ID, payload)
 		}
-		m.recordInput(ctx, current.ID, payload)
 	}
 	_ = m.recordEvent(ctx, current, "exec.started", "started", map[string]any{"unit": current.Unit, "pid": current.PID, "block": current.BlockID})
 	return cloneExec(current), nil
+}
+
+// startupRetry paces typing a startup command again while the agent has no
+// session in rex.
+const startupRetry = 250 * time.Millisecond
+
+// startupTypeWait bounds how long a startup command is typed again for: a
+// terminal's start runs with no deadline of its own, and the terminal's next
+// launch waits on this one.
+const startupTypeWait = 30 * time.Second
+
+// typeStartupCommand types a run's startup command, again while the agent's
+// session in rex is coming back, for up to startupTypeWait.
+func (m *Manager) typeStartupCommand(ctx context.Context, exec Exec, payload string) error {
+	ctx, cancel := context.WithTimeout(ctx, startupTypeWait)
+	defer cancel()
+	for {
+		err := m.rex.Type(ctx, rexRef(exec), payload)
+		if !errors.Is(err, rexexec.ErrNotUp) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(startupRetry):
+		}
+	}
 }
 
 func (m *Manager) rexStartFailed(ctx context.Context, exec Exec, err error) (Exec, error) {
@@ -216,7 +263,7 @@ func (m *Manager) rexStartFailed(ctx context.Context, exec Exec, err error) (Exe
 	_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
 	_ = m.writeRecord(ctx, exec)
 	_ = m.recordEvent(ctx, exec, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
-	m.retireRex(exec, 0)
+	m.retireRex(ctx, exec, 0)
 	return cloneExec(exec), err
 }
 
@@ -266,8 +313,10 @@ const retireLinger = 60 * time.Second
 // ends whatever its program left running (as a service's control group was
 // on its main process's exit), and its block closes after linger. It is done
 // once per run in this process's life, and again after an agent restart,
-// which is harmless: both are gone by then.
-func (m *Manager) retireRex(exec Exec, linger time.Duration) {
+// which is harmless: both are gone by then. An observation retires in the
+// background: a scope stop can take up to its timeout, and the watcher and
+// sweep that observe ended runs must not wait on it.
+func (m *Manager) retireRex(ctx context.Context, exec Exec, linger time.Duration) {
 	if !exec.onRex() || m.rex == nil || exec.Unit == "" {
 		return
 	}
@@ -279,7 +328,9 @@ func (m *Manager) retireRex(exec Exec, linger time.Duration) {
 	}
 	m.rexRetired[unit] = true
 	m.recordsMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Its own bound, not the caller's: a retirement outlasts the call that
+	// found the end.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_ = m.units.Stop(ctx, unit)
 	m.rex.CloseBlock(unitName(exec), exec.BlockID, linger)

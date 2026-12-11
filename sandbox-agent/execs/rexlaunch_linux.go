@@ -255,8 +255,11 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 var launcherStopped atomic.Bool
 
 // rexAnswerWait bounds how long the launcher waits for rex to answer it once
-// the program has exited.
-const rexAnswerWait = time.Second
+// the program has exited. A rex slow to answer on a loaded box would read as
+// gone, and a user's own exit would revive the terminal rather than end it,
+// so it waits well past an answer's usual milliseconds, and still inside a
+// stop's grace before the scope is killed.
+const rexAnswerWait = 3 * time.Second
 
 // rexWentAway reports whether rex-server went away under the program, asked
 // of rex itself once the program has exited (rexexec.RunData.Answers): rex

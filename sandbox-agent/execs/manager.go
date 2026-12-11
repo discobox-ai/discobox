@@ -986,21 +986,36 @@ func (m *Manager) Stop(ctx context.Context, id string) (Exec, error) {
 	if !ok {
 		return Exec{}, ErrNotFound
 	}
-	if err := m.units.Stop(ctx, unitName(exec)); err != nil {
-		return Exec{}, err
-	}
-	_ = m.recordEvent(ctx, exec, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
-	// The stop is written over the record as it is now, not as it was read:
-	// a rex start in flight may have recorded its run, and its block, while
-	// the scope was being stopped, and that block is the stop's to close.
-	record := m.lockRecord(id)
-	if record.deleted {
+	var (
+		record  *recordLock
+		current Exec
+	)
+	for {
+		if err := m.units.Stop(ctx, unitName(exec)); err != nil {
+			return Exec{}, err
+		}
+		_ = m.recordEvent(ctx, exec, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
+		// The stop is written over the record as it is now, not as it was
+		// read: a rex start in flight may have recorded its run, and its
+		// block, while the scope was being stopped, and that block is the
+		// stop's to close.
+		record = m.lockRecord(id)
+		if record.deleted {
+			record.Unlock()
+			return Exec{}, ErrNotFound
+		}
+		current, ok = m.readRuntime(id)
+		if !ok {
+			current = exec
+		}
+		if current.Unit == exec.Unit {
+			break
+		}
+		// A relaunch put the exec in another unit while the old one was
+		// being stopped. Marking it stopped now would leave that unit's
+		// command running under a stopped record, so it is stopped too.
 		record.Unlock()
-		return Exec{}, ErrNotFound
-	}
-	current, ok := m.readRuntime(id)
-	if !ok {
-		current = exec
+		exec = current
 	}
 	current = m.withRuntimePaths(current)
 	_ = os.Remove(current.SocketPath)
@@ -1022,7 +1037,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (Exec, error) {
 	}
 	_ = m.observe(ctx, current)
 	record.Unlock()
-	m.retireRex(current, 0)
+	m.retireRex(ctx, current, 0)
 	_ = m.recordEvent(ctx, current, "exec.stopped", "stopped", map[string]any{"unit": current.Unit})
 	return cloneExec(current), nil
 }
@@ -1168,19 +1183,46 @@ func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, erro
 		Cols:           req.Cols,
 		RawEnv:         m.rawEnv(env),
 	})
+	// The record may have moved on while the unit was starting, and what
+	// moved it stands. A delete, a stop, or another relaunch leaves the unit
+	// this relaunch started no run's, so it is stopped too; a start that
+	// already ran the program in it is the run's.
+	record := m.lockRecord(current.ID)
+	latest, ok := m.readRuntime(current.ID)
+	switch {
+	case record.deleted || !ok:
+		record.Unlock()
+		if err == nil {
+			_ = m.units.Stop(context.WithoutCancel(ctx), unitName(current))
+		}
+		return Exec{}, ErrNotFound
+	case latest.Unit != current.Unit || latest.Stopped:
+		record.Unlock()
+		if err == nil {
+			_ = m.units.Stop(context.WithoutCancel(ctx), unitName(current))
+		}
+		return cloneExec(latest), nil
+	case latest.Status != StatusStarting:
+		record.Unlock()
+		return cloneExec(latest), nil
+	}
 	if err != nil {
 		current.Status = StatusFailed
 		current.Error = err.Error()
 		exitedAt := time.Now().UTC()
 		current.ExitedAt = &exitedAt
-		_ = m.writeRecord(ctx, current)
+		_ = writeRuntime(current.RuntimePath, current)
+		_ = m.observe(ctx, current)
+		record.Unlock()
 		_ = m.recordEvent(ctx, current, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
 		return current, err
 	}
 	if result.Unit != "" {
 		current.Unit = result.Unit
 	}
-	_ = m.writeRecord(ctx, current)
+	_ = writeRuntime(current.RuntimePath, current)
+	_ = m.observe(ctx, current)
+	record.Unlock()
 	_ = m.recordEvent(ctx, current, "exec.prepared", "prepared", map[string]any{"unit": current.Unit})
 	return cloneExec(current), nil
 }
@@ -1599,7 +1641,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 			_ = m.observe(ctx, exec)
 		}
 		record.Unlock()
-		m.retireRex(exec, retireLinger)
+		go m.retireRex(ctx, exec, retireLinger)
 		return exec
 	}
 	// The record this observation is about, kept because the checks below
@@ -1699,7 +1741,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	_ = m.observe(ctx, exec)
 	record.Unlock()
 	if exec.Status.Ended() {
-		m.retireRex(exec, retireLinger)
+		go m.retireRex(ctx, exec, retireLinger)
 	}
 	return exec
 }
