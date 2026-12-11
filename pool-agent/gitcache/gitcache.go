@@ -842,7 +842,19 @@ func recordRemote(ctx context.Context, path, namespace string, before RemoteView
 	// (an earlier pull's or delivery's) is not what this one named: replayed,
 	// it would move the record back over a newer pull's or refresh's.
 	if head != "" && head != viewHead(before, namespace) {
-		fmt.Fprintf(&updates, "update %s %s\n", remoteHead, head)
+		// Nor does a delivery move it back to an ancestor of what is
+		// recorded: a client names the HEAD it last fetched (its own cache's,
+		// or a checkout's origin/HEAD), which a pull or refresh, asking the
+		// remote itself, may since have moved past. A remote whose HEAD really
+		// went back is recorded by the next pull or refresh, which move the
+		// record either way (ADR 26-11-23-564 §3).
+		recorded, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname)", remoteHead)
+		if err != nil {
+			return fmt.Errorf("read the recorded remote HEAD: %w", err)
+		}
+		if recorded == "" || recorded == head || !isAncestor(ctx, path, head, recorded) {
+			fmt.Fprintf(&updates, "update %s %s\n", remoteHead, head)
+		}
 	}
 	if updates.Len() == 0 {
 		return nil
