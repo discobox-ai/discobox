@@ -990,7 +990,19 @@ func (m *Manager) Stop(ctx context.Context, id string) (Exec, error) {
 		return Exec{}, err
 	}
 	_ = m.recordEvent(ctx, exec, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
-	current := m.withRuntimePaths(exec)
+	// The stop is written over the record as it is now, not as it was read:
+	// a rex start in flight may have recorded its run, and its block, while
+	// the scope was being stopped, and that block is the stop's to close.
+	record := m.lockRecord(id)
+	if record.deleted {
+		record.Unlock()
+		return Exec{}, ErrNotFound
+	}
+	current, ok := m.readRuntime(id)
+	if !ok {
+		current = exec
+	}
+	current = m.withRuntimePaths(current)
 	_ = os.Remove(current.SocketPath)
 	current.Status = StatusExited
 	current.Stopped = true
@@ -1004,9 +1016,12 @@ func (m *Manager) Stop(ctx context.Context, id string) (Exec, error) {
 	current.ScreenChangedAt = nil
 	current.ProgramStatus = nil
 	current.LastAccessedAt = nil
-	if err := m.writeRecord(ctx, current); err != nil {
+	if err := writeRuntime(current.RuntimePath, current); err != nil {
+		record.Unlock()
 		return Exec{}, err
 	}
+	_ = m.observe(ctx, current)
+	record.Unlock()
 	m.retireRex(current, 0)
 	_ = m.recordEvent(ctx, current, "exec.stopped", "stopped", map[string]any{"unit": current.Unit})
 	return cloneExec(current), nil

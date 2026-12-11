@@ -12,6 +12,11 @@ rex is not pinned: a box installs the newest stable release
 only when rex stops doing something Discobox relies on; what rex lacks, it
 logs.
 
+How a terminal run ends with rex — rex drops its clients before it hangs up
+its blocks' programs, which is how a run's launcher tells rex going away
+from the program exiting — is checked by `sandbox-agent/execs/rexlive`'s
+`TestRexRestartLosesTheRun`, which `ci:rex` runs after these.
+
 ```bash
 go tool task test:rex                 # against /usr/bin/rex
 go tool task test:rex REX=/path/rex   # against another build

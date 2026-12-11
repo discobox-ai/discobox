@@ -564,21 +564,25 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   that took its ticket leaves the server, or detaches from the block's
   session. A run's transcript stream is therefore opened on a client the
   launcher holds itself (`rexexec.OpenRunData`), never on a ticket from the
-  agent's client, which leaves with every agent restart; a stream that ends
-  early reads as rex gone, and the run's exit as `lost`. rex keeps a client
+  agent's client, which leaves with every agent restart; on the agent's, the
+  transcript would stop at the restart, leaving a hole. rex keeps a client
   whose connection merely dropped for about a minute, so a test of this has
   to make the client leave with a close frame (`control.close`).
-- **A start that took time re-reads the record before recording itself.**
-  A rex launch runs for up to half a minute (the line-editor wait), and a
-  stop in that time finds no program, records the end and retires the
-  unit; the launch then wrote `running` over it, leaving a program no stop
-  would end. Under the record's lock, a start records itself only over a
-  record still `starting`, and otherwise ends what it made.
-- **Whether rex went away is read from rex, never from how the program
-  exited.** The launcher asks whether rex dropped its own client
-  (`RunData.Gone`): an exit status of 129 misses a shell that exits cleanly
-  on the hangup, recording `exited` and powering the box down, and a data
-  stream's end is not rex's end.
+- **A start and a stop of one rex run each write over the record as it is,
+  under its lock, never over what they read before a slow step.** A rex
+  launch runs for up to half a minute (the line-editor wait). A stop in
+  that time finds no program, records the end and retires the unit, and the
+  launch wrote `running` over it, leaving a program no stop would end; so a
+  start records itself only over a record still `starting`, and otherwise
+  ends what it made. A stop whose scope stop outlasted the launch wrote its
+  earlier read over the recorded run, dropping the block it had to close;
+  so a stop re-reads the record before writing.
+- **Whether rex went away is asked of rex, never read from how the program
+  exited or from timing.** The launcher, once the program has exited, asks
+  rex on its own client (`RunData.Answers`): an exit status of 129 misses a
+  shell that exits cleanly on the hangup, recording `exited` and powering
+  the box down; a data stream's end is not rex's end; and anything "not
+  seen yet" is a race a loaded box or a crashed rex loses.
 - **An end a run's own process wrote is never overwritten by its unit's
   state.** `settled` covers every ended status, `lost` included: a rex run's
   launcher writes `lost` while it is still in the run's scope, and an
