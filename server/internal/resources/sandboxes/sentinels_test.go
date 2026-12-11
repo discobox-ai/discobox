@@ -370,8 +370,8 @@ func TestASendThatCarriedAnOlderSecretEnvironmentMarksTheDeliveryAgain(t *testin
 
 // A send whose SSH identities are no longer what the bindings give marks the
 // delivery again, as one with an older secret environment does: the pool's
-// signing relay would otherwise keep signing for a key binding that went, or
-// never sign for one added while a create was on its way.
+// proxy would otherwise keep authenticating with a key binding that went, or
+// never with one added while a create was on its way.
 func TestASendThatCarriedOlderSSHIdentitiesMarksTheDeliveryAgain(t *testing.T) {
 	ctx, svc, st, _ := createIntentFixture(t)
 	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {

@@ -95,8 +95,9 @@ type sentinelSend struct {
 	Grants      map[string][]secretroute.Grant
 	Generations map[string]string
 	Metadata    map[string]sandboxconfig.SecretMetadata
-	// SSHIdentities are the sandbox's SSH key bindings, signed for by the
-	// pool's relay rather than delivered as files.
+	// SSHIdentities are the sandbox's SSH key bindings, which the pool's
+	// proxy authenticates with when it terminates the sandbox's SSH, rather
+	// than delivered as files.
 	SSHIdentities map[string]sandboxconfig.SSHIdentity
 }
 

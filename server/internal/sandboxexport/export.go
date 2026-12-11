@@ -138,9 +138,9 @@ type Spec struct {
 	Platform platform.Platform `json:"platform,omitzero"`
 	Manifest model.SandboxManifest
 	// Secrets are bindings, never values (ADR 0123 §1). Each names an
-	// environment variable and the secret it was bound to, by that secret's
-	// name; the destination binds to its own secret of that name or reports
-	// that it has none.
+	// environment variable, or says it is an SSH identity, and the secret it
+	// was bound to, by that secret's name; the destination binds to its own
+	// secret of that name or reports that it has none.
 	Secrets []SecretBinding `json:"secrets,omitempty"`
 }
 
@@ -205,12 +205,26 @@ type Harness struct {
 	Name string `json:"name,omitempty"`
 }
 
-// SecretBinding is one environment variable bound to a named secret.
+// SecretBinding is one use of a named secret: in an environment variable, or
+// as an SSH identity, which delivers none (ADR 26-12-02-744 §4).
+//
+// SSHIdentity and Raw were added without a format version, as Tags was: an
+// older reader ignores them, skips an SSH identity, which names no variable,
+// and binds a raw one by sentinel, as it always did; an archive from before
+// them has neither, and imports as it did.
 type SecretBinding struct {
+	// Env is the variable; empty for an SSH identity.
 	Env string `json:"env"`
 	// Secret is the name of the project secret the variable was bound to on the
 	// source server.
 	Secret string `json:"secret"`
+	// SSHIdentity is a use of an SSH key the pool authenticates with.
+	SSHIdentity bool `json:"sshIdentity,omitempty"`
+	// Raw is the binding's raw delivery (env or file), empty for a sentinel.
+	// It is what the source did, for the destination to say so: an import
+	// binds it by sentinel and warns, since handing a discobox the value
+	// itself is a person's choice there, never an archive's.
+	Raw string `json:"raw,omitempty"`
 }
 
 // Write composes an export: the manifest, then the tree the pool agent produced,

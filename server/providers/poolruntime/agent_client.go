@@ -61,7 +61,10 @@ type poolAgentClient struct {
 	// none, since its decoder refuses a field it does not know, and its
 	// sandbox's origin/HEAD is left unset as before.
 	takesDefaultBranch bool
-	takesSourceSSH     bool
+	// takesSourceSSH is whether it declared it takes a git source's ssh
+	// block (model.Pool.SourceSSH, ADR 26-12-02-744 §3): any other is sent
+	// none, since its decoder refuses a field it does not know.
+	takesSourceSSH bool
 	// takesListAge is whether it declared it takes a pool-sync's
 	// knownPoolsAgeMs (model.Pool.PoolSyncListAge, #1643): any other is sent
 	// the bare set, which is all its decoder accepts.
@@ -84,7 +87,8 @@ type poolAgentClient struct {
 // (model.Pool.SentinelFormPlaces, #1577), and its WebSocket block
 // (model.Pool.SentinelWebSocket, ADR 26-11-06-442); and of a grant, the
 // binding and revision that mark it (model.Pool.SentinelGrantMarks, ADR
-// 26-12-04-514 §2). An agent is sent no route with a block it has not
+// 26-12-04-514 §2); and a route's ssh block with the sandbox's SSH
+// identities (model.Pool.SentinelSSH, ADR 26-12-02-744 §§4-5). An agent is sent no route with a block it has not
 // declared, and no grant mark, since its decoder refuses a field it does not
 // know, and no form place it has not, since it holds a route naming one as a
 // route it cannot read.
@@ -99,7 +103,7 @@ type sentinelShape struct {
 
 // sentinelShapeOf is what a pool's agent last declared it takes.
 func sentinelShapeOf(pool *model.Pool) sentinelShape {
-	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks, ssh: pool.SourceSSH}
+	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks, ssh: pool.SentinelSSH}
 }
 
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
@@ -619,7 +623,7 @@ func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimode
 		req.SecretEnv = poolclient.NewOptNilPoolSandboxUpdateRequestSecretEnv(poolclient.PoolSandboxUpdateRequestSecretEnv(opts.SecretEnv))
 		// Sent with it, empty rather than left out, to a pool that takes it:
 		// a pool keeps what it was last sent of a field left out.
-		if p.takesSourceSSH {
+		if p.takes.ssh {
 			req.SshIdentities = poolclient.NewOptNilPoolSandboxUpdateRequestSshIdentities(poolclient.PoolSandboxUpdateRequestSshIdentities(poolSSHIdentities(opts.SSHIdentities)))
 		}
 		if p.takesSecretMetadata {
@@ -1128,7 +1132,7 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	if len(opts.SecretEnv) > 0 {
 		out.SecretEnv = poolclient.NewOptNilPoolSandboxCreateRequestSecretEnv(poolclient.PoolSandboxCreateRequestSecretEnv(opts.SecretEnv))
 	}
-	if takesSourceSSH && len(opts.SSHIdentities) > 0 {
+	if takes.ssh && len(opts.SSHIdentities) > 0 {
 		out.SshIdentities = poolclient.NewOptNilPoolSandboxCreateRequestSshIdentities(poolclient.PoolSandboxCreateRequestSshIdentities(poolSSHIdentities(opts.SSHIdentities)))
 	}
 	if takesSecretMetadata && len(opts.SecretMetadata) > 0 {

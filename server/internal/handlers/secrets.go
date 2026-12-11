@@ -418,7 +418,7 @@ func agentCredentialPartStatus(req *model.SecretRequest, part model.SecretReques
 		hosts = []string{}
 	}
 	status.SetHosts(hosts)
-	if binding.IsSSHIdentity() {
+	if binding.SSHIdentity {
 		status.SshIdentity = serverapi.NewOptBool(true)
 	} else if binding.Use && binding.EnvName != "" {
 		status.SetEnvVar(serverapi.NewOptString(binding.EnvName))

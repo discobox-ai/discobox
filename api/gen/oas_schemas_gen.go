@@ -740,7 +740,8 @@ func (*AuthorizePoolSandboxStartNoContent) authorizePoolSandboxStartRes() {}
 // each addition stacking on it, and every route list a request carrying it is held to.
 // Ref: #/components/schemas/BoundSecret
 type BoundSecret struct {
-	// The binding is delivered as an SSH agent identity.
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
 	SshIdentity OptBool `json:"sshIdentity"`
 	// An addition, stacking on the binding that delivers envVar as a grant of its own; a request passes
 	// when this or that allows it.
@@ -1769,7 +1770,8 @@ func (s *CreateSandboxBody) SetBindings(val []SandboxBindingInput) {
 // with hosts, routes or policies), a delegate part, or both (ADR 26-11-02-022 §1).
 // Ref: #/components/schemas/CreateSandboxCredentialRequestBody
 type CreateSandboxCredentialRequestBody struct {
-	// The binding is delivered as an SSH agent identity.
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
 	SshIdentity OptBool `json:"sshIdentity"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
@@ -28588,7 +28590,8 @@ func (s *SandboxCreateConfigTags) init() SandboxCreateConfigTags {
 // for a use the variable its sentinel is delivered in.
 // Ref: #/components/schemas/SandboxCredential
 type SandboxCredential struct {
-	// The binding is delivered as an SSH agent identity.
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
 	SshIdentity OptBool `json:"sshIdentity"`
 	// The binding the credential is held under.
 	BindingId string `json:"bindingId"`
@@ -29074,7 +29077,8 @@ func (s *SandboxCredentialRequestDelegate) SetRoutes(val []string) {
 // chose it.
 // Ref: #/components/schemas/SandboxCredentialRequestPartStatus
 type SandboxCredentialRequestPartStatus struct {
-	// The binding is delivered as an SSH agent identity.
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
 	SshIdentity OptBool `json:"sshIdentity"`
 	// The variable the credential is delivered in, once the use part is granted.
 	EnvVar OptString `json:"envVar"`
@@ -35406,7 +35410,8 @@ func (*Secret) updateSecretRes()  {}
 // envVar instead of replacing or shadowing it.
 // Ref: #/components/schemas/SecretBinding
 type SecretBinding struct {
-	// The binding is delivered as an SSH agent identity.
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
 	SshIdentity OptBool               `json:"sshIdentity"`
 	Receipt     OptSecretGrantReceipt `json:"receipt"`
 	// A URL to the JSON Schema for this object.
@@ -37146,7 +37151,8 @@ func (s *SecretReportRule) SetStatuses(val []int) {
 
 // Ref: #/components/schemas/SecretRequest
 type SecretRequest struct {
-	// The binding is delivered as an SSH agent identity.
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
 	SshIdentity OptBool `json:"sshIdentity"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
@@ -38587,7 +38593,8 @@ func (s *SecretRouteMessagePlaceWhen) init() SecretRouteMessagePlaceWhen {
 	return m
 }
 
-// Grants SSH user-authentication signatures for the route's hosts.
+// Grants SSH user authentication with the key on the route's hosts, which the pool performs itself
+// when it terminates the sandbox's SSH to one of them.
 // Ref: #/components/schemas/SecretRouteSSH
 type SecretRouteSSH struct{}
 
@@ -39687,8 +39694,13 @@ type UpdatePoolStatusBody struct {
 	// expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants
 	// sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
 	SentinelGrants OptBool `json:"sentinelGrants"`
-	// The agent accepts public SSH endpoint information for Git sources.
+	// The agent takes a git source's ssh block: its SSH alias and the host keys the client knows for it.
+	// Declared on every report; an agent from before it sends none, and is sent no ssh block.
 	SourceSSH OptBool `json:"sourceSSH"`
+	// The agent takes a sandbox's SSH identities and a sentinel route's ssh block, and its proxy
+	// authenticates with a bound SSH key when it terminates the sandbox's SSH. Declared on every report;
+	// an agent from before it sends none, and is sent neither.
+	SentinelSSH OptBool `json:"sentinelSSH"`
 	// The agent takes a git source's defaultBranch and hands it to the sandbox, whose origin/HEAD names
 	// it. Declared on every report; an agent from before it sends none, and is sent no defaultBranch.
 	SourceDefaultBranch OptBool `json:"sourceDefaultBranch"`
@@ -39806,6 +39818,11 @@ func (s *UpdatePoolStatusBody) GetSentinelGrants() OptBool {
 // GetSourceSSH returns the value of SourceSSH.
 func (s *UpdatePoolStatusBody) GetSourceSSH() OptBool {
 	return s.SourceSSH
+}
+
+// GetSentinelSSH returns the value of SentinelSSH.
+func (s *UpdatePoolStatusBody) GetSentinelSSH() OptBool {
+	return s.SentinelSSH
 }
 
 // GetSourceDefaultBranch returns the value of SourceDefaultBranch.
@@ -39926,6 +39943,11 @@ func (s *UpdatePoolStatusBody) SetSentinelGrants(val OptBool) {
 // SetSourceSSH sets the value of SourceSSH.
 func (s *UpdatePoolStatusBody) SetSourceSSH(val OptBool) {
 	s.SourceSSH = val
+}
+
+// SetSentinelSSH sets the value of SentinelSSH.
+func (s *UpdatePoolStatusBody) SetSentinelSSH(val OptBool) {
+	s.SentinelSSH = val
 }
 
 // SetSourceDefaultBranch sets the value of SourceDefaultBranch.

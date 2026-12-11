@@ -27,12 +27,19 @@ func TestPassphraseProtectedSSHKeyRequiresRawFile(t *testing.T) {
 	if !secret.SSHRawOnly || secret.PublicKey == "" {
 		t.Fatal("missing raw-only marker or public key")
 	}
-	binding := &model.SecretBinding{Use: true, EnvName: model.SSHBindingPrefix + "fixture"}
-	if err := checkRawBinding(binding, secret); err == nil {
-		t.Fatal("passphrase-protected key was offered to the signing relay")
+	binding := &model.SecretBinding{SecretID: "fixture", Use: true}
+	ShapeUse(binding, secret.Type, "SSH_FIXTURE")
+	if !binding.SSHIdentity || binding.EnvName != "" {
+		t.Fatalf("an SSH key bound by sentinel is %+v, want an SSH identity naming no variable", binding)
 	}
-	binding.EnvName = "SSH_FIXTURE"
+	if err := checkRawBinding(binding, secret); err == nil {
+		t.Fatal("passphrase-protected key was offered to the pool to authenticate with")
+	}
 	binding.Raw = sandboxconfig.RawDeliveryFile
+	ShapeUse(binding, secret.Type, "SSH_FIXTURE")
+	if binding.SSHIdentity || binding.EnvName != "SSH_FIXTURE" {
+		t.Fatalf("a raw-file SSH key is %+v, want it in the variable named", binding)
+	}
 	if err := checkRawBinding(binding, secret); err != nil {
 		t.Fatalf("raw file refused: %v", err)
 	}

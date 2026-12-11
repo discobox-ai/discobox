@@ -86,17 +86,31 @@ flowchart LR
   endpoint, under one live delegation — the value itself only under one a
   person let pass it on raw ([below](#a-raw-binding-hands-over-the-value)); it cannot
   inspect or take over other bindings (ADR 26-11-04-389).
-- **Shaped for what it does** (`checkBindingShape`): a use names a variable
+- **Shaped for what it does** (`ShapeUse`, then `checkBindingShape`):
+  `ShapeUse` is the one owner of what a use delivers in, and every writer —
+  create, update, a create's bindings, an approval, an import — calls it. A
+  use of an SSH key by sentinel is an **SSH identity** (`SSHIdentity`, ADR
+  26-12-02-744 §4): no variable (`EnvName` empty; one named is not kept), never
+  raw, refused for a key with a passphrase. Every other use names a variable
   matching `services.EnvVarNamePattern` and not one the discobox runs on
   (`services.RefuseRuntimeEnvVar` over `sandboxconfig.RuntimeEnvVar`: `PATH`,
   `HOME`, `LD_*`, the proxy variables and the like, #1545; a discobox's ask,
   an inline create secret, an import and a harness's declared secret hold
-  it too), a delegation alone names none, and an
+  it too). A raw-file SSH key is delivered in the variable named — the
+  person's, or the request's — and, when none was (an SSH identity request
+  names none, so approving one raw), in `SSH_KEY_<SECRET ID>`, upper-cased.
+  A delegation alone names none, and an
   addition is a use alone, on a sandbox, by sentinel, with or without expiry, however
-  it is written. One plain use binding per target and variable, any number of
-  additions beside it, one delegate binding per target and secret — unique
-  indexes (`idx_secret_binding_plain_use`, `idx_secret_binding_delegate`), a
-  409 on collision. An update may change what it is
+  it is written; an SSH identity may be one. A use fills a **slot**
+  (`model.UseSlot`): its variable, or an SSH identity's key. One plain use
+  binding per target and slot, any number of additions beside it, one
+  delegate binding per target and secret — unique indexes
+  (`idx_secret_binding_variable`, `idx_secret_binding_ssh_identity`,
+  `idx_secret_binding_delegate`), a 409 on collision. Everything that keys
+  uses — the narrowest per slot (`store.EffectiveBindings.UseFor`), additions,
+  assignment rows, a create's duplicates — keys them by slot, so two SSH keys
+  on one discobox never collide, and an SSH identity is never rebound
+  (`replaces` names nothing in its slot: 400). An update may change what it is
   for (`UpdateSecretBinding`): use off takes the variable away; delegate off
   removes everything handed on under it, each recorded and its holders
   marked; delegate on is refused for a binding handed on itself, since no
@@ -483,11 +497,14 @@ the same field. The server never trades a stored key for a token itself (see
 [A retired exchange secret](#a-retired-exchange-secret)).
 
 An SSH credential stores an encrypted OpenSSH private key and its public
-key. An SSH agent identity uses a binding slot scoped to the key, outside the
-environment variable namespace. Its private key resolves only for SSH
-authentication under a standing binding and an SSH route. An explicitly
-approved raw-file binding delivers the key to a file for clients or keys
-the signing relay cannot serve.
+key. An SSH identity fills a slot of its own key (`model.UseSlot`), outside
+the environment variable namespace, on its binding and its assignment row
+(`ssh_identity` on both). Its private key resolves only for SSH
+authentication under a standing binding and an SSH route, to the pool's
+proxy, which authenticates with it when it terminates the sandbox's SSH (ADR
+26-12-02-744 §5). An explicitly approved raw-file binding delivers the key to
+a file, for a key the pool can't use (one with a passphrase) or a session it
+doesn't terminate.
 
 `migrateSecretTypes` (in `internal/database`'s
 `DB.Migrate`, at every startup) handles the retired types: it renames

@@ -37,22 +37,24 @@ func (s *Store) ListSandboxSecrets(ctx context.Context, projectID, sandboxID str
 }
 
 // NewSandboxBinding is a binding built but not stored: a freshly minted
-// sentinel for one variable and secret on one discobox, injected into it like
-// every other (ADR 26-10-27-880). Approving an agent's request and giving a
-// grant at create both bind this way.
-func (s *Store) NewSandboxBinding(ctx context.Context, projectID, sandboxID, envName string, secret *model.Secret) (*model.SandboxSecret, error) {
+// sentinel for one slot and secret on one discobox, injected into it like
+// every other (ADR 26-10-27-880), or for an SSH identity's slot the pool's
+// handle for the key. Approving an agent's request and giving a grant at
+// create both bind this way.
+func (s *Store) NewSandboxBinding(ctx context.Context, projectID, sandboxID string, slot model.UseSlot, secret *model.Secret) (*model.SandboxSecret, error) {
 	format := s.SentinelFormat(ctx, secret)
 	sentinel, err := secretformat.MintSentinel(format)
 	if err != nil {
 		return nil, err
 	}
 	return &model.SandboxSecret{
-		ProjectID: projectID,
-		SandboxID: sandboxID,
-		SecretID:  secret.ID,
-		EnvName:   envName,
-		Sentinel:  sentinel,
-		Format:    format,
+		ProjectID:   projectID,
+		SandboxID:   sandboxID,
+		SecretID:    secret.ID,
+		EnvName:     slot.EnvName,
+		SSHIdentity: slot.SSHKey != "",
+		Sentinel:    sentinel,
+		Format:      format,
 	}, nil
 }
 
@@ -64,7 +66,7 @@ func (s *Store) FindSandboxSecretByEnv(ctx context.Context, projectID, sandboxID
 		return nil, err
 	}
 	var out model.SandboxSecret
-	err = read.Where("project_id = ? AND sandbox_id = ? AND env_name = ?", projectID, sandboxID, envName).First(&out).Error
+	err = read.Where("project_id = ? AND sandbox_id = ? AND env_name = ? AND NOT ssh_identity", projectID, sandboxID, envName).First(&out).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrNotFound
 	}
@@ -248,15 +250,16 @@ func (s *Store) SentinelGenerations(ctx context.Context, projectID string, assig
 
 // SecretMetadata is, per secret-bound variable, what its secret's value
 // records it to be: its scopes and plan (ADR 26-12-03-730). Raw bindings are
-// never delivered into the sandbox, so they have none; nor has a variable
-// whose secret records neither, or is gone. A value that cannot be opened is
+// never delivered into the sandbox, so they have none, and SSH identities
+// deliver no variable; nor has a variable whose secret records neither, or
+// is gone. A value that cannot be opened is
 // left out rather than failing the delivery, as describing a secret does: the
 // metadata is advice to the harness, and the sentinel works without it.
 func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignments []model.SandboxSecret) (map[string]sandboxconfig.SecretMetadata, error) {
 	out := map[string]sandboxconfig.SecretMetadata{}
 	secrets := map[string]*model.Secret{}
 	for _, assignment := range assignments {
-		if assignment.Raw != "" {
+		if assignment.Raw != "" || assignment.SSHIdentity {
 			continue
 		}
 		secret, ok := secrets[assignment.SecretID]
@@ -300,7 +303,7 @@ func (s *Store) sentinelGrants(ctx context.Context, projectID string, assignment
 		return nil, err
 	}
 	grants := []secretroute.Grant{grant}
-	applied, ok := effective.UseFor(assignment.EnvName)
+	applied, ok := effective.UseFor(assignment.UseSlot())
 	// A raw row's sentinel is the handle the pool watches the value itself
 	// by: nothing stacks on it (ADR 26-11-03-329 Deferred). resolveBindings
 	// already leaves an addition beside a raw binding unapplied; the row's

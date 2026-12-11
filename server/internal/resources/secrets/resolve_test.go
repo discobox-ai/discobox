@@ -119,7 +119,7 @@ func mustAssign(t *testing.T, st *store.Store, sandboxID, secretID, sentinel str
 		t.Fatalf("resolve bindings: %v", err)
 	}
 	row := &model.SandboxSecret{ProjectID: "project-1", SandboxID: sandboxID, SecretID: secretID, EnvName: "FOO", Sentinel: sentinel}
-	if applied, ok := effective.UseFor("FOO"); ok {
+	if applied, ok := effective.UseFor(model.UseSlot{EnvName: "FOO"}); ok {
 		row.BindingID = applied.Binding.ID
 	}
 	if err := st.CreateSandboxSecret(ctx, row); err != nil {

@@ -139,10 +139,8 @@ func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, pur
 	if purpose != model.SecretPurposeUse {
 		return credential
 	}
-	credential.SSHIdentity = applied.Binding.IsSSHIdentity()
-	if !credential.SSHIdentity {
-		credential.EnvName = applied.Binding.EnvName
-	}
+	credential.SSHIdentity = applied.Binding.SSHIdentity
+	credential.EnvName = applied.Binding.EnvName
 	credential.Raw = applied.Binding.Raw
 	for _, grant := range append([]store.EffectiveBinding{applied}, applied.Additions...) {
 		held := services.SandboxCredentialGrant{
@@ -228,7 +226,7 @@ func (s *Service) CreateSandboxCredentialRequest(ctx context.Context, poolID str
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity request must name a destination")
 		}
 		if envName != "" {
-			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity is delivered through the SSH agent")
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH key is used by the pool for the discobox's SSH, not delivered in a variable")
 		}
 		if len(hosts) != 0 && len(input.Routes) == 0 && len(input.Policies) == 0 {
 			for i := range use.Routes {

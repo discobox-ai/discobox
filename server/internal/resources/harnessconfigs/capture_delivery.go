@@ -51,8 +51,9 @@ func (s *Service) deliverCaptureAcknowledgment(ctx context.Context, r *model.Har
 	if !superseded {
 		for _, assignment := range assignments {
 			// A raw binding's sentinel is the pool's handle for its value,
-			// never delivered into the sandbox (ADR 26-10-27-840).
-			if assignment.Raw == "" {
+			// never delivered into the sandbox (ADR 26-10-27-840), as an SSH
+			// identity's is for its key.
+			if assignment.Raw == "" && !assignment.SSHIdentity {
 				ack.Sentinels[assignment.EnvName] = assignment.Sentinel
 			}
 		}

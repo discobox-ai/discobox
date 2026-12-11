@@ -944,10 +944,17 @@ and is answered as a 400 about the archive rather than an error about the pool
   private to the discobox (see `pool-agent/DESIGN.md`) rather than the
   source's shared data, and its references' absent.
 - **No secret value ever enters an archive.** Bindings travel as
-  `{env, secret name}`; anonymous secrets (minted from an inline value,
-  referenced only by ID) do not travel at all. On
-  import, each binding resolves against this project's secret of that name, and
-  what cannot be matched is a `Warnings` entry rather than a refusal.
+  `{env, secret name, sshIdentity, raw}` — an SSH identity with no `env`;
+  anonymous secrets (minted from an inline value, referenced only by ID) do
+  not travel at all. On import, each binding resolves against this project's
+  secret of that name and is shaped and checked as a person's create
+  (`resourcesecrets.ShapeChecked`), an SSH identity only of an SSH key. One
+  the archive says was raw is never recreated raw — handing a discobox the
+  value itself is a person's choice here, never an archive's — but by
+  sentinel (an SSH key's as its SSH identity), with a warning naming the
+  `secret bind --raw` that would hand it over again. What cannot be matched or is refused is a
+  `Warnings` entry rather than a refusal, and `Bound` lists an SSH identity
+  as `SSH identity: <secret>`.
 - **Export refuses a running sandbox** here and again in the pool agent. The
   agent is the authority — it can see the container, while this can only see
   what was last reported — and the row-level refusal exists for the message,

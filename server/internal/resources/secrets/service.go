@@ -904,17 +904,10 @@ func (a *approvalWrite) binding(ctx context.Context, txStore *store.Store, secre
 		CreatedBy:  a.actor,
 	}
 	if binding.Use {
-		binding.EnvName = a.req.EnvName
 		if a.req.SSHIdentity != (secret.Type == model.SecretTypeSSHKey) {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity request needs an SSH key")
 		}
-		if a.req.SSHIdentity {
-			if binding.Raw != "" {
-				binding.EnvName = "SSH_KEY_" + strings.ToUpper(secret.ID)
-			} else {
-				binding.EnvName = model.SSHBindingPrefix + secret.ID
-			}
-		}
+		ShapeUse(binding, secret.Type, a.req.EnvName)
 	}
 	if a.approverID != "" {
 		if err := binding.BeforeCreate(nil); err != nil {
@@ -962,7 +955,7 @@ func (s *Service) addBinding(ctx context.Context, txStore *store.Store, txDB *go
 	if err != nil {
 		return nil, err
 	}
-	if applied, ok := effective.UseFor(want.EnvName); ok {
+	if applied, ok := effective.UseFor(want.UseSlot()); ok {
 		if applied.Binding.SecretID != want.SecretID {
 			return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 				"%s already holds another credential in this discobox, so an addition of this one would never apply there; approve with that secret, or ask for another variable", want.EnvName))
@@ -1019,7 +1012,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		// A person's approval has rebound the variable, or been refused,
 		// by now (rebind); this is a discobox's, which never rebinds (ADR
 		// 26-11-19-927 §1).
-		if want.Use && binding.Use && binding.SecretID != want.SecretID && binding.EnvName == want.EnvName {
+		if want.Use && binding.Use && binding.SecretID != want.SecretID && binding.UseSlot() == want.UseSlot() {
 			return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 				"%s already holds another credential in this discobox (binding %s), and only a person rebinds a variable to another secret; approve the request with that secret, or ask for another variable", want.EnvName, binding.ID))
 		}
@@ -1048,7 +1041,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		switch step.Fate {
 		case bindingplan.LosesUse:
 			before := *binding
-			binding.Use, binding.EnvName, binding.Raw = false, "", ""
+			binding.ClearUse()
 			if err := txStore.UpdateSecretBinding(ctx, binding, others); err != nil {
 				return nil, bindingConflict(err)
 			}
@@ -1063,7 +1056,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 	}
 	if keep := byID[plan.Keep]; keep != nil && want.Use {
 		before := *keep
-		keep.EnvName, keep.Routes, keep.ExpiresAt, keep.Raw = want.EnvName, want.Routes, want.ExpiresAt, want.Raw
+		keep.EnvName, keep.SSHIdentity, keep.Routes, keep.ExpiresAt, keep.Raw = want.EnvName, want.SSHIdentity, want.Routes, want.ExpiresAt, want.Raw
 		keep.Receipt = want.Receipt
 		if keep.Receipt != nil {
 			keep.Receipt.BindingID = keep.ID
@@ -1077,7 +1070,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		if before.Use {
 			// The split: the standing binding stays the delegation, and
 			// its use side becomes a binding of its own in its variable.
-			keep.Use, keep.EnvName, keep.Raw = false, "", ""
+			keep.ClearUse()
 		}
 		keep.Routes, keep.ExpiresAt = want.Routes, want.ExpiresAt
 		if err := txStore.UpdateSecretBinding(ctx, keep, change); err != nil {
@@ -1086,17 +1079,18 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		touched = append(touched, before, *keep)
 		if before.Use {
 			split := &model.SecretBinding{
-				ProjectID:  before.ProjectID,
-				SecretID:   before.SecretID,
-				TargetKind: before.TargetKind,
-				TargetID:   before.TargetID,
-				Use:        true,
-				EnvName:    before.EnvName,
-				Routes:     before.Routes,
-				ExpiresAt:  before.ExpiresAt,
-				ParentID:   before.ParentID,
-				RequestID:  before.RequestID,
-				CreatedBy:  before.CreatedBy,
+				ProjectID:   before.ProjectID,
+				SecretID:    before.SecretID,
+				TargetKind:  before.TargetKind,
+				TargetID:    before.TargetID,
+				Use:         true,
+				EnvName:     before.EnvName,
+				SSHIdentity: before.SSHIdentity,
+				Routes:      before.Routes,
+				ExpiresAt:   before.ExpiresAt,
+				ParentID:    before.ParentID,
+				RequestID:   before.RequestID,
+				CreatedBy:   before.CreatedBy,
 			}
 			if err := txStore.CreateSecretBinding(ctx, split, change); err != nil {
 				return nil, bindingConflict(err)
@@ -1186,7 +1180,7 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 	}
 	// A raw binding's sentinel is the pool's handle for the value, never
 	// swapped: its value is handed out only by ResolveSandboxRawSecret.
-	if !r.ok || r.assignment.Raw != "" || r.binding.Raw != "" || sshAuth != (r.secret.Type == model.SecretTypeSSHKey) || (sshAuth && r.secret.SSHRawOnly) {
+	if !r.ok || r.assignment.Raw != "" || r.binding.Raw != "" || sshAuth != r.assignment.SSHIdentity || sshAuth != (r.secret.Type == model.SecretTypeSSHKey) || (sshAuth && r.secret.SSHRawOnly) {
 		return deniedResolution(), nil
 	}
 	now := time.Now().UTC()

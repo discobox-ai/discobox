@@ -350,7 +350,7 @@ func TestARawChildUnderASentinelParentDeliversNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := effective.UseFor("GH"); ok {
+	if _, ok := effective.UseFor(model.UseSlot{EnvName: "GH"}); ok {
 		t.Fatal("a raw child under a sentinel parent applies")
 	}
 	if got, err := svc.ResolveSandboxRawSecret(ctx, testPoolID, testSandboxID, "child-handle"); err != nil || got.Status != model.SecretRequestStatusDenied {
