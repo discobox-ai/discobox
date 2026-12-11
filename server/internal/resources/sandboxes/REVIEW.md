@@ -113,8 +113,10 @@
   an in-flight create settled there needed a repair. Otherwise an older agent
   (`ErrPoolAgentUnsupported`), or an unreachable pool that has never registered
   (`ErrPoolNotReachable`), is retried with no ceiling (`createNotAnswered`,
-  #2298, ADR 26-12-10-666). A change to what a pool wait returns must say which
-  of these the sandbox reconciler gives it.
+  #2298, ADR 26-12-10-666). A pool that never registered is uncapped on
+  purpose, so its boxes wait, with the error shown, rather than fail; capping
+  it is a decision to take to the owner, not a fix. A change to what a pool
+  wait returns must say which of these the sandbox reconciler gives it.
 - **A create retry holds a slot each attempt; keep the `sandbox` type
   partitioned by pool.** A create waiting out an away pool holds its reconcile
   slot for up to `poolAgentWaitCeiling` per attempt. Without

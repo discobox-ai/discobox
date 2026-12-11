@@ -1517,7 +1517,7 @@ attempt that ends with the host still not answering reports the driver's last
 error, `sandbox.ErrPoolNotReachable` for a host that is not there. What the
 sandbox reconciler does with it depends on the pool, as below
 ([sandboxes](../internal/resources/sandboxes/DESIGN.md), ADR 26-12-10-666).
-Only a pool that never registered settles: a created
+A created
 pool whose reconcile or repair fails keeps its runtime and its state, with an
 `ErrorMessage` against the generation, and goes on serving, so a create waits
 it out on the budget and ceiling rather than settling the box with the pool's
