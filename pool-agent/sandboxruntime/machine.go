@@ -1291,10 +1291,17 @@ func (r *MachineSandboxRuntime) newRootFrom(ctx context.Context, sandboxID strin
 	return "", func() {}, nil
 }
 
-// remakeMachine destroys the sandbox's machine and makes a new one, fresh
-// from the driver's base, and records it as made and never started: its
+// remakeMachine destroys the sandbox's machine and makes a new one From the
+// VM named from (a warm image or a plan's snapshot; empty for the driver's
+// base), and records it as made and never started, started from origin: its
 // bootstrap names where the new machine's agent listens. The caller holds
 // the sandbox's power lock.
+//
+// With a warm replacement recorded it destroys only the machine the record
+// names: one by the name with another ID is a replacement's create cut
+// short, and ensureInstance destroys it because the create mark
+// (beginCreate) still stands. Clearing that mark before the record names
+// the new machine would put such a half-made machine in service (#2285).
 func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID, from string, origin StartedFrom) error {
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
