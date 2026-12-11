@@ -1,6 +1,6 @@
 # 26-12-11-469 — The pool console's interactive shell runs on a pty the agent makes, over the exec's pipes
 
-- **Status**: Proposed (would supersede in part
+- **Status**: Accepted (supersedes in part
   [26-12-04-307](26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md):
   §1's "no interactive shell and no terminal", §3's refusal of a console with
   no command or with `tty=true`, and its removal of the CLI's `-t`. The rest
