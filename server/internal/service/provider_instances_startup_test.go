@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -242,4 +243,29 @@ func TestEnsureExistingSandboxProviderInstancesResolvesOnlyWhatIsNewOrChanged(t 
 		t.Fatal(err)
 	}
 	ensure("provider-1")
+}
+
+// The watch for instances other servers create runs only on a database other
+// servers can share: on SQLite nothing else creates one, and it would poll for
+// nothing.
+func TestTheProviderInstanceWatchRunsOnlyOnASharedDatabase(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	appStore, db := newProviderInstanceTestStore(ctx, t)
+	engine := newStartedTestReconcileEngine(ctx, t, db)
+	for _, single := range []bool{true, false} {
+		member, err := cluster.Join(ctx, db.Write, cluster.Options{SingleNode: single})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := New(appStore, engine, Options{Cluster: member, AssetDir: t.TempDir()})
+		svc.watchProviderInstances(ctx)
+		if watching := svc.stopWatchingProviders != nil; watching == single {
+			t.Fatalf("single-node %v: watching %v", single, watching)
+		}
+		if svc.stopWatchingProviders != nil {
+			svc.stopWatchingProviders()
+		}
+		member.Leave()
+	}
 }

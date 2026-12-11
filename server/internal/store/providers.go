@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -26,6 +27,32 @@ func (s *Store) ListSandboxProviderInstances(ctx context.Context, projectID stri
 		Order("created_at ASC").
 		Find(&providers).Error
 	return providers, err
+}
+
+// SandboxProviderInstanceVersion is which version of a provider instance a
+// row holds: enough to tell whether a provider built from it is current,
+// without reading its config.
+type SandboxProviderInstanceVersion struct {
+	ID        string
+	ProjectID string
+	Type      string
+	UpdatedAt time.Time
+}
+
+// ListSandboxProviderInstanceVersions lists every project's provider
+// instances, by version only, in one query: what a server polls to find the
+// instances created or changed through another server.
+func (s *Store) ListSandboxProviderInstanceVersions(ctx context.Context) ([]SandboxProviderInstanceVersion, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var versions []SandboxProviderInstanceVersion
+	err = read.Model(&model.SandboxProviderInstance{}).
+		Select("id", "project_id", "type", "updated_at").
+		Order("project_id ASC, created_at ASC").
+		Find(&versions).Error
+	return versions, err
 }
 
 // CreateSandboxProviderInstance writes a new provider instance, sealing its

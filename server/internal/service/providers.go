@@ -18,6 +18,11 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 // control-plane channels, so a channel fails over to this server within a
 // lease's TTL and a poll, whichever server the provider was created through.
 func (s *Service) watchProviderInstances(ctx context.Context) {
+	if s.options.Cluster.SingleNode() {
+		// No other server can create or change an instance here: the
+		// startup pass and this server's own writes resolve every one.
+		return
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.stopWatchingProviders = func() {

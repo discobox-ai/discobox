@@ -539,7 +539,9 @@ func checkOutcome(ctx context.Context, err error) services.ProviderCheckOutcome 
 // API that would disable or delete it. Its pools are marked instead, so their
 // reconciles retry the resolve with backoff and carry the error.
 func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) error {
-	projects, err := s.store.ListProjects(ctx)
+	// Versions only, in one query: a poll that finds nothing new reads no
+	// config and makes no query per project.
+	versions, err := s.store.ListSandboxProviderInstanceVersions(ctx)
 	if err != nil {
 		return err
 	}
@@ -549,48 +551,48 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 		s.tried = map[string]triedInstance{}
 	}
 	listed := map[string]struct{}{}
-	for i := range projects {
-		project := &projects[i]
-		providers, err := s.store.ListSandboxProviderInstances(ctx, project.ID)
+	for _, version := range versions {
+		listed[version.ID] = struct{}{}
+		tried, ok := s.tried[version.ID]
+		sameVersion := ok && tried.updated.Equal(version.UpdatedAt)
+		if sameVersion && (!tried.failed || time.Now().Before(tried.retryAt)) {
+			continue
+		}
+		// A disabled instance is resolved like an enabled one: its pools
+		// keep working (ADR 26-11-22-507 §1). One whose type this server
+		// cannot build has nothing to resolve, and its pools are not
+		// converged (§2).
+		if !s.sandboxes.SandboxProviderManager().Buildable(version.Type) {
+			continue
+		}
+		provider, err := s.store.GetSandboxProviderInstance(ctx, version.ProjectID, version.ID)
+		if errors.Is(err, apperrors.ErrNotFound) {
+			// Deleted since it was listed.
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		for i := range providers {
-			provider := &providers[i]
-			listed[provider.ID] = struct{}{}
-			tried, ok := s.tried[provider.ID]
-			sameVersion := ok && tried.updated.Equal(provider.UpdatedAt)
-			if sameVersion && (!tried.failed || time.Now().Before(tried.retryAt)) {
+		if _, err := s.sandboxes.SandboxProviderManager().ResolveInstance(ctx, provider); err != nil {
+			backoff := resolveRetry
+			if sameVersion {
+				backoff = min(tried.backoff*2, resolveRetryMax)
+			}
+			s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt, failed: true, retryAt: time.Now().Add(backoff), backoff: backoff}
+			if sameVersion {
+				// Its pools were marked when this version first failed,
+				// and their reconciles retry it with their own backoff.
 				continue
 			}
-			// A disabled instance is resolved like an enabled one: its pools
-			// keep working (ADR 26-11-22-507 §1). One whose type this server
-			// cannot build has nothing to resolve, and its pools are not
-			// converged (§2).
-			if !s.sandboxes.SandboxProviderManager().Buildable(provider.Type) {
-				continue
+			slog.Error("sandbox provider instance did not resolve", "project", provider.ProjectID, "provider", provider.ID, "type", provider.Type, "error", err)
+			if err := s.EnqueueProviderPools(ctx, provider.ProjectID, provider.ID); err != nil {
+				// Tried again on the next run: nothing retries it now.
+				delete(s.tried, provider.ID)
+				return err
 			}
-			if _, err := s.sandboxes.SandboxProviderManager().ResolveInstance(ctx, provider); err != nil {
-				backoff := resolveRetry
-				if sameVersion {
-					backoff = min(tried.backoff*2, resolveRetryMax)
-				}
-				s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt, failed: true, retryAt: time.Now().Add(backoff), backoff: backoff}
-				if sameVersion {
-					// Its pools were marked when this version first failed,
-					// and their reconciles retry it with their own backoff.
-					continue
-				}
-				slog.Error("sandbox provider instance did not resolve", "project", project.ID, "provider", provider.ID, "type", provider.Type, "error", err)
-				if err := s.EnqueueProviderPools(ctx, project.ID, provider.ID); err != nil {
-					// Tried again on the next run: nothing retries it now.
-					delete(s.tried, provider.ID)
-					return err
-				}
-				continue
-			}
-			s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt}
+			continue
 		}
+		s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt}
 	}
 	for id := range s.tried {
 		if _, ok := listed[id]; !ok {
