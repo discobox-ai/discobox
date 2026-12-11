@@ -971,6 +971,21 @@ user waits on every single start.
   missing socket is not an exit by itself: a terminal not up yet has none
   either, and a primary lost with an earlier boot is revived in place, so
   only an exited or failed status answers exit (`liveSocket`).
+- **What a rex run's live state held outlives it for its ended screen.**
+  The `fromLastInput` wait reads the screen's `SentAt` to choose its point,
+  and an ended run's screen is read through the block's linger. A screen
+  served without the input time a shim's would have counts from the run's
+  start, and the wait answers a hook from a turn before the last input. So
+  `CloseBlock` keeps the title, output and input times (`retiredRun`), and a
+  run the agent holds nothing of is refused its ended screen, not served
+  without them. Change what `Manager.Screen` returns for an ended exec and
+  the wait route's point changes with it.
+- **A rex wait ends on the run's end however the agent hears it, and a lost
+  run's never as an exit.** Anything that forgets a rex run's live state
+  (`Run.close`, from `CloseBlock`) ends the waits on it, since the
+  launcher's last watch line can be lost; and a wait whose run ended lost is
+  refused as lost (`awaitRex`), as a shim's lost meanwhile fails. A review
+  found a rex wait outliving its run's end twice.
 
 ## Platform observation
 

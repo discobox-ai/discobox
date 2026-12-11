@@ -71,7 +71,18 @@ type Runtime struct {
 	runs    map[string]*Run
 	// retired are the units whose runs CloseBlock forgot: never taken up
 	// again, so a late call on an ended run cannot keep its state alive.
-	retired map[string]bool
+	// Each keeps what its run's ended screen reports (EndedScreen).
+	retired map[string]retiredRun
+}
+
+// retiredRun is what the agent still holds of a run CloseBlock forgot: what
+// its ended screen reports beside the block's text, as a shim's screen does
+// through its linger. known is false when the agent held no live state of
+// the run, as after an agent restart.
+type retiredRun struct {
+	known            bool
+	title            string
+	outputAt, sentAt time.Time
 }
 
 type session struct {
@@ -107,7 +118,7 @@ func New(cfg Config) *Runtime {
 	if cfg.InRexGroup == nil {
 		cfg.InRexGroup = inUnitGroup(rexUnit)
 	}
-	return &Runtime{cfg: cfg, up: make(chan struct{}), pending: map[string]*pending{}, runs: map[string]*Run{}, retired: map[string]bool{}}
+	return &Runtime{cfg: cfg, up: make(chan struct{}), pending: map[string]*pending{}, runs: map[string]*Run{}, retired: map[string]retiredRun{}}
 }
 
 // wanted reports whether this box asked for rex, and whether that is
@@ -456,11 +467,16 @@ func (r *Runtime) Launch(ctx context.Context, req LaunchRequest) (Launched, erro
 	if result.editor != nil {
 		launched.LineEditor = *result.editor
 	}
+	// A new run of the unit, whatever became of an earlier one. One whose
+	// program could not run ended as it launched: all there is of it is
+	// what it printed saying why, and it was never sent input.
+	r.mu.Lock()
+	delete(r.retired, req.Spec.Unit)
+	if launched.Started == nil {
+		r.retired[req.Spec.Unit] = retiredRun{known: true}
+	}
+	r.mu.Unlock()
 	if launched.Started != nil {
-		// A new run of the unit, whatever became of an earlier one.
-		r.mu.Lock()
-		delete(r.retired, req.Spec.Unit)
-		r.mu.Unlock()
 		_, _ = r.track(req.Spec.Unit, block, req.Spec.SocketPath, int(launched.Started.PID))
 	}
 	return launched, nil
@@ -604,7 +620,15 @@ func (r *Runtime) CloseBlock(unit, block string, linger time.Duration) {
 	r.mu.Lock()
 	run := r.runs[unit]
 	delete(r.runs, unit)
-	r.retired[unit] = true
+	// A run retired before, or one that never ran, keeps what was kept of
+	// it: forgetting it again knows no more.
+	kept := r.retired[unit]
+	if run != nil {
+		run.mu.Lock()
+		kept = retiredRun{known: true, title: run.title, outputAt: run.outputAt, sentAt: run.sentAt}
+		run.mu.Unlock()
+	}
+	r.retired[unit] = kept
 	r.mu.Unlock()
 	if run != nil {
 		run.close()

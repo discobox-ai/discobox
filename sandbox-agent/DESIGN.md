@@ -358,9 +358,18 @@ sequenceDiagram
   (409, for the caller to make again). The agent's own
   client leaves with a close frame, so rex drops it at once rather than
   keeping it a minute for a reconnect.
-- An ended run is refused screen, input and wait as a shim whose socket is
-  gone is (`ErrSessionGone`), and the agent never takes up again a run it
-  retired.
+- An ended run is refused input and wait as a shim whose socket is gone is
+  (`ErrSessionGone`), and the agent never takes up again a run it retired.
+  Its screen stays readable, `Exited`, from its block for a minute after it
+  ended while the block lingers, as a shim serves its screen through its
+  own linger, with the title and output and input times the agent kept of
+  it, which a wait counting from the last input reads. A lost run's is
+  refused (`ErrExecLost`), and so is one the agent kept nothing of, after
+  an agent restart.
+- A run's end reaches a wait however the agent hears it: the launcher sends
+  its watches the end before it exits, and retiring a run ends a wait on it.
+  A wait whose run ended lost is refused as lost, never answered as an
+  exit.
 - Not yet on rex: attach and one-shot attach (`ErrNoAttach`, a 409: the
   console's pane cannot attach to a terminal on rex), signals from the agent, pipe
   execs, and execs that are not terminals.

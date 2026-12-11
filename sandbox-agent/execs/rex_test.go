@@ -28,6 +28,13 @@ type fakeRex struct {
 	// typeErrs fail the typing calls in turn, before any succeeds.
 	typeErrs []error
 	closed   []string
+	// endedScreens are the blocks an ended screen was read from;
+	// endedScreenErr fails each read.
+	endedScreens   []string
+	endedScreenErr error
+	// awaiting, when set, runs inside each wait, which then ends on the
+	// program's exit, as the run's end reaching a wait in flight does.
+	awaiting func()
 	release  int
 	// typedUnreleased counts typing calls made while the launch was still
 	// unreleased: its launcher holding the run's end.
@@ -68,6 +75,16 @@ func (f *fakeRex) Screen(context.Context, rexexec.RunRef, int) (shimruntime.Scre
 	return shimruntime.ScreenText{Rows: 1, Cols: 1, Lines: []string{"x"}}, nil
 }
 
+func (f *fakeRex) EndedScreen(_ context.Context, ref rexexec.RunRef, _ int) (shimruntime.ScreenText, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endedScreens = append(f.endedScreens, ref.Block)
+	if f.endedScreenErr != nil {
+		return shimruntime.ScreenText{}, f.endedScreenErr
+	}
+	return shimruntime.ScreenText{Rows: 1, Cols: 1, Lines: []string{"bye"}, Exited: true}, nil
+}
+
 func (f *fakeRex) Input(_ context.Context, _ rexexec.RunRef, parts []shimruntime.InputPart) ([]byte, error) {
 	return []byte(parts[0].Text), nil
 }
@@ -88,6 +105,10 @@ func (f *fakeRex) Type(_ context.Context, _ rexexec.RunRef, text string) error {
 }
 
 func (f *fakeRex) Await(context.Context, rexexec.RunRef, shimruntime.Await) (shimruntime.AwaitResult, *time.Time, error) {
+	if f.awaiting != nil {
+		f.awaiting()
+		return shimruntime.AwaitResult{Reason: shimruntime.WaitExit}, nil, nil
+	}
 	return shimruntime.AwaitResult{Reason: "quiet"}, nil, nil
 }
 
@@ -549,8 +570,11 @@ func TestStartRexStopsWhatAnEarlierStartLeft(t *testing.T) {
 	}
 }
 
-// An ended run has no terminal: screen, input and wait are refused as a
-// shim's are once its socket is gone, without asking rex.
+// An ended run has no terminal: input and wait are refused as a shim's are
+// once its socket is gone, without asking rex. Its last screen stays
+// readable, as a shim's does for its linger: from the block while it is
+// open, for retireLinger, and refused once the block is closed or the linger
+// is over.
 func TestEndedRexRunIsRefused(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, _ := newRexManager(t, rex)
@@ -559,20 +583,83 @@ func TestEndedRexRunIsRefused(t *testing.T) {
 	if _, err := manager.Start(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	ended, _ := manager.readRuntime(created.ID)
-	code := int64(0)
-	ended.Status, ended.ExitCode, ended.ExitedAt = StatusExited, &code, ptrTime(time.Now())
-	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
-		t.Fatal(err)
+	end := func(status Status, at time.Time) Exec {
+		t.Helper()
+		ended, _ := manager.readRuntime(created.ID)
+		code := int64(0)
+		ended.Status, ended.ExitCode, ended.ExitedAt = status, &code, &at
+		if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+			t.Fatal(err)
+		}
+		return ended
 	}
-	if _, err := manager.Screen(ctx, created.ID, 0); !errors.Is(err, ErrSessionGone) {
-		t.Errorf("screen: %v", err)
-	}
+	ended := end(StatusExited, time.Now())
 	if err := manager.Input(ctx, created.ID, []shimruntime.InputPart{{Text: "x"}}); !errors.Is(err, ErrSessionGone) {
 		t.Errorf("input: %v", err)
 	}
 	if _, err := manager.AwaitTerminal(ctx, created.ID, ShimWait{TimeoutSeconds: 1}); !errors.Is(err, ErrSessionGone) {
 		t.Errorf("wait: %v", err)
+	}
+
+	screen, err := manager.Screen(ctx, created.ID, 0)
+	if err != nil || !screen.Exited || len(screen.Lines) != 1 || screen.Lines[0] != "bye" {
+		t.Fatalf("screen within the linger = %+v, %v", screen, err)
+	}
+	if len(rex.endedScreens) != 1 || rex.endedScreens[0] != ended.BlockID || ended.BlockID == "" {
+		t.Fatalf("ended screen read from %q, want block %q", rex.endedScreens, ended.BlockID)
+	}
+
+	rex.endedScreenErr = &rexexec.Error{Code: "not_found", Message: "no such block"}
+	if _, err := manager.Screen(ctx, created.ID, 0); !errors.Is(err, ErrSessionGone) {
+		t.Errorf("screen of a closed block: %v", err)
+	}
+	rex.endedScreenErr = nil
+
+	end(StatusExited, time.Now().Add(-retireLinger))
+	if _, err := manager.Screen(ctx, created.ID, 0); !errors.Is(err, ErrSessionGone) {
+		t.Errorf("screen past the linger: %v", err)
+	}
+	end(StatusLost, time.Now())
+	if _, err := manager.Screen(ctx, created.ID, 0); !errors.Is(err, ErrExecLost) {
+		t.Errorf("screen of a lost run: %v", err)
+	}
+	if len(rex.endedScreens) != 2 {
+		t.Errorf("rex asked for %d ended screens, want 2: past the linger and lost runs are refused without asking", len(rex.endedScreens))
+	}
+}
+
+// A wait in flight when rex goes away under its run is refused as lost, as
+// one on a shim lost meanwhile fails: the run's end reaches the wait as an
+// exit, but its program did not exit. One whose program exited answers exit.
+func TestAWaitOnARunLostMeanwhileIsRefused(t *testing.T) {
+	for _, status := range []Status{StatusLost, StatusExited} {
+		t.Run(string(status), func(t *testing.T) {
+			rex := &fakeRex{ready: true}
+			manager, _ := newRexManager(t, rex)
+			ctx := context.Background()
+			created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+			if _, err := manager.Start(ctx, created.ID); err != nil {
+				t.Fatal(err)
+			}
+			rex.awaiting = func() {
+				ended, _ := manager.readRuntime(created.ID)
+				ended.Status, ended.ExitedAt = status, ptrTime(time.Now())
+				if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+					t.Error(err)
+				}
+			}
+			result, err := manager.AwaitTerminal(ctx, created.ID, ShimWait{TimeoutSeconds: 5})
+			switch status {
+			case StatusLost:
+				if !errors.Is(err, ErrExecLost) {
+					t.Fatalf("wait on a run lost meanwhile = %+v, %v", result, err)
+				}
+			default:
+				if err != nil || result.Reason != shimruntime.WaitExit {
+					t.Fatalf("wait on a run that exited meanwhile = %+v, %v", result, err)
+				}
+			}
+		})
 	}
 }
 
