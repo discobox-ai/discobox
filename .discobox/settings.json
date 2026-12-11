@@ -5,6 +5,6 @@
     "hooks": "https://github.com/discobox-ai/hooks"
   },
   "features": {
-    "rex": true
+    "rex": false
   }
 }
