@@ -114,7 +114,32 @@ func replaceRoutes(sec *model.Secret, input []apigen.SecretRouteInput) (bool, er
 	if err != nil {
 		return false, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
+	if err := checkSecretRouteKinds(sec); err != nil {
+		return false, err
+	}
 	return changed, nil
+}
+
+// checkSecretRouteKinds refuses routes a secret of its type can never be
+// used on: an SSH key is used only where a route says ssh=auth, and an SSH
+// route is no use to anything but an SSH key. Every binding is held to the
+// same rule (checkSecretPlaces), so a key stored with an HTTP route would be
+// one no binding could use, and nobody told so until a box asked for it.
+// A route naming no host allows nothing, and fits either.
+func checkSecretRouteKinds(sec *model.Secret) error {
+	sshKey := sec.Type == model.SecretTypeSSHKey
+	for _, route := range sec.Routes {
+		if len(route.Hosts) == 0 || (route.SSH != nil) == sshKey {
+			continue
+		}
+		if sshKey {
+			return apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf(
+				"an SSH key is used only on SSH routes, which end in ssh=auth (as in 'github.com ssh=auth'); %q is not one", secretroute.Format(route)))
+		}
+		return apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf(
+			"only an SSH key is used on an SSH route; %q is one, so store an SSH key (type ssh-key) for it", secretroute.Format(route)))
+	}
+	return nil
 }
 
 func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Secret, error) {

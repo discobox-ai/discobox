@@ -970,6 +970,9 @@ func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType s
 		return nil, err
 	}
 	if !ok || len(routes) == 0 {
+		if typed == apiclientgen.CreateSecretBodyTypeSSHKey {
+			return nil, fmt.Errorf("say which hosts the pool may use the SSH key on with --route 'HOST ssh=auth', repeated for more, or --route '* ssh=auth' for any host")
+		}
 		return nil, fmt.Errorf("say where the secret may be sent with --route ROUTE, repeated for more, or --route '*' for anywhere; see --help for a route's form")
 	}
 	body.SetRoutes(apiclientgen.NewOptNilSecretRouteInputArray(routes))
@@ -978,7 +981,7 @@ func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType s
 
 const allowRawFlagUsage = "Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead under a delegation passing it on raw (secret bind --delegate-raw), rather than only a sentinel its pool exchanges"
 
-const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route (repeatable)"
+const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable)"
 
 // secretRoutesFlags reads --route, and --clear-route where the command has
 // it. ok reports whether either was given; --clear-route is an empty list,

@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -75,7 +76,10 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		readable := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == secret.ID })
 		var refused []section
 		switch {
-		// Held elsewhere first: nothing done to the secret changes that.
+		// The wrong kind first: no route or lifetime makes it answer.
+		case wrongKind(secret, req) != "":
+			refused = []section{refusal(secret, wrongKind(secret, req))}
+		// Held elsewhere next: nothing done to the secret changes that.
 		case heldElsewhere(req, held, secret.ID):
 			holding := heldSecret(secrets, holder)
 			known := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == holding.ID })
@@ -152,8 +156,9 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		}
 	}
 	// A variable held by a secret takes only that secret, which a new one
-	// never is.
-	newAllowed := req.Use == nil || !pinned
+	// never is. An SSH key is not a line typed here: it is stored on its own
+	// first (sshKeyHowTo), and then picked.
+	newAllowed := (req.Use == nil || !pinned) && !req.SSHIdentity
 	// enterNew opens the new-credential card; ghLogin fills it in with this
 	// machine's gh login. Either way what comes back is the one new answer.
 	enterNew := func(command []string) func() tea.Cmd {
@@ -291,6 +296,9 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 	m.offerDenyWithMessage(d, req)
 	d.titleRight = "approval"
 	d.body = m.credentialSentence(req)
+	if req.SSHIdentity {
+		d.body += "\n\n" + sshKeyHowTo(req)
+	}
 	d.refreshSections = func() {
 		ans, why := answer(f)
 		d.formActions[0].enabled = why == ""
@@ -347,4 +355,37 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 	m.withRawRequest(d, req)
 	m.dialog = d
 	return nil
+}
+
+// wrongKind says why secret cannot answer req whatever its routes: an SSH
+// identity request takes an SSH key, and any other request anything but one.
+// The server refuses either; the picker says so before anything is sent.
+// A secret of no known type, one this window cannot read, is the server's to
+// judge.
+func wrongKind(secret Secret, req CredentialRequest) string {
+	sshKey := secret.Type == "ssh-key"
+	switch {
+	case secret.Type == "":
+		return ""
+	case req.SSHIdentity && !sshKey:
+		return "the box asked for an SSH key, which the pool authenticates with, and this is not one"
+	case !req.SSHIdentity && sshKey:
+		return "this is an SSH key, which the pool authenticates with on SSH alone; the box asked for a value to send"
+	}
+	return ""
+}
+
+// sshKeyHowTo is how a person stores an SSH key for an SSH identity request:
+// a private key is no line to type on a card, so it is stored with the CLI,
+// held to SSH routes, and then picked here. The command is one to paste, and
+// the request's hosts are the box's words: a route host may hold quotes and
+// shell punctuation, so one is put in only when it is a plain host name
+// (sandboxconfig.SSHHostToken), and HOST stands in for anything else.
+func sshKeyHowTo(req CredentialRequest) string {
+	host := "HOST"
+	if hosts := newCredentialHosts(req); len(hosts) > 0 && sandboxconfig.SSHHostToken(hosts[0]) {
+		host = hosts[0]
+	}
+	return "To answer with a key the project does not hold yet, store it first, then pick it here:\n" +
+		"discobox secret create --name NAME --type ssh-key --token \"$(cat KEY_FILE)\" --route '" + host + " ssh=auth'"
 }
