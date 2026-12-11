@@ -101,8 +101,8 @@ func PrepareCertificates(opts PrepareOptions) (*PreparedCertificates, error) {
 }
 
 // LoadCertificateBundle loads previously prepared certificate material,
-// creating what is missing and reissuing a server certificate that does not
-// cover 127.0.0.1 and localhost.
+// creating what is missing, reissuing anything within 30 days of expiry, and
+// reissuing a server certificate that does not cover 127.0.0.1 and localhost.
 func LoadCertificateBundle(dir string) (*CertificateBundle, error) {
 	return ensureBundle(dir, []string{"127.0.0.1", "localhost"}, 10*365*24*time.Hour, 30*24*time.Hour)
 }

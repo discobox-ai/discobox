@@ -513,12 +513,13 @@ silently downgrading its transport.
 The bytes a client sends in the same write as its upgrade request are the other
 property this path has to hold. `net/http` parses the request with a buffered
 reader, so that payload is already off the wire when the handler runs, and
-stock `goproxy` takes the connection from `Hijack` while dropping the reader
+`goproxy` before v1.9.2 takes the connection from `Hijack` while dropping the reader
 beside it — after which it relays from the raw connection and those bytes reach
 nobody, hanging both ends. The `replace` in the root `go.mod` points at a fork
 that forwards them, on the plain HTTP path this proxy uses and on the MITM path
 alike; `TestHTTPProxyUpgradeEarlyClientBytes` sends a request and a payload in
-one write and is what says whether the fork is still needed. Upstream fixed
+one write and is what says whether the fork's replay is still needed; the fork
+carries other fixes too, which the `replace`'s comment lists. Upstream fixed
 both halves in v1.9.2 (elazarl/goproxy#805), after the v1.9.0 the fork is
 based on. The fork also relays validated HTTP/1.1 application upgrades
 (#2110), which upstream added in v1.9.5 (elazarl/goproxy#816).
