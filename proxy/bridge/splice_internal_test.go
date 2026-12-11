@@ -194,6 +194,23 @@ func TestSpliceDrainsTheClientAtTheBound(t *testing.T) {
 	client, local := tcpPair(t)
 	bridgeSide, pool := tcpPair(t)
 
+	// Pin the buffers on both sides of the bridge small, and send more than
+	// they hold, so the send blocks until the bound frees it and what is left
+	// for spliceDrain to read is small. Left to autotune, the buffers hold
+	// only a few MiB of a send big enough to be sure to block, and the rest
+	// (about 30 MiB) does not always drain within spliceDrain on a loaded
+	// runner under -race (#2373).
+	const buffer = 64 << 10
+	for _, conn := range []net.Conn{client, local, bridgeSide, pool} {
+		tcp := conn.(*net.TCPConn)
+		if err := tcp.SetReadBuffer(buffer); err != nil {
+			t.Fatal(err)
+		}
+		if err := tcp.SetWriteBuffer(buffer); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -206,12 +223,16 @@ func TestSpliceDrainsTheClientAtTheBound(t *testing.T) {
 	_, _ = pool.Write([]byte("refused"))
 	_ = pool.(*net.TCPConn).CloseWrite()
 
-	// More than the loopback buffers on both sides of the bridge hold, so the
-	// send blocks until the bound frees it.
 	_ = client.SetWriteDeadline(time.Now().Add(spliceLinger + 10*time.Second))
-	_, sendErr := client.Write(make([]byte, 32<<20))
+	start := time.Now()
+	_, sendErr := client.Write(make([]byte, 2<<20))
 	if sendErr != nil {
 		t.Fatalf("client send error = %v, want the send drained at the bound", sendErr)
+	}
+	// The bound is spliceLinger after splice sees the pool side end, a moment
+	// either side of the send starting.
+	if held := time.Since(start); held < spliceLinger/2 {
+		t.Fatalf("client send completed after %v, want it held until the bound at spliceLinger (%v)", held, spliceLinger)
 	}
 	_ = client.(*net.TCPConn).CloseWrite()
 
