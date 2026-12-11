@@ -87,3 +87,14 @@
   with its cost named"). This client reads it through
   `pkg/agentsummary` (`sandboxGitStatus`), whose local struct tolerates a new
   field; keep it that way, and never swap the generated type back in.
+
+- **A test that takes a write still pending after a timeout as blocked checks
+  it stayed blocked.** `fillAttachInput` calls a write blocked once it has run
+  200ms, but under `-race` on a loaded runner it can be merely slow, or the
+  kernel can take more bytes for a peer that never reads, and finish while
+  the test asserts on a backed-up end. An attach keepalive then judged an
+  idle end and called the never-reading server dead (#2387). Check the
+  returned write is still pending once the window ends, and try again on a
+  fresh connection when it is not, failing on a write that ended in an error.
+  A longer timeout is no fix: it still cannot tell a slow write from a blocked
+  one, so it only makes the slip rarer and every run slower.

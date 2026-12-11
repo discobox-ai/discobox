@@ -253,8 +253,13 @@ func TestAttachWebSocketKeepaliveSurvivesPausedReader(t *testing.T) {
 
 // fillAttachInput writes input frames until one stays blocked: the server has
 // stopped reading, as the sandbox agent does while the command is not reading
-// its stdin, and the client's write now holds the websocket's one writer.
-func fillAttachInput(t *testing.T, frames *websocketAttachFrames) {
+// its stdin, and the client's write now holds the websocket's one writer. It
+// returns that write's result. The write can still finish later, and the
+// input is then no longer backed up: a write pending 200ms may only have been
+// slow (a loaded -race runner), or the kernel may take more bytes for a peer
+// that never reads. A test checks the write is still pending once it has
+// asserted on a backed-up end.
+func fillAttachInput(t *testing.T, frames *websocketAttachFrames) <-chan error {
 	t.Helper()
 	chunk := make([]byte, 64*1024)
 	for {
@@ -266,8 +271,24 @@ func fillAttachInput(t *testing.T, frames *websocketAttachFrames) {
 				t.Fatalf("input write failed before backing up: %v", err)
 			}
 		case <-time.After(200 * time.Millisecond):
-			return
+			return done
 		}
+	}
+}
+
+// stillBackedUp reports whether the input write fillAttachInput left blocked
+// is still pending. One that finished without an error was only slow or let
+// through, and the window proved nothing; one that failed is a failure.
+func stillBackedUp(t *testing.T, pending <-chan error) bool {
+	t.Helper()
+	select {
+	case err := <-pending:
+		if err != nil {
+			t.Fatalf("backed-up input write failed: %v", err)
+		}
+		return false
+	default:
+		return true
 	}
 }
 
@@ -275,7 +296,41 @@ func fillAttachInput(t *testing.T, frames *websocketAttachFrames) {
 // socket and the client's input write blocks holding the writer. The server is
 // alive; the keepalive's own ping, which cannot take the writer, must not call
 // it dead.
+//
+// The claim holds only while the input stays backed up. A blocked write that
+// finishes during the window (fillAttachInput) leaves the client idle, and a ping then unanswered
+// by a server that never reads is the keepalive's designed verdict, not this
+// test's failure: such a window proves nothing, and the test tries again on a
+// fresh connection until one window stays backed up throughout.
 func TestAttachWebSocketKeepaliveSurvivesBackedUpInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		if ctx.Err() != nil {
+			t.Fatalf("input never stayed backed up through a keepalive window in %d attempts", attempt-1)
+		}
+		backedUp, probeErr, keepaliveErr := keepaliveBehindBackedUpInput(ctx, t)
+		if !backedUp {
+			t.Logf("attempt %d: the blocked input write finished during the window; trying again", attempt)
+			continue
+		}
+		// A timing probe sends no ping behind the blocked write either.
+		if !errors.Is(probeErr, execstream.ErrProbeSkipped) {
+			t.Fatalf("probe while input was backed up: %v, want %v", probeErr, execstream.ErrProbeSkipped)
+		}
+		if keepaliveErr != nil {
+			t.Fatalf("keepalive declared a live peer dead while its input was backed up: %v", keepaliveErr)
+		}
+		return
+	}
+}
+
+// keepaliveBehindBackedUpInput backs up a fresh attach's input against a
+// server that never reads, then runs a timing probe and the keepalive for a
+// window. backedUp reports whether the blocked input write was still pending
+// when the whole window ended, so the results describe a backed-up end.
+func keepaliveBehindBackedUpInput(ctx context.Context, t *testing.T) (backedUp bool, probeErr, keepaliveErr error) {
+	t.Helper()
 	releaseServer := make(chan struct{})
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		socket, err := websocket.Accept(w, r, nil)
@@ -289,8 +344,6 @@ func TestAttachWebSocketKeepaliveSurvivesBackedUpInput(t *testing.T) {
 	defer server.Close()
 	defer close(releaseServer)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
 	socket, response, err := websocket.Dial(ctx, "ws"+server.URL[len("http"):], nil)
 	if response != nil && response.Body != nil {
 		defer response.Body.Close()
@@ -303,36 +356,67 @@ func TestAttachWebSocketKeepaliveSurvivesBackedUpInput(t *testing.T) {
 
 	// The session's read waits the whole time, as it does behind an exec.
 	go func() { _, _ = frames.ReadFrame() }()
-	fillAttachInput(t, frames)
+	pending := fillAttachInput(t, frames)
 
-	// A timing probe sends no ping behind the blocked write either.
-	if err := frames.Probe(ctx); !errors.Is(err, execstream.ErrProbeSkipped) {
-		t.Fatalf("probe while input was backed up: %v, want %v", err, execstream.ErrProbeSkipped)
-	}
+	probeErr = frames.Probe(ctx)
 	pingCtx, stopPing := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stopPing()
-	if err := frames.watch.Keepalive(pingCtx, socket, 10*time.Millisecond, 30*time.Millisecond); err != nil {
-		t.Fatalf("keepalive declared a live peer dead while its input was backed up: %v", err)
+	keepaliveErr = frames.watch.Keepalive(pingCtx, socket, 10*time.Millisecond, 30*time.Millisecond)
+	if ctx.Err() != nil {
+		// The test's deadline cut the window short.
+		return false, probeErr, keepaliveErr
 	}
+	return stillBackedUp(t, pending), probeErr, keepaliveErr
 }
 
 // The server pings the client while the client's input is backed up behind a
 // command not reading it. The client's automatic pong cannot take the writer
-// held by that input write, and must not end the attach.
+// held by that input write, and must not end the attach. As above, a window
+// whose input write finished proves nothing (the pong was simply sent), and
+// the test tries again on a fresh attach.
 func TestAttachWebSocketServerPingSurvivesBackedUpInput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		if ctx.Err() != nil {
+			t.Fatalf("input never stayed backed up through the server's ping in %d attempts", attempt-1)
+		}
+		if serverPingBehindBackedUpInput(ctx, t) {
+			return
+		}
+		t.Logf("attempt %d: the blocked input write finished before the pong's writer deadline; trying again", attempt)
+	}
+}
+
+// serverPingBehindBackedUpInput has the server ping a fresh attach whose input
+// is backed up, checks the attach read outlives the automatic pong's five
+// seconds, then lets the server read again. It reports whether the blocked
+// input write was still pending when those five seconds ended, so the attempt
+// tested a pong behind it.
+func serverPingBehindBackedUpInput(ctx context.Context, t *testing.T) (backedUp bool) {
+	t.Helper()
 	ping := make(chan struct{})
 	resumeReading := make(chan struct{})
+	attemptDone := make(chan struct{}) // releases a server left waiting by an attempt that proved nothing
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		socket, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer socket.CloseNow()
-		<-ping
+		select {
+		case <-ping:
+		case <-attemptDone:
+			return
+		}
 		pingCtx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
 		_ = socket.Ping(pingCtx) // the pong is never read: the server is not reading
 		cancel()
-		<-resumeReading
+		select {
+		case <-resumeReading:
+		case <-attemptDone:
+			return
+		}
 		// The command takes its input again, and writes some output.
 		conn := websocket.NetConn(r.Context(), socket, websocket.MessageBinary)
 		drained := make(chan struct{})
@@ -344,9 +428,8 @@ func TestAttachWebSocketServerPingSurvivesBackedUpInput(t *testing.T) {
 		<-drained
 	}))
 	defer server.Close()
+	defer close(attemptDone)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
 	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
 	conn, err := app.openSandboxExecAttach(ctx, "project-1", "sandbox-1", "exec-1", false)
 	if err != nil {
@@ -363,17 +446,24 @@ func TestAttachWebSocketServerPingSurvivesBackedUpInput(t *testing.T) {
 		}
 		read <- err
 	}()
-	fillAttachInput(t, frames)
+	pending := fillAttachInput(t, frames)
 	close(ping)
 
 	// coder/websocket gives the automatic pong 5s to take the writer.
 	select {
 	case err := <-read:
-		t.Fatalf("attach read ended while input was backed up: %v", err)
+		if stillBackedUp(t, pending) {
+			t.Fatalf("attach read ended while input was backed up: %v", err)
+		}
+		return false
 	case <-time.After(6 * time.Second):
+	}
+	if !stillBackedUp(t, pending) {
+		return false
 	}
 	close(resumeReading)
 	if err := <-read; err != nil {
 		t.Fatalf("attach read after input drained: %v", err)
 	}
+	return true
 }
