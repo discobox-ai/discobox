@@ -422,14 +422,18 @@ func TestOrphanedCommandIsEndedOnlyWhileItIsStillThatCommand(t *testing.T) {
 		}
 		return id
 	}
-	orphan := func(t *testing.T, pid int, identity string) unitState {
+	orphanAs := func(t *testing.T, status Status, pid int, identity string) unitState {
 		t.Helper()
 		started := time.Now().UTC()
 		runtimePath := filepath.Join(dir, fmt.Sprintf("%d.json", pid))
-		if err := writeRuntime(runtimePath, Exec{ID: "ex", Status: StatusRunning, PID: int64(pid), ProcessIdentity: identity, StartedAt: &started}); err != nil {
+		if err := writeRuntime(runtimePath, Exec{ID: "ex", Status: status, PID: int64(pid), ProcessIdentity: identity, StartedAt: &started}); err != nil {
 			t.Fatal(err)
 		}
 		return unitState{RuntimePath: runtimePath}
+	}
+	orphan := func(t *testing.T, pid int, identity string) unitState {
+		t.Helper()
+		return orphanAs(t, StatusRunning, pid, identity)
 	}
 
 	other := start(t)
@@ -474,6 +478,23 @@ func TestOrphanedCommandIsEndedOnlyWhileItIsStillThatCommand(t *testing.T) {
 	waitUntil(t, "the orphaned command to be killed", func() bool {
 		return sessionGone(command.Process.Pid)
 	})
+
+	// A record the agent already demoted to lost, the shim having gone first:
+	// lost is the shim's end, not the command's, which is still to be ended.
+	lost := start(t)
+	endOrphanedCommand(orphanAs(t, StatusLost, lost.Process.Pid, identity(t, lost.Process.Pid)))
+	waitUntil(t, "the lost record's command to be killed", func() bool {
+		return sessionGone(lost.Process.Pid)
+	})
+
+	// One whose command recorded its own end is left alone: its pid may be
+	// someone else's by now.
+	exited := start(t)
+	endOrphanedCommand(orphanAs(t, StatusExited, exited.Process.Pid, identity(t, exited.Process.Pid)))
+	time.Sleep(100 * time.Millisecond)
+	if sessionGone(exited.Process.Pid) {
+		t.Fatal("the session of a command that recorded its own exit was killed")
+	}
 }
 
 // contractAgent is one lifetime of an agent: a unit manager, the exec manager
