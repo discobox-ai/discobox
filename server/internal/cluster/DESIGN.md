@@ -64,4 +64,6 @@ flowchart LR
   pin pooled connections.
 - **Clocks.** Expiry uses each server's own clock, as the engine's claims do.
   A holder gives up a lease a third of a TTL (5s) before it expires, so the
-  servers' clocks must agree to within that.
+  servers' clocks must agree to within that, and no server may be frozen (a
+  suspended VM, a stopped process) past a hold: it would act on leases it no
+  longer holds before it notices.

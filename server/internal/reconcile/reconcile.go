@@ -110,8 +110,8 @@ type Options struct {
 	// SingleNode clears every claim at startup, restoring instant recovery of
 	// rows claimed by a previous crashed run instead of waiting out leases. It
 	// also turns off the lapse fence: a claim not renewed in time no longer
-	// cancels its run, and a renewal waits as long as the database makes it
-	// (behind a long write on SQLite's one write connection). Safe only when
+	// cancels its run, and renewals timed out behind a long write (SQLite's
+	// one write connection) are tried again and cancel nothing. Safe only when
 	// no other process shares the database (e.g. embedded SQLite): with
 	// another, both would clear live claims and run past lapsed ones.
 	SingleNode bool
