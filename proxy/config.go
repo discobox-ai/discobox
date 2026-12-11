@@ -141,11 +141,12 @@ type CacheConfig struct {
 
 // RecordingConfig controls audit persistence.
 //
-// Both queues are bounded and drop rather than block, so their depth is the
+// The queues are bounded and drop rather than block, so their depth is the
 // burst the proxy can absorb before the audit log develops holes. QueueSize
-// buffers the HTTP and SOCKS rows shared by the whole proxy and is sized
-// generously. StreamQueueSize is per upgraded stream and buffers raw payload
-// chunks, so its depth multiplies by both chunk size and concurrent streams.
+// buffers the HTTP and SOCKS rows shared by the whole proxy, and sizes the
+// DNS lookups' own queue alike, and is sized generously. StreamQueueSize is
+// per upgraded stream and buffers raw payload chunks, so its depth multiplies
+// by both chunk size and concurrent streams.
 type RecordingConfig struct {
 	// SweepGate, when set, is waited on before the retention sweeper's first
 	// pass, and before the columns this schema retired are dropped, until it

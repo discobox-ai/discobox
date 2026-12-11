@@ -1074,7 +1074,7 @@ const portProbeUserAgent = "discobox-sandbox-agent (port probe)"
 //
 // net/http parses the request with a bufio.Reader, so anything that arrives in
 // the same segment is already in that buffer when the handler runs. Upstream
-// goproxy hijacks the connection and throws that reader away, then relays from
+// goproxy before v1.9.2 hijacks the connection and throws that reader away, then relays from
 // the raw connection — so without the replay the discobox-ai/goproxy fork adds
 // to hijackConnection (websocket.go), those bytes reach nobody: the origin waits
 // for a request it will never see and the client waits for an answer to it.
