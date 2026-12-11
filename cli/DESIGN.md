@@ -2072,7 +2072,9 @@ session, `pkg/execstream/client`.
   minutes on Linux defaults, and only then does a resumable attach reconnect;
   behind a paused consumer, it is found once the consumer reads again and
   that grace has passed. The
-  30s/10s constants bound detection only for an idle attach.
+  30s/10s constants bound detection only for an idle attach whose agent has
+  answered a ping since its reads last stopped; until then the grace above
+  comes first.
 - Everything the session does to this machine goes through `client.Console`:
   raw mode, terminal size, signal delivery, stopping and resuming, and putting
   the display back. The real one is `client.OSConsole`; it is the seam that lets
