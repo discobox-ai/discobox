@@ -1821,6 +1821,12 @@ type agentDriver struct {
 	// has killed the machine, which then reads stopped.
 	killHangs    chan struct{}
 	killHangsOff chan struct{}
+	// killReached, when set, is a best-effort signal that a forced stop has
+	// reached the driver, sent before killHangs blocks it, so a test acts when
+	// the stop is reached rather than after a fixed time. The send does not
+	// block: a stop that arrives while an earlier signal is unread sends none,
+	// so a test must not count one signal per stop.
+	killReached chan struct{}
 	// applyGaps is how many applies reach a guest whose init is not running
 	// for a moment, as one archil's supervisor is about to run again: each
 	// fails with machine.ErrGuestNotRunning, and runs nothing.
@@ -2222,6 +2228,12 @@ func (m *agentMachine) Shutdown(ctx context.Context, reboot bool) error {
 }
 
 func (m *agentMachine) Kill(ctx context.Context) error {
+	if reached := m.driver.killReached; reached != nil {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+	}
 	if hang := m.driver.killHangs; hang != nil {
 		<-hang
 	}
