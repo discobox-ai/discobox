@@ -255,8 +255,12 @@ string
   by `/` (`api.github.com/a/**,/b`). Each is matched against the whole
   request path, segment by segment: `*` is exactly one segment, `**` (only as
   the last) zero or more, anything else literal, compared ignoring case
-  (`/repos/acme/**` also allows `/Repos/ACME/...`). Absent is any path. A
+  (`/repos/acme/**` also allows `/Repos/ACME/...`). Trailing dots and spaces
+  count, so `/admin/**` does not allow `/admin./x`. Absent is any path. A
   `:port` in a host is dropped, so a host is every port of it.
+  A request is held to every way an upstream may read its path, such as
+  decoded or not, with `;` parameters dropped, decoded twice, or with `\` as
+  `/`; and one whose path is longer than **16 KiB** carries no credential.
 - `graphql=OPS[:FIELDS]`: the GraphQL operation types allowed (`query`,
   `mutation`, `subscription`, comma-separated), and optionally the root fields
   every operation may select, each optionally ending in `*`. The document is
