@@ -1,6 +1,9 @@
 # 26-12-04-307 — The pool console runs one command, with no terminal
 
-- **Status**: Accepted
+- **Status**: Accepted; superseded in part by
+  [26-12-11-469](26-12-11-469-the-pool-consoles-interactive-shell-runs-on-a-pty-the-agent-makes-over-the-execs-pipes.md)
+  (§1's "no interactive shell and no terminal", §3's refusal of a console
+  with no command or with `tty=true`, and the removal of `-t`)
 - **Date**: 2026-12-04
 - **Decided by**: the owner, on [#2068](https://github.com/discobox-ai/discobox/issues/2068),
   2026-12-04: one-off commands only (the issue's option (a)), then no
