@@ -1356,7 +1356,11 @@ flowchart LR
   supervisor runs systemd again within seconds of its ending, which the halt
   before every stop and some fresh boots cause. So `place` waits, up to a
   minute each time (`guestInitWait`), for a command to run in the guest, and
-  places again, three times at most. Only an init that stays gone, or a
+  places again, three times at most. An apply that systemd ended or
+  re-executed under (its job canceled, its bus dropped; #2287) is placed
+  again the same way, since an apply run again converges, and fails the
+  start as it is when every try is cut short: the init answered, so the
+  guest is not lost. Only an init that stays gone, or a
   system bus refused after apply's own wait for it, is recorded as lost
   (`machineRecord.GuestRepairNeeded`, logged with its cause), and every
   later start refuses the sandbox with the repair it needs

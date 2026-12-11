@@ -290,6 +290,17 @@
   recorded, where the transient error is retried. A tree's group waits for
   its layers and cancels nothing; only `Apply`'s cancels, after it holds the
   first real error.
+- **`provision apply`'s last line on a failed `systemctl` step is read by
+  the pool.** `applyDeliveredBundles` ends on `discobox-provision:
+  systemctl <args>: <err>`, with nothing after it, and nothing but
+  systemctl's own stderr above it; a machine pool takes a canceled job or a
+  dropped bus above that line as systemd ending or re-executing under apply,
+  and places again (`applyInitCutShort` in `pool-agent/sandboxruntime`,
+  #2287). Keep the line's prefix, its place last, and the path's stderr
+  systemctl's alone. Why: a reworded line, or other output in it, turns that
+  retry back into a failed start, or makes it fire on something else, with
+  no test failing, and the pool meets every agent version a box's pins still
+  name.
 
 - **A machine's name is its agent's to keep, at every wiring, and never
   fails it.** The pool places no name: `nameMachine` writes `/etc/hostname`

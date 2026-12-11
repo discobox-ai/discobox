@@ -3,6 +3,7 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -38,6 +39,103 @@ func TestAStartWaitsOutAMomentWithoutTheGuestsInit(t *testing.T) {
 	if err := r.StartSandbox(ctx, "sbx_40", nil); err != nil {
 		t.Fatalf("the next start: %v", err)
 	}
+}
+
+// A start whose apply the guest's systemd ends or re-executes under (#2287)
+// places again once the init answers: the start succeeds, the retry is
+// logged, and the guest is not recorded lost. archil's supervisor runs an
+// ended systemd again within seconds, and its job then reads canceled; a
+// dpkg recovery configuring systemd re-executes it, and the bus drops.
+func TestAStartWhoseApplyTheGuestsInitEndsUnderIsPlacedAgain(t *testing.T) {
+	for i, stderr := range []string{
+		"Job for discobox-wire-in-place.service canceled.",
+		"Reload daemon failed: Transport endpoint is not connected",
+		"D-Bus connection terminated while waiting for jobs",
+	} {
+		t.Run(stderr, func(t *testing.T) {
+			logged := captureLog(t)
+			id := fmt.Sprintf("sbx_45%d", i)
+			f, inst := freezeFixture(t, nil, id)
+			ctx := context.Background()
+			r := f.runtime
+			if err := r.StopSandbox(ctx, id, nil); err != nil {
+				t.Fatal(err)
+			}
+			f.driver.takeEvents(inst.Name)
+			f.driver.applyInitEndsStderr = stderr
+			f.driver.applyInitEnds.Store(1)
+			if err := r.StartSandbox(ctx, id, nil); err != nil {
+				t.Fatalf("start whose apply the guest's init ended under: %v", err)
+			}
+			events := f.driver.takeEvents(inst.Name)
+			cut := slices.Index(events, "apply under an ending init")
+			if cut < 0 || !slices.Contains(events[cut+1:], "apply") {
+				t.Fatalf("events %v: want the apply the init ended under, then an apply that ran", events)
+			}
+			requireGuestRepair(t, r, id, false)
+			if line := logged.String(); !strings.Contains(line, "ended or re-executed under provision apply") || !strings.Contains(line, "placing it again") {
+				t.Fatalf("the retry is not logged: %q", line)
+			}
+		})
+	}
+}
+
+// An apply the guest's systemd ends under at every placement fails the start
+// with apply's own failure once place has tried guestInitPlacements times,
+// and records nothing lost: the init answered each time.
+func TestAnApplyCutShortAtEveryPlacementFailsTheStart(t *testing.T) {
+	f, inst := freezeFixture(t, nil, "sbx_46")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_46", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents(inst.Name)
+	f.driver.applyInitEnds.Store(guestInitPlacements)
+	err := r.StartSandbox(ctx, "sbx_46", nil)
+	if err == nil || !strings.Contains(err.Error(), "Job for discobox-wire-in-place.service canceled.") || strings.Contains(err.Error(), "admin box repair") {
+		t.Fatalf("start whose every apply was cut short = %v, want apply's failure, with no repair", err)
+	}
+	if got := countEvents(f.driver.takeEvents(inst.Name), "apply under an ending init"); got != guestInitPlacements {
+		t.Fatalf("applies cut short = %d, want %d", got, guestInitPlacements)
+	}
+	requireGuestRepair(t, r, "sbx_46", false)
+}
+
+// Only apply's own systemctl step failing on a canceled job or a dropped
+// bus is its init cut short: the same words in an apply that failed on
+// anything else, as a feature or a dead mount printed them, are not, and
+// that failure is returned as it is.
+func TestApplyInitCutShortReadsOnlyApplysFailingSystemctl(t *testing.T) {
+	for _, c := range []struct {
+		stderr string
+		want   bool
+	}{
+		{"Job for discobox-wire-in-place.service canceled.\ndiscobox-provision: systemctl start discobox-wire-in-place.service: exit status 1", true},
+		{"Reload daemon failed: Transport endpoint is not connected\ndiscobox-provision: systemctl daemon-reload: exit status 1", true},
+		// What systemd 263's systemctl printed when PID 1 re-executed
+		// under its start, on an archil guest.
+		{"D-Bus connection terminated while waiting for jobs.\nFailed to wait for response: Connection reset by peer\ndiscobox-provision: systemctl start discobox-wire-in-place.service: exit status 1", true},
+		{"Job for discobox-wire-in-place.service failed because the control process exited with error code.\nSee \"systemctl status discobox-wire-in-place.service\" and \"journalctl -xeu discobox-wire-in-place.service\" for details.\ndiscobox-provision: systemctl start discobox-wire-in-place.service: exit status 1", false},
+		{"feature foo: D-Bus connection terminated\ndiscobox-provision: feature foo failed", false},
+		{"ls: cannot access '/mnt/fuse': Transport endpoint is not connected\ndiscobox-provision: feature foo failed", false},
+		{"Job for discobox-wire-in-place.service canceled.", false},
+		{"", false},
+	} {
+		if got := applyInitCutShort(c.stderr); got != c.want {
+			t.Errorf("applyInitCutShort(%q) = %v, want %v", c.stderr, got, c.want)
+		}
+	}
+}
+
+func countEvents(events []string, event string) int {
+	n := 0
+	for _, e := range events {
+		if e == event {
+			n++
+		}
+	}
+	return n
 }
 
 // A guest whose init stays gone past the wait is recorded lost, with why in
