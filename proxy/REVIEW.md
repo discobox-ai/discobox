@@ -478,9 +478,12 @@
   keeps what a reset connection had received, Windows drops it, and CI runs
   these tests on Windows. A proxy test has passed only on Linux this way
   twice (#1872, #2193's first cut).
-- A `splice` test that needs a send blocked until the bound pins its sockets'
-  buffers small (`SetReadBuffer`/`SetWriteBuffer`), sends a few times what
-  they hold, and asserts the send was held; it never sizes the send to beat
-  autotuned buffers. Why: what the buffers do not hold is left for
-  `spliceDrain`'s one second, and the ~30 MiB a 32 MiB send left did not
-  always drain under `-race` on a loaded runner (#2373).
+- A `splice` test holds toRemote at the bound with a far side whose `Write`
+  blocks until it is closed (`stalledConn`), never by filling real buffers,
+  and asserts the drain by what was read before the client's side closed
+  (`countingConn`), not by a client send held over the bound. Why: a client
+  send held at a zero window for `spliceLinger` reopens, now and then, into
+  a dropped segment whose retransmission, backed off by the wait, comes
+  after `spliceDrain`; buffers pinned small failed that way on every Linux
+  CI run, and Windows ignores them (#2373). A client that already had the
+  bridge's FIN cannot see the reset in its reads.
