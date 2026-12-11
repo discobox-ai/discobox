@@ -118,8 +118,9 @@ const consoleTerminalReadSize = 32 * 1024
 // The client is read on its own goroutine, never behind a write to the
 // helper, so its leaving is seen whatever the helper is doing: it closes the
 // console, which ends the helper and hangs the program up. So does the
-// request's context ending, the helper's output ending, and the input queue
-// overflowing; closing the console is also what releases a write held on it.
+// request's context ending, the helper's output ending, the input queue
+// overflowing, and a write to the helper failing; closing the console is also
+// what releases a write held on it.
 //
 // A helper that started writes at least its Exit frame. One that wrote
 // nothing before its output ended never ran, and the route says why, from its
@@ -139,20 +140,31 @@ func relayPoolConsoleTerminal(ctx context.Context, console sandbox.Stream, conn 
 		close(stderrDone)
 	}
 
+	output := &relayedOutput{to: conn, started: make(chan struct{})}
+	outputEnded := make(chan struct{})
 	input := inputqueue.New(consoleTerminalInputLimit)
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
-		failed := false
 		for {
 			chunk, ok := input.Next()
 			if !ok {
 				return
 			}
-			if !failed {
-				if _, err := console.Write(chunk); err != nil {
-					failed = true
+			if _, err := console.Write(chunk); err != nil {
+				// The helper never closes its stdin, so a write it refuses
+				// means it or its transport is gone. One that started is
+				// closed rather than left a shell whose output still flows
+				// ignoring what is typed. One whose output ends first never
+				// started, and is left for the route to say why: closing it
+				// here would cut that short, and on Docker remove the
+				// container whose status says it.
+				select {
+				case <-output.started:
+					_ = console.Close()
+				case <-outputEnded:
 				}
+				return
 			}
 		}
 	}()
@@ -179,7 +191,8 @@ func relayPoolConsoleTerminal(ctx context.Context, console sandbox.Stream, conn 
 	// Once the helper has written anything, a frame of the route's own could
 	// land inside one of its: a stream cut short is left for the client to
 	// read as one that ended with no exit status.
-	relayed, err := io.Copy(conn, console)
+	relayed, err := io.Copy(output, console)
+	close(outputEnded)
 	switch {
 	case relayed > 0:
 	case err != nil && !errors.Is(err, io.EOF):
@@ -195,6 +208,21 @@ func relayPoolConsoleTerminal(ctx context.Context, console sandbox.Stream, conn 
 	_ = conn.Close()
 	<-readerDone
 	<-writerDone
+}
+
+// relayedOutput is the client's side of the helper's output, and says when
+// the first byte of it has been relayed: from then on the helper has started.
+type relayedOutput struct {
+	to      io.Writer
+	once    sync.Once
+	started chan struct{}
+}
+
+func (o *relayedOutput) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		o.once.Do(func() { close(o.started) })
+	}
+	return o.to.Write(p)
 }
 
 // consoleHelperError says why the console helper never started, from how its

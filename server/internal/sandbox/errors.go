@@ -149,12 +149,13 @@ var (
 	// ErrPoolConsoleNoAgent is an interactive console asked of a pool host
 	// that has no discobox agent to make its terminal (ADR 26-12-11-469 §4):
 	// the provisioning that places it never ran, or never finished. A command
-	// without a terminal does not need the agent, and still runs there.
-	ErrPoolConsoleNoAgent = errors.New("the interactive console needs the discobox agent on the pool's host, and it is not there (the pool was never provisioned, or its provisioning did not finish); a command given to the console still runs without it")
+	// run without a terminal does not need the agent, and still runs there;
+	// one run on a terminal (-t) is refused as a shell is.
+	ErrPoolConsoleNoAgent = errors.New("the interactive console needs the discobox agent on the pool's host, and it is not there (the pool was never provisioned, or its provisioning did not finish); a command run without a terminal (no -t) still runs without it")
 
 	// ErrPoolConsoleAgentTooOld is an interactive console asked of a pool host
 	// whose agent predates the console's terminal helper.
-	ErrPoolConsoleAgentTooOld = errors.New("the discobox agent on the pool's host is older than this server and has no interactive console until the pool takes this server's agent; a command given to the console still runs meanwhile")
+	ErrPoolConsoleAgentTooOld = errors.New("the discobox agent on the pool's host is older than this server and has no interactive console until the pool takes this server's agent; a command run without a terminal (no -t) still runs meanwhile")
 
 	// ErrDriverKeyRefused is a pool asking for its provider's key in the
 	// place of a sentinel when it is not given it (ADR 26-11-11-080 §9):
