@@ -423,6 +423,30 @@ function capture(id, definition, normalizer, input) {
             delete settings.lastChangelogVersion;
           body = JSON.stringify(settings);
         }
+        // Antigravity writes onboarding.json with false flags before onboarding
+        // finishes. Retain only completed true flags so a signed-out box never
+        // raises a spurious change, while a saved login skips re-prompting.
+        if (
+          id === "antigravity" &&
+          spec.path === ".gemini/antigravity-cli/cache/onboarding.json"
+        ) {
+          const onboarding = JSON.parse(body);
+          const completed = {};
+          if (
+            onboarding &&
+            typeof onboarding === "object" &&
+            !Array.isArray(onboarding)
+          ) {
+            for (const key of [
+              "onboardingComplete",
+              "consumerOnboardingComplete",
+              "enterpriseOnboardingComplete",
+            ]) {
+              if (onboarding[key] === true) completed[key] = true;
+            }
+          }
+          body = JSON.stringify(completed);
+        }
         // The bundled harness settings explain their editor in `about`.
         // Only this known metadata path and string field are descriptive;
         // Other ordinary preferences remain intact.

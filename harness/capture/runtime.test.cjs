@@ -1408,6 +1408,7 @@ test("account-specific provider is protected and asks for explicit endpoint poli
 test("Antigravity captures consumer OAuth and hands back only its delivered sentinel", () => {
   const f = fixture("antigravity");
   const p = f.definition.credentialFiles[0];
+  const onboardingPath = ".gemini/antigravity-cli/cache/onboarding.json";
   const login = {
     auth_method: "consumer",
     token: {
@@ -1418,12 +1419,25 @@ test("Antigravity captures consumer OAuth and hands back only its delivered sent
   };
   try {
     assert.equal(f.run().credentials.length, 0);
+    // Uncompleted onboarding defaults must not trigger a portable file change.
+    f.write(onboardingPath, {
+      onboardingComplete: false,
+      consumerOnboardingComplete: false,
+      enterpriseOnboardingComplete: false,
+    });
+    assert.equal(f.run().files.length, 0);
+
     f.write(p, login);
     f.write(f.definition.settings[0].path, {
       theme: "dark",
       trustedWorkspaces: ["/workspace"],
       customModelsConfig: { apiKey: "never-export" },
       sandboxProxy: { http: { password: "never-export-proxy-password" } },
+    });
+    f.write(onboardingPath, {
+      onboardingComplete: true,
+      consumerOnboardingComplete: true,
+      enterpriseOnboardingComplete: false,
     });
 
     const captured = f.run();
@@ -1439,6 +1453,12 @@ test("Antigravity captures consumer OAuth and hands back only its delivered sent
     assert(!portable.includes("trustedWorkspaces"));
     assert(!portable.includes("never-export"));
     assert(!portable.includes("sandboxProxy"));
+    const capturedOnboarding = captured.files.find((file) => file.path === onboardingPath);
+    assert(capturedOnboarding, "completed onboarding.json must be captured");
+    assert.deepEqual(JSON.parse(capturedOnboarding.content), {
+      consumerOnboardingComplete: true,
+      onboardingComplete: true,
+    });
 
     const sentinels = { ANTIGRAVITY_OAUTH_TOKEN: "delivered-access" };
     const handoffInput = { sentinels, files: captured.files, credentials: [credential] };

@@ -8,7 +8,8 @@ func (Driver) ID() string { return "antigravity" }
 
 func (Driver) Definition() harness.Definition {
 	return harness.Definition{
-		ID: "antigravity", Name: "Antigravity", Description: "Google Antigravity coding harness.",
+		ID:     "antigravity",
+		Name:   "Antigravity",
 		Bundle: harness.BundleRef("discobox-harness-antigravity"),
 	}
 }

@@ -6,11 +6,19 @@ handles later discovery, caching and explicit upgrades. The bundle disables
 the vendor updater with `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
 
 The launcher adds the current directory to Antigravity's local workspace trust
-list under the harness capture lock. It turns on tool auto-approval and passes
-the requested prompt as one argument. Google may show its own terms and
-telemetry choices during sign-in. The launcher adds a Discobox instruction to
-the personal `~/.gemini/AGENTS.md`. Antigravity discovers skills in the
-standard `.agents/skills` directory and reads instructions from the workspace.
+list under the harness capture lock. It turns on tool auto-approval and reads
+the prompt from `DISCOBOX_PROMPT_FILE` through `discobox-harness-prompt
+--message`, passing it as one `--prompt-interactive=` argument. On `--resume`,
+it passes `--continue` only when `cache/last_conversations.json` names a
+conversation for the current directory whose `conversations/<id>.db` exists;
+otherwise it starts fresh with the prompt. Google shows its own terms and
+telemetry choices during signed-out onboarding. Save-back captures completed
+onboarding flags from `cache/onboarding.json` (never pre-seeded in the bundle
+and omitted while incomplete) so subsequent boxes using a saved harness
+configuration do not re-prompt for theme and first-run setup. The launcher adds
+a Discobox instruction to the personal `~/.gemini/AGENTS.md`. Antigravity
+discovers skills in the standard `.agents/skills` directory and reads
+instructions from the workspace.
 
 Consumer OAuth uses Antigravity's file-based storage. Save-back exchanges a
 local login for a sentinel through the normal harness change flow. The control

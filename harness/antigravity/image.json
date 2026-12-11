@@ -7,7 +7,9 @@
   "harness": {
     "id": "antigravity",
     "name": "Antigravity",
-    "description": "Google Antigravity coding harness.",
+    "description": "Google's coding agent, in your terminal.",
+    "vendor": "Google",
+    "homepage": "https://antigravity.google/docs/getting-started/",
     "secrets": [
       {
         "name": "ANTIGRAVITY_OAUTH_TOKEN",
@@ -89,6 +91,7 @@
       "version": 1,
       "watch": [
         ".gemini/antigravity-cli/settings.json",
+        ".gemini/antigravity-cli/cache/onboarding.json",
         ".gemini/antigravity-cli/antigravity-oauth-token"
       ],
       "exportCommand": [
@@ -202,6 +205,10 @@
             "headers",
             "apiKey"
           ]
+        },
+        {
+          "path": ".gemini/antigravity-cli/cache/onboarding.json",
+          "format": "json"
         }
       ],
       "credentialFiles": [
@@ -220,6 +227,9 @@
           }
         }
       ]
+    },
+    "hooks": {
+      "events": []
     }
   }
 }
