@@ -428,10 +428,17 @@ sequenceDiagram
   program writes.
 - **Input** is acknowledged once `terminal.write` returns, which is when rex
   has queued it. rex takes it as text: a character split between frames is
-  held for the next, and bytes that are not UTF-8 arrive as U+FFFD.
+  held for the next, and bytes that are not UTF-8 arrive as U+FFFD. A rex
+  error does not end the attach for good. Input that never reached rex (no
+  session within the call's time) closes the connection with no `Error` frame
+  (`host.ErrRetry`), so a resumable client reconnects and sends it again. A
+  direct attach cannot, so the input is dropped and its attach stays up. Input
+  that may have reached rex is logged and dropped, since sending it again could
+  type it twice.
   **Resize** takes the block's ownership first, so the last client to ask
   wins. **Signal** goes to the launcher on the run's socket, which signals
-  the terminal's foreground group.
+  the terminal's foreground group. One that cannot be delivered is recorded on
+  the run and leaves the client attached.
 - **The end.** An attach sends `Exit` once the run's record has its exit and
   its data connection has been quiet. A run that was lost, deleted, or
   relaunched closes the attach without one, as a shim that goes away does.

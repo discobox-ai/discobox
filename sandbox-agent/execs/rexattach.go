@@ -491,11 +491,17 @@ func (a *rexAttach) onFrame(next frame.Frame) error {
 
 // input types the client's input into the terminal, and returns once rex has
 // queued it, which is when a resumable client is told it arrived. Input for a
-// run that is over is dropped: its exit is on the way to the client.
+// run that is over is dropped: its exit is on the way to the client. A rex
+// error does not end a client's attach for good: input that did not reach rex
+// is sent again (host.ErrRetry), and input that may have is dropped, since
+// sending it again could type it twice.
 func (a *rexAttach) input(payload []byte) error {
 	ref, started, err := a.awaitStarted()
-	if err != nil || !started {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", host.ErrRetry, err)
+	}
+	if !started {
+		return nil
 	}
 	a.run.mu.Lock()
 	defer a.run.mu.Unlock()
@@ -519,11 +525,12 @@ func (a *rexAttach) input(payload []byte) error {
 			return nil
 		}
 		if err != nil {
-			if sent > 0 {
-				// They went with the first chunk.
-				a.run.partial = nil
+			if sent == 0 && errors.Is(err, rexexec.ErrNotUp) {
+				return fmt.Errorf("%w: %w", host.ErrRetry, err)
 			}
-			return err
+			slog.Warn("type into a rex terminal; some input may not have arrived", "execID", a.id, "error", err)
+			a.run.partial = nil
+			return nil
 		}
 		if a.logger != nil {
 			a.logger.Record(LogStreamInput, data[sent:end])
@@ -573,11 +580,15 @@ func (a *rexAttach) resizeRun(ref rexexec.RunRef, size frame.ResizePayload) {
 	a.m.rex.Touch(ref)
 }
 
-// signal sends the program a signal, through its launcher.
+// signal sends the program a signal, through its launcher. One that could not
+// be delivered is recorded on the run and leaves the client attached.
 func (a *rexAttach) signal(name string) error {
 	ref, started, err := a.awaitStarted()
-	if err != nil || !started {
-		return err
+	if err != nil {
+		return fmt.Errorf("%w: %w", host.ErrRetry, err)
+	}
+	if !started {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, rexAttachCall)
 	defer cancel()
@@ -597,7 +608,11 @@ func (a *rexAttach) signal(name string) error {
 			slog.Error("record exec signal", "execID", a.id, "signal", name, "error", recordErr)
 		}
 	}
-	return err
+	if err != nil {
+		// Recorded above; it ends no attach.
+		slog.Warn("signal a rex run", "execID", a.id, "signal", name, "error", err)
+	}
+	return nil
 }
 
 // pipeAttach connects a one-shot attach to a run on rex over an in-memory

@@ -118,9 +118,14 @@ func (r *Runtime) Touch(ref RunRef) {
 	run.mu.Unlock()
 }
 
-// Write types an attached client's input into a run's terminal as it is. It
-// returns once rex has queued it for the program.
+// Write types an attached client's input into a run's terminal as it is,
+// waiting within ctx for a session that is being taken up again. It returns
+// once rex has queued the input for the program. ErrNotUp is input that never
+// reached rex; any other error but ErrEnded leaves that unknown.
 func (r *Runtime) Write(ctx context.Context, ref RunRef, text string) error {
+	if _, err := r.awaitSession(ctx); err != nil {
+		return err
+	}
 	if err := r.Type(ctx, ref, text); err != nil {
 		return err
 	}
