@@ -63,7 +63,8 @@ func TestRequestPathsResolveDotSegments(t *testing.T) {
 		// a separator (IIS, ASP.NET), a second decoding, overlong UTF-8 for
 		// ASCII (old IIS and Tomcat), a segment of dots and spaces read as
 		// Windows reads it, and the path cut at a NUL (C strings). Other
-		// trailing dots and spaces are pathMatches', for blocked routes.
+		// trailing dots and spaces are not read away: a route's segment
+		// compares exactly (pathMatches).
 		"https://x.test/public/..%5Cadmin":                    {"/public/..\\admin", "/admin"},
 		"https://x.test/public/..\\admin":                     {"/public/..\\admin", "/admin"},
 		"https://x.test/public/%252e%252e/admin":              {"/public/%2e%2e/admin", "/admin"},
@@ -74,16 +75,22 @@ func TestRequestPathsResolveDotSegments(t *testing.T) {
 		"https://x.test/public/..%20/admin":                   {"/public/.. /admin", "/admin"},
 		"https://x.test/public/.../x":                         {"/public/.../x", "/public/x"},
 		"https://x.test/admin%00/x":                           {"/admin\x00/x", "/admin"},
-		// Every combination is read, the steps that drop text after the steps
-		// that decode: decoded twice, then "\" read as a separator, as IIS
-		// does, and cut at a NUL decoded twice.
-		"https://x.test/public/..%255Cadmin./x": {"/public/..%5Cadmin./x", "/public/..\\admin./x", "/admin./x"},
-		"https://x.test/admin%2500/x":           {"/admin%00/x", "/admin\x00/x", "/admin"},
-		"https://x.test/admin%253Bx/y":          {"/admin%3Bx/y", "/admin;x/y", "/admin/y"},
+		// The steps are taken in every order: decoded twice, then "\" read
+		// as a separator, as IIS does; cut at a NUL decoded twice; and a ";"
+		// parameter dropped before "\" is read as a separator.
+		"https://x.test/public/..%255Cadmin./x":          {"/public/..%5Cadmin./x", "/public/..\\admin./x", "/admin./x"},
+		"https://x.test/admin%2500/x":                    {"/admin%00/x", "/admin\x00/x", "/admin"},
+		"https://x.test/admin%253Bx/y":                   {"/admin%3Bx/y", "/admin;x/y", "/admin/y"},
+		"https://x.test/public/a%3B%5Cb/..%5C..%5Cadmin": {"/public/a;\\b/..\\..\\admin", "/public/admin", "/public/a/..\\..\\admin", "/admin"},
+		// A second decoding is taken again on what it made.
+		"https://x.test/public/%25252e%25252e/admin": {"/public/%252e%252e/admin", "/public/%2e%2e/admin", "/admin"},
+		// Overlong forms are read without checking continuation bits.
+		"https://x.test/public/..%c0%2fadmin": {"/public/..\xc0/admin", "/admin", "/public/..\xc0%2Fadmin", "/public/..%2Fadmin"},
 	} {
-		got := RequestPaths(raw)
-		if !slices.Equal(got, want) {
-			t.Errorf("RequestPaths(%q) = %q, want %q", raw, got, want)
+		got, err := RequestPaths(raw)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("RequestPaths(%q) = %q (%v), want %q", raw, got, err, want)
+			continue
 		}
 		// BodyPlaces and WebSocketCandidate match the first reading alone.
 		if decoded, ok := decodedPath(raw); !ok || decoded != got[0] {
@@ -138,30 +145,41 @@ func TestPathPatternsTrailingDots(t *testing.T) {
 	}
 }
 
-// A path is read a bounded number of ways, none longer than it, and one
-// past pathLimit has no readings: Decide refuses it, and BodyPlaces and
-// WebSocketCandidate name nothing for it. The sandbox writes the path.
+// A path is read a bounded number of ways, none longer than it, and one past
+// pathLimit, or one whose readings come to more than readingBytes, has no
+// readings: Decide refuses it, and BodyPlaces and WebSocketCandidate name
+// nothing past the length. The sandbox writes the path.
 func TestRequestPathsAreBounded(t *testing.T) {
-	// Every step changes something here, one-character segments make the
-	// split readings as large as a path of this length can, and the rest
-	// fills the path to the limit.
+	// Every step changes something here, so the readings multiply.
 	crafted := "/a;x/%2541/%c0%ae/b%5Cc/%2F/d%253B/e%2500/.%20./f%00/"
-	full := "https://x.test" + crafted + strings.Repeat("a/", (pathLimit-len(crafted))/2)
-	readings := RequestPaths(full)
-	if len(readings) < 8 || len(readings) > 4*64 {
-		t.Fatalf("a crafted path read %d ways, want a few dozen and at most %d", len(readings), 4*64)
+	readings, err := RequestPaths("https://x.test" + crafted)
+	if err != nil || len(readings) < 8 || len(readings) > 256 {
+		t.Fatalf("a crafted path read %d ways (%v), want a few dozen", len(readings), err)
 	}
 	for _, reading := range readings {
-		if len(reading) > pathLimit+1 {
-			t.Fatalf("a reading of %d bytes is longer than its %d-byte path", len(reading), pathLimit)
+		if len(reading) > len(crafted) {
+			t.Fatalf("reading %q is longer than its path %q", reading, crafted)
 		}
+	}
+	list := [][]Route{routes(t, "x.test/** body=/k", "x.test/**")}
+	// Long, so a few readings pass the bound.
+	many := "https://x.test" + crafted + strings.Repeat("a/", (pathLimit-len(crafted))/2)
+	if got, err := RequestPaths(many); got != nil || err == nil {
+		t.Fatalf("a path reading too many ways read %d, want none and an error", len(got))
+	}
+	if allowed, reason := Decide(list, get("GET", many)); allowed || !strings.Contains(reason, "too many ways") {
+		t.Fatalf("Decide on a path reading too many ways = %v (%s), want refused for it", allowed, reason)
+	}
+	// One ambiguity reads a long path a few ways, within the bound.
+	if allowed, reason := Decide(list, get("GET", "https://x.test/a;x/"+strings.Repeat("a/", (pathLimit-8)/2))); !allowed {
+		t.Fatalf("Decide on a long path with one ambiguity refused: %s", reason)
 	}
 
 	over := "https://x.test/public/" + strings.Repeat("a", pathLimit)
-	if got := RequestPaths(over); got != nil {
-		t.Fatalf("a path past the limit read %d ways, want none", len(got))
+	if got, err := RequestPaths(over); got != nil || err == nil {
+		t.Fatalf("a path past the limit read %d ways, want none and an error", len(got))
 	}
-	list := [][]Route{routes(t, "x.test/public/** body=/k", "x.test/public/**")}
+	list = [][]Route{routes(t, "x.test/public/** body=/k", "x.test/public/**")}
 	if allowed, reason := Decide(list, get("GET", over)); allowed || !strings.Contains(reason, "longer than 16 KiB") {
 		t.Fatalf("Decide past the limit = %v (%s), want refused for its length", allowed, reason)
 	}
@@ -215,7 +233,7 @@ func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
 		"GET https://x.test/public/..%5Cadmin":                  false,
 		"GET https://x.test/public/..\\admin":                   false,
 		"GET https://x.test/public/%252e%252e/admin":            false,
-		"GET https://x.test/public/%25252e%25252e/admin":        true,
+		"GET https://x.test/public/%25252e%25252e/admin":        false,
 		"GET https://x.test/public/%c0%ae%c0%ae/admin":          false,
 		"GET https://x.test/public/%c0%ae%c0%ae%c0%afadmin":     false,
 		"GET https://x.test/public/..%20/admin":                 false,
@@ -224,6 +242,15 @@ func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
 		"GET https://x.test/public/x%2500/..%5C..%5Cadmin":      false,
 		"GET https://x.test/public/x%00/..%5C..%5Cadmin":        false,
 		"GET https://x.test/public/%252e%252e%255c..%255cadmin": false,
+		// A ";" parameter dropped before a decoding that makes a "/".
+		"GET https://x.test/public/a%3B%5Cb%5Cc/..%5C..%5C..%5Cadmin": false,
+		"GET https://x.test/public/a%3B%252Fb/..%252F..%252Fadmin":    false,
+		"GET https://x.test/public/a%3B%c0%afb/..%c0%af..%c0%afadmin": false,
+		// A NUL cut before a decoding that makes a "/".
+		"GET https://x.test/public/a%00%252F../../../admin": false,
+		// Overlong forms old IIS read without checking continuation bits.
+		"GET https://x.test/public/..%c1%1cadmin": false,
+		"GET https://x.test/public/..%c0%2fadmin": false,
 	} {
 		method, rawURL, _ := strings.Cut(request, " ")
 		allowed, reason := Decide([][]Route{list}, get(method, rawURL))

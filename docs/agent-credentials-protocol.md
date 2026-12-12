@@ -260,7 +260,8 @@ string
   `:port` in a host is dropped, so a host is every port of it.
   A request is held to every way an upstream may read its path, such as
   decoded or not, with `;` parameters dropped, decoded twice, or with `\` as
-  `/`; and one whose path is longer than **16 KiB** carries no credential.
+  `/`, in every order. One whose path is longer than **16 KiB**, or reads
+  too many ways, carries no credential.
 - `graphql=OPS[:FIELDS]`: the GraphQL operation types allowed (`query`,
   `mutation`, `subscription`, comma-separated), and optionally the root fields
   every operation may select, each optionally ending in `*`. The document is
