@@ -82,9 +82,10 @@ func (u *Usage) setCounts(c modelusage.Counts) {
 // position in the recording instead, and the two are joined by that ID.
 type WebSocketResponse struct {
 	ID uint `gorm:"primaryKey"`
-	// CreatedAt is when the message was observed.
-	CreatedAt       time.Time `gorm:"index"`
-	ClientID        string    `gorm:"index"`
+	// CreatedAt is when the message was observed. With ClientID it is what a
+	// task's usage sums read (taskUsage).
+	CreatedAt       time.Time `gorm:"index;index:idx_websocket_responses_client_created,priority:2"`
+	ClientID        string    `gorm:"index;index:idx_websocket_responses_client_created,priority:1"`
 	StreamSessionID string    `gorm:"uniqueIndex:idx_websocket_response_position"`
 	// Position is the message's index among the recording's records.
 	Position int64 `gorm:"uniqueIndex:idx_websocket_response_position"`

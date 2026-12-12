@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/wsrecord"
+	"gorm.io/gorm"
 )
 
 const usageSSE = "event: message_start\n" +
@@ -410,5 +412,34 @@ func TestATasksSumsStartAtItsStartNotItsSend(t *testing.T) {
 	}
 	if len(got.Task.Models) != 0 {
 		t.Fatalf("task = %+v, want nothing from before its start, swept or not", got.Task)
+	}
+}
+
+// A task's sums read one client's records from the task's start by the
+// client and creation time index, not every record the client has in
+// retention: the query runs every report on the writer's one connection.
+func TestTaskSumsReadByClientAndCreationTime(t *testing.T) {
+	r := openUsageRecorder(t)
+	for index, table := range map[string]any{"idx_http_exchanges_client_created": &HTTPExchange{}, "idx_websocket_responses_client_created": &WebSocketResponse{}} {
+		query := r.db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+			var sums []struct{ Model string }
+			return taskSums(tx, table, "sbx-1", time.Now().UTC()).Find(&sums)
+		})
+		var plan []struct {
+			ID      int
+			Parent  int
+			NotUsed int
+			Detail  string
+		}
+		if err := r.db.Raw("EXPLAIN QUERY PLAN " + query).Scan(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, step := range plan {
+			found = found || strings.Contains(step.Detail, "USING INDEX "+index+" (client_id=? AND created_at>?)")
+		}
+		if !found {
+			t.Errorf("plan for %s = %+v, want it to search %s by client and creation time", query, plan, index)
+		}
 	}
 }

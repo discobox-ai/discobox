@@ -173,11 +173,14 @@ type HTTPExchange struct {
 	// as http_<number> (auditid.ExchangeID): the number is the write order a
 	// cursor reads along, and the prefix is what tells a reader which trail an
 	// ID names.
-	ID             auditid.ExchangeID `gorm:"primaryKey"`
-	CreatedAt      time.Time
+	ID auditid.ExchangeID `gorm:"primaryKey"`
+	// CreatedAt and ClientID together are what a task's usage sums read (taskUsage):
+	// one box's rows from a time on, without scanning the rest of what it
+	// has in retention.
+	CreatedAt      time.Time `gorm:"index:idx_http_exchanges_client_created,priority:2"`
 	EnqueuedAt     time.Time
 	WrittenAt      time.Time
-	ClientID       string `gorm:"index"`
+	ClientID       string `gorm:"index;index:idx_http_exchanges_client_created,priority:1"`
 	ClientSubject  string
 	ClientSerial   string
 	Method         string
@@ -1084,9 +1087,8 @@ func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 		recordError(span, err)
 		span.End()
 		if err == nil && row.Usage.State == UsageStatePending {
-			// Queued for reading once the row is committed: before that
-			// the extractor, on its own connection, cannot see it, and a
-			// batch that never commits never writes it.
+			// Queued for reading once the row is committed: a batch
+			// that never commits never writes it.
 			*pending = append(*pending, usageJob{exchange: row.ID})
 		}
 	case SOCKSEvent:
