@@ -614,7 +614,8 @@ is an error rather than a lost convenience.
   `--register-current` asks. Without it, a replaced primary nobody registered
   drops out of the listings. With it, that primary is registered in the same
   locked write, once it has answered, as `add` requires. `rm` refuses the
-  recorded primary.
+  recorded primary; `primary --unset` clears it, which makes the local server
+  the primary again and leaves the old one registered for `rm` to remove.
 - **A registration records the server's peer ID** (`registeredServer.ID`),
   read the way `discobox admin id` reads it: off the address when that names a peer,
   a `discobox://` name resolved to one included, and from `GET /peer`
