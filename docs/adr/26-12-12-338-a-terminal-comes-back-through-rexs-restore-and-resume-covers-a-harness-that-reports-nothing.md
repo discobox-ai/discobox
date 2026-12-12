@@ -162,8 +162,10 @@ keeps rex as it is today, as root with restore off, and revives its terminals.
 single-use launch spec. It then `exec`s the program in place of running it as
 a child. It resolves the program first and reports one that cannot run (exit
 126 or 127), and reports a failed `exec`. The launch socket, root only today,
-admits the run user for two callers: the launcher, whose pid is the process of
-the block the launch names, and the helper of a restored shell's hook (§3).
+admits the run
+user for three callers: the launcher, whose pid is the process of the block the
+launch names; the helper of a restored shell's hook (§3); and a runner reporting
+that it started its harness (§5), only from a process in that run's scope.
 
 The launcher's other duties move to a **keeper**: one root process per run, in
 a unit of its own, started by the agent before it releases the launcher. The
@@ -181,35 +183,53 @@ nothing else.
 
 ### 3. A restored shell is taken back before anything runs in it
 
+**Only a new instance of rex is restored.** A lost connection holds starts, but
+only a new instance opens a window, closes a block or kills a process. An
+instance is one start of the unit, known by its `InvocationID`.
+The agent keeps, under `/run`, the instance it last finished a hold for, so at a
+box's start there is none. Each run records the instance it runs in. When the
+agent starts, and each time it connects to rex, it compares the instance with
+the one it kept, before it launches anything on it.
+
 **Everything waits for the list.** From the box's start, or from the moment the
-agent loses rex, until the hold is released below, the agent holds revive,
-attach, start and every new launch on rex, so nothing starts a terminal before
-rex has restored it. It keeps a hook's call waiting until it has
-the list of its session's blocks. If rex has not listed them within 60 seconds
-of the agent starting it, or of losing it, a number the implementation may tune, the agent stops the unit, discards rex's
-saved state so the next start does not repeat the wait, puts the terminals on
-`exec-shim`, and refuses any later call.
+agent loses its connection to rex, until the hold is released below, the agent holds revive, attach,
+start and every new launch on rex, so nothing starts a terminal before rex has
+restored it. It keeps a hook's call waiting until it has the list of its
+session's blocks. If rex has not listed them within 60 seconds of the agent
+starting it, or of losing it without reaching it again, a number the
+implementation may tune, the agent stops the unit, discards rex's saved state so
+the next start does not repeat the wait, puts the terminals on `exec-shim`, and
+refuses any later call.
+
+A connection that comes back to the instance the agent kept releases the hold at
+once. No window opens and nothing is closed or killed.
+
+An agent that restarts during a hold finds the instance unfinished and holds
+again. A run it had already taken back records the current instance, so it is
+running and its block is not expected or closed. A takeover the agent never saw
+confirmed is a failed takeover (below).
 
 A box that will not start a restoring rex has no hold: its readiness failed,
 its `rex` feature failed or is off, or it is one whose rex has restore off (§1).
 The agent releases the hold as soon as it knows, and attach, start and revive
 behave as today, the readiness error included.
 
-**A restored block waits for its shell.** When rex reports ready, after the
-agent started it or after systemd restarted it, the agent lists those blocks.
+**A restored block waits for its shell.** When the new instance reports ready,
+the agent lists those blocks.
 A block is **expected** when all of these hold:
 
 - its ID is the block ID on the latest run of an exec;
-- the exec is a harness terminal that was running when rex stopped, and that
-  revive would relaunch;
+- that run is of an earlier instance, ended `lost` because rex went away, and
+  is a harness terminal that revive would relaunch;
 - the exec's user and groups are rex's (§1);
 - rex held a trusted record for that run, whether or not it has since cleared
   it (§5);
+- its runner did not end without starting its harness (§5);
 - it is not a primary that would be resumed from a report past a source's
   pre-harness gate (26-11-05-719). That one is revived, so the gate runs.
 
 An expected block is exempt from the sweep of unclaimed blocks. Every other
-block is closed as today.
+unclaimed block is closed as today.
 
 **The old run is retired at once, all but its block.** Before the agent adopts
 the shell, it stops the old run's scope and keeper and drops its live state, so
@@ -229,7 +249,7 @@ called in has confirmed or failed (below), the agent kills every process left in
 rex's cgroup except the rex server. That also ends a `setsid` child that
 `block.close` leaves behind. Every launched or taken-back terminal has left that
 cgroup for its scope by then. Only after the kill does the agent release the
-hold.
+hold, and record the instance as finished.
 
 **What "revived" means here.** A terminal with no expected block, because rex
 listed none for it or the agent closed it, is treated as a terminal is today
@@ -315,9 +335,15 @@ report or a detect rule:
 
 | Stored state | After a restart |
 | --- | --- |
-| no trusted record ever | the agent does not take the shell back, and revive starts the terminal with `--resume` |
+| no trusted record ever, or a runner that ended without starting its harness | the agent does not take the shell back, and revive starts the terminal with `--resume` |
 | a trusted record | rex resumes it |
 | cleared, because the program quit | the agent takes the shell back, and it stays a shell |
+
+The runner tells the agent, through the agent binary, when it starts the
+harness. A runner that ended first, as when the user leaves a pre-harness gate
+without passing it, never started one, whatever rex recorded for the runner
+itself, so the first row applies even when the record was cleared. Revive runs
+the gate again, as 26-11-05-719 requires.
 
 A new generation starts with no record, with one exception. A shell taken back
 because its record was cleared keeps that state until a program in it reports or
@@ -458,6 +484,8 @@ depend on its arguments exists.
 - A harness declared as not reporting loses its own reports to the detect rule.
 - Every terminal resumed with `--resume` in one directory continues the same
   most recent session, as revive does today, but now all at once.
+- While a hold lasts, a new terminal on rex waits for it, `discobox exec -t` and
+  SSH TTY sessions included.
 - A restored shell that never runs the hook, and what it started, run outside
   any scope until the agent kills them at the end of the window.
 - A user's process can open a rex block that no exec owns, or stop rex. The
@@ -472,7 +500,9 @@ depend on its arguments exists.
   that a secret the hook returned never appears in rex's state directory. It
   must also cover the session ID across a restore, records surviving a
   `SIGKILL`, rex waiting on a blocking profile for as long as the hook can
-  block, and `program_resume_changed` when a detect record is removed.
+  block, `program_resume_changed` when a detect record is removed, that a
+  restored block keeps its block ID, and that a program started through
+  `rex-launch` keeps rex's `OSC7577_TOKEN`.
 
 Not yet verified, and to be checked by the implementation: a real Claude Code
 under rex's hook, the shutdown ordering on a real box stop, how long rex waits
