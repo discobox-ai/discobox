@@ -109,12 +109,13 @@ func (s *Store) RecordSandboxModelUsage(ctx context.Context, projectID, poolID, 
 				Where("project_id = ? AND id = ?", projectID, sandboxID).
 				UpdateColumn(sandboxModelUsageColumn, nil).Error
 		}
-		// Only the project's own secrets are named: a pool's report is no
-		// say over what the sandbox's usage points at.
+		// Only secrets delivered to the sandbox are named
+		// (deliveredSecretsTx): a pool's report is no say over what the
+		// sandbox's usage points at.
 		var logins []string
 		if len(report.PlanSecretIDs) > 0 {
-			if err := tx.Model(&model.Secret{}).Where("project_id = ? AND id IN ?", projectID, report.PlanSecretIDs).
-				Order("id ASC").Pluck("id", &logins).Error; err != nil {
+			if err := deliveredSecretsTx(tx, projectID, sandboxID, report.PlanSecretIDs).
+				Order("secret_id ASC").Pluck("secret_id", &logins).Error; err != nil {
 				return err
 			}
 		}
@@ -165,19 +166,31 @@ func sumSeries(rows []model.SandboxModelUsage) []modelusage.ModelCounts {
 // not by this.
 const planClockTolerance = time.Minute
 
-// RecordSecretPlan keeps a secret's plan windows when they are newer than the
-// ones held (ADR 26-12-01-953 §8): pools report the same account's windows
-// at their own cadence, and an older one must not replace a newer. A secret
-// not in the project is skipped, as is one deleted while the report was in
-// flight.
-func (s *Store) RecordSecretPlan(ctx context.Context, projectID string, plan modelusage.Plan) error {
+// deliveredSecretsTx is the sandbox's sentinel rows for the secrets named:
+// the ones delivered to it, which are the only ones its pool's proxy can
+// swap in, and so the only ones a report about it may speak for. A secret
+// deleted takes its rows with it (DeleteSecret), and one no longer bound
+// loses its row at the sandbox's next sentinel reconcile, which is also when
+// its pool stops being able to spend it.
+func deliveredSecretsTx(tx *gorm.DB, projectID, sandboxID string, secretIDs []string) *gorm.DB {
+	return tx.Model(&model.SandboxSecret{}).Distinct("secret_id").
+		Where("project_id = ? AND sandbox_id = ? AND secret_id IN ?", projectID, sandboxID, secretIDs)
+}
+
+// RecordSecretPlan keeps a secret's plan windows, as a report about sandboxID
+// carried them, when they are newer than the ones held (ADR 26-12-01-953 §8):
+// pools report the same account's windows at their own cadence, and an older
+// one must not replace a newer. A secret not delivered to the sandbox is
+// skipped (deliveredSecretsTx): a pool may not write the figures of a secret
+// none of its responses could have spent, its project's or another's.
+func (s *Store) RecordSecretPlan(ctx context.Context, projectID, sandboxID string, plan modelusage.Plan) error {
 	secretID := strings.TrimSpace(plan.SecretID)
 	if secretID == "" || len(plan.Windows) == 0 {
 		return nil
 	}
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		var held int64
-		if err := tx.Model(&model.Secret{}).Where("project_id = ? AND id = ?", projectID, secretID).Count(&held).Error; err != nil {
+		if err := deliveredSecretsTx(tx, projectID, sandboxID, []string{secretID}).Count(&held).Error; err != nil {
 			return err
 		}
 		if held == 0 {
