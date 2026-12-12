@@ -95,6 +95,9 @@ func ProveContained(secret, grant, limit []Route) error {
 }
 
 func openContained(g, d Route) bool {
+	if (g.SSH == nil) != (d.SSH == nil) {
+		return false
+	}
 	if len(d.Hosts) == 0 || !patternsContained(g.Hosts, d.Hosts, hostContained) || !patternsContained(g.Methods, d.Methods, func(a, b string) bool { return a == b }) || !patternsContained(g.Paths, d.Paths, pathContained) {
 		return false
 	}

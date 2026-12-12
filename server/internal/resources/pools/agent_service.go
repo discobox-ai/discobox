@@ -118,6 +118,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			GrantMarks:          input.SentinelGrantMarks.Or(false),
 			StrictMethods:       input.SentinelStrictMethods.Or(false),
 			SourceDefaultBranch: input.SourceDefaultBranch.Or(false),
+			SourceSSH:           input.SourceSSH.Or(false),
 			PoolSyncListAge:     input.PoolSyncListAge.Or(false),
 			WakeStarts:          input.WakeStarts.Or(false),
 			SecretMetadata:      input.SecretMetadata.Or(false),

@@ -36,7 +36,9 @@ func (s *Store) sealSecretForWrite(ctx context.Context, secret *model.Secret) (*
 	// provider table was when it was read, and a rename is as good a moment as
 	// any to bring it up to date. A format a person set is theirs, and no
 	// write replaces it.
-	if !secret.FormatSet {
+	if secret.Type == model.SecretTypeSSHKey {
+		persisted.Format = secretformat.DefaultSentinelFormat
+	} else if !secret.FormatSet {
 		persisted.Format = s.valueFormat(ctx, secret, secret.Format)
 	}
 	ciphertext, err := s.keyring.SealForWrite(s.keyContext(ctx), encryption.SecretValue(secret.ProjectID, secret.ID), secret.EncryptedValue)
@@ -143,6 +145,9 @@ func (s *Store) RefreshSecretFormats(ctx context.Context) error {
 // a person's or harness config's binding, an approved agent use's binding —
 // asks here, so a secret's sentinels cannot differ by which path minted them.
 func (s *Store) SentinelFormat(ctx context.Context, secret *model.Secret) string {
+	if secret.Type == model.SecretTypeSSHKey {
+		return secretformat.DefaultSentinelFormat
+	}
 	if format := strings.TrimSpace(secret.Format); format != "" {
 		return format
 	}

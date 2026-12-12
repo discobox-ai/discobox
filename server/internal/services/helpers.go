@@ -826,6 +826,12 @@ func GitSourceToModel(input serverapi.GitSource) model.GitSource {
 	if value, ok := input.UpstreamUrl.Get(); ok {
 		out.UpstreamURL = &value
 	}
+	if meta, ok := input.SSH.Get(); ok {
+		out.SSH = &sandboxconfig.SourceSSH{
+			Alias: meta.Alias, Hostname: meta.Hostname.Or(""), Port: meta.Port.Or(0),
+			User: meta.User.Or(""), KnownHosts: meta.KnownHosts,
+		}
+	}
 	if value, ok := input.DefaultBranch.Get(); ok {
 		out.DefaultBranch = &value
 	}

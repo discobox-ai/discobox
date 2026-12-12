@@ -57,6 +57,7 @@ var personalities = map[string]func(args []string) int{
 	"discobox-primary-run":  primaryrun.Run,
 	"discobox-hook-publish": runHookPublish,
 	"discobox-ca-anchor":    runCAAnchor,
+	"discobox-ssh-proxy":    runSSHProxy,
 	"discobox-power":        runPower,
 	"discobox-monitor":      runMonitor,
 	// Waits for a feature, and is what a placeholder command runs.
@@ -248,6 +249,7 @@ func run(name string, args []string) int {
 		},
 		Pool:     cfg.Pool,
 		Activate: intake.UnitActivator(layout.ProxyDir, slog.Default()),
+		Sources:  cfg.Sources,
 	})
 	if err != nil {
 		slog.Warn("restore runtime config", "error", err)

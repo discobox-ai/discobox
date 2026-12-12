@@ -1584,8 +1584,9 @@ type AuditUpdate struct {
 // with Refresh or Trust set, an ask for a new value or for a host's
 // certificate to be trusted.
 type CredentialRequest struct {
-	ID        string
-	SandboxID string
+	SSHIdentity bool
+	ID          string
+	SandboxID   string
 	// Server is the server the request is waiting on, by the name the window
 	// lists it under, and where everything that answers it goes (ADR 0131
 	// §1): a request is answered with one of its own server's secrets. Empty
@@ -1824,11 +1825,12 @@ type NewBinding struct {
 // SecretBinding is a secret made available to a target: existing and
 // unexpired, it is the whole of the permission (ADR 26-10-27-880 §1).
 type SecretBinding struct {
-	ID         string
-	SecretID   string
-	SecretName string
-	TargetKind string
-	TargetID   string
+	SSHIdentity bool
+	ID          string
+	SecretID    string
+	SecretName  string
+	TargetKind  string
+	TargetID    string
 	// Use is delivered in EnvVar; Delegate may be given on to the discoboxes
 	// a discobox the binding covers creates.
 	Use      bool

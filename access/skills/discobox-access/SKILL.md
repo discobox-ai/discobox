@@ -121,7 +121,7 @@ discobox-access request \
   anywhere else is refused by the egress (§6). A route is
 
   ```
-  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
+  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth]
   ```
 
   - `METHODS`: upper-case, joined by commas (`GET`, `GET,HEAD`). Left out,
@@ -172,6 +172,10 @@ discobox-access request \
     there and in no other message. Send each such message as one JSON
     object of at most 64 KiB; the connection is closed (1008) if the value
     appears anywhere else, and no WebSocket compression is negotiated.
+  - `ssh=auth`: for an SSH key, the hosts your pool may sign in to with it
+    (`git.example.com ssh=auth`), and nothing more: no methods or paths. An
+    SSH key takes only such routes, and no other credential takes one;
+    `--ssh` (below) asks for them for you.
   - Routes only allow: a request is sent only where one matches it, and
     nothing takes a path back out. To keep one out (merging a pull
     request), name what to allow instead: `GET api.github.com/repos/acme/web/**`
@@ -250,6 +254,18 @@ exits 0 only when every part you asked for was granted and is usable here,
 and 1 when any was denied, with the granted part delivered all the same.
 `list` shows a credential granted and not usable yet as `PENDING DELIVERY`,
 and `env` leaves it out until it is.
+
+For an SSH remote, ask for a key for its resolved destination:
+
+```sh
+discobox-access request --ssh --name git.example.com --hosts git.example.com --wait
+```
+
+Once granted, your pool signs in to that host with the key whenever your SSH
+reaches it; the key never enters your discobox, and OpenSSH and Git need
+nothing set up. When SSH is refused, its message says why, and
+`discobox-access audit --socks --host HOST` shows the remote's host-key check
+and each key the pool offered.
 
 ## 3. Use it
 
@@ -479,6 +495,7 @@ build that says "could not fetch". Read the record instead:
 
 ```
 discobox-access audit --blocked --since 10m
+discobox-access audit --socks --blocked --since 10m
 ```
 
 ```

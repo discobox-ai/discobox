@@ -165,7 +165,7 @@ func TestResolveSandboxSecretProjectGrantReturnsValue(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-A")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.example.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.example.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestResolveSandboxSecretHarnessConfigGrantReturnsValue(t *testing.T) {
 	createSandboxWithHarness(t, st, "sb-1", "pool-1", "ac-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-C")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-C", "api.example.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-C", "api.example.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestResolveSandboxSecretDeniedWithoutABinding(t *testing.T) {
 	mustDeliver(t, st, "sb-1", sec.ID, "PATH", "SENTINEL-P")
 
 	for _, sentinel := range []string{"SENTINEL-B", "SENTINEL-L", "SENTINEL-P"} {
-		res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", sentinel, "api.example.com")
+		res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", sentinel, "api.example.com", false)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}
@@ -261,7 +261,7 @@ func TestResolveSandboxSecretHoldsToEveryRouteList(t *testing.T) {
 		t.Fatal(err)
 	}
 	for host, want := range map[string]string{"api.example.com": model.SecretRequestStatusApproved, "other.example.com": model.SecretRequestStatusDenied} {
-		res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-N", host)
+		res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-N", host, false)
 		if err != nil || res.Status != want {
 			t.Fatalf("%s = %+v, %v; want %s", host, res, err, want)
 		}
@@ -278,7 +278,7 @@ func TestResolveSandboxSecretSandboxGrantDoesNotLeakToOtherSandbox(t *testing.T)
 	createSandbox(t, st, "sb-2", "pool-1")
 	mustAssign(t, st, "sb-2", sec.ID, "SENTINEL-D")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-2", "SENTINEL-D", "api.example.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-2", "SENTINEL-D", "api.example.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestResolveSandboxSecretUnknownSentinel(t *testing.T) {
 	ctx := context.Background()
 	svc, _ := newResolveFixture(t)
 
-	_, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "NOPE", "api.example.com")
+	_, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "NOPE", "api.example.com", false)
 	if !errors.Is(err, apperrors.ErrNotFound) && !isNotFoundStatus(err) {
 		t.Fatalf("err = %v, want not found", err)
 	}
@@ -326,7 +326,7 @@ func TestResolveSandboxSecretCarriesTheHarnessRejectionScope(t *testing.T) {
 
 	resolve := func(sandboxID, sentinel string) *model.SandboxSecretResolution {
 		t.Helper()
-		res, err := svc.ResolveSandboxSecret(ctx, "pool-1", sandboxID, sentinel, "api.example.com")
+		res, err := svc.ResolveSandboxSecret(ctx, "pool-1", sandboxID, sentinel, "api.example.com", false)
 		if err != nil {
 			t.Fatalf("resolve: %v", err)
 		}

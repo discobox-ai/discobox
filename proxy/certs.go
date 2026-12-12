@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -34,10 +36,16 @@ type CertificateBundle struct {
 	MTLSKeyPath    string
 	ServerCertPath string
 	ServerKeyPath  string
-	MITMCA         tls.Certificate
-	MTLSCA         tls.Certificate
-	ServerCert     tls.Certificate
-	ClientCAPool   *x509.CertPool
+	// SSHCAPath is the SSH CA's public key, one authorized_keys line, which
+	// a sandbox trusts as "@cert-authority *"; SSHCAKeyPath its private key.
+	SSHCAPath    string
+	SSHCAKeyPath string
+	MITMCA       tls.Certificate
+	MTLSCA       tls.Certificate
+	// SSHCA signs the host certificates of terminated SSH sessions.
+	SSHCA        ssh.Signer
+	ServerCert   tls.Certificate
+	ClientCAPool *x509.CertPool
 }
 
 // PrepareOptions controls certificate preparation.
@@ -231,6 +239,12 @@ func ensureBundle(dir string, serverHosts []string, validity, renewBefore time.D
 		return nil, err
 	}
 
+	sshCA, err := ensureSSHCA(dir)
+	if err != nil {
+		return nil, err
+	}
+	sshCAKey, sshCAPublic := sshCAPaths(dir)
+
 	mtlsPair, err := tls.LoadX509KeyPair(mtlsCert, mtlsKey)
 	if err != nil {
 		return nil, fmt.Errorf("load mtls CA: %w", err)
@@ -287,6 +301,9 @@ func ensureBundle(dir string, serverHosts []string, validity, renewBefore time.D
 		MTLSKeyPath:    mtlsKey,
 		ServerCertPath: serverCert,
 		ServerKeyPath:  serverKey,
+		SSHCAPath:      sshCAPublic,
+		SSHCAKeyPath:   sshCAKey,
+		SSHCA:          sshCA,
 		MITMCA:         mitmPair,
 		MTLSCA:         mtlsPair,
 		ServerCert:     serverPair,

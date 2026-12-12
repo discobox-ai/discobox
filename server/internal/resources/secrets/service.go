@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 
@@ -229,6 +230,9 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 		AllowRaw:       allowRaw,
 		EncryptedValue: valueBytes,
 	}
+	if err := setSSHPublicKey(sec, input.Value.Token.Or("")); err != nil {
+		return nil, err
+	}
 	sec.ValueWritten(time.Now().UTC(), nil)
 	// A secret with no routes is sent nowhere (ADR 26-10-27-880 §1); `*` is how a person says anywhere.
 	if routes, ok := input.Routes.Get(); ok {
@@ -329,6 +333,9 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 			valueBytes, err := marshalSecretValue(valueVal)
 			if err != nil {
 				return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
+			}
+			if err := setSSHPublicKey(sec, valueVal.Token.Or("")); err != nil {
+				return err
 			}
 			sec.EncryptedValue = valueBytes
 			// A new credential is not labeled with the old one's account and
@@ -898,6 +905,16 @@ func (a *approvalWrite) binding(ctx context.Context, txStore *store.Store, secre
 	}
 	if binding.Use {
 		binding.EnvName = a.req.EnvName
+		if a.req.SSHIdentity != (secret.Type == model.SecretTypeSSHKey) {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity request needs an SSH key")
+		}
+		if a.req.SSHIdentity {
+			if binding.Raw != "" {
+				binding.EnvName = "SSH_KEY_" + strings.ToUpper(secret.ID)
+			} else {
+				binding.EnvName = model.SSHBindingPrefix + secret.ID
+			}
+		}
 	}
 	if a.approverID != "" {
 		if err := binding.BeforeCreate(nil); err != nil {
@@ -1162,14 +1179,14 @@ func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID, m
 // value until the latest of the grants allowing the host lapses. Anything
 // else is refused: no request is opened, since a sentinel exists only because
 // a binding does.
-func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string) (*model.SandboxSecretResolution, error) {
+func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshAuth bool) (*model.SandboxSecretResolution, error) {
 	r, err := s.resolution(ctx, poolID, sandboxID, sentinel)
 	if err != nil {
 		return nil, err
 	}
 	// A raw binding's sentinel is the pool's handle for the value, never
 	// swapped: its value is handed out only by ResolveSandboxRawSecret.
-	if !r.ok || r.assignment.Raw != "" || r.binding.Raw != "" {
+	if !r.ok || r.assignment.Raw != "" || r.binding.Raw != "" || sshAuth != (r.secret.Type == model.SecretTypeSSHKey) || (sshAuth && r.secret.SSHRawOnly) {
 		return deniedResolution(), nil
 	}
 	now := time.Now().UTC()
@@ -1177,7 +1194,16 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 	if err != nil {
 		return nil, err
 	}
-	allowing := secretroute.GrantsAllowingHost(grants, now, normalizeHost(host))
+	var allowing []secretroute.Grant
+	if sshAuth {
+		for _, grant := range grants {
+			if allowed, _ := secretroute.DecideGrants([]secretroute.Grant{grant}, now, secretroute.Request{Host: host, SSH: true}); allowed {
+				allowing = append(allowing, grant)
+			}
+		}
+	} else {
+		allowing = secretroute.GrantsAllowingHost(grants, now, normalizeHost(host))
+	}
 	if len(allowing) == 0 {
 		return deniedResolution(), nil
 	}
@@ -1185,6 +1211,10 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 	out, err := s.handOut(ctx, r)
 	if err != nil {
 		return nil, err
+	}
+	if sshAuth {
+		out.BindingID = r.binding.ID
+		return out, nil
 	}
 	if out.ReportScope, err = s.reportScope(ctx, r.sandbox, r.assignment.EnvName); err != nil {
 		return nil, err
@@ -1475,8 +1505,40 @@ func checkTokenValue(secretType string, val apigen.SecretValue) error {
 	return nil
 }
 
+func setSSHPublicKey(secret *model.Secret, value string) error {
+	if secret.Type != model.SecretTypeSSHKey {
+		return nil
+	}
+	if len(value) > 64<<10 || !strings.HasPrefix(strings.TrimSpace(value), "-----BEGIN OPENSSH PRIVATE KEY-----") {
+		return apperrors.NewStatusError(http.StatusBadRequest, "provide an OpenSSH private key")
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(value))
+	var public ssh.PublicKey
+	secret.SSHRawOnly = false
+	if err == nil {
+		public = signer.PublicKey()
+	} else {
+		var passphrase *ssh.PassphraseMissingError
+		if !errors.As(err, &passphrase) || passphrase.PublicKey == nil {
+			return apperrors.NewStatusError(http.StatusBadRequest, "provide a valid OpenSSH private key")
+		}
+		if !secret.AllowRaw {
+			return apperrors.NewStatusError(http.StatusBadRequest, "passphrase-protected SSH keys require raw file delivery")
+		}
+		public = passphrase.PublicKey
+		secret.SSHRawOnly = true
+	}
+	switch public.Type() {
+	case ssh.KeyAlgoED25519, ssh.KeyAlgoRSA, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
+		secret.PublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))
+		return nil
+	default:
+		return apperrors.NewStatusError(http.StatusBadRequest, "this SSH key type is unsupported")
+	}
+}
+
 func validSecretType(t string) bool {
-	return t == model.SecretTypeToken || t == model.SecretTypeOAuth
+	return t == model.SecretTypeToken || t == model.SecretTypeOAuth || t == model.SecretTypeSSHKey
 }
 
 // isGenerationConflict reports whether err is the store's optimistic-concurrency

@@ -190,7 +190,8 @@ Nothing schedules on either limit. It declares too what it takes that an
 older agent's decoder would refuse — the sentinel shapes
 ([Agent Credentials](#agent-credentials)) and a git source's `defaultBranch`
 (`sourceDefaultBranch`, #245), which it forwards into `sandbox.json` for the
-sandbox's `origin/HEAD`, and a pool-sync's list age (`poolSyncListAge`,
+sandbox's `origin/HEAD`, a git source's `ssh` block (`sourceSSH`, ADR
+26-12-02-744 §3), and a pool-sync's list age (`poolSyncListAge`,
 `pool-sync` in [Sandbox State Channel](#sandbox-state-channel)) — so a control plane sends each only to an
 agent that declared it. The same platform is the runtime's
 (`DockerSandboxRuntimeConfig.Platform`), and every path the runtime names inside
@@ -3310,6 +3311,19 @@ flowchart LR
   (`form:NAME`, #1577) go the same way once more: the agent declares
   `sentinelFormPlaces`, and a control plane sends an agent that did not each
   body route without them.
+- SSH identities travel with the sentinel policy as public keys and binding
+  handles (`secretsDoc.SSH`), sent only to an agent that declares
+  `sentinelSSH`, as is a route's `ssh` block. The proxy gets each sandbox's handles
+  (`SecretClient.SSHHandles`) and authenticates to SSH remotes with them
+  itself when it terminates the sandbox's SSH (ADR 26-12-02-744 §5). Private
+  keys resolve into the proxy's cache through the existing scoped
+  control-plane resolver. The pool sends a capable sandbox only the public
+  identities and their SSH route grants, for its hints and raw key files, and
+  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`). The policy
+  file keeps SSH routes under `sshRoutes`, apart from the HTTP routes, so
+  older proxies do not read them as HTTP grants. The proxy records SSH
+  remotes' host keys in the pool's `ssh_known_hosts`
+  (`layout.Root.ProxySSHKnownHosts`).
 - **Routes are written normalized** (`UpsertSandboxSentinels`).
   An invalid route makes its required list refuse every request.
 - **SecretsFile is versioned.** Before version 4, a sentinel's route lists

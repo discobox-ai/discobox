@@ -760,7 +760,7 @@ func TestARejectionOfAReplacedValueIsNotJudged(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-A")
 
-	resolved, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.example.com")
+	resolved, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.example.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -864,7 +864,7 @@ func TestARejectionOfTheSecretAVariableWasReboundFromIsNotJudged(t *testing.T) {
 	mustBind(t, st, personal.ID, model.SecretBindingTargetProject, "project-1")
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", personal.ID, "SENTINEL-A")
-	resolved, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.example.com")
+	resolved, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.example.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}

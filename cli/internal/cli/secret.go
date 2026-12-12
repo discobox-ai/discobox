@@ -194,7 +194,7 @@ reading it from the value gets it wrong, and is kept when the value changes.
 		return a.writeSecret(cmd, secret)
 	}}
 	cmd.Flags().StringVar(&name, "name", "", "Secret name")
-	cmd.Flags().StringVar(&secretType, "type", "", "Secret type: token or oauth (default token)")
+	cmd.Flags().StringVar(&secretType, "type", "", "Secret type: token, oauth, or ssh-key (default token)")
 	cmd.Flags().Var(ttl, "max-binding-ttl", maxBindingTTLCreateFlagUsage)
 	cmd.Flags().Bool("allow-raw", false, allowRawFlagUsage)
 	cmd.Flags().StringVar(&format, "format", "", secretFormatFlagUsage)
@@ -1090,8 +1090,10 @@ func createSecretBodyType(value string) (apiclientgen.CreateSecretBodyType, erro
 		return apiclientgen.CreateSecretBodyTypeToken, nil
 	case "oauth":
 		return apiclientgen.CreateSecretBodyTypeOAuth, nil
+	case "ssh-key":
+		return apiclientgen.CreateSecretBodyTypeSSHKey, nil
 	default:
-		return "", fmt.Errorf("secret type must be token or oauth")
+		return "", fmt.Errorf("secret type must be token, oauth, or ssh-key")
 	}
 }
 

@@ -1,0 +1,106 @@
+package intake
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"golang.org/x/crypto/ssh"
+)
+
+// sshFiles are the box's SSH client files, every one of /run/discobox/ssh:
+// what the document decides — the pool's SSH CA, trusted for every host (ADR
+// 26-12-02-744 §§2, 5); the route hosts of the identities the pool holds for
+// it, which discobox-ssh-proxy reads to say when there is no key for a host
+// (§8); and the raw key files its SSH offers itself (§7) — and what the
+// bootstrap's sources carry (§3): each SSH alias's Host block, and the host
+// keys the client knows for it.
+func sshFiles(dir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconfig.Source) ([]op, error) {
+	identities := doc.SSHIdentities
+	var authority string
+	if doc.Proxy != nil && doc.Proxy.SSHCA != "" {
+		authority = "@cert-authority * " + strings.TrimSpace(doc.Proxy.SSHCA) + "\n"
+	}
+	var grants []secretroute.Grant
+	var files []string
+	for _, handle := range slices.Sorted(maps.Keys(identities)) {
+		identity := identities[handle]
+		grants = append(grants, identity.Grants...)
+		if name := identity.RawFile; sandboxconfig.SSHHostToken(name) {
+			files = append(files, filepath.Join(sandboxconfig.RawSecretsDir, name))
+		}
+	}
+	slices.Sort(files)
+	hints, err := json.Marshal(grants)
+	if err != nil {
+		return nil, err
+	}
+	var config strings.Builder
+	config.WriteString("Host *\n")
+	for _, file := range slices.Compact(files) {
+		fmt.Fprintf(&config, "    IdentityFile %s\n", file)
+	}
+	sourcesConf, knownHosts := sourceSSHFiles(sources)
+	return []op{
+		{path: filepath.Join(dir, "ca_known_hosts"), data: []byte(authority), mode: 0o644},
+		{path: filepath.Join(dir, "known_hosts"), data: []byte(knownHosts), mode: 0o644},
+		{path: filepath.Join(dir, "sources.conf"), data: []byte(sourcesConf), mode: 0o644},
+		{path: filepath.Join(dir, "identities.json"), data: hints, mode: 0o644},
+		{path: filepath.Join(dir, "identities.conf"), data: []byte(config.String()), mode: 0o644},
+	}, nil
+}
+
+// sourceSSHFiles renders the sources' SSH aliases as ssh_config Host blocks,
+// and the host keys the client knows for them as known_hosts lines. An alias
+// or a value that is not a plain host token is left out, as is a line that is
+// not one known_hosts entry: the bootstrap is the client's.
+func sourceSSHFiles(sources []sandboxconfig.Source) (config, knownHosts string) {
+	var b strings.Builder
+	var keys []string
+	seen := make(map[string]bool)
+	for _, source := range sources {
+		meta := source.SSH
+		if meta == nil || !sandboxconfig.SSHHostToken(meta.Alias) {
+			continue
+		}
+		hasKey := false
+		for _, line := range meta.KnownHosts {
+			if strings.ContainsAny(line, "\r\n\x00") {
+				continue
+			}
+			if _, _, _, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil {
+				keys = append(keys, line)
+				hasKey = true
+			}
+		}
+		alias := strings.ToLower(meta.Alias)
+		if seen[alias] {
+			continue
+		}
+		seen[alias] = true
+		fmt.Fprintf(&b, "Host %s\n", alias)
+		if sandboxconfig.SSHHostToken(meta.Hostname) {
+			fmt.Fprintf(&b, "    HostName %s\n", meta.Hostname)
+		}
+		if meta.Port > 0 && meta.Port <= 65535 {
+			fmt.Fprintf(&b, "    Port %d\n", meta.Port)
+		}
+		if sandboxconfig.SSHHostToken(meta.User) {
+			fmt.Fprintf(&b, "    User %s\n", meta.User)
+		}
+		if hasKey {
+			b.WriteString("    StrictHostKeyChecking yes\n")
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	if len(keys) > 0 {
+		knownHosts = strings.Join(keys, "\n") + "\n"
+	}
+	return b.String(), knownHosts
+}

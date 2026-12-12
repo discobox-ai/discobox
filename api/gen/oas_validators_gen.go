@@ -1611,6 +1611,8 @@ func (s CreateSecretBodyType) Validate() error {
 		return nil
 	case "oauth":
 		return nil
+	case "ssh-key":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -1870,6 +1872,24 @@ func (s *GitSource) Validate() error {
 		})
 	}
 	if err := func() error {
+		if value, ok := s.SSH.Get(); ok {
+			if err := func() error {
+				if err := value.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "ssh",
+			Error: err,
+		})
+	}
+	if err := func() error {
 		if value, ok := s.Workspace.Get(); ok {
 			if err := func() error {
 				if err := value.Validate(); err != nil {
@@ -1924,6 +1944,46 @@ func (s GitSourcePurpose) Validate() error {
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
+}
+
+func (s *GitSourceSSH) Validate() error {
+	if s == nil {
+		return validate.ErrNilPointer
+	}
+
+	var failures []validate.FieldError
+	if err := func() error {
+		if value, ok := s.Port.Get(); ok {
+			if err := func() error {
+				if err := (validate.Int{
+					MinSet:        true,
+					Min:           1,
+					MaxSet:        true,
+					Max:           65535,
+					MinExclusive:  false,
+					MaxExclusive:  false,
+					MultipleOfSet: false,
+					MultipleOf:    0,
+					Pattern:       nil,
+				}).Validate(int64(value)); err != nil {
+					return errors.Wrap(err, "int")
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		failures = append(failures, validate.FieldError{
+			Name:  "port",
+			Error: err,
+		})
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+	return nil
 }
 
 func (s *GitSourceWorkspace) Validate() error {
@@ -10111,6 +10171,8 @@ func (s SecretRejectionSecretType) Validate() error {
 		return nil
 	case "oauth":
 		return nil
+	case "ssh-key":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -10944,6 +11006,8 @@ func (s SecretType) Validate() error {
 	case "token":
 		return nil
 	case "oauth":
+		return nil
+	case "ssh-key":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)

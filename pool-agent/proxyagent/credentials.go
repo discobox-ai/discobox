@@ -57,12 +57,13 @@ type controlPlaneCredentials struct {
 // Purpose is read when the control plane says it: a delegate grant, which is
 // nothing the sandbox is delivered.
 type credentialDoc struct {
-	Name     string   `json:"name"`
-	EnvVar   string   `json:"envVar"`
-	Hosts    []string `json:"hosts,omitempty"`
-	SecretID string   `json:"secretId"`
-	GrantID  string   `json:"grantId"`
-	Purpose  string   `json:"purpose,omitempty"`
+	SSHIdentity bool     `json:"sshIdentity,omitempty"`
+	Name        string   `json:"name"`
+	EnvVar      string   `json:"envVar"`
+	Hosts       []string `json:"hosts,omitempty"`
+	SecretID    string   `json:"secretId"`
+	GrantID     string   `json:"grantId"`
+	Purpose     string   `json:"purpose,omitempty"`
 	// Raw is how the sandbox holds the value itself, when it does rather
 	// than a sentinel (ADR 26-10-27-840).
 	Raw       string     `json:"raw,omitempty"`
@@ -106,6 +107,7 @@ type listCredentialsDoc struct {
 // types, whose JSON is the control plane's too, so each policy document is
 // carried as the bytes the sandbox sent and never re-encoded here.
 type createCredentialRequestDoc struct {
+	SSHIdentity     bool                     `json:"sshIdentity,omitempty"`
 	SandboxID       string                   `json:"sandboxId"`
 	Name            string                   `json:"name"`
 	EnvVar          string                   `json:"envVar,omitempty"`
@@ -132,11 +134,12 @@ type credentialRequestStatusDoc struct {
 // credentialRequestPartStatusDoc is one part of a request. Name, EnvVar and
 // Hosts are what was granted, read when the control plane says them.
 type credentialRequestPartStatusDoc struct {
-	Status    string     `json:"status"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	Name      string     `json:"name,omitempty"`
-	EnvVar    string     `json:"envVar,omitempty"`
-	Hosts     []string   `json:"hosts,omitempty"`
+	SSHIdentity bool       `json:"sshIdentity,omitempty"`
+	Status      string     `json:"status"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	Name        string     `json:"name,omitempty"`
+	EnvVar      string     `json:"envVar,omitempty"`
+	Hosts       []string   `json:"hosts,omitempty"`
 	// Raw is, once the use part is granted, the delivery of the value itself
 	// the approver chose (ADR 26-10-27-840 §2), so the agent is told it holds
 	// the value.
@@ -313,12 +316,13 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 	out := make([]agentcreds.Credential, 0, len(docs))
 	for _, doc := range docs {
 		credential := agentcreds.Credential{
-			Name:      doc.Name,
-			EnvVar:    doc.EnvVar,
-			Hosts:     doc.Hosts,
-			Purpose:   doc.Purpose,
-			Raw:       doc.Raw,
-			ExpiresAt: doc.ExpiresAt,
+			Name:        doc.Name,
+			SSHIdentity: doc.SSHIdentity,
+			EnvVar:      doc.EnvVar,
+			Hosts:       doc.Hosts,
+			Purpose:     doc.Purpose,
+			Raw:         doc.Raw,
+			ExpiresAt:   doc.ExpiresAt,
 		}
 		var marks []grantMark
 		for _, grant := range doc.Grants {
@@ -328,7 +332,7 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 			}
 		}
 		if doc.Purpose != agentcreds.PurposeDelegate {
-			if awaiting := undelivered(applied, b.sandboxID, doc.EnvVar, doc.Raw, marks); awaiting != "" {
+			if awaiting := undelivered(applied, b.sandboxID, doc.EnvVar, doc.Raw, doc.SSHIdentity, marks); awaiting != "" {
 				credential.Undelivered(awaiting)
 			}
 		}
@@ -402,6 +406,7 @@ func (b *credentialBroker) Request(ctx context.Context, body agentcreds.RequestB
 	doc, err := b.controlPlan.createRequest(ctx, createCredentialRequestDoc{
 		SandboxID:       b.sandboxID,
 		Name:            body.Name,
+		SSHIdentity:     body.SSHIdentity,
 		EnvVar:          body.EnvVar,
 		Add:             body.Add,
 		Hosts:           body.Hosts,
@@ -436,7 +441,7 @@ func (b *credentialBroker) statusWithDelivery(doc credentialRequestStatusDoc) ag
 	// 26-12-04-514 §2); a delegate part delivers nothing to the sandbox.
 	if use := doc.Use; use != nil && use.Status == agentcreds.StatusGranted && use.BindingID != "" && use.BindingRevision != "" {
 		mark := []grantMark{{binding: use.BindingID, revision: use.BindingRevision}}
-		if awaiting := undelivered(applied, b.sandboxID, use.EnvVar, use.Raw, mark); awaiting != "" {
+		if awaiting := undelivered(applied, b.sandboxID, use.EnvVar, use.Raw, use.SSHIdentity, mark); awaiting != "" {
 			status.Undelivered(status.Use, awaiting)
 		}
 	}
@@ -457,11 +462,16 @@ type grantMark struct {
 // as raw (empty for a sentinel), still waits on before the proxy delivers
 // it, or nothing once doc — SecretsFile as the proxy last took it — holds
 // each grant marks names (ADR 26-12-04-514 §2): on a sentinel delivered in
-// that variable, or for a raw grant on the raw sentinel for that variable
-// and delivery. With no marks, from a control plane that names none, there
+// that variable, for a raw grant on the raw sentinel for that variable
+// and delivery, or for an SSH identity (ssh) on an identity handle the
+// sandbox holds. With no marks, from a control plane that names none, there
 // is nothing to look for, and nothing is held back.
-func undelivered(doc secretsDoc, sandboxID, envVar, raw string, marks []grantMark) string {
+func undelivered(doc secretsDoc, sandboxID, envVar, raw string, ssh bool, marks []grantMark) string {
 	delivers := func(sentinel string) bool {
+		if ssh {
+			_, ok := doc.SSH[sandboxID][sentinel]
+			return ok
+		}
 		if raw != "" {
 			held, ok := doc.Raw[sandboxID][sentinel]
 			return ok && held.EnvName == envVar && held.Delivery == raw
@@ -510,12 +520,13 @@ func (d *credentialRequestPartStatusDoc) protocol(purpose string) *agentcreds.Pa
 	if d.Status == agentcreds.StatusGranted {
 		part.GrantedAs = d.GrantedAs
 		part.Credential = &agentcreds.Credential{
-			Name:      d.Name,
-			EnvVar:    d.EnvVar,
-			Hosts:     d.Hosts,
-			Purpose:   purpose,
-			Raw:       d.Raw,
-			ExpiresAt: d.ExpiresAt,
+			Name:        d.Name,
+			SSHIdentity: d.SSHIdentity,
+			EnvVar:      d.EnvVar,
+			Hosts:       d.Hosts,
+			Purpose:     purpose,
+			Raw:         d.Raw,
+			ExpiresAt:   d.ExpiresAt,
 		}
 	}
 	return part

@@ -52,7 +52,7 @@ func TestResolveServesAFreshRenewableValueUntilItGoesStale(t *testing.T) {
 	written := time.Now().UTC().Add(-time.Minute)
 	svc, st, _, sec := renewableFixture(t, written)
 
-	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "api.github.com")
+	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "api.github.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestResolveServesAStaleValueAndAsksOnceForAnother(t *testing.T) {
 	mustAssign(t, st, "sb-2", sec.ID, "SENTINEL-B")
 
 	before := time.Now()
-	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com")
+	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestResolveServesAStaleValueAndAsksOnceForAnother(t *testing.T) {
 		t.Fatalf("refresh request = %+v, want one opened by sb-1 for staleness", first)
 	}
 
-	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-2", "SENTINEL-B", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-2", "SENTINEL-B", "github.com", false); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	all, err := st.ListSecretRefreshRequests(context.Background(), "project-1", model.SecretRefreshStatusPending)
@@ -110,7 +110,7 @@ func TestResolveServesAStaleValueAndAsksOnceForAnother(t *testing.T) {
 // writes nothing.
 func TestRefreshAnswersTheRequestAndTheFirstAnswerWins(t *testing.T) {
 	svc, st, _, sec := renewableFixture(t, time.Now().UTC().Add(-time.Hour))
-	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	req := pendingRefresh(t, st, sec.ID)
@@ -135,7 +135,7 @@ func TestRefreshAnswersTheRequestAndTheFirstAnswerWins(t *testing.T) {
 		t.Fatalf("staleAt = %v, want a fresh lifetime", got.StaleAt)
 	}
 
-	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com")
+	res, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false)
 	if err != nil || res.Value.Token != "gho_new" {
 		t.Fatalf("resolve after refresh = %+v, %v; want the new value", res, err)
 	}
@@ -155,7 +155,7 @@ func TestRefreshAnswersTheRequestAndTheFirstAnswerWins(t *testing.T) {
 	if statusOf(err) != http.StatusConflict {
 		t.Fatalf("second answer err = %v, want 409", err)
 	}
-	res, _ = svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com")
+	res, _ = svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false)
 	if res.Value.Token != "gho_new" {
 		t.Fatalf("value = %q after a refused second answer, want the first answer's", res.Value.Token)
 	}
@@ -187,7 +187,7 @@ func TestRefreshingWithTheSameValueRestartsItsLifetime(t *testing.T) {
 	if got.StaleAt == nil || time.Until(*got.StaleAt) < 4*time.Minute {
 		t.Fatalf("staleAt = %v, want a fresh lifetime for the value vouched for again", got.StaleAt)
 	}
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	if again := pendingRefresh(t, st, sec.ID); again != nil {
@@ -200,7 +200,7 @@ func TestRefreshingWithTheSameValueRestartsItsLifetime(t *testing.T) {
 func TestRefreshingAStaleValueWithItselfKeepsTheExpiryItCarries(t *testing.T) {
 	svc, st, _, sec := renewableFixture(t, time.Now().UTC().Add(-time.Hour))
 	ctx := context.Background()
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	if pendingRefresh(t, st, sec.ID) == nil {
@@ -219,7 +219,7 @@ func TestRefreshingAStaleValueWithItselfKeepsTheExpiryItCarries(t *testing.T) {
 	if got.StaleAt == nil || !got.StaleAt.Equal(expires) {
 		t.Fatalf("staleAt = %v, want the expiry the refresh carried, %v", got.StaleAt, expires)
 	}
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	if again := pendingRefresh(t, st, sec.ID); again != nil {
@@ -231,7 +231,7 @@ func TestRefreshingAStaleValueWithItselfKeepsTheExpiryItCarries(t *testing.T) {
 // request as such.
 func TestUpdatingTheValueClosesTheRefreshRequest(t *testing.T) {
 	svc, st, _, sec := renewableFixture(t, time.Now().UTC().Add(-time.Hour))
-	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	req := pendingRefresh(t, st, sec.ID)
@@ -256,7 +256,7 @@ func TestUpdatingTheValueClosesTheRefreshRequest(t *testing.T) {
 // the open request as any value write does.
 func TestUpdatingTheSameValueWithAnExpiryClosesTheRefreshRequest(t *testing.T) {
 	svc, st, _, sec := renewableFixture(t, time.Now().UTC().Add(-time.Hour))
-	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	req := pendingRefresh(t, st, sec.ID)
@@ -289,7 +289,7 @@ func TestUpdatingTheSameValueWithAnExpiryClosesTheRefreshRequest(t *testing.T) {
 // write the value.
 func TestARefreshRequestIsAPersonsToAnswer(t *testing.T) {
 	svc, st, _, sec := renewableFixture(t, time.Now().UTC().Add(-time.Hour))
-	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	req := pendingRefresh(t, st, sec.ID)
@@ -473,7 +473,7 @@ func TestOneOpenRefreshRequestPerSecretIsHeldByTheDatabase(t *testing.T) {
 // is not in what it reads.
 func TestADiscoboxDoesNotSeeTheRefreshCommandOrItsAnswers(t *testing.T) {
 	svc, st, _, sec := renewableFixture(t, time.Now().UTC().Add(-time.Hour))
-	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(context.Background(), "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
 	req := pendingRefresh(t, st, sec.ID)

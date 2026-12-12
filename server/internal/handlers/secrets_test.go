@@ -144,7 +144,7 @@ func (fakeSecretService) ListBoundSecrets(context.Context, string, string, strin
 	return []svcapi.BoundSecret{{Binding: binding, SecretName: "github", RouteLists: [][]model.SecretRoute{{{Hosts: []string{"*"}}}, binding.Routes}}}, nil
 }
 
-func (fakeSecretService) ResolveSandboxSecret(context.Context, string, string, string, string) (*model.SandboxSecretResolution, error) {
+func (fakeSecretService) ResolveSandboxSecret(context.Context, string, string, string, string, bool) (*model.SandboxSecretResolution, error) {
 	return &model.SandboxSecretResolution{Status: model.SecretRequestStatusPending}, nil
 }
 
@@ -243,7 +243,7 @@ func assertResponseDoesNotContain(t *testing.T, res any, needle string) {
 // resolvingSecretService approves every resolve with one secret's value.
 type resolvingSecretService struct{ fakeSecretService }
 
-func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, string, string, string) (*model.SandboxSecretResolution, error) {
+func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, string, string, string, bool) (*model.SandboxSecretResolution, error) {
 	return &model.SandboxSecretResolution{
 		Status:      model.SecretRequestStatusApproved,
 		Value:       &model.SecretValue{Token: "real-token"},

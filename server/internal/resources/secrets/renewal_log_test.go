@@ -179,7 +179,7 @@ func TestEveryOAuthRefreshAttemptLogsItsOutcome(t *testing.T) {
 			}
 			svc, sec := renewalLogFixture(t, srv.URL)
 
-			_, _ = svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+			_, _ = svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com", false)
 
 			stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()

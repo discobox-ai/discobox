@@ -61,6 +61,7 @@ type poolAgentClient struct {
 	// none, since its decoder refuses a field it does not know, and its
 	// sandbox's origin/HEAD is left unset as before.
 	takesDefaultBranch bool
+	takesSourceSSH     bool
 	// takesListAge is whether it declared it takes a pool-sync's
 	// knownPoolsAgeMs (model.Pool.PoolSyncListAge, #1643): any other is sent
 	// the bare set, which is all its decoder accepts.
@@ -93,17 +94,18 @@ type sentinelShape struct {
 	strictMethods bool
 	webSocket     bool
 	grantMarks    bool
+	ssh           bool
 }
 
 // sentinelShapeOf is what a pool's agent last declared it takes.
 func sentinelShapeOf(pool *model.Pool) sentinelShape {
-	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks}
+	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks, ssh: pool.SourceSSH}
 }
 
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesSourceSSH: pool.SourceSSH, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts}
 }
 
 type poolAgentTokenIssuer interface {
@@ -117,7 +119,7 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
-	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata)
+	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata, p.takesSourceSSH)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
 		// A box captures with save-back and never signs in from it, so the
@@ -617,6 +619,9 @@ func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimode
 		req.SecretEnv = poolclient.NewOptNilPoolSandboxUpdateRequestSecretEnv(poolclient.PoolSandboxUpdateRequestSecretEnv(opts.SecretEnv))
 		// Sent with it, empty rather than left out, to a pool that takes it:
 		// a pool keeps what it was last sent of a field left out.
+		if p.takesSourceSSH {
+			req.SshIdentities = poolclient.NewOptNilPoolSandboxUpdateRequestSshIdentities(poolclient.PoolSandboxUpdateRequestSshIdentities(poolSSHIdentities(opts.SSHIdentities)))
+		}
 		if p.takesSecretMetadata {
 			req.SecretMetadata = poolclient.NewOptNilPoolSandboxUpdateRequestSecretMetadata(poolclient.PoolSandboxUpdateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
 		}
@@ -1068,7 +1073,7 @@ func poolHarnessVolumes(volumes []harness.Volume) []poolapimodel.HarnessVolume {
 	return out
 }
 
-func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch, takesSecretMetadata bool) *poolapimodel.PoolSandboxCreateRequest {
+func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch, takesSecretMetadata, takesSourceSSH bool) *poolapimodel.PoolSandboxCreateRequest {
 	out := &poolapimodel.PoolSandboxCreateRequest{SandboxId: sandboxID, PullSources: poolclient.NewOptBool(opts.PullSources)}
 	if opts.HarnessChangeID != "" {
 		out.HarnessChangeId = poolclient.NewOptString(opts.HarnessChangeID)
@@ -1122,6 +1127,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	}
 	if len(opts.SecretEnv) > 0 {
 		out.SecretEnv = poolclient.NewOptNilPoolSandboxCreateRequestSecretEnv(poolclient.PoolSandboxCreateRequestSecretEnv(opts.SecretEnv))
+	}
+	if takesSourceSSH && len(opts.SSHIdentities) > 0 {
+		out.SshIdentities = poolclient.NewOptNilPoolSandboxCreateRequestSshIdentities(poolclient.PoolSandboxCreateRequestSshIdentities(poolSSHIdentities(opts.SSHIdentities)))
 	}
 	if takesSecretMetadata && len(opts.SecretMetadata) > 0 {
 		out.SecretMetadata = poolclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(poolclient.PoolSandboxCreateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
@@ -1183,13 +1191,13 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 		config.Prompt = opts.Prompt
 	}
 	if opts.Source != nil {
-		workerSource, err := poolGitSource(*opts.Source, opts.SourceDataKey, takesDefaultBranch)
+		workerSource, err := poolGitSource(*opts.Source, opts.SourceDataKey, takesDefaultBranch, takesSourceSSH)
 		if err == nil {
 			config.Source = poolclient.NewOptGitSource(workerSource)
 		}
 	}
 	if opts.SourceCodeReferences != nil {
-		config.SourceCodeReferences = poolclient.NewOptSandboxConfigSourceCodeReferences(poolSourceCodeReferences(opts.SourceCodeReferences, opts.SourceCodeReferenceDataKeys, takesDefaultBranch))
+		config.SourceCodeReferences = poolclient.NewOptSandboxConfigSourceCodeReferences(poolSourceCodeReferences(opts.SourceCodeReferences, opts.SourceCodeReferenceDataKeys, takesDefaultBranch, takesSourceSSH))
 	}
 	user := poolapimodel.SandboxUser{}
 	user.SetName(poolOptStringPtr(opts.UserName))
@@ -1252,10 +1260,10 @@ func poolOptStringPtr(value *string) poolclient.OptString {
 	return poolclient.NewOptString(*value)
 }
 
-func poolSourceCodeReferences(in model.SourceCodeReferences, dataKeys map[string]string, takesDefaultBranch bool) poolclient.SandboxConfigSourceCodeReferences {
+func poolSourceCodeReferences(in model.SourceCodeReferences, dataKeys map[string]string, takesDefaultBranch, takesSourceSSH bool) poolclient.SandboxConfigSourceCodeReferences {
 	out := make(poolclient.SandboxConfigSourceCodeReferences, len(in))
 	for key, ref := range in {
-		workerRef, err := poolGitSource(ref, dataKeys[key], takesDefaultBranch)
+		workerRef, err := poolGitSource(ref, dataKeys[key], takesDefaultBranch, takesSourceSSH)
 		if err != nil {
 			continue
 		}
@@ -1264,7 +1272,7 @@ func poolSourceCodeReferences(in model.SourceCodeReferences, dataKeys map[string
 	return out
 }
 
-func poolGitSource(in model.GitSource, dataKey string, takesDefaultBranch bool) (poolapimodel.GitSource, error) {
+func poolGitSource(in model.GitSource, dataKey string, takesDefaultBranch, takesSourceSSH bool) (poolapimodel.GitSource, error) {
 	out := poolapimodel.GitSource{Kind: poolclient.GitSourceKind(in.Kind)}
 	if dataKey != "" {
 		out.DataKey = poolclient.NewOptString(dataKey)
@@ -1320,6 +1328,19 @@ func poolGitSource(in model.GitSource, dataKey string, takesDefaultBranch bool) 
 	}
 	if takesDefaultBranch && in.DefaultBranch != nil && *in.DefaultBranch != "" {
 		out.DefaultBranch = poolclient.NewOptString(*in.DefaultBranch)
+	}
+	if meta := in.SSH; takesSourceSSH && meta != nil {
+		ssh := poolapimodel.GitSourceSSH{Alias: meta.Alias, KnownHosts: meta.KnownHosts}
+		if meta.Hostname != "" {
+			ssh.Hostname = poolclient.NewOptString(meta.Hostname)
+		}
+		if meta.User != "" {
+			ssh.User = poolclient.NewOptString(meta.User)
+		}
+		if meta.Port != 0 {
+			ssh.Port = poolclient.NewOptInt(meta.Port)
+		}
+		out.SSH = poolclient.NewOptGitSourceSSH(ssh)
 	}
 	if in.Checkout != nil {
 		checkout := poolapimodel.GitSourceCheckout{}
@@ -1526,6 +1547,21 @@ func (s workerSecuritySource) PoolBearerAuth(ctx context.Context, _ poolclient.O
 	return poolclient.PoolBearerAuth{Token: strings.TrimSpace(token)}, nil
 }
 
+func poolSSHIdentities(in map[string]sandboxconfig.SSHIdentity) map[string]poolclient.SSHIdentity {
+	out := make(map[string]poolclient.SSHIdentity, len(in))
+	for handle, identity := range in {
+		entry := poolclient.SSHIdentity{PublicKey: identity.PublicKey}
+		if identity.RawFile != "" {
+			entry.RawFile = poolclient.NewOptString(identity.RawFile)
+		}
+		if identity.BindingID != "" {
+			entry.BindingId = poolclient.NewOptString(identity.BindingID)
+		}
+		out[handle] = entry
+	}
+	return out
+}
+
 // poolSecretMetadata states each secret-bound variable's recorded scopes and
 // plan (ADR 26-12-03-730).
 func poolSecretMetadata(in map[string]sandboxconfig.SecretMetadata) map[string]poolclient.SecretMetadata {
@@ -1610,7 +1646,7 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 	for _, routes := range lists {
 		list := make([]poolclient.SentinelRoute, 0, len(routes))
 		for _, route := range routes {
-			if len(route.Hosts) == 0 || route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket {
+			if len(route.Hosts) == 0 || route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket || route.SSH != nil && !takes.ssh {
 				continue
 			}
 			if !takes.strictMethods && slices.Contains(route.Methods, http.MethodPost) {
@@ -1642,6 +1678,9 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 			}
 			if route.Body != nil {
 				item.Body = poolclient.NewOptSentinelRouteBody(poolclient.SentinelRouteBody{Places: route.Body.Places})
+			}
+			if route.SSH != nil {
+				item.SSH = &poolclient.SentinelRouteSSH{}
 			}
 			if route.WebSocket != nil {
 				item.Websocket = poolclient.NewOptSentinelRouteWebSocket(poolSentinelWebSocket(route.WebSocket))

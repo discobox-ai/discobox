@@ -21,6 +21,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy"
@@ -72,7 +73,8 @@ type secretsDoc struct {
 	// is the handle this pool resolves the value by, to hand the sandbox and
 	// to watch its requests for; its route lists are in Routes beside the
 	// others. The value itself is never written here.
-	Raw map[string]map[string]RawSentinel `json:"raw,omitempty"`
+	Raw map[string]map[string]RawSentinel               `json:"raw,omitempty"`
+	SSH map[string]map[string]sandboxconfig.SSHIdentity `json:"ssh,omitempty"`
 	// Generations are, per sandbox, the value generation the control plane
 	// last delivered for each sentinel (#1022): a value the proxy holds of
 	// another generation was replaced behind the sentinel, and the proxy drops
@@ -127,13 +129,26 @@ func UpgradeStoredPolicies(root layout.Root, projectID, poolID string) error {
 // says: never as anything wider than it was. generations is the current value
 // generation of each sentinel (secretsDoc.Generations); nil from a control
 // plane that sends none.
-func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxID string, sentinels []string, raw map[string]RawSentinel, grants map[string][]secretroute.Grant, generations map[string]string) error {
+func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxID string, sentinels []string, raw map[string]RawSentinel, grants map[string][]secretroute.Grant, generations map[string]string, ssh map[string]sandboxconfig.SSHIdentity) error {
 	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		current := map[string]string{}
 		for _, sentinel := range sentinels {
 			if generation := generations[sentinel]; generation != "" {
 				current[sentinel] = generation
 			}
+		}
+		for handle := range ssh {
+			if generation := generations[handle]; generation != "" {
+				current[handle] = generation
+			}
+		}
+		if len(ssh) == 0 {
+			delete(doc.SSH, sandboxID)
+		} else {
+			if doc.SSH == nil {
+				doc.SSH = make(map[string]map[string]sandboxconfig.SSHIdentity)
+			}
+			doc.SSH[sandboxID] = maps.Clone(ssh)
 		}
 		if len(current) == 0 {
 			delete(doc.Generations, sandboxID)
@@ -174,6 +189,9 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 		for sentinel := range raw {
 			hold(sentinel)
 		}
+		for handle := range ssh {
+			hold(handle)
+		}
 		if len(held) == 0 {
 			delete(doc.Routes, sandboxID)
 		} else {
@@ -184,6 +202,34 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 		}
 		return true
 	})
+}
+
+// SandboxSSHIdentities reads the public identities and the SSH routes the
+// sandbox uses to explain missing keys. The proxy authorizes each key's use
+// against the pool's own grants.
+func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string) (map[string]sandboxconfig.SSHIdentity, error) {
+	doc, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+	if err != nil {
+		return nil, err
+	}
+	identities := doc.SSH[sandboxID]
+	for handle, identity := range identities {
+		for _, grant := range doc.Routes[sandboxID][handle] {
+			hint := secretroute.Grant{ExpiresAt: grant.ExpiresAt}
+			for _, list := range grant.Lists {
+				var routes []secretroute.Route
+				for _, route := range list {
+					if route.SSH != nil {
+						routes = append(routes, route)
+					}
+				}
+				hint.Lists = append(hint.Lists, routes)
+			}
+			identity.Grants = append(identity.Grants, hint)
+		}
+		identities[handle] = identity
+	}
+	return identities, nil
 }
 
 // SandboxRawSentinels are the raw sentinels SecretsFile holds for a sandbox
@@ -254,6 +300,7 @@ func RemoveSandboxPolicy(root layout.Root, projectID, poolID string, sandboxID s
 	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		removed := deleteEntry(doc.Clients, sandboxID)
 		removed = deleteEntry(doc.Raw, sandboxID) || removed
+		removed = deleteEntry(doc.SSH, sandboxID) || removed
 		removed = deleteEntry(doc.Routes, sandboxID) || removed
 		removed = deleteEntry(doc.Generations, sandboxID) || removed
 		removed = deleteEntry(doc.Egress, sandboxID) || removed
@@ -330,6 +377,10 @@ type secretsFile struct {
 	// StrictMethodRoutes are kept away from older readers, which accept
 	// unreadable or multipart POST bodies on method-scoped routes.
 	StrictMethodRoutes map[string]map[string][]placedRoute `json:"strictMethodRoutes,omitempty"`
+	// SSHRoutes are the ssh=auth routes of Routes, kept away from readers
+	// from before SSH routes, which would read one as an open route for
+	// HTTP to its hosts.
+	SSHRoutes map[string]map[string][]placedRoute `json:"sshRoutes,omitempty"`
 }
 
 // placedRoute is a body or WebSocket route and where in a sentinel's grants
@@ -359,6 +410,8 @@ func secretsFileOf(doc secretsDoc) secretsFile {
 						}
 						aside := &file.BodyRoutes
 						switch {
+						case route.SSH != nil:
+							aside = &file.SSHRoutes
 						case slices.Contains(route.Methods, http.MethodPost):
 							aside = &file.StrictMethodRoutes
 						case route.WebSocket != nil:
@@ -405,6 +458,7 @@ type secretsDocOnDisk struct {
 	BodyRoutes         map[string]map[string][]persistedPlacedRoute `json:"bodyRoutes,omitempty"`
 	WebSocketRoutes    map[string]map[string][]persistedPlacedRoute `json:"websocketRoutes,omitempty"`
 	StrictMethodRoutes map[string]map[string][]persistedPlacedRoute `json:"strictMethodRoutes,omitempty"`
+	SSHRoutes          map[string]map[string][]persistedPlacedRoute `json:"sshRoutes,omitempty"`
 }
 
 // heldList normalizes a required list. An invalid policy cannot replace it
@@ -606,7 +660,7 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 	// Body and WebSocket routes go back where secretsFileOf took them from.
 	// One that names a grant or list its sentinel no longer has belongs to
 	// nothing it can widen, and is left out.
-	for _, aside := range []map[string]map[string][]persistedPlacedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes, onDisk.StrictMethodRoutes} {
+	for _, aside := range []map[string]map[string][]persistedPlacedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes, onDisk.StrictMethodRoutes, onDisk.SSHRoutes} {
 		for sandboxID, sentinels := range aside {
 			for sentinel, placed := range sentinels {
 				grants := doc.Routes[sandboxID][sentinel]
@@ -748,6 +802,7 @@ func controlPlaneHTTPClient() *http.Client {
 }
 
 type resolveRequestBody struct {
+	SSH       bool   `json:"ssh,omitempty"`
 	SandboxID string `json:"sandboxId"`
 	Sentinel  string `json:"sentinel"`
 	Host      string `json:"host"`
@@ -804,7 +859,7 @@ func (r *secretResolver) Resolve(ctx context.Context, req proxy.SecretResolveReq
 		return proxy.SecretResolveResult{}, errors.New("resolve secret: no control plane credential yet")
 	}
 	url := fmt.Sprintf("%s/pool-agent/%s/resolve-sandbox-secret", rc.ControlPlaneURL, rc.PoolID)
-	payload, err := json.Marshal(resolveRequestBody{SandboxID: req.ClientID, Sentinel: req.Sentinel, Host: req.Host})
+	payload, err := json.Marshal(resolveRequestBody{SandboxID: req.ClientID, Sentinel: req.Sentinel, Host: req.Host, SSH: req.SSH})
 	if err != nil {
 		return proxy.SecretResolveResult{}, err
 	}
@@ -1060,6 +1115,7 @@ func (r *secretResolver) Authorize(_ context.Context, req proxy.SecretAuthorizeR
 			Body:    req.Body,
 			At:      uses[sentinel],
 			Message: req.Message,
+			SSH:     req.SSH,
 		}); !allowed {
 			// A message's refusal is a WebSocket close reason, cut at 123
 			// bytes: the variables would push out the route it names.
@@ -1222,6 +1278,15 @@ func (p *policyPublisher) apply() error {
 		}
 		slices.Sort(raw[clientID])
 	}
+	ssh := make(map[string][]string, len(p.file.SSH))
+	for clientID, identities := range p.file.SSH {
+		for handle, identity := range identities {
+			if identity.RawFile == "" {
+				ssh[clientID] = append(ssh[clientID], handle)
+			}
+		}
+		slices.Sort(ssh[clientID])
+	}
 	allowlist := make(map[string][]string, len(p.file.Egress))
 	for clientID, allow := range p.file.Egress {
 		allowlist[clientID] = append([]string(nil), allow...)
@@ -1242,7 +1307,7 @@ func (p *policyPublisher) apply() error {
 	// Keep the swap tuning (TTLs, refresh interval, query scanning) from the
 	// startup config; only the sentinel client set changes per apply.
 	cfg.Secrets = p.base.Secrets
-	cfg.Secrets.Clients = secretClients(merged, raw, generations)
+	cfg.Secrets.Clients = secretClients(merged, raw, ssh, generations)
 	cfg.Trusts = trusts
 	cfg.Allowlist = proxy.AllowlistConfig{Clients: allowlist}
 	cfg.Passthrough = proxy.PassthroughConfig{Clients: passthrough}
@@ -1369,19 +1434,23 @@ func pollSecretsFile(ctx context.Context, apply func()) {
 // secretClients is each client's sentinels, raw sentinels and value
 // generations as the proxy takes them. A client with neither kind of sentinel
 // is left out.
-func secretClients(byClient, rawByClient map[string][]string, generations map[string]map[string]string) []proxy.SecretClient {
-	clients := make([]proxy.SecretClient, 0, len(byClient))
-	for clientID, sentinels := range byClient {
-		if len(sentinels) == 0 && len(rawByClient[clientID]) == 0 {
-			continue
+func secretClients(byClient, rawByClient, sshByClient map[string][]string, generations map[string]map[string]string) []proxy.SecretClient {
+	all := make(map[string]struct{}, len(byClient))
+	for _, group := range []map[string][]string{byClient, rawByClient, sshByClient} {
+		for clientID := range group {
+			all[clientID] = struct{}{}
 		}
-		clients = append(clients, proxy.SecretClient{ClientID: clientID, Sentinels: sentinels, Raw: rawByClient[clientID], Generations: generations[clientID], Exchanges: clientID == EngineClientID})
 	}
-	for clientID, raw := range rawByClient {
-		if _, ok := byClient[clientID]; ok || len(raw) == 0 {
+	clients := make([]proxy.SecretClient, 0, len(all))
+	for clientID := range all {
+		sentinels, raw, ssh := byClient[clientID], rawByClient[clientID], sshByClient[clientID]
+		if len(sentinels)+len(raw)+len(ssh) == 0 {
 			continue
 		}
-		clients = append(clients, proxy.SecretClient{ClientID: clientID, Raw: raw})
+		clients = append(clients, proxy.SecretClient{
+			ClientID: clientID, Sentinels: sentinels, Raw: raw, SSHHandles: ssh,
+			Generations: generations[clientID], Exchanges: clientID == EngineClientID,
+		})
 	}
 	return clients
 }

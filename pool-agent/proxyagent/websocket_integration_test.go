@@ -107,7 +107,7 @@ func TestWebSocketSwapsWhileThePolicyIsRepublished(t *testing.T) {
 		if withOther {
 			set = append(set, other)
 		}
-		if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", set, nil, grants, nil); err != nil {
+		if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", set, nil, grants, nil, nil); err != nil {
 			t.Errorf("write sentinels: %v", err)
 		}
 	}

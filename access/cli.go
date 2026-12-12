@@ -148,6 +148,7 @@ func usage(w io.Writer) {
       A credential still pending delivery is left out.
 
   %[1]s request [--json] --name NAME --env-var VAR --route ROUTE... [flags]
+  %[1]s request --ssh --name NAME --hosts HOST [flags]
   %[1]s request [--json] --name NAME --delegate-route ROUTE... [flags]
       Ask a human for a credential: to use it yourself, to delegate it to
       the discoboxes you create, or both in one request. Returns a request
@@ -158,6 +159,9 @@ func usage(w io.Writer) {
       states the whole access you want of each kind: approving it replaces
       what you held of that kind, wider or narrower.
 
+      With --ssh, the grant is an SSH key the pool signs in with for you
+      when your SSH reaches its hosts; the key never enters this discobox.
+      Name its hosts with --hosts or use --route 'HOST ssh=auth'.
       --route is where you will send it, one route per flag, as narrow as
       the task needs:
 
@@ -282,6 +286,8 @@ func usage(w io.Writer) {
       Show the hosts this sandbox trusts.
 
   %[1]s audit [--json] [--host HOST] [--blocked|--allowed] [--since 10m] [--limit 20]
+      Use --socks for SOCKS connections, and for SSH the pool terminated, its
+      host-key check, the keys it offered, and the commands run.
       Show this sandbox's own outbound HTTP requests as the egress recorded
       them, newest first: the status each was answered with and, for one the
       egress refused, why. Read it when a request fails and the program that

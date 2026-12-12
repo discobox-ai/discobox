@@ -327,7 +327,7 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 	if err != nil {
 		return err
 	}
-	if _, _, err := provider.Update(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: send.Grants, SentinelGenerations: send.Generations, RawSecrets: send.RawSecrets, SecretEnv: secretEnv, SecretMetadata: send.Metadata}); err != nil {
+	if _, _, err := provider.Update(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: send.Grants, SentinelGenerations: send.Generations, RawSecrets: send.RawSecrets, SecretEnv: secretEnv, SecretMetadata: send.Metadata, SSHIdentities: send.SSHIdentities}); err != nil {
 		return err
 	}
 	return markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, send)
@@ -347,6 +347,9 @@ func sentinelDelivery(assignments []model.SandboxSecret) ([]string, map[string]s
 				raw = map[string]RawSecret{}
 			}
 			raw[assignment.Sentinel] = RawSecret{EnvName: assignment.EnvName, Delivery: assignment.Raw}
+			continue
+		}
+		if strings.HasPrefix(assignment.EnvName, model.SSHBindingPrefix) {
 			continue
 		}
 		sentinels = append(sentinels, assignment.Sentinel)

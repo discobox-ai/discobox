@@ -102,7 +102,7 @@ func TestARawValueIsResolvedOnlyRawAndGoesWhenRawIsTakenAway(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if swapped, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "raw-handle", "github.com"); err != nil || swapped.Status != model.SecretRequestStatusDenied {
+	if swapped, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "raw-handle", "github.com", false); err != nil || swapped.Status != model.SecretRequestStatusDenied {
 		t.Fatalf("swapping a raw handle = %+v, %v, want denied", swapped, err)
 	}
 	if _, err := svc.ResolveSandboxRawSecret(ctx, "pool-other", testSandboxID, "raw-handle"); !isStatus(err, http.StatusNotFound) {

@@ -20,3 +20,15 @@ func TestConfigValidate(t *testing.T) {
 		t.Fatal("expected invalid cache config error")
 	}
 }
+
+func TestSSHOnlySecretClientIsValid(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Secrets.Clients = []SecretClient{{ClientID: "sandbox", SSHHandles: []string{"ssh-handle"}}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate SSH-only client: %v", err)
+	}
+	cfg.Secrets.Clients[0].SSHHandles[0] = ""
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("empty SSH handle was accepted")
+	}
+}

@@ -530,7 +530,8 @@ type GitSource struct {
 	// remote. A cache-delivered source has it as origin in the sandbox and is
 	// keyed by it on the pool (ADR 26-10-10-545 §§2, 6); a source delivered
 	// before that has it as a remote named upstream.
-	UpstreamURL *string `json:"upstreamUrl,omitempty" doc:"Network URL of a local source's remote on the client. It is the remote its checked-out branch tracks, else origin, else its only remote. A cache-delivered source has it as the sandbox's origin remote, and it names the pool cache the source is delivered into. A source delivered before that has it as a remote named upstream."`
+	UpstreamURL *string                  `json:"upstreamUrl,omitempty" doc:"Network URL of a local source's remote on the client. It is the remote its checked-out branch tracks, else origin, else its only remote. A cache-delivered source has it as the sandbox's origin remote, and it names the pool cache the source is delivered into. A source delivered before that has it as a remote named upstream."`
+	SSH         *sandboxconfig.SourceSSH `json:"ssh,omitempty" doc:"Public SSH endpoint and known host keys for this remote."`
 	// DefaultBranch is the branch the source's remote's HEAD names, as the
 	// client last knew it: a local checkout's own origin/HEAD, or what the
 	// remote answered for a remote-URL source. The sandbox's origin/HEAD
@@ -850,6 +851,7 @@ type Pool struct {
 	// declared on every status report. A pool whose agent has not declared
 	// it is sent none: its decoder refuses a field it does not know.
 	SourceDefaultBranch bool `gorm:"column:source_default_branch;not null;default:false" json:"-"`
+	SourceSSH           bool `gorm:"not null;default:false" json:"-"`
 	// PoolSyncListAge is whether the pool's agent takes a pool-sync's
 	// knownPoolsAgeMs (#1643), declared on every status report. A pool whose
 	// agent has not declared it is sent the bare set: its decoder refuses a
@@ -1879,7 +1881,8 @@ const (
 	// value into whatever header the sandbox put it in — x-api-key,
 	// PRIVATE-TOKEN, Authorization — so naming it after one HTTP scheme names a
 	// requirement that does not exist.
-	SecretTypeToken = "token"
+	SecretTypeToken  = "token"
+	SecretTypeSSHKey = "ssh-key"
 	// SecretTypeOAuth is a token that rotates: the current access
 	// token lives in SecretValue.Token (so the proxy swap is identical to a
 	// bearer), while the refresh token, token endpoint, client ID, and access
@@ -1982,10 +1985,12 @@ type Secret struct {
 	ProjectID string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_secret_project_name,priority:1" json:"projectId" doc:"Project ID"`
 	// Name is what a person, a request and a binding name the secret by, so
 	// it is unique in its project.
-	Name      string `gorm:"column:name;not null;type:text;uniqueIndex:idx_secret_project_name,priority:2" json:"name" doc:"Secret name"`
-	Type      string `gorm:"column:type;not null;type:text" json:"type" doc:"Secret type" enum:"token,oauth"`
-	Anonymous bool   `gorm:"column:anonymous;not null;default:false" json:"anonymous,omitempty" doc:"Sandbox-managed secret created from an inline value; referenced only by ID"`
-	Format    string `gorm:"column:format;not null;type:text;default:''" json:"format,omitempty" doc:"Generative format template describing the credential shape; used to mint sentinel placeholders"`
+	Name       string `gorm:"column:name;not null;type:text;uniqueIndex:idx_secret_project_name,priority:2" json:"name" doc:"Secret name"`
+	Type       string `gorm:"column:type;not null;type:text" json:"type" doc:"Secret type" enum:"token,oauth,ssh-key"`
+	PublicKey  string `gorm:"type:text;not null;default:''" json:"publicKey,omitempty" doc:"Public key of an SSH credential"`
+	SSHRawOnly bool   `gorm:"not null;default:false" json:"-"`
+	Anonymous  bool   `gorm:"column:anonymous;not null;default:false" json:"anonymous,omitempty" doc:"Sandbox-managed secret created from an inline value; referenced only by ID"`
+	Format     string `gorm:"column:format;not null;type:text;default:''" json:"format,omitempty" doc:"Generative format template describing the credential shape; used to mint sentinel placeholders"`
 	// FormatSet says Format was written by a person rather than read from the
 	// value. A value write re-reads the shape only when it is false, so an
 	// override survives the value being replaced — by a person, a refresh, or
@@ -2263,6 +2268,7 @@ type SecretValue struct {
 // approving one makes a binding on the sandbox that asked, which is what was
 // approved, since the approver may edit the ask.
 type SecretRequest struct {
+	SSHIdentity bool   `gorm:"not null;default:false" json:"sshIdentity,omitempty"`
 	ID          string `gorm:"primaryKey;type:text" json:"id" doc:"Stable request ID"`
 	ProjectID   string `gorm:"column:project_id;not null;type:text;index:idx_secret_request_sandbox_status,priority:1" json:"projectId" doc:"Project ID"`
 	RequestedBy string `gorm:"column:requested_by;not null;type:text" json:"requestedBy" doc:"Principal ID of the requestor"`
@@ -2468,16 +2474,17 @@ const PrefixSecretBinding = "bind"
 // expiry too, and goes with it. An addition (Adds) stacks on the plain use
 // binding of its variable rather than shadowing it (ADR 26-11-03-329).
 type SecretBinding struct {
-	Receipt    *SecretGrantReceipt `gorm:"type:text;serializer:json" json:"receipt,omitempty"`
-	ID         string              `gorm:"primaryKey;type:text" json:"id" doc:"Stable binding ID"`
-	ProjectID  string              `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
-	SecretID   string              `gorm:"column:secret_id;not null;type:text;index;uniqueIndex:idx_secret_binding_delegate,priority:3,where:delegate" json:"secretId" doc:"Bound secret ID"`
-	SecretName string              `gorm:"-" json:"secretName,omitempty" doc:"Bound secret's name"`
-	TargetKind string              `gorm:"column:target_kind;not null;type:text;index:idx_secret_binding_target,priority:1;uniqueIndex:idx_secret_binding_plain_use,priority:1,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:1,where:delegate" json:"targetKind" doc:"What the binding is for" enum:"project,harnessConfig,sandbox"`
-	TargetID   string              `gorm:"column:target_id;not null;type:text;index:idx_secret_binding_target,priority:2;uniqueIndex:idx_secret_binding_plain_use,priority:2,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:2,where:delegate" json:"targetId" doc:"The project, harness config or discobox ID the binding is for"`
-	Use        bool                `gorm:"column:use;not null;default:false" json:"use" doc:"The target may send the credential: it is delivered in envVar"`
-	Delegate   bool                `gorm:"column:delegate;not null;default:false" json:"delegate" doc:"A discobox the binding covers may give the credential, to use, to the discoboxes it leads"`
-	EnvName    string              `gorm:"column:env_name;not null;type:text;default:'';uniqueIndex:idx_secret_binding_plain_use,priority:3,where:use AND NOT adds" json:"envVar,omitempty" doc:"Environment variable the credential's sentinel is delivered in; set when use is"`
+	SSHIdentity bool                `gorm:"-" json:"sshIdentity,omitempty"`
+	Receipt     *SecretGrantReceipt `gorm:"type:text;serializer:json" json:"receipt,omitempty"`
+	ID          string              `gorm:"primaryKey;type:text" json:"id" doc:"Stable binding ID"`
+	ProjectID   string              `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
+	SecretID    string              `gorm:"column:secret_id;not null;type:text;index;uniqueIndex:idx_secret_binding_delegate,priority:3,where:delegate" json:"secretId" doc:"Bound secret ID"`
+	SecretName  string              `gorm:"-" json:"secretName,omitempty" doc:"Bound secret's name"`
+	TargetKind  string              `gorm:"column:target_kind;not null;type:text;index:idx_secret_binding_target,priority:1;uniqueIndex:idx_secret_binding_plain_use,priority:1,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:1,where:delegate" json:"targetKind" doc:"What the binding is for" enum:"project,harnessConfig,sandbox"`
+	TargetID    string              `gorm:"column:target_id;not null;type:text;index:idx_secret_binding_target,priority:2;uniqueIndex:idx_secret_binding_plain_use,priority:2,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:2,where:delegate" json:"targetId" doc:"The project, harness config or discobox ID the binding is for"`
+	Use         bool                `gorm:"column:use;not null;default:false" json:"use" doc:"The target may send the credential: it is delivered in envVar"`
+	Delegate    bool                `gorm:"column:delegate;not null;default:false" json:"delegate" doc:"A discobox the binding covers may give the credential, to use, to the discoboxes it leads"`
+	EnvName     string              `gorm:"column:env_name;not null;type:text;default:'';uniqueIndex:idx_secret_binding_plain_use,priority:3,where:use AND NOT adds" json:"envVar,omitempty" doc:"Environment variable the credential's sentinel is delivered in; set when use is"`
 	// Adds makes the binding an addition (ADR 26-11-03-329 §1): a use, on a
 	// sandbox, by sentinel, with an expiry, that stacks on the plain use
 	// binding applying in EnvName instead of shadowing it. A target holds
@@ -2511,6 +2518,13 @@ type SecretBinding struct {
 	Revision int64 `gorm:"column:revision;not null;default:1" json:"-"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
+}
+
+// SSHBindingPrefix reserves a use slot disjoint from valid environment names.
+const SSHBindingPrefix = "@ssh:"
+
+func (b SecretBinding) IsSSHIdentity() bool {
+	return strings.HasPrefix(b.EnvName, SSHBindingPrefix)
 }
 
 func (SecretBinding) TableName() string { return "secret_bindings" }
@@ -2728,7 +2742,7 @@ type SecretRejection struct {
 	// column — the answer belongs to the secret and its bindings, and a copy
 	// here would be a second writer of it.
 	SecretName        string `gorm:"-" json:"secretName,omitempty" doc:"Name of the refused secret"`
-	SecretType        string `gorm:"-" json:"secretType,omitempty" doc:"Type of the refused secret" enum:"token,oauth"`
+	SecretType        string `gorm:"-" json:"secretType,omitempty" doc:"Type of the refused secret" enum:"token,oauth,ssh-key"`
 	EnvName           string `gorm:"-" json:"envName,omitempty" doc:"Environment variable the credential is delivered in, when one names it"`
 	HarnessConfigID   string `gorm:"-" json:"harnessConfigId,omitempty" doc:"Harness config whose saved harness changes own this credential, when one does"`
 	HarnessConfigName string `gorm:"-" json:"harnessConfigName,omitempty" doc:"Display name of that harness config"`

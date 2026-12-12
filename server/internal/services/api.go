@@ -547,7 +547,7 @@ type SecretService interface {
 	// narrowest use binding, and every delegate binding (ADR 26-10-27-880 §2).
 	ListBoundSecrets(ctx context.Context, projectID, targetKind, target string) ([]BoundSecret, error)
 
-	ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string) (*model.SandboxSecretResolution, error)
+	ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshAuth bool) (*model.SandboxSecretResolution, error)
 	ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID, sentinel string) (*model.SandboxSecretResolution, error)
 	// RecordSandboxSecretRejection takes what an upstream made of a credential
 	// the pool's proxy swapped in, and decides whether it needs a person
@@ -591,12 +591,13 @@ type HostTrustService interface {
 // covering the sandbox, and for a use the variable its sentinel is delivered
 // in. A delegate binding has no variable: it delivers nothing to its holder.
 type SandboxCredential struct {
-	Name      string
-	EnvName   string
-	SecretID  string
-	BindingID string
-	Hosts     []string
-	Purpose   string
+	SSHIdentity bool
+	Name        string
+	EnvName     string
+	SecretID    string
+	BindingID   string
+	Hosts       []string
+	Purpose     string
 	// Raw is the binding's raw delivery, when it hands the value over (ADR
 	// 26-10-27-840).
 	Raw string
