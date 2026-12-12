@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
@@ -126,4 +128,52 @@ func TestApplyWiresAMachineInPlaceBeforeItsAgent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Apply's heartbeat says so as it starts, then names the step apply is on
+// at every beat, each line under agentlayer.ApplyHeartbeat, so whoever runs
+// apply can tell a slow apply from a guest that stopped answering (#2319).
+func TestApplyHeartbeatNamesItsStepUntilStopped(t *testing.T) {
+	out := &lockedWriter{}
+	setApplyStep("systemctl start " + agentlayer.WireInPlaceUnit)
+	stop := startApplyHeartbeat(out, 10*time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.Count(out.String(), "\n") < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("heartbeat wrote %q, want its start and at least two beats", out.String())
+	}
+	if want := agentlayer.ApplyHeartbeat + " every 10ms"; lines[0] != want {
+		t.Fatalf("first line = %q, want %q", lines[0], want)
+	}
+	for _, line := range lines[1:] {
+		if !strings.HasPrefix(line, agentlayer.ApplyHeartbeat+": systemctl start "+agentlayer.WireInPlaceUnit+", applying for ") {
+			t.Fatalf("beat %q does not name the step apply is on", line)
+		}
+	}
+	after := out.String()
+	time.Sleep(30 * time.Millisecond)
+	if out.String() != after {
+		t.Fatal("the heartbeat went on after it was stopped")
+	}
+}
+
+type lockedWriter struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *lockedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
 }

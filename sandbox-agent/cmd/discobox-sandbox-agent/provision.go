@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -114,6 +115,8 @@ func runProvisionCommand(args []string) int {
 		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 			return usage()
 		}
+		stopHeartbeat := startApplyHeartbeat(os.Stdout, agentlayer.ApplyHeartbeatEvery)
+		defer stopHeartbeat()
 		return provisionApply(ctx, *wait, *restartAgent)
 	case "can-mount-in-place":
 		// What a machine's pool asks the agent it placed before it applies
@@ -142,6 +145,7 @@ func runProvisionCommand(args []string) int {
 // PID 1, waits for nothing.
 func provisionApply(ctx context.Context, wait, restartAgent bool) int {
 	if _, err := os.Stat("/run/systemd/system"); err == nil || systemdIsInit() {
+		setApplyStep("waiting for systemd's bus")
 		busCtx, cancel := context.WithTimeout(ctx, systemdReadyTimeout)
 		err = awaitSystemdBus(busCtx)
 		cancel()
@@ -151,6 +155,7 @@ func provisionApply(ctx context.Context, wait, restartAgent bool) int {
 		}
 	}
 	if info, err := os.Stat(agentlayer.PlacedDir); err == nil && info.IsDir() {
+		setApplyStep("applying the placed bundles")
 		return applyPlacedBundles(ctx)
 	} else if err != nil && !os.IsNotExist(err) {
 		fmt.Fprintln(os.Stderr, err)
@@ -293,6 +298,7 @@ func applyDeliveredBundles(ctx context.Context, wait, restartAgent bool) int {
 	}
 	steps = append(steps, step{argv: []string{"systemctl", "start", agentlayer.AgentStartUnit}, timeout: time.Minute})
 	for _, s := range steps {
+		setApplyStep(strings.Join(s.argv, " "))
 		runCtx, cancel := ctx, context.CancelFunc(func() {})
 		if s.timeout > 0 {
 			runCtx, cancel = context.WithTimeout(ctx, s.timeout)
@@ -308,6 +314,7 @@ func applyDeliveredBundles(ctx context.Context, wait, restartAgent bool) int {
 		}
 	}
 	if wait {
+		setApplyStep("waiting for provisioning")
 		status, err := provision.Wait(ctx, provisionspec.StatusPath, nil, false, nil)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -332,6 +339,44 @@ func applyDeliveredBundles(ctx context.Context, wait, restartAgent bool) int {
 	}
 
 	return 0
+}
+
+// applyStep is what apply is on, which its heartbeat names.
+var applyStep atomic.Pointer[string]
+
+func setApplyStep(step string) { applyStep.Store(&step) }
+
+// startApplyHeartbeat writes agentlayer.ApplyHeartbeat to w at once, then
+// every interval with what apply is on and for how long, until the returned
+// stop is called. It goes to standard output, which nobody running apply
+// reads for anything else, so its lines never crowd the end of stderr, where
+// a failing apply says why.
+func startApplyHeartbeat(w io.Writer, interval time.Duration) (stop func()) {
+	began := time.Now()
+	fmt.Fprintf(w, "%s every %s\n", agentlayer.ApplyHeartbeat, interval)
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				step := "starting"
+				if p := applyStep.Load(); p != nil {
+					step = *p
+				}
+				fmt.Fprintf(w, "%s: %s, applying for %s\n", agentlayer.ApplyHeartbeat, step, time.Since(began).Round(time.Second))
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
 }
 
 // wireInPlacePath is agentlayer.WireInPlacePath. A variable so a test does
