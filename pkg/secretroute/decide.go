@@ -12,7 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 )
@@ -83,12 +86,17 @@ const methodOverrideParam = "_method"
 //     decoded from %3B, for a server that decodes first.
 //
 // Each of those is also read as servers that normalize a path further
-// before routing it would (pathSteps): a second decoding (IIS), overlong
-// UTF-8 for an ASCII byte read as that byte (old IIS and Tomcat), "\" read
-// as a separator (IIS, ASP.NET), each segment's ";" parameters removed
-// (servlet containers), the path cut at its first NUL (C strings), and a
-// segment of dots and spaces alone read as Windows reads it (".. " is "..",
-// "..." is dropped). A segment's other trailing dots and spaces, which
+// before routing it would (pathSteps): a second decoding (IIS), IIS's %uXXXX
+// escapes, overlong UTF-8 for an ASCII byte read as that byte (old IIS and
+// Tomcat), a fullwidth form and a character Windows' best-fit conversion
+// turns into a separator, dot, ";", "%" or space read as that ASCII ("．",
+// "／", "％２ｆ", "¥"), "\" read as a separator (IIS, ASP.NET), each
+// segment's ";" parameters removed (servlet containers), the path cut at its
+// first NUL (C strings), a segment of dots and spaces alone read as Windows
+// reads it (".. " is "..", "..." is dropped), and dot segments resolved (a
+// proxy or CDN in front of the upstream, which then reads what is left:
+// /public/a%5Cb/../..%5Cadmin is /public/..\admin there, and /admin past
+// it). A segment's other trailing dots and spaces, which
 // Windows drops too, are not read away: a route's segment compares exactly
 // (pathMatches), so a route never reaches a path its writer did not name,
 // and one naming a segment that ends in a dot (a DNS zone, example.org.)
@@ -102,16 +110,20 @@ const methodOverrideParam = "_method"
 // that dropping them after does not). So /public/..%5Cadmin and
 // /public/%252e%252e/admin step out to /admin, /admin%253Bx/y is /admin/y,
 // /admin/x/... and /admin/x/.%20. are /admin/x, /admin%2500/x is /admin, and
-// /public/a%3B%5Cb/..%5C..%5Cadmin is /admin. A second decoding is taken
+// /public/a%3B%5Cb/..%5C..%5Cadmin and /public/a%2Fb/../..%2Fadmin are
+// /admin. A second decoding is taken
 // again on what it made, so a path encoded three times is read decoded too.
 // Not read: NTFS alternate streams (::$DATA) and 8.3 short names (ADMINI~1),
-// which name a file only the upstream's disk can resolve, and a segment of
-// three or more dots as "..", which Windows drops instead: no server is
-// known to make either.
+// which name a file only the upstream's disk can resolve; a segment of three
+// or more dots as "..", which Windows drops instead: no server is known to
+// make either; and best-fit mappings outside the fullwidth forms to
+// anything but a separator, a dot, a ";", a "%" or a space, but where they
+// finish an escape: anywhere else they cannot move a path.
 //
 // A URL that does not parse has the root path. A path longer than pathLimit,
-// or one whose readings past its four base readings come to more than
-// readingBytes in all, has no readings: the error says which, and Decide
+// or one whose readings past its base readings (four, each as read and with
+// its dot segments resolved) come to more than readingBytes in all, has no
+// readings: the error says which, and Decide
 // refuses the request with it.
 func RequestPaths(rawURL string) ([]string, error) {
 	escapedPath, ok := limitedPath(rawURL)
@@ -127,8 +139,17 @@ func RequestPaths(rawURL string) ([]string, error) {
 	read := 0
 	for _, paramsAsSent := range []bool{false, true} {
 		for _, slashDecoded := range []bool{true, false} {
-			readings := []string{baseReading(escaped, paramsAsSent, slashDecoded)}
-			seen := map[string]bool{readings[0]: true}
+			// Each base reading is read as sent and with its dot segments
+			// resolved, neither charged against readingBytes: a step taken
+			// before the resolving and one taken after it read different
+			// paths, and a long ordinary path is both.
+			base := baseReading(escaped, paramsAsSent, slashDecoded)
+			readings := []string{base}
+			seen := map[string]bool{base: true}
+			if resolved := dotsResolved(base); !seen[resolved] {
+				seen[resolved] = true
+				readings = append(readings, resolved)
+			}
 			// Every step on every reading, the ones it makes included, until
 			// none makes a new one.
 			for i := 0; i < len(readings); i++ {
@@ -183,12 +204,13 @@ func baseReading(escaped []string, paramsAsSent, slashDecoded bool) string {
 const pathLimit = 16 << 10
 
 // readingBytes bounds the readings RequestPaths makes of one path past its
-// four base readings, in bytes all told. Every ambiguity in a path adds
+// base readings (four, each as read and with its dot segments resolved), in
+// bytes all told. Every ambiguity in a path adds
 // readings, and the sandbox writes the path, so this bounds what one
 // decision costs: each reading is taken through every step once and matched
 // against every list. An ordinary path reads a few ways; one past the bound
-// carries no credential. A long path reaches it in a few readings, and a
-// short one, however ambiguous, reads a few hundred ways at most.
+// carries no credential. A long path reaches it in a few readings; a short
+// one can read hundreds of ways, each as short as it.
 const readingBytes = 256 << 10
 
 // limitedPath is the escaped path every reading of a request's path is built
@@ -218,16 +240,156 @@ func decodedPath(rawURL string) (string, bool) {
 
 // pathSteps are the steps a server may take to normalize a decoded path
 // before routing it. RequestPaths takes them in every order. Each returns
-// its input at once on a path without what it reads, so a path without
-// ";", "\", "%", a byte past ASCII, a NUL or a segment of dots and spaces
-// reads one way, for little more than it cost before these steps.
+// its input at once, without allocating, on a path without what it reads,
+// so a path without ";", "\", "%", a byte past ASCII, a NUL, a dot segment
+// or a segment of dots and spaces reads one way, for little more than it
+// cost before these steps.
 var pathSteps = []func(string) string{
 	decodedAgain,
+	percentUDecoded,
 	overlongASCII,
+	bestFitASCII,
 	backslashSeparated,
 	withoutPathParams,
 	cutAtNUL,
 	dotSegmentsTrimmed,
+	dotsResolved,
+}
+
+// dotsResolved resolves a path's dot segments, as a proxy or CDN in front of
+// the upstream does before passing on what is left.
+func dotsResolved(p string) string {
+	// Already clean: rooted, no empty segment, no segment starting with a
+	// dot (which takes in "." and ".."), and no trailing "/".
+	if strings.HasPrefix(p, "/") && !strings.Contains(p, "//") && !strings.Contains(p, "/.") &&
+		(len(p) == 1 || !strings.HasSuffix(p, "/")) {
+		return p
+	}
+	return path.Clean("/" + p)
+}
+
+// percentUDecoded decodes each IIS %uXXXX escape, four hex digits naming a
+// UTF-16 code unit, as IIS does: /%u002e%u002e is /.. there. A surrogate is
+// left as it is.
+func percentUDecoded(p string) string {
+	if !strings.Contains(p, "%u") && !strings.Contains(p, "%U") {
+		return p
+	}
+	var b strings.Builder
+	b.Grow(len(p))
+	for i := 0; i < len(p); i++ {
+		if p[i] == '%' && i+5 < len(p) && (p[i+1] == 'u' || p[i+1] == 'U') &&
+			isHex(p[i+2]) && isHex(p[i+3]) && isHex(p[i+4]) && isHex(p[i+5]) {
+			r := rune(unhex(p[i+2]))<<12 | rune(unhex(p[i+3]))<<8 | rune(unhex(p[i+4]))<<4 | rune(unhex(p[i+5]))
+			if !utf16.IsSurrogate(r) {
+				b.WriteRune(r)
+				i += 5
+				continue
+			}
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+// bestFitASCII reads a path as an upstream that converts it to its code
+// page before routing it does, with Windows' best-fit conversion: each
+// fullwidth form (U+FF01 to U+FF5E) as the ASCII it is the wide form of, so
+// "．．／" is "../" and "％２ｆ" an escape a second decoding reads as "/", and
+// each character in bestFit as the separator, dot, ";", "%" or space it
+// becomes. Which of bestFit a server makes depends on its code page (¥ is
+// "\" under cp932 only), so all are read: reading one the upstream's code
+// page does not make refuses a path, never lets one out.
+//
+// Best-fit also turns most other characters into the ASCII letter or digit
+// they are drawn from (Ē is E, ² is 2), which moves a path only where it
+// finishes an escape: after a "%", the two hex digits, or a "u" and four, are
+// each read as the ASCII their compatibility decomposition starts with
+// (escapeASCII). Elsewhere they are left as they are, so a route naming
+// /docs/café still matches its own requests. Bytes that are not UTF-8 are
+// kept as they are.
+func bestFitASCII(p string) string {
+	var b strings.Builder
+	copied := 0  // p[:copied] is in b once anything maps
+	escape := -1 // characters of an escape still to come after a "%", or -1
+	for i := 0; i < len(p); {
+		r, size := rune(p[i]), 1
+		if r >= utf8.RuneSelf {
+			r, size = utf8.DecodeRuneInString(p[i:])
+		}
+		ascii, ok := bestFit[r]
+		if 0xFF01 <= r && r <= 0xFF5E {
+			ascii, ok = byte(r-0xFF01+'!'), true
+		}
+		if !ok && escape > 0 && r >= utf8.RuneSelf {
+			ascii, ok = escapeASCII(r)
+		}
+		c := ascii
+		if !ok && r < utf8.RuneSelf {
+			c = byte(r)
+		}
+		switch {
+		case (ok || r < utf8.RuneSelf) && c == '%':
+			escape = 2
+		case escape == 2 && (ok || r < utf8.RuneSelf) && (c == 'u' || c == 'U'):
+			escape = 4
+		case escape > 0 && (ok || r < utf8.RuneSelf) && isHex(c):
+			escape--
+		default:
+			escape = -1
+		}
+		if ok && r >= utf8.RuneSelf {
+			b.WriteString(p[copied:i])
+			b.WriteByte(ascii)
+			copied = i + size
+		}
+		i += size
+	}
+	if copied == 0 {
+		return p
+	}
+	b.WriteString(p[copied:])
+	return b.String()
+}
+
+// escapeASCII is the ASCII hex digit or "u" a character's compatibility
+// decomposition starts with (², Ē, Ć), as best-fit reads it, or false.
+func escapeASCII(r rune) (byte, bool) {
+	var buf [utf8.UTFMax]byte
+	n := utf8.EncodeRune(buf[:], r)
+	decomposed := norm.NFKD.Bytes(buf[:n])
+	if len(decomposed) == 0 {
+		return 0, false
+	}
+	if c := decomposed[0]; c < utf8.RuneSelf && (isHex(c) || c == 'u' || c == 'U') {
+		return c, true
+	}
+	return 0, false
+}
+
+// bestFit are the characters outside the fullwidth forms that best-fit
+// conversions are known to turn into a path separator, a dot, a ";", a "%"
+// or a space (Orange Tsai and splitline's WorstFit, 2025), with the ASCII
+// each becomes. A space counts because Windows drops a segment's trailing
+// spaces, so ".. " is "..".
+var bestFit = map[rune]byte{
+	'\u00A5': '\\', // ¥, cp932
+	'\u20A9': '\\', // ₩, cp949
+	'\u2216': '\\', // ∖ set minus
+	'\uFE68': '\\', // ﹨ small reverse solidus
+	'\u2215': '/',  // ∕ division slash
+	'\u2044': '/',  // ⁄ fraction slash
+	'\u2024': '.',  // ․ one dot leader
+	'\uFE52': '.',  // ﹒ small full stop
+	'\u037E': ';',  // ; Greek question mark
+	'\uFE54': ';',  // ﹔ small semicolon
+	'\uFE6A': '%',  // ﹪ small percent sign
+	'\u00A0': ' ',  // no-break space
+	'\u2000': ' ', '\u2001': ' ', '\u2002': ' ', '\u2003': ' ', '\u2004': ' ', '\u2005': ' ',
+	'\u2006': ' ', '\u2007': ' ', '\u2008': ' ', '\u2009': ' ', '\u200A': ' ', // en quad to hair space
+	'\u202F': ' ', // narrow no-break space
+	'\u205F': ' ', // medium mathematical space
+	'\u3000': ' ', // ideographic space
 }
 
 // decodedAgain decodes every valid escape in an already decoded path, and

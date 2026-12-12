@@ -4,10 +4,14 @@ A required list grants a request when at least one route covers each reading
 of the path and each credential placement. The readings (`RequestPaths`) are
 every way an upstream might route the path: decoded or with an encoded `/`
 kept, `;` parameters removed at a `;` as sent or not, and each of those
-through the further steps servers take (a second decoding, overlong UTF-8
-read as ASCII, `\` as a separator, `;` parameters, a NUL cut, a segment of
-dots and spaces read as Windows reads it), in every order, until no step
-makes a new reading. A segment's other trailing dots and spaces are not
+through the further steps servers take: a second decoding, IIS `%u`
+escapes, overlong UTF-8 read as ASCII, a fullwidth form read as its ASCII and
+any other character Windows' best-fit conversion turns into a separator,
+dot, `;`, `%` or space read as that (`¥`, `∕` and others), and a
+look-alike of a hex digit read as it where it finishes an escape (`%²f`), `\` as a separator, `;` parameters, a NUL cut, a
+segment of dots and spaces read as Windows reads it, and dot segments
+resolved by a proxy in front. They run in every order, until no step makes
+a new reading. A segment's other trailing dots and spaces are not
 read away: a route's literal segment compares exactly, so a route never
 reaches a path its writer did not name and one naming `example.org.` still
 matches it. A path whose escaped form is longer than `pathLimit` (16 KiB),
