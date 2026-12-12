@@ -232,7 +232,7 @@ func (s stubRuntime) StoredSandboxIDs(context.Context) ([]string, error) {
 }
 
 func testReporter(runtime sandboxruntime.Runtime) *poolResourceReporter {
-	return &poolResourceReporter{runtime: runtime, logger: slog.New(slog.DiscardHandler)}
+	return &poolResourceReporter{runtime: runtime, logger: slog.New(slog.DiscardHandler), usageWait: modelUsageReadTimeout}
 }
 
 // Storage accounting must cover stopped sandboxes: they use no CPU but they
@@ -790,5 +790,100 @@ func TestTheReportCarriesEachSandboxsModelUsage(t *testing.T) {
 	}
 	if sandboxes[1].Models != nil {
 		t.Fatalf("sbx_b's models = %+v, want none", sandboxes[1].Models)
+	}
+}
+
+// stalledUsage is a pool proxy that never answers a usage read.
+type stalledUsage struct{}
+
+func (stalledUsage) Usage(ctx context.Context, _ string, _ time.Time) (proxy.AuditUsage, error) {
+	<-ctx.Done()
+	return proxy.AuditUsage{}, ctx.Err()
+}
+
+type recordingResourceClient struct {
+	sent     chan PoolResourceReportRequest
+	deadline chan time.Duration
+}
+
+func (c recordingResourceClient) ReportPoolResources(ctx context.Context, req PoolResourceReportRequest) error {
+	deadline, _ := ctx.Deadline()
+	c.deadline <- time.Until(deadline)
+	c.sent <- req
+	return nil
+}
+
+// A pool proxy that never answers a usage read costs the report its model
+// tokens, not the report: the reads stop at their own deadline, and the
+// report goes out with the time the reads left it, without models.
+func TestAStalledUsageReadStillSendsTheReport(t *testing.T) {
+	client := recordingResourceClient{sent: make(chan PoolResourceReportRequest, 1), deadline: make(chan time.Duration, 1)}
+	reporter := &poolResourceReporter{
+		logger:   slog.New(slog.DiscardHandler),
+		identity: &Identity{},
+		runtime: stubRuntime{Runtime: sandboxruntime.NewMemorySandboxRuntime(), sandboxes: []*sandboxruntime.Sandbox{
+			{SandboxID: "sbx_a", Status: sandboxruntime.StatusRunning},
+			{SandboxID: "sbx_b", Status: sandboxruntime.StatusStopped},
+		}},
+		samples:   stubResourceSource{},
+		client:    client,
+		usage:     stalledUsage{},
+		usageWait: 50 * time.Millisecond,
+		storage:   &storageScanner{},
+		previous:  map[string]sandboxResourceSample{},
+	}
+
+	start := time.Now()
+	reporter.report(context.Background())
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("the report took %v, want it bounded by the usage reads' own deadline", took)
+	}
+	select {
+	case req := <-client.sent:
+		if len(req.Sandboxes) != 2 {
+			t.Fatalf("sandboxes = %+v, want both", req.Sandboxes)
+		}
+		for _, sandbox := range req.Sandboxes {
+			if sandbox.Models != nil {
+				t.Errorf("%s's models = %+v, want none from a proxy that never answered", sandbox.SandboxID, sandbox.Models)
+			}
+		}
+	default:
+		t.Fatal("no report was sent")
+	}
+	if left := <-client.deadline; left < resourceReportTimeout-5*time.Second {
+		t.Errorf("the report had %v of its deadline left, want nearly all of %v", left, resourceReportTimeout)
+	}
+}
+
+// slowFirstUsage never answers for one sandbox, and answers every other.
+type slowFirstUsage struct{ stalled string }
+
+func (s slowFirstUsage) Usage(ctx context.Context, sandboxID string, _ time.Time) (proxy.AuditUsage, error) {
+	if sandboxID == s.stalled {
+		<-ctx.Done()
+		return proxy.AuditUsage{}, ctx.Err()
+	}
+	return proxy.AuditUsage{SeriesID: "series-" + sandboxID}, nil
+}
+
+// A sandbox whose read always spends the reads' time does not starve the
+// ones sorted after it: the next tick starts after the read that stopped.
+func TestAStalledFirstSandboxDoesNotStarveTheRest(t *testing.T) {
+	reporter := testReporter(sandboxruntime.NewMemorySandboxRuntime())
+	reporter.usage = slowFirstUsage{stalled: "sbx_a"}
+	reporter.usageWait = 50 * time.Millisecond
+	read := map[string]bool{}
+	for range 2 {
+		sandboxes := []SandboxResourceUsage{{SandboxID: "sbx_a"}, {SandboxID: "sbx_b"}, {SandboxID: "sbx_c"}}
+		reporter.attachModelUsage(context.Background(), sandboxes)
+		for _, sandbox := range sandboxes {
+			if sandbox.Models != nil {
+				read[sandbox.SandboxID] = true
+			}
+		}
+	}
+	if !read["sbx_b"] || !read["sbx_c"] || read["sbx_a"] {
+		t.Fatalf("sandboxes read over two ticks = %v, want sbx_b and sbx_c", read)
 	}
 }

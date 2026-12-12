@@ -399,6 +399,11 @@ contract each have one owner
 windows the sandbox's responses reported per secret, and the task: the sums
 since the sandbox's last send.
 
+- **The reads never cost the report.** They share `modelUsageReadTimeout`
+  (10s), on a context of their own inside the report's 30s: when it passes,
+  the rest go without `models` this tick, and the report still carries the
+  pool's CPU, memory, disk and snapshots, which it did not wait on the proxy
+  for before.
 - **A send is the pool's record.** The input route types text into a
   terminal for `discobox send`; as it relays one that types text
   (`recordSend`) and the sandbox's agent takes (2xx), the agent writes the
