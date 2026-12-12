@@ -581,6 +581,11 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   data connection (a launcher's transcript, each attach) is opened on a rex
   client of its own (`rexexec.OpenRunData`, `Runtime.OpenData`). On the
   agent's one client, the first attach works and the second never does.
+- **An attach's `Error` frame is permanent.** A resumable client that reads
+  one stops reconnecting, so a failure that passes, such as rex's control
+  connection being made again, never returns one from `OnFrame`: wrap
+  `host.ErrRetry` for input that was not applied, and drop input whose delivery
+  is unknown, which a resend could type twice.
 - **What rex does with a terminal's output, a client must not do again.**
   rex answers terminal queries and still sends them on. Every byte an attach
   sends a client, the rendered snapshot and its continuation included, goes

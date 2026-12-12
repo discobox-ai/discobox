@@ -51,6 +51,11 @@ sequenceDiagram
   output.
 - `ErrRejected` (the host lacks the state to resume safely) and `ErrProtocol`
   are terminal. Other establishment failures redial.
+- An `Error` frame from the host is terminal too. A host that could not apply an
+  action for a reason that passes closes the connection without one
+  (`host.ErrRetry`): the position is not advanced, so the client reconnects and
+  sends the action again. A direct attach cannot, so the host drops the frame
+  and keeps it up.
 - An attach that never sends `Session` stays a plain direct attach. Once a
   session exists, the host rejects an unpositioned action frame.
 

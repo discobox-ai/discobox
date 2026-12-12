@@ -36,6 +36,14 @@ type fakeRex struct {
 	// program's exit, as the run's end reaching a wait in flight does.
 	awaiting func()
 	release  int
+	// open opens an attach's data connection; nil has none to give.
+	open func(context.Context, rexexec.RunRef) (*rexexec.RunData, error)
+	// done is closed by a test to end the run.
+	done chan struct{}
+	// written is an attach's input, and writeErrs fail its writes in turn,
+	// before any succeeds.
+	written   []string
+	writeErrs []error
 	// typedUnreleased counts typing calls made while the launch was still
 	// unreleased: its launcher holding the run's end.
 	typedUnreleased int
@@ -114,18 +122,32 @@ func (f *fakeRex) Await(context.Context, rexexec.RunRef, shimruntime.Await) (shi
 
 func (f *fakeRex) Live(rexexec.RunRef) rexexec.Live { return rexexec.Live{Title: "live title"} }
 
-// An attach to a run is exercised against a real rex (rexlive).
 func (f *fakeRex) AwaitData(string) (<-chan rexexec.DataBlock, func()) { return nil, func() {} }
 
-func (f *fakeRex) OpenData(context.Context, rexexec.RunRef) (*rexexec.RunData, error) {
-	return nil, errors.New("no data connections here")
+func (f *fakeRex) OpenData(ctx context.Context, ref rexexec.RunRef) (*rexexec.RunData, error) {
+	if f.open == nil {
+		return nil, errors.New("no data connections here")
+	}
+	return f.open(ctx, ref)
 }
 
-func (f *fakeRex) Done(rexexec.RunRef) <-chan struct{} { return nil }
+func (f *fakeRex) Done(rexexec.RunRef) <-chan struct{} { return f.done }
 
 func (f *fakeRex) Touch(rexexec.RunRef) {}
 
-func (f *fakeRex) Write(context.Context, rexexec.RunRef, string) error { return nil }
+func (f *fakeRex) Write(_ context.Context, _ rexexec.RunRef, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.writeErrs) > 0 {
+		err := f.writeErrs[0]
+		f.writeErrs = f.writeErrs[1:]
+		if err != nil {
+			return err
+		}
+	}
+	f.written = append(f.written, text)
+	return nil
+}
 
 func (f *fakeRex) Resize(context.Context, rexexec.RunRef, uint16, uint16) error { return nil }
 

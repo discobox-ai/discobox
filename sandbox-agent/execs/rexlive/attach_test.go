@@ -215,8 +215,10 @@ func TestAttach(t *testing.T) {
 	from = first.mark()
 	first.typed(t, `printf 'ask\033[6n\033[c-asked\n'; read -rsd c reply; echo answered-${#reply}`+"\r")
 	first.await(t, from, "answered-")
+	// The echoed command line spells the escape out, so only a query has
+	// the byte.
 	for _, query := range []string{"\x1b[6n", "\x1b[c-asked"} {
-		if strings.Contains(first.output()[from:], query) && !strings.Contains(first.output()[from:], `\033`) {
+		if strings.Contains(first.output()[from:], query) {
 			t.Errorf("the client was sent the query %q", query)
 		}
 	}

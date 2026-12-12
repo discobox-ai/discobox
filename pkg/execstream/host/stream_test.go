@@ -735,3 +735,87 @@ func TestStalledViewerDoesNotBlockBroadcastOrOtherViewers(t *testing.T) {
 		t.Fatalf("healthy viewer read %q, want %q", framePayloads(got), want)
 	}
 }
+
+// An action OnFrame could not apply closes the attach with no Error frame, so a
+// resumable client reconnects and sends it again, and it is applied once.
+func TestRetryClosesWithoutAnErrorAndAppliesTheResend(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	var applied []string
+	fail := true
+	s := New(Options{Done: done, OnFrame: func(next frame.Frame) error {
+		if fail {
+			fail = false
+			return fmt.Errorf("%w: not up", ErrRetry)
+		}
+		applied = append(applied, string(next.Payload))
+		return nil
+	}})
+	session, err := resume.EncodeNewSession(bytes.Repeat([]byte{0x66}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := resume.EncodeAction(1, frame.Input, []byte("once"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := range 2 {
+		conn, client := newPipe(t)
+		go func() { _ = s.Attach(context.Background(), conn, AttachOptions{}) }()
+		if err := frame.Write(client, frame.Session, session); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := frame.Read(client); err != nil {
+			t.Fatal(err)
+		}
+		if err := frame.Write(client, frame.Action, action); err != nil {
+			t.Fatal(err)
+		}
+		next, err := frame.Read(client)
+		if attempt == 0 {
+			if err == nil {
+				t.Fatalf("sent frame %d rather than closing", next.Type)
+			}
+			continue
+		}
+		if err != nil || next.Type != frame.Ack {
+			t.Fatalf("resent action: frame %d, %v", next.Type, err)
+		}
+		_ = client.Close()
+	}
+	if !slices.Equal(applied, []string{"once"}) {
+		t.Fatalf("applied %q", applied)
+	}
+}
+
+// A direct client cannot send a frame again, so one that could not be applied
+// is dropped and its attach carries on.
+func TestRetryKeepsADirectAttach(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	applied := make(chan string, 1)
+	fail := true
+	s := New(Options{Done: done, OnFrame: func(next frame.Frame) error {
+		if fail {
+			fail = false
+			return fmt.Errorf("%w: not up", ErrRetry)
+		}
+		applied <- string(next.Payload)
+		return nil
+	}})
+	conn, client := newPipe(t)
+	go func() { _ = s.Attach(context.Background(), conn, AttachOptions{}) }()
+	for _, payload := range []string{"lost", "typed"} {
+		if err := frame.Write(client, frame.Input, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case got := <-applied:
+		if got != "typed" {
+			t.Fatalf("applied %q", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the attach ended")
+	}
+}

@@ -210,7 +210,8 @@ func (c *control) call(ctx context.Context, method string, payload, result any) 
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
-		return fmt.Errorf("rex %s: %w", method, ErrClosed)
+		// Nothing was sent.
+		return fmt.Errorf("rex %s: %w: %w", method, ErrNotUp, ErrClosed)
 	}
 	c.next++
 	id := fmt.Sprintf("agent-%d", c.next)
