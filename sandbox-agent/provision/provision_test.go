@@ -64,7 +64,7 @@ func newBox(t *testing.T) *box {
 				b.tools = append(b.tools, strings.Join(append([]string{name}, args...), " "))
 				return nil
 			}
-			return runCommand(ctx, out, dir, env, name, args...)
+			return runCommand(ctx, nil, out, dir, env, name, args...)
 		},
 		Fetch: func(_ context.Context, url string) (io.ReadCloser, int64, error) {
 			body, ok := b.served[url]

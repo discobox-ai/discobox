@@ -2,14 +2,14 @@ package resources
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/boxcgroup"
 )
 
 // clockTicksPerSecond is the USER_HZ the kernel reports process CPU times in.
@@ -115,7 +115,7 @@ func (s Procfs) normalized() Procfs {
 		s.CgroupRoot = "/sys/fs/cgroup"
 	}
 	if s.ContainerFile == "" {
-		s.ContainerFile = SystemdContainerFile
+		s.ContainerFile = boxcgroup.SystemdContainerFile
 	}
 	if s.PageSize <= 0 {
 		s.PageSize = os.Getpagesize()
@@ -146,7 +146,7 @@ func (s Procfs) Sample(context.Context) Usage {
 	// these are the sandbox's totals, and the candidates are a ranking.
 	usage.Memory.VirtualBytes, usage.Memory.ResidentBytes = s.memoryRollup()
 
-	if IsMachine(s.CgroupRoot, s.ContainerFile) {
+	if boxcgroup.IsMachine(s.CgroupRoot, s.ContainerFile) {
 		cpu, cpuOK := s.machineCPU()
 		memory, memoryOK := s.machineMemory()
 		if cpuOK && memoryOK {
@@ -182,29 +182,6 @@ func (s Procfs) Sample(context.Context) Usage {
 		usage.Memory.CurrentBytes = usage.Memory.ResidentBytes
 	}
 	return usage
-}
-
-// SystemdContainerFile is where systemd, as PID 1, records the container
-// manager it detected; it is absent outside a container.
-const SystemdContainerFile = "/run/systemd/container"
-
-// IsMachine reports whether the box is a whole machine: cgroupRoot is the
-// root of a cgroup v2 hierarchy rather than a cgroup of its own — only a
-// non-root cgroup has cgroup.type, whatever namespace it is seen from — and
-// systemd saw no container. Both are the kernel's and init's to say, read
-// rather than declared. A container sees the host's /proc/stat and
-// /proc/meminfo as its own, so anything short of both falls to the rollup: a
-// cgroup v1 mount, or none, has no cgroup.controllers, and a container
-// sharing its host's cgroup namespace sees the root but has the file.
-func IsMachine(cgroupRoot, containerFile string) bool {
-	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
-		return false
-	}
-	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.type")); !errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	_, err := os.Stat(containerFile)
-	return errors.Is(err, fs.ErrNotExist)
 }
 
 // machineCPU is the machine's CPU time from /proc/stat's "cpu" line, and its

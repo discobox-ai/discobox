@@ -96,7 +96,7 @@ func TestPackageSatisfactionRequiresInstalledStatusAndVersion(t *testing.T) {
 					_, err := io.WriteString(out.Stdout, tc.output)
 					return err
 				}
-				return runCommand(ctx, out, dir, env, tool, args...)
+				return runCommand(ctx, nil, out, dir, env, tool, args...)
 			}
 			if got := b.runner.packagesSatisfied(context.Background(), []string{tc.requirement}); got != tc.want {
 				t.Fatalf("satisfied=%v want %v", got, tc.want)

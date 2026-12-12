@@ -28,6 +28,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/runuser"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 	"github.com/discobox-ai/x/id"
 )
 
@@ -195,6 +196,21 @@ type UnitManager interface {
 	// List and Watch then treat as they treat a unit Start made. A manager
 	// that has no rex runs refuses with errors.ErrUnsupported.
 	Adopt(context.Context, AdoptRequest) error
+	// Contain puts a process the agent started, which runs the box's code,
+	// into a scope of its own in the box's workload (UnitSlice), bound to the
+	// agent's unit so that stopping the agent ends it (ADR 26-12-12-200 §2).
+	// The caller holds the process from running its program until this
+	// returns (workload.Start), so nothing it forks is left outside. A
+	// manager with no slices to put it in has nothing to do.
+	Contain(context.Context, ContainRequest) error
+}
+
+// ContainRequest is a process the agent started to put in the workload.
+type ContainRequest struct {
+	PID int
+	// Name says what the process is, in its scope's name:
+	// discobox-<Name>-<PID>.scope.
+	Name string
 }
 
 // AdoptRequest is a process to adopt into an exec run's unit.
@@ -412,7 +428,7 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 	}
 	runtimeDir = filepath.Clean(runtimeDir)
 	if units == nil {
-		units = defaultUnitManager(runtimeDir)
+		units = NewUnitManager(runtimeDir)
 	}
 	return &Manager{
 		// A workdir is a guest path, so it is cleaned and joined with "path"
@@ -872,8 +888,9 @@ func IsExecUnit(name string) bool {
 
 // UnitSlice is the control group slice an exec's unit runs in, relative to
 // the box's cgroup root: systemd's own for a system unit, since no Slice= is
-// set (unitProperties).
-const UnitSlice = "system.slice"
+// set (unitProperties), which is the box's capped workload (ADR 26-12-12-200
+// §1). An exec's unit never names another slice.
+const UnitSlice = workload.Slice
 
 // ExecIDFromUnit recovers an exec id from its unit name, including the "-gN"
 // suffix a relaunched exec's unit carries (ADR 0038 §2).

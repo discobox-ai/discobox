@@ -84,6 +84,8 @@ type fakeBox struct {
 	cgroup string
 	proc   string
 	now    time.Time
+	// cap is the workload cap the agent set; zero is none.
+	cap int64
 }
 
 func newFakeBox(t *testing.T, machine bool) *fakeBox {
@@ -121,6 +123,7 @@ func (b *fakeBox) watcher() *Watcher {
 		ProcRoot:      b.proc,
 		StatePath:     filepath.Join(b.root, "run", "oom-kills.json"),
 		ContainerFile: filepath.Join(b.root, "container"),
+		WorkloadCap:   b.cap,
 		Now:           func() time.Time { return b.now },
 	})
 }
@@ -272,22 +275,33 @@ func TestWatcherGivesAUnitsRiseToOneKill(t *testing.T) {
 // The limit: running out where a container runs is the host's memory; a
 // container's own limit is the box's; a limit on a group inside it is
 // neither. A machine running out of memory is the box running out of its
-// own, and a group's limit in it is not the box's.
+// own, and a group's limit in it is not the box's. The workload's cap,
+// system.slice's limit, is the box's, of the cap's size (ADR 26-12-12-200 §5).
 func TestWatcherWordsTheLimit(t *testing.T) {
 	const host = 3145728 * 1024
+	const workloadCap = 2 << 30
 	for name, tc := range map[string]struct {
 		machine bool
+		cap     int64
 		line    kmsgRecord
 		want    Limit
 		bytes   int64
 	}{
-		"container, host memory":   {false, oomLine(constraintNone, "", "/docker/c1/system.slice/"+unitA, "p", 1), LimitHost, host},
-		"container, its own limit": {false, oomLine(constraintMemcg, "/docker/c1", "/docker/c1/system.slice/"+unitA, "p", 1), LimitBox, 0},
-		"container, a limit in it": {false, oomLine(constraintMemcg, "/docker/c1/system.slice/"+unitA, "/docker/c1/system.slice/"+unitA, "p", 1), "", 0},
-		"machine, its memory":      {true, oomLine(constraintNone, "", "/system.slice/"+unitA, "p", 1), LimitBox, host},
-		"machine, a limit in it":   {true, oomLine(constraintMemcg, "/system.slice/docker-x.scope", "/system.slice/docker-x.scope", "p", 1), "", 0},
+		"machine, the workload's cap":              {true, workloadCap, oomLine(constraintMemcg, "/system.slice", "/system.slice/"+unitA, "p", 1), LimitBox, workloadCap},
+		"machine, the cap, a process in no exec":   {true, workloadCap, oomLine(constraintMemcg, "/system.slice", "/system.slice/docker-x.scope", "p", 1), LimitBox, workloadCap},
+		"machine, the cap, none set":               {true, 0, oomLine(constraintMemcg, "/system.slice", "/system.slice/"+unitA, "p", 1), "", 0},
+		"machine, a limit in the cap's slice":      {true, workloadCap, oomLine(constraintMemcg, "/system.slice/docker-x.scope", "/system.slice/docker-x.scope", "p", 1), "", 0},
+		"container, the workload's cap":            {false, workloadCap, oomLine(constraintMemcg, "/docker/c1/system.slice", "/docker/c1/system.slice/"+unitA, "p", 1), LimitBox, workloadCap},
+		"container, another box's system.slice":    {false, workloadCap, oomLine(constraintMemcg, "/docker/c2/system.slice", "/docker/c1/system.slice/"+unitA, "p", 1), "", 0},
+		"container, its own limit, with a cap set": {false, workloadCap, oomLine(constraintMemcg, "/docker/c1", "/docker/c1/system.slice/"+unitA, "p", 1), LimitBox, 0},
+		"container, host memory":                   {false, 0, oomLine(constraintNone, "", "/docker/c1/system.slice/"+unitA, "p", 1), LimitHost, host},
+		"container, its own limit":                 {false, 0, oomLine(constraintMemcg, "/docker/c1", "/docker/c1/system.slice/"+unitA, "p", 1), LimitBox, 0},
+		"container, a limit in it":                 {false, 0, oomLine(constraintMemcg, "/docker/c1/system.slice/"+unitA, "/docker/c1/system.slice/"+unitA, "p", 1), "", 0},
+		"machine, its memory":                      {true, 0, oomLine(constraintNone, "", "/system.slice/"+unitA, "p", 1), LimitBox, host},
+		"machine, a limit in it":                   {true, 0, oomLine(constraintMemcg, "/system.slice/docker-x.scope", "/system.slice/docker-x.scope", "p", 1), "", 0},
 	} {
 		box := newFakeBox(t, tc.machine)
+		box.cap = tc.cap
 		box.setCount("system.slice/"+unitA, 0)
 		w := box.watcher()
 		w.check()

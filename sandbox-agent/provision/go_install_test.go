@@ -137,7 +137,7 @@ fi
 			tracker := b.tracked()
 			b.runner.Command = func(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error {
 				env = append(env, "PATH="+bin+":"+os.Getenv("PATH"), "TEST_GO_ARCHIVE="+payload, "TEST_ATTEMPTS="+attempts, "TEST_RECOVER="+map[bool]string{true: "true", false: "false"}[recover])
-				return runCommand(ctx, out, dir, env, name, args...)
+				return runCommand(ctx, nil, out, dir, env, name, args...)
 			}
 			_, err = b.apply()
 			output := b.read(filepath.Join(LogDir, "go.log"))

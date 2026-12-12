@@ -45,6 +45,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourcesready"
 	agentstore "github.com/discobox-ai/discobox/sandbox-agent/store"
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
 // personalities are the commands this binary is when invoked by argv[0]
@@ -96,6 +97,11 @@ func run(name string, args []string) int {
 	// has none (ADR 26-12-11-469 §1).
 	if len(args) > 0 && args[0] == agentlayer.ConsolePTYCommand {
 		return consolepty.Run(args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
+	// A program held until the agent has put it in the workload (ADR
+	// 26-12-12-200 §2).
+	if len(args) > 0 && args[0] == workload.HoldCommand {
+		return workload.RunHold(args[1:])
 	}
 	if len(args) > 0 && args[0] == "exec-shim" {
 		return runExecShim(args[1:])
@@ -178,6 +184,12 @@ func run(name string, args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Before anything the agent starts: the box's workload is capped below its
+	// memory, so the agent keeps a reserve the workload cannot reach, and
+	// what the agent starts does not keep its protection from a kill (ADR
+	// 26-12-12-200 §§1, 2).
+	workloadLimits := workload.Apply(ctx, slog.Default())
+	go workload.Unprotect(ctx)
 	// The agent is a service of the guest's own init, not necessarily started
 	// after the bootstrap is in place: a VM's backend places sandbox.json
 	// through the running guest, so the agent may start first, and it waits
@@ -264,11 +276,24 @@ func run(name string, args []string) int {
 	serverConfig := server.ConfigFromHarnessConfig(cfg)
 	serverConfig.RuntimeConfig = runtimeConfig
 	serverConfig.Provision = tracker
+	// Provisioning commands run the box's code, so each is put in a scope of
+	// its own in the workload (ADR 26-12-12-200 §2), by a unit manager of
+	// provisioning's own: the execs' managers each hold a connection that
+	// watches their units, which takes one subscriber. Only a Linux box
+	// provisions.
+	var containProvision func(context.Context, int) error
+	if runtime.GOOS == "linux" {
+		units := execs.NewUnitManager(serverConfig.RuntimeDir)
+		containProvision = func(ctx context.Context, pid int) error {
+			return units.Contain(ctx, execs.ContainRequest{PID: pid, Name: "provision"})
+		}
+	}
+	serverConfig.WorkloadCap = workloadLimits.Cap
 	serverConfig.ClearCaches = func() ([]string, error) { return boot.ClearCaches(configPath) }
 	// What failed to provision can be run again in place, from the API or
 	// from inside the box (ADR 26-11-11-560 §5). Only a Linux box provisions.
 	if runtime.GOOS == "linux" {
-		reprovision := &reprovisioner{ctx: ctx, tracker: tracker, runtimeConfig: runtimeConfig, configPath: configPath, features: cfg.Features}
+		reprovision := &reprovisioner{ctx: ctx, tracker: tracker, runtimeConfig: runtimeConfig, configPath: configPath, features: cfg.Features, contain: containProvision}
 		tracker.EnableAutomaticRetry(ctx, func(status provisionspec.Status) {
 			reprovision.run(!hasPending(status))
 		})
@@ -280,7 +305,7 @@ func run(name string, args []string) int {
 		}()
 	}
 	go func() {
-		if err := provisionBox(ctx, tracker, runtimeConfig, configPath, cfg.Features, false); err != nil && !errors.Is(err, context.Canceled) {
+		if err := provisionBox(ctx, tracker, runtimeConfig, configPath, cfg.Features, false, containProvision); err != nil && !errors.Is(err, context.Canceled) {
 			slog.Error("provision", "error", err)
 		}
 	}()

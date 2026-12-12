@@ -8,6 +8,11 @@ Description=Discobox rex-server
 Type=notify
 NotifyAccess=main
 User=root
+# Outside the box's workload, so a hog there does not stall every terminal's
+# screen and attach; under the one limit for what serves terminals (ADR
+# 26-12-12-200 §6). It keeps the default oom_score_adj, so nothing it starts
+# is protected.
+Slice=discobox-terminals.slice
 # As rex's own unit has it: a GODEBUG from the host can stop rex starting.
 Environment=GODEBUG=
 ExecStart=/usr/bin/rex server run --listen unix:///run/discobox/rex/server.sock --socket-mode 0600 --state-dir /var/lib/discobox/rex --restore=false --log-format text

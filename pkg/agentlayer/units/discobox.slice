@@ -1,0 +1,18 @@
+# What the sandbox agent needs to answer its pool and start a terminal: the
+# agent, dbus, journald, and discobox-terminals.slice nested in it. It is
+# outside the box's workload, system.slice, whose cap the agent sets (ADR
+# 26-12-12-200 §2). The name has no dash, so the slice is top-level and its
+# MemoryMin is limited by no ancestor's but the box's root.
+#
+# A cgroup's memory.min protects only what its children claim of it unless
+# the cgroup2 mount has memory_recursiveprot, which an archil guest's lacks:
+# so the agent's unit and the drop-in moving dbus and journald each claim a
+# share of this. In a container box the protection holds against the box's
+# own workload, not against the pool's memory, since the container's own
+# group has none.
+[Unit]
+Description=Discobox sandbox agent
+Documentation=https://github.com/discobox-ai/discobox
+
+[Slice]
+MemoryMin=256M

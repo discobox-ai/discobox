@@ -6,6 +6,15 @@ Wants=network-online.target docker.socket nix-daemon.socket
 
 [Service]
 Type=simple
+# Outside the box's workload, which the agent caps, with a reserve of its own;
+# and never a global out-of-memory kill's choice. What it starts that runs the
+# box's code it puts back in the workload, and none of its children keeps the
+# -1000 (ADR 26-12-12-200 §2).
+Slice=discobox.slice
+OOMScoreAdjust=-1000
+# Its share of discobox.slice's MemoryMin, with dbus's and journald's: a
+# slice's protection reaches only what its members claim (discobox.slice).
+MemoryMin=192M
 Environment=PATH=/nix/var/nix/profiles/default/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=NIX_REMOTE=daemon
 ExecStartPre=/usr/bin/rm -f /run/discobox/provision.json /run/discobox/configuration-plan.yaml

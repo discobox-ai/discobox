@@ -31,7 +31,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,9 +39,10 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 
+	"github.com/discobox-ai/discobox/sandbox-agent/boxcgroup"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
-	"github.com/discobox-ai/discobox/sandbox-agent/resources"
 	"github.com/discobox-ai/discobox/sandbox-agent/statuswait"
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
 // Limit says which memory ran out: the box's own, or the memory where the box
@@ -105,8 +105,11 @@ type Config struct {
 	StatePath  string
 	// ContainerFile is systemd's marker of running in a container.
 	ContainerFile string
-	Logger        *slog.Logger
-	Now           func() time.Time
+	// WorkloadCap is the cap the agent set on the box's workload, system.slice
+	// (ADR 26-12-12-200 §1); zero is none.
+	WorkloadCap int64
+	Logger      *slog.Logger
+	Now         func() time.Time
 }
 
 func (c Config) normalized() Config {
@@ -123,7 +126,7 @@ func (c Config) normalized() Config {
 		c.StatePath = DefaultStatePath
 	}
 	if c.ContainerFile == "" {
-		c.ContainerFile = resources.SystemdContainerFile
+		c.ContainerFile = boxcgroup.SystemdContainerFile
 	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
@@ -179,9 +182,9 @@ func newWatcher(cfg Config) *Watcher {
 	cfg = cfg.normalized()
 	w := &Watcher{
 		cfg:      cfg,
-		machine:  resources.IsMachine(cfg.CgroupRoot, cfg.ContainerFile),
-		boxRoot:  boxCgroupRoot(cfg.CgroupRoot, cfg.ProcRoot),
-		memTotal: memTotalBytes(cfg.ProcRoot),
+		machine:  boxcgroup.IsMachine(cfg.CgroupRoot, cfg.ContainerFile),
+		boxRoot:  boxcgroup.BoxCgroupRoot(cfg.CgroupRoot, cfg.ProcRoot),
+		memTotal: boxcgroup.MemTotalBytes(cfg.ProcRoot),
 	}
 	if data, err := os.ReadFile(cfg.StatePath); err == nil {
 		if err := json.Unmarshal(data, &w.st); err != nil {
@@ -476,10 +479,13 @@ func (w *Watcher) unitRoseFor(last *Kill, unit string, inUnit bool, at time.Time
 
 // limitOf is which memory ran out. Running out where the box runs is, for a
 // machine, the box's own memory, and for a container the host's, which other
-// boxes share. A group's limit is the box's only when the group is the box's
-// own root, the container: a machine has no limit of its own beyond its
-// memory, and a group inside the box (a container run in it with a limit of
-// its own) is neither.
+// boxes share. A group's limit is the box's when the group is the box's own
+// root, the container, or the workload's cap the agent set, system.slice
+// (ADR 26-12-12-200 §5), whose size is the cap. Any other group inside the box
+// (a container run in it with a limit of its own) is neither.
+//
+// boxRoot is the box's root in the kernel's terms, which a machine's kernel
+// writes as "", and a container's only through the exec unit the line names.
 func (w *Watcher) limitOf(line oomKillLine, boxRoot string, inUnit bool) (Limit, int64) {
 	switch line.Constraint {
 	case constraintNone:
@@ -490,6 +496,9 @@ func (w *Watcher) limitOf(line oomKillLine, boxRoot string, inUnit bool) (Limit,
 	case constraintMemcg:
 		if !w.machine && inUnit && boxRoot != "" && line.OOMMemcg == boxRoot {
 			return LimitBox, 0
+		}
+		if w.cfg.WorkloadCap > 0 && (w.machine || inUnit) && line.OOMMemcg == boxRoot+"/"+workload.Slice {
+			return LimitBox, w.cfg.WorkloadCap
 		}
 	}
 	return "", 0
@@ -618,51 +627,3 @@ func readOOMKill(group string) (int64, error) {
 }
 
 var errNoOOMKillCount = errors.New("memory.events has no oom_kill count")
-
-// boxCgroupRoot is the box's root in the cgroup tree as mounted at
-// cgroupRoot: the group of the box's init (PID 1), above its own init.scope.
-// In a box with a cgroup namespace of its own that is the mount's root; one
-// that shares its host's sees the host's whole tree, and its own groups are
-// under its init's.
-func boxCgroupRoot(cgroupRoot, procRoot string) string {
-	data, err := os.ReadFile(filepath.Join(procRoot, "1", "cgroup"))
-	if err != nil {
-		return cgroupRoot
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		group, ok := strings.CutPrefix(line, "0::")
-		if !ok {
-			continue
-		}
-		group = path.Clean("/" + strings.TrimSpace(group))
-		if path.Base(group) == "init.scope" {
-			group = path.Dir(group)
-		}
-		return filepath.Join(cgroupRoot, filepath.FromSlash(group))
-	}
-	return cgroupRoot
-}
-
-// memTotalBytes is the memory where the box runs, /proc/meminfo's MemTotal.
-func memTotalBytes(procRoot string) int64 {
-	data, err := os.ReadFile(filepath.Join(procRoot, "meminfo"))
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		value, ok := strings.CutPrefix(line, "MemTotal:")
-		if !ok {
-			continue
-		}
-		fields := strings.Fields(value)
-		if len(fields) == 0 {
-			return 0
-		}
-		kib, err := strconv.ParseInt(fields[0], 10, 64)
-		if err != nil {
-			return 0
-		}
-		return kib * 1024
-	}
-	return 0
-}

@@ -1,0 +1,7 @@
+# What serves a box's terminals and runs none of the person's code: rex-server.
+# Nested in discobox.slice by its name, outside the workload's cap, under one
+# limit for all of it: the agent sets its MemoryMax, half the reserve, when it
+# starts (ADR 26-12-12-200 §6).
+[Unit]
+Description=Discobox terminals
+Documentation=https://github.com/discobox-ai/discobox

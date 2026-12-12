@@ -23,6 +23,8 @@ type reprovisioner struct {
 	runtimeConfig *intake.Intake
 	configPath    string
 	features      map[string]sandboxconfig.Feature
+	// contain puts a provisioning command in the box's workload.
+	contain func(context.Context, int) error
 }
 
 // Reprovision starts a run, or joins the one in progress, and is the
@@ -39,7 +41,7 @@ func (p *reprovisioner) Reprovision() provisionspec.Status {
 // name runs the boot's path whole, its bundles fetched again; any other runs
 // the features that are not ready, on the trees in place.
 func (p *reprovisioner) run(whole bool) {
-	err := provisionBox(p.ctx, p.tracker, p.runtimeConfig, p.configPath, p.features, !whole)
+	err := provisionBox(p.ctx, p.tracker, p.runtimeConfig, p.configPath, p.features, !whole, p.contain)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		slog.Error("reprovision", "error", err)
 	}

@@ -51,7 +51,7 @@ var bundleRetryWait = 2 * time.Second
 //
 // retry is a reprovision's run (ADR 26-11-11-560 §2): the box's bundles are
 // in its store already, and only the features not ready run.
-func provisionBox(ctx context.Context, tracker *provision.Tracker, runtimeConfig *intake.Intake, configPath string, features map[string]sandboxconfig.Feature, retry bool) error {
+func provisionBox(ctx context.Context, tracker *provision.Tracker, runtimeConfig *intake.Intake, configPath string, features map[string]sandboxconfig.Feature, retry bool, contain func(context.Context, int) error) error {
 	if runtime.GOOS == "linux" && !retry {
 		fetched, err := fetchBundles(ctx, runtimeConfig)
 		if err == nil && fetched {
@@ -70,7 +70,7 @@ func provisionBox(ctx context.Context, tracker *provision.Tracker, runtimeConfig
 		tracker.Fail(err)
 		return err
 	}
-	return provision.Apply(ctx, slog.Default(), tracker, trees, features, provision.Options{Background: true, Retry: retry}, false)
+	return provision.Apply(ctx, slog.Default(), tracker, trees, features, provision.Options{Background: true, Retry: retry, Contain: contain}, false)
 }
 
 // fetchBundles applies the pins in agentlayer.PinsFile, when the pool placed

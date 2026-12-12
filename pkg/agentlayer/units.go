@@ -66,7 +66,15 @@ var Units = []Unit{
 	{Name: "discobox-trust-ca.service", Path: "/etc/systemd/system/discobox-trust-ca.service", target: "sysinit.target"},
 	{Name: "discobox-render-proxy-env.service", Path: "/etc/systemd/system/discobox-render-proxy-env.service", target: "sysinit.target"},
 	{Name: "journald-console.conf", Path: "/etc/systemd/journald.conf.d/discobox-console.conf"},
+	{Name: AgentSliceUnit, Path: "/etc/systemd/system/" + AgentSliceUnit},
+	{Name: "discobox-terminals.slice", Path: "/etc/systemd/system/discobox-terminals.slice"},
+	{Name: "agent-slice.conf", Path: "/etc/systemd/system/dbus.service.d/discobox-agent-slice.conf"},
+	{Name: "agent-slice.conf", Path: "/etc/systemd/system/systemd-journald.service.d/discobox-agent-slice.conf"},
 }
+
+// AgentSliceUnit is the slice the agent's control path runs in, outside the
+// box's capped workload (ADR 26-12-12-200 §2).
+const AgentSliceUnit = "discobox.slice"
 
 // MachineUnits are what a machine sandbox boots with: Units; the drop-in
 // that runs discobox-wire.service where its pool placed the bootstrap rather

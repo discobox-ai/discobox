@@ -84,7 +84,7 @@ steps:
 				}
 				ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
-				return runCommand(ctx, out, dir, env, tool, append(options, args...)...)
+				return runCommand(ctx, nil, out, dir, env, tool, append(options, args...)...)
 			}
 			outcomes, err := b.apply()
 			_, recorded, recordErr := b.runner.Records.Step("f", "packages")
