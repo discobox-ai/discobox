@@ -122,11 +122,19 @@ func TestReportedModelUsageIsTheHostingPoolsOnly(t *testing.T) {
 
 // The task is the latest report's, and the reported plan windows land on the
 // secret that spent them, an older observation never replacing a newer one.
+// Only a secret delivered to the sandbox takes them: another of the
+// project's, or one of no project, is not the pool's to write.
 func TestReportedTaskAndPlans(t *testing.T) {
 	svc, _ := newAgentServiceTestFixture(t)
 	ctx := context.Background()
-	if err := svc.store.CreateSecret(ctx, &model.Secret{ID: "secret-1", ProjectID: "project-1", Name: "claude", Type: model.SecretTypeOAuth}); err != nil {
-		t.Fatalf("create secret: %v", err)
+	for _, id := range []string{"secret-1", "secret-undelivered"} {
+		if err := svc.store.CreateSecret(ctx, &model.Secret{ID: id, ProjectID: "project-1", Name: id, Type: model.SecretTypeOAuth}); err != nil {
+			t.Fatalf("create secret: %v", err)
+		}
+	}
+	if err := svc.store.CreateSandboxSecret(ctx, &model.SandboxSecret{ID: "assignment-1", ProjectID: "project-1", SandboxID: "sandbox-a",
+		SecretID: "secret-1", EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Sentinel: "sentinel-1"}); err != nil {
+		t.Fatalf("deliver secret: %v", err)
 	}
 	at := time.Now().UTC().Truncate(time.Second)
 	since := at.Add(-10 * time.Minute)
@@ -139,6 +147,7 @@ func TestReportedTaskAndPlans(t *testing.T) {
 		e.Models.Value.Plans = []serverapi.SandboxPlanReport{
 			{SecretId: "secret-1", ObservedAt: observed, Windows: []serverapi.PlanWindow{{Name: "5h", Utilization: utilization}}},
 			{SecretId: "secret-elsewhere", ObservedAt: observed, Windows: []serverapi.PlanWindow{{Name: "5h", Utilization: 1}}},
+			{SecretId: "secret-undelivered", ObservedAt: observed, Windows: []serverapi.PlanWindow{{Name: "5h", Utilization: 1}}},
 		}
 		return e
 	}
@@ -163,11 +172,11 @@ func TestReportedTaskAndPlans(t *testing.T) {
 	}
 	plans, err := svc.store.SecretPlans(ctx, "project-1")
 	if err != nil || len(plans) != 1 {
-		t.Fatalf("plans = %v, %v; want only the project's own secret", plans, err)
+		t.Fatalf("plans = %v, %v; want only the secret delivered to the sandbox", plans, err)
 	}
 
 	// The plan is the account's, on its secret: the sandbox's usage names its
-	// login, the project's own secret alone, and carries no windows.
+	// login, the delivered secret alone, and carries no windows.
 	usage, sandbox := sandboxUsage(t, svc, "sandbox-a")
 	if strings.Contains(string(sandbox.ModelUsage), "windows") || len(usage.PlanSecretIDs) != 1 || usage.PlanSecretIDs[0] != "secret-1" {
 		t.Fatalf("the sandbox's usage = %s, want its login named and no windows", sandbox.ModelUsage)
@@ -312,9 +321,13 @@ func TestAPlanObservedFarInTheFutureIsSkipped(t *testing.T) {
 	if err := svc.store.CreateSecret(ctx, &model.Secret{ID: "secret-1", ProjectID: "project-1", Name: "claude", Type: model.SecretTypeOAuth}); err != nil {
 		t.Fatalf("create secret: %v", err)
 	}
+	if err := svc.store.CreateSandboxSecret(ctx, &model.SandboxSecret{ID: "assignment-1", ProjectID: "project-1", SandboxID: "sandbox-a",
+		SecretID: "secret-1", EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Sentinel: "sentinel-1"}); err != nil {
+		t.Fatalf("deliver secret: %v", err)
+	}
 	record := func(observed time.Time, utilization float64) {
 		t.Helper()
-		if err := svc.store.RecordSecretPlan(ctx, "project-1", modelusage.Plan{SecretID: "secret-1", ObservedAt: observed, Windows: []modelusage.PlanWindow{{Name: "5h", Utilization: utilization}}}); err != nil {
+		if err := svc.store.RecordSecretPlan(ctx, "project-1", "sandbox-a", modelusage.Plan{SecretID: "secret-1", ObservedAt: observed, Windows: []modelusage.PlanWindow{{Name: "5h", Utilization: utilization}}}); err != nil {
 			t.Fatalf("record plan: %v", err)
 		}
 	}
