@@ -390,6 +390,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelGrantMarks = takes.GrantMarks
 		stored.SentinelStrictMethods = takes.StrictMethods
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
+		stored.SourceSSH = takes.SourceSSH
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
 		stored.WakeStarts = takes.WakeStarts
@@ -446,6 +447,7 @@ type AgentDeclarations struct {
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
+	SourceSSH           bool
 	// PoolSyncListAge: it takes a pool-sync's knownPoolsAgeMs (#1643). It is
 	// read on each pool-sync, so a change of it resends nothing.
 	PoolSyncListAge bool

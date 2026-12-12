@@ -117,7 +117,7 @@ func TestAnAdditionIsGrantedBesideTheBaseAndLapsesAlone(t *testing.T) {
 			t.Fatalf("%s refused while both stand: %s", name, reason)
 		}
 	}
-	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "SENT-GH", "api.github.com")
+	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "SENT-GH", "api.github.com", false)
 	if err != nil || resolved.Status != model.SecretRequestStatusApproved || resolved.ExpiresAt != nil {
 		t.Fatalf("resolve = %+v, %v; want the value, held for as long as the base", resolved, err)
 	}

@@ -52,6 +52,7 @@ type Layout struct {
 	// SecretMetadataPath is the per-variable secret metadata file beside it
 	// (sandboxconfig.SecretMetadataFile), which secretswatch reads with it.
 	SecretMetadataPath string
+	SSHDir             string
 	// StatePath is where the last applied document is kept. It holds the
 	// sandbox's client key, so it is the agent's alone (0600).
 	StatePath string
@@ -71,6 +72,7 @@ func DefaultLayout() Layout {
 		AgentTLSDir:        filepath.Join(sandboxconfig.SandboxConfigDir, sandboxconfig.AgentTLSDirName),
 		SecretsPath:        "/run/discobox/secrets/secrets.json",
 		SecretMetadataPath: sandboxconfig.SecretMetadataFile,
+		SSHDir:             sandboxconfig.SSHDir,
 		StatePath:          "/var/lib/discobox/runtime-config.json",
 		// The agent runs inside the sandbox, so its own platform is the
 		// sandbox's.
@@ -128,6 +130,10 @@ type Config struct {
 	Pool *sandboxconfig.PoolEndpoints
 	// Activate is called with the files a delivery changed; nil starts nothing.
 	Activate Activator
+	// Sources are the bootstrap's sources, whose SSH aliases and the host
+	// keys the client knows for them are written with the SSH files (ADR
+	// 26-12-02-744 §3). The bootstrap is static, so they are given once.
+	Sources []sandboxconfig.Source
 }
 
 // Intake applies runtime-config documents and remembers the last one.
@@ -136,6 +142,7 @@ type Intake struct {
 	owner    Owner
 	pool     *sandboxconfig.PoolEndpoints
 	activate Activator
+	sources  []sandboxconfig.Source
 
 	// mu serializes deliveries, which hold it while they write files and start
 	// units. Readers do not take it: applied is read on every status poll, which
@@ -158,7 +165,7 @@ type Intake struct {
 // delivery repairs it. A document kept for another sandbox or pool is not
 // restored and orders nothing; the first delivery replaces it.
 func Open(ctx context.Context, cfg Config) (*Intake, error) {
-	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, first: make(chan struct{})}
+	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, sources: cfg.Sources, first: make(chan struct{})}
 	layout, owner := cfg.Layout, cfg.Owner
 	data, err := os.ReadFile(layout.StatePath)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -343,6 +350,13 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	// The metadata before secrets.json, whose change is what secretswatch
 	// wakes on, so a reader woken by a new sentinel finds its metadata in place.
 	ops = append(ops, metadata, secrets)
+	if in.layout.SSHDir != "" {
+		ssh, err := sshFiles(in.layout.SSHDir, doc, in.sources)
+		if err != nil {
+			return nil, nil, err
+		}
+		ops = append(ops, ssh...)
+	}
 	var tail []op
 	if keep {
 		// /var/lib/discobox is a data volume, which an export carries, so the

@@ -468,9 +468,9 @@ model in the handlers over this resource's `ListSecretRequests` and
 `ListTrustRequests`: one call per server per beat, each item answered on its
 own resource's routes.
 
-## Two types, both doing work
+## Credential types
 
-A secret is a **token** or an **oauth** credential, and nothing else.
+A secret is a **token**, **oauth** credential, or **ssh-key**.
 
 `token` is one opaque string, not named after an HTTP scheme: the proxy swaps
 the value into whatever header the sandbox put it in — `x-api-key`,
@@ -482,10 +482,15 @@ token on resolve and the resolution's expiry is capped by the token's own
 the same field. The server never trades a stored key for a token itself (see
 [A retired exchange secret](#a-retired-exchange-secret)).
 
-There is no username/password or private-key type: cleartext leaves only
-through `ResolveSandboxSecret`, which emits `Value.Token`, so such a credential
-has no path into a sandbox. `migrateSecretTypes` (in `internal/database`'s
-`DB.Migrate`, at every startup) holds stored data to these types: it renames
+An SSH credential stores an encrypted OpenSSH private key and its public
+key. An SSH agent identity uses a binding slot scoped to the key, outside the
+environment variable namespace. Its private key resolves only for SSH
+authentication under a standing binding and an SSH route. An explicitly
+approved raw-file binding delivers the key to a file for clients or keys
+the signing relay cannot serve.
+
+`migrateSecretTypes` (in `internal/database`'s
+`DB.Migrate`, at every startup) handles the retired types: it renames
 `bearer` rows to `token` and deletes `git` and `ssh` ones with the requests,
 bindings and sentinels standing on them. The API validates the enum on the way
 out as well as in, so one row left behind would fail to serialize and take the

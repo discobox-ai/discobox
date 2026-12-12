@@ -1186,6 +1186,9 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxAgentGitSourceStatus'
                     type: array
+                sshIdentities:
+                    description: 'Always true from a sandbox agent that takes the SSH part of a runtime-config document: its sshIdentities and its proxy''s sshCa. The pool sends either only to a sandbox that says so.'
+                    type: boolean
             required:
                 - sources
                 - sessions
@@ -1882,6 +1885,26 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxRuntimeConfigSource'
                     type: array
+                sshIdentities:
+                    additionalProperties:
+                        additionalProperties: false
+                        properties:
+                            bindingId:
+                                type: string
+                            grants:
+                                items:
+                                    additionalProperties: true
+                                    type: object
+                                type: array
+                            publicKey:
+                                type: string
+                            rawFile:
+                                type: string
+                        required:
+                            - publicKey
+                        type: object
+                    description: SSH binding handles and public identity metadata.
+                    type: object
             required:
                 - revision
                 - agent
@@ -1949,6 +1972,9 @@ components:
                     type: string
                 mtlsCa:
                     description: PEM CA the pool's mTLS endpoints present certificates from.
+                    type: string
+                sshCa:
+                    description: The pool's SSH CA, one authorized_keys line. The host certificates of the SSH sessions the pool terminates are signed with it, and the sandbox trusts it for every host. Sent only to a sandbox agent that says it takes sshIdentities.
                     type: string
             required:
                 - mtlsCa

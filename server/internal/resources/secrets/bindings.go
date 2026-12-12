@@ -124,6 +124,9 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 		// whether its holder holds it raw (ADR 26-12-09-907 §1).
 		DelegateRaw: input.DelegateRaw.Or(false),
 	}
+	if secret.Type == model.SecretTypeSSHKey && binding.Use && binding.Raw == "" {
+		binding.EnvName = model.SSHBindingPrefix + secret.ID
+	}
 	if err := checkBindingShape(binding); err != nil {
 		return nil, err
 	}
@@ -185,7 +188,7 @@ func checkBindingShape(binding *model.SecretBinding) error {
 	switch {
 	case !binding.Use && !binding.Delegate:
 		return apperrors.NewStatusError(http.StatusBadRequest, "a binding is for use, for delegation, or both")
-	case binding.Use && !services.EnvVarNamePattern.MatchString(binding.EnvName):
+	case binding.Use && !binding.IsSSHIdentity() && !services.EnvVarNamePattern.MatchString(binding.EnvName):
 		return apperrors.NewStatusError(http.StatusBadRequest, "a binding for use names the environment variable the credential is delivered in")
 	case !binding.Use && binding.EnvName != "":
 		return apperrors.NewStatusError(http.StatusBadRequest, "a binding for delegation alone delivers nothing, so it names no environment variable")
@@ -217,6 +220,12 @@ func checkBindingShape(binding *model.SecretBinding) error {
 // well a binding passing the value on raw (ADR 26-12-09-907 §1) that does
 // not delegate, or is of a secret that does not allow raw.
 func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
+	if binding.Use && binding.Raw == "" && binding.IsSSHIdentity() != (secret.Type == model.SecretTypeSSHKey) {
+		return apperrors.NewStatusError(http.StatusBadRequest, "SSH keys must be bound as SSH agent identities")
+	}
+	if binding.Use && binding.Raw == "" && secret.SSHRawOnly {
+		return apperrors.NewStatusError(http.StatusBadRequest, "this SSH key needs raw file delivery")
+	}
 	if binding.DelegateRaw {
 		switch {
 		case !binding.Delegate:
@@ -229,9 +238,14 @@ func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
 	if binding.Raw == "" {
 		return nil
 	}
+	if binding.IsSSHIdentity() {
+		return apperrors.NewStatusError(http.StatusBadRequest, "raw-file delivery needs a file variable name")
+	}
 	switch {
 	case !sandboxconfig.ValidRawDelivery(binding.Raw):
 		return apperrors.NewStatusError(http.StatusBadRequest, "a raw binding delivers the value in its variable (env) or in a file whose path is in it (file)")
+	case secret.Type == model.SecretTypeSSHKey && binding.Raw != sandboxconfig.RawDeliveryFile:
+		return apperrors.NewStatusError(http.StatusBadRequest, "a raw SSH key must be delivered in a file")
 	case !binding.Use:
 		return apperrors.NewStatusError(http.StatusBadRequest, "a raw binding hands the value over to use; a delegation alone delivers nothing")
 	case !secret.AllowRaw:
@@ -282,6 +296,11 @@ func dropRawChildrenTx(ctx context.Context, txStore *store.Store, after *model.S
 // is granted (#1097). The binding's own list is among them, and always
 // allows its own places.
 func checkSecretPlaces(binding *model.SecretBinding, secret *model.Secret, parent *model.SecretBinding) error {
+	for _, route := range binding.Routes {
+		if (route.SSH != nil) != (secret.Type == model.SecretTypeSSHKey) {
+			return apperrors.NewStatusError(http.StatusBadRequest, "SSH routes and SSH keys must be used together")
+		}
+	}
 	i, err := store.PlaceRefusal(binding.Routes, store.RouteLists(secret, binding, parent))
 	if err == nil {
 		return nil
@@ -362,6 +381,9 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 	}
 	if env, ok := input.EnvVar.Get(); ok {
 		binding.EnvName = strings.TrimSpace(env)
+	}
+	if secret.Type == model.SecretTypeSSHKey && binding.Use && binding.Raw == "" {
+		binding.EnvName = model.SSHBindingPrefix + secret.ID
 	}
 	if delegate, ok := input.Delegate.Get(); ok {
 		if delegate && !binding.Delegate && binding.ParentID != "" {

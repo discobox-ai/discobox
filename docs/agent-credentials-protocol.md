@@ -531,6 +531,23 @@ In Discobox the pool's proxy unit answers it from its own audit trail, keyed
 by the sandbox ID the client certificate carries, for the trail's retention
 window.
 
+`GET /v1/audit/socks` takes the same query parameters and returns `events`
+in newest-first order. An event gives the destination host and port and
+whether it was allowed, its `operation`, and a `connectionId` shared by the
+events of one connection. `connect` is the connect itself. On a connection
+whose SSH the implementation terminated, `ssh-host-key` is its check of the
+remote's host key (`detail`: `recorded`, `matched` or `refused`, with the
+fingerprint), `ssh-auth` is one SSH key offered to the remote (`detail`: the
+user, with the binding ID and, when refused, why), `ssh-exec` and
+`ssh-subsystem` are a command a session ran (`detail`: the command), and
+`ssh-agent-forwarding` is a refused request to forward an agent. The
+transport scopes this read to the caller's sandbox.
+
+A use request may set `sshIdentity: true` and name hosts or SSH routes.
+The granted credential is an SSH key the implementation authenticates with
+itself, when it terminates the caller's SSH to one of those hosts; nothing
+is delivered to the caller. Its status identifies it with `sshIdentity`.
+
 ## The client shape that fits it best
 
 The reference client is `discobox-access`. Its primary consumer is an LLM

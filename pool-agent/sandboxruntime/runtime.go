@@ -1009,7 +1009,8 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	sentinelGrants, _ := req.SentinelGrants.Get()
 	sentinelRoutes, _ := req.SentinelRoutes.Get()
 	sentinelGenerations, _ := req.SentinelGenerations.Get()
-	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, sentinels, proxyRawSentinels(rawSecrets), proxySentinelGrants(sentinelGrants, sentinelRoutes), sentinelGenerations); err != nil {
+	sshIdentities, _ := req.SshIdentities.Get()
+	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, sentinels, proxyRawSentinels(rawSecrets), proxySentinelGrants(sentinelGrants, sentinelRoutes), sentinelGenerations, sandboxSSHIdentities(sshIdentities)); err != nil {
 		return nil, err
 	}
 	// Recorded beside the sentinels, before the box exists, so the proxy
@@ -1602,6 +1603,13 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 		// 0007), and clones the source into it (ADR 0126 §4).
 		sources := sandboxSources(paths, req)
 		for _, source := range sources {
+			var ssh *sandboxconfig.SourceSSH
+			if meta, ok := source.git.SSH.Get(); ok {
+				ssh = &sandboxconfig.SourceSSH{
+					Alias: meta.Alias, Hostname: meta.Hostname.Or(""), Port: meta.Port.Or(0),
+					User: meta.User.Or(""), KnownHosts: meta.KnownHosts,
+				}
+			}
 			doc.Runtime.Sources = append(doc.Runtime.Sources, sandboxconfig.Source{
 				Slug:   source.slug,
 				Target: source.target,
@@ -1625,6 +1633,7 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 				RefName:       sourceRefName(source.git),
 				RefType:       sourceRefType(source.git),
 				UpstreamURL:   strings.TrimSpace(optString(source.git.UpstreamUrl)),
+				SSH:           ssh,
 				DefaultBranch: strings.TrimSpace(optString(source.git.DefaultBranch)),
 				PoolRemote:    sourcePoolRemote(source.git),
 				// A remote URL's submodules are never delivered, and the
@@ -1859,6 +1868,9 @@ func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 	if body, ok := in.Body.Get(); ok {
 		route.Body = &secretroute.Body{Places: body.Places}
 	}
+	if in.SSH != nil {
+		route.SSH = &secretroute.SSH{}
+	}
 	if ws, ok := in.Websocket.Get(); ok {
 		route.WebSocket = &secretroute.WebSocket{Places: make([]secretroute.MessagePlace, 0, len(ws.Places))}
 		for _, place := range ws.Places {
@@ -1873,6 +1885,17 @@ func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 		}
 	}
 	return route
+}
+
+func sandboxSSHIdentities(in map[string]workerapimodel.SSHIdentity) map[string]sandboxconfig.SSHIdentity {
+	out := make(map[string]sandboxconfig.SSHIdentity, len(in))
+	for handle, identity := range in {
+		out[handle] = sandboxconfig.SSHIdentity{
+			PublicKey: identity.PublicKey,
+			RawFile:   identity.RawFile.Or(""), BindingID: identity.BindingId.Or(""),
+		}
+	}
+	return out
 }
 
 // proxyRawSentinels are the raw bindings' sentinels the control plane sent
@@ -1920,8 +1943,9 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 			sentinelGrants, _ := req.SentinelGrants.Get()
 			sentinelRoutes, _ := req.SentinelRoutes.Get()
 			sentinelGenerations, _ := req.SentinelGenerations.Get()
+			sshIdentities, _ := req.SshIdentities.Get()
 			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-				return proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, sentinels, proxyRawSentinels(rawSecrets), proxySentinelGrants(sentinelGrants, sentinelRoutes), sentinelGenerations)
+				return proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, sandboxID, sentinels, proxyRawSentinels(rawSecrets), proxySentinelGrants(sentinelGrants, sentinelRoutes), sentinelGenerations, sandboxSSHIdentities(sshIdentities))
 			}); err != nil {
 				return nil, err
 			}

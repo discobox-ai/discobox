@@ -199,8 +199,9 @@ func (d *apiDataSource) rejectionsHere(ctx context.Context) ([]tui.SecretRejecti
 
 func toTUICredentialRequest(r apimodel.SecretRequest) tui.CredentialRequest {
 	req := tui.CredentialRequest{
-		ID:        r.ID,
-		SandboxID: strings.TrimSpace(r.SandboxId.Or("")),
+		SSHIdentity: r.SshIdentity.Or(false),
+		ID:          r.ID,
+		SandboxID:   strings.TrimSpace(r.SandboxId.Or("")),
 		// The name, variable, routes and reason are the asking agent's own
 		// words, and the window draws what it is given: they arrive escaped
 		// (cli/REVIEW.md).
@@ -847,6 +848,7 @@ func (d *apiDataSource) Bindings(ctx context.Context, server string, filter tui.
 
 func toTUIBinding(b apimodel.SecretBinding) tui.SecretBinding {
 	binding := tui.SecretBinding{
+		SSHIdentity: b.SshIdentity.Or(false),
 		ID:          b.ID,
 		SecretID:    b.SecretId,
 		SecretName:  terminalSafe(strings.TrimSpace(b.SecretName.Or(""))),

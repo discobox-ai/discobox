@@ -98,7 +98,7 @@ func TestResolveOAuthRefreshesExpiredToken(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OA")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.anthropic.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.anthropic.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestResolveOAuthRefreshSendsAConfidentialClientsSecret(t *testing.T) {
 			createSandbox(t, st, "sb-1", "pool-1")
 			mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OA")
 
-			if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.linear.app"); err != nil {
+			if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.linear.app", false); err != nil {
 				t.Fatalf("resolve: %v", err)
 			}
 			got, sent := tokenSrv.lastBody["client_secret"]
@@ -225,7 +225,7 @@ func TestResolveOAuthRefreshesWithTheRecordedEncoding(t *testing.T) {
 			createSandbox(t, st, "sb-1", "pool-1")
 			mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OA")
 
-			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.x.ai")
+			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.x.ai", false)
 			if err != nil {
 				t.Fatalf("resolve: %v", err)
 			}
@@ -273,7 +273,7 @@ func TestResolveOAuthKeepsFreshTokenWithoutRefresh(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OB")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OB", "api.anthropic.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OB", "api.anthropic.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -310,7 +310,7 @@ func TestResolveOAuthServesStaleTokenWhenRefreshFails(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OC")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestResolveOAuthAnswersTransientlyForAnExpiredTokenWhoseRenewalGotNoVerdict
 			createSandbox(t, st, "sb-1", "pool-1")
 			mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OC")
 
-			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com", false)
 			mustBeTransient(t, res, err)
 		})
 	}
@@ -375,7 +375,7 @@ func TestResolveOAuthServesATokenInsideItsExpiryWhenRenewalGotNoVerdict(t *testi
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OC")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestResolveOAuthBacksOffAfterATransientRenewalFailure(t *testing.T) {
 
 	for range 3 {
 		for _, sb := range []string{"sb-1", "sb-2", "sb-3"} {
-			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", sb, "SENTINEL-"+sb, "api.anthropic.com")
+			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", sb, "SENTINEL-"+sb, "api.anthropic.com", false)
 			mustBeTransient(t, res, err)
 		}
 	}
@@ -478,7 +478,7 @@ func TestResolveOAuthRotationPreservesCapturedScopes(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OA")
 
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.anthropic.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OA", "api.anthropic.com", false); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 
@@ -544,7 +544,7 @@ func TestResolveOAuthDerivesExpiryFromJWTWhenEndpointOmitsExpiresIn(t *testing.T
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OD")
 
-	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OD", "chatgpt.com")
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OD", "chatgpt.com", false)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
@@ -565,7 +565,7 @@ func TestResolveOAuthDerivesExpiryFromJWTWhenEndpointOmitsExpiresIn(t *testing.T
 	}
 
 	// The point of recording it: the next resolve must not refresh again.
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OD", "chatgpt.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OD", "chatgpt.com", false); err != nil {
 		t.Fatalf("second resolve: %v", err)
 	}
 	if calls := callCount.Load(); calls != 1 {
@@ -602,7 +602,7 @@ func TestResolveOAuthLeavesExpiryUnknownForOpaqueToken(t *testing.T) {
 	createSandbox(t, st, "sb-1", "pool-1")
 	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OE")
 
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OE", "api.anthropic.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OE", "api.anthropic.com", false); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	reloaded, err := st.GetSecret(ctx, "project-1", sec.ID)

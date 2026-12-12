@@ -40,10 +40,10 @@ func TestRefreshTrailRecordsEachAskAndItsAnswer(t *testing.T) {
 	answered := staleToken(t, st, "github", "sb-1", "SENTINEL-A")
 	dismissed := staleToken(t, st, "gcloud", "sb-2", "SENTINEL-B")
 
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-A", "github.com", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-2", "SENTINEL-B", "example.com"); err != nil {
+	if _, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-2", "SENTINEL-B", "example.com", false); err != nil {
 		t.Fatal(err)
 	}
 	openA, err := st.FindPendingRefreshRequest(ctx, "project-1", answered.ID)

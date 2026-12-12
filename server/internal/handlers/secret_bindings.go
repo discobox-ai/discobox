@@ -29,7 +29,7 @@ func (h *Handler) ListSecretBindings(ctx context.Context, params serverapi.ListS
 	}
 	body, err := services.Convert[apimodel.ListSecretBindingsBody](struct {
 		SecretBindings any `json:"secretBindings"`
-	}{SecretBindings: bindings})
+	}{SecretBindings: publicSecretBindings(bindings)})
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func (h *Handler) CreateSecretBinding(ctx context.Context, req *apimodel.CreateS
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.SecretBinding](binding)
+	body, err := services.Convert[apimodel.SecretBinding](publicSecretBinding(*binding))
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (h *Handler) GetSecretBinding(ctx context.Context, params serverapi.GetSecr
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.SecretBinding](binding)
+	body, err := services.Convert[apimodel.SecretBinding](publicSecretBinding(*binding))
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (h *Handler) UpdateSecretBinding(ctx context.Context, req *apimodel.UpdateS
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.SecretBinding](binding)
+	body, err := services.Convert[apimodel.SecretBinding](publicSecretBinding(*binding))
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,9 @@ func (h *Handler) ListBoundSecrets(ctx context.Context, params serverapi.ListBou
 			Delegate:   item.Binding.Delegate,
 			Routes:     make([][]apimodel.SecretRoute, 0, len(item.RouteLists)),
 		}
-		if item.Binding.Use {
+		if item.Binding.IsSSHIdentity() {
+			out.SshIdentity = serverapi.NewOptBool(true)
+		} else if item.Binding.Use {
 			out.EnvVar = serverapi.NewOptString(item.Binding.EnvName)
 		}
 		if item.Binding.Adds {
@@ -184,4 +186,19 @@ func (h *Handler) CreateSandboxSecretBinding(ctx context.Context, req *apimodel.
 		return nil, err
 	}
 	return &body, nil
+}
+
+func publicSecretBinding(binding model.SecretBinding) model.SecretBinding {
+	if binding.IsSSHIdentity() {
+		binding.SSHIdentity = true
+		binding.EnvName = ""
+	}
+	return binding
+}
+
+func publicSecretBindings(in []model.SecretBinding) []model.SecretBinding {
+	for i := range in {
+		in[i] = publicSecretBinding(in[i])
+	}
+	return in
 }

@@ -364,6 +364,18 @@ type StatusRequest struct {
 	// Always true from an agent that has it; one from before sends none, and
 	// is sent no defaultBranch, which its decoder would refuse.
 	SourceDefaultBranch bool `json:"sourceDefaultBranch"`
+	// SourceSSH declares that this agent takes a git source's ssh block (its
+	// SSH alias and the client's known host keys, ADR 26-12-02-744 §3).
+	// Always true from an agent that has it; one from before sends none, and
+	// is sent no ssh block, which its decoder would refuse.
+	SourceSSH bool `json:"sourceSSH"`
+	// SentinelSSH declares that this agent takes a sandbox's SSH identities
+	// (sshIdentities) and a sentinel route's ssh block, and its proxy
+	// authenticates with a bound SSH key when it terminates the sandbox's SSH
+	// (ADR 26-12-02-744 §§4-5). Always true from an agent that has them; one
+	// from before sends none, and is sent neither, which its decoder would
+	// refuse.
+	SentinelSSH bool `json:"sentinelSSH"`
 	// PoolSyncListAge declares that this agent takes a pool-sync's
 	// knownPoolsAgeMs and spares what was made on its host after the pool set
 	// was read (#1643). Always true from an agent that has it; one from before

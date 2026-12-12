@@ -180,14 +180,14 @@ func TestPermanentAdditionOutlivesFiniteGrantsAndCanBeRevoked(t *testing.T) {
 			t.Fatalf("%s allowed = %v: %s", method, allowed, reason)
 		}
 	}
-	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, row.Sentinel, "api.github.com")
+	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, row.Sentinel, "api.github.com", false)
 	if err != nil || resolved.Status != model.SecretRequestStatusApproved || resolved.ExpiresAt != nil {
 		t.Fatalf("resolved = %+v, %v", resolved, err)
 	}
 	if _, err := svc.DeleteSecretBinding(ctx, "project-1", approved.Use.BindingID); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err = svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, row.Sentinel, "api.github.com")
+	resolved, err = svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, row.Sentinel, "api.github.com", false)
 	if err != nil || resolved.Status == model.SecretRequestStatusApproved {
 		t.Fatalf("after revocation = %+v, %v", resolved, err)
 	}

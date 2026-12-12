@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 )
 
@@ -331,10 +332,21 @@ func TestRuntimeConfigWireRoundTrip(t *testing.T) {
 		SecretMetadata: map[string]sandboxconfig.SecretMetadata{
 			"A": {Scopes: []string{"user:inference"}, SubscriptionType: "max"},
 		},
+		SSHIdentities: map[string]sandboxconfig.SSHIdentity{
+			"relay": {
+				PublicKey: "public-key",
+				BindingID: "binding",
+				Grants: []secretroute.Grant{{Lists: [][]secretroute.Route{
+					{{Hosts: []string{"git.example.com"}, SSH: &secretroute.SSH{}}},
+				}}},
+			},
+			"raw": {PublicKey: "raw-public-key", BindingID: "raw-binding", RawFile: "PEM"},
+		},
 		RawSecrets: map[string]string{"API_KEY": sandboxconfig.RawDeliveryEnv, "PEM": sandboxconfig.RawDeliveryFile},
 		Proxy: &sandboxconfig.RuntimeProxy{
 			MTLSCA:     "mtls",
 			MITMCA:     "mitm",
+			SSHCA:      "ssh-ca",
 			ClientCert: "cert",
 			ClientKey:  "key",
 			Edge:       &sandboxconfig.RuntimeEdge{Address: "192.0.2.7", Header: "X-Edge-Token", Token: "edge-token", Expires: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)},

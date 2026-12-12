@@ -884,7 +884,11 @@ func (m *Model) reviewBinding(secretName string, b SecretBinding, back func() te
 		{label: "bound to", value: m.bindingTarget(b)},
 	}}
 	if b.Use {
-		covers.fields = append(covers.fields, field{label: "as variable", value: b.EnvVar, tone: toneAccent})
+		if b.SSHIdentity {
+			covers.fields = append(covers.fields, field{label: "delivery", value: "SSH agent", tone: toneAccent})
+		} else {
+			covers.fields = append(covers.fields, field{label: "as variable", value: b.EnvVar, tone: toneAccent})
+		}
 	}
 	if b.RawDelivery != "" {
 		covers.fields = append(covers.fields, field{label: "hands over", value: rawDeliveryText(b.RawDelivery), tone: toneAccent})
@@ -929,7 +933,11 @@ func (m *Model) confirmUnbind(secretName string, b SecretBinding, back, after fu
 		{label: "bound to", value: m.bindingTarget(b)},
 	}
 	if b.Use {
-		fields = append(fields, field{label: "as variable", value: b.EnvVar})
+		if b.SSHIdentity {
+			fields = append(fields, field{label: "delivery", value: "SSH agent"})
+		} else {
+			fields = append(fields, field{label: "as variable", value: b.EnvVar})
+		}
 	}
 	d.sections = []section{{
 		label:  "what goes",

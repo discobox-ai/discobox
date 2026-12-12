@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
@@ -17,13 +18,14 @@ import (
 // for the program that failed without passing the refusal on.
 func runAudit(ctx context.Context, args []string) int {
 	var (
-		structured       bool
-		query            agentcreds.AuditQuery
-		blocked, allowed bool
-		since            time.Duration
+		structured              bool
+		query                   agentcreds.AuditQuery
+		blocked, allowed, socks bool
+		since                   time.Duration
 	)
 	flags := flag.NewFlagSet(Name+" audit", flag.ContinueOnError)
 	flags.BoolVar(&structured, "json", false, "emit JSON")
+	flags.BoolVar(&socks, "socks", false, "show SOCKS connections, and for SSH the pool terminated, its host-key check, the keys it offered and the commands run")
 	flags.StringVar(&query.Host, "host", "", "only requests to this host")
 	flags.BoolVar(&blocked, "blocked", false, "only requests the egress refused")
 	flags.BoolVar(&allowed, "allowed", false, "only requests the egress let through")
@@ -48,6 +50,37 @@ func runAudit(ctx context.Context, args []string) int {
 	}
 	if since > 0 {
 		query.Since = time.Now().Add(-since)
+	}
+
+	if socks {
+		events, err := newClient().AuditSOCKS(ctx, query)
+		if err != nil {
+			return out.report(err)
+		}
+		out.emit(agentcreds.AuditSOCKSResponse{Events: events}, func(w io.Writer) {
+			if len(events) == 0 {
+				fmt.Fprintln(w, "No SOCKS or SSH activity matches.")
+			}
+			for _, event := range events {
+				op := event.Operation
+				if op == "" {
+					op = "connect"
+				}
+				result := "allowed"
+				if !event.Allowed {
+					result = "refused: " + strconv.Quote(event.BlockedReason)
+				}
+				line := fmt.Sprintf("%s %s %s:%d %s", event.CreatedAt.Format(time.RFC3339), strconv.Quote(op), strconv.Quote(event.Host), event.Port, result)
+				if event.Detail != "" {
+					line += " " + strconv.Quote(event.Detail)
+				}
+				if event.HostKeyFingerprint != "" {
+					line += " " + event.HostKeyFingerprint
+				}
+				fmt.Fprintln(w, line)
+			}
+		})
+		return exitOK
 	}
 
 	exchanges, err := newClient().AuditHTTP(ctx, query)

@@ -423,6 +423,12 @@ func (r Root) ProxyAuditDB(projectID, poolID string) string {
 	return r.join(r.ProxyPool(projectID, poolID), "audit.db")
 }
 
+// ProxySSHKnownHosts is the pool proxy's record of the host keys of the SSH
+// remotes its sandboxes reach, recorded on first use (ADR 26-12-02-744 §5).
+func (r Root) ProxySSHKnownHosts(projectID, poolID string) string {
+	return r.join(r.ProxyPool(projectID, poolID), "ssh_known_hosts")
+}
+
 // ProxyCache, ProxyStreams, and ProxyBodies hold one pool's proxy response
 // cache and recorded traffic. Each is pool-scoped for the same reason as the
 // audit database: the contents are that pool's traffic.

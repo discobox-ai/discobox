@@ -303,7 +303,7 @@ func (k *EngineSentinel) register(sentinel string) error {
 	if sentinel == "" || sentinel == k.registered {
 		return nil
 	}
-	if err := UpsertSandboxSentinels(k.root, k.projectID, k.poolID, EngineClientID, []string{sentinel}, nil, map[string][]secretroute.Grant{sentinel: k.grants}, nil); err != nil {
+	if err := UpsertSandboxSentinels(k.root, k.projectID, k.poolID, EngineClientID, []string{sentinel}, nil, map[string][]secretroute.Grant{sentinel: k.grants}, nil, nil); err != nil {
 		return err
 	}
 	k.registered = sentinel

@@ -3562,6 +3562,52 @@ func (o OptSandboxRuntimeConfigSourceResets) Or(d SandboxRuntimeConfigSourceRese
 	return d
 }
 
+// NewOptSandboxRuntimeConfigSshIdentities returns new OptSandboxRuntimeConfigSshIdentities with value set to v.
+func NewOptSandboxRuntimeConfigSshIdentities(v SandboxRuntimeConfigSshIdentities) OptSandboxRuntimeConfigSshIdentities {
+	return OptSandboxRuntimeConfigSshIdentities{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxRuntimeConfigSshIdentities is optional SandboxRuntimeConfigSshIdentities.
+type OptSandboxRuntimeConfigSshIdentities struct {
+	Value SandboxRuntimeConfigSshIdentities
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxRuntimeConfigSshIdentities was set.
+func (o OptSandboxRuntimeConfigSshIdentities) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxRuntimeConfigSshIdentities) Reset() {
+	var v SandboxRuntimeConfigSshIdentities
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxRuntimeConfigSshIdentities) SetTo(v SandboxRuntimeConfigSshIdentities) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxRuntimeConfigSshIdentities) Get() (v SandboxRuntimeConfigSshIdentities, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxRuntimeConfigSshIdentities) Or(d SandboxRuntimeConfigSshIdentities) SandboxRuntimeConfigSshIdentities {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxServicePortProtocol returns new OptSandboxServicePortProtocol with value set to v.
 func NewOptSandboxServicePortProtocol(v SandboxServicePortProtocol) OptSandboxServicePortProtocol {
 	return OptSandboxServicePortProtocol{
@@ -6454,6 +6500,9 @@ type SandboxAgentStatusResponse struct {
 	// §4). Absent while no document names a source.
 	SourceStates []SandboxAgentSourceState     `json:"sourceStates"`
 	Sources      []SandboxAgentGitSourceStatus `json:"sources"`
+	// Always true from a sandbox agent that takes the SSH part of a runtime-config document: its
+	// sshIdentities and its proxy's sshCa. The pool sends either only to a sandbox that says so.
+	SshIdentities OptBool `json:"sshIdentities"`
 }
 
 // GetAppliedSourceResets returns the value of AppliedSourceResets.
@@ -6551,6 +6600,11 @@ func (s *SandboxAgentStatusResponse) GetSources() []SandboxAgentGitSourceStatus 
 	return s.Sources
 }
 
+// GetSshIdentities returns the value of SshIdentities.
+func (s *SandboxAgentStatusResponse) GetSshIdentities() OptBool {
+	return s.SshIdentities
+}
+
 // SetAppliedSourceResets sets the value of AppliedSourceResets.
 func (s *SandboxAgentStatusResponse) SetAppliedSourceResets(val OptSandboxAgentStatusResponseAppliedSourceResets) {
 	s.AppliedSourceResets = val
@@ -6644,6 +6698,11 @@ func (s *SandboxAgentStatusResponse) SetSourceStates(val []SandboxAgentSourceSta
 // SetSources sets the value of Sources.
 func (s *SandboxAgentStatusResponse) SetSources(val []SandboxAgentGitSourceStatus) {
 	s.Sources = val
+}
+
+// SetSshIdentities sets the value of SshIdentities.
+func (s *SandboxAgentStatusResponse) SetSshIdentities(val OptBool) {
+	s.SshIdentities = val
 }
 
 type SandboxAgentStatusResponseAppliedSourceResets map[string]int64
@@ -8701,6 +8760,8 @@ type SandboxRuntimeConfig struct {
 	SecretMetadata OptSandboxRuntimeConfigSecretMetadata `json:"secretMetadata"`
 	SourceResets   OptSandboxRuntimeConfigSourceResets   `json:"sourceResets"`
 	Sources        []SandboxRuntimeConfigSource          `json:"sources"`
+	// SSH binding handles and public identity metadata.
+	SshIdentities OptSandboxRuntimeConfigSshIdentities `json:"sshIdentities"`
 }
 
 // GetAgent returns the value of Agent.
@@ -8748,6 +8809,11 @@ func (s *SandboxRuntimeConfig) GetSources() []SandboxRuntimeConfigSource {
 	return s.Sources
 }
 
+// GetSshIdentities returns the value of SshIdentities.
+func (s *SandboxRuntimeConfig) GetSshIdentities() OptSandboxRuntimeConfigSshIdentities {
+	return s.SshIdentities
+}
+
 // SetAgent sets the value of Agent.
 func (s *SandboxRuntimeConfig) SetAgent(val SandboxRuntimeConfigAgent) {
 	s.Agent = val
@@ -8791,6 +8857,11 @@ func (s *SandboxRuntimeConfig) SetSourceResets(val OptSandboxRuntimeConfigSource
 // SetSources sets the value of Sources.
 func (s *SandboxRuntimeConfig) SetSources(val []SandboxRuntimeConfigSource) {
 	s.Sources = val
+}
+
+// SetSshIdentities sets the value of SshIdentities.
+func (s *SandboxRuntimeConfig) SetSshIdentities(val OptSandboxRuntimeConfigSshIdentities) {
+	s.SshIdentities = val
 }
 
 // The sandbox-agent configuration the pool may change while the sandbox exists, applied to the
@@ -8944,6 +9015,10 @@ type SandboxRuntimeConfigProxy struct {
 	MitmCa string `json:"mitmCa"`
 	// PEM CA the pool's mTLS endpoints present certificates from.
 	MtlsCa string `json:"mtlsCa"`
+	// The pool's SSH CA, one authorized_keys line. The host certificates of the SSH sessions the pool
+	// terminates are signed with it, and the sandbox trusts it for every host. Sent only to a sandbox
+	// agent that says it takes sshIdentities.
+	SshCa OptString `json:"sshCa"`
 }
 
 // GetClientCert returns the value of ClientCert.
@@ -8971,6 +9046,11 @@ func (s *SandboxRuntimeConfigProxy) GetMtlsCa() string {
 	return s.MtlsCa
 }
 
+// GetSshCa returns the value of SshCa.
+func (s *SandboxRuntimeConfigProxy) GetSshCa() OptString {
+	return s.SshCa
+}
+
 // SetClientCert sets the value of ClientCert.
 func (s *SandboxRuntimeConfigProxy) SetClientCert(val string) {
 	s.ClientCert = val
@@ -8994,6 +9074,11 @@ func (s *SandboxRuntimeConfigProxy) SetMitmCa(val string) {
 // SetMtlsCa sets the value of MtlsCa.
 func (s *SandboxRuntimeConfigProxy) SetMtlsCa(val string) {
 	s.MtlsCa = val
+}
+
+// SetSshCa sets the value of SshCa.
+func (s *SandboxRuntimeConfigProxy) SetSshCa(val OptString) {
+	s.SshCa = val
 }
 
 // The sandbox's raw secrets, variable to how it is delivered (ADR 26-10-27-840): env puts the value
@@ -9171,6 +9256,76 @@ func (s *SandboxRuntimeConfigSourceResets) init() SandboxRuntimeConfigSourceRese
 	m := *s
 	if m == nil {
 		m = map[string]SandboxSourceReset{}
+		*s = m
+	}
+	return m
+}
+
+// SSH binding handles and public identity metadata.
+type SandboxRuntimeConfigSshIdentities map[string]SandboxRuntimeConfigSshIdentitiesItem
+
+func (s *SandboxRuntimeConfigSshIdentities) init() SandboxRuntimeConfigSshIdentities {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxRuntimeConfigSshIdentitiesItem{}
+		*s = m
+	}
+	return m
+}
+
+type SandboxRuntimeConfigSshIdentitiesItem struct {
+	BindingId OptString                                         `json:"bindingId"`
+	Grants    []SandboxRuntimeConfigSshIdentitiesItemGrantsItem `json:"grants"`
+	PublicKey string                                            `json:"publicKey"`
+	RawFile   OptString                                         `json:"rawFile"`
+}
+
+// GetBindingId returns the value of BindingId.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) GetBindingId() OptString {
+	return s.BindingId
+}
+
+// GetGrants returns the value of Grants.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) GetGrants() []SandboxRuntimeConfigSshIdentitiesItemGrantsItem {
+	return s.Grants
+}
+
+// GetPublicKey returns the value of PublicKey.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) GetPublicKey() string {
+	return s.PublicKey
+}
+
+// GetRawFile returns the value of RawFile.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) GetRawFile() OptString {
+	return s.RawFile
+}
+
+// SetBindingId sets the value of BindingId.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) SetBindingId(val OptString) {
+	s.BindingId = val
+}
+
+// SetGrants sets the value of Grants.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) SetGrants(val []SandboxRuntimeConfigSshIdentitiesItemGrantsItem) {
+	s.Grants = val
+}
+
+// SetPublicKey sets the value of PublicKey.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) SetPublicKey(val string) {
+	s.PublicKey = val
+}
+
+// SetRawFile sets the value of RawFile.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) SetRawFile(val OptString) {
+	s.RawFile = val
+}
+
+type SandboxRuntimeConfigSshIdentitiesItemGrantsItem map[string]jx.Raw
+
+func (s *SandboxRuntimeConfigSshIdentitiesItemGrantsItem) init() SandboxRuntimeConfigSshIdentitiesItemGrantsItem {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
 		*s = m
 	}
 	return m

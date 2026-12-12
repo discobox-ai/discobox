@@ -14,6 +14,17 @@
   client that reads the status misreads the answer. An answer to a request
   that may have gone out (an upstream that failed) uses `proxyAnswer`, so
   its exchange row never reads 200.
+- A SOCKS row keeps the client's own text since the pool terminates SSH
+  (the user it logs in as, the command it runs, a reason that repeats
+  either), so a new text field on `SOCKSEvent` goes through `redactSOCKS`
+  with the rest. Why: a box holding a raw binding can put the value in its
+  SSH user or command, and the row is on the pool's disk; the first version
+  of termination redacted only the command (#2158).
+- An SSH audit row says what happened to a key: `ssh-auth` for a key the
+  remote was offered, never for one x/crypto never reached (it stops at the
+  first accepted) or one resolved before a host key that was then refused.
+  Why: `discobox-access audit --socks --blocked` reads a row as a key the
+  remote rejected (#2158).
 - An audit schema change stays writable by the previous release's proxy:
   add a column nullable or with a default, and drop a column only through
   `retiredColumns`, never in a migration of its own. Why: both proxies of a

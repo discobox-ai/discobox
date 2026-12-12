@@ -142,6 +142,18 @@ type SOCKSEvent struct {
 	Port          int
 	Allowed       bool
 	BlockedReason string
+	// Operation is what the row records: "connect" for the SOCKS connect,
+	// and on a connection whose SSH the proxy terminated, "ssh-host-key",
+	// "ssh-auth", "ssh-exec", "ssh-subsystem" or "ssh-agent-forwarding".
+	Operation          string
+	HostKeyFingerprint string
+	SecretID           string
+	BindingID          string
+	// Detail is the operation's own word: the host-key record's verdict, the
+	// user an identity was offered as, or the command a session ran.
+	Detail string
+	// ConnectionID is shared by every row about one connection.
+	ConnectionID string
 }
 
 // DNSEvent is an asynchronous audit event for one DNS query a sandbox asked
@@ -239,17 +251,23 @@ type HTTPExchange struct {
 
 // SOCKSConnect is the GORM model for audited SOCKS connections.
 type SOCKSConnect struct {
-	ID            uint `gorm:"primaryKey"`
-	CreatedAt     time.Time
-	EnqueuedAt    time.Time
-	WrittenAt     time.Time
-	ClientID      string `gorm:"index"`
-	ClientSubject string
-	ClientSerial  string
-	Destination   string `gorm:"index"`
-	Port          int
-	Allowed       bool
-	BlockedReason string
+	ID                 uint `gorm:"primaryKey"`
+	CreatedAt          time.Time
+	EnqueuedAt         time.Time
+	WrittenAt          time.Time
+	ClientID           string `gorm:"index"`
+	ClientSubject      string
+	ClientSerial       string
+	Destination        string `gorm:"index"`
+	Port               int
+	Allowed            bool
+	BlockedReason      string
+	Operation          string
+	HostKeyFingerprint string
+	SecretID           string
+	BindingID          string
+	Detail             string
+	ConnectionID       string `gorm:"index"`
 }
 
 // DNSQuery is the GORM model for audited DNS queries.
@@ -585,7 +603,7 @@ func (r *Recorder) RecordSOCKS(event SOCKSEvent) {
 	if event.EnqueuedAt.IsZero() {
 		event.EnqueuedAt = time.Now().UTC()
 	}
-	r.enqueue(event.ClientID, event)
+	r.enqueue(event.ClientID, redactSOCKS(event, r.redactorFor(event.ClientID)))
 }
 
 // Drops counts the audit events dropped rather than written.
@@ -1007,16 +1025,22 @@ func (r *Recorder) insert(db *gorm.DB, event any) error {
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
 		writtenAt := time.Now().UTC()
 		err = db.Create(&SOCKSConnect{
-			CreatedAt:     nonZeroTime(e.Time),
-			EnqueuedAt:    nonZeroTime(e.EnqueuedAt),
-			WrittenAt:     writtenAt,
-			ClientID:      e.ClientID,
-			ClientSubject: e.ClientSubject,
-			ClientSerial:  e.ClientSerial,
-			Destination:   e.Destination,
-			Port:          e.Port,
-			Allowed:       e.Allowed,
-			BlockedReason: e.BlockedReason,
+			ConnectionID:       e.ConnectionID,
+			CreatedAt:          nonZeroTime(e.Time),
+			EnqueuedAt:         nonZeroTime(e.EnqueuedAt),
+			WrittenAt:          writtenAt,
+			ClientID:           e.ClientID,
+			ClientSubject:      e.ClientSubject,
+			ClientSerial:       e.ClientSerial,
+			Destination:        e.Destination,
+			Port:               e.Port,
+			Allowed:            e.Allowed,
+			BlockedReason:      e.BlockedReason,
+			Operation:          e.Operation,
+			HostKeyFingerprint: e.HostKeyFingerprint,
+			SecretID:           e.SecretID,
+			BindingID:          e.BindingID,
+			Detail:             e.Detail,
 		}).Error
 		recordError(span, err)
 		span.End()
@@ -1140,6 +1164,9 @@ func applySOCKSQueryOptions(query *gorm.DB, opts QueryOptions) *gorm.DB {
 	}
 	if opts.Host != "" {
 		query = query.Where("destination = ?", opts.Host)
+	}
+	if opts.Blocked != nil {
+		query = query.Where("allowed = ?", !*opts.Blocked)
 	}
 	return query.Limit(queryLimit(opts.Limit))
 }

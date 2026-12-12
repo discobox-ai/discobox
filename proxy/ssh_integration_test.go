@@ -1,0 +1,752 @@
+package proxy
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/discobox-ai/discobox/proxy/internal/audit"
+	"github.com/discobox-ai/discobox/proxy/internal/secrets"
+	"github.com/discobox-ai/x/gormdb"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+	netproxy "golang.org/x/net/proxy"
+)
+
+// sshRemote is an SSH server standing in for a forge: it takes publickey
+// authentication with one key, and answers an exec by echoing the command on
+// stdout, a line on stderr, and exit status 3.
+type sshRemote struct {
+	addr    string
+	hostKey ssh.Signer
+	user    chan string
+	// agentAsked is closed when a session asks for agent forwarding.
+	agentAsked chan struct{}
+	// ran receives each command an exec request carried.
+	ran   chan string
+	close func()
+}
+
+func newSSHRemote(t *testing.T, authorized ssh.PublicKey) *sshRemote {
+	t.Helper()
+	return newSSHRemoteOn(t, "127.0.0.1:0", authorized, newSSHTestSigner(t))
+}
+
+// newSSHRemoteOn is a remote listening on addr whose host key is hostKey, a
+// certificate's signer when the remote presents one. The listener is closed
+// by its close, or when the test ends.
+func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey ssh.Signer) *sshRemote {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	remote := &sshRemote{addr: listener.Addr().String(), hostKey: hostKey, user: make(chan string, 8), agentAsked: make(chan struct{}), ran: make(chan string, 8), close: func() { _ = listener.Close() }}
+	config := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if authorized != nil && bytes.Equal(key.Marshal(), authorized.Marshal()) {
+				return nil, nil
+			}
+			return nil, errors.New("unknown key")
+		},
+	}
+	config.AddHostKey(remote.hostKey)
+	var once sync.Once
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				server, channels, requests, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					return
+				}
+				remote.user <- server.User()
+				go ssh.DiscardRequests(requests)
+				for incoming := range channels {
+					channel, requests, err := incoming.Accept()
+					if err != nil {
+						continue
+					}
+					go func() {
+						defer channel.Close()
+						for req := range requests {
+							switch req.Type {
+							case "auth-agent-req@openssh.com":
+								once.Do(func() { close(remote.agentAsked) })
+								_ = req.Reply(true, nil)
+							case "exec":
+								var command struct{ Value string }
+								_ = ssh.Unmarshal(req.Payload, &command)
+								remote.ran <- command.Value
+								_ = req.Reply(true, nil)
+								_, _ = fmt.Fprintf(channel, "ran: %s\n", command.Value)
+								_, _ = fmt.Fprintln(channel.Stderr(), "remote says hello")
+								_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{3}))
+								return
+							default:
+								if req.WantReply {
+									_ = req.Reply(false, nil)
+								}
+							}
+						}
+					}()
+				}
+			}()
+		}
+	}()
+	return remote
+}
+
+func newSSHTestSigner(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+func sshTestKeyPEM(t *testing.T) (ssh.Signer, string) {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer, string(pem.EncodeToMemory(block))
+}
+
+type sshProxyFixture struct {
+	server   *Server
+	certs    *PreparedCertificates
+	database string
+	close    func()
+	addr     net.Addr
+}
+
+func startSSHProxy(t *testing.T, cfg Config, resolver SecretResolver) *sshProxyFixture {
+	t.Helper()
+	dir := t.TempDir()
+	certs, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1"},
+		ClientIDs:   []string{"sandbox-1", "sandbox-2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(dir, "audit.db")
+	cfg.ListenAddress = "127.0.0.1:0"
+	cfg.AllowLoopbackDestinations = true
+	cfg.CertDir = certs.Bundle.Dir
+	cfg.DatabaseDSN = database
+	cfg.Recording = RecordingConfig{Enabled: true, QueueSize: 64}
+	if cfg.SSHKnownHostsPath == "" {
+		cfg.SSHKnownHostsPath = filepath.Join(dir, "ssh_known_hosts")
+	}
+	server, err := NewServer(t.Context(), cfg, certs.Bundle, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	closeServer := closeProxyServer(t, server, done)
+	t.Cleanup(closeServer)
+	return &sshProxyFixture{server: server, certs: certs, database: database, close: closeServer, addr: waitForAddr(t, server)}
+}
+
+// dial opens address through the proxy's SOCKS as client, by name.
+func (f *sshProxyFixture) dial(t *testing.T, client, address string) net.Conn {
+	t.Helper()
+	material := f.certs.Clients[client]
+	cert, err := tls.LoadX509KeyPair(material.ClientCertPath, material.ClientKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(material.MTLSCAPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(data)
+	dialer := &tls.Dialer{Config: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
+	socks, err := netproxy.SOCKS5("tcp", f.addr.String(), nil, socksTLSDialer{dialer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := socks.(netproxy.ContextDialer).DialContext(t.Context(), "tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// sandboxSSH is the sandbox's own client: it trusts the pool's SSH CA and
+// nothing else, and offers no key.
+func (f *sshProxyFixture) sandboxSSH(conn net.Conn, address, user string) (*ssh.Client, error) {
+	ca := f.certs.Bundle.SSHCA.PublicKey()
+	checker := &ssh.CertChecker{IsHostAuthority: func(auth ssh.PublicKey, _ string) bool {
+		return bytes.Equal(auth.Marshal(), ca.Marshal())
+	}}
+	var banner strings.Builder
+	c, chans, reqs, err := ssh.NewClientConn(conn, address, &ssh.ClientConfig{
+		User:            user,
+		HostKeyCallback: checker.CheckHostKey,
+		BannerCallback:  func(message string) error { banner.WriteString(message); return nil },
+		Timeout:         10 * time.Second,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w (banner %q)", err, banner.String())
+	}
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+func (f *sshProxyFixture) rows(t *testing.T, client string) []audit.SOCKSConnect {
+	t.Helper()
+	f.close()
+	pools, err := gormdb.Open(gormdb.Config{DSN: f.database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+	var rows []audit.SOCKSConnect
+	if err := pools.Read.Where("client_id = ?", client).Order("id").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func sshRemoteName(t *testing.T, remote *sshRemote) (string, string) {
+	t.Helper()
+	_, port, err := net.SplitHostPort(remote.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "localhost", net.JoinHostPort("localhost", port)
+}
+
+// The pool terminates the sandbox's SSH: the sandbox verifies a certificate
+// the pool's CA signed for the name it dialed and offers no key, and the pool
+// authenticates to the remote with the bound key. A session's data, its
+// stderr and its exit status come through, and the rows say what happened.
+func TestSSHTerminatedSessionAuthenticatesWithTheBoundKey(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+		stubResolver{value: keyPEM, secretID: "secret-1"})
+	_, address := sshRemoteName(t, remote)
+
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-remote.user; got != "git" {
+		t.Fatalf("remote saw user %q, want git", got)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	session.Stdout, session.Stderr = &stdout, &stderr
+	if ok, err := session.SendRequest("auth-agent-req@openssh.com", true, nil); err != nil || ok {
+		t.Fatalf("agent forwarding = %v, %v; want refused", ok, err)
+	}
+	err = session.Run("git-upload-pack 'owner/repo.git'")
+	var exit *ssh.ExitError
+	if !errors.As(err, &exit) || exit.ExitStatus() != 3 {
+		t.Fatalf("run = %v, want exit status 3", err)
+	}
+	if stdout.String() != "ran: git-upload-pack 'owner/repo.git'\n" || stderr.String() != "remote says hello\n" {
+		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+	select {
+	case <-remote.agentAsked:
+		t.Fatal("agent forwarding reached the remote")
+	default:
+	}
+	_ = client.Close()
+
+	// The same remote again: its key is the one the pool recorded.
+	again, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = again.Close()
+
+	got := map[string][]audit.SOCKSConnect{}
+	for _, row := range f.rows(t, "sandbox-1") {
+		got[row.Operation] = append(got[row.Operation], row)
+	}
+	fingerprint := ssh.FingerprintSHA256(remote.hostKey.PublicKey())
+	if hk := got["ssh-host-key"]; len(hk) != 2 || hk[0].Detail != "recorded" || hk[1].Detail != "matched" || hk[0].HostKeyFingerprint != fingerprint {
+		t.Fatalf("host key rows = %+v", hk)
+	}
+	if auth := got["ssh-auth"]; len(auth) != 2 || !auth[0].Allowed || auth[0].BindingID != "handle-1" || auth[0].SecretID != "secret-1" || auth[0].Detail != "git" {
+		t.Fatalf("auth rows = %+v", auth)
+	}
+	if exec := got["ssh-exec"]; len(exec) != 1 || exec[0].Detail != "git-upload-pack 'owner/repo.git'" {
+		t.Fatalf("exec rows = %+v", exec)
+	}
+	if agent := got["ssh-agent-forwarding"]; len(agent) != 1 || agent[0].Allowed {
+		t.Fatalf("agent rows = %+v", agent)
+	}
+	connect := got["connect"]
+	if len(connect) != 2 || connect[0].ConnectionID == "" || connect[0].ConnectionID != got["ssh-exec"][0].ConnectionID {
+		t.Fatalf("connect rows = %+v", connect)
+	}
+}
+
+// A sandbox with no key for the host is refused, and told why and how to
+// ask, in the banner its SSH shows; a key the remote refuses is recorded so.
+func TestSSHTerminatedSessionWithoutAKeyIsRefusedWithWhy(t *testing.T) {
+	key, _ := sshTestKeyPEM(t)
+	_, otherPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-2", SSHHandles: []string{"handle-2"}}}}},
+		stubResolver{value: otherPEM})
+	host, address := sshRemoteName(t, remote)
+
+	_, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err == nil || !strings.Contains(err.Error(), "holds no SSH key for "+host) || !strings.Contains(err.Error(), "discobox-access request --ssh") {
+		t.Fatalf("no key: %v", err)
+	}
+	_, err = f.sandboxSSH(f.dial(t, "sandbox-2", address), address, "git")
+	if err == nil || !strings.Contains(err.Error(), "accepted none of the SSH keys") {
+		t.Fatalf("wrong key: %v", err)
+	}
+	var refused bool
+	for _, row := range f.rows(t, "sandbox-2") {
+		if row.Operation == "ssh-auth" && !row.Allowed && row.BindingID == "handle-2" && row.BlockedReason == "the remote did not accept this key" {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("the refused key has no row")
+	}
+}
+
+// A key whose binding's routes refuse the host is not offered.
+func TestSSHTerminatedSessionOffersNoKeyTheRoutesRefuse(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+		stubResolver{value: keyPEM, deny: "this credential has no SSH route to localhost"})
+	_, address := sshRemoteName(t, remote)
+	_, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err == nil || !strings.Contains(err.Error(), "no SSH route to localhost") {
+		t.Fatalf("route refusal: %v", err)
+	}
+	select {
+	case user := <-remote.user:
+		t.Fatalf("the remote authenticated %q", user)
+	default:
+	}
+}
+
+// A passthrough host's SSH is spliced: the sandbox sees the remote's own host
+// key, not a certificate.
+func TestSSHToAPassthroughHostIsSpliced(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{
+		Passthrough: PassthroughConfig{Clients: map[string][]string{"sandbox-1": {"localhost"}}},
+		Secrets:     SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}},
+	}, stubResolver{value: keyPEM})
+	_, address := sshRemoteName(t, remote)
+	var seen ssh.PublicKey
+	c, chans, reqs, err := ssh.NewClientConn(f.dial(t, "sandbox-1", address), address, &ssh.ClientConfig{
+		User: "git",
+		Auth: []ssh.AuthMethod{ssh.PublicKeys(key)},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			seen = key
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ssh.NewClient(c, chans, reqs).Close()
+	if !bytes.Equal(seen.Marshal(), remote.hostKey.PublicKey().Marshal()) {
+		t.Fatalf("passthrough showed %s, want the remote's own key", seen.Type())
+	}
+}
+
+// What is not SSH is spliced unread, whichever end speaks first.
+func TestSOCKSSplicesWhatIsNotSSH(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		serverFirst  string
+		clientSends  string
+		serverAnswer string
+	}{
+		{name: "client first", clientSends: "PING\n", serverAnswer: "PONG\n"},
+		{name: "server first", serverFirst: "220 ready\n", clientSends: "HELO\n", serverAnswer: "250 ok\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = io.WriteString(conn, tc.serverFirst)
+				buf := make([]byte, len(tc.clientSends))
+				if _, err := io.ReadFull(conn, buf); err == nil && string(buf) == tc.clientSends {
+					_, _ = io.WriteString(conn, tc.serverAnswer)
+				}
+			}()
+			f := startSSHProxy(t, Config{}, nil)
+			conn := f.dial(t, "sandbox-1", listener.Addr().String())
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			want := tc.serverFirst + tc.serverAnswer
+			if tc.serverFirst != "" {
+				got := make([]byte, len(tc.serverFirst))
+				if _, err := io.ReadFull(conn, got); err != nil || string(got) != tc.serverFirst {
+					t.Fatalf("greeting %q, %v", got, err)
+				}
+				want = tc.serverAnswer
+			}
+			if _, err := io.WriteString(conn, tc.clientSends); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, len(want))
+			if _, err := io.ReadFull(conn, got); err != nil || string(got) != want {
+				t.Fatalf("answer %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// The record keeps the first key a remote shows and refuses another after,
+// also when another proxy of the pool recorded it.
+func TestSSHKnownHostsRecordsOnFirstUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	first, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newSSHTestSigner(t).PublicKey()
+	other := newSSHTestSigner(t).PublicKey()
+	if verdict, err := first.check("git.example:2222", key); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("first use = %s, %v", verdict, err)
+	}
+	if verdict, err := second.check("git.example:2222", other); err == nil || verdict != sshHostRefused {
+		t.Fatalf("another key from the other proxy = %s, %v", verdict, err)
+	}
+	if verdict, err := second.check("git.example:2222", key); err != nil || verdict != sshHostMatched {
+		t.Fatalf("the recorded key = %s, %v", verdict, err)
+	}
+	if verdict, err := first.check("git.example:22", other); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("another port = %s, %v", verdict, err)
+	}
+	if got := first.algorithms("git.example:2222"); strings.Join(got, ",") != ssh.KeyAlgoED25519+","+ssh.CertAlgoED25519v01 {
+		t.Fatalf("algorithms = %v", got)
+	}
+	reopened, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict, _ := reopened.check("git.example:22", other); verdict != sshHostMatched {
+		t.Fatalf("after reopening = %s", verdict)
+	}
+}
+
+// The pool's host certificate names only the host the sandbox dialed, so a
+// sandbox's SSH refuses it for any other name.
+func TestSSHHostCertificateNamesTheDialedHost(t *testing.T) {
+	ca := newSSHTestSigner(t)
+	terminator, err := newSSHTerminator(ca, &sshKnownHosts{keys: map[string][]ssh.PublicKey{}}, sshSwapperKeys{}, &audit.Recorder{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := terminator.hostCertificate("git.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checker := &ssh.CertChecker{IsHostAuthority: func(auth ssh.PublicKey, _ string) bool {
+		return bytes.Equal(auth.Marshal(), ca.PublicKey().Marshal())
+	}}
+	if err := checker.CheckHostKey("git.example:22", nil, signer.PublicKey()); err != nil {
+		t.Fatalf("dialed host: %v", err)
+	}
+	if err := checker.CheckHostKey("other.example:22", nil, signer.PublicKey()); err == nil {
+		t.Fatal("certificate accepted for another host")
+	}
+}
+
+// handleResolver resolves each SSH handle to its own key.
+type handleResolver struct {
+	stubResolver
+	values map[string]string
+}
+
+func (r handleResolver) Resolve(_ context.Context, req secrets.ResolveRequest) (secrets.ResolveResult, error) {
+	value, ok := r.values[req.Sentinel]
+	if !ok {
+		return secrets.ResolveResult{}, secrets.ErrDenied
+	}
+	return secrets.ResolveResult{Value: value, SecretID: "secret-" + req.Sentinel, ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
+
+// A key after the one the remote accepted is never offered, and has no row:
+// a row says the remote was offered a key.
+func TestSSHAuthRowsAreForKeysOffered(t *testing.T) {
+	accepted, acceptedPEM := sshTestKeyPEM(t)
+	_, laterPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, accepted.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"a-first", "b-later"}}}}},
+		handleResolver{values: map[string]string{"a-first": acceptedPEM, "b-later": laterPEM}})
+	_, address := sshRemoteName(t, remote)
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	var auth []audit.SOCKSConnect
+	for _, row := range f.rows(t, "sandbox-1") {
+		if row.Operation == "ssh-auth" {
+			auth = append(auth, row)
+		}
+	}
+	if len(auth) != 1 || !auth[0].Allowed || auth[0].BindingID != "a-first" {
+		t.Fatalf("auth rows = %+v, want the accepted key's alone", auth)
+	}
+}
+
+// A remote whose host key is not the recorded one is refused before any key
+// is resolved, and no key is recorded as offered to it.
+func TestSSHRefusedHostKeyOffersNoKey(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	_, address := sshRemoteName(t, remote)
+	known := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(known, []byte(knownhostsLine(t, address, newSSHTestSigner(t).PublicKey())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var resolved atomic.Int64
+	f := startSSHProxy(t, Config{SSHKnownHostsPath: known, Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+		stubResolver{value: keyPEM, resolved: &resolved})
+	_, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err == nil || !strings.Contains(err.Error(), "not the one this pool recorded") {
+		t.Fatalf("changed host key: %v", err)
+	}
+	if n := resolved.Load(); n != 0 {
+		t.Fatalf("resolved %d keys for a refused host", n)
+	}
+	for _, row := range f.rows(t, "sandbox-1") {
+		if row.Operation == "ssh-auth" {
+			t.Fatalf("an auth row for a refused host: %+v", row)
+		}
+	}
+}
+
+func knownhostsLine(t *testing.T, address string, key ssh.PublicKey) string {
+	t.Helper()
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	_, _ = fmt.Sscan(port, &n)
+	return knownhosts.Line([]string{knownhosts.Normalize(sshAddress(host, n))}, key) + "\n"
+}
+
+// A remote that presents a host certificate is recorded by the key it
+// certifies, so a reissued certificate still matches.
+func TestSSHRemoteHostCertificateIsRecordedByItsKey(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	hostKey := newSSHTestSigner(t)
+	authority := newSSHTestSigner(t)
+	certified := func(serial uint64) ssh.Signer {
+		cert := &ssh.Certificate{Key: hostKey.PublicKey(), Serial: serial, CertType: ssh.HostCert, ValidPrincipals: []string{"localhost"}, ValidBefore: ssh.CertTimeInfinity}
+		if err := cert.SignCert(rand.Reader, authority); err != nil {
+			t.Fatal(err)
+		}
+		signer, err := ssh.NewCertSigner(cert, hostKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return signer
+	}
+	remote := newSSHRemoteOn(t, "127.0.0.1:0", key.PublicKey(), certified(1))
+	_, address := sshRemoteName(t, remote)
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+		stubResolver{value: keyPEM})
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	// The same remote, its certificate reissued.
+	remote.close()
+	newSSHRemoteOn(t, remote.addr, key.PublicKey(), certified(2))
+	again, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatalf("after the certificate was reissued: %v", err)
+	}
+	_ = again.Close()
+	var verdicts []string
+	for _, row := range f.rows(t, "sandbox-1") {
+		if row.Operation == "ssh-host-key" {
+			if row.HostKeyFingerprint != ssh.FingerprintSHA256(hostKey.PublicKey()) {
+				t.Fatalf("recorded %s, want the certified key", row.HostKeyFingerprint)
+			}
+			verdicts = append(verdicts, row.Detail)
+		}
+	}
+	if strings.Join(verdicts, ",") != "recorded,matched" {
+		t.Fatalf("host key verdicts = %v", verdicts)
+	}
+}
+
+// A client that waits for the server's identification before sending its own
+// (ssh-keyscan, a banner probe) is answered: the server's SSH- is enough to
+// terminate.
+func TestSSHClientThatWaitsForTheServerIsAnswered(t *testing.T) {
+	remote := newSSHRemote(t, nil)
+	f := startSSHProxy(t, Config{}, nil)
+	_, address := sshRemoteName(t, remote)
+	conn := f.dial(t, "sandbox-1", address)
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.HasPrefix(line, sshServerVersion) {
+		t.Fatalf("identification %q, %v", line, err)
+	}
+}
+
+// An exec request whose command can't be read is refused and recorded, not
+// carried to a remote the audit never saw it reach.
+func TestSSHUnreadableExecIsRefused(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+		stubResolver{value: keyPEM})
+	_, address := sshRemoteName(t, remote)
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := append(ssh.Marshal(struct{ Value string }{"id"}), "trailing"...)
+	if ok, err := session.SendRequest("exec", true, payload); err != nil || ok {
+		t.Fatalf("unreadable exec = %v, %v; want refused", ok, err)
+	}
+	_ = client.Close()
+	select {
+	case command := <-remote.ran:
+		t.Fatalf("the remote ran %q", command)
+	default:
+	}
+	var refused bool
+	for _, row := range f.rows(t, "sandbox-1") {
+		if row.Operation == "ssh-exec" && !row.Allowed {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("the refused exec has no row")
+	}
+}
+
+// A raw value the sandbox holds is kept out of every SSH row, its user
+// included.
+func TestSSHRowsAreRedactedOfRawValues(t *testing.T) {
+	const rawSentinel = "raw-sentinel-0000000000000000"
+	const rawValue = "rawsecretvalue1234567890"
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}, Raw: []string{rawSentinel}}}}},
+		stubResolver{value: keyPEM, raw: map[string]secrets.RawResult{rawSentinel: {Value: rawValue, SecretID: "sec_raw", BindingID: "sbd_raw"}}})
+	if handed := f.server.RawSecrets(t.Context(), "sandbox-1"); len(handed) != 1 {
+		t.Fatalf("raw secrets = %+v", handed)
+	}
+	_, address := sshRemoteName(t, remote)
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, rawValue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = session.Run("echo " + rawValue)
+	_ = client.Close()
+	for _, row := range f.rows(t, "sandbox-1") {
+		if strings.Contains(row.Detail+row.BlockedReason+row.Destination, rawValue) {
+			t.Fatalf("a row keeps the raw value: %+v", row)
+		}
+	}
+}
+
+// The record keeps a certificate's key, so a reissued certificate matches
+// it, and the remote is asked for that key's own type.
+func TestSSHKnownHostsRecordsACertificatesKey(t *testing.T) {
+	known, err := newSSHKnownHosts(filepath.Join(t.TempDir(), "known_hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey := newSSHTestSigner(t)
+	authority := newSSHTestSigner(t)
+	certificate := func(serial uint64) ssh.PublicKey {
+		cert := &ssh.Certificate{Key: hostKey.PublicKey(), Serial: serial, CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity}
+		if err := cert.SignCert(rand.Reader, authority); err != nil {
+			t.Fatal(err)
+		}
+		return cert
+	}
+	if verdict, err := known.check("git.example:22", certificate(1)); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("first certificate = %s, %v", verdict, err)
+	}
+	if verdict, err := known.check("git.example:22", certificate(2)); err != nil || verdict != sshHostMatched {
+		t.Fatalf("reissued certificate = %s, %v", verdict, err)
+	}
+	if got := known.algorithms("git.example:22"); strings.Join(got, ",") != ssh.KeyAlgoED25519+","+ssh.CertAlgoED25519v01 {
+		t.Fatalf("algorithms = %v", got)
+	}
+}

@@ -127,17 +127,18 @@ const DefaultDeliveryTimeout = 2 * time.Minute
 // caller runs (ADR 26-12-04-514), and Awaiting then says what it waits on;
 // both are empty once it is delivered, or when the service does not say.
 type Credential struct {
-	Name       string                `json:"name"`
-	EnvVar     string                `json:"envVar,omitempty"`
-	Hosts      []string              `json:"hosts,omitempty"`
-	Purpose    string                `json:"purpose,omitempty"`
-	Raw        string                `json:"raw,omitempty"`
-	FileVar    string                `json:"fileVar,omitempty"`
-	ExpiresAt  *time.Time            `json:"expiresAt,omitempty"`
-	Grants     []CredentialGrant     `json:"grants,omitempty"`
-	Rejections []CredentialRejection `json:"rejections,omitempty"`
-	Delivery   string                `json:"delivery,omitempty"`
-	Awaiting   string                `json:"awaiting,omitempty"`
+	SSHIdentity bool                  `json:"sshIdentity,omitempty"`
+	Name        string                `json:"name"`
+	EnvVar      string                `json:"envVar,omitempty"`
+	Hosts       []string              `json:"hosts,omitempty"`
+	Purpose     string                `json:"purpose,omitempty"`
+	Raw         string                `json:"raw,omitempty"`
+	FileVar     string                `json:"fileVar,omitempty"`
+	ExpiresAt   *time.Time            `json:"expiresAt,omitempty"`
+	Grants      []CredentialGrant     `json:"grants,omitempty"`
+	Rejections  []CredentialRejection `json:"rejections,omitempty"`
+	Delivery    string                `json:"delivery,omitempty"`
+	Awaiting    string                `json:"awaiting,omitempty"`
 }
 
 // Undelivered marks the credential granted and not yet usable where the
@@ -283,6 +284,7 @@ func RawFileVar(envVar string) string {
 //
 // Justification is shown to the person answering; nothing evaluates it.
 type RequestBody struct {
+	SSHIdentity     bool          `json:"sshIdentity,omitempty"`
 	Name            string        `json:"name"`
 	EnvVar          string        `json:"envVar,omitempty"`
 	Add             bool          `json:"add,omitempty"`
@@ -296,7 +298,7 @@ type RequestBody struct {
 
 // Uses reports whether the request has a use part.
 func (b RequestBody) Uses() bool {
-	return b.EnvVar != "" || len(b.Hosts) > 0 || len(b.Routes) > 0 || len(b.Policies) > 0
+	return b.SSHIdentity || b.EnvVar != "" || len(b.Hosts) > 0 || len(b.Routes) > 0 || len(b.Policies) > 0
 }
 
 // DelegatePart is the part of a request that asks to give the credential to

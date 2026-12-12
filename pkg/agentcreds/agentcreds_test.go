@@ -67,6 +67,10 @@ func (f *fakeService) TrustRequestStatus(context.Context, string) (agentcreds.Tr
 	return f.trustStatus, nil
 }
 
+func (*fakeService) AuditSOCKS(context.Context, agentcreds.AuditQuery) ([]agentcreds.AuditSOCKSEvent, error) {
+	return nil, nil
+}
+
 func (f *fakeService) AuditHTTP(_ context.Context, query agentcreds.AuditQuery) ([]agentcreds.AuditExchange, error) {
 	f.gotAudit = query
 	return f.exchanges, nil

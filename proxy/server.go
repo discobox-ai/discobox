@@ -193,7 +193,15 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	}
 	s.http.setTrusts(trusts)
 	s.http.h2c = cleartextHTTP2Transport(s.http.proxy.Tr)
-	s.socks = newSOCKSProxy(s.filter, recorder, s.http.destinations.DialContext)
+	known, err := newSSHKnownHosts(cfg.SSHKnownHostsPath)
+	if err != nil {
+		return nil, err
+	}
+	terminator, err := newSSHTerminator(certs.SSHCA, known, sshSwapperKeys{swapper: swapper}, recorder)
+	if err != nil {
+		return nil, err
+	}
+	s.socks = newSOCKSProxy(s.filter, recorder, s.http.dialPassthrough, terminator)
 	return s, nil
 }
 
@@ -250,10 +258,12 @@ func buildFilter(cfg Config) *filter.Filter {
 func swapperConfig(cfg Config) secrets.Config {
 	sentinels := make(map[string][]string, len(cfg.Secrets.Clients))
 	raw := make(map[string][]string, len(cfg.Secrets.Clients))
+	ssh := make(map[string][]string, len(cfg.Secrets.Clients))
 	generations := make(map[string]map[string]string, len(cfg.Secrets.Clients))
 	exchanges := map[string]bool{}
 	for _, client := range cfg.Secrets.Clients {
 		sentinels[client.ClientID] = client.Sentinels
+		ssh[client.ClientID] = client.SSHHandles
 		if client.Exchanges {
 			exchanges[client.ClientID] = true
 		}
@@ -266,6 +276,7 @@ func swapperConfig(cfg Config) secrets.Config {
 	}
 	return secrets.Config{
 		Sentinels:       sentinels,
+		SSHHandles:      ssh,
 		Raw:             raw,
 		Generations:     generations,
 		Exchanges:       exchanges,
@@ -567,6 +578,15 @@ func (s *Server) ClientHTTPAudit(ctx context.Context, clientID string, query Aud
 	}
 	query.ClientID = clientID
 	return s.audit.ListHTTP(ctx, query)
+}
+
+// ClientSOCKSAudit reads the authenticated client's SOCKS and SSH audit.
+func (s *Server) ClientSOCKSAudit(ctx context.Context, clientID string, query AuditQuery) ([]audit.SOCKSConnect, error) {
+	if clientID == "" {
+		return nil, errors.New("an audit read for a client names the client")
+	}
+	query.ClientID = clientID
+	return s.audit.ListSOCKS(ctx, query)
 }
 
 // StopAccepting closes the proxy's listener: the connections it accepted are
