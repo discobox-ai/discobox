@@ -15,11 +15,15 @@
   §9: the run user can reach rex's socket without passing the route's filter,
   and input written there is not in the transcript. It amends
   [26-12-01-895](26-12-01-895-the-primary-runner-reports-the-harness-ending-as-its-status.md)
-  for a run rex resumes from a report, which has no runner,
+  §1, since every harness terminal now runs under the runner and a run rex
+  resumes from a report has none;
+  [26-12-01-209](26-12-01-209-a-harness-reads-its-prompt-from-a-file-the-agent-writes.md)
+  §2, since the runtime types the runner and hands it the harness's command,
+  overrides included, in its environment;
   [26-11-05-719](26-11-05-719-a-repository-can-run-an-interactive-tour-before-its-primary-harness.md)
-  in how the commands reach the runner, and
-  [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md):
-  rex's restore brings a terminal back before revive does.
+  in how the commands reach the runner; and
+  [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md),
+  since rex's restore brings a terminal back before revive does.
 - **Date**: 2026-12-12
 - **Issue**: [#2079](https://github.com/discobox-ai/discobox/issues/2079)
 - **Relates to**:
@@ -68,6 +72,8 @@ programs and shell scripts:
   option.** It does not keep its command: rex logs `not replaying creation
   options on restore` and starts the account's login shell. It ignores the
   server's `$SHELL`. `rex-launch` therefore never runs again.
+- **A restored session keeps its session ID,** after `rex server stop`,
+  `SIGTERM` and `SIGKILL`.
 - **A block with no trusted record comes back as a plain shell** at a prompt.
   This held after `rex server stop`, `SIGTERM` and `SIGKILL`.
 - **rex starts a resumed program only after the shell has read its profile,**
@@ -103,11 +109,15 @@ its report. Any harness for which rex recorded nothing is started again with
 
 ### 1. rex runs as the run user, and the agent starts it
 
-`discobox-rex.service` runs `rex server` as the box's run user, with restore
-on. The `rex` feature no longer enables or restarts the unit, and disables it
-where an earlier version enabled it. The agent starts it once the
-box is ready for a terminal: features and files are provisioned, the harness's
-hooks and files are installed again, and the primary's prompt file is written.
+A new unit, `discobox-rex-user.service`, runs `rex server` as the box's run
+user, with restore on. `discobox-rex.service` stays as it is, root with restore
+off, for the boxes named at the end of this section. The `rex` feature installs
+both and enables, starts and restarts neither, and disables
+`discobox-rex.service` where an earlier version enabled it. The agent starts the
+one the box needs once the box is ready for a terminal: features and files are
+provisioned, the harness's hooks and files are installed again, and the
+primary's prompt file is written. "The unit" below is
+`discobox-rex-user.service`.
 Nothing is restored into a box that is half provisioned, and the agent is
 always there to be asked.
 
@@ -115,13 +125,22 @@ The unit restarts rex whenever it exits, a `rex server stop` from inside the
 box included (`Restart=always`), and the restored terminals are taken back the
 same way (§3).
 
-The socket stays private to the run user and root. The run user already has
-sudo, so the socket gives them no new power. It does mean the agent no longer
+The socket stays private to the run user and root. Every block in that rex runs
+as the run user, so the socket gives nobody a user they did not have. An account
+the box made has passwordless sudo besides. What changes is that the root agent
+now hears from processes that run as the run user. It takes a caller's PID from
+`SO_PEERCRED` and checks it against `/proc` itself, never from what the caller
+or rex says, and it signals only processes it has confirmed are in the run's
+scope. It also means the agent no longer
 owns everything in a rex that runs as the run user. There the agent stores the ID of the session it created and
 takes up that one only, never the first session rex lists. It neither attaches
 to nor opens terminals in another. If its session is gone, it creates one, and
 the runs it held are `lost` and revived. A root rex (below, and §7) is reachable
 by root only, and the agent takes the session it finds there, as today.
+
+The agent keeps the session ID in its database, and there too, for each exec's
+latest run, the block ID, whether it was running, and what rex last held for it
+(§5). The runtime records under `/run` are cleared at boot.
 
 rex starts with the run user's IDs and supplementary groups as the box
 resolves them then. A terminal runs on rex only when its exec's user ID, group
@@ -159,10 +178,11 @@ nothing else.
 ### 3. A restored shell is taken back before anything runs in it
 
 **Everything waits for the list.** From the moment the agent starts rex, or
-loses it, until it has listed the blocks of its session, the agent holds
-revive, attach and start, and keeps a hook's call waiting. This wait is bounded
-too. If rex has not listed its blocks within 60 seconds, a number the
-implementation may tune, the agent stops the unit, revives the terminals on
+loses it, until the windows below have closed, the agent holds revive, attach,
+start and every new launch on rex. It keeps a hook's call waiting until it has
+the list of its session's blocks. If rex has not listed them within 60 seconds,
+a number the implementation may tune, the agent stops the unit, discards rex's
+saved state so the next start does not repeat the wait, puts the terminals on
 `exec-shim`, and refuses any later call.
 
 **A restored block waits for its shell.** When rex reports ready, after the
@@ -178,20 +198,30 @@ A block is **expected** when all of these hold:
 - it is not a primary that would be resumed from a report past a source's
   pre-harness gate (26-11-05-719). That one is revived, so the gate runs.
 
-An expected block is exempt from the sweep of unclaimed blocks and from the
-retirement of its ended run, until its shell is taken back or its window
-closes. The agent also cancels a close already pending for it. The new
-generation then claims the block by the block ID on its run, because the
-block's label still names the old run. Every other block is closed as today. A terminal with no expected block, because rex listed none for it or
-the agent closed it, is revived as today.
+An expected block is exempt from the sweep of unclaimed blocks. Every other
+block is closed as today.
 
-**The window is bounded.** It closes when the block's shell has called in, or
-30 seconds after rex reported ready; the implementation may tune the number. At
-the bound the agent closes every expected block that has not called in, waits
-for its processes to end, and only then revives its exec. A later call is
-refused. An attach or a start of an exec whose window is open waits for it to
-close, then acts on the running or revived terminal. A stop or a delete closes
-the block at once.
+**The old run is retired at once, all but its block.** Before the agent adopts
+the shell, it stops the old run's scope and keeper and drops its live state, so
+that no event for the block reaches the old run. It cancels a close already
+pending for the block. Nothing about an earlier run may close a block that the
+exec's latest run holds, and the new generation claims the block by the block ID
+on its run, because the block's label still names the old one.
+
+**The window is bounded.** It opens when the list returns. It closes for a block
+when its shell has called in, or for every block after 30 seconds, a number the
+implementation may tune. At the bound the agent closes every expected block
+that has not called in and gives their processes 5 seconds. Then it kills every
+process left in rex's cgroup except the rex server, which also ends a `setsid`
+child that `block.close` leaves behind. Every launched or taken-back terminal
+has left that cgroup for its scope. A later call is refused.
+
+**What "revived" means here.** A terminal with no expected block, because rex
+listed none for it or the agent closed it, is treated as a terminal is today
+after a box start: the primary is relaunched as soon as the windows have closed,
+and any other harness terminal at its next attach or start. An attach or a start
+made while a window is open waits for it, then acts on the running or revived
+terminal. A stop or a delete closes the block at once.
 
 **The hook.** The box installs a hook for each shell rex can restore into, as
 the first thing that shell runs from any system startup file, so no other
@@ -212,10 +242,10 @@ it, `DISCOBOX_WAKE` included, and the exec's secrets. The hook exports them and
 runs the preparation the harness declares (§4).
 
 Otherwise, or when it cannot reach the agent, the hook ends the shell, and the
-agent closes the block. A harness terminal is then revived as today. Plain
+agent closes the block. A harness terminal is then left to revive. Plain
 shells, tool sessions and other TTY execs are not brought back, as today. The
 agent also closes the block of every run that ends, is stopped or is deleted,
-apart from a restored block whose window is open.
+except a block that the exec's latest run holds and whose window is open.
 
 ### 4. The harness declares how it is restarted
 
@@ -238,7 +268,9 @@ made a shell script and used for every harness terminal. The primary's runs the
 source's gate and the ending report, each through the agent binary. The
 command and relaunch command, a manifest's overrides included, reach the
 runner in its environment, so its command line is the same in every box. The
-harness runs as its child.
+harness runs as its child. The script keeps `SIGINT`, `SIGQUIT`, `SIGTERM` and
+`SIGHUP` from ending it, as 26-12-01-895 requires, with handlers that do
+nothing and never with `trap ''`, which the harness would inherit.
 
 **A harness that does not report** needs no rule of its own. Discobox writes
 one detect rule that names the runner, with `run` set to the runner with
@@ -258,7 +290,7 @@ report or a detect rule:
 
 | Stored state | After a restart |
 | --- | --- |
-| no trusted record ever | the agent does not take the shell back, and revives the terminal with `--resume` |
+| no trusted record ever | the agent does not take the shell back, and revive starts the terminal with `--resume` |
 | a trusted record | rex resumes it |
 | cleared, because the program quit | the agent takes the shell back, and it stays a shell |
 
@@ -281,18 +313,23 @@ discards rex's saved state before it starts rex, and revives.
 ### 6. A restart saves records before programs exit
 
 rex removes a record a few seconds after its program exits. At box shutdown,
-every run's scope and keeper must stop after `discobox-rex.service`, so their
-units are ordered `Before=` it.
+every run's scope and keeper must stop after `discobox-rex-user.service`, so
+their units are ordered `Before=` it.
 
 ### 7. Moving running boxes, and going back
 
+- `discobox-rex-user.service` `Conflicts=` with `discobox-rex.service`. Only
+  the agent starts it, at a box's start, so no reload or exit on a running box
+  turns a root rex into one with restore on.
 - A running rex is never restarted. A new agent under a running box keeps the
   old rex and its launchers until the box starts again.
 - A run records, when it starts, whether its rex restores. At a box's next
-  start the agent revives every run that does not, discards the root-owned
-  state, and starts rex as the run user.
-- An older bundle restores the old unit, root with restore off, and ignores the
-  saved state. The `rex` feature's off switch still sends runs to the shim.
+  start the agent treats every run that does not as revived (§3), discards the
+  root-owned state, and starts rex as the run user.
+- Rolling the feature back on a running box costs every terminal rex holds: the
+  older feature restarts `discobox-rex.service`, which stops the run-user rex,
+  and those terminals are revived. A rolled-back box ignores the saved state.
+  The `rex` feature's off switch still sends runs to the shim.
 
 ## What each harness gets
 
@@ -371,13 +408,23 @@ depend on its arguments exists.
   terminal comes back as a shell. Revive starts it again today. Recommended:
   stay a shell, as rex does. The other choice is to revive it with `--resume`,
   which also restarts one the user quit on purpose.
+- **Q3. May a primary resumed from a report go without an ending report?** It
+  has no runner, so a wait for it to finish does not complete. Recommended:
+  accept it, because the session resumed is the one the terminal was running.
+  The other choice is to revive every primary with `--resume` and resume only
+  other terminals from reports.
 
 ## Consequences
 
 - A box that restarts has the harnesses rex resumes running before anyone
   attaches. An idle box that is started again resumes them too.
 - A run rex resumes from a report is the command rex built. It has no runner,
-  so the harness's ending is not reported.
+  so the harness's ending is not reported, and a wait for a primary to finish
+  does not complete.
+- Where rex declines a trusted record, the terminal is a plain shell until the
+  next restart.
+- `exec-shim` stays for terminals of other users and groups, so 26-12-08-817's
+  phase 7 does not complete for them.
 - A primary whose source has a pre-harness gate and whose harness reports is
   resumed with `--resume`, not by session ID.
 - A harness whose resumed session does not report again is revived with
@@ -385,19 +432,25 @@ depend on its arguments exists.
 - A harness declared as not reporting loses its own reports to the detect rule.
 - Every terminal resumed with `--resume` in one directory continues the same
   most recent session, as revive does today, but now all at once.
-- A restored shell that never runs the hook is outside any scope for at most
-  the length of the window.
+- A restored shell that never runs the hook, and what it started, run outside
+  any scope until the agent kills them at the end of the window.
 - A user's process can open a rex block that no exec owns, or stop rex. The
   agent closes blocks in its session that it did not open when it sees them.
+- A process of the run user with fewer groups than rex, as a terminal on
+  `exec-shim` may be, can open a block with rex's groups.
 - A user's profile can override the exported environment, as it can for a new
   terminal.
 - rex is not pinned. CI's live suite must cover what this relies on: the plain
   shell, the trusted resume, the profile's order, the `env` option, the
   `wrapped` rule, the detect rule on a shell script, which record wins, and
-  that a secret the hook returned never appears in rex's state directory.
+  that a secret the hook returned never appears in rex's state directory. It
+  must also cover the session ID across a restore, records surviving a
+  `SIGKILL`, rex waiting on a blocking profile for as long as the hook can
+  block, and `program_resume_changed` when a detect record is removed.
 
 Not yet verified, and to be checked by the implementation: a real Claude Code
 under rex's hook, the shutdown ordering on a real box stop, how long rex waits
 on a blocking profile, zsh and fish startup hooks, that rex lists every
-restored block once it reports ready, and that `program_resume_changed` reports
-a detected record removed when its program quits.
+restored block once it reports ready, that records survive a `SIGKILL`, and that
+`program_resume_changed` reports a detected record removed when its program
+quits.
