@@ -41,8 +41,20 @@ type sshRemote struct {
 	// agentAsked is closed when a session asks for agent forwarding.
 	agentAsked chan struct{}
 	// ran receives each command an exec request carried.
-	ran   chan string
-	close func()
+	ran chan string
+	// forwards receives the type of each forward that reached the remote,
+	// which grants every one.
+	forwards chan string
+	close    func()
+}
+
+// forwarded notes a forward that reached the remote, never blocking it: one
+// is enough to fail the test that looks.
+func (r *sshRemote) forwarded(kind string) {
+	select {
+	case r.forwards <- kind:
+	default:
+	}
 }
 
 func newSSHRemote(t *testing.T, authorized ssh.PublicKey) *sshRemote {
@@ -60,7 +72,7 @@ func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	remote := &sshRemote{addr: listener.Addr().String(), hostKey: hostKey, user: make(chan string, 8), agentAsked: make(chan struct{}), ran: make(chan string, 8), close: func() { _ = listener.Close() }}
+	remote := &sshRemote{addr: listener.Addr().String(), hostKey: hostKey, user: make(chan string, 8), agentAsked: make(chan struct{}), ran: make(chan string, 8), forwards: make(chan string, 8), close: func() { _ = listener.Close() }}
 	config := &ssh.ServerConfig{
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if authorized != nil && bytes.Equal(key.Marshal(), authorized.Marshal()) {
@@ -83,8 +95,20 @@ func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey
 					return
 				}
 				remote.user <- server.User()
-				go ssh.DiscardRequests(requests)
+				go func() {
+					for req := range requests {
+						if req.Type != "keepalive@openssh.com" {
+							remote.forwarded(req.Type)
+						}
+						if req.WantReply {
+							_ = req.Reply(true, nil)
+						}
+					}
+				}()
 				for incoming := range channels {
+					if kind := incoming.ChannelType(); kind != "session" {
+						remote.forwarded(kind)
+					}
 					channel, requests, err := incoming.Accept()
 					if err != nil {
 						continue
@@ -95,6 +119,9 @@ func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey
 							switch req.Type {
 							case "auth-agent-req@openssh.com":
 								once.Do(func() { close(remote.agentAsked) })
+								_ = req.Reply(true, nil)
+							case "x11-req":
+								remote.forwarded(req.Type)
 								_ = req.Reply(true, nil)
 							case "exec":
 								var command struct{ Value string }
@@ -809,5 +836,84 @@ func TestSSHKnownHostsTakesARemovedLineWithoutARestart(t *testing.T) {
 	}
 	if verdict, err := known.check("other.example:22", kept); err != nil || verdict != sshHostMatched {
 		t.Fatalf("the host whose line was kept = %s, %v", verdict, err)
+	}
+}
+
+// A box's forwards are refused at the pool, each with a row naming what it
+// asked for, and none reaches the remote, which would grant every one: a
+// forward would carry the box's traffic past the pool's egress policy (ssh
+// -L, -D, -w and ProxyJump), or bring the remote's in (ssh -R, -X). A global
+// request the pool does not name is refused too, and the session carries on.
+func TestSSHPortForwardsAreRefusedAndRecorded(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+		stubResolver{value: keyPEM, secretID: "secret-1"})
+	_, address := sshRemoteName(t, remote)
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	<-remote.user
+
+	if conn, err := client.Dial("tcp", "10.0.0.7:5432"); err == nil || !strings.Contains(err.Error(), "port forwarding is not available") {
+		t.Fatalf("a local forward = %v, %v; want refused, saying why", conn, err)
+	}
+	if conn, err := client.Dial("unix", "/run/docker.sock"); err == nil {
+		_ = conn.Close()
+		t.Fatal("a local socket forward was opened")
+	}
+	if listener, err := client.Listen("tcp", "127.0.0.1:8022"); err == nil {
+		_ = listener.Close()
+		t.Fatal("a remote forward was granted")
+	}
+	if listener, err := client.ListenUnix("/tmp/remote.sock"); err == nil {
+		_ = listener.Close()
+		t.Fatal("a remote socket forward was granted")
+	}
+	if channel, _, err := client.OpenChannel("tun@openssh.com", ssh.Marshal(struct{ Mode, Unit uint32 }{1, 0x7fffffff})); err == nil {
+		_ = channel.Close()
+		t.Fatal("a tunnel was opened")
+	}
+	if ok, _, err := client.SendRequest("example-open@vendor.test", true, nil); err != nil || ok {
+		t.Fatalf("a global request the pool does not name = %v, %v; want refused", ok, err)
+	}
+	if ok, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil || !ok {
+		t.Fatalf("a keepalive = %v, %v; want carried to the remote, which answers yes", ok, err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("a session after the refused forwards: %v", err)
+	}
+	if ok, err := session.SendRequest("x11-req", true, ssh.Marshal(struct {
+		Single   bool
+		Protocol string
+		Cookie   string
+		Screen   uint32
+	}{false, "MIT-MAGIC-COOKIE-1", "00", 0})); err != nil || ok {
+		t.Fatalf("X11 forwarding = %v, %v; want refused", ok, err)
+	}
+	if err := session.Run("git-upload-pack 'owner/repo.git'"); err == nil || !strings.Contains(err.Error(), "status 3") {
+		t.Fatalf("run = %v, want the remote's exit status 3", err)
+	}
+	select {
+	case kind := <-remote.forwards:
+		t.Fatalf("a %s forward reached the remote", kind)
+	default:
+	}
+
+	var targets []string
+	for _, row := range f.rows(t, "sandbox-1") {
+		if row.Operation != "ssh-port-forwarding" {
+			continue
+		}
+		if row.Allowed || !strings.Contains(row.BlockedReason, "port forwarding is not available") {
+			t.Fatalf("forward row = %+v, want refused, saying why", row)
+		}
+		targets = append(targets, row.Detail)
+	}
+	if want := []string{"10.0.0.7:5432", "/run/docker.sock", "127.0.0.1:8022", "/tmp/remote.sock", "tun@openssh.com", "x11"}; strings.Join(targets, " ") != strings.Join(want, " ") {
+		t.Fatalf("forward rows name %q, want %q", targets, want)
 	}
 }

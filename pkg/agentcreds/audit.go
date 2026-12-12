@@ -22,11 +22,14 @@ const PathAuditSOCKS = "/" + Version + "/audit/socks"
 
 // AuditSOCKSEvent is one row of the caller's SOCKS audit. Operation is
 // "connect" for the connect itself; on a connection whose SSH the pool
-// terminated, "ssh-host-key" (Detail: the pool's record recorded, matched or
+// terminated, "ssh-session", always refused (the pool could not take the
+// session up; Reason says why), "ssh-host-key" (Detail: the pool's record recorded, matched or
 // refused the remote's key), "ssh-auth" (an SSH key offered to the remote;
-// Detail: the user), "ssh-exec" or "ssh-subsystem" (Detail: the command), and
-// "ssh-agent-forwarding", always refused. ConnectionID is shared by the rows
-// of one connection.
+// Detail: the user), "ssh-exec" or "ssh-subsystem" (Detail: the command),
+// "ssh-agent-forwarding", always refused, and "ssh-port-forwarding", always
+// refused (Detail: the host and port or socket path the forward named, the
+// channel type of another kind, or "x11").
+// ConnectionID is shared by the rows of one connection.
 type AuditSOCKSEvent struct {
 	CreatedAt          time.Time `json:"createdAt"`
 	Host               string    `json:"host"`

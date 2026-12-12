@@ -1524,8 +1524,8 @@ sequenceDiagram
     P->>R: publickey as user, with the client's keys for host
     R-->>P: accepted
     P-->>B: userauth success
-    B->>P: channels and requests
-    P->>R: relayed as opened
+    B->>P: session channels and requests
+    P->>R: relayed, forwards refused
 ```
 
 - **What is terminated** (`sniffSSH`). After the dial and the SOCKS answer,
@@ -1563,21 +1563,34 @@ sequenceDiagram
   (`ssh.PublicKeysCallback`), then offered in turn. A key the routes refuse
   is not offered. One the remote accepted is the one it asked a signature
   of.
-- **Relay.** Channels either end opens are opened on the other with the same
-  type and data; data, extended data and requests are carried, and a
-  direction's EOF is sent once both its data and extended data are done, and
-  its close once its requests have been too, so an exit status that follows
-  the last data arrives. Global requests are carried the same way. Agent
-  forwarding (`auth-agent-req@openssh.com`, and an `auth-agent@openssh.com`
-  channel from the remote) and the remote's `hostkeys-00@openssh.com` are
-  refused, not carried.
+- **Relay.** What is carried is named, and everything else refused: a
+  `session` channel the sandbox opens is opened on the remote with the same
+  data; its data, extended data and requests are carried, and a direction's
+  EOF is sent once both its data and extended data are done, and its close
+  once its requests have been too, so an exit status that follows the last
+  data arrives. A channel is closed only once every answer owed on it is
+  sent: the other direction may still be carrying the answer to a request
+  the close follows. Of the sandbox's global requests only
+  `sshSandboxGlobals` (keepalive, no-more-sessions) are carried; the
+  remote's are, but for `hostkeys-00@openssh.com`. Refused: every other
+  channel type the sandbox opens (`direct-tcpip`,
+  `direct-streamlocal@openssh.com`, `tun@openssh.com`), every channel the
+  remote opens (`auth-agent@openssh.com`, `forwarded-*`, `x11`), a
+  session's `auth-agent-req@openssh.com` and `x11-req`, and the sandbox's
+  other global requests (`tcpip-forward`, `streamlocal-forward@openssh.com`).
+  A forward would carry the sandbox's traffic past the pool's egress policy
+  to whatever the remote reaches (`ssh -L`, `-D`, `-w`, `ProxyJump`), or the
+  remote's into the sandbox (`ssh -R`, `-X`).
 - **Audit.** Every row of a connection shares its `ConnectionID`, and none is
-  updated: `connect`; `ssh-host-key` (fingerprint, `Detail` recorded, matched
+  updated: `connect`; `ssh-session`, refused, when the proxy can't take the
+  session up (its host certificate can't be made); `ssh-host-key` (fingerprint, `Detail` recorded, matched
   or refused); `ssh-auth` per key offered, accepted or not (binding,
   secret, `Detail` the user), and, only when none could be offered, per key
   the routes or resolution refused; `ssh-exec` and `ssh-subsystem`
   (`Detail` the command), a request whose command can't be read refused;
-  `ssh-agent-forwarding`, refused. The recorder redacts the client's raw
+  `ssh-agent-forwarding` and `ssh-port-forwarding` (`Detail` the host and
+  port or socket path it named, the channel type of another kind, or
+  `x11`), refused. The recorder redacts the client's raw
   values from every text a SOCKS row keeps (`redactSOCKS`).
 
 ## Host Trust

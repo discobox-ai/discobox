@@ -47,6 +47,34 @@ const (
 	sshHostKeysUpdate = "hostkeys-00@openssh.com"
 )
 
+// A terminated session carries only what is the session's own (ADR
+// 26-12-02-744 §5): the sandbox's session channels and the global requests
+// that keep a connection, nothing it does not name. Every forward is refused:
+// one would carry the sandbox's traffic past the pool's egress policy to
+// whatever the remote can reach (ssh -L, -D, -w, and ProxyJump), or bring
+// the remote's into the sandbox (ssh -R, -X).
+const (
+	sshForwardingRefused = "port forwarding is not available in a discobox"
+	// The one channel type the sandbox opens that is carried.
+	sshSessionChannel = "session"
+	// Channels the sandbox opens to a destination the remote dials, whose
+	// row names it.
+	sshDirectTCPIP       = "direct-tcpip"
+	sshDirectStreamLocal = "direct-streamlocal@openssh.com"
+	// Global requests the sandbox makes for the remote to listen for it.
+	sshTCPIPForward       = "tcpip-forward"
+	sshStreamLocalForward = "streamlocal-forward@openssh.com"
+	// A session's request for the remote's X11 clients to reach it.
+	sshX11Forwarding = "x11-req"
+)
+
+// sshSandboxGlobals are the sandbox's global requests carried to the remote:
+// those that keep the connection, and nothing that opens anything.
+var sshSandboxGlobals = map[string]bool{
+	"keepalive@openssh.com":        true,
+	"no-more-sessions@openssh.com": true,
+}
+
 // sshIdentitySource resolves the SSH keys a client may authenticate to a host
 // with: each authorized against its binding's routes and resolved as a swap
 // is. A key the client holds but may not use there is reported, with why.
@@ -172,8 +200,8 @@ func (t *sshTerminator) serve(s *sshSession, client, remote net.Conn) {
 	_ = client.SetDeadline(time.Time{})
 	defer conn.Close()
 	defer upstream.conn.Close()
-	go t.relayGlobal(requests, upstream.conn, nil)
-	go t.relayGlobal(upstream.requests, conn, func(name string) bool { return name == sshHostKeysUpdate })
+	go t.relayGlobal(requests, upstream.conn, func(req *ssh.Request) bool { return t.sandboxGlobal(s, req) })
+	go t.relayGlobal(upstream.requests, conn, func(req *ssh.Request) bool { return req.Type == sshHostKeysUpdate })
 	go t.relayChannels(s, channels, upstream.conn, true)
 	go t.relayChannels(s, upstream.channels, conn, false)
 	// Either end going ends the session: the other is closed by the defers,
@@ -343,10 +371,10 @@ func (s *recordingSigner) SignWithAlgorithm(r io.Reader, data []byte, algorithm 
 }
 
 // relayGlobal carries one side's global requests to the other, and its
-// answers back. A request refuse names is answered no and not carried.
-func (t *sshTerminator) relayGlobal(in <-chan *ssh.Request, out ssh.Conn, refuse func(string) bool) {
+// answers back. A request refuse refuses is answered no and not carried.
+func (t *sshTerminator) relayGlobal(in <-chan *ssh.Request, out ssh.Conn, refuse func(*ssh.Request) bool) {
 	for req := range in {
-		if refuse != nil && refuse(req.Type) {
+		if refuse(req) {
 			if req.WantReply {
 				_ = req.Reply(false, nil)
 			}
@@ -367,8 +395,21 @@ func (t *sshTerminator) relayGlobal(in <-chan *ssh.Request, out ssh.Conn, refuse
 // sandbox's, whose agent channels and exec requests are judged and recorded.
 func (t *sshTerminator) relayChannels(s *sshSession, in <-chan ssh.NewChannel, out ssh.Conn, fromSandbox bool) {
 	for incoming := range in {
-		if !fromSandbox && incoming.ChannelType() == sshAgentChannel {
-			_ = incoming.Reject(ssh.Prohibited, "agent forwarding is not available in a discobox")
+		// Every channel the remote opens is for something forwarded to the
+		// sandbox (an agent, a listener, X11), which the pool never grants;
+		// of the sandbox's, only a session is carried.
+		kind := incoming.ChannelType()
+		if !fromSandbox {
+			if kind == sshAgentChannel {
+				_ = incoming.Reject(ssh.Prohibited, "agent forwarding is not available in a discobox")
+			} else {
+				_ = incoming.Reject(ssh.Prohibited, sshForwardingRefused)
+			}
+			continue
+		}
+		if kind != sshSessionChannel {
+			t.audit.RecordSOCKS(s.record("ssh-port-forwarding", false, sshForwardingRefused, sshForwardTarget(kind, incoming.ExtraData()), nil))
+			_ = incoming.Reject(ssh.Prohibited, sshForwardingRefused)
 			continue
 		}
 		go t.relayChannel(s, incoming, out, fromSandbox)
@@ -456,6 +497,9 @@ func (t *sshTerminator) sandboxRequest(s *sshSession, req *ssh.Request) bool {
 	case sshAgentForwarding:
 		t.audit.RecordSOCKS(s.record("ssh-agent-forwarding", false, "agent forwarding is not available in a discobox", "", nil))
 		return false
+	case sshX11Forwarding:
+		t.audit.RecordSOCKS(s.record("ssh-port-forwarding", false, sshForwardingRefused, "x11", nil))
+		return false
 	case "exec", "subsystem":
 		// A request whose command can't be read is refused, not carried
 		// unrecorded: a remote reading only its leading string would run a
@@ -468,6 +512,49 @@ func (t *sshTerminator) sandboxRequest(s *sshSession, req *ssh.Request) bool {
 		t.audit.RecordSOCKS(s.record("ssh-"+req.Type, true, "", command.Value, nil))
 	}
 	return true
+}
+
+// sandboxGlobal reports whether a global request of the sandbox's is
+// refused: all but sshSandboxGlobals, and a request for the remote to listen
+// for it (ssh -R) recorded too.
+func (t *sshTerminator) sandboxGlobal(s *sshSession, req *ssh.Request) bool {
+	if sshSandboxGlobals[req.Type] {
+		return false
+	}
+	if req.Type == sshTCPIPForward || req.Type == sshStreamLocalForward {
+		t.audit.RecordSOCKS(s.record("ssh-port-forwarding", false, sshForwardingRefused, sshForwardTarget(req.Type, req.Payload), nil))
+	}
+	return true
+}
+
+// sshForwardTarget is what a forward names, for its audit row: the host and
+// port a direct-tcpip channel asks the remote to dial or a tcpip-forward to
+// listen on, the socket path of their streamlocal forms, or the channel type
+// of any other kind (a tun@openssh.com tunnel). A request too short to read
+// names nothing, and is refused all the same.
+func sshForwardTarget(kind string, payload []byte) string {
+	switch kind {
+	case sshDirectTCPIP, sshTCPIPForward:
+		var target struct {
+			Host string
+			Port uint32
+			Rest []byte `ssh:"rest"`
+		}
+		if ssh.Unmarshal(payload, &target) == nil {
+			return net.JoinHostPort(target.Host, strconv.FormatUint(uint64(target.Port), 10))
+		}
+	case sshDirectStreamLocal, sshStreamLocalForward:
+		var target struct {
+			Path string
+			Rest []byte `ssh:"rest"`
+		}
+		if ssh.Unmarshal(payload, &target) == nil {
+			return target.Path
+		}
+	default:
+		return kind
+	}
+	return ""
 }
 
 // sshDestination is the host and port a SOCKS connect named, as the record
