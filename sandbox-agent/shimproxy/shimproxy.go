@@ -202,11 +202,8 @@ func AttachHTTPUpgrade(ctx context.Context, w http.ResponseWriter, socketPath, p
 	return nil
 }
 
-// AttachWebSocket bridges an exec attach to a websocket client, pinging the
-// client every pingInterval to keep an idle tunnel alive across NATs and
-// intermediate proxies and to find a client that is gone, which an idle
-// raw-byte tunnel never would. A ping is judged after pingTimeout (see
-// wskeepalive.Watch.Keepalive).
+// AttachWebSocket bridges an exec attach to a websocket client, which it
+// takes up as AcceptWebSocket does.
 func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, socketPath, protocol string, replay bool, pingInterval, pingTimeout time.Duration) error {
 	shimConn, shimReader, err := attachShim(ctx, socketPath, protocol, replay)
 	if err != nil {
@@ -214,27 +211,11 @@ func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 	defer shimConn.Close()
 
-	clientConn := newWatchedConn()
-	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// No pong while an output write is pending: the writer is held
-		// behind a client that is not reading, so it could only fail.
-		OnPingReceived: clientConn.watch.AnswerPing,
-	})
+	clientConn, err := AcceptWebSocket(ctx, w, r, pingInterval, pingTimeout)
 	if err != nil {
 		return err
 	}
-	defer wsConn.Close(websocket.StatusNormalClosure, "done")
-	clientConn.Conn = websocket.NetConn(ctx, wsConn, websocket.MessageBinary)
 	defer clientConn.Close()
-
-	pingCtx, cancelPing := context.WithCancel(ctx)
-	defer cancelPing()
-	go func() {
-		if err := clientConn.watch.Keepalive(pingCtx, wsConn, pingInterval, pingTimeout); err != nil {
-			// The peer is gone; close the tunnel so both copy loops unblock.
-			_ = clientConn.Close()
-		}
-	}()
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -262,20 +243,49 @@ func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request
 	return nil
 }
 
-// watchedConn is an attach's client end, marking its reads and output writes
+// AcceptWebSocket takes up an attach's websocket client as a byte stream,
+// pinging the client every pingInterval to keep an idle tunnel alive across
+// NATs and intermediate proxies and to find a client that is gone, which an
+// idle raw-byte tunnel never would. A ping is judged after pingTimeout (see
+// wskeepalive.Watch.Keepalive), and a client that is gone has its conn closed.
+func AcceptWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, pingInterval, pingTimeout time.Duration) (*ClientConn, error) {
+	clientConn := &ClientConn{watch: wskeepalive.NewWatch()}
+	wsConn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		// No pong while an output write is pending: the writer is held
+		// behind a client that is not reading, so it could only fail.
+		OnPingReceived: clientConn.watch.AnswerPing,
+	})
+	if err != nil {
+		return nil, err
+	}
+	clientConn.ws = wsConn
+	clientConn.Conn = websocket.NetConn(ctx, wsConn, websocket.MessageBinary)
+
+	pingCtx, cancelPing := context.WithCancel(ctx)
+	clientConn.cancelPing = cancelPing
+	go func() {
+		if err := clientConn.watch.Keepalive(pingCtx, wsConn, pingInterval, pingTimeout); err != nil {
+			// The peer is gone; close the tunnel so its reads and writes unblock.
+			_ = clientConn.Conn.Close()
+		}
+	}()
+	return clientConn, nil
+}
+
+// ClientConn is an attach's client end, marking its reads and output writes
 // on the keepalive's watch (see pkg/wskeepalive), and whether its reading has
 // ended.
-type watchedConn struct {
+type ClientConn struct {
 	net.Conn
-	watch *wskeepalive.Watch
+	ws         *websocket.Conn
+	watch      *wskeepalive.Watch
+	cancelPing context.CancelFunc
 	// readEnded is set once a Read of the client has failed: the websocket
 	// is closed or broken, and nothing more can be read from it.
 	readEnded atomic.Bool
 }
 
-func newWatchedConn() *watchedConn { return &watchedConn{watch: wskeepalive.NewWatch()} }
-
-func (c *watchedConn) Read(p []byte) (int, error) {
+func (c *ClientConn) Read(p []byte) (int, error) {
 	c.watch.ReadStarted()
 	defer c.watch.ReadEnded()
 	n, err := c.Conn.Read(p)
@@ -285,10 +295,19 @@ func (c *watchedConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func (c *watchedConn) Write(p []byte) (int, error) {
+func (c *ClientConn) Write(p []byte) (int, error) {
 	c.watch.WriteStarted()
 	defer c.watch.WriteEnded()
 	return c.Conn.Write(p)
+}
+
+// Close ends the attach: the websocket is closed as done and its keepalive
+// stopped.
+func (c *ClientConn) Close() error {
+	c.cancelPing()
+	err := c.Conn.Close()
+	_ = c.ws.Close(websocket.StatusNormalClosure, "done")
+	return err
 }
 
 // OneShot is a connected non-interactive attach. Connecting and running are
@@ -313,6 +332,12 @@ func ConnectOneShot(ctx context.Context, socketPath, protocol string) (*OneShot,
 		return nil, err
 	}
 	return &OneShot{conn: shimConn, reader: shimReader}, nil
+}
+
+// NewOneShot is a one-shot over an attach the caller has already connected
+// and that speaks frames, as a shim's attach does.
+func NewOneShot(conn net.Conn) *OneShot {
+	return &OneShot{conn: conn, reader: bufio.NewReader(conn)}
 }
 
 func (o *OneShot) Close() { _ = o.conn.Close() }

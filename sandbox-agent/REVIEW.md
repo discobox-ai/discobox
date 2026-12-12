@@ -66,6 +66,11 @@
   `optIn` is refused without `snapshot: false`; keep that, or put the names
   turned on into `snapshotPlan.Key`.
 
+- **A change to a feature's default changes what two descriptions say.**
+  `Settings.Features`' doc (`pkg/sandboxconfig`, which `settings.schema.json`
+  is generated from) and the create request's `features` in
+  `api/openapi/server.yaml` say what a box gets unasked.
+
 - **A step that must be each box's own says `snapshot: false`.** A snapshot
   is shared by every box of its plan (ADR 26-10-16-423 §8), so a step that
   writes something keyed to one machine — a host key, an ID, a generated
@@ -186,7 +191,7 @@
   on disk.
 - **The exception: a feature a box asks for is absent only once a plan says
   so** (`provision.Tracker.Feature`). Code that decides at boot whether the
-  box asked for an opt-in feature (the rex runtime) reads one the plan does
+  box wants a feature it may not have (the rex runtime) reads one the plan does
   not name as not wanted, not as the image's; and before any plan, or after a
   run that failed before it had one, the feature reads pending. Reading
   "absent" before a plan as "not wanted" gives up for the agent's whole life,
@@ -568,6 +573,34 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   transcript would stop at the restart, leaving a hole. rex keeps a client
   whose connection merely dropped for about a minute, so a test of this has
   to make the client leave with a close frame (`control.close`).
+- **rex refuses a client a second data connection to one block.** Every
+  data connection (a launcher's transcript, each attach) is opened on a rex
+  client of its own (`rexexec.OpenRunData`, `Runtime.OpenData`). On the
+  agent's one client, the first attach works and the second never does.
+- **What rex does with a terminal's output, a client must not do again.**
+  rex answers terminal queries and still sends them on. Every byte an attach
+  sends a client, the rendered snapshot and its continuation included, goes
+  through `rexexec.QueryFilter`. A query rex starts answering in a new
+  release is added there, with a case in its test.
+- **An attach opens no second connection for output it already has.** One
+  made before the start is fed by the connection `Launch` opened. Opening
+  another once the run is recorded drops what the program wrote meanwhile,
+  which for a short command is all of it.
+- **The program's terminal is not the launcher's to read.** The launcher
+  gave it up before starting the program, so `TIOCGPGRP` on it fails there.
+  `procio` reads a borrowed terminal's foreground group from the program's
+  `/proc` stat, without which a client's signal reaches the shell and not
+  what it runs.
+- **"No output yet" is not "output has gone quiet".** A rex data connection
+  says nothing until it is past its snapshot, which for long scrollback takes
+  longer than the pause taken for the end of an ended run's output. A wait for
+  quiet starts counting only once the connection has got that far.
+- **A repaint says every mode off before any on, and says off as well as on.**
+  A reattaching client may still hold what the program has since turned off.
+  A terminal keeps one mouse tracking mode and one encoding, so turning any of
+  them off after another is on turns that one off.
+- **Every buffer `QueryFilter` or `apcFilter` holds a program's output in is
+  bounded.** A program that never ends a sequence must not grow the agent.
 - **Every writer of a run's record (a start, a stop, a relaunch) writes
   over the record as it is, under its lock, never over what it read before
   a slow step.** A rex
