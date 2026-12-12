@@ -177,8 +177,7 @@ func TestALapsedRunIsCanceledOnceAndStillRenewed(t *testing.T) {
 }
 
 // A claim found taken by another worker is canceled once, and not renewed
-// again: it is not this node's, and every renewal would otherwise miss it and
-// read the rows back to find out why.
+// again: it is not this node's, and every renewal would otherwise miss it.
 func TestALostClaimIsNotRenewedAgain(t *testing.T) {
 	e, db := testEngine(t)
 	e.ctx = context.Background()
@@ -211,52 +210,149 @@ func TestALostClaimIsNotRenewedAgain(t *testing.T) {
 	if cancels.Load() != 1 {
 		t.Fatalf("the lost claim's run was canceled %d times, want once", cancels.Load())
 	}
-	if statements.Load() != 2 {
-		t.Fatalf("%d statements over three renewals, want the first's renewal and read only", statements.Load())
+	if statements.Load() != 1 {
+		t.Fatalf("%d statements over three renewals, want the first's renewal of the row only", statements.Load())
 	}
 }
 
-// A fenced run is released as a failure whatever it returns: attempts counts
-// it, last_error names the fence, and the row backs off rather than running
-// again at once.
-func TestAFencedRunIsReleasedAsAFailure(t *testing.T) {
-	db := testDB(t)
-	e, err := New(db, Options{PollInterval: 20 * time.Millisecond, Lease: 1500 * time.Millisecond, BackoffBase: time.Hour, BackoffMax: time.Hour})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := e.Register("sandbox", &fakeReconciler{onRun: func(ctx context.Context, _ string) Result {
-		<-ctx.Done()
-		return Result{} // success, cut short: says nothing about the resource
-	}}); err != nil {
-		t.Fatalf("register: %v", err)
-	}
-	if err := db.Callback().Update().Before("gorm:update").Register("test:fail-renewals", func(tx *gorm.DB) {
-		if m, ok := tx.Statement.Dest.(map[string]any); ok && len(m) == 1 {
-			if _, renewal := m["lease_expires"]; renewal {
-				_ = tx.AddError(errors.New("renewal refused"))
-			}
-		}
-	}); err != nil {
-		t.Fatalf("register callback: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Callback().Update().Remove("test:fail-renewals") })
+// reconcileFunc is a Reconciler whose run is fn.
+type reconcileFunc func(ctx context.Context, id string) (Result, error)
 
-	start(t, e)
-	if err := e.MarkDirty(context.Background(), "sandbox", "sbx_1"); err != nil {
-		t.Fatalf("mark: %v", err)
+func (f reconcileFunc) Reconcile(ctx context.Context, id string) (Result, error) { return f(ctx, id) }
+
+// A fenced run is released as a failure whatever it returns: attempts counts
+// it, last_error names the fence, followed by the run's own error when it
+// failed too, and the row backs off rather than running again at once.
+func TestAFencedRunIsReleasedAsAFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error // what the cut-short run returns
+		want []string
+	}{
+		"success": {nil, []string{errFenced.Error()}},
+		"its own failure": {errors.New("provider refused the create"),
+			[]string{errFenced.Error(), "provider refused the create"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testDB(t)
+			e, err := New(db, Options{PollInterval: 20 * time.Millisecond, Lease: 1500 * time.Millisecond, BackoffBase: time.Hour, BackoffMax: time.Hour})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if err := e.Register("sandbox", reconcileFunc(func(ctx context.Context, _ string) (Result, error) {
+				<-ctx.Done()
+				return Result{}, tc.err
+			})); err != nil {
+				t.Fatalf("register: %v", err)
+			}
+			if err := db.Callback().Update().Before("gorm:update").Register("test:fail-renewals", func(tx *gorm.DB) {
+				if m, ok := tx.Statement.Dest.(map[string]any); ok && len(m) == 1 {
+					if _, renewal := m["lease_expires"]; renewal {
+						_ = tx.AddError(errors.New("renewal refused"))
+					}
+				}
+			}); err != nil {
+				t.Fatalf("register callback: %v", err)
+			}
+			t.Cleanup(func() { _ = db.Callback().Update().Remove("test:fail-renewals") })
+
+			start(t, e)
+			if err := e.MarkDirty(context.Background(), "sandbox", "sbx_1"); err != nil {
+				t.Fatalf("mark: %v", err)
+			}
+			var row dirtyRow
+			waitFor(t, "the fenced run to be released", func() bool {
+				return db.Where("resource_id = ?", "sbx_1").First(&row).Error == nil && row.Attempts > 0
+			})
+			if row.Attempts != 1 || row.LastError == nil || !strings.HasPrefix(*row.LastError, errFenced.Error()) {
+				t.Fatalf("released with attempts %d and last_error %v, want 1 and the fence first", row.Attempts, row.LastError)
+			}
+			for _, part := range tc.want {
+				if !strings.Contains(*row.LastError, part) {
+					t.Fatalf("last_error %q does not say %q", *row.LastError, part)
+				}
+			}
+			if row.ClaimedBy != nil {
+				t.Fatalf("still claimed by %s", *row.ClaimedBy)
+			}
+			if !row.NotBefore.After(time.Now().Add(time.Minute)) {
+				t.Fatalf("not_before %v: the row did not back off", row.NotBefore)
+			}
+		})
 	}
-	var row dirtyRow
-	waitFor(t, "the fenced run to be released", func() bool {
-		return db.Where("resource_id = ?", "sbx_1").First(&row).Error == nil && row.Attempts > 0
-	})
-	if row.Attempts != 1 || row.LastError == nil || !strings.Contains(*row.LastError, errFenced.Error()) {
-		t.Fatalf("released with attempts %d and last_error %v, want 1 and the fence", row.Attempts, row.LastError)
-	}
-	if row.ClaimedBy != nil {
-		t.Fatalf("still claimed by %s", *row.ClaimedBy)
-	}
-	if !row.NotBefore.After(time.Now().Add(time.Minute)) {
-		t.Fatalf("not_before %v: the row did not back off", row.NotBefore)
+}
+
+// A renewal does not deadlock with a transaction that marks two rows this
+// node is running in the reverse of the order a scan meets them, across types
+// or within one (a secret change marks many sandboxSentinels rows, in no
+// sorted order). A renewal that updated several rows in one statement locked
+// them in scan order, took the first, waited on the second the transaction
+// held, and PostgreSQL aborted one side (40P01) when the transaction went on
+// to the first, failing the user's request. The rows are inserted in sorted
+// order, so the heap and the primary key index agree on that order. Only
+// PostgreSQL: SQLite has one writer and no row locks.
+func TestRenewalDoesNotDeadlockWithAMarkOfTwoRows(t *testing.T) {
+	type row struct{ resourceType, id string }
+	for name, tc := range map[string]struct {
+		// sorted, and inserted in this order; the transaction marks them in
+		// the reverse order.
+		rows []row
+	}{
+		"two types": {[]row{{"sandbox", "X"}, {"sandboxPower", "X"}}},
+		"one type":  {[]row{{"sandboxSentinels", "S1"}, {"sandboxSentinels", "S2"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := testPostgres(t)
+			e, err := New(db, Options{WorkerID: "me", Lease: 30 * time.Second})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			e.ctx = context.Background()
+			me := "me"
+			lease := time.Now().Add(time.Minute)
+			for _, r := range tc.rows {
+				if err := db.Create(&dirtyRow{ResourceType: r.resourceType, ResourceID: r.id, NotBefore: time.Now(), ClaimedBy: &me, LeaseExpires: &lease}).Error; err != nil {
+					t.Fatalf("insert %s/%s: %v", r.resourceType, r.id, err)
+				}
+				if e.running[r.resourceType] == nil {
+					e.running[r.resourceType] = map[string]*claim{}
+				}
+				e.running[r.resourceType][r.id] = heldClaim(t, func(error) {
+					t.Errorf("the run of %s/%s was canceled", r.resourceType, r.id)
+				})
+			}
+
+			mark := func(tx *gorm.DB, r row) error {
+				return tx.Model(&dirtyRow{}).Where("resource_type = ? AND resource_id = ?", r.resourceType, r.id).
+					Update("seq", gorm.Expr("seq + 1")).Error
+			}
+			first, second := tc.rows[1], tc.rows[0]
+			tx := db.Begin()
+			if err := mark(tx, first); err != nil {
+				t.Fatalf("mark %s/%s: %v", first.resourceType, first.id, err)
+			}
+			renewed := make(chan bool, 1)
+			go func() { renewed <- e.renewLeases(10 * time.Second) }()
+			// Let the renewal reach the lock the transaction holds and wait on it.
+			waitFor(t, "the renewal to wait on the transaction's lock", func() bool {
+				var waiting int64
+				db.Raw("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE%reconcile_dirty%lease_expires%'").Scan(&waiting)
+				return waiting > 0
+			})
+			if err := mark(tx, second); err != nil {
+				_ = tx.Rollback()
+				t.Fatalf("the transaction's second mark failed against the renewal: %v", err)
+			}
+			if err := tx.Commit().Error; err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			select {
+			case ok := <-renewed:
+				if !ok {
+					t.Fatal("the renewal failed")
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("the renewal did not finish")
+			}
+		})
 	}
 }

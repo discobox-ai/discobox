@@ -111,8 +111,12 @@ per-node concurrency:
    RowsAffected = 1 wins; 0 means another node got it, or a settle armed it
    for the future since the read — try the next.
 3. The runner renews the leases of the rows it is executing, and only those
-   (`UPDATE ... WHERE claimed_by=me AND resource_id IN (in flight)`), every
-   third of the lease interval. A claim whose settle write failed is not
+   (`UPDATE ... WHERE claimed_by=me AND resource_id = ?`, one statement per
+   row), every third of the lease interval. Not one statement for several
+   rows: on PostgreSQL it locks them in scan order, holding each while it
+   waits on the next, and deadlocks with a transaction that marks two of
+   them in another order (an intent marks `sandbox/X` then `sandboxPower/X`;
+   a secret change marks many `sandboxSentinels` rows). A claim whose settle write failed is not
    renewed: it lapses at its lease and the row is claimed again, and the
    failed write is logged.
 
@@ -137,19 +141,20 @@ so the cluster's 5s is what a deployment must meet.
 
 - **Lapsed**: a claim counts as held until a third of the lease before the
   lease it last wrote expires (two thirds of the lease from the renewal's
-  start). One renewal statement covers every row in flight; an attempt that
-  fails, or has not answered in a third of the renewal interval, is retried
-  within a second (a fifth of the interval, at most 1s), so a hold outlasts
-  several attempts. A claim not renewed by its lapse has its run canceled; the
-  remaining third of the lease is what the run has to stop in, and the margin
-  for the servers' clocks, before any other node can claim the row. Two
-  differences from the cluster's leases: an attempt is waited on for a third
-  of the renewal interval (a ninth of the lease, about 3.3s at 30s) rather
-  than a sixth of the TTL (2.5s at 15s), so the ten seconds between a missed
-  renewal and the lapse still hold several attempts (the retry is 1s in
-  both); and an attempt is not cut off at the lapse. One that answers after the
-  lapse fired finds the run already canceled, and the lease it wrote is
-  measured from its start, so it cannot extend the hold.
+  start). One renewal (a statement per row) covers every row in flight; an
+  attempt that fails, or has not answered in a third of the renewal
+  interval, is retried within a second (a fifth of the interval, at most
+  1s), so a hold outlasts several attempts. A claim not renewed by its lapse
+  has its run canceled; the remaining third of the lease is what the run has
+  to stop in, and the margin for the servers' clocks, before any other node
+  can claim the row. Two differences from the cluster's leases: an attempt
+  is waited on for a third of the renewal interval (a ninth of the lease,
+  about 3.3s at 30s) rather than a sixth of the TTL (2.5s at 15s), so the
+  ten seconds between a missed renewal and the lapse still hold several
+  attempts (the retry is 1s in both); and an attempt is not cut off at the
+  lapse. One that answers after the lapse fired finds the run already
+  canceled, and the lease it wrote is measured from its start, so it cannot
+  extend the hold.
 - **Settles are bounded** by the lease (`settleContext`), on a context of
   their own rather than `e.ctx`, so a settle written while the engine stops
   still lands. A row stays in flight until its settle is written (below), so
@@ -162,13 +167,14 @@ so the cluster's 5s is what a deployment must meet.
   late settle clears that claim (another server can then run the row at the
   same time) or deletes the row under the new run. It takes a settle stalled
   for a whole lease (#2418).
-- **Lost**: a renewal that touches fewer rows than are in flight re-reads
-  which are still `claimed_by = me`, and cancels the run of any other at once.
+- **Lost**: a row's renewal that touches no row finds the claim gone, and
+  cancels its run at once; the claim is not renewed again (`claim.lost`).
   A claim is lost only past the lapse's margin (clocks further apart than a
   third of the lease, or a claim cleared outright), so the two runs can
   overlap by up to a renewal interval: the backstop, not the common path.
 - A fenced run is **released as a failure**, whatever it returns (cut short,
-  its success says nothing): `attempts++`, `last_error` names the fence, and
+  its success says nothing): `attempts++`, `last_error` names the fence,
+  followed by the run's own error if it failed too, and
   `not_before` backs off, so a node that keeps losing its hold neither
   hot-loops the row nor hides it from the jobs view. Every settle (success
   delete, requeue, failure release) is guarded by `claimed_by = me`, so a run

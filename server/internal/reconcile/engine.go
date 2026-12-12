@@ -312,13 +312,15 @@ func (e *Engine) holdLeft(expires time.Time) time.Duration {
 // claim the row a third of the lease from now, and the run must have stopped
 // by then.
 func (e *Engine) lapsed(resourceType, id string, c *claim) {
+	// Canceled under the lock, as renewLeases cancels: a run either is
+	// canceled before execute marks it settling, and settles as fenced, or has
+	// returned first and is left to its settle.
 	e.mu.Lock()
-	current := e.running[resourceType][id] == c && !c.settling && !c.fenced
-	c.fenced = c.fenced || current
-	e.mu.Unlock()
-	if !current {
+	defer e.mu.Unlock()
+	if e.running[resourceType][id] != c || c.settling || c.fenced {
 		return
 	}
+	c.fenced = true
 	if e.ctx.Err() == nil {
 		e.log.Warn("reconcile claim not renewed in time; canceling the run before the lease expires",
 			"type", resourceType, "id", id)
@@ -438,8 +440,8 @@ func (e *Engine) notInFlight(types []string) clause.Expression {
 }
 
 // rowsOf matches the given ids of each resource type. Types and ids are in
-// sorted order, so the same rows make the same SQL text, which the driver's
-// statement cache prepares once.
+// sorted order, so the same rows make the same statement, text and arguments
+// alike, whatever order the maps holding them iterate in.
 func rowsOf(ids map[string][]string) clause.Expr {
 	var conditions []string
 	var vars []any
@@ -493,8 +495,14 @@ func (e *Engine) execute(ctx context.Context, row dirtyRow, c *claim) {
 	if c.lapse != nil {
 		c.lapse.Stop()
 	}
+	// The fence leads, and the run's own failure, if it had one, follows: the
+	// row is released for the fence either way, and what went wrong is kept.
 	if cause := context.Cause(ctx); errors.Is(cause, errFenced) {
-		err = cause
+		if err != nil {
+			err = errors.Join(cause, err)
+		} else {
+			err = cause
+		}
 	}
 	c.cancel(nil)
 
@@ -722,44 +730,33 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 	return true
 }
 
-// renew writes one renewal for every row in ids, in one statement, and
-// returns the rows whose claims it renewed, by type then id. Every claim was
-// renewed when the write touched every row; when it touched fewer, some row
-// has passed to another worker, and a read says which are still this
-// worker's.
+// renew writes the renewal of every row in ids, one statement per row, and
+// returns the rows whose claims it renewed, by type then id: a row the
+// statement did not touch has passed to another worker. timeout bounds the
+// whole renewal, every statement in it.
+//
+// One row per statement, never several: on PostgreSQL an UPDATE of several
+// rows locks them in scan order, holding each while it waits on the next, and
+// a transaction marking two of them in another order (an intent marks
+// sandbox/X then sandboxPower/X; a secret change marks many sandboxSentinels
+// rows) deadlocks with it (40P01), failing the user's request. A statement of
+// one row holds no lock while it waits. Rows in flight are bounded by each
+// type's concurrency, so a renewal is a few statements.
 func (e *Engine) renew(timeout time.Duration, ids map[string][]string, lease time.Time) (map[string]map[string]bool, error) {
 	ctx, cancel := context.WithTimeout(e.ctx, timeout)
 	defer cancel()
-	mine := func() *gorm.DB {
-		return e.db.WithContext(ctx).Model(&dirtyRow{}).Where("claimed_by = ?", e.opt.WorkerID).Where(rowsOf(ids))
-	}
-	res := mine().Update("lease_expires", lease)
-	if res.Error != nil {
-		return nil, res.Error
-	}
 	held := make(map[string]map[string]bool, len(ids))
-	total := 0
-	for _, list := range ids {
-		total += len(list)
-	}
-	if res.RowsAffected == int64(total) {
-		for resourceType, list := range ids {
-			held[resourceType] = make(map[string]bool, len(list))
-			for _, id := range list {
-				held[resourceType][id] = true
+	for _, resourceType := range slices.Sorted(maps.Keys(ids)) {
+		held[resourceType] = make(map[string]bool, len(ids[resourceType]))
+		for _, id := range slices.Sorted(slices.Values(ids[resourceType])) {
+			res := e.db.WithContext(ctx).Model(&dirtyRow{}).
+				Where("claimed_by = ? AND resource_type = ? AND resource_id = ?", e.opt.WorkerID, resourceType, id).
+				Update("lease_expires", lease)
+			if res.Error != nil {
+				return nil, res.Error
 			}
+			held[resourceType][id] = res.RowsAffected == 1
 		}
-		return held, nil
-	}
-	var still []struct{ ResourceType, ResourceID string }
-	if err := mine().Select("resource_type", "resource_id").Find(&still).Error; err != nil {
-		return nil, err
-	}
-	for _, row := range still {
-		if held[row.ResourceType] == nil {
-			held[row.ResourceType] = map[string]bool{}
-		}
-		held[row.ResourceType][row.ResourceID] = true
 	}
 	return held, nil
 }

@@ -38,10 +38,20 @@
 - Cancel a fenced run once (`claim.fenced`), never re-arm a fired lapse, and
   don't renew a claim found lost. Why: a renewal that pushed back a fired
   lapse canceled and warned again a lease later, and a lost claim left in
-  the renewal made every renewal miss a row and read them all back (#2288
+  the renewal made every renewal miss it, and warn again (#2288
   merge score).
 - A reconciler's write under `context.WithoutCancel` after its run is cut
   short (sandboxes' `recordTeardownError` and pool wait, pools'
   `RecordPoolRestart`) is also made after a fence, onto a resource another
   server may hold. Don't add more until reconcilers can tell a fence from a
   shutdown (#2417).
+- Renew each claimed row with a statement of its own, never one statement
+  for several rows. Why: on PostgreSQL an UPDATE locks rows in scan order,
+  holding each while it waits on the next, and deadlocks (40P01) with a
+  transaction marking two of them in another order: across types (an intent
+  marks `sandbox/X` then `sandboxPower/X`) and within one (a secret change
+  marks many `sandboxSentinels` rows). Per type was not enough (#2288 merge
+  score and review).
+- Keep a fenced run's own error beside the fence (`errors.Join(cause, err)`),
+  fence first. Why: replacing it hid why the run failed, in the log and in
+  `last_error`.
