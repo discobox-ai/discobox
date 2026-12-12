@@ -292,18 +292,54 @@ func TestSweepStopsWhenItsContextEnds(t *testing.T) {
 	body := filepath.Join(dir, "bodies", "bodies", "sbx-old", "response-1.bin")
 	writeSpool(t, body, now.Add(-72*time.Hour))
 
+	// Stopped inside the second batch: the first stays deleted, and the
+	// second, interrupted, is rolled back.
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := recorder.db.Callback().Delete().After("gorm:delete").Register("test:cancel", func(*gorm.DB) { cancel() }); err != nil {
+	deletes := 0
+	if err := recorder.db.Callback().Delete().After("gorm:delete").Register("test:cancel", func(*gorm.DB) {
+		if deletes++; deletes == 2 {
+			cancel()
+		}
+	}); err != nil {
 		t.Fatalf("register: %v", err)
 	}
 	result, err := recorder.Sweep(ctx, now.Add(-48*time.Hour))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Sweep() error = %v, want it stopped", err)
 	}
-	if result.HTTPRows != writeBatchMax {
+	if result.HTTPRows != deleteBatchFirst {
 		t.Fatalf("Sweep() http rows = %d, want the one batch before it stopped", result.HTTPRows)
+	}
+	var left int64
+	if err := recorder.db.Model(&HTTPExchange{}).Count(&left).Error; err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if want := int64(3*writeBatchMax - deleteBatchFirst); left != want {
+		t.Fatalf("%d http rows left, want %d: the interrupted batch rolled back", left, want)
 	}
 	if _, err := os.Stat(body); err != nil {
 		t.Fatalf("a stopped sweep went on to the spools: %v", err)
+	}
+}
+
+func TestNextDeleteBatchKeepsABatchNearItsTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int
+		took  time.Duration
+		want  int
+	}{
+		// #2314's storage: about 100ms a row, so 256 rows held the lock 25s.
+		{"slow rows shrink it to the target", writeBatchMax, 25600 * time.Millisecond, 10},
+		{"a row past the target still deletes one", 1, 3 * deleteBatchTarget, 1},
+		{"near the target it stays", 100, deleteBatchTarget * 3 / 4, 100},
+		{"well under it grows back", 10, deleteBatchTarget / 10, 20},
+		{"never past writeBatchMax", writeBatchMax, time.Millisecond, writeBatchMax},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := nextDeleteBatch(tc.limit, tc.took); got != tc.want {
+				t.Fatalf("nextDeleteBatch(%d, %s) = %d, want %d", tc.limit, tc.took, got, tc.want)
+			}
+		})
 	}
 }
