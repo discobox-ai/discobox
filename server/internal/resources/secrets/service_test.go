@@ -445,13 +445,25 @@ func TestPlanUsageIsOnlyTheCurrentValues(t *testing.T) {
 		return got.PlanUsage, listed[0].PlanUsage
 	}
 
-	observe(time.Now(), 0.9)
+	// Dated when the first login was written, and the update below waits for
+	// the clock to pass that: Windows' clock is coarse enough that the
+	// replacement could otherwise be stamped the same instant as this
+	// observation, which then still counts as the current value's.
+	first, err := svc.GetSecret(ctx, "project-1", secret.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstWritten := first.ValueWrittenAt()
+	observe(firstWritten, 0.9)
 	if got, listed := served(); got == nil || listed == nil || got.Windows[0].Utilization != 0.9 {
 		t.Fatalf("plan usage = %+v / %+v, want the first login's windows", got, listed)
 	}
 
 	// Another login's value: the windows the first one reported describe an
 	// account this secret no longer holds, even as a pool sends them again.
+	for !time.Now().After(firstWritten) {
+		time.Sleep(time.Millisecond)
+	}
 	if _, err := svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
 		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("second-login")}),
 	}); err != nil {
