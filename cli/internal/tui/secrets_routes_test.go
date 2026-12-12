@@ -66,7 +66,7 @@ func TestRoutesAreEditedRowByRow(t *testing.T) {
 	drain(t, m, submitForm(t, m), 0)
 	want := []secretroute.Route{
 		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
-		{Hosts: []string{"api.github.com"}, Paths: []string{"/repos"}},
+		{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/"}}, // a trailing / is kept
 	}
 	if len(ds.updated) != 1 || ds.updated[0].Routes == nil || !reflect.DeepEqual(*ds.updated[0].Routes, want) {
 		t.Fatalf("updated = %#v, want routes %#v", ds.updated, want)

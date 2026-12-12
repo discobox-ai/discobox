@@ -532,11 +532,17 @@ one per --route:
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
-            A path is matched whole, a segment at a time and ignoring case:
-            * is one segment, ** (last only) any number, so /repos/acme is
-            that one path and /repos/acme/** it and everything beneath it.
-            Trailing dots and spaces count, so /admin/** does not allow
-            /admin./x. Left out, any path
+            A path is matched whole, a segment at a time and exactly: * is
+            one segment, ** (last only) any number, so /repos/acme is that
+            one path and /repos/acme/** it and everything beneath it. Case,
+            trailing dots and spaces and a trailing / count, so /admin/**
+            allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
+            /a/. A path other than /** allows no request whose path, sent or
+            encoded, holds a character outside ASCII, a control character, a
+            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
+            or a segment of dots, spaces and + alone (. .. ...), or whose URL
+            does not parse; a path naming a segment such a request would
+            need is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -713,11 +719,17 @@ one per --route:
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
-            A path is matched whole, a segment at a time and ignoring case:
-            * is one segment, ** (last only) any number, so /repos/acme is
-            that one path and /repos/acme/** it and everything beneath it.
-            Trailing dots and spaces count, so /admin/** does not allow
-            /admin./x. Left out, any path
+            A path is matched whole, a segment at a time and exactly: * is
+            one segment, ** (last only) any number, so /repos/acme is that
+            one path and /repos/acme/** it and everything beneath it. Case,
+            trailing dots and spaces and a trailing / count, so /admin/**
+            allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
+            /a/. A path other than /** allows no request whose path, sent or
+            encoded, holds a character outside ASCII, a control character, a
+            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
+            or a segment of dots, spaces and + alone (. .. ...), or whose URL
+            does not parse; a path naming a segment such a request would
+            need is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6523,11 +6535,17 @@ one per --route:
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
-            A path is matched whole, a segment at a time and ignoring case:
-            * is one segment, ** (last only) any number, so /repos/acme is
-            that one path and /repos/acme/** it and everything beneath it.
-            Trailing dots and spaces count, so /admin/** does not allow
-            /admin./x. Left out, any path
+            A path is matched whole, a segment at a time and exactly: * is
+            one segment, ** (last only) any number, so /repos/acme is that
+            one path and /repos/acme/** it and everything beneath it. Case,
+            trailing dots and spaces and a trailing / count, so /admin/**
+            allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
+            /a/. A path other than /** allows no request whose path, sent or
+            encoded, holds a character outside ASCII, a control character, a
+            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
+            or a segment of dots, spaces and + alone (. .. ...), or whose URL
+            does not parse; a path naming a segment such a request would
+            need is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6650,11 +6668,17 @@ one per --route:
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
-            A path is matched whole, a segment at a time and ignoring case:
-            * is one segment, ** (last only) any number, so /repos/acme is
-            that one path and /repos/acme/** it and everything beneath it.
-            Trailing dots and spaces count, so /admin/** does not allow
-            /admin./x. Left out, any path
+            A path is matched whole, a segment at a time and exactly: * is
+            one segment, ** (last only) any number, so /repos/acme is that
+            one path and /repos/acme/** it and everything beneath it. Case,
+            trailing dots and spaces and a trailing / count, so /admin/**
+            allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
+            /a/. A path other than /** allows no request whose path, sent or
+            encoded, holds a character outside ASCII, a control character, a
+            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
+            or a segment of dots, spaces and + alone (. .. ...), or whose URL
+            does not parse; a path naming a segment such a request would
+            need is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6876,11 +6900,17 @@ one per --route:
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
-            A path is matched whole, a segment at a time and ignoring case:
-            * is one segment, ** (last only) any number, so /repos/acme is
-            that one path and /repos/acme/** it and everything beneath it.
-            Trailing dots and spaces count, so /admin/** does not allow
-            /admin./x. Left out, any path
+            A path is matched whole, a segment at a time and exactly: * is
+            one segment, ** (last only) any number, so /repos/acme is that
+            one path and /repos/acme/** it and everything beneath it. Case,
+            trailing dots and spaces and a trailing / count, so /admin/**
+            allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
+            /a/. A path other than /** allows no request whose path, sent or
+            encoded, holds a character outside ASCII, a control character, a
+            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
+            or a segment of dots, spaces and + alone (. .. ...), or whose URL
+            does not parse; a path naming a segment such a request would
+            need is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -7109,11 +7139,17 @@ one per --route:
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
-            A path is matched whole, a segment at a time and ignoring case:
-            * is one segment, ** (last only) any number, so /repos/acme is
-            that one path and /repos/acme/** it and everything beneath it.
-            Trailing dots and spaces count, so /admin/** does not allow
-            /admin./x. Left out, any path
+            A path is matched whole, a segment at a time and exactly: * is
+            one segment, ** (last only) any number, so /repos/acme is that
+            one path and /repos/acme/** it and everything beneath it. Case,
+            trailing dots and spaces and a trailing / count, so /admin/**
+            allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
+            /a/. A path other than /** allows no request whose path, sent or
+            encoded, holds a character outside ASCII, a control character, a
+            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
+            or a segment of dots, spaces and + alone (. .. ...), or whose URL
+            does not parse; a path naming a segment such a request would
+            need is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *

@@ -38,7 +38,7 @@ func secretRouteFixture(t *testing.T) (*resourcesecrets.Service, *store.Store, *
 		Value: apigen.SecretValue{Token: apigen.NewOptString("real-token")},
 		Routes: routes(
 			routeInput("GitHubCopilot.com", ""),
-			routeInput("githubcopilot.com", "/mcp/"),
+			routeInput("githubcopilot.com", "/mcp"),
 			routeInput("github.com", ""),
 			apigen.SecretRouteInput{
 				Hosts: []string{"API.github.com"}, Methods: []string{"post"}, Paths: []string{"/graphql"},

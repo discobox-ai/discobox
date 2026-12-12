@@ -32,6 +32,10 @@ func TestProveContained(t *testing.T) {
 		{"graphql widening", []string{"POST api.github.com/graphql graphql=mutation"}, []string{"POST api.github.com/graphql graphql=query"}, false},
 		{"mcp narrowing", []string{"tools.example/mcp mcp=read_file"}, []string{"tools.example/mcp mcp=read_*"}, true},
 		{"mcp widening", []string{"tools.example/mcp mcp=*"}, []string{"tools.example/mcp mcp=read_*"}, false},
+		{"trailing slash inside **", []string{"GET x.test/a/"}, []string{"GET x.test/a/**"}, true},
+		{"trailing slash outside *", []string{"GET x.test/a/"}, []string{"GET x.test/a/*"}, false},
+		{"trailing slash outside its own segment", []string{"GET x.test/a/b/"}, []string{"GET x.test/a/*"}, false},
+		{"** outside a trailing slash", []string{"GET x.test/a/**"}, []string{"GET x.test/a/"}, false},
 		{"empty required grant", []string{"[]"}, []string{"api.github.com"}, true},
 		{"empty required limit", []string{"api.github.com"}, []string{"[]"}, false},
 	} {
