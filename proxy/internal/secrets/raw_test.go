@@ -154,6 +154,14 @@ func TestShortRawValuesAreNotWatched(t *testing.T) {
 	if set := sw.Raw("sb-1"); set != nil {
 		t.Fatalf("raw set = %+v, want nothing watched", set)
 	}
+	// Padded past the length with trailing whitespace, it is still short:
+	// it would be watched for without it.
+	padded := newRawResolver(map[string]RawResult{"RAW-SENTINEL": {Value: "short\n\n\n\n\n", SecretID: "sec_1"}})
+	sw = rawSwapper(t, padded, nil)
+	_ = sw.RawValues(context.Background(), "sb-1")
+	if set := sw.Raw("sb-1"); set != nil {
+		t.Fatalf("raw set for a padded short value = %+v, want nothing watched", set)
+	}
 }
 
 // A value is asked for again once its refresh is due; a rotated one is
@@ -383,5 +391,32 @@ func TestRawResolveAsksAgainBehindADenialAskedBeforeItLooked(t *testing.T) {
 	}
 	if set := w.set("sb-1"); len(set.Find(rawValue)) != 1 {
 		t.Fatal("the value granted since is not watched for")
+	}
+}
+
+// A value that ends in whitespace, as a key file ends in its newline, is
+// found and redacted as a shell's "$(cat file)" sends it too, without that
+// whitespace: as itself, in base64 and percent-encoded, and inside a decoded
+// token.
+func TestRawSetFindsAValueWithoutItsTrailingNewline(t *testing.T) {
+	key := "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n-----END OPENSSH PRIVATE KEY-----\n"
+	set := newRawSet([]rawWatched{{sentinel: "S", secretID: "sec_1", bindingID: "sbd_1", value: key}})
+	trimmed := strings.TrimRight(key, "\n")
+	for name, text := range map[string]string{
+		"as given":      key,
+		"trimmed":       `{"k":"` + trimmed + `"}`,
+		"trimmed std":   base64.StdEncoding.EncodeToString([]byte(trimmed)),
+		"trimmed query": "k=" + url.QueryEscape(trimmed),
+		"basic":         "Basic " + base64.StdEncoding.EncodeToString([]byte("user:"+trimmed)),
+	} {
+		if hits := set.Find(text); len(hits) != 1 {
+			t.Errorf("%s: Find = %+v, want the binding", name, hits)
+		}
+		if redacted := set.Redact(text); strings.Contains(redacted, "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=") || len(set.Find(redacted)) != 0 {
+			t.Errorf("%s: Redact = %q, still carries the key", name, redacted)
+		}
+	}
+	if hits := set.FindBytes([]byte(`{"k":"` + trimmed + `"}`)); len(hits) != 1 {
+		t.Fatalf("FindBytes on a trimmed body = %+v, want the binding", hits)
 	}
 }

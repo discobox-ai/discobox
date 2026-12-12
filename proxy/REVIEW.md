@@ -530,3 +530,8 @@
   unsigned query too, so anything done there is done for whoever can name
   the certificate, which is public; the mTLS identity alone is held by every
   build step and nested container of the sandbox (ADR 26-12-12-398 §5).
+- Watch a raw value in the spellings a shell gives it, not only as stored:
+  `rawForms` covers each form again without the value's trailing whitespace,
+  because `"$(cat file)"` strips a file-delivered value's final newline (an
+  SSH key's PEM always has one). A stored form a leak never carries is a leak
+  that is neither refused nor redacted from the audit trail (#2158).

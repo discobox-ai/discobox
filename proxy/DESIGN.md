@@ -1107,8 +1107,12 @@ flowchart LR
 - **What is looked for**: the value itself, its base64 in both alphabets with
   and without padding, its query and path percent-encodings, and, in the URL
   and headers, any base64 token whose decoded text holds it (`Authorization:
-  Basic`). A value shorter than `secrets.RawMinLength` (8) is neither watched
-  for nor redacted: it would match ordinary text.
+  Basic`). Each form is looked for again without the value's trailing
+  whitespace (`rawCore`), and a decoded token is searched for that core: a
+  shell's `"$(cat file)"` sends a file-delivered value, an SSH key among it,
+  without its final newline. A value whose core is shorter than
+  `secrets.RawMinLength` (8) is neither watched for nor redacted: it would
+  match ordinary text.
 - **Where**: the request as the sandbox sent it, before the cache may answer
   it or a gateway forward it (`watchRaw`). A body of declared length up to
   `rawBodyScanLimit` (1 MiB) is read whole and judged before any of it is
