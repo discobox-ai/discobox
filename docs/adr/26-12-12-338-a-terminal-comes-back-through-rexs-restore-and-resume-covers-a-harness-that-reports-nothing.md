@@ -189,7 +189,11 @@ nothing else.
 unit, known by its `InvocationID`. A lost connection holds starts, but only a
 new instance opens a window or kills what is left in rex's cgroup. The sweep of
 blocks no run claims runs on every connection, as today, and a run claims its
-block by block ID. The agent keeps, under `/run`, the instance it last finished
+block by block ID. On a new instance it runs only after the list the window
+opens from. From the moment a run on a restoring rex is recorded `lost`,
+neither the sweep nor the run's retirement closes its block until that list
+shows the block is not expected, the window's bound passes, or its takeover is
+confirmed or fails. The agent keeps, under `/run`, the instance it last finished
 a hold for, so at a box's start there is none. When the agent starts, and each
 time it connects to rex, it compares the instance with the one it kept, before
 it launches anything on it.
@@ -200,17 +204,22 @@ holds revive, attach, start and every new launch on rex, so nothing starts a
 terminal before rex has restored it. It keeps a hook's call waiting until it has
 the list of its session's blocks.
 
-The wait for that list is bounded, at 60 seconds, a number the implementation
-may tune. The time runs from the agent starting or restarting the unit, or from
-losing the kept instance. An instance that systemd starts during one hold does
-not reset it, so a rex that crashes on every restore cannot extend the hold.
+An instance is lost when its connection ends, or when it leaves a call
+unanswered for 30 seconds. The agent calls it regularly, so a rex that hangs is
+noticed. It is reached again only when it answers.
 
-- If the kept instance is lost and not reached again in that time, the agent
-  restarts the unit and keeps rex's saved state, so the new instance is restored
-  from it.
-- After a start or a restart, if no new instance has listed its blocks in that
-  time, the agent stops the unit, discards rex's saved state so the next start does not repeat the wait,
-  puts the terminals on `exec-shim`, and refuses any later call.
+The wait for that list is bounded, at 60 seconds, a number the implementation
+may tune, as are the other times here.
+
+- If the kept instance is lost, and in 60 seconds it is not reached again and no
+  new instance has listed its blocks, the agent kills the unit's processes
+  without waiting for them to stop, starts it, and keeps rex's saved state, so
+  the new instance is restored from it.
+- If the first new instance of a hold starts, and in 60 seconds no instance has
+  listed its blocks, the agent stops the unit, discards rex's saved state so the
+  next start does not repeat the wait, puts the terminals on `exec-shim`, and
+  refuses any later call. A later instance within the hold does not reset the
+  time, so a rex that crashes on every restore cannot extend the hold.
 
 A connection that comes back to the instance the agent kept releases the hold at
 once. No window opens and nothing is killed.
@@ -293,7 +302,10 @@ the preparation the harness declares (§4), and confirms to the agent that both
 succeeded.
 
 **A takeover can fail.** The agent records the new generation as started only
-when the hook confirms. If the preparation fails, or no confirmation arrives
+when the hook confirms, and then acknowledges the confirmation. The hook returns
+to its shell, where rex types its resume command, only on that acknowledgement,
+and ends the shell otherwise, with an exit status of its own that the keeper
+records as a failed takeover, even where the agent had recorded the start. If the preparation fails, or no confirmation arrives
 within 60 seconds, a number the implementation may tune, the agent closes the
 block, records a failed start and revives the terminal through the launcher,
 which shows the error as a launch does today. A failed takeover is never
@@ -386,10 +398,11 @@ their units are ordered `Before=` it.
 ### 7. Moving running boxes, and going back
 
 - `discobox-rex-user.service` `Conflicts=` with `discobox-rex.service`. Only
-  the agent starts it, at a box's start, so no reload or exit on a running box
-  turns a root rex into one with restore on.
-- A running rex is never restarted. A new agent under a running box keeps the
-  old rex and its launchers until the box starts again.
+  the agent starts it, so no reload or exit on a running box turns a root rex
+  into one with restore on.
+- An upgrade never restarts a running rex. A new agent under a running box keeps
+  the old rex and its launchers until the box starts again. The agent restarts
+  the run-user unit only as §3 says.
 - A run records, when it starts, whether its rex restores. At a box's next
   start the agent treats every run that does not as revived (§3), discards the
   root-owned state, and starts rex as the run user.
