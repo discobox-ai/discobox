@@ -1,21 +1,27 @@
 # 26-12-12-825 — A pool agent owns the power operations it accepts, and a retry joins the one in flight
 
-- **Status**: Proposed (depends on #2444's ADR, still being written, for the
-  bound on a detached operation and the stalled outcome, §4; narrows
+- **Status**: Proposed. Builds on
+  [26-12-12-853](https://github.com/discobox-ai/discobox/pull/2447) (#2444,
+  proposed in PR #2447), and is to be accepted with it or after it: it
+  replaces 853 §4's interim rule that "the request ending ends the
+  operation", and takes up 853's Deferred "An operation that outlives its
+  request, and reattach". Narrows
   [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §10's "the response to `start` says the instruction was accepted and
   nothing more" for a pool agent's start, restart, ensure-running and
-  create, §3; takes up
-  [26-12-02-430](26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)'s
-  Deferred "abandoning a start, resume, freeze or create" for every one of
-  them but the freeze, §1)
+  create (§3). Changes what
+  [26-12-05-248](26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)
+  §1's start deadline and §3's call budget bound for those calls: the
+  caller's wait, no longer the operation (§5).
 - **Date**: 2026-12-12
 - **Issue**: [#2446](https://github.com/discobox-ai/discobox/issues/2446)
-- **Relates to**: [26-12-09-772](26-12-09-772-a-machine-create-cut-short-is-made-again-not-taken-over.md)
-  (§6), [26-12-05-248](26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)
-  (§5), [26-11-15-829](26-11-15-829-a-scheduled-wake-is-kept-until-its-pool-takes-the-start.md)
-  (the start epoch, §2), [26-11-26-536](26-11-26-536-a-disco-vm-pool-hands-over-to-its-new-agent-and-the-old-one-drains.md)
-  (the handover, §7)
+- **Relates to**: [26-12-02-430](26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md),
+  whose abandon seam 853 §4 extends and this ADR does not change;
+  [26-12-09-772](26-12-09-772-a-machine-create-cut-short-is-made-again-not-taken-over.md)
+  (§8); [26-11-15-829](26-11-15-829-a-scheduled-wake-is-kept-until-its-pool-takes-the-start.md)
+  (the start epoch, §2);
+  [26-11-26-536](26-11-26-536-a-disco-vm-pool-hands-over-to-its-new-agent-and-the-old-one-drains.md)
+  (the handover, §7).
 
 ## Context
 
@@ -36,6 +42,12 @@ bus, and the box was marked "guest init lost" for good. From the code at
   ends and the operation is cut off where it stands. #2446's triage
   reproduces it: the apply is killed with `operation was canceled` and the
   box stays `stopped`.
+- **A create is more than `CreateSandbox`.** `PoolCreateSandbox`
+  (`sandbox_handlers.go:66`) first waits on its plan's snapshot
+  (`AwaitSnapshot`, which answers "pending" for the server to ask again),
+  then runs `pullSources` beside `CreateSandbox`, both on the request's
+  context. Its answer is a `PoolSandboxInstance` with the source deliveries,
+  not only success or an error.
 - **The handler's comment says the start "answers with acceptance alone"
   (ADR 0017 §§9-10).** It doesn't. It answers once the start has finished,
   with its error if it failed, and the server waits for that answer
@@ -46,285 +58,351 @@ bus, and the box was marked "guest init lost" for good. From the code at
   A scheduled wake spends itself on an answered failure and keeps itself on
   one not answered (`startNotTaken`, `power_reconcile.go:306`). A create
   records an answered failure as `failed` (`reconciler.go:344`). The state
-  report has no error and no `failed` (`PoolSandboxState`; the server
-  rejects the pool agent's unused `error` field as unknown), and its
-  60-second complete sync reads a start in progress as `stopped`
-  (`stateFromStatus`, `pool-agent/sandboxruntime/statereport.go:358`).
+  report has no error and no `failed` (`PoolSandboxState`).
 - **A caller's deadline is shorter than a healthy start.** An explicit
-  start's wait caps each attempt at a 2-minute stall deadline
-  (`attach_wait.go:160`, `:292`), below the provider's 30-minute
-  `poolAgentStartDeadline`. A machine start that takes longer is cut off
-  at each attempt, and the machine pool stops the machine when the request
-  ends (`provider.go:91`). A create has no call deadline and ends only with
-  the reconcile's context, which a server restart cancels
+  start's wait gives each attempt a 2-minute stall deadline
+  (`attach_wait.go:160`, `:292`), shorter than the provider's 30-minute
+  `poolAgentStartDeadline`. The provider sends the shorter one to the agent
+  as the call's budget (ADR 26-12-05-248 §3), and the agent answers
+  `call-budget-spent` when it runs out, which the server reads as
+  `sandbox.ErrPoolNotReachable`. A create has no call deadline and ends only
+  with the reconcile's context, which a server restart cancels
   (`reconcile/engine.go:240`).
 - **What a retry finds.** A retry today queues on the power lock behind
   the operation it retries, if that is still running, then runs it again
-  from the start. The create's resend finds "whatever the first left"
-  (`provider.go:660`). A start's retry reruns the apply on a guest the cut
-  apply left half done, which is #2443.
+  from the start. A start's retry reruns the apply on a guest the cut apply
+  left half done, which is #2443.
 - **What identifies an operation today.** The start epoch
   (`Sandbox.WakeEpoch`) fences an explicit start or a scheduled wake: the
-  pool agent asks the server, under the power lock, whether it is still
-  the sandbox's epoch (`authorizeExplicitStart`, `power.go:1096`). It is a
+  pool agent asks the server, under the power lock, whether it is still the
+  sandbox's epoch (`authorizeExplicitStart`, `power.go:1096`). It is a
   fence, not an operation's identity. Every explicit start, stop and
   restart raises it once at admission, and all of that request's retries
-  reuse it. A scheduled wake and its retries share the epoch they read,
-  and two wakes in a row can share one. Restart, ensure-running and create
-  carry none (`agent_client.go:660`, `:776`, `:1088`).
-- **Stops and removals already outlive their request.** ADR 26-12-02-430
-  abandons their driver call when the caller goes, because a stop ends
-  with the machine off whoever finishes it. It deferred the same for a
-  start, resume, freeze or create, since an abandoned start leaves a
-  machine booting that nobody places or records. This ADR takes that up a
-  different way: the operation is not abandoned, it is kept running.
+  reuse it. A scheduled wake and its retries share the epoch they read, and
+  two wakes in a row can share one; what tells them apart is the wake time
+  each start carries (`WakeAt`). Restart, ensure-running and create carry
+  no epoch (`agent_client.go:660`, `:776`, `:1088`).
+- **The boot already outlives its request.** A start's wait for its
+  sandbox agent and the runtime-config delivery run detached
+  (`finishBoot`, `power.go:873`), recorded per sandbox in `r.booting`
+  (`sandboxBoot`), counted in the runtime's background set, and marked on
+  disk so that the other agent of a handover sees it. A draining agent waits
+  for that set (`AwaitBackground`, `pool-agent/server/server.go:259`) up
+  to `handover.DrainBound`, 30 minutes.
+
+ADR 26-12-12-853 (#2444, PR #2447) decides how long a power operation may
+run: a progress deadline in the pool agent, an operation ceiling, a
+`stalled` outcome for a result that is not known, and a stream of frames
+on each power call so the server can tell that the pool still answers. It
+leaves "whether an operation outlives its caller's request" to this ADR and
+keeps today's rule until then.
 
 ## Decision
 
 ### 1. A pool agent owns every operation that brings a sandbox up, from the moment it accepts it
 
-A start, an admitted start, a restart, an ensure-running and a create run
-on a context of the pool agent's own, made with `context.WithoutCancel`
-from the request's context, so it keeps the request's values and loses its
-end. The operation holds the power lock as today, and every step of it
-runs to its end whether or not a caller still waits: the driver calls, the
-placement, the in-guest apply, the machine record and the published state.
-A caller that goes away stops waiting and nothing more (§3).
+A start, an admitted start, a restart, an ensure-running and a create run on
+a context of the pool agent's own, made from the request's context with
+`context.WithoutCancel`, so it keeps the request's values and loses its end.
+The operation holds the power lock as today, and runs its steps to their
+end whether or not a caller still waits: the driver calls, the placement,
+the in-guest apply, the boot's wait for the sandbox agent, the machine
+record and the published state. A create's operation is the whole of what
+`PoolCreateSandbox` does after the snapshot wait: `CreateSandbox` and
+`pullSources` together, and its outcome is the full answer, the instance
+with its source deliveries or the error.
 
-What a pool agent accepts is an operation that got past what the request
-itself decides:
+A request is accepted once all of these passed, each on the request's own
+context:
 
-- authorization of the project and pool;
-- for an admitted start, the start epoch's authorization (§2), which runs
-  under the power lock as today, on the request's context: an operation
-  that ends before its epoch is confirmed was never accepted;
-- the request's own validation.
-
-The wait for the power lock runs on the request's context, as today. A
-request that gives up while queued was never accepted, and nothing of it
-runs later.
+- authorization of the project and the pool;
+- for a create, the plan snapshot's wait: a create still waiting on it
+  answers "pending" as today, and was never accepted;
+- the wait for the power lock: a request that gives up while queued was
+  never accepted, and nothing of it runs later;
+- for an admitted start, the start epoch's authorization, which runs under
+  the power lock as today: an operation whose epoch is not confirmed was
+  never accepted.
 
 This holds for both runtimes, machine and Docker: the contract is the pool
-agent's, not one runtime's. Out of scope, and unchanged:
+agent's, in `sandboxCore`, not one runtime's. Out of scope, and unchanged:
+a stop, archive or removal, which ADR 26-12-02-430 covers, and a suspend or
+a power-down that freezes (Deferred).
 
-- a stop, archive or removal, which ADR 26-12-02-430 already covers;
-- a suspend, and a power-down that freezes. A freeze cut off leaves the
-  machine running or paused, and the next operation reads which. No
-  incident has shown one cut off. Deferred.
+### 2. A retry finds the operation in flight by its sandbox, and joins it only when it asks for the same thing
 
-### 2. A retry finds the operation in flight by its sandbox, not by a new operation ID
+The pool agent keeps one operation record per sandbox, in `sandboxCore`
+beside `r.booting`: the operation in flight, if any, and the outcome of the
+last one, if it is kept (below). The record holds the operation's kind, its
+admission (below), its place in the order the power lock accepted
+operations, the boot it began (a `sandboxBoot`, unchanged), and a channel
+closed with its outcome. It is the record 853 §6's `powerOperation` reports:
+the operation in flight, or the last one that stalled. `sandboxBoot` stays as
+it is, since its mark on disk is what crosses a handover. Nothing is added to
+the API.
 
-The pool agent keeps, per sandbox, the one operation that brings it up and
-is in flight, in memory: its kind, the start epoch it carries (if any), its
-sequence among the operations the sandbox's power lock has accepted, and a
-channel closed with its outcome. Nothing is added to the API.
+An operation's **admission** says which request it answers:
 
-A request for a start, admitted start, ensure-running or create **joins**
-the operation in flight when both hold:
+- an admitted start: its start epoch and its wake time, none for an
+  explicit start. Every retry of one explicit start, or of one scheduled
+  wake, carries the same pair. A new explicit start has a new epoch, and a
+  second wake a new wake time;
+- a create: its request body, compared whole. A create resent after a
+  repair, an upgrade or a harness change carries a new spec fingerprint, new
+  bundle pins or a new `Start`, so its body differs;
+- a start without an epoch, a restart and an ensure-running: none.
+
+A request **joins** the operation in flight when all three hold:
 
 - **Nothing was accepted after it.** The operation in flight is the last
   one the sandbox's power lock accepted, and nothing waits on the lock
   behind it. A stop queued behind a start keeps a later start from joining
-  the first: the later start queues behind the stop, as today, so the
-  operations still run in the order the pool accepted them.
-- **The request's own fence holds.** A request carrying a start epoch has
-  it authorized when it joins, the same callback §1 runs. A request whose
-  epoch is no longer current is refused as today
-  (`ErrStartNotAuthorized`), and joins nothing.
-
-Kinds that may join: a start, an admitted start and an ensure-running join
-any operation in flight that brings the sandbox up, including a restart: each
-of them asks only that the sandbox end up running. A create joins only a
-create. A restart never joins: it asks for a stop first, so it queues as
-today.
+  the first: the later start queues behind the stop, so operations still
+  run in the order the pool accepted them.
+- **It asks for what the operation does.**
+  - A start, an admitted start or an ensure-running joins a start, an
+    admitted start, a restart or an ensure-running: each ends with the
+    sandbox running if it succeeds. It never joins a create, which may
+    carry `Start=false` or replace a stopped sandbox and leave it stopped.
+    It queues behind the create as today.
+  - A create joins only a create with the same admission, its body
+    identical. A create with another body queues.
+  - A restart never joins: it asks for a stop first.
+- **Its own fence holds.** A request carrying a start epoch has it
+  authorized when it joins, as §1 authorizes it. A request whose epoch is no
+  longer current is refused as today (`ErrStartNotAuthorized`).
 
 A joiner waits for the operation's outcome while its own context lives,
-and answers it as the operation's caller would have (§3).
+and answers it as the operation's own caller would (§3).
 
-**The outcome outlives the operation until someone reads it.** When an
-operation ends with no caller waiting, the pool agent keeps its outcome
-for the sandbox, in memory, until one of these:
+**A definite outcome is kept for the retry of the same admission.** When
+an operation with an admission ends, the pool agent keeps its outcome on the
+record if it is definite, whether or not a caller was waiting for it, since
+an answer can be lost on its way back:
 
-- a request that would have joined it arrives, reads it, and answers it
-  without running the operation again;
-- the sandbox's power lock accepts another operation;
-- the pool agent exits.
+- a create's outcome, success or failure, is kept, with its full answer;
+- an admitted start's failure is kept. Its success is not: a retry finds
+  the sandbox running, or, if it has gone down since (a crash, a guest that
+  powered off, neither of which takes the lock), starts it again;
+- a stalled outcome (853 §1), and the end of the operation's ceiling (§4),
+  are never kept. The outcome is not known, and 853 §6 has the retry run
+  the operation again.
 
-So a server that comes back after the operation ended reads how it ended,
-as one that came back in time would have. A success kept this way answers
-a start the same as finding the sandbox running. A failure answers the
-failure instead of a second attempt on what the first left. This is the
-part #2446's "Done when" asks a test for.
+Only a request with the same admission reads a kept outcome: an admitted
+start with the same epoch and wake time, or a create with an identical body.
+It answers it without running anything. A start without an epoch, a restart
+and an ensure-running never read one: a use after a failed start starts the
+sandbox again, as ADR 0017 §12's auto-start does today. Reading does not
+remove the outcome, so a retry whose answer is lost again reads it again.
+The outcome is dropped when the power lock accepts another power operation
+for the sandbox (a lock taken for housekeeping, `tryLockPower`, does not
+count), and when the pool agent exits. A new admission never matches an old
+outcome, so a kept outcome needs no expiry of its own. The pool agent keeps
+at most one per sandbox.
 
-The key is the sandbox, not the epoch: the epoch is a fence shared by every
-retry of one admission and sometimes by two wakes, and restart,
-ensure-running and create carry none. It decides whether a request may join,
-not which operation it joins.
+The key is the sandbox, not an operation ID. The power lock already
+serializes every power operation per sandbox, so the sandbox names the one
+in flight, and the admission says whether a request is its retry.
 
 ### 3. A start answers with its outcome; state stays on the state channel
 
 The answer to a start, admitted start, restart, ensure-running or create is
-the outcome of the operation it accepted or joined: success, or the error it
-failed or stalled with (§4). It is not acceptance alone. This narrows ADR
-0017 §10's "the response to `start` says the instruction was accepted and
-nothing more" for these calls. It matches what the pool agent and the
-server already do, and the handler's comment changes to say so. §10's other
-rule stands: state (`starting`, `running`, `stopped`) is published only on
-the state channel.
+the outcome of the operation it accepted, joined or read: 853 §5's final
+frame on its stream. A joiner's handler writes its own frames from the
+shared record's step and last movement, as 853 §5 has every handler write
+them, so the server judges a joined call's liveness the same way. This
+narrows ADR 0017 §10's "the response to `start` says the instruction was
+accepted and nothing more" for these calls. It matches what the pool agent
+and the server already do, and the handler's comment changes to say so.
+§10's other rule stands: state (`starting`, `running`, `stopped`) is
+published only on the state channel, and 853 §6's `powerOperation` is
+reported there too.
 
-Every caller keeps its own rule for an answered failure, unchanged (Context,
-third bullet). What changes is the case of no answer: a caller whose wait
-ended before the operation did reads it as the pool not answering, and
-sends the same request again, which joins (§2). Concretely, on the server:
+When a call's budget (ADR 26-12-05-248 §3) runs out after its operation was
+accepted, the agent answers with an error type of its own,
+`operation-running`, not `call-budget-spent`. The provider maps it to a new
+sentinel, `sandbox.ErrPoolOperationRunning`: the pool answered, and the
+operation goes on. `call-budget-spent` keeps its meaning for a request that
+gave up before it was accepted, which the server reads as the pool not
+answering, as today.
 
-- An explicit start's attempt that ends on its own stall deadline is
-  retried with the same epoch, as `ErrPoolNotReachable` is today, rather
-  than returned as the context's error. Its wait already re-arms while the
-  progress mark moves, and keeps its pool-down cap.
-- A scheduled wake keeps itself on a start not answered, as today, and the
-  next attempt with the same epoch joins or reads the outcome.
-- A create resent after a server restart joins the create in flight or
-  reads its outcome, and a create whose answer was lost no longer reruns
-  the operation.
+Every server caller keeps its rule for an answered failure. For
+`ErrPoolOperationRunning` and for no answer, it sends the same request again,
+which joins or reads (§2):
+
+- An explicit start's attempt that ends with `ErrPoolOperationRunning` is
+  retried with the same epoch. The attach wait reports "starting on the
+  pool", not "waiting for the pool to come online", and does not start the
+  pool-host ceiling (`sandboxPoolHostWaitCeiling`), which is for a pool that
+  does not answer. The wait still ends when its stall deadline does, 2
+  minutes after its progress mark last moved. Once 853 §5's frames carry
+  when the operation's signals last moved, a movement re-arms that deadline
+  as a moved progress mark does.
+- A scheduled wake keeps itself on `ErrPoolOperationRunning`, as on a start
+  not answered, and its next attempt carries the same epoch and wake time.
+- A create's reconcile retries on `ErrPoolOperationRunning`, as on a pool
+  that did not answer, and its next create, the same body, joins or reads.
 - An ensure-running sent again on the next use joins.
 
-A server restart drops the explicit start's HTTP caller with it. A person
-who asks again sends a new explicit start, with a new epoch, which joins the
-start in flight when §2 allows.
+A server restart drops an explicit start's HTTP caller with it. A person who
+asks again sends a new explicit start, with a new epoch, which joins a start
+in flight when §2 allows, and reads no outcome kept for the old one.
 
-**Rejected here:** answering at acceptance and reading the outcome from the
-state channel. The channel would need an outcome per operation with its
-error, and a server that missed the delta would need it again in the
-complete sync. That is a second channel for what one answer already
-carries. #2444 decides how a stalled operation maps onto `State` and
-`ErrorMessage`; if it puts outcomes on the state channel, that is the time
-to revisit this (Deferred).
-
-### 4. A detached operation is bounded by #2444's progress deadline, and by nothing of the caller's
+### 4. A detached operation is bounded by a ceiling of its own
 
 The caller's deadline bounds how long the caller waits, never how long the
-operation runs. A detached operation ends in one of three ways:
+operation runs. The detached context carries a ceiling:
+`context.WithTimeout(context.WithoutCancel(ctx), ceiling)`.
 
-- it finishes: succeeds or fails;
-- it runs past the progress deadline #2444's ADR decides, and ends with
-  the stalled outcome that ADR defines. This ADR doesn't define either
-  one. It requires only that the outcome is an error a caller and a joiner
-  can tell from a failure, that it releases the power lock, and that it is
-  kept for a later reader like any other outcome (§2);
-- the pool agent exits (§6, §7).
+- **Until ADR 26-12-12-853 is implemented,** the ceiling is 30 minutes, a
+  pool-agent constant equal to the server's `poolAgentStartDeadline`, which
+  is the longest a start's request can live today. Every step that honours
+  its context ends at the ceiling, as it ends at the request's end today:
+  the wait for an abandoned stop (`awaitAbandoned`,
+  `machinedriver.go:103`), the abandon of a restart's hung stop
+  (`driveDown`), the in-guest apply, the boot's wait. So no step holds the
+  power lock longer than a start's request could hold it today. A driver
+  call that ignores its context holds the lock as it does today. 853 §4
+  removes that.
+- **Once 853 is implemented,** its progress deadline and operation ceiling
+  bound the operation, and this constant goes. A stalled step ends as 853
+  §4 says: its context is cancelled, a driver call that ignores it is
+  abandoned through ADR 26-12-02-430's seam, and the holder lets go of the
+  lock. That release, and the abandon it needs, are 853's decisions, not
+  this one's.
 
-**Aligned with #2444, which is being written now.** #2444 picks where the
-progress deadline lives, which signals each driver watches, and how
-`stalled` maps onto the sandbox's state. This ADR takes all of it as given
-and depends on it for the bound. Until #2444 is decided, a detached
-operation keeps the fixed bounds inside it today (`machineStartTimeout`
-10 minutes, `sandboxAgentReadyTimeout` 5 minutes, the driver's own), so
-detaching never leaves an operation unbounded: it removes only the
-caller's bound, which was the shortest one. If #2444 decides that the
-server owns the deadline rather than the pool agent, a detached operation
-has no one to stop it, and this section must be amended before either
-ADR is implemented.
+The operation's outcome when its ceiling ends is the error the step
+returned. It is not kept (§2). Under 853 it is `stalled`.
 
-### 5. The server's start deadline becomes a wait, not a cut
+### 5. The server's deadlines become waits, not cuts
 
-ADR 26-12-05-248's 30-minute `poolAgentStartDeadline` and 5-minute
-`poolAgentCallDeadline` stay as they are. They now bound how long one
-server call waits for its answer, which keeps the reconcile slot and the
-caller from waiting for ever. An operation that outlives one of them goes on
-on the pool agent, and the next call joins it. The constants' comments,
-which say a machine pool stops the machine when the request ends, change to
-say this.
+ADR 26-12-05-248 §1's 30-minute `poolAgentStartDeadline` and §3's call
+budget stay, and now bound one server call's wait for its answer. That keeps
+the reconcile slot and the caller from waiting for ever, and an operation
+that outlives them goes on, for the next call to join. A wake's or a
+create's reconcile slot is held for one attempt at most as long as today,
+and freed between attempts. Where 853 §5 replaces these bounds with its
+2-minute frame silence and its ceiling, those apply in the same way. The
+constants' comments, which say a machine pool stops the machine when the
+request ends, change to say this.
 
-### 6. A create cut short by the pool agent's exit is still made again
+### 6. A draining agent waits for its detached operations
 
-ADR 26-12-09-772 stands. A create a server's restart cut short no longer
-exists after this ADR: the create goes on, and the server's resend joins it.
-A create is now cut short only by the pool agent's own exit (a crash, a
-kill, a host restart), which runs no undo and leaves the
-`machine-create-begun` mark. The mark's rule, made again and not taken
-over, applies to that case alone.
+Each accepted operation is counted in the runtime's background set, as a
+boot is (`r.background.Begin()`), from its acceptance until its outcome. A
+draining agent waits for it in `AwaitBackground`, until `handover.DrainBound`
+(30 minutes) ends the wait and the agent exits, which cuts what is left. With
+§4's 30-minute ceiling, a drain begun after an operation was accepted waits
+it out. Under 853's longer ceiling, a drain can cut an operation, which is a
+pool agent exit (§8).
 
-### 7. A handover does not carry the operations in flight
+### 7. A handover does not carry the operation record
 
-The in-flight record of §2 is the pool agent process's memory. During a
-handover (ADR 26-11-26-536) the old agent keeps running what it accepted,
-holding the power lock file, and the new agent's requests wait on that file
-as today. A request that reaches the new agent cannot join the old agent's
-operation. It waits for the lock and runs its own operation, which finds
-the sandbox as the old one left it: running, for a start that succeeded.
-The outcome of an operation that failed in the old agent is not seen by the
-new one, and its retry runs the operation again. Deferred.
+The record of §2 is the pool agent process's memory. During a handover
+(ADR 26-11-26-536) the old agent keeps running what it accepted, holding the
+power lock file, and drains it (§6). The new agent's requests wait on that
+file, as today. A request that reaches the new agent cannot join the old
+agent's operation. It waits for the lock and runs its own operation, which
+finds the sandbox as the old one left it: running, for a start that
+succeeded. An outcome kept in the old agent is not seen by the new one, and
+a retry there runs the operation again (Deferred).
+
+### 8. A create cut short by the pool agent's exit is still made again
+
+ADR 26-12-09-772 stands. A server restart no longer cuts a create short: the
+create goes on, and the server's resend joins it or reads its outcome. A
+create is now cut short only by the pool agent's exit (a crash, a kill, a
+host restart, a drain that ran out), which runs no undo. The
+`machine-create-begun` mark's rule, made again and not taken over, applies
+there as before.
+
+### 9. What the implementation must show
+
+These tests are part of the decision:
+
+- A start whose caller goes away during the apply runs to the end, and the
+  box reads running (#2446's triage test).
+- After a start's caller went away and its apply then failed, a second
+  `StartSandbox` with the same epoch and wake time answers that failure and
+  runs no second apply. One with a new epoch runs the start again.
+- A start sent while a create is in flight queues behind it, and a create
+  with a different body sent while one is in flight queues too.
+- A call whose budget runs out after acceptance is answered
+  `operation-running`, and one that runs out on the lock
+  `call-budget-spent`.
+- A draining agent waits for a detached operation.
 
 ## Alternatives rejected
 
 - **An operation ID the pool agent returns, which the server sends back on
-  retry.** The server would have to store the ID durably to survive its
-  own restart, which is the case this is for, and a person's second
-  `discobox start` has no ID to send. Every power operation is already
-  serialized per sandbox by the power lock, so the sandbox names the one in
-  flight. The ID would add an API field and a column to tell apart what
-  the lock never lets run together.
-- **Key on the sandbox and the start epoch together.** The epoch is not
-  unique per operation (two wakes can share one), and restart,
-  ensure-running and create carry none. It stays the fence a joiner must
-  pass (§2), not part of the key.
+  retry.** The server would have to store the ID durably to survive its own
+  restart, which is the case this is for, and a person's second `discobox
+  start` has no ID to send. The power lock already lets only one operation
+  per sandbox run, and the admission (§2) says which request a retry is. 853
+  noted its stream could carry an ID; this ADR does not need one.
+- **Key on the start epoch.** The epoch is not unique per operation (two
+  wakes can share one), and restart, ensure-running and create carry none.
+  With the wake time it is one part of an admitted start's admission (§2).
 - **Answer every start at acceptance and read the outcome from the state
-  channel,** as ADR 0017 §10 says. Rejected in §3.
+  channel,** as ADR 0017 §10 says. The channel would need an outcome per
+  operation with its error, and a server that missed it would need it again
+  in the complete sync. 853 §6's `powerOperation` reports an operation in
+  flight or stalled, for display. The caller's answer stays on its call.
 - **Keep the request's context and only lengthen the server's deadlines.**
-  A server restart cancels the context however long the deadline is, which
-  is #2443.
-- **Abandon the start's driver call when the caller goes,** as ADR
-  26-12-02-430 does for a stop. That ADR rejected it for a start: an
-  abandoned start leaves a machine booting that nobody places or records.
-  Running the whole operation to its end leaves nothing half done.
-- **Let a retry run the operation again once the first ends.** That is
-  today's behaviour, and the second run is what found the guest half
-  configured in #2443. Reading the first's outcome (§2) costs one kept error
-  per sandbox.
-- **Persist the in-flight record and the kept outcome on disk,** so a
-  handover or a restart of the pool agent carries them. A pool agent that
-  exits has stopped the operation, so a persisted "in flight" would be
-  false, and ADR 26-12-09-772 already covers the one leftover (a create)
-  that matters. Deferred for the handover (§7).
-- **Let a stop cancel a start in flight.** A stop today queues behind a
-  start, and §2 keeps that order. Cancelling a start partway is the half
-  done state this ADR removes. Not taken up here.
+  A server restart cancels the context however long the deadline is.
+- **Let any later request read a kept outcome,** or keep only the outcome
+  no caller received. Rejected in §2: an answer lost on the wire would leave
+  nothing kept, and a use or a new admission would be answered with an old
+  failure, which turns ADR 0017 §12's auto-start into a stale error.
+- **Keep a start's success.** A crash or a guest power-off does not take
+  the lock, so a kept success would answer a wake's retry while the box is
+  stopped, and the wake would be spent.
+- **Let a start join a create, or a create join any create.** Rejected in
+  §2: a create may leave the sandbox stopped, and a create with a new spec
+  would have the server record the new generation as converged on the old
+  build.
+- **Run the operation without a ceiling until 853 lands.** A step that
+  waits on its context alone would then hold the power lock until the agent
+  exits, which is #2319 made permanent.
+- **Answer the server `call-budget-spent` for an accepted operation too.**
+  The server reads that as the pool not answering, starts the pool-host
+  ceiling and tells the person the pool is offline, for a pool that answers.
+- **Persist the record and the kept outcome on disk,** so a handover or an
+  agent restart carries them. An agent that exits has stopped the operation,
+  so a persisted "in flight" would be false, and ADR 26-12-09-772 covers the
+  one leftover (a create) that matters. Deferred for the handover (§7).
+- **Let a stop cancel a start in flight.** A stop queues behind a start
+  today, and §2 keeps that order. Cancelling a start partway leaves the half
+  done state this ADR removes.
 
 ## Consequences
 
 - A server restart no longer cuts off a start, restart, ensure-running or
   create on a pool. The box ends up running if the operation succeeds,
   whether or not the server came back in time.
-- A slow, healthy machine start is no longer cut at each 2-minute attempt
-  of an explicit start: the attempts join it until it ends.
-- A retry after a failure reads that failure, once. The next request runs
-  the operation again, so a box whose start failed can be started again
-  without anything being cleared.
-- The pool agent holds one record per sandbox with an operation in flight
-  or an unread outcome, in memory, for as long as its process lives.
-- A stop sent while a start runs still waits for that start to end, now up
-  to #2444's progress deadline rather than up to the server's call
-  deadline. The server's 5-minute teardown deadline still reads it as not
-  answered, and retries (ADR 26-11-24-783).
-- The pool agent's API does not change.
-
-## Open, for implementation
-
-- Which test covers a canceled caller during a start followed by a
-  reattach. #2446's triage test covers the first half. The second asserts
-  that a second `StartSandbox` with the same epoch, sent after the first's
-  caller went away and its apply failed, answers that failure and runs no
-  second apply.
-- Whether `EnsureSandboxRunning`'s wait for the sandbox agent to answer
-  (`sandboxAgentReadyTimeout`) is part of the operation a joiner shares or
-  stays the request's own.
+- A slow start is no longer cut on the pool at each 2-minute attempt of an
+  explicit start: the attempts join it. The person's wait still ends 2
+  minutes after the server last saw progress, until 853's frames carry the
+  pool's progress, and then says the box is still starting on the pool,
+  not that the pool is offline.
+- A retry of the same admission after a definite failure reads that
+  failure. A new admission, or a use, runs the operation again, so a box
+  whose start failed can be started again without anything being cleared.
+- A stop or an update sent while a start runs waits for that start to end,
+  up to §4's ceiling. On Docker the start now holds the power lock through
+  its boot's wait for the sandbox agent (`sandboxAgentReadyTimeout`,
+  5 minutes), which today's start does too while its request lives. The
+  server's 5-minute teardown deadline reads a stop that waited past it as
+  not answered, and retries (ADR 26-11-24-783).
+- The pool agent holds at most one operation record per sandbox, in
+  memory, for as long as its process lives.
+- The pool agent's API gains one error type, `operation-running`, and the
+  server one sentinel. No request changes.
 
 ## Deferred
 
-- **A freeze cut off** (a suspend, a sleep's power-down). Revisit when one
-  is seen leaving a machine half frozen.
-- **Outcomes on the state channel.** Revisit if #2444 puts a stalled or
-  failed outcome on the state channel: then a start may answer at
-  acceptance, as ADR 0017 §10 says.
-- **Joining across a handover.** Revisit when a failed start's outcome is
-  seen rerun after a handover.
+- **A freeze cut off** (a suspend, a sleep's power-down). A freeze cut off
+  leaves the machine running or paused, and the next operation reads which.
+  Revisit when one is seen leaving a machine half frozen.
+- **Joining or reading across a handover.** Revisit when a failed start's
+  outcome is seen run again after a handover.
