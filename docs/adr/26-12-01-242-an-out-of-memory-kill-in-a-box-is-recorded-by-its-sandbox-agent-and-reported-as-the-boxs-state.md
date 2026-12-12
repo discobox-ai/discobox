@@ -4,6 +4,7 @@
   §1, the event data gaining `oomKill`, and [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md)
   §5, the `AGENT` column saying a primary terminal has ended)
 - **Date**: 2026-12-01
+- **Superseded in part by**: [26-12-12-200](26-12-12-200-a-box-caps-its-workload-below-its-memory-and-keeps-a-reserve-for-its-sandbox-agent.md). §2's limit rule, "none for a group's limit inside the box", for the workload cap's group, `system.slice`: a kill at the cap is the box's limit. The rest of 26-12-01-242 stands.
 - Accepted by the owner by merging #1906, 2026-12-02
 - Amended before anything shipped against it, 2026-12-02, in review of its
   implementation: §2's attribution of a kernel log line and its limit, and

@@ -1,10 +1,11 @@
 # 26-12-12-200 — A box caps its workload below its memory and keeps a reserve for its sandbox agent
 
-- **Status**: Proposed. Supersedes in part
+- **Status**: Accepted. Supersedes in part
   [26-12-01-242](26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md)
   §2's limit rule, "none for a group's limit inside the box", for the
   workload cap's group (§5). The rest of 26-12-01-242 stands.
 - **Date**: 2026-12-12
+- Accepted by merging #2456, 2026-12-12
 - **Issue**: [#2449](https://github.com/discobox-ai/discobox/issues/2449)
 - **Relates to**: [26-12-01-242](26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md)
   (the kill report, and its deferred default per-box limit);
