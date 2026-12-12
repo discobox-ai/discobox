@@ -103,14 +103,22 @@ the pool and start a terminal:
 - `discobox-sandbox-agent.service`;
 - `dbus.service`, which the agent uses to start and read units;
 - `systemd-journald.service`;
-- rex-server's unit, with a limit of its own. §6 says how rex's terminals
-  fit the cap.
+- `discobox-agent-terminals.slice`, nested in it, which holds rex-server
+  and what else serves a box's terminals, under one limit (§6).
 
 The agent's unit names the slice itself. The others get a `Slice=` drop-in
 from the agent layer (`pkg/agentlayer/units`) or from their feature. The
 slice has `MemoryMin=256M`, so its pages are not reclaimed while it is under
 that. The agent's unit gains `OOMScoreAdjust=-1000`, so a global kill never
 picks it.
+
+The slice has no `MemoryMax` of its own. Its members other than the nested
+terminals slice use a fixed amount, about 18 MB of anonymous memory on the
+archil box measured above (the agent, journald and dbus). What grows with the workload sits in the nested
+slice, which has a limit. journald's page cache grows with the box's log
+volume, and the kernel can reclaim it. A bus service that `dbus-daemon`
+starts with no unit of its own would also land in this slice. None runs in
+a box today, and one added later gets a unit.
 
 Whether the proxy bridges belong in this slice is left to implementation.
 They carry the box's egress, not the agent's answer to the pool. Moving one
@@ -135,9 +143,12 @@ command, which a transient service would not. The moment between the fork
 and the scope's start, while the command is still in the agent's group, is
 too short to allocate much.
 
-The agent's own short tool calls (its `git` and `docker` CLI calls) stay its
-children, in this slice. Their `oom_score_adj` is reset to 0, and the 512 MiB
-floor (§3) is measured with them running.
+The agent's own short tool calls stay its children, in this slice: every
+command it starts that runs no code from the box's repository, harness or
+person. Examples are its `git` and `docker` CLI calls, `gh auth token`, the
+files helper (`sandbox-agent/files/helper.go:172`) and the desktop's `xclip`
+and `xrdb`. Their `oom_score_adj` is reset to 0, and the 512 MiB floor (§3)
+is measured with them running.
 
 ### 3. The reserve is an eighth of the box's memory, at least 512 MiB and at most 2 GiB
 
@@ -152,8 +163,8 @@ the cap.
 | 32 GiB | 2 GiB | 30 GiB |
 
 The 512 MiB floor is checked at implementation against the agent slice's
-measured use under a hog. A box whose cap would be under 512 MiB (a box of
-1 GiB or less) gets no cap, and the agent logs that it set none.
+measured use under a hog. A box whose cap would be 512 MiB or less (a box
+of 1 GiB or less) gets no cap, and the agent logs that it set none.
 
 ### 4. The box's memory is the box's own limit, or else its kernel's
 
@@ -206,19 +217,24 @@ ADR does not wait on that work. It sets what the work has to keep:
   harness, its shell and what they start are the workload, and a kill in
   one ends only the process the kernel chose (`OOMPolicy=continue`, ADR
   26-12-01-242 §1).
-- **rex-server runs in `discobox-agent.slice`, with a limit of its own.**
-  It holds each block's screen and scrollback, and serves the agent's
-  control connection. If it sat in the cap, a hog would stall every
-  terminal's screen and attach along with the workload. Its unit gets its
-  own `MemoryMax`, inside the reserve, so a terminal that prints without end
-  cannot use up the memory set aside for the agent. A rex-server that
-  reaches its limit is killed and restarts: its runs are `lost` and revive
-  (ADR 26-12-08-817 §3), or rex restores them where ADR 26-12-12-338 is
-  accepted. It keeps the kernel's default `oom_score_adj`, not the agent's
-  `-1000`, so what it starts does not inherit protection. This holds for
-  `discobox-rex.service` and for 26-12-12-338's `discobox-rex-user.service`
-  alike. The limit's size is measured at implementation, with the
-  terminal count and scrollback the box allows.
+- **rex-server runs in `discobox-agent-terminals.slice`, outside the
+  cap.** It holds each block's screen and scrollback, and serves the
+  agent's control connection. If it sat in the cap, a hog would stall every
+  terminal's screen and attach along with the workload. This holds for
+  `discobox-rex.service` and for the run-user rex of the proposed ADR
+  26-12-12-338, `discobox-rex-user.service`, alike. Each keeps the kernel's
+  default `oom_score_adj`, not the agent's `-1000`, so what it starts does
+  not inherit protection.
+- **One limit covers everything that serves terminals.** The nested slice
+  has a `MemoryMax` of half the reserve: 256 MiB for a 2 GiB box, 1 GiB at
+  the 2 GiB reserve's top. One limit for the group, not one per unit, since
+  the number of terminals, and so of per-run units, has no limit of its
+  own. A terminal that prints without end, or many terminals, then use up
+  the nested slice and never the rest of the reserve. The kernel kills
+  within the slice at its limit, most likely rex-server, the largest. rex
+  restarts: its runs are `lost` and revive (ADR 26-12-08-817 §3), or rex
+  restores them if ADR 26-12-12-338 is accepted. The share is checked
+  against the floor measurement (§3), and may be tuned there.
 - **Nothing runs a person's code in rex-server's group.** A block's
   launcher is in rex's group only until it is adopted, and the program
   starts after that. A shell that rex restores starts in rex's group. It
@@ -226,9 +242,9 @@ ADR does not wait on that work. It sets what the work has to keep:
   anything, which 26-12-12-338 §3 already requires for its own reasons.
   Leftover processes in rex's group are killed when rex starts again, as
   that ADR says.
-- **What serves a terminal and does not run the person's code is outside
-  the cap, and bounded.** A per-run keeper (26-12-12-338 §2) goes in
-  `discobox-agent.slice` with a small `MemoryMax` of its own. The agent's
+- **What else serves a terminal, and runs none of the person's code, is in
+  the nested slice too.** That is the per-run keeper, if ADR 26-12-12-338
+  §2 is accepted as proposed. The agent's
   attach bridge over rex (ADR 26-12-08-817 §7, #2222) and its proxy of the
   box's Rex route (#2223) run in the agent, so their buffers are in the
   reserve. Each bounds what it holds per client, and the 512 MiB floor
@@ -245,13 +261,17 @@ ADR does not wait on that work. It sets what the work has to keep:
 - **Let the workload swap, capped** (`MemorySwapMax` a quarter of the cap,
   say). The workload keeps part of the extra room zram gives, and a hog
   stalls for a bounded time before it is killed. The agent stays reachable,
-  since its slice is outside. The owner decides between this, the next one
-  and §1's no swap in review of this ADR.
+  since its slice is outside. Rejected because a bounded stall is still a
+  stall of every terminal in the slice: the person's shells and the harness
+  wait on it as #2449's box did, only for less time. It also adds a second
+  number to tune per provider, since zram's size and the guest's swappiness
+  are the provider's.
 - **Let the workload swap without limit.** The workload keeps all of zram's
   room, up to 4 GB on archil. The agent stays reachable. The hog, and every
   terminal in the box with it, can thrash inside the slice for as long as
   #2449's box did before the kernel kills anything. A new `discobox exec`
   starts its shell in that slice, so it answers but its shell stalls.
+  Rejected because it keeps #2449's failure for everything but the agent.
 - **A workload slice of its own,** with exec units, Docker's containers
   (`cgroup-parent`), `nix-daemon` and each feature's services moved into it.
   It is the same cap with a long list of moves, and every unit a feature
@@ -268,6 +288,12 @@ ADR does not wait on that work. It sets what the work has to keep:
 - **rex-server protected like the agent** (`OOMScoreAdjust=-1000`, no limit
   of its own). Its memory grows with the box's terminals and their output,
   which the person controls, and its children would inherit the protection.
+- **A limit on each terminal-serving unit, with no limit on their total.**
+  The number of terminals, and so of keepers, is the person's, so the
+  total could still use up the reserve.
+- **A limit on the number of terminals in a box,** with rex-server's limit
+  sized against it. No such limit exists today, and a terminal count is a
+  product limit that this ADR has no reason to add.
 - **Protect the agent alone** (`OOMScoreAdjust=-1000` and `MemoryMin`, no
   cap). A global kill then spares the agent, but nothing makes the kill
   come sooner: the guest still thrashes, and the agent stalls on the same
@@ -305,8 +331,12 @@ ADR does not wait on that work. It sets what the work has to keep:
 - A box's workload has less memory than today: an eighth of the box, from
   512 MiB to 2 GiB. With §1's no swap, it also loses zram's room, which on
   archil was up to 4 GB.
-- `discobox-agent.slice` is new, with drop-ins moving `dbus` and
-  `journald`. The agent writes `system.slice`'s limits on every start.
+- `discobox-agent.slice` and `discobox-agent-terminals.slice` are new,
+  with drop-ins moving `dbus`, `journald` and rex-server. The agent writes
+  `system.slice`'s limits, and the nested slice's, on every start.
+- rex-server and everything else that serves terminals share half the
+  reserve. A box with many busy terminals can reach that limit, and rex
+  then restarts.
 - An unreachable agent that never recovers, and a snapshot of what was last
   seen, are #2444 and #2445. This ADR covers the guest side of #2449: a hog
   is killed and reported, and the agent and exec stay reachable.
