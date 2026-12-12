@@ -317,8 +317,12 @@ type Config struct {
 	// Raw maps client (sandbox) ID to the sentinels of its raw bindings (ADR
 	// 26-10-27-840): never swapped, each the handle a value the sandbox holds
 	// is resolved by, to hand it over and to watch its requests for.
-	Raw        map[string][]string
-	SSHHandles map[string][]string
+	Raw map[string][]string
+	// SSHHandles maps client (sandbox) ID to the handles of its SSH
+	// identities (ADR 26-12-02-744 §4), each to the binding it is recorded
+	// under. A handle is never written where the sandbox reads: an audit row
+	// names the binding.
+	SSHHandles map[string]map[string]string
 	// Generations maps client (sandbox) ID to the current value generation of
 	// each of its sentinels, as the control plane last delivered them
 	// (ResolveResult.Generation). A cached value, or a displaced one, of any
@@ -399,7 +403,7 @@ type settings struct {
 	refreshTTL   time.Duration
 	resolveRetry time.Duration
 	sentinels    map[string][]string
-	sshHandles   map[string][]string
+	sshHandles   map[string]map[string]string
 	generations  map[string]map[string]string
 	exchanges    map[string]bool
 	gateHost     string
@@ -412,7 +416,8 @@ func (st *settings) watches(clientID, sentinel string) bool {
 
 func (st *settings) holds(key cacheKey) bool {
 	if key.ssh {
-		return slices.Contains(st.sshHandles[key.clientID], key.sentinel)
+		_, ok := st.sshHandles[key.clientID][key.sentinel]
+		return ok
 	}
 	return st.watches(key.clientID, key.sentinel)
 }
@@ -1039,16 +1044,23 @@ func (s *Swapper) SSHHandles(clientID string) []string {
 	if s == nil {
 		return nil
 	}
-	handles := slices.Clone(s.settings.Load().sshHandles[clientID])
-	slices.Sort(handles)
-	return handles
+	return slices.Sorted(maps.Keys(s.settings.Load().sshHandles[clientID]))
+}
+
+// SSHBinding is the binding clientID's SSH identity of handle is recorded
+// under: what an audit row names, never the handle.
+func (s *Swapper) SSHBinding(clientID, handle string) string {
+	if s == nil {
+		return ""
+	}
+	return s.settings.Load().sshHandles[clientID][handle]
 }
 
 // SSHValue reads a key through the same retry, expiry and generation cache
 // as HTTP swaps, in a cache entry private to SSH resolution.
 func (s *Swapper) SSHValue(ctx context.Context, clientID, handle, host string) (value, secretID string, ok bool) {
 	st := s.settings.Load()
-	if !slices.Contains(st.sshHandles[clientID], handle) {
+	if _, held := st.sshHandles[clientID][handle]; !held {
 		return "", "", false
 	}
 	var result Result

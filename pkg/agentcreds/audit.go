@@ -26,9 +26,10 @@ const PathAuditSOCKS = "/" + Version + "/audit/socks"
 // session up; Reason says why), "ssh-host-key" (Detail: the pool's record recorded, matched or
 // refused the remote's key), "ssh-auth" (an SSH key offered to the remote;
 // Detail: the user), "ssh-exec" or "ssh-subsystem" (Detail: the command),
-// "ssh-agent-forwarding", always refused, and "ssh-port-forwarding", always
+// "ssh-agent-forwarding", always refused, "ssh-port-forwarding", always
 // refused (Detail: the host and port or socket path the forward named, the
-// channel type of another kind, or "x11").
+// channel type of another kind, or "x11"), and "ssh-request", always refused
+// (Detail: the type of a request the session does not carry).
 // ConnectionID is shared by the rows of one connection.
 type AuditSOCKSEvent struct {
 	CreatedAt          time.Time `json:"createdAt"`

@@ -23,11 +23,11 @@ func TestConfigValidate(t *testing.T) {
 
 func TestSSHOnlySecretClientIsValid(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.Secrets.Clients = []SecretClient{{ClientID: "sandbox", SSHHandles: []string{"ssh-handle"}}}
+	cfg.Secrets.Clients = []SecretClient{{ClientID: "sandbox", SSHHandles: map[string]string{"ssh-handle": "sbd-1"}}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("validate SSH-only client: %v", err)
 	}
-	cfg.Secrets.Clients[0].SSHHandles[0] = ""
+	cfg.Secrets.Clients[0].SSHHandles = map[string]string{"": "sbd-1"}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("empty SSH handle was accepted")
 	}

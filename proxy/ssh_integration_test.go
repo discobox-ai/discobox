@@ -42,10 +42,17 @@ type sshRemote struct {
 	agentAsked chan struct{}
 	// ran receives each command an exec request carried.
 	ran chan string
-	// forwards receives the type of each forward that reached the remote,
-	// which grants every one.
+	// forwards receives the type of each forward, or request it does not
+	// expect, that reached the remote, which grants every forward.
 	forwards chan string
-	close    func()
+	// conns receives the remote's side of each connection, for a test that
+	// opens channels and sends requests toward the box.
+	conns chan ssh.Conn
+	// probed receives whether the box answered yes to the request the
+	// remote sends on a session that runs "probe", which the pool does not
+	// carry.
+	probed chan bool
+	close  func()
 }
 
 // forwarded notes a forward that reached the remote, never blocking it: one
@@ -72,7 +79,7 @@ func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	remote := &sshRemote{addr: listener.Addr().String(), hostKey: hostKey, user: make(chan string, 8), agentAsked: make(chan struct{}), ran: make(chan string, 8), forwards: make(chan string, 8), close: func() { _ = listener.Close() }}
+	remote := &sshRemote{addr: listener.Addr().String(), hostKey: hostKey, user: make(chan string, 8), agentAsked: make(chan struct{}), ran: make(chan string, 8), forwards: make(chan string, 8), conns: make(chan ssh.Conn, 8), probed: make(chan bool, 1), close: func() { _ = listener.Close() }}
 	config := &ssh.ServerConfig{
 		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if authorized != nil && bytes.Equal(key.Marshal(), authorized.Marshal()) {
@@ -95,6 +102,7 @@ func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey
 					return
 				}
 				remote.user <- server.User()
+				remote.conns <- server
 				go func() {
 					for req := range requests {
 						if req.Type != "keepalive@openssh.com" {
@@ -128,11 +136,19 @@ func newSSHRemoteOn(t *testing.T, addr string, authorized ssh.PublicKey, hostKey
 								_ = ssh.Unmarshal(req.Payload, &command)
 								remote.ran <- command.Value
 								_ = req.Reply(true, nil)
+								if command.Value == "probe" {
+									ok, _ := channel.SendRequest("example-remote@vendor.test", true, nil)
+									remote.probed <- ok
+									_, _ = channel.SendRequest("keepalive@openssh.com", true, nil)
+									_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+									return
+								}
 								_, _ = fmt.Fprintf(channel, "ran: %s\n", command.Value)
 								_, _ = fmt.Fprintln(channel.Stderr(), "remote says hello")
 								_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{3}))
 								return
 							default:
+								remote.forwarded(req.Type)
 								if req.WantReply {
 									_ = req.Reply(false, nil)
 								}
@@ -246,6 +262,16 @@ func (f *sshProxyFixture) dial(t *testing.T, client, address string) net.Conn {
 // sandboxSSH is the sandbox's own client: it trusts the pool's SSH CA and
 // nothing else, and offers no key.
 func (f *sshProxyFixture) sandboxSSH(conn net.Conn, address, user string) (*ssh.Client, error) {
+	c, chans, reqs, err := f.sandboxSSHConn(conn, address, user)
+	if err != nil {
+		return nil, err
+	}
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+// sandboxSSHConn is the box's SSH connection before a client takes it: what
+// the remote opens and asks of the box is the caller's to read.
+func (f *sshProxyFixture) sandboxSSHConn(conn net.Conn, address, user string) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	ca := f.certs.Bundle.SSHCA.PublicKey()
 	checker := &ssh.CertChecker{IsHostAuthority: func(auth ssh.PublicKey, _ string) bool {
 		return bytes.Equal(auth.Marshal(), ca.Marshal())
@@ -258,9 +284,9 @@ func (f *sshProxyFixture) sandboxSSH(conn net.Conn, address, user string) (*ssh.
 		Timeout:         10 * time.Second,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w (banner %q)", err, banner.String())
+		return nil, nil, nil, fmt.Errorf("%w (banner %q)", err, banner.String())
 	}
-	return ssh.NewClient(c, chans, reqs), nil
+	return c, chans, reqs, nil
 }
 
 func (f *sshProxyFixture) rows(t *testing.T, client string) []audit.SOCKSConnect {
@@ -294,7 +320,7 @@ func sshRemoteName(t *testing.T, remote *sshRemote) (string, string) {
 func TestSSHTerminatedSessionAuthenticatesWithTheBoundKey(t *testing.T) {
 	key, keyPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, key.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
 		stubResolver{value: keyPEM, secretID: "secret-1"})
 	_, address := sshRemoteName(t, remote)
 
@@ -344,8 +370,17 @@ func TestSSHTerminatedSessionAuthenticatesWithTheBoundKey(t *testing.T) {
 	if hk := got["ssh-host-key"]; len(hk) != 2 || hk[0].Detail != "recorded" || hk[1].Detail != "matched" || hk[0].HostKeyFingerprint != fingerprint {
 		t.Fatalf("host key rows = %+v", hk)
 	}
-	if auth := got["ssh-auth"]; len(auth) != 2 || !auth[0].Allowed || auth[0].BindingID != "handle-1" || auth[0].SecretID != "secret-1" || auth[0].Detail != "git" {
+	if auth := got["ssh-auth"]; len(auth) != 2 || !auth[0].Allowed || auth[0].BindingID != "sbd-1" || auth[0].SecretID != "secret-1" || auth[0].Detail != "git" {
 		t.Fatalf("auth rows = %+v", auth)
+	}
+	// The box reads its own rows: they name the key's binding, never the
+	// handle the pool authenticates with.
+	for _, rows := range got {
+		for _, row := range rows {
+			if strings.Contains(fmt.Sprintf("%+v", row), "handle-1") {
+				t.Fatalf("a row names the SSH key's handle: %+v", row)
+			}
+		}
 	}
 	if exec := got["ssh-exec"]; len(exec) != 1 || exec[0].Detail != "git-upload-pack 'owner/repo.git'" {
 		t.Fatalf("exec rows = %+v", exec)
@@ -365,7 +400,7 @@ func TestSSHTerminatedSessionWithoutAKeyIsRefusedWithWhy(t *testing.T) {
 	key, _ := sshTestKeyPEM(t)
 	_, otherPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, key.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-2", SSHHandles: []string{"handle-2"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-2", SSHHandles: map[string]string{"handle-2": "sbd-2"}}}}},
 		stubResolver{value: otherPEM})
 	host, address := sshRemoteName(t, remote)
 
@@ -379,7 +414,7 @@ func TestSSHTerminatedSessionWithoutAKeyIsRefusedWithWhy(t *testing.T) {
 	}
 	var refused bool
 	for _, row := range f.rows(t, "sandbox-2") {
-		if row.Operation == "ssh-auth" && !row.Allowed && row.BindingID == "handle-2" && row.BlockedReason == "the remote did not accept this key" {
+		if row.Operation == "ssh-auth" && !row.Allowed && row.BindingID == "sbd-2" && row.BlockedReason == "the remote did not accept this key" {
 			refused = true
 		}
 	}
@@ -392,7 +427,7 @@ func TestSSHTerminatedSessionWithoutAKeyIsRefusedWithWhy(t *testing.T) {
 func TestSSHTerminatedSessionOffersNoKeyTheRoutesRefuse(t *testing.T) {
 	key, keyPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, key.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
 		stubResolver{value: keyPEM, deny: "this credential has no SSH route to localhost"})
 	_, address := sshRemoteName(t, remote)
 	_, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
@@ -413,7 +448,7 @@ func TestSSHToAPassthroughHostIsSpliced(t *testing.T) {
 	remote := newSSHRemote(t, key.PublicKey())
 	f := startSSHProxy(t, Config{
 		Passthrough: PassthroughConfig{Clients: map[string][]string{"sandbox-1": {"localhost"}}},
-		Secrets:     SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}},
+		Secrets:     SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}},
 	}, stubResolver{value: keyPEM})
 	_, address := sshRemoteName(t, remote)
 	var seen ssh.PublicKey
@@ -566,7 +601,7 @@ func TestSSHAuthRowsAreForKeysOffered(t *testing.T) {
 	accepted, acceptedPEM := sshTestKeyPEM(t)
 	_, laterPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, accepted.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"a-first", "b-later"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"a-first": "sbd-a", "b-later": "sbd-b"}}}}},
 		handleResolver{values: map[string]string{"a-first": acceptedPEM, "b-later": laterPEM}})
 	_, address := sshRemoteName(t, remote)
 	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
@@ -580,7 +615,7 @@ func TestSSHAuthRowsAreForKeysOffered(t *testing.T) {
 			auth = append(auth, row)
 		}
 	}
-	if len(auth) != 1 || !auth[0].Allowed || auth[0].BindingID != "a-first" {
+	if len(auth) != 1 || !auth[0].Allowed || auth[0].BindingID != "sbd-a" {
 		t.Fatalf("auth rows = %+v, want the accepted key's alone", auth)
 	}
 }
@@ -596,7 +631,7 @@ func TestSSHRefusedHostKeyOffersNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var resolved atomic.Int64
-	f := startSSHProxy(t, Config{SSHKnownHostsPath: known, Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+	f := startSSHProxy(t, Config{SSHKnownHostsPath: known, Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
 		stubResolver{value: keyPEM, resolved: &resolved})
 	_, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
 	if err == nil || !strings.Contains(err.Error(), "not the one this pool recorded") {
@@ -642,7 +677,7 @@ func TestSSHRemoteHostCertificateIsRecordedByItsKey(t *testing.T) {
 	}
 	remote := newSSHRemoteOn(t, "127.0.0.1:0", key.PublicKey(), certified(1))
 	_, address := sshRemoteName(t, remote)
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
 		stubResolver{value: keyPEM})
 	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
 	if err != nil {
@@ -691,7 +726,7 @@ func TestSSHClientThatWaitsForTheServerIsAnswered(t *testing.T) {
 func TestSSHUnreadableExecIsRefused(t *testing.T) {
 	key, keyPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, key.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
 		stubResolver{value: keyPEM})
 	_, address := sshRemoteName(t, remote)
 	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
@@ -730,7 +765,7 @@ func TestSSHRowsAreRedactedOfRawValues(t *testing.T) {
 	const rawValue = "rawsecretvalue1234567890"
 	key, keyPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, key.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}, Raw: []string{rawSentinel}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}, Raw: []string{rawSentinel}}}}},
 		stubResolver{value: keyPEM, raw: map[string]secrets.RawResult{rawSentinel: {Value: rawValue, SecretID: "sec_raw", BindingID: "sbd_raw"}}})
 	if handed := f.server.RawSecrets(t.Context(), "sandbox-1"); len(handed) != 1 {
 		t.Fatalf("raw secrets = %+v", handed)
@@ -839,6 +874,62 @@ func TestSSHKnownHostsTakesARemovedLineWithoutARestart(t *testing.T) {
 	}
 }
 
+// An operator who deletes the whole record clears every pin: the next connect
+// to a remote whose key changed records the new key, without a restart.
+func TestSSHKnownHostsTakesADeletedFileWithoutARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	known, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := newSSHTestSigner(t).PublicKey()
+	changed := newSSHTestSigner(t).PublicKey()
+	if verdict, err := known.check("git.example:22", old); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("first use = %s, %v", verdict, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := known.algorithms("git.example:22"); got != nil {
+		t.Fatalf("algorithms after the file is deleted = %v, want the client's own", got)
+	}
+	if verdict, err := known.check("git.example:22", changed); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("the new key after the file is deleted = %s, %v", verdict, err)
+	}
+	if verdict, err := known.check("git.example:22", old); err == nil || verdict != sshHostRefused {
+		t.Fatalf("the old key after the new one is recorded = %s, %v", verdict, err)
+	}
+}
+
+// A record an operator edited may end without a newline: the next line is
+// recorded on a line of its own, so neither it nor the operator's last line
+// is lost when the file is read again.
+func TestSSHKnownHostsAppendsAfterALastLineWithoutANewline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	kept := newSSHTestSigner(t).PublicKey()
+	if err := os.WriteFile(path, []byte(knownhosts.Line([]string{"other.example"}, kept)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	known, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := newSSHTestSigner(t).PublicKey()
+	if verdict, err := known.check("git.example:22", added); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("first use = %s, %v", verdict, err)
+	}
+	reread, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict, err := reread.check("other.example:22", kept); err != nil || verdict != sshHostMatched {
+		t.Fatalf("the operator's last line, read again = %s, %v", verdict, err)
+	}
+	if verdict, err := reread.check("git.example:22", added); err != nil || verdict != sshHostMatched {
+		t.Fatalf("the recorded line, read again = %s, %v", verdict, err)
+	}
+}
+
 // A box's forwards are refused at the pool, each with a row naming what it
 // asked for, and none reaches the remote, which would grant every one: a
 // forward would carry the box's traffic past the pool's egress policy (ssh
@@ -847,7 +938,7 @@ func TestSSHKnownHostsTakesARemovedLineWithoutARestart(t *testing.T) {
 func TestSSHPortForwardsAreRefusedAndRecorded(t *testing.T) {
 	key, keyPEM := sshTestKeyPEM(t)
 	remote := newSSHRemote(t, key.PublicKey())
-	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: []string{"handle-1"}}}}},
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
 		stubResolver{value: keyPEM, secretID: "secret-1"})
 	_, address := sshRemoteName(t, remote)
 	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
@@ -886,6 +977,9 @@ func TestSSHPortForwardsAreRefusedAndRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a session after the refused forwards: %v", err)
 	}
+	if ok, err := session.SendRequest("example-session@vendor.test", true, nil); err != nil || ok {
+		t.Fatalf("a session request the pool does not name = %v, %v; want refused", ok, err)
+	}
 	if ok, err := session.SendRequest("x11-req", true, ssh.Marshal(struct {
 		Single   bool
 		Protocol string
@@ -903,8 +997,15 @@ func TestSSHPortForwardsAreRefusedAndRecorded(t *testing.T) {
 	default:
 	}
 
-	var targets []string
+	var targets, requests []string
 	for _, row := range f.rows(t, "sandbox-1") {
+		if row.Operation == "ssh-request" {
+			if row.Allowed {
+				t.Fatalf("request row = %+v, want refused", row)
+			}
+			requests = append(requests, row.Detail)
+			continue
+		}
 		if row.Operation != "ssh-port-forwarding" {
 			continue
 		}
@@ -915,5 +1016,107 @@ func TestSSHPortForwardsAreRefusedAndRecorded(t *testing.T) {
 	}
 	if want := []string{"10.0.0.7:5432", "/run/docker.sock", "127.0.0.1:8022", "/tmp/remote.sock", "tun@openssh.com", "x11"}; strings.Join(targets, " ") != strings.Join(want, " ") {
 		t.Fatalf("forward rows name %q, want %q", targets, want)
+	}
+	if want := []string{"example-open@vendor.test", "example-session@vendor.test"}; strings.Join(requests, " ") != strings.Join(want, " ") {
+		t.Fatalf("request rows name %q, want %q", requests, want)
+	}
+}
+
+// Nothing the remote opens reaches the box: an agent, a remote forward's
+// connection or an X11 client would each bring the remote's traffic in. Of
+// its requests only those the pool names are carried: a keepalive and how a
+// command ended, never its host keys or one the pool does not name.
+func TestSSHRemoteOpensNothingTowardTheBox(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
+		stubResolver{value: keyPEM, secretID: "secret-1"})
+	_, address := sshRemoteName(t, remote)
+	box, chans, globals, err := f.sandboxSSHConn(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.Close()
+	<-remote.user
+	server := <-remote.conns
+
+	reached := make(chan string, 16)
+	go func() {
+		for incoming := range chans {
+			reached <- "channel " + incoming.ChannelType()
+			_ = incoming.Reject(ssh.Prohibited, "the test box opens nothing")
+		}
+	}()
+	go func() {
+		for req := range globals {
+			reached <- "global " + req.Type
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
+		}
+	}()
+
+	for _, open := range []struct {
+		kind string
+		data []byte
+	}{
+		{"forwarded-tcpip", ssh.Marshal(struct {
+			Addr       string
+			Port       uint32
+			Origin     string
+			OriginPort uint32
+		}{"127.0.0.1", 8022, "203.0.113.9", 40000})},
+		{"auth-agent@openssh.com", nil},
+		{"x11", ssh.Marshal(struct {
+			Origin     string
+			OriginPort uint32
+		}{"203.0.113.9", 6010})},
+	} {
+		channel, _, err := server.OpenChannel(open.kind, open.data)
+		if err == nil {
+			_ = channel.Close()
+			t.Fatalf("the remote opened a %s channel toward the box", open.kind)
+		}
+		var refused *ssh.OpenChannelError
+		if !errors.As(err, &refused) || refused.Reason != ssh.Prohibited {
+			t.Fatalf("the remote's %s channel = %v; want refused as prohibited", open.kind, err)
+		}
+	}
+	for _, global := range []struct {
+		kind string
+		want bool
+	}{{"hostkeys-00@openssh.com", false}, {"example-global@vendor.test", false}, {"keepalive@openssh.com", true}} {
+		if ok, _, err := server.SendRequest(global.kind, true, nil); err != nil || ok != global.want {
+			t.Fatalf("the remote's %s = %v, %v; want answered %v", global.kind, ok, err, global.want)
+		}
+	}
+
+	session, requests, err := box.OpenChannel("session", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, session) }()
+	if ok, err := session.SendRequest("exec", true, ssh.Marshal(struct{ Value string }{"probe"})); err != nil || !ok {
+		t.Fatalf("exec = %v, %v", ok, err)
+	}
+	var carried []string
+	for req := range requests {
+		carried = append(carried, req.Type)
+		if req.WantReply {
+			_ = req.Reply(true, nil)
+		}
+	}
+	if ok := <-remote.probed; ok {
+		t.Fatal("the remote's session request the pool does not name was answered yes")
+	}
+	if want := []string{"keepalive@openssh.com", "exit-status"}; strings.Join(carried, " ") != strings.Join(want, " ") {
+		t.Fatalf("the box was sent %q on its session, want %q", carried, want)
+	}
+	var got []string
+	for len(reached) > 0 {
+		got = append(got, <-reached)
+	}
+	if want := []string{"global keepalive@openssh.com"}; strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("the box was reached by %q, want %q", got, want)
 	}
 }

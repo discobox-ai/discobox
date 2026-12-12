@@ -544,7 +544,8 @@ user, with the binding ID and, when refused, why), `ssh-exec` and
 `ssh-agent-forwarding` is a refused request to forward an agent, and
 `ssh-port-forwarding` is a refused forward, local, dynamic, remote, tunnel or
 X11 (`detail`: the host and port or socket path it named, the channel type
-of another kind, or `x11`). The
+of another kind, or `x11`), and `ssh-request` is a refused request of any
+other kind, which the implementation does not carry (`detail`: its type). The
 transport scopes this read to the caller's sandbox.
 
 A use request may set `sshIdentity: true` and name hosts or SSH routes.

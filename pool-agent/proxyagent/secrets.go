@@ -205,15 +205,23 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 }
 
 // SandboxSSHIdentities reads the public identities and the SSH routes the
-// sandbox uses to explain missing keys. The proxy authorizes each key's use
-// against the pool's own grants.
+// sandbox uses to explain missing keys, keyed by binding: the box is never
+// told an identity's handle, which the pool alone authenticates with, so no
+// reader that took a handle for an HTTP sentinel (a server or pool of an
+// earlier release, during a rollback) could be handed one by the box. The
+// proxy authorizes each key's use against the pool's own grants.
 func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string) (map[string]sandboxconfig.SSHIdentity, error) {
 	doc, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
 	if err != nil {
 		return nil, err
 	}
-	identities := doc.SSH[sandboxID]
-	for handle, identity := range identities {
+	identities := make(map[string]sandboxconfig.SSHIdentity, len(doc.SSH[sandboxID]))
+	for handle, identity := range doc.SSH[sandboxID] {
+		if identity.BindingID == "" {
+			// Every identity the control plane sends names its binding; one
+			// that does not has no key the box may be told.
+			continue
+		}
 		for _, grant := range doc.Routes[sandboxID][handle] {
 			hint := secretroute.Grant{ExpiresAt: grant.ExpiresAt}
 			for _, list := range grant.Lists {
@@ -227,7 +235,7 @@ func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string)
 			}
 			identity.Grants = append(identity.Grants, hint)
 		}
-		identities[handle] = identity
+		identities[identity.BindingID] = identity
 	}
 	return identities, nil
 }
@@ -1278,14 +1286,17 @@ func (p *policyPublisher) apply() error {
 		}
 		slices.Sort(raw[clientID])
 	}
-	ssh := make(map[string][]string, len(p.file.SSH))
+	// Each SSH identity's handle, to the binding its audit rows name.
+	ssh := make(map[string]map[string]string, len(p.file.SSH))
 	for clientID, identities := range p.file.SSH {
 		for handle, identity := range identities {
 			if identity.RawFile == "" {
-				ssh[clientID] = append(ssh[clientID], handle)
+				if ssh[clientID] == nil {
+					ssh[clientID] = map[string]string{}
+				}
+				ssh[clientID][handle] = identity.BindingID
 			}
 		}
-		slices.Sort(ssh[clientID])
 	}
 	allowlist := make(map[string][]string, len(p.file.Egress))
 	for clientID, allow := range p.file.Egress {
@@ -1434,12 +1445,15 @@ func pollSecretsFile(ctx context.Context, apply func()) {
 // secretClients is each client's sentinels, raw sentinels and value
 // generations as the proxy takes them. A client with neither kind of sentinel
 // is left out.
-func secretClients(byClient, rawByClient, sshByClient map[string][]string, generations map[string]map[string]string) []proxy.SecretClient {
+func secretClients(byClient, rawByClient map[string][]string, sshByClient map[string]map[string]string, generations map[string]map[string]string) []proxy.SecretClient {
 	all := make(map[string]struct{}, len(byClient))
-	for _, group := range []map[string][]string{byClient, rawByClient, sshByClient} {
+	for _, group := range []map[string][]string{byClient, rawByClient} {
 		for clientID := range group {
 			all[clientID] = struct{}{}
 		}
+	}
+	for clientID := range sshByClient {
+		all[clientID] = struct{}{}
 	}
 	clients := make([]proxy.SecretClient, 0, len(all))
 	for clientID := range all {

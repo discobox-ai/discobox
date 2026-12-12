@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -107,9 +108,12 @@ const DefaultSecretPositiveTTLSeconds = 300
 // sandbox holds itself, which the proxy resolves to hand it over and watches
 // its requests for.
 type SecretClient struct {
-	ClientID   string
-	Sentinels  []string
-	SSHHandles []string
+	ClientID  string
+	Sentinels []string
+	// SSHHandles are the handles of the client's SSH identities, each to the
+	// binding it is recorded under, which is what an audit row names: the
+	// handle never leaves the pool (ADR 26-12-02-744 §4).
+	SSHHandles map[string]string
 	Raw        []string
 	// Generations is the current value generation of each sentinel, as the
 	// control plane delivered it: a value the proxy holds of another one was
@@ -376,7 +380,7 @@ func validateSecretClient(client SecretClient) error {
 	if len(client.Sentinels)+len(client.Raw)+len(client.SSHHandles) == 0 {
 		return fmt.Errorf("secret client %q must include at least one sentinel", client.ClientID)
 	}
-	for _, sentinel := range slices.Concat(client.Sentinels, client.Raw, client.SSHHandles) {
+	for _, sentinel := range slices.Concat(client.Sentinels, client.Raw, slices.Collect(maps.Keys(client.SSHHandles))) {
 		if strings.TrimSpace(sentinel) == "" {
 			return fmt.Errorf("secret client %q has empty sentinel", client.ClientID)
 		}

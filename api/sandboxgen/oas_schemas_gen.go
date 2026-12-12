@@ -8760,7 +8760,8 @@ type SandboxRuntimeConfig struct {
 	SecretMetadata OptSandboxRuntimeConfigSecretMetadata `json:"secretMetadata"`
 	SourceResets   OptSandboxRuntimeConfigSourceResets   `json:"sourceResets"`
 	Sources        []SandboxRuntimeConfigSource          `json:"sources"`
-	// SSH binding handles and public identity metadata.
+	// The SSH identities the pool holds for the sandbox, by binding id, with their public keys and route
+	// hints. Never a credential or the handle the pool authenticates with.
 	SshIdentities OptSandboxRuntimeConfigSshIdentities `json:"sshIdentities"`
 }
 
@@ -9261,7 +9262,8 @@ func (s *SandboxRuntimeConfigSourceResets) init() SandboxRuntimeConfigSourceRese
 	return m
 }
 
-// SSH binding handles and public identity metadata.
+// The SSH identities the pool holds for the sandbox, by binding id, with their public keys and route
+// hints. Never a credential or the handle the pool authenticates with.
 type SandboxRuntimeConfigSshIdentities map[string]SandboxRuntimeConfigSshIdentitiesItem
 
 func (s *SandboxRuntimeConfigSshIdentities) init() SandboxRuntimeConfigSshIdentities {

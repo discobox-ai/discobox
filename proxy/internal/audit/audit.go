@@ -145,7 +145,7 @@ type SOCKSEvent struct {
 	// Operation is what the row records: "connect" for the SOCKS connect,
 	// and on a connection whose SSH the proxy terminated, "ssh-session",
 	// "ssh-host-key", "ssh-auth", "ssh-exec", "ssh-subsystem",
-	// "ssh-agent-forwarding" or "ssh-port-forwarding".
+	// "ssh-agent-forwarding", "ssh-port-forwarding" or "ssh-request".
 	Operation          string
 	HostKeyFingerprint string
 	SecretID           string

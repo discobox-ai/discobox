@@ -49,15 +49,17 @@ func newSSHKnownHosts(path string) (*sshKnownHosts, error) {
 	return k, nil
 }
 
-// load reads the file into keys. A line it cannot read is skipped: the
-// record is written only by the proxy, and one bad line must not refuse every
-// remote.
+// load reads the file into keys. A line it cannot read is skipped: one bad
+// line must not refuse every remote. A file that is gone records nothing, as
+// an operator who deletes it to clear every pin means: check records a key
+// on disk before it trusts one, so memory never holds a key the file lost.
 func (k *sshKnownHosts) load() error {
 	if k.path == "" {
 		return nil
 	}
 	data, err := os.ReadFile(k.path)
 	if errors.Is(err, fs.ErrNotExist) {
+		k.keys = map[string][]ssh.PublicKey{}
 		return nil
 	}
 	if err != nil {
@@ -182,12 +184,27 @@ func (k *sshKnownHosts) holds(host string, key ssh.PublicKey) bool {
 // trusted. The record is appended to, never staged and renamed as
 // pkg/fsdurable writes a file: the pool's two proxies append to it across a
 // handover, and a rewrite by one would drop a line the other appended. So the
-// sync is its own: the file's, and its directory's when the file is new.
+// sync is its own: the file's, and its directory's when the file is new. A
+// file an operator edited may end without a newline, which would join the
+// line onto their last one and leave both unreadable, so the line then starts
+// with one.
 func (k *sshKnownHosts) appendLine(line string) error {
 	_, statErr := os.Stat(k.path)
 	created := errors.Is(statErr, fs.ErrNotExist)
-	f, err := os.OpenFile(k.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(k.path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
+		return err
+	}
+	if info, statErr := f.Stat(); statErr != nil {
+		err = statErr
+	} else if info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, err = f.ReadAt(last, info.Size()-1); err == nil && last[0] != '\n' {
+			line = "\n" + line
+		}
+	}
+	if err != nil {
+		_ = f.Close()
 		return err
 	}
 	// One write of one line, appended: a reader in the other proxy sees it

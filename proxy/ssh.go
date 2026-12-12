@@ -37,14 +37,11 @@ const (
 	sshServerVersion = "SSH-2.0-discobox"
 )
 
-// The requests a terminated session refuses rather than relays.
+// The requests a terminated session refuses rather than relays, and records.
 const (
 	// The sandbox has no agent the remote should reach through the pool.
 	sshAgentForwarding = "auth-agent-req@openssh.com"
 	sshAgentChannel    = "auth-agent@openssh.com"
-	// The remote's host keys, which the sandbox can't prove against the
-	// session it holds, whose host key is the pool's.
-	sshHostKeysUpdate = "hostkeys-00@openssh.com"
 )
 
 // A terminated session carries only what is the session's own (ADR
@@ -75,6 +72,41 @@ var sshSandboxGlobals = map[string]bool{
 	"no-more-sessions@openssh.com": true,
 }
 
+// sshSandboxSessionRequests are the requests on the sandbox's session
+// channel carried to the remote: those that run its shell, command or
+// subsystem on a terminal and steer it (RFC 4254 §6). Any other is refused
+// and recorded, agent and X11 forwarding among them.
+var sshSandboxSessionRequests = map[string]bool{
+	"pty-req":         true,
+	"env":             true,
+	"shell":           true,
+	"exec":            true,
+	"subsystem":       true,
+	"window-change":   true,
+	"signal":          true,
+	"break":           true,
+	"eow@openssh.com": true,
+}
+
+// sshRemoteSessionRequests are the remote's requests on a session channel
+// carried to the sandbox: how its command ended, and those that keep or
+// pace the channel. sshRemoteGlobals are its global requests carried: a
+// keepalive alone, never its host keys (hostkeys-00@openssh.com), which the
+// sandbox can't prove against the session it holds, whose host key is the
+// pool's.
+var (
+	sshRemoteSessionRequests = map[string]bool{
+		"exit-status":           true,
+		"exit-signal":           true,
+		"eow@openssh.com":       true,
+		"keepalive@openssh.com": true,
+		"xon-xoff":              true,
+	}
+	sshRemoteGlobals = map[string]bool{
+		"keepalive@openssh.com": true,
+	}
+)
+
 // sshIdentitySource resolves the SSH keys a client may authenticate to a host
 // with: each authorized against its binding's routes and resolved as a swap
 // is. A key the client holds but may not use there is reported, with why.
@@ -82,13 +114,15 @@ type sshIdentitySource interface {
 	sshSigners(ctx context.Context, clientID, host string) ([]sshIdentitySigner, []sshIdentityRefusal)
 }
 
+// sshIdentitySigner is a key the client may offer, under the binding its
+// audit row names: never its handle, which never leaves the pool.
 type sshIdentitySigner struct {
-	handle, secretID string
-	signer           ssh.Signer
+	bindingID, secretID string
+	signer              ssh.Signer
 }
 
 type sshIdentityRefusal struct {
-	handle, secretID, reason string
+	bindingID, secretID, reason string
 }
 
 type sshTerminator struct {
@@ -201,7 +235,7 @@ func (t *sshTerminator) serve(s *sshSession, client, remote net.Conn) {
 	defer conn.Close()
 	defer upstream.conn.Close()
 	go t.relayGlobal(requests, upstream.conn, func(req *ssh.Request) bool { return t.sandboxGlobal(s, req) })
-	go t.relayGlobal(upstream.requests, conn, func(req *ssh.Request) bool { return req.Type == sshHostKeysUpdate })
+	go t.relayGlobal(upstream.requests, conn, func(req *ssh.Request) bool { return !sshRemoteGlobals[req.Type] })
 	go t.relayChannels(s, channels, upstream.conn, true)
 	go t.relayChannels(s, upstream.channels, conn, false)
 	// Either end going ends the session: the other is closed by the defers,
@@ -295,13 +329,13 @@ func (t *sshTerminator) dialUpstream(s *sshSession, remote net.Conn, user string
 			reason = "the remote did not accept this key"
 		}
 		t.audit.RecordSOCKS(s.record("ssh-auth", accepted, reason, user, func(e *audit.SOCKSEvent) {
-			e.BindingID, e.SecretID = identity.identity.handle, identity.identity.secretID
+			e.BindingID, e.SecretID = identity.identity.bindingID, identity.identity.secretID
 		}))
 	}
 	if err != nil && offered == 0 {
 		for _, refusal := range refusals {
 			t.audit.RecordSOCKS(s.record("ssh-auth", false, refusal.reason, user, func(e *audit.SOCKSEvent) {
-				e.BindingID, e.SecretID = refusal.handle, refusal.secretID
+				e.BindingID, e.SecretID = refusal.bindingID, refusal.secretID
 			}))
 		}
 	}
@@ -392,7 +426,8 @@ func (t *sshTerminator) relayGlobal(in <-chan *ssh.Request, out ssh.Conn, refuse
 
 // relayChannels opens each channel one side opens on the other, with the
 // same type and data, and relays it. fromSandbox says the channels are the
-// sandbox's, whose agent channels and exec requests are judged and recorded.
+// sandbox's, of which a session alone is carried; the remote's are all
+// refused.
 func (t *sshTerminator) relayChannels(s *sshSession, in <-chan ssh.NewChannel, out ssh.Conn, fromSandbox bool) {
 	for incoming := range in {
 		// Every channel the remote opens is for something forwarded to the
@@ -412,11 +447,14 @@ func (t *sshTerminator) relayChannels(s *sshSession, in <-chan ssh.NewChannel, o
 			_ = incoming.Reject(ssh.Prohibited, sshForwardingRefused)
 			continue
 		}
-		go t.relayChannel(s, incoming, out, fromSandbox)
+		go t.relayChannel(s, incoming, out)
 	}
 }
 
-func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out ssh.Conn, fromSandbox bool) {
+// relayChannel carries one of the sandbox's session channels: the requests
+// each side names on it (sshSandboxSessionRequests, sshRemoteSessionRequests),
+// and its data.
+func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out ssh.Conn) {
 	far, farRequests, err := out.OpenChannel(incoming.ChannelType(), incoming.ExtraData())
 	if err != nil {
 		var refused *ssh.OpenChannelError
@@ -431,10 +469,6 @@ func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out
 	if err != nil {
 		_ = far.Close()
 		return
-	}
-	judge := func(*ssh.Request) bool { return true }
-	if fromSandbox {
-		judge = func(req *ssh.Request) bool { return t.sandboxRequest(s, req) }
 	}
 	// A request is answered on the channel it came on, by the direction that
 	// carries it, while the other direction may be closing that channel: a
@@ -485,21 +519,20 @@ func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out
 		_ = to.Close()
 		toAnswers.Unlock()
 	}
-	go pipe(near, far, nearRequests, judge, &nearAnswers, &farAnswers)
-	pipe(far, near, farRequests, func(*ssh.Request) bool { return true }, &farAnswers, &nearAnswers)
+	go pipe(near, far, nearRequests, func(req *ssh.Request) bool { return t.sandboxRequest(s, req) }, &nearAnswers, &farAnswers)
+	pipe(far, near, farRequests, func(req *ssh.Request) bool { return sshRemoteSessionRequests[req.Type] }, &farAnswers, &nearAnswers)
 }
 
-// sandboxRequest judges a request on one of the sandbox's channels: agent
-// forwarding is refused, and a command is recorded before it is carried (the
-// recorder redacts the client's raw values from it).
+// sandboxRequest judges a request on one of the sandbox's channels: only
+// sshSandboxSessionRequests are carried, a command recorded before it is (the
+// recorder redacts the client's raw values from it), and any other is refused
+// and recorded.
 func (t *sshTerminator) sandboxRequest(s *sshSession, req *ssh.Request) bool {
+	if !sshSandboxSessionRequests[req.Type] {
+		t.refuseRequest(s, req.Type)
+		return false
+	}
 	switch req.Type {
-	case sshAgentForwarding:
-		t.audit.RecordSOCKS(s.record("ssh-agent-forwarding", false, "agent forwarding is not available in a discobox", "", nil))
-		return false
-	case sshX11Forwarding:
-		t.audit.RecordSOCKS(s.record("ssh-port-forwarding", false, sshForwardingRefused, "x11", nil))
-		return false
 	case "exec", "subsystem":
 		// A request whose command can't be read is refused, not carried
 		// unrecorded: a remote reading only its leading string would run a
@@ -515,16 +548,32 @@ func (t *sshTerminator) sandboxRequest(s *sshSession, req *ssh.Request) bool {
 }
 
 // sandboxGlobal reports whether a global request of the sandbox's is
-// refused: all but sshSandboxGlobals, and a request for the remote to listen
-// for it (ssh -R) recorded too.
+// refused: all but sshSandboxGlobals, each recorded.
 func (t *sshTerminator) sandboxGlobal(s *sshSession, req *ssh.Request) bool {
 	if sshSandboxGlobals[req.Type] {
 		return false
 	}
 	if req.Type == sshTCPIPForward || req.Type == sshStreamLocalForward {
+		// A request for the remote to listen for the sandbox (ssh -R).
 		t.audit.RecordSOCKS(s.record("ssh-port-forwarding", false, sshForwardingRefused, sshForwardTarget(req.Type, req.Payload), nil))
+		return true
 	}
+	t.refuseRequest(s, req.Type)
 	return true
+}
+
+// refuseRequest records a request of the sandbox's the session does not
+// carry: agent forwarding and X11 forwarding by the rows that name them, and
+// any other by its type.
+func (t *sshTerminator) refuseRequest(s *sshSession, kind string) {
+	switch kind {
+	case sshAgentForwarding:
+		t.audit.RecordSOCKS(s.record("ssh-agent-forwarding", false, "agent forwarding is not available in a discobox", "", nil))
+	case sshX11Forwarding:
+		t.audit.RecordSOCKS(s.record("ssh-port-forwarding", false, sshForwardingRefused, "x11", nil))
+	default:
+		t.audit.RecordSOCKS(s.record("ssh-request", false, "the request is not carried in a discobox", kind, nil))
+	}
 }
 
 // sshForwardTarget is what a forward names, for its audit row: the host and

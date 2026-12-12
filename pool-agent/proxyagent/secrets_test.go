@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy"
 )
@@ -939,6 +941,74 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 	got := doc.Routes["sb-1"]["SENT"]
 	if len(got) != 1 || len(got[0].Lists[0]) != 2 || got[0].Lists[0][1].WebSocket == nil || string(got[0].Lists[0][1].WebSocket.Places[0].When["op"]) != "2" {
 		t.Fatalf("read back %+v, want the WebSocket route in its grant and list", got)
+	}
+}
+
+// SecretsFile keeps SSH routes in a key of their own, which no agent from
+// before SSH routes reads: such an agent knows no ssh field, and would read an
+// ssh=auth route as an open route for HTTP to its hosts. Read as it reads the
+// file, the SSH identity's list is empty, which refuses everything; read as
+// this agent reads it, the route is back in its grant and list. The box is
+// told the identity by its binding, never by its handle.
+func TestSecretsFileKeepsSSHRoutesFromAnOlderReader(t *testing.T) {
+	root := withTestRoot(t)
+	grants := map[string][]secretroute.Grant{"HANDLE": {
+		{Lists: [][]secretroute.Route{parsedRoutes(t, "git.example ssh=auth")}},
+	}}
+	ssh := map[string]sandboxconfig.SSHIdentity{"HANDLE": {PublicKey: "ssh-ed25519 AAAA", BindingID: "sbd_ssh"}}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, grants, nil, ssh); err != nil {
+		t.Fatal(err)
+	}
+	path := root.ProxySecretsFile(testProjectID, testPoolID)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An agent from before SSH routes: it reads routes and the keys set
+	// aside before them, and knows no ssh field.
+	type olderRoute struct {
+		Hosts []string `json:"hosts"`
+	}
+	type olderPlaced map[string]map[string][]struct {
+		Route olderRoute `json:"route"`
+	}
+	var older struct {
+		Routes map[string]map[string][]struct {
+			Lists [][]olderRoute `json:"lists"`
+		} `json:"routes"`
+		BodyRoutes         olderPlaced `json:"bodyRoutes"`
+		WebSocketRoutes    olderPlaced `json:"websocketRoutes"`
+		StrictMethodRoutes olderPlaced `json:"strictMethodRoutes"`
+	}
+	if err := json.Unmarshal(data, &older); err != nil {
+		t.Fatal(err)
+	}
+	held := older.Routes["sb-1"]["HANDLE"]
+	if len(held) != 1 || len(held[0].Lists) != 1 || len(held[0].Lists[0]) != 0 {
+		t.Fatalf("an older reader holds %+v, want one grant whose one list is empty", held)
+	}
+	if len(older.BodyRoutes)+len(older.WebSocketRoutes)+len(older.StrictMethodRoutes) != 0 {
+		t.Fatalf("an older reader finds the SSH route set aside where it reads: %+v", older)
+	}
+	doc, err := readSecretsDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doc.Routes["sb-1"]["HANDLE"]
+	if len(got) != 1 || len(got[0].Lists[0]) != 1 || got[0].Lists[0][0].SSH == nil || got[0].Lists[0][0].Hosts[0] != "git.example" {
+		t.Fatalf("read back %+v, want the SSH route in its grant and list", got)
+	}
+
+	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, ok := identities["sbd_ssh"]
+	if len(identities) != 1 || !ok || identity.PublicKey != "ssh-ed25519 AAAA" || len(identity.Grants) != 1 || identity.Grants[0].Lists[0][0].SSH == nil {
+		t.Fatalf("the box is told %+v, want the identity by its binding, with its SSH route", identities)
+	}
+	if strings.Contains(fmt.Sprint(identities), "HANDLE") {
+		t.Fatalf("the box is told the handle: %+v", identities)
 	}
 }
 

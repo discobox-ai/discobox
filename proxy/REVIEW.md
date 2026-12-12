@@ -514,8 +514,13 @@
   one exec in 80 under `-race` before this (#2158); a single run passes, so
   stress a relay change with `-count`.
 - A terminated SSH session carries only what it names (`sshSessionChannel`,
-  `sshSandboxGlobals`), never what a refusal list leaves out: a channel type
-  or global request carried unread is a path from the box to whatever the
-  remote reaches. Why: port forwards were carried unread past the pool's
-  egress policy until a review asked, and the first refusal, a list of
-  forward types, missed `ssh -w`'s `tun@openssh.com` and X11 (#2158).
+  `sshSandboxGlobals`, `sshSandboxSessionRequests`, `sshRemoteGlobals`,
+  `sshRemoteSessionRequests`), in both directions and at every level
+  (channel, global request, channel request), never what a refusal list
+  leaves out: a channel type or request carried unread is a path from the
+  box to whatever the remote reaches. Why: port forwards were carried unread
+  past the pool's egress policy until a review asked; the first refusal, a
+  list of forward types, missed `ssh -w`'s `tun@openssh.com` and X11; and
+  channel requests stayed on a refusal list after channels moved off one
+  (#2158).
+- An SSH identity's handle never leaves the pool: not in the box's runtime config (keyed by binding id), not in an audit row (`ssh-auth` names `SSHHandles`' binding), and not in an error the box sees. The box reads its own rows, and a handle it holds is a sentinel an earlier release's reader may swap. Why: the handle reached the box twice, through the runtime config and then through the `ssh-auth` rows' `BindingID`, each found in review (#2158).

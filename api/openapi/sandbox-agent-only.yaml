@@ -1437,7 +1437,7 @@ components:
                         type: string
                     type: object
                 sshIdentities:
-                    description: SSH binding handles and public identity metadata.
+                    description: The SSH identities the pool holds for the sandbox, by binding id, with their public keys and route hints. Never a credential or the handle the pool authenticates with.
                     type: object
                     additionalProperties:
                         type: object

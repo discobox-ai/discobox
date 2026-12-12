@@ -1565,19 +1565,26 @@ sequenceDiagram
   of.
 - **Relay.** What is carried is named, and everything else refused: a
   `session` channel the sandbox opens is opened on the remote with the same
-  data; its data, extended data and requests are carried, and a direction's
+  data; its data and extended data are carried, and of its requests those
+  each side's list names: the sandbox's `sshSandboxSessionRequests` (a
+  terminal, environment, shell, command or subsystem, and what steers it)
+  and the remote's `sshRemoteSessionRequests` (exit status or signal, end
+  of writes, keepalive, flow control). A direction's
   EOF is sent once both its data and extended data are done, and its close
   once its requests have been too, so an exit status that follows the last
   data arrives. A channel is closed only once every answer owed on it is
   sent: the other direction may still be carrying the answer to a request
   the close follows. Of the sandbox's global requests only
-  `sshSandboxGlobals` (keepalive, no-more-sessions) are carried; the
-  remote's are, but for `hostkeys-00@openssh.com`. Refused: every other
+  `sshSandboxGlobals` (keepalive, no-more-sessions) are carried, and of the
+  remote's only `sshRemoteGlobals` (keepalive; never
+  `hostkeys-00@openssh.com`). Refused: every other
   channel type the sandbox opens (`direct-tcpip`,
   `direct-streamlocal@openssh.com`, `tun@openssh.com`), every channel the
-  remote opens (`auth-agent@openssh.com`, `forwarded-*`, `x11`), a
-  session's `auth-agent-req@openssh.com` and `x11-req`, and the sandbox's
-  other global requests (`tcpip-forward`, `streamlocal-forward@openssh.com`).
+  remote opens (`auth-agent@openssh.com`, `forwarded-*`, `x11`), every
+  other request of a session's (`auth-agent-req@openssh.com` and `x11-req`
+  among them), and every other global request (`tcpip-forward`,
+  `streamlocal-forward@openssh.com` among the sandbox's). The sandbox's
+  refusals are recorded; the remote's are only answered.
   A forward would carry the sandbox's traffic past the pool's egress policy
   to whatever the remote reaches (`ssh -L`, `-D`, `-w`, `ProxyJump`), or the
   remote's into the sandbox (`ssh -R`, `-X`).
@@ -1590,7 +1597,8 @@ sequenceDiagram
   (`Detail` the command), a request whose command can't be read refused;
   `ssh-agent-forwarding` and `ssh-port-forwarding` (`Detail` the host and
   port or socket path it named, the channel type of another kind, or
-  `x11`), refused. The recorder redacts the client's raw
+  `x11`), refused; `ssh-request` (`Detail` its type), refused, for any
+  other request of the sandbox's the relay does not carry. The recorder redacts the client's raw
   values from every text a SOCKS row keeps (`redactSOCKS`).
 
 ## Host Trust

@@ -258,7 +258,7 @@ func buildFilter(cfg Config) *filter.Filter {
 func swapperConfig(cfg Config) secrets.Config {
 	sentinels := make(map[string][]string, len(cfg.Secrets.Clients))
 	raw := make(map[string][]string, len(cfg.Secrets.Clients))
-	ssh := make(map[string][]string, len(cfg.Secrets.Clients))
+	ssh := make(map[string]map[string]string, len(cfg.Secrets.Clients))
 	generations := make(map[string]map[string]string, len(cfg.Secrets.Clients))
 	exchanges := map[string]bool{}
 	for _, client := range cfg.Secrets.Clients {
