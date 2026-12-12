@@ -205,7 +205,12 @@ file template this server does not recognize fails the start
    26-12-02-744 §4); no row is rewritten, since every row from before is a
    variable's. A database still flagging the judge's agent bindings has its
    index renamed to the successor's instead, which `retireAgentBindings`
-   makes again once the flagged rows are gone.
+   makes again once the flagged rows are gone. After that,
+   `keepRetiredVariableIndexNames` makes both old names again over their
+   successors' columns and condition, so a server of the release before
+   (a rollback, or a rolling upgrade) finds them and leaves them, rather
+   than making the old indexes again over two SSH identities; the drop
+   leaves an index of the old name that already names `ssh_identity`.
    Each step is logged per row and finds nothing once done,
    dropping retired tables and columns (including the pool prepull condition and
    its `poolImages` dirty rows, and the pool bootstrap token table,

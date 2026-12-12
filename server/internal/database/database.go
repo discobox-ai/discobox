@@ -288,6 +288,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := retireCredentialJudge(write); err != nil {
 		return err
 	}
+	// After retireCredentialJudge, whose retireAgentBindings makes the
+	// by-variable successors on a database from the judge's time.
+	if err := keepRetiredVariableIndexNames(write); err != nil {
+		return err
+	}
 	if err := retireSecretGrants(write); err != nil {
 		return err
 	}

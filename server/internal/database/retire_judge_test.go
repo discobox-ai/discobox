@@ -42,6 +42,7 @@ func judgeEraSchema(t *testing.T, db *database.DB) {
 		`ALTER TABLE projects ADD COLUMN judge_sandbox_id text DEFAULT ''`,
 		`ALTER TABLE secret_rejections ADD COLUMN use_id text NOT NULL DEFAULT ''`,
 		`DROP INDEX idx_sandbox_secret_variable`,
+		`DROP INDEX idx_sandbox_secret_env`,
 		`ALTER TABLE sandbox_secrets ADD COLUMN agent_requested numeric NOT NULL DEFAULT false`,
 		`CREATE UNIQUE INDEX idx_sandbox_secret_env ON sandbox_secrets (sandbox_id, env_name, agent_requested)`,
 		`CREATE TABLE credential_verdicts (id text PRIMARY KEY, project_id text)`,
@@ -290,6 +291,11 @@ func TestMigrateRetiresTheCredentialJudge(t *testing.T) {
 		// The variable is unique on the sandbox again, without the flag.
 		if !migrator.HasIndex(&model.SandboxSecret{}, "idx_sandbox_secret_variable") {
 			t.Fatalf("run %d: the variable's uniqueness index is gone", run)
+		}
+		// And its old name is kept over the successor's condition, without
+		// the flag, for a server of the release before.
+		if definition, err := database.IndexDefinition(write, "idx_sandbox_secret_env"); err != nil || !strings.Contains(definition, "ssh_identity") || strings.Contains(definition, "agent_requested") {
+			t.Fatalf("run %d: idx_sandbox_secret_env = %q, %v; want the successor's condition", run, definition, err)
 		}
 	}
 	if err := write.Create(&model.SandboxSecret{

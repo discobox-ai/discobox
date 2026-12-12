@@ -3,6 +3,7 @@ package database_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/discobox-ai/x/gormdb"
@@ -14,16 +15,31 @@ import (
 // The by-variable indexes from before SSH identities are replaced by ones
 // that leave SSH identities out, beside ones keying an SSH identity by its
 // secret (ADR 26-12-02-744 §4): a database that has the old ones, with rows
-// in them, loses them, keeps its rows, and then holds two SSH identities on
-// one target while still refusing two plain bindings, or rows, of one
-// variable.
+// in them, keeps its rows, and then holds two SSH identities on one target
+// while still refusing two plain bindings, or rows, of one variable. The old
+// names stay, over the successors' condition, so a server of the release
+// before finds them and does not make the old indexes again.
 func TestMigrateKeysSSHIdentitiesByTheirSecret(t *testing.T) {
-	ctx := context.Background()
 	db, err := database.New(database.Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	keysSSHIdentitiesByTheirSecret(t, db)
+}
+
+func TestMigrateKeysSSHIdentitiesByTheirSecretOnPostgres(t *testing.T) {
+	db, err := database.New(database.Config{Driver: gormdb.DriverPostgres, DSN: database.PostgresTarget(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	keysSSHIdentitiesByTheirSecret(t, db)
+}
+
+func keysSSHIdentitiesByTheirSecret(t *testing.T, db *database.DB) {
+	t.Helper()
+	ctx := context.Background()
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("initial migrate: %v", err)
 	}
@@ -34,6 +50,8 @@ func TestMigrateKeysSSHIdentitiesByTheirSecret(t *testing.T) {
 		"DROP INDEX idx_secret_binding_ssh_identity",
 		"DROP INDEX idx_sandbox_secret_variable",
 		"DROP INDEX idx_sandbox_secret_ssh_identity",
+		"DROP INDEX idx_secret_binding_plain_use",
+		"DROP INDEX idx_sandbox_secret_env",
 		"ALTER TABLE secret_bindings DROP COLUMN ssh_identity",
 		"ALTER TABLE sandbox_secrets DROP COLUMN ssh_identity",
 		"CREATE UNIQUE INDEX idx_secret_binding_plain_use ON secret_bindings (target_kind, target_id, env_name) WHERE use AND NOT adds",
@@ -54,14 +72,7 @@ func TestMigrateKeysSSHIdentitiesByTheirSecret(t *testing.T) {
 		}
 	}
 	migrator := db.Write.Migrator()
-	for _, gone := range []struct {
-		model any
-		name  string
-	}{{&model.SecretBinding{}, "idx_secret_binding_plain_use"}, {&model.SandboxSecret{}, "idx_sandbox_secret_env"}} {
-		if migrator.HasIndex(gone.model, gone.name) {
-			t.Fatalf("%s survived the upgrade", gone.name)
-		}
-	}
+	keptNames(t, db)
 	for _, made := range []struct {
 		model any
 		name  string
@@ -109,4 +120,64 @@ func TestMigrateKeysSSHIdentitiesByTheirSecret(t *testing.T) {
 	if err := db.Write.Create(row("ss-gh-2", "sec-other", "GH_TOKEN", false)).Error; err == nil {
 		t.Fatal("a second row of one variable on one discobox was stored")
 	}
+
+	// A server of the release before, started now in a rollback: its
+	// AutoMigrate finds both names, and so makes neither old index again
+	// over the two SSH identities above.
+	keptNames(t, db)
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate with two SSH identities on one discobox: %v", err)
+	}
+	keptNames(t, db)
+}
+
+// keptNames fails unless both retired by-variable index names are there,
+// each over its successor's condition, which leaves SSH identities out.
+func keptNames(t *testing.T, db *database.DB) {
+	t.Helper()
+	migrator := db.Write.Migrator()
+	for _, kept := range []struct {
+		model any
+		name  string
+	}{{&model.SecretBinding{}, "idx_secret_binding_plain_use"}, {&model.SandboxSecret{}, "idx_sandbox_secret_env"}} {
+		if !migrator.HasIndex(kept.model, kept.name) {
+			t.Fatalf("no %s after the upgrade: a server of the release before would make it again, over every row", kept.name)
+		}
+		definition, err := database.IndexDefinition(db.Write, kept.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(definition, "ssh_identity") {
+			t.Fatalf("%s = %q; want the successor's condition, which leaves SSH identities out", kept.name, definition)
+		}
+	}
+}
+
+// A server of the release before, run on an upgraded database that held no
+// SSH identity yet, may have made an old index again over every row, as
+// AutoMigrate does once the name is gone: the next upgrade replaces it.
+func TestMigrateReplacesAnOldVariableIndexMadeAgain(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.New(database.Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("initial migrate: %v", err)
+	}
+	for _, stmt := range []string{
+		"DROP INDEX idx_secret_binding_plain_use",
+		"DROP INDEX idx_sandbox_secret_env",
+		"CREATE UNIQUE INDEX idx_secret_binding_plain_use ON secret_bindings (target_kind, target_id, env_name) WHERE use AND NOT adds",
+		"CREATE UNIQUE INDEX idx_sandbox_secret_env ON sandbox_secrets (sandbox_id, env_name)",
+	} {
+		if err := db.Write.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	keptNames(t, db)
 }
