@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/coder/websocket"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec/ghostsnp"
 )
 
 // DataStream is a terminal block's output as a data connection carries it,
@@ -19,6 +22,8 @@ type DataStream struct {
 	filter apcFilter
 	// opened is set once the snapshot has been passed.
 	opened bool
+	// rest is what a message held past the snapshot's end.
+	rest []byte
 }
 
 // RunData is a run's own data stream: a data connection to its block, opened
@@ -105,22 +110,83 @@ func DialData(ctx context.Context, socket, ticket string) (*DataStream, error) {
 	return &DataStream{conn: conn, filter: apcFilter{prefix: fmt.Appendf(nil, "\x1b_rex1;%d;", nonce)}}, nil
 }
 
+// Snapshot decodes the snapshot the stream opens with, the terminal as it was
+// when the connection was made; Read then returns the output after it. It is
+// called before the first Read, or not at all. A snapshot that cannot be
+// decoded is still passed, where its framing holds, and Read goes on.
+func (d *DataStream) Snapshot(ctx context.Context, opts ghostsnp.Options) (*ghostsnp.Snapshot, error) {
+	if d.opened {
+		return nil, errors.New("the stream's snapshot has been read")
+	}
+	d.opened = true
+	return ghostsnp.Decode(&messageReader{ctx: ctx, stream: d}, opts)
+}
+
+// Skip passes the snapshot the stream opens with, leaving Read to return the
+// output after it. Read does so itself, so it is called only by a caller that
+// needs to know the connection has got that far.
+func (d *DataStream) Skip(ctx context.Context) error {
+	if d.opened {
+		return nil
+	}
+	d.opened = true
+	first, err := d.message(ctx)
+	if err != nil {
+		return err
+	}
+	d.rest = first
+	if !bytes.HasPrefix(first, []byte(ghostsnp.Magic)) {
+		return nil
+	}
+	// A snapshot is as long as the scrollback makes it, over as many
+	// messages.
+	if err := ghostsnp.Skip(&messageReader{ctx: ctx, stream: d}); err != nil {
+		return fmt.Errorf("pass the block's snapshot: %w", err)
+	}
+	return nil
+}
+
 // Read returns the next of the program's output, which may be empty when a
 // message held only rex's own.
 func (d *DataStream) Read(ctx context.Context) ([]byte, error) {
-	for {
-		_, data, err := d.conn.Read(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !d.opened {
-			d.opened = true
-			if bytes.HasPrefix(data, []byte("GHOSTSNP")) {
-				continue
-			}
-		}
+	if err := d.Skip(ctx); err != nil {
+		return nil, err
+	}
+	if len(d.rest) > 0 {
+		data := d.rest
+		d.rest = nil
 		return d.filter.write(data), nil
 	}
+	data, err := d.message(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return d.filter.write(data), nil
+}
+
+func (d *DataStream) message(ctx context.Context) ([]byte, error) {
+	_, data, err := d.conn.Read(ctx)
+	return data, err
+}
+
+// messageReader reads the stream's messages as bytes, leaving what it has not
+// been asked for in the stream.
+type messageReader struct {
+	ctx    context.Context //nolint:containedctx // Lives as long as the one decode it serves.
+	stream *DataStream
+}
+
+func (r *messageReader) Read(p []byte) (int, error) {
+	for len(r.stream.rest) == 0 {
+		data, err := r.stream.message(r.ctx)
+		if err != nil {
+			return 0, err
+		}
+		r.stream.rest = data
+	}
+	n := copy(p, r.stream.rest)
+	r.stream.rest = r.stream.rest[n:]
+	return n, nil
 }
 
 // Close ends the data connection.
