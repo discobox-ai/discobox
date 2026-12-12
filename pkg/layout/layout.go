@@ -424,7 +424,7 @@ func (r Root) ProxyAuditDB(projectID, poolID string) string {
 }
 
 // ProxySSHKnownHosts is the pool proxy's record of the host keys of the SSH
-// remotes its sandboxes reach, recorded on first use (ADR 26-12-02-744 §5).
+// remotes its sandboxes reach, recorded on first use (ADR 26-12-12-398 §5).
 func (r Root) ProxySSHKnownHosts(projectID, poolID string) string {
 	return r.join(r.ProxyPool(projectID, poolID), "ssh_known_hosts")
 }

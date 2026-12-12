@@ -11,7 +11,7 @@ import (
 
 // The box trusts the pool's SSH CA for every host, which is how its SSH
 // accepts the certificates of the sessions the pool terminates (ADR
-// 26-12-02-744 §§2, 5). A document with no CA writes the file empty, so a
+// 26-12-12-398 §§2, 5). A document with no CA writes the file empty, so a
 // CA the pool no longer sends is not left trusted.
 func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 	dir := t.TempDir()
@@ -51,7 +51,7 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 }
 
 // The sources' SSH aliases and the host keys the client knows for them are
-// written with the other SSH files, by the intake alone (ADR 26-12-02-744 §3).
+// written with the other SSH files, by the intake alone (ADR 26-12-12-398 §3).
 // What is not a plain token, or not one known_hosts line, is left out.
 func TestSSHFilesCarryTheSourcesAliasesAndHostKeys(t *testing.T) {
 	const key = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"

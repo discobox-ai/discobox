@@ -166,7 +166,7 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 	}
 	next.Agent = sandboxconfig.RuntimeAgent{ControlPlanePower: r.handsOverPower(sandboxID, recorded)}
 	// The SSH part of the document, its identities and the proxy's SSH CA,
-	// goes only to an agent that said it takes it (ADR 26-12-02-744): an
+	// goes only to an agent that said it takes it (ADR 26-12-12-398): an
 	// older one's decoder refuses a field it does not know. Until this
 	// agent's first poll says, the record's own answer stands.
 	takes, known := r.sshIdentitiesTaken.Load(sandboxID)

@@ -62,7 +62,7 @@ type poolAgentClient struct {
 	// sandbox's origin/HEAD is left unset as before.
 	takesDefaultBranch bool
 	// takesSourceSSH is whether it declared it takes a git source's ssh
-	// block (model.Pool.SourceSSH, ADR 26-12-02-744 §3): any other is sent
+	// block (model.Pool.SourceSSH, ADR 26-12-12-398 §3): any other is sent
 	// none, since its decoder refuses a field it does not know.
 	takesSourceSSH bool
 	// takesListAge is whether it declared it takes a pool-sync's
@@ -88,7 +88,7 @@ type poolAgentClient struct {
 // (model.Pool.SentinelWebSocket, ADR 26-11-06-442); and of a grant, the
 // binding and revision that mark it (model.Pool.SentinelGrantMarks, ADR
 // 26-12-04-514 §2); and a route's ssh block with the sandbox's SSH
-// identities (model.Pool.SentinelSSH, ADR 26-12-02-744 §§4-5). An agent is sent no route with a block it has not
+// identities (model.Pool.SentinelSSH, ADR 26-12-12-398 §§4-5). An agent is sent no route with a block it has not
 // declared, and no grant mark, since its decoder refuses a field it does not
 // know, and no form place it has not, since it holds a route naming one as a
 // route it cannot read.

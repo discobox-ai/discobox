@@ -15,7 +15,7 @@ import (
 
 // sshFiles are the box's SSH client files, every one of /run/discobox/ssh:
 // what the document decides — the pool's SSH CA, trusted for every host (ADR
-// 26-12-02-744 §§2, 5); the route hosts of the identities the pool holds for
+// 26-12-12-398 §§2, 5); the route hosts of the identities the pool holds for
 // it, which discobox-ssh-proxy reads to say when there is no key for a host
 // (§8); and the raw key files its SSH offers itself (§7) — and what the
 // bootstrap's sources carry (§3): each SSH alias's Host block, and the host

@@ -852,13 +852,13 @@ type Pool struct {
 	// it is sent none: its decoder refuses a field it does not know.
 	SourceDefaultBranch bool `gorm:"column:source_default_branch;not null;default:false" json:"-"`
 	// SourceSSH is whether the pool's agent takes a git source's ssh block
-	// (its alias and the client's known host keys, ADR 26-12-02-744 §3),
+	// (its alias and the client's known host keys, ADR 26-12-12-398 §3),
 	// declared on every status report. A pool whose agent has not declared
 	// it is sent none: its decoder refuses a field it does not know. It is
 	// read when a sandbox is created, so a change of it resends nothing.
 	SourceSSH bool `gorm:"column:source_ssh;not null;default:false" json:"-"`
 	// SentinelSSH is whether the pool's agent takes a sandbox's SSH
-	// identities and a sentinel route's ssh block (ADR 26-12-02-744 §§4-5),
+	// identities and a sentinel route's ssh block (ADR 26-12-12-398 §§4-5),
 	// declared on every status report. A pool whose agent has not declared it
 	// is sent neither: its decoder refuses a field it does not know, and its
 	// proxy authenticates with no key, so leaving them out only narrows. They
@@ -2486,7 +2486,7 @@ const PrefixSecretBinding = "bind"
 // on under a delegation records it as ParentID, is held to its routes and its
 // expiry too, and goes with it. An addition (Adds) stacks on the plain use
 // binding of its variable rather than shadowing it (ADR 26-11-03-329).
-// A use of an SSH key by sentinel is an SSH identity (ADR 26-12-02-744 §4):
+// A use of an SSH key by sentinel is an SSH identity (ADR 26-12-12-398 §4):
 // it delivers no variable, so it fills a slot of its own secret instead
 // (UseSlot).
 type SecretBinding struct {

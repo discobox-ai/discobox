@@ -90,7 +90,7 @@ flowchart LR
   `ShapeUse` is the one owner of what a use delivers in, and every writer —
   create, update, a create's bindings, an approval, an import — calls it. A
   use of an SSH key by sentinel is an **SSH identity** (`SSHIdentity`, ADR
-  26-12-02-744 §4): no variable (`EnvName` empty; one named is not kept), never
+  26-12-12-398 §4): no variable (`EnvName` empty; one named is not kept), never
   raw, refused for a key with a passphrase. Every other use names a variable
   matching `services.EnvVarNamePattern` and not one the discobox runs on
   (`services.RefuseRuntimeEnvVar` over `sandboxconfig.RuntimeEnvVar`: `PATH`,
@@ -502,7 +502,7 @@ the environment variable namespace, on its binding and its assignment row
 (`ssh_identity` on both). Its private key resolves only for SSH
 authentication under a standing binding and an SSH route, to the pool's
 proxy, which authenticates with it when it terminates the sandbox's SSH (ADR
-26-12-02-744 §5). An explicitly approved raw-file binding delivers the key to
+26-12-12-398 §5). An explicitly approved raw-file binding delivers the key to
 a file, for a key the pool can't use (one with a passphrase) or a session it
 doesn't terminate. A secret's routes fit its kind (`checkSecretRouteKinds`,
 on create and update): an SSH key's are SSH routes (`ssh=auth`), and no other

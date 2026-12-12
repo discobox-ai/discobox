@@ -7,7 +7,7 @@ import (
 
 // The pool's SSH CA reaches only an agent that says it takes the SSH part of
 // the document, as its identities do: an older agent's decoder refuses a
-// field it does not know (ADR 26-12-02-744). Until the poll says, the
+// field it does not know (ADR 26-12-12-398). Until the poll says, the
 // record's own answer stands.
 func TestSSHCAIsSentOnlyToAnAgentThatTakesIt(t *testing.T) {
 	r := runtimeConfigTestRuntime(t)

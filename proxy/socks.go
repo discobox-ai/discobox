@@ -28,7 +28,7 @@ type socksProxy struct {
 	audit  *audit.Recorder
 	rule   *socksRule
 	dial   func(ctx context.Context, addr string) (net.Conn, error)
-	// ssh terminates the SSH sessions SOCKS carries (ADR 26-12-02-744 §5).
+	// ssh terminates the SSH sessions SOCKS carries (ADR 26-12-12-398 §5).
 	ssh *sshTerminator
 }
 

@@ -12,7 +12,7 @@ var sshIdentification = []byte("SSH-")
 // sniffSSH reads the first bytes each end of a SOCKS connection sends, and
 // reports whether it carries SSH: the client opening with an identification
 // string, or the server doing so while the client is still silent (ADR
-// 26-12-02-744 §5). The server's word is enough: a client that reads the
+// 26-12-12-398 §5). The server's word is enough: a client that reads the
 // server's identification before sending its own (ssh-keyscan, a banner
 // probe) is otherwise never answered, since what the server sent is held
 // here. The pool sends the client its own identification once it terminates.

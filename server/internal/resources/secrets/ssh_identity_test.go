@@ -55,7 +55,7 @@ func bindSSHKey(ctx context.Context, svc *resourcesecrets.Service, name string) 
 }
 
 // An SSH identity fills a slot of its own key and delivers no variable (ADR
-// 26-12-02-744 §4): one discobox holds two keys at once, each once, and
+// 26-12-12-398 §4): one discobox holds two keys at once, each once, and
 // nothing names a variable or a marker for either.
 func TestTwoSSHIdentitiesHoldOneDiscobox(t *testing.T) {
 	ctx := testPrincipalContext()

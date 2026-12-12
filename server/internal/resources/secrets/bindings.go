@@ -188,7 +188,7 @@ const sshKeyVariablePrefix = "SSH_KEY_"
 // ShapeUse is the one owner of what a binding's use delivers in, from its
 // secret's type, its use and raw delivery, and the variable named for it;
 // every writer of a binding calls it before checkBindingShape. A use of an
-// SSH key by sentinel is an SSH identity (ADR 26-12-02-744 §4): the pool's
+// SSH key by sentinel is an SSH identity (ADR 26-12-12-398 §4): the pool's
 // proxy authenticates with the key, the discobox is given no variable, so
 // none is kept, and the binding fills a slot of its own key
 // (model.UseSlot). Every other use is delivered in the variable named. A

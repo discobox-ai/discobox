@@ -14,7 +14,7 @@ import (
 
 // The by-variable indexes from before SSH identities are replaced by ones
 // that leave SSH identities out, beside ones keying an SSH identity by its
-// secret (ADR 26-12-02-744 §4): a database that has the old ones, with rows
+// secret (ADR 26-12-12-398 §4): a database that has the old ones, with rows
 // in them, keeps its rows, and then holds two SSH identities on one target
 // while still refusing two plain bindings, or rows, of one variable. The old
 // names stay, over the successors' condition, so a server of the release

@@ -319,7 +319,7 @@ type Config struct {
 	// is resolved by, to hand it over and to watch its requests for.
 	Raw map[string][]string
 	// SSHHandles maps client (sandbox) ID to the handles of its SSH
-	// identities (ADR 26-12-02-744 §4), each to the binding it is recorded
+	// identities (ADR 26-12-12-398 §4), each to the binding it is recorded
 	// under. A handle is never written where the sandbox reads: an audit row
 	// names the binding.
 	SSHHandles map[string]map[string]string

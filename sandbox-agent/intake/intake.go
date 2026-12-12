@@ -132,7 +132,7 @@ type Config struct {
 	Activate Activator
 	// Sources are the bootstrap's sources, whose SSH aliases and the host
 	// keys the client knows for them are written with the SSH files (ADR
-	// 26-12-02-744 §3). The bootstrap is static, so they are given once.
+	// 26-12-12-398 §3). The bootstrap is static, so they are given once.
 	Sources []sandboxconfig.Source
 }
 

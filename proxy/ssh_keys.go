@@ -9,7 +9,7 @@ import (
 
 // sshSwapperKeys are a client's SSH keys as the swapper holds them: each
 // identity's handle authorized against its binding's SSH routes for the host,
-// then its key resolved through the swap cache (ADR 26-12-02-744 §4).
+// then its key resolved through the swap cache (ADR 26-12-12-398 §4).
 type sshSwapperKeys struct {
 	swapper *secrets.Swapper
 }

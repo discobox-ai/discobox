@@ -38,7 +38,7 @@ func runSSHProxy(args []string) int {
 	}
 	defer conn.Close()
 	// A host dialed directly never reaches the pool, whose keys it cannot
-	// use (ADR 26-12-02-744 §7): asking for one would change nothing.
+	// use (ADR 26-12-12-398 §7): asking for one would change nothing.
 	if viaPool {
 		warnSSHIdentity(args[0])
 	}

@@ -18,7 +18,7 @@ import (
 )
 
 // sshKnownHosts is the pool's own record of SSH remotes' host keys (ADR
-// 26-12-02-744 §5): the first key a remote shows for a host and port is
+// 26-12-12-398 §5): the first key a remote shows for a host and port is
 // recorded, and a different one later is refused, as OpenSSH's accept-new.
 // It is kept in an OpenSSH known_hosts file when path is set, which two
 // proxies of the pool share across a handover: a key the memory does not

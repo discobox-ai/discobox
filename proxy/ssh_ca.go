@@ -26,7 +26,7 @@ func sshCAPaths(dir string) (keyPath, publicPath string) {
 
 // ensureSSHCA creates or loads the pool's SSH CA, the key every host
 // certificate the proxy presents to a terminated SSH session is signed with
-// (ADR 26-12-02-744 §5). A sandbox trusts its public half as
+// (ADR 26-12-12-398 §5). A sandbox trusts its public half as
 // "@cert-authority *". Unlike the X.509 CAs it has no validity of its own, so
 // it is never reissued: a new one would be refused by every running sandbox
 // until its runtime config caught up.

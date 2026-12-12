@@ -154,7 +154,7 @@ Dockerfile line and the install path, which are discobox's, stay behind.
 
 `request --ssh --hosts HOST` requests an SSH key the pool authenticates with
 on the sandbox's behalf when it terminates the sandbox's SSH to HOST (ADR
-26-12-02-744). Use `--route 'HOST ssh=auth'` to write an SSH route
+26-12-12-398). Use `--route 'HOST ssh=auth'` to write an SSH route
 explicitly. The server resolves the routes. `audit --socks` reads SOCKS
 connection outcomes and, for SSH the pool terminated, the remote's host-key
 check, each key offered, and each command run, with the same filters as the

@@ -448,11 +448,11 @@ type AgentDeclarations struct {
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
-	// SourceSSH: it takes a git source's ssh block (ADR 26-12-02-744 §3). It
+	// SourceSSH: it takes a git source's ssh block (ADR 26-12-12-398 §3). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceSSH bool
 	// SSH: it takes a sandbox's SSH identities and a route's ssh block (ADR
-	// 26-12-02-744 §§4-5). They ride with the sentinels, so a change of it
+	// 26-12-12-398 §§4-5). They ride with the sentinels, so a change of it
 	// sends them again.
 	SSH bool
 	// PoolSyncListAge: it takes a pool-sync's knownPoolsAgeMs (#1643). It is

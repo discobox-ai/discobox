@@ -206,7 +206,7 @@ type Harness struct {
 }
 
 // SecretBinding is one use of a named secret: in an environment variable, or
-// as an SSH identity, which delivers none (ADR 26-12-02-744 §4).
+// as an SSH identity, which delivers none (ADR 26-12-12-398 §4).
 //
 // SSHIdentity and Raw were added without a format version, as Tags was: an
 // older reader ignores them, skips an SSH identity, which names no variable,

@@ -459,7 +459,7 @@ answers it; whether it enforces a route's methods strictly
 without which `poolRouteLists` drops POST from each method-scoped route, and
 upgrade redelivers the sentinels of such pools once; and whether it takes a
 sandbox's SSH identities and a route's `ssh` block (`sentinelSSH`,
-`Pool.SentinelSSH`, ADR 26-12-02-744 §§4-5), without which its sandboxes are
+`Pool.SentinelSSH`, ADR 26-12-12-398 §§4-5), without which its sandboxes are
 sent neither and no route with one. A git source's `ssh` block is its own
 declaration (`sourceSSH`, `Pool.SourceSSH`), read when a sandbox is created.
 It also declares whether it takes a

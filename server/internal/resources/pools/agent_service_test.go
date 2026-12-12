@@ -1101,7 +1101,7 @@ func TestAReportOfStrictMethodsResendsItsSentinels(t *testing.T) {
 
 // An agent that now takes SSH identities and a route's ssh block is recorded
 // as taking them, and sent its sandboxes' sentinels again, with them (ADR
-// 26-12-02-744 §§4-5): an agent upgraded in place over running sandboxes is
+// 26-12-12-398 §§4-5): an agent upgraded in place over running sandboxes is
 // otherwise sent none until some other change pushes.
 func TestAReportThatAnAgentTakesSSHResendsItsSentinels(t *testing.T) {
 	svc, _ := newAgentServiceTestFixture(t)

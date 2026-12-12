@@ -43,7 +43,7 @@ type Config struct {
 	// are runtime policy: ApplyConfig replaces them whole.
 	Trusts []HostTrust
 	// SSHKnownHostsPath is the file the proxy records SSH remotes' host keys
-	// in, on first use, for the sessions it terminates (ADR 26-12-02-744 §5).
+	// in, on first use, for the sessions it terminates (ADR 26-12-12-398 §5).
 	// Empty keeps the record in memory, for the life of the proxy.
 	SSHKnownHostsPath string
 
@@ -112,7 +112,7 @@ type SecretClient struct {
 	Sentinels []string
 	// SSHHandles are the handles of the client's SSH identities, each to the
 	// binding it is recorded under, which is what an audit row names: the
-	// handle never leaves the pool (ADR 26-12-02-744 §4).
+	// handle never leaves the pool (ADR 26-12-12-398 §4).
 	SSHHandles map[string]string
 	Raw        []string
 	// Generations is the current value generation of each sentinel, as the

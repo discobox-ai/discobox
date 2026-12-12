@@ -1505,7 +1505,7 @@ unread. `ClientSOCKSAudit` reads one client's SOCKS rows in process, as
 ## SSH Termination
 
 The proxy terminates SSH on a SOCKS connect as it terminates TLS on a
-`CONNECT` ([ADR 26-12-02-744](../docs/adr/26-12-02-744-a-box-reaches-ssh-remotes-through-its-pools-socks-proxy-which-terminates-ssh.md)
+`CONNECT` ([ADR 26-12-12-398](../docs/adr/26-12-12-398-a-box-reaches-ssh-remotes-through-its-pools-socks-proxy-which-terminates-ssh.md)
 §5). The sandbox's SSH reaches it through `discobox-ssh-proxy`
 ([sandbox-agent](../sandbox-agent/DESIGN.md)).
 

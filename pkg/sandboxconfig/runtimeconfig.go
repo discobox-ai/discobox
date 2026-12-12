@@ -147,7 +147,7 @@ type RuntimeProxy struct {
 	MITMCA string `json:"mitmCa"`
 	// SSHCA is the pool's SSH CA, one authorized_keys line: the key the host
 	// certificates of the SSH sessions the pool terminates are signed with,
-	// which the sandbox trusts for every host (ADR 26-12-02-744 §5). Empty
+	// which the sandbox trusts for every host (ADR 26-12-12-398 §5). Empty
 	// from a pool that terminates no SSH.
 	SSHCA string `json:"sshCa,omitempty"`
 	// ClientCert and ClientKey are this sandbox's PEM client keypair, its

@@ -884,7 +884,7 @@ func TestImportRefusesAnArchiveWithNoPlatformOnAPoolOfAnotherOS(t *testing.T) {
 }
 
 // An SSH identity travels as one, naming no variable and no marker, and a
-// raw-file SSH key travels marked raw (ADR 26-12-02-744 §4). An import
+// raw-file SSH key travels marked raw (ADR 26-12-12-398 §4). An import
 // recreates each as a person's create would, but never raw: the archive's
 // raw one comes back as its key's SSH identity, with a warning saying how a
 // person hands the value over again (ADR 26-10-27-840).

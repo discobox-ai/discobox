@@ -191,7 +191,7 @@ older agent's decoder would refuse — the sentinel shapes
 ([Agent Credentials](#agent-credentials)) and a git source's `defaultBranch`
 (`sourceDefaultBranch`, #245), which it forwards into `sandbox.json` for the
 sandbox's `origin/HEAD`, a git source's `ssh` block (`sourceSSH`, ADR
-26-12-02-744 §3), and a pool-sync's list age (`poolSyncListAge`,
+26-12-12-398 §3), and a pool-sync's list age (`poolSyncListAge`,
 `pool-sync` in [Sandbox State Channel](#sandbox-state-channel)) — so a control plane sends each only to an
 agent that declared it. The same platform is the runtime's
 (`DockerSandboxRuntimeConfig.Platform`), and every path the runtime names inside
@@ -3315,7 +3315,7 @@ flowchart LR
   handles (`secretsDoc.SSH`), sent only to an agent that declares
   `sentinelSSH`, as is a route's `ssh` block. The proxy gets each sandbox's handles
   (`SecretClient.SSHHandles`) and authenticates to SSH remotes with them
-  itself when it terminates the sandbox's SSH (ADR 26-12-02-744 §5). Private
+  itself when it terminates the sandbox's SSH (ADR 26-12-12-398 §5). Private
   keys resolve into the proxy's cache through the existing scoped
   control-plane resolver. The pool sends a capable sandbox only the public
   identities and their SSH route grants, for its hints and raw key files, and

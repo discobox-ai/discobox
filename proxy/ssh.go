@@ -19,7 +19,7 @@ import (
 )
 
 // The pool terminates SSH on a SOCKS connection, as it terminates TLS on a
-// CONNECT (ADR 26-12-02-744 §5): to the sandbox it is the server, with a host
+// CONNECT (ADR 26-12-12-398 §5): to the sandbox it is the server, with a host
 // certificate its SSH CA signs for the name the sandbox dialed; to the remote
 // it is the client, checking the remote's host key against its own record
 // and authenticating with the sandbox's bound SSH keys. Everything after
@@ -45,7 +45,7 @@ const (
 )
 
 // A terminated session carries only what is the session's own (ADR
-// 26-12-02-744 §5): the sandbox's session channels and the global requests
+// 26-12-12-398 §5): the sandbox's session channels and the global requests
 // that keep a connection, nothing it does not name. Every forward is refused:
 // one would carry the sandbox's traffic past the pool's egress policy to
 // whatever the remote can reach (ssh -L, -D, -w, and ProxyJump), or bring
@@ -258,7 +258,7 @@ type sshUpstream struct {
 // client's SSH keys for the host. Its error is what the sandbox is told.
 //
 // The keys are resolved only once the remote's host key has been checked
-// (ADR 26-12-02-744 §5), and a row records each key that was offered to the
+// (ADR 26-12-12-398 §5), and a row records each key that was offered to the
 // remote, accepted or not: x/crypto offers keys in turn and stops at the
 // first the remote accepts, so a key after it is never offered and has no
 // row. A key the client holds but may not use there is recorded only when no
