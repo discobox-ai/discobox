@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"gorm.io/gorm"
 
@@ -21,6 +23,14 @@ import (
 )
 
 func newTestService(t *testing.T) *resourcesecrets.Service {
+	t.Helper()
+	svc, _ := newTestServiceWithStore(t)
+	return svc
+}
+
+// newTestServiceWithStore is newTestService with the store it reads, for a
+// test that writes what the service only reads (a pool's plan report).
+func newTestServiceWithStore(t *testing.T) (*resourcesecrets.Service, *store.Store) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -44,7 +54,8 @@ func newTestService(t *testing.T) *resourcesecrets.Service {
 		t.Fatalf("create project: %v", err)
 	}
 
-	return resourcesecrets.NewService(store.New(db.Write, db.Read), testMember(t, db.Write))
+	st := store.New(db.Write, db.Read)
+	return resourcesecrets.NewService(st, testMember(t, db.Write)), st
 }
 
 func testPrincipalContext() context.Context {
@@ -401,4 +412,57 @@ func testMember(t *testing.T, db *gorm.DB) *cluster.Member {
 	}
 	t.Cleanup(member.Leave)
 	return member
+}
+
+func TestPlanUsageIsOnlyTheCurrentValues(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newTestServiceWithStore(t)
+	secret, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name:  "harness",
+		Type:  serverapi.CreateSecretBodyTypeToken,
+		Value: serverapi.SecretValue{Token: serverapi.NewOptString("first-login")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func(at time.Time, utilization float64) {
+		t.Helper()
+		plan := modelusage.Plan{SecretID: secret.ID, ObservedAt: at, Windows: []modelusage.PlanWindow{{Name: "5h", Utilization: utilization}}}
+		if err := st.RecordSecretPlan(ctx, "project-1", plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := func() (*model.SecretPlan, *model.SecretPlan) {
+		t.Helper()
+		got, err := svc.GetSecret(ctx, "project-1", secret.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := svc.ListSecrets(ctx, "project-1")
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("list = %+v, %v", listed, err)
+		}
+		return got.PlanUsage, listed[0].PlanUsage
+	}
+
+	observe(time.Now(), 0.9)
+	if got, listed := served(); got == nil || listed == nil || got.Windows[0].Utilization != 0.9 {
+		t.Fatalf("plan usage = %+v / %+v, want the first login's windows", got, listed)
+	}
+
+	// Another login's value: the windows the first one reported describe an
+	// account this secret no longer holds, even as a pool sends them again.
+	if _, err := svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
+		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("second-login")}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, listed := served(); got != nil || listed != nil {
+		t.Fatalf("plan usage = %+v / %+v, want none once the value is replaced", got, listed)
+	}
+
+	observe(time.Now().Add(time.Second), 0.1)
+	if got, listed := served(); got == nil || listed == nil || listed.Windows[0].Utilization != 0.1 {
+		t.Fatalf("plan usage = %+v / %+v, want the second login's windows", got, listed)
+	}
 }
