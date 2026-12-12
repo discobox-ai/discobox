@@ -318,7 +318,7 @@ TASK is since the box's latest send. Nothing counted is `-` (`ls`) or `·`
 (console), never `0`. `-o json` carries `usage` whole. They are tokens, not
 money.
 
-`secret ls`'s PLAN column, and `secret get`'s PLAN USAGE, are the plan
+`secret ls`'s and `secret get`'s PLAN USAGE are the plan
 windows the newest response that spent the secret reported, with their age
 (`secretPlanColumn`): the account's, never divided among boxes.
 `admin audit http`'s TOKENS column and `audit get`'s `tokens` and
