@@ -20,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"gorm.io/gorm"
 )
@@ -321,17 +322,17 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		if pending := (*SnapshotPendingError)(nil); errors.As(err, &pending) {
 			return r.awaitSnapshot(ctx, sandbox, generation, pending.Reason)
 		}
-		if errors.Is(err, ErrPoolAgentUnsupported) {
-			// The pool's agent is older than this server, which is the window
-			// of an upgrade: the server restarts first and the pool's agent is
-			// replaced after it. Settling here latched a failure no later
-			// reconcile looked at again, so a sandbox re-pinned in that window
-			// stayed failed once its pool had caught up. Say why it waits, and
-			// leave the generation unobserved and the state as it was: the
-			// engine retries the create with backoff, and the first one the
-			// pool's new agent takes converges it. The state is kept so a
-			// sandbox that has never run is still started by that create. Create failures use the reconcile error field. Unanswered
-			// teardowns record their retry cause separately.
+		if createNotAnswered(err) {
+			// The pool did not take the create: its agent is older than this
+			// server, or it is not reachable and has never registered. Settling here latched a failure
+			// no later reconcile looked at again, so the sandbox stayed failed
+			// once its pool answered. Say why it waits, and leave the
+			// generation unobserved and the state as it was: the engine
+			// retries the create with backoff, with no ceiling, and the first
+			// one the pool takes converges it. The state is kept so a sandbox
+			// that has never run is still started by that create. Create
+			// failures use the reconcile error field. Unanswered teardowns
+			// record their retry cause separately.
 			sandbox.RecordFailure(sandbox.State, err.Error(), "")
 			if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
 				return reconcile.Result{}, updateErr
@@ -453,6 +454,22 @@ func (r *SandboxReconciler) retryPoolComingBack(ctx context.Context, sb *model.S
 	}
 	slog.WarnContext(ctx, "sandbox create waits for its pool to come back; retrying", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "waitingSince", since, "error", err)
 	return true
+}
+
+// createNotAnswered is whether a create failed without the pool taking it, so
+// it is retried with no ceiling rather than settled: the pool's agent is older
+// than this server (the window of an upgrade, in which the server restarts
+// first and the pool's agent is replaced after it), or the pool is not
+// reachable and has never registered. A pool that has served before is
+// PoolComingBack instead, which retryPoolComingBack retries under
+// createPoolWaitCap, however unreachable its agent. Each wait holds a reconcile
+// slot, which is why the sandbox type's slots are partitioned by pool
+// (Service.RegisterJobs, ADR 26-12-10-666).
+func createNotAnswered(err error) bool {
+	if errors.Is(err, ErrPoolAgentUnsupported) {
+		return true
+	}
+	return errors.Is(err, sandbox.ErrPoolNotReachable) && !errors.As(err, new(*PoolComingBack))
 }
 
 // failureReason classifies a failed reconcile for the client that has to act on

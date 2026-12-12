@@ -102,16 +102,27 @@
   (`ErrPoolAgentUnsupported`) or an ended context is no answer: return the
   error unsettled so the engine retries (`teardownNotAnswered`). A pool is
   unreachable after every server restart, and an archive settled there stayed
-  `error` for good (#1043). Create is not a teardown: it already waits up to
-  `poolAgentWaitCeiling` for its host and then settles, by design
-  (`server/providers/DESIGN.md`), with two exceptions. It waits on an older
-  agent. A wait that ran out on a pool that has served before
-  (`PoolComingBack`) is retried unsettled, with no error recorded, for
+  `error` for good (#1043). Create is not a teardown: it waits up to
+  `poolAgentWaitCeiling` for its host per attempt
+  (`server/providers/DESIGN.md`). A wait that ran out on a pool that has served
+  before (`PoolComingBack`) is retried unsettled, with no error recorded, for
   `createPoolWaitCap` (30m) from the generation's first such wait
   (`PoolWaitSince`); only then does it settle with the last attempt's error
-  (#2281). Every server restart closes placement on its pools while their
-  agents are handed over, and an in-flight create settled there needed a
-  repair.
+  (#2281). That holds when it also wraps `ErrPoolNotReachable`. Every server
+  restart closes placement on its pools while their agents are handed over, and
+  an in-flight create settled there needed a repair. Otherwise an older agent
+  (`ErrPoolAgentUnsupported`), or an unreachable pool that has never registered
+  (`ErrPoolNotReachable`), is retried with no ceiling (`createNotAnswered`,
+  #2298, ADR 26-12-10-666). A pool that never registered is uncapped on
+  purpose, so its boxes wait, with the error shown, rather than fail; capping
+  it is a decision to take to the owner, not a fix. A change to what a pool
+  wait returns must say which of these the sandbox reconciler gives it.
+- **A create retry holds a slot each attempt; keep the `sandbox` type
+  partitioned by pool.** A create waiting out an away pool holds its reconcile
+  slot for up to `poolAgentWaitCeiling` per attempt. Without
+  `WithPartitionKey(store.SandboxPoolKey)`, one pool that stays down takes
+  every slot, and every other pool's creates, archives and deletes stall behind
+  it (#2298).
 - **An unsettled create retry re-runs the create's whole pool wait in its
   slot.** A new reason to leave a create unsettled multiplies the slot time
   one create holds; say what it costs against ADR 26-11-24-783's bound, as

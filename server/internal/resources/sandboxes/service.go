@@ -101,13 +101,23 @@ func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 	if s.engine == nil {
 		return errors.New("reconcile engine is required")
 	}
-	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
+	// A create waits out a pool that does not answer, retried for up to
+	// createPoolWaitCap on one that has served before and with no ceiling
+	// otherwise, and each attempt holds its slot for the provider's wait for the host.
+	// Partitioned by pool, one pool's boxes take at most half the slots, so a
+	// pool that stays down cannot stall every other pool's boxes. A single
+	// slot has no other half to keep, and the engine refuses to partition it.
+	sandboxOptions := []reconcile.RegisterOption{reconcile.WithConcurrency(concurrency.Sandbox)}
+	if concurrency.Sandbox != 1 {
+		sandboxOptions = append(sandboxOptions, reconcile.WithPartitionKey(store.SandboxPoolKey))
+	}
+	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, sandboxOptions...); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
+	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxPoolKey)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
+	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxPoolKey)); err != nil {
 		return err
 	}
 	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power)); err != nil {
@@ -1154,10 +1164,10 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 // (teardownNotAnswered, applyHarnessChange). None is a fault of the server's
 // and the work is not over, so the caller hears that and why rather than a
 // bare 500 (#2339). The error type is enough because only an unsettled
-// reconcile returns one: a create that met an away pool that has not served
-// before settles the sandbox failed, with the same error, and reconcileLoaded
-// answers that as converged, so the request reads the failure off the row
-// instead. The pool's error does not always name the pool, so the row's does.
+// reconcile returns one: a create whose pool, one that has served before, is
+// still away past its cap settles the sandbox failed, with the same error, and
+// reconcileLoaded answers that as converged, so the request reads the failure
+// off the row instead. The pool's error does not always name the pool, so the row's does.
 func waitingOnPool(what, poolID string, err error) error {
 	var waitingFor string
 	switch {

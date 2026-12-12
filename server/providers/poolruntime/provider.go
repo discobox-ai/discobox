@@ -669,11 +669,11 @@ func (p *Provider) Create(ctx context.Context, ref sandbox.SandboxRef, state []b
 // One deadline bounds all of it, set when the first request is lost: the wait
 // for the host and every further attempt start before it or not at all, for
 // the reason awaitPoolAgentClient has a ceiling. An agent that keeps dropping
-// the create past it is a failure: on a pool that never registered it is
-// recorded as one, and on one that has served before it is returned as
-// sandbox.PoolComingBack, which the sandbox reconciler retries for up to its
-// own cap before it records it (#2281). A create the agent has accepted is
-// never cut short by it.
+// the create past it ends this attempt as the pool not being reachable. On a
+// pool that has served before it is also sandbox.PoolComingBack, which the
+// sandbox reconciler retries for up to its own cap before it records it
+// (#2281); on one that never registered it is retried with no ceiling
+// (ADR 26-12-10-666). A create the agent has accepted is never cut short by it.
 //
 // Attempts back off, because only the local driver's acquire can see that an
 // agent is not answering yet; every other driver hands out a lease at once,
@@ -690,9 +690,11 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 		if err != nil {
 			if lost != nil && ctx.Err() == nil && errors.Is(context.Cause(waitCtx), errPoolWaitExpired) {
 				// The host never came back in time; what the create was lost
-				// to is the account of it. Any other refusal — the pool
+				// to is the account of it, reported as the pool not being
+				// reachable so the sandbox reconciler retries the create
+				// rather than settling it. Any other refusal — the pool
 				// deleted, its intent failed — speaks for itself.
-				return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentTransportError("create sandbox on", pool.ID, lost))
+				return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentLostError("create sandbox on", pool.ID, lost))
 			}
 			return nil, state, err
 		}
@@ -725,7 +727,7 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 			if ctx.Err() != nil {
 				return nil, state, ctx.Err()
 			}
-			return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentTransportError("create sandbox on", pool.ID, lost))
+			return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentLostError("create sandbox on", pool.ID, lost))
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, poolAgentResendMaxInterval)
