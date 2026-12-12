@@ -652,8 +652,13 @@ func (e *Engine) leaseLoop() {
 		case <-e.ctx.Done():
 			return
 		case <-ticker.C:
+			// The next renewal is due an interval after this one began, not
+			// after it ended: every lease it writes is measured from its
+			// start, so a pass that took a while would otherwise leave the
+			// next one's later rows renewed past their lapse.
+			began := time.Now()
 			if e.renewLeases(attempt) {
-				ticker.Reset(every)
+				ticker.Reset(max(every-time.Since(began), 10*time.Millisecond))
 			} else {
 				ticker.Reset(retry)
 			}
@@ -665,10 +670,11 @@ func (e *Engine) leaseLoop() {
 // back each renewed claim's lapse, and cancels the run of each claim it finds
 // another worker holding. A run is canceled once (claim.fenced); a claim found
 // lost is not renewed again, while a lapsed one is, until its run returns, so
-// the row stays this node's while the run winds down. It reports whether the renewal reached the
-// database; one that did not leaves every lapse where it was, to be tried
-// again soon. timeout bounds the attempt, so a database that hangs rather than
-// erroring is retried too.
+// the row stays this node's while the run winds down. It reports whether every
+// row's renewal reached the database. One that did not is tried again soon;
+// what the rest found is applied first, so one slow or failing row does not
+// leave every other claim to lapse. timeout bounds each row's statement, so a
+// database that hangs rather than erroring is retried too.
 func (e *Engine) renewLeases(timeout time.Duration) bool {
 	e.mu.Lock()
 	inFlight := make(map[string]map[string]*claim, len(e.running))
@@ -691,11 +697,8 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 	}
 	lease := time.Now().Add(e.opt.Lease)
 	held, err := e.renew(timeout, ids, lease)
-	if err != nil {
-		if e.ctx.Err() == nil {
-			e.log.Warn("reconcile lease renewal failed; trying again", "err", err)
-		}
-		return false
+	if err != nil && e.ctx.Err() == nil {
+		e.log.Warn("reconcile lease renewal failed; trying again", "err", err)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -707,7 +710,13 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 			if e.running[resourceType][id] != c || c.settling {
 				continue
 			}
-			if held[resourceType][id] {
+			// A row whose statement failed, or was never reached, keeps its
+			// lapse where it was, to be tried again.
+			renewed, answered := held[resourceType][id]
+			if !answered {
+				continue
+			}
+			if renewed {
 				// A fenced run's lapse has fired; pushing it back would fire
 				// it, and warn, again.
 				if c.lapse != nil && !c.fenced {
@@ -727,38 +736,52 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 			c.cancel(fmt.Errorf("%w: claimed by another worker", errFenced))
 		}
 	}
-	return true
+	return err == nil
 }
 
 // renew writes the renewal of every row in ids, one statement per row, and
-// returns the rows whose claims it renewed, by type then id: a row the
-// statement did not touch has passed to another worker. timeout bounds the
-// whole renewal, every statement in it.
+// returns what each answered, by type then id: true for a claim renewed, false
+// for a row the statement did not touch, which has passed to another worker.
+// A row whose statement failed is left out, and so is every row a pass that
+// ran out of time did not reach; the error says why. timeout bounds each
+// statement, so one locked row costs only its own. The whole pass is bounded
+// by the renewal interval less one statement's bound (two ninths of the
+// lease): leaseLoop starts the next pass an interval after this one began,
+// and a row this pass renews is held until two thirds of the lease after
+// that start, so the next pass's last row lands a ninth of the lease before
+// that hold ends.
 //
 // One row per statement, never several: on PostgreSQL an UPDATE of several
 // rows locks them in scan order, holding each while it waits on the next, and
 // a transaction marking two of them in another order (an intent marks
 // sandbox/X then sandboxPower/X; a secret change marks many sandboxSentinels
 // rows) deadlocks with it (40P01), failing the user's request. A statement of
-// one row holds no lock while it waits. Rows in flight are bounded by each
-// type's concurrency, so a renewal is a few statements.
+// one row holds no lock while it waits. A renewal is as many statements as
+// rows in flight, up to the sum of the registered types' concurrencies.
 func (e *Engine) renew(timeout time.Duration, ids map[string][]string, lease time.Time) (map[string]map[string]bool, error) {
-	ctx, cancel := context.WithTimeout(e.ctx, timeout)
+	pass, cancel := context.WithTimeout(e.ctx, max(e.opt.Lease/3-timeout, timeout))
 	defer cancel()
 	held := make(map[string]map[string]bool, len(ids))
+	var errs []error
 	for _, resourceType := range slices.Sorted(maps.Keys(ids)) {
 		held[resourceType] = make(map[string]bool, len(ids[resourceType]))
 		for _, id := range slices.Sorted(slices.Values(ids[resourceType])) {
+			if pass.Err() != nil {
+				return held, errors.Join(append(errs, fmt.Errorf("renewal stopped with rows left: %w", pass.Err()))...)
+			}
+			ctx, cancel := context.WithTimeout(pass, timeout)
 			res := e.db.WithContext(ctx).Model(&dirtyRow{}).
 				Where("claimed_by = ? AND resource_type = ? AND resource_id = ?", e.opt.WorkerID, resourceType, id).
 				Update("lease_expires", lease)
+			cancel()
 			if res.Error != nil {
-				return nil, res.Error
+				errs = append(errs, fmt.Errorf("%s/%s: %w", resourceType, id, res.Error))
+				continue
 			}
 			held[resourceType][id] = res.RowsAffected == 1
 		}
 	}
-	return held, nil
+	return held, errors.Join(errs...)
 }
 
 // scanLoop periodically asks a Scanner reconciler for unconverged ids and
