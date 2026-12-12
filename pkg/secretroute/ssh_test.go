@@ -1,6 +1,7 @@
 package secretroute
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -142,5 +143,37 @@ func TestPlacesAllowedNeedsAnSSHRouteForAnSSHGrant(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Fatalf("PlacesAllowed(%q, %q) = %v, want ok %v", tc.grant, tc.list, err, tc.ok)
 		}
+	}
+}
+
+// HostsWithin writes the overlap of a route's hosts and another set of
+// entries as route hosts: a route host an entry covers, an entry a wider route
+// host covers, and, for an entry no route host can write, the wildcard route
+// host that may overlap it, so the overlap is never narrower than it is.
+func TestHostsWithinWritesTheOverlapAsRouteHosts(t *testing.T) {
+	entries := []string{"*.pass.example", "Git.Example.com", "git.*", "10.0.0.0/8"}
+	within := func(host string) bool {
+		return host == "a.pass.example" || host == "git.example.com" || host == "git.corp" || host == "10.1.2.3"
+	}
+	for _, tc := range []struct {
+		hosts []string
+		want  []string
+	}{
+		{[]string{"*"}, []string{"*", "*.pass.example", "git.example.com"}},
+		{[]string{"*.example.com"}, []string{"*.example.com", "git.example.com"}},
+		{[]string{"git.example.com", "term.example"}, []string{"git.example.com"}},
+		{[]string{"a.pass.example"}, []string{"a.pass.example"}},
+		{[]string{"*.example"}, []string{"*.example", "*.pass.example"}},
+		{[]string{"git.corp"}, []string{"git.corp"}},
+		{[]string{"10.1.2.3"}, []string{"10.1.2.3"}},
+		{[]string{"term.example"}, nil},
+	} {
+		if got := HostsWithin(tc.hosts, entries, within); !slices.Equal(got, tc.want) {
+			t.Errorf("HostsWithin(%v) = %v, want %v", tc.hosts, got, tc.want)
+		}
+	}
+	// With only entries a route host can write, a wider route is narrowed to them.
+	if got := HostsWithin([]string{"*"}, []string{"git.example.com"}, func(string) bool { return false }); !slices.Equal(got, []string{"git.example.com"}) {
+		t.Errorf("narrowed = %v", got)
 	}
 }

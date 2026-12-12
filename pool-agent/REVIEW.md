@@ -1478,3 +1478,9 @@ tracked in #1699, not a pattern to copy.
   beside the create (the handler's source pulls) asks `Runtime.AwaitSnapshot`
   first. A new write at the top of `CreateSandbox` goes after the wait decision
   or is undone by it.
+- Derive what a box's runtime document takes from the proxy's policy (a raw
+  SSH key's routes on its passthrough hosts, say) inside `decideRuntimeConfig`,
+  which every status poll reruns through `ConvergeRuntimeConfig`, so a changed
+  egress or secret policy is a new revision the next poll delivers. Never
+  compute it only in a one-off delivery: a policy update doesn't redeliver the
+  document itself, and the box keeps acting on the old policy (#2158).

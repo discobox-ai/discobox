@@ -3318,7 +3318,12 @@ flowchart LR
   itself when it terminates the sandbox's SSH (ADR 26-12-12-398 §5). Private
   keys resolve into the proxy's cache through the existing scoped
   control-plane resolver. The pool sends a capable sandbox only the public
-  identities and their SSH route grants, for its hints and raw key files, and
+  identities and their SSH route grants, for its hints and raw key files; a
+  raw key's routes only on the sandbox's passthrough hosts, the one place the
+  box's own key reaches a remote, since the proxy terminates SSH to any other
+  and never spends a raw key (ADR 26-12-12-398 §§7, 8). `secretroute.HostsWithin`
+  writes that overlap as route hosts, keeping a wider route host where an
+  egress entry (`git.*`, a CIDR) can't be one, so a hint errs silent; and
   its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`) and the SSH
   user certificate the CA issued the sandbox, with its key
   (`RuntimeProxy.SSHClientCert`/`SSHClientKey`, `proxy.EnsureSSHClientCertificate`

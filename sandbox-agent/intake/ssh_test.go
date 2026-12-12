@@ -19,7 +19,7 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 		Proxy: &sandboxconfig.RuntimeProxy{SSHCA: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPool pool-ca\n"},
 		SSHIdentities: map[string]sandboxconfig.SSHIdentity{
 			"pool": {PublicKey: "public", Grants: []secretroute.Grant{{Lists: [][]secretroute.Route{{{Hosts: []string{"git.example"}, SSH: &secretroute.SSH{}}}}}}},
-			"raw":  {PublicKey: "public", RawFile: "DEPLOY_KEY"},
+			"raw":  {PublicKey: "public", RawFile: "DEPLOY_KEY", Grants: []secretroute.Grant{{Lists: [][]secretroute.Route{{{Hosts: []string{"raw.example"}, SSH: &secretroute.SSH{}}}}}}},
 		},
 	}
 	files := func(doc sandboxconfig.RuntimeConfig) map[string]string {
@@ -40,6 +40,11 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 	}
 	if !strings.Contains(got["identities.json"], "git.example") {
 		t.Fatalf("identities.json = %q, want the pool identity's route host", got["identities.json"])
+	}
+	// A raw key's routes are hinted apart, one entry for each raw key: the
+	// pool never spends it.
+	if strings.Contains(got["identities.json"], "raw.example") || !strings.HasPrefix(got["raw_identities.json"], "[[") || !strings.Contains(got["raw_identities.json"], "raw.example") {
+		t.Fatalf("identities.json = %q, raw_identities.json = %q, want the raw key's route host in the second alone, in its own entry", got["identities.json"], got["raw_identities.json"])
 	}
 	if !strings.Contains(got["identities.conf"], "IdentityFile "+filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY")) {
 		t.Fatalf("identities.conf = %q, want the raw key file", got["identities.conf"])

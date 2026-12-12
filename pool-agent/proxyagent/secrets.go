@@ -210,11 +210,17 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 // reader that took a handle for an HTTP sentinel (a server or pool of an
 // earlier release, during a rollback) could be handed one by the box. The
 // proxy authorizes each key's use against the pool's own grants.
+//
+// A raw identity's routes are given on the sandbox's passthrough hosts alone:
+// the pool terminates SSH to any other host and never spends a raw key, so
+// those are the only hosts the box's own key reaches (ADR 26-12-12-398 §§7,
+// 8), and the box says so for the rest.
 func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string) (map[string]sandboxconfig.SSHIdentity, error) {
 	doc, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
 	if err != nil {
 		return nil, err
 	}
+	passthrough := egress.NewMatcher(doc.Passthrough[sandboxID])
 	identities := make(map[string]sandboxconfig.SSHIdentity, len(doc.SSH[sandboxID]))
 	for handle, identity := range doc.SSH[sandboxID] {
 		if identity.BindingID == "" {
@@ -227,9 +233,15 @@ func SandboxSSHIdentities(root layout.Root, projectID, poolID, sandboxID string)
 			for _, list := range grant.Lists {
 				var routes []secretroute.Route
 				for _, route := range list {
-					if route.SSH != nil {
-						routes = append(routes, route)
+					if route.SSH == nil {
+						continue
 					}
+					if identity.RawFile != "" {
+						if route.Hosts = secretroute.HostsWithin(route.Hosts, doc.Passthrough[sandboxID], passthrough.Allows); len(route.Hosts) == 0 {
+							continue
+						}
+					}
+					routes = append(routes, route)
 				}
 				hint.Lists = append(hint.Lists, routes)
 			}

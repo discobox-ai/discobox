@@ -3,8 +3,14 @@ package sandboxconfig
 import "github.com/discobox-ai/discobox/pkg/secretroute"
 
 const (
-	SSHDir            = "/run/discobox/ssh"
-	SSHIdentitiesFile = SSHDir + "/identities.json"
+	SSHDir = "/run/discobox/ssh"
+	// SSHIdentitiesFile holds the route grants of the identities the pool
+	// authenticates with, and SSHRawIdentitiesFile, one entry for each raw key
+	// the box's SSH offers itself, that key's grants on the passthrough hosts
+	// it reaches (the pool terminates SSH to any other and never spends a raw
+	// key): discobox-ssh-proxy reads both to say why a host has no key.
+	SSHIdentitiesFile    = SSHDir + "/identities.json"
+	SSHRawIdentitiesFile = SSHDir + "/raw_identities.json"
 )
 
 // SourceSSH carries the public parts of the client's SSH configuration for

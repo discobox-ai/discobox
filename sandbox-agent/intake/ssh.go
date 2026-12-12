@@ -17,9 +17,12 @@ import (
 // sshFiles are the box's SSH client files, every one of /run/discobox/ssh:
 // what the document decides — the pool's SSH CA, trusted for every host (ADR
 // 26-12-12-398 §§2, 5); the certificate the box's SSH signs in to the pool
-// with (§5), offered first from the proxy material; the route hosts of the identities the pool holds for
-// it, which discobox-ssh-proxy reads to say when there is no key for a host
-// (§8); and the raw key files its SSH offers itself (§7) — and what the
+// with (§5), offered first from the proxy material; the route hosts of the
+// identities the pool holds for it, and apart from them each raw key's, which
+// the pool gives on passthrough hosts alone, the only ones a raw key reaches,
+// so discobox-ssh-proxy can say when there is no key for a host and that a
+// raw one works only on a passthrough host (§8); and the raw key files its SSH
+// offers itself (§7) — and what the
 // bootstrap's sources carry (§3): each SSH alias's Host block, and the host
 // keys the client knows for it.
 func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconfig.Source) ([]op, error) {
@@ -29,16 +32,25 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 		authority = "@cert-authority * " + strings.TrimSpace(doc.Proxy.SSHCA) + "\n"
 	}
 	var grants []secretroute.Grant
+	rawGrants := [][]secretroute.Grant{}
 	var files []string
 	for _, handle := range slices.Sorted(maps.Keys(identities)) {
 		identity := identities[handle]
-		grants = append(grants, identity.Grants...)
+		if identity.RawFile == "" {
+			grants = append(grants, identity.Grants...)
+			continue
+		}
+		rawGrants = append(rawGrants, identity.Grants)
 		if name := identity.RawFile; sandboxconfig.SSHHostToken(name) {
 			files = append(files, filepath.Join(sandboxconfig.RawSecretsDir, name))
 		}
 	}
 	slices.Sort(files)
 	hints, err := json.Marshal(grants)
+	if err != nil {
+		return nil, err
+	}
+	rawHints, err := json.Marshal(rawGrants)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +70,7 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 		{path: filepath.Join(dir, "known_hosts"), data: []byte(knownHosts), mode: 0o644},
 		{path: filepath.Join(dir, "sources.conf"), data: []byte(sourcesConf), mode: 0o644},
 		{path: filepath.Join(dir, "identities.json"), data: hints, mode: 0o644},
+		{path: filepath.Join(dir, "raw_identities.json"), data: rawHints, mode: 0o644},
 		{path: filepath.Join(dir, "identities.conf"), data: []byte(config.String()), mode: 0o644},
 	}, nil
 }

@@ -91,21 +91,51 @@ func dialSSHProxy(ctx context.Context, host, port string) (net.Conn, bool, error
 }
 
 func warnSSHIdentity(host string, port int) {
-	var grants []secretroute.Grant
-	data, err := os.ReadFile(sandboxconfig.SSHIdentitiesFile)
-	if err == nil {
-		_ = json.Unmarshal(data, &grants)
+	var pool []secretroute.Grant
+	var raw [][]secretroute.Grant
+	readSSHHints(sandboxconfig.SSHIdentitiesFile, &pool)
+	readSSHHints(sandboxconfig.SSHRawIdentitiesFile, &raw)
+	if hint := sshIdentityHint(pool, raw, host, port, time.Now()); hint != "" {
+		fmt.Fprintln(os.Stderr, hint)
 	}
-	if allowed, _ := secretroute.DecideGrants(grants, time.Now(), secretroute.Request{Host: host, Port: port, SSH: true}); !allowed {
-		request := "discobox-access request"
-		switch {
-		case !sandboxconfig.SSHHostToken(host):
-		case port != secretroute.SSHPort:
-			// --hosts asks for port 22 alone: another port is a route of its own.
-			request = fmt.Sprintf("discobox-access request --ssh --name %s --route '%s ssh=auth:%d'", host, host, port)
-		default:
-			request = fmt.Sprintf("discobox-access request --ssh --name %s --hosts %s", host, host)
+}
+
+// readSSHHints reads a route-hint file the intake wrote into hints; one it
+// can't read leaves hints empty, which grants nothing.
+func readSSHHints(path string, hints any) {
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, hints)
+	}
+}
+
+// sshIdentityHint is the line that says why SSH to host:port through the pool
+// will find no key (ADR 26-12-12-398 §8), or "" when one may be used there: a
+// key the pool holds, or a raw key on a passthrough host, the only hosts the
+// pool gives a raw key's routes on. When the box holds raw keys and none
+// reaches the host, the line says a raw key works only on a passthrough host
+// it is routed to: the pool terminates SSH to any other and never spends one.
+func sshIdentityHint(pool []secretroute.Grant, raw [][]secretroute.Grant, host string, port int, now time.Time) string {
+	request := secretroute.Request{Host: host, Port: port, SSH: true}
+	if allowed, _ := secretroute.DecideGrants(pool, now, request); allowed {
+		return ""
+	}
+	for _, grants := range raw {
+		if allowed, _ := secretroute.DecideGrants(grants, now, request); allowed {
+			return ""
 		}
-		fmt.Fprintf(os.Stderr, "This discobox holds no SSH key for %s. Ask with %s.\n", net.JoinHostPort(host, strconv.Itoa(port)), request)
 	}
+	ask := "discobox-access request"
+	switch {
+	case !sandboxconfig.SSHHostToken(host):
+	case port != secretroute.SSHPort:
+		// --hosts asks for port 22 alone: another port is a route of its own.
+		ask = fmt.Sprintf("discobox-access request --ssh --name %s --route '%s ssh=auth:%d'", host, host, port)
+	default:
+		ask = fmt.Sprintf("discobox-access request --ssh --name %s --hosts %s", host, host)
+	}
+	hint := fmt.Sprintf("This discobox holds no SSH key for %s. Ask with %s.", net.JoinHostPort(host, strconv.Itoa(port)), ask)
+	if len(raw) > 0 {
+		hint += fmt.Sprintf(" A raw SSH key it holds works only for a passthrough host it is routed to, where the pool doesn't handle the SSH itself, and none is routed to %s as one.", host)
+	}
+	return hint
 }

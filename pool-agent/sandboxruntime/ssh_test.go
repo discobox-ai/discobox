@@ -1,10 +1,15 @@
 package sandboxruntime
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
+	"github.com/discobox-ai/discobox/proxy/egress"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -50,5 +55,48 @@ func TestSSHCAIsSentOnlyToAnAgentThatTakesIt(t *testing.T) {
 	r.sshIdentitiesTaken.Store("sbx_1", false)
 	if doc, err = r.decideRuntimeConfig("sbx_1", nil); err != nil || doc.Proxy.SSHCA != "" || doc.Proxy.SSHClientCert != "" || doc.Proxy.SSHClientKey != "" {
 		t.Fatalf("kept sending SSH material to an agent that does not take it: %+v, %v", doc.Proxy, err)
+	}
+}
+
+// A raw SSH key's routes reach the box on its passthrough hosts alone, and
+// a change to those hosts is a new revision of its document, which the next
+// status poll delivers (ConvergeRuntimeConfig decides again on every poll):
+// the box's hint follows the egress policy without a delivery of its own.
+func TestARawKeysRoutesFollowThePassthroughHosts(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	r.sshIdentitiesTaken.Store("sbx_1", true)
+	grants := map[string][]secretroute.Grant{"RAW": {{Lists: [][]secretroute.Route{{{Hosts: []string{"pass.example"}, SSH: &secretroute.SSH{}}}}}}}
+	ssh := map[string]sandboxconfig.SSHIdentity{"RAW": {PublicKey: "ssh-ed25519 RAW", BindingID: "sbd_raw", RawFile: "DEPLOY_KEY"}}
+	if err := proxyagent.UpsertSandboxSentinels(r.root, r.projectID, r.poolID, "sbx_1", nil, nil, grants, nil, ssh); err != nil {
+		t.Fatal(err)
+	}
+	routed := func(doc sandboxconfig.RuntimeConfig) bool {
+		for _, grant := range doc.SSHIdentities["sbd_raw"].Grants {
+			for _, list := range grant.Lists {
+				for _, route := range list {
+					if slices.Contains(route.Hosts, "pass.example") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	before, err := r.decideRuntimeConfig("sbx_1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if routed(before) {
+		t.Fatalf("a raw key routed to a host the pool terminates: %+v", before.SSHIdentities)
+	}
+	if err := proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, "sbx_1", egress.Policy{Passthrough: []string{"pass.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := r.decideRuntimeConfig("sbx_1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !routed(after) || after.Revision != before.Revision+1 {
+		t.Fatalf("after the host became passthrough: revision %d (was %d), identities %+v", after.Revision, before.Revision, after.SSHIdentities)
 	}
 }

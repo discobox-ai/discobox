@@ -18,6 +18,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy"
+	"github.com/discobox-ai/discobox/proxy/egress"
 )
 
 func TestUpsertAndRemoveSentinels(t *testing.T) {
@@ -1162,5 +1163,48 @@ func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T
 	}
 	if allowed, reason := secretroute.DecideGrants(grants, time.Now(), req); !allowed {
 		t.Fatalf("the independent grant was lost: %s", reason)
+	}
+}
+
+// A raw SSH key is never spent by the pool, which terminates SSH to every host
+// but a passthrough one, so the box is given its routes on the sandbox's
+// passthrough hosts alone, where its own key reaches the remote; a key the
+// pool holds keeps every route.
+func TestSandboxSSHIdentitiesGiveARawKeysRoutesOnPassthroughHostsAlone(t *testing.T) {
+	root := withTestRoot(t)
+	grants := map[string][]secretroute.Grant{
+		"HELD": {{Lists: [][]secretroute.Route{parsedRoutes(t, "pass.example,term.example ssh=auth")}}},
+		"RAW":  {{Lists: [][]secretroute.Route{parsedRoutes(t, "pass.example,term.example ssh=auth")}}},
+	}
+	ssh := map[string]sandboxconfig.SSHIdentity{
+		"HELD": {PublicKey: "ssh-ed25519 HELD", BindingID: "sbd_held"},
+		"RAW":  {PublicKey: "ssh-ed25519 RAW", BindingID: "sbd_raw", RawFile: "DEPLOY_KEY"},
+	}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, grants, nil, ssh); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetSandboxEgress(root, testProjectID, testPoolID, "sb-1", egress.Policy{Passthrough: []string{"pass.example"}}); err != nil {
+		t.Fatal(err)
+	}
+	identities, err := SandboxSSHIdentities(root, testProjectID, testPoolID, "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := func(identity sandboxconfig.SSHIdentity) []string {
+		var out []string
+		for _, grant := range identity.Grants {
+			for _, list := range grant.Lists {
+				for _, route := range list {
+					out = append(out, route.Hosts...)
+				}
+			}
+		}
+		return out
+	}
+	if got := hosts(identities["sbd_held"]); !slices.Equal(got, []string{"pass.example", "term.example"}) {
+		t.Fatalf("held key's route hosts = %v, want both", got)
+	}
+	if got := hosts(identities["sbd_raw"]); !slices.Equal(got, []string{"pass.example"}) {
+		t.Fatalf("raw key's route hosts = %v, want the passthrough host alone", got)
 	}
 }
