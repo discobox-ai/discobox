@@ -121,10 +121,11 @@ func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID
 	}
 	// On the guest's disk before it is recorded placed, and before anything
 	// can stop the machine: a restart the wiring asks for, forced, would
-	// otherwise lose a copy that no later placement makes again.
+	// otherwise lose a copy that no later placement makes again. It gets
+	// placeFlushTimeout rather than a quick command's bound.
 	stderr := &tailBuffer{limit: stopAgentStderrLimit}
 	var code int
-	err = placeStep(ctx, sandboxID, "flush the imported tree to disk", placeStepTimeout, nil, func(ctx context.Context) error {
+	err = placeStep(ctx, sandboxID, "flush the imported tree to disk", placeFlushTimeout, nil, func(ctx context.Context) error {
 		var runErr error
 		code, runErr = machine.Run(ctx, guest, machine.ExecRequest{Argv: guestSync}, nil, io.Discard, stderr)
 		return runErr

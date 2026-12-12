@@ -41,11 +41,6 @@ type Plan struct {
 	// command may read, and nothing may keep, goes here rather than in the
 	// tree, which is written to the machine's disk.
 	Stdin io.Reader
-	// Watch, when not nil, is also written everything the command writes
-	// to either stream, as it arrives, so a caller can judge a command
-	// still running by what it says (a heartbeat). The two streams may
-	// write at once, so it must be safe for concurrent writes.
-	Watch io.Writer
 }
 
 // Result is what the command reported: its exit code and the last
@@ -90,7 +85,7 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	if err := Place(ctx, guest, plan.Dir, plan.Tree, "", nil); err != nil {
 		return Result{}, err
 	}
-	return Run(ctx, guest, plan.Command, plan.Stdin, plan.Watch)
+	return Run(ctx, guest, plan.Command, plan.Stdin, nil)
 }
 
 // PlaceError is Place failing: the copy of its tree, or the restore of the
@@ -366,8 +361,11 @@ func readSearchBits(mode int64) string {
 // Run runs command in the machine, with stdin as its standard input (nil is
 // none), and reports as Provision does: a non-zero exit is its Result with an
 // *ExitError, and one that never reported an exit code is what it wrote
-// until then, with ExitCode -1. watch, when not nil, is written what the
-// command writes as it arrives, as Plan.Watch is.
+// until then, with ExitCode -1. watch, when not nil, is also written
+// everything the command writes to either stream, as it arrives, so a
+// caller can judge a command still running by what it says (a heartbeat).
+// The two streams may write at once, so it must be safe for concurrent
+// writes.
 func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader, watch io.Writer) (Result, error) {
 	if len(command.Argv) == 0 {
 		return Result{}, errors.New("run in a machine: no command to run")

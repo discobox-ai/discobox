@@ -213,17 +213,15 @@ func TestProvisionKeepsAHungCommandsOutput(t *testing.T) {
 // A watch is written what the command writes to either stream as it
 // arrives, while the command still runs, and the Result keeps it all the
 // same.
-func TestProvisionWatchSeesOutputAsItArrives(t *testing.T) {
+func TestRunsWatchSeesOutputAsItArrives(t *testing.T) {
 	g := fakeMachine(t)
-	plan := installPlan(t)
-	plan.Command.Argv = []string{"sh", "-c", `echo beat; echo said >&2; exec sleep 60`}
+	command := machine.ExecRequest{Argv: []string{"sh", "-c", `echo beat; echo said >&2; exec sleep 60`}}
 	watch := &lockedBuffer{}
-	plan.Watch = watch
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan Result, 1)
 	go func() {
-		result, _ := Provision(ctx, g, plan)
+		result, _ := Run(ctx, g, command, nil, watch)
 		done <- result
 	}()
 	deadline := time.Now().Add(10 * time.Second)
