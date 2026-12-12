@@ -206,8 +206,10 @@ public, so they ride the source spec in the clear.
   only a user certificate of its CA whose principal is the client the
   connection's mTLS names, and only once the box has signed with its key: a
   query naming the certificate, which is public, proves nothing and reaches
-  no remote. A session that proves nothing is refused before the remote is
-  dialed, and audited (§6). What holds the key is the box's user, the
+  no remote. Before the proof the remote has only the TCP connection the
+  SOCKS connect opened, and whatever first bytes it sent, which any connect
+  to an allowed host already opens: the pool speaks no SSH to it and spends
+  no key. A session that proves nothing is refused there, and audited (§6). What holds the key is the box's user, the
   principal a binding is for. One CA signs both the host certificates the
   box trusts and the user certificates it presents; each side takes only
   its own type, so neither stands in for the other. The box's SSH offers
@@ -235,8 +237,10 @@ public, so they ride the source spec in the clear.
   certificates of them, so it can't answer with another type to be recorded
   afresh, and a host certificate is recorded by the key it certifies. Names
   are recorded as the policy reads them, lowercase without a trailing dot.
-  This is OpenSSH's `accept-new`, held once per pool rather than by each
-  box. A sandbox's identity is spent only on a remote whose key the pool has
+  This is OpenSSH's `accept-new`, held once per project's pool rather than
+  by each box: the proxy's state is the project's, so the sandboxes of one
+  project share the record, and another project's first use never fixes the
+  key one of this project's identities is spent against. A sandbox's identity is spent only on a remote whose key the pool has
   recorded for the dialed name and port.
 - **The box's sessions are relayed after authentication, and nothing else.**
   A session channel the box opens is opened on the remote, and its data,
@@ -292,9 +296,10 @@ holds, never with a pool key, and its host key is the box's to check.
   grants none. A route open on every port of a host would let a listener on
   any other port of it be recorded on first use (§5) and spend the key on
   whatever it relays to, so a route names its ports, and a delegation's
-  route is contained by its parent's only on ports the parent opens. An `ssh-key` binding's routes are written,
-  requested and approved through the credential request flow as any binding's
-  are (`discobox-access request`, with the host the box needs).
+  route is contained by its parent's only on ports the parent opens. An
+  `ssh-key` binding's routes are written, requested and approved through the
+  credential request flow as any binding's are (`discobox-access request`,
+  with the host the box needs).
 - A terminated connection's SOCKS rows say what happened on it, each a new
   row sharing the connection's ID: the remote's host-key fingerprint and
   whether it was recorded new, matched or refused; each identity offered, with
@@ -324,6 +329,22 @@ config as an `IdentityFile` when the binding says it is an SSH key. That is:
 - a key the pool can't use itself, such as one protected by a passphrase,
   which a person binds raw and whose host is a passthrough host.
 
+What this costs, and what it doesn't do:
+
+- **Passthrough is per host, not per protocol.** A passthrough entry covers
+  the host on every port, and a sentinel bound to a passthrough host is never
+  swapped (26-10-31-819 §§1, 7). Making a host passthrough so that a raw SSH
+  key works there also ends every HTTPS credential swap for it: a
+  passphrase-protected key for `github.com` made usable this way leaves `gh`
+  and HTTPS git on `github.com` without their tokens. A person who wants both
+  binds a key the pool can use instead. An SSH-only splice (a passthrough
+  scoped to the `ssh` ports) would remove the cost and is left for a later
+  decision.
+- **A raw key is never offered to a host the pool terminates.** The box's SSH
+  offers it, but the session ends at the pool, which spends only the keys it
+  holds (§5). A raw key bound for a host that isn't passthrough is unused,
+  and §8 says so.
+
 Hardware-backed keys (`sk-` types) can't be served either way and stay out of
 scope.
 
@@ -333,7 +354,11 @@ The runtime-config document names each identity's route hosts beside its
 public key (hosts aren't secret). When `discobox-ssh-proxy` opens a
 destination that no identity's routes cover, it writes one line to stderr,
 which ssh shows, saying the box holds no SSH key for that host and naming
-`discobox-access request` as the way to ask for one. When the pool can't
+`discobox-access request` as the way to ask for one. When the only key the
+box holds for that host is a raw one (§7), the line says instead that the
+pool terminates SSH to the host unless it is a passthrough host, and holds no
+key for it, so the raw key is offered only where the session is not
+terminated. When the pool can't
 authenticate to the remote, its banner to the box says the same, or why the
 key it offered was refused, and the reason is in the box's own audit rows
 (§6). A box no longer sees a DNS error for an SSH remote.
@@ -378,7 +403,7 @@ key it offered was refused, and the reason is in the box's own audit rows
   and a forwarded agent offers every key the client holds, for any host.
 - **A signing relay**
   ([26-12-02-744](26-12-02-744-a-box-reaches-ssh-remotes-through-its-pools-socks-proxy-and-signs-through-a-relay.md),
-  which this supersedes): the box's SSH session
+  which the owner declined and this replaces): the box's SSH session
   stays end to end, and an agent socket in the box relays each sign request
   to the pool, which signs only user authentication bound to a session whose
   key exchange it watched reach a route host. A TCP relay on a route host
@@ -438,6 +463,9 @@ key it offered was refused, and the reason is in the box's own audit rows
 - The proxy terminates SSH on SOCKS connections, as it terminates TLS on
   `CONNECT`s. Its DESIGN.md's "does not inspect tunneled payloads" becomes
   "terminates SSH and splices the rest unread".
+- A raw SSH key (§7) works only for a passthrough host, and making a host
+  passthrough also ends its HTTPS credential swaps. A raw key bound for a
+  terminated host is never used, and the box's SSH says so (§8).
 - The pool keeps a known-hosts record on its disk. A remote that changes its
   host key is refused from that pool until the record's line is removed
   (Open for implementation).
