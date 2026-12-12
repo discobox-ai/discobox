@@ -788,34 +788,21 @@ func TestRetryClosesWithoutAnErrorAndAppliesTheResend(t *testing.T) {
 	}
 }
 
-// A direct client cannot send a frame again, so one that could not be applied
-// is dropped and its attach carries on.
-func TestRetryKeepsADirectAttach(t *testing.T) {
+// A direct client cannot send a frame again, so it is told the frame was not
+// applied, and its attach ends.
+func TestRetryEndsADirectAttachWithItsError(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	applied := make(chan string, 1)
-	fail := true
-	s := New(Options{Done: done, OnFrame: func(next frame.Frame) error {
-		if fail {
-			fail = false
-			return fmt.Errorf("%w: not up", ErrRetry)
-		}
-		applied <- string(next.Payload)
-		return nil
+	s := New(Options{Done: done, OnFrame: func(frame.Frame) error {
+		return fmt.Errorf("%w: not up", ErrRetry)
 	}})
 	conn, client := newPipe(t)
 	go func() { _ = s.Attach(context.Background(), conn, AttachOptions{}) }()
-	for _, payload := range []string{"lost", "typed"} {
-		if err := frame.Write(client, frame.Input, []byte(payload)); err != nil {
-			t.Fatal(err)
-		}
+	if err := frame.Write(client, frame.Input, []byte("x")); err != nil {
+		t.Fatal(err)
 	}
-	select {
-	case got := <-applied:
-		if got != "typed" {
-			t.Fatalf("applied %q", got)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("the attach ended")
+	next, err := frame.Read(client)
+	if err != nil || next.Type != frame.Error {
+		t.Fatalf("answered frame %d, %v", next.Type, err)
 	}
 }

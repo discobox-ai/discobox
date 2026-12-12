@@ -2,6 +2,7 @@ package execs
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -67,6 +68,10 @@ type rexRun struct {
 	// which its client has been told arrived, so it is kept until the rest
 	// comes, on this connection or the client's next.
 	partial []byte
+	// failed is the input that failed part of the way, and typed how much of
+	// it had been typed, so that the frame sent again does not type that twice.
+	failed []byte
+	typed  int
 }
 
 // rexAttach is one client's attach to a run on rex.
@@ -491,10 +496,11 @@ func (a *rexAttach) onFrame(next frame.Frame) error {
 
 // input types the client's input into the terminal, and returns once rex has
 // queued it, which is when a resumable client is told it arrived. Input for a
-// run that is over is dropped: its exit is on the way to the client. A rex
-// error does not end a client's attach for good: input that did not reach rex
-// is sent again (host.ErrRetry), and input that may have is dropped, since
-// sending it again could type it twice.
+// run that is over is dropped: its exit is on the way to the client. A failed
+// write is a transport error (host.ErrRetry): the input stays unacknowledged,
+// and a resumable client reconnects and sends it again, as it does over any
+// connection lost under it. A write rex answered and refused is no transport
+// error: sent again it would be refused again, so the attach is told and ends.
 func (a *rexAttach) input(payload []byte) error {
 	ref, started, err := a.awaitStarted()
 	if err != nil {
@@ -511,33 +517,38 @@ func (a *rexAttach) input(payload []byte) error {
 	whole := wholeRunes(data)
 	rest := data[whole:]
 	data = data[:whole]
-	for sent := 0; sent < len(data); {
+	sent := 0
+	if bytes.Equal(data, a.run.failed) {
+		sent = a.run.typed
+	}
+	for sent < len(data) {
 		end := min(sent+rexInputChunk, len(data))
 		for end < len(data) && end > sent+1 && !utf8.RuneStart(data[end]) {
 			end--
 		}
-		// Not the attach's context: a write cut off as the client leaves
-		// may still reach the program, and would be sent again on resume.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), rexAttachCall)
+		// Bounds the wait for a session alone: Write waits out what it has
+		// sent, this attach's end included.
+		ctx, cancel := context.WithTimeout(a.ctx, rexAttachCall)
 		err := a.m.rex.Write(ctx, ref, string(data[sent:end]))
 		cancel()
 		if errors.Is(err, rexexec.ErrEnded) || rexexec.IsNotFound(err) {
 			return nil
 		}
 		if err != nil {
-			if sent == 0 && errors.Is(err, rexexec.ErrNotUp) {
-				return fmt.Errorf("%w: %w", host.ErrRetry, err)
+			slog.Warn("type into a rex terminal", "execID", a.id, "error", err)
+			a.run.failed, a.run.typed = data, sent
+			var refused *rexexec.Error
+			if errors.As(err, &refused) {
+				return err
 			}
-			slog.Warn("type into a rex terminal; some input may not have arrived", "execID", a.id, "error", err)
-			a.run.partial = nil
-			return nil
+			return fmt.Errorf("%w: %w", host.ErrRetry, err)
 		}
 		if a.logger != nil {
 			a.logger.Record(LogStreamInput, data[sent:end])
 		}
 		sent = end
 	}
-	a.run.partial = rest
+	a.run.partial, a.run.failed, a.run.typed = rest, nil, 0
 	return nil
 }
 
