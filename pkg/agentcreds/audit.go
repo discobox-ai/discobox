@@ -16,6 +16,36 @@ import (
 // PathAuditHTTP lists the caller's audited HTTP exchanges.
 const PathAuditHTTP = "/" + Version + "/audit/http"
 
+// PathAuditSOCKS lists the caller's SOCKS connections, and what happened on
+// those whose SSH the pool terminated.
+const PathAuditSOCKS = "/" + Version + "/audit/socks"
+
+// AuditSOCKSEvent is one row of the caller's SOCKS audit. Operation is
+// "connect" for the connect itself; on a connection whose SSH the pool
+// terminated, "ssh-session", always refused (the pool could not take the
+// session up; Reason says why), "ssh-host-key" (Detail: the pool's record recorded, matched or
+// refused the remote's key), "ssh-auth" (an SSH key offered to the remote;
+// Detail: the user), "ssh-exec" or "ssh-subsystem" (Detail: the command),
+// "ssh-agent-forwarding", always refused, and "ssh-port-forwarding", always
+// refused (Detail: the host and port or socket path the forward named, the
+// channel type of another kind, or "x11").
+// ConnectionID is shared by the rows of one connection.
+type AuditSOCKSEvent struct {
+	CreatedAt          time.Time `json:"createdAt"`
+	Host               string    `json:"host"`
+	Port               int       `json:"port"`
+	Allowed            bool      `json:"allowed"`
+	Operation          string    `json:"operation,omitempty"`
+	BlockedReason      string    `json:"blockedReason,omitempty"`
+	HostKeyFingerprint string    `json:"hostKeyFingerprint,omitempty"`
+	BindingID          string    `json:"bindingId,omitempty"`
+	Detail             string    `json:"detail,omitempty"`
+	ConnectionID       string    `json:"connectionId,omitempty"`
+}
+type AuditSOCKSResponse struct {
+	Events []AuditSOCKSEvent `json:"events"`
+}
+
 const (
 	// DefaultAuditLimit is how many exchanges a read with no limit returns:
 	// enough to find the request that just failed among the ones around it.

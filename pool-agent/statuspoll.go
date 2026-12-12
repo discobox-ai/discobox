@@ -316,6 +316,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 			ControlPlanePower bool `json:"controlPlanePower"`
 		} `json:"autostop"`
 		RawSecrets            bool   `json:"rawSecrets"`
+		SSHIdentities         bool   `json:"sshIdentities"`
 		SecretMetadata        bool   `json:"secretMetadata"`
 		ManagedSkillsRevision *int64 `json:"managedSkillsRevision"`
 	}
@@ -330,6 +331,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	go p.convergeRuntimeConfig(context.WithoutCancel(ctx), sandboxID, decoded.RuntimeConfigRevision, sandboxruntime.Advertised{
 		ControlPlanePower:     decoded.Autostop.ControlPlanePower,
 		RawSecrets:            decoded.RawSecrets,
+		SSHIdentities:         decoded.SSHIdentities,
 		SecretMetadata:        decoded.SecretMetadata,
 		ManagedSkillsRevision: decoded.ManagedSkillsRevision,
 	})

@@ -109,6 +109,18 @@ func (c *Client) TrustRequestStatus(ctx context.Context, requestID string) (Trus
 	return out, err
 }
 
+func (c *Client) AuditSOCKS(ctx context.Context, query AuditQuery) ([]AuditSOCKSEvent, error) {
+	path := PathAuditSOCKS
+	if values := query.values(); len(values) > 0 {
+		path += "?" + values.Encode()
+	}
+	var out AuditSOCKSResponse
+	if err := c.do(ctx, callTimeout, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Events, nil
+}
+
 // AuditHTTP reads the caller's own audited HTTP exchanges, newest first.
 func (c *Client) AuditHTTP(ctx context.Context, query AuditQuery) ([]AuditExchange, error) {
 	path := PathAuditHTTP

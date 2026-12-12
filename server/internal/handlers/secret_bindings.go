@@ -125,7 +125,9 @@ func (h *Handler) ListBoundSecrets(ctx context.Context, params serverapi.ListBou
 			Delegate:   item.Binding.Delegate,
 			Routes:     make([][]apimodel.SecretRoute, 0, len(item.RouteLists)),
 		}
-		if item.Binding.Use {
+		if item.Binding.SSHIdentity {
+			out.SshIdentity = serverapi.NewOptBool(true)
+		} else if item.Binding.Use {
 			out.EnvVar = serverapi.NewOptString(item.Binding.EnvName)
 		}
 		if item.Binding.Adds {

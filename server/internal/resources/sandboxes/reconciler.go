@@ -824,6 +824,7 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		}
 		opts.Sentinels, opts.SecretEnv, opts.RawSecrets = send.Sentinels, send.SecretEnv, send.RawSecrets
 		opts.SentinelGrants, opts.SentinelGenerations, opts.SecretMetadata = send.Grants, send.Generations, send.Metadata
+		opts.SSHIdentities = send.SSHIdentities
 		// Merged from the levels as they stand, so a new container is restricted
 		// from its first request (ADR 26-10-01-032 §5). A failed read fails the
 		// reconcile rather than running unrestricted.

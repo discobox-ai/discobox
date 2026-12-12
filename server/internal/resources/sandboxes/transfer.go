@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 	"github.com/discobox-ai/discobox/pkg/version"
@@ -191,7 +192,7 @@ func (s *Service) exportSecretBindings(ctx context.Context, sb *model.Sandbox) (
 		if secret.Anonymous || strings.TrimSpace(secret.Name) == "" {
 			continue
 		}
-		out = append(out, sandboxexport.SecretBinding{Env: binding.EnvName, Secret: secret.Name})
+		out = append(out, sandboxexport.SecretBinding{Env: binding.EnvName, Secret: secret.Name, SSHIdentity: binding.SSHIdentity, Raw: binding.Raw})
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -432,6 +433,10 @@ func (s *Service) ImportSandbox(ctx context.Context, projectID string, archive i
 	}
 	bound := make([]string, 0, len(bindings))
 	for _, binding := range bindings {
+		if binding.SSHIdentity {
+			bound = append(bound, "SSH identity: "+binding.SecretName)
+			continue
+		}
 		bound = append(bound, binding.EnvName+": "+binding.SecretName)
 	}
 	return &services.SandboxImportResult{Sandbox: created, Bound: bound, Warnings: warnings}, nil
@@ -489,9 +494,14 @@ func (s *Service) importHarnessConfig(ctx context.Context, projectID string, har
 	return config, nil
 }
 
-// importSecretBindings binds each exported environment variable on the new
-// discobox to this project's secret of the same name, for as long as that
-// secret's limit allows, and reports the ones it could not.
+// importSecretBindings binds each exported use on the new discobox — an
+// environment variable, or an SSH identity — to this project's secret of the
+// same name, for as long as that secret's limit allows, and reports the ones
+// it could not. Each is shaped and checked as a person's create would be
+// (resourcesecrets.ShapeChecked), and an SSH identity only of an SSH key.
+// A binding the archive says was raw is recreated by sentinel (an SSH key's
+// as an SSH identity), with a warning: handing a discobox the value itself is
+// a person's choice on this server, never an archive's (ADR 26-10-27-840).
 //
 // An unbindable one is a warning rather than a refusal. The credential is a
 // command away — `discobox admin secret create` — and throwing away a
@@ -514,31 +524,34 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 	var (
 		out      []*model.SecretBinding
 		warnings []string
-		seen     = make(map[string]struct{}, len(bindings))
+		seen     = make(map[model.UseSlot]struct{}, len(bindings))
 	)
 	principal, _ := auth.PrincipalFromContext(ctx)
 	now := time.Now().UTC()
-	for _, binding := range bindings {
-		env := strings.TrimSpace(binding.Env)
-		if !services.EnvVarNamePattern.MatchString(env) {
-			if env != "" {
-				warnings = append(warnings, fmt.Sprintf("%q is no environment variable name; the discobox starts without it", env))
+	for _, exported := range bindings {
+		env := strings.TrimSpace(exported.Env)
+		// What the archive calls the use, in a warning: its variable, or the
+		// SSH identity of its secret.
+		said := env
+		if exported.SSHIdentity {
+			said = fmt.Sprintf("the SSH identity of %q", exported.Secret)
+		} else {
+			if !services.EnvVarNamePattern.MatchString(env) {
+				if env != "" {
+					warnings = append(warnings, fmt.Sprintf("%q is no environment variable name; the discobox starts without it", env))
+				}
+				continue
 			}
-			continue
+			if err := services.RefuseRuntimeEnvVar(env); err != nil {
+				warnings = append(warnings, err.Error()+"; the discobox starts without it")
+				continue
+			}
 		}
-		if err := services.RefuseRuntimeEnvVar(env); err != nil {
-			warnings = append(warnings, err.Error()+"; the discobox starts without it")
-			continue
-		}
-		if _, dup := seen[env]; dup {
-			continue
-		}
-		seen[env] = struct{}{}
-		secret, ok := byName[strings.TrimSpace(binding.Secret)]
+		secret, ok := byName[strings.TrimSpace(exported.Secret)]
 		if !ok {
 			warnings = append(warnings, fmt.Sprintf(
 				"%s was bound to a secret named %q, which this project does not have; the discobox starts without it",
-				env, binding.Secret))
+				said, exported.Secret))
 			continue
 		}
 		binding := &model.SecretBinding{
@@ -548,9 +561,41 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 			TargetKind: model.SecretBindingTargetSandbox,
 			TargetID:   sb.ID,
 			Use:        true,
-			EnvName:    env,
 			CreatedBy:  principal.Actor(),
 		}
+		wasRaw := strings.TrimSpace(exported.Raw) != ""
+		if err := resourcesecrets.ShapeChecked(binding, secret, env); err != nil {
+			var refused apperrors.StatusError
+			if !errors.As(err, &refused) {
+				return nil, nil, err
+			}
+			warnings = append(warnings, fmt.Sprintf("%s cannot be bound to %q here (%s); the discobox starts without it", said, secret.Name, refused.Message))
+			continue
+		}
+		if !wasRaw && binding.SSHIdentity != exported.SSHIdentity {
+			warnings = append(warnings, fmt.Sprintf("%s was bound to %q, which is %s here; the discobox starts without it", said, secret.Name, secretKindSaid(binding.SSHIdentity)))
+			continue
+		}
+		if _, dup := seen[binding.UseSlot()]; dup {
+			continue
+		}
+		if wasRaw {
+			// The archive's own words are only named when they are what a
+			// raw delivery is: anything else is the writer's text, and a
+			// command shown to be pasted is the last place for it.
+			warning := fmt.Sprintf("%s was handed %q's value itself; here it is bound by sentinel", said, secret.Name)
+			if delivery := strings.TrimSpace(exported.Raw); sandboxconfig.ValidRawDelivery(delivery) {
+				again := fmt.Sprintf("discobox secret bind %s %s --raw %s", secret.Name, sb.ID, delivery)
+				// An SSH-identity entry's variable was never checked
+				// above: name it only when it is a variable name.
+				if services.EnvVarNamePattern.MatchString(env) && services.RefuseRuntimeEnvVar(env) == nil {
+					again += " --as " + env
+				}
+				warning += ", and a person may hand it over again with: " + again
+			}
+			warnings = append(warnings, warning)
+		}
+		seen[binding.UseSlot()] = struct{}{}
 		if secret.MaxBindingTTL > 0 {
 			expires := now.Add(time.Duration(secret.MaxBindingTTL) * time.Second)
 			binding.ExpiresAt = &expires
@@ -558,6 +603,15 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 		out = append(out, binding)
 	}
 	return out, warnings, nil
+}
+
+// secretKindSaid is what a secret bound here is, for an import's warning
+// that the archive bound it otherwise.
+func secretKindSaid(sshIdentity bool) string {
+	if sshIdentity {
+		return "an SSH key, bound as an SSH identity"
+	}
+	return "no SSH key to bind as an SSH identity"
 }
 
 // importingUserID is who the imported discobox belongs to: the caller, or the

@@ -417,7 +417,7 @@ func TestEnvironmentIsTheCertificatesSandboxsCredentialVariables(t *testing.T) {
 		for _, sentinel := range env {
 			sentinels = append(sentinels, sentinel)
 		}
-		if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, sandboxID, sentinels, nil, nil, nil); err != nil {
+		if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, sandboxID, sentinels, nil, nil, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := SetSandboxEnvironment(root, testProjectID, testPoolID, sandboxID, env); err != nil {
@@ -463,7 +463,7 @@ func TestEnvironmentNamesARawValuesFileWithoutShadowingADeliveredVariable(t *tes
 	for sentinel := range raw {
 		grants[sentinel] = anyHost
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"npm_SENTINEL"}, raw, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"npm_SENTINEL"}, raw, grants, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"NPM_TOKEN_FILE": "npm_SENTINEL"}); err != nil {

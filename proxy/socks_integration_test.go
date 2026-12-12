@@ -6,14 +6,18 @@ import (
 	"crypto/x509"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/discobox-ai/x/gormdb"
+	netproxy "golang.org/x/net/proxy"
 )
 
 func TestSOCKSProxyMTLSIdentityDeniedAudit(t *testing.T) {
@@ -140,4 +144,95 @@ func TestSOCKSProxyMTLSIdentityDeniedAudit(t *testing.T) {
 	if connect.Destination != "127.0.0.1" {
 		t.Fatalf("Destination = %q", connect.Destination)
 	}
+}
+
+// The destination may be resolvable only by the upstream proxy. SOCKS must
+// preserve the name until the upstream CONNECT, and record its refusal.
+func TestSOCKSRecordsUpstreamConnectRefusal(t *testing.T) {
+	const name = "ssh-fixture.invalid"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != name+":22" {
+			http.Error(w, "unexpected target", http.StatusBadRequest)
+			return
+		}
+		http.Error(w, "SSH port denied by fixture", http.StatusForbidden)
+	}))
+	defer upstream.Close()
+
+	t.Setenv("NO_PROXY", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	certs, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	database := filepath.Join(dir, "audit.db")
+	server, err := NewServer(ctx, Config{
+		ListenAddress: "127.0.0.1:0",
+		DatabaseDSN:   database,
+		CertDir:       certs.Bundle.Dir,
+		Recording:     RecordingConfig{Enabled: true, QueueSize: 16},
+		UpstreamProxy: upstream.URL,
+	}, certs.Bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	closeServer := closeProxyServer(t, server, done)
+	t.Cleanup(closeServer)
+	addr := waitForAddr(t, server)
+	material := certs.Clients["sandbox-1"]
+	cert, err := tls.LoadX509KeyPair(material.ClientCertPath, material.ClientKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pem, err := os.ReadFile(material.MTLSCAPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		t.Fatal("failed to load proxy CA")
+	}
+	dialer := &tls.Dialer{Config: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
+	socks, err := netproxy.SOCKS5("tcp", addr.String(), nil, socksTLSDialer{dialer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	contextDialer, ok := socks.(netproxy.ContextDialer)
+	if !ok {
+		t.Fatal("SOCKS dialer does not support context cancellation")
+	}
+	conn, err := contextDialer.DialContext(ctx, "tcp", name+":22")
+	if err == nil {
+		_ = conn.Close()
+		t.Error("upstream accepted SSH")
+	}
+	closeServer()
+
+	pools, err := gormdb.Open(gormdb.Config{DSN: database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pools.Close()
+	var row audit.SOCKSConnect
+	if err := pools.Read.Where("client_id = ?", "sandbox-1").First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Allowed || row.Destination != name || row.Port != 22 || !strings.Contains(row.BlockedReason, "SSH port denied by fixture") {
+		t.Fatalf("unexpected SOCKS audit row: %+v", row)
+	}
+}
+
+type socksTLSDialer struct{ *tls.Dialer }
+
+func (d socksTLSDialer) Dial(network, addr string) (net.Conn, error) {
+	return d.DialContext(context.Background(), network, addr)
 }

@@ -4,6 +4,9 @@ components:
             additionalProperties: false
             description: 'One credential a target holds, resolved: the binding that applies (the narrowest per variable), each addition stacking on it, and every route list a request carrying it is held to.'
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 adds:
                     description: An addition, stacking on the binding that delivers envVar as a grant of its own; a request passes when this or that allows it
                     type: boolean
@@ -2702,6 +2705,9 @@ components:
             additionalProperties: false
             description: "A secret made available to a target: existing and unexpired, it is the whole of the permission. Use delivers the credential's sentinel in envVar; delegate lets a discobox the binding covers give the credential to the discoboxes it leads. An addition (adds) stacks on the binding delivering envVar instead of replacing or shadowing it."
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 receipt:
                     $ref: '#/components/schemas/SecretGrantReceipt'
                 $schema:
@@ -3465,6 +3471,9 @@ components:
                     maxLength: 63
                     pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
                     type: string
+                ssh:
+                    $ref: '#/components/schemas/GitSourceSSH'
+                    description: Public SSH endpoint and known host keys for this remote.
                 upstreamUrl:
                     description: Network URL of a local source's remote on the client. It is the remote its checked-out branch tracks, else origin, else its only remote. A cache-delivered source has it as the sandbox's origin remote, and it names the pool cache the source is delivered into. A source delivered before that has it as a remote named upstream.
                     type: string
@@ -3477,6 +3486,26 @@ components:
                     description: Workspace materialization mode for this source
             required:
                 - kind
+            type: object
+        GitSourceSSH:
+            additionalProperties: false
+            properties:
+                alias:
+                    type: string
+                hostname:
+                    type: string
+                port:
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
+                user:
+                    type: string
+                knownHosts:
+                    type: array
+                    items:
+                        type: string
+            required:
+                - alias
             type: object
         GitSourceCheckout:
             additionalProperties: false
@@ -4749,6 +4778,9 @@ components:
                 host:
                     description: Destination host of the outbound request.
                     type: string
+                ssh:
+                    description: Resolve the key for an authorized SSH authentication.
+                    type: boolean
             required:
                 - sandboxId
                 - sentinel
@@ -4758,6 +4790,9 @@ components:
             additionalProperties: false
             description: One credential a sandbox holds, from an effective binding covering it (ADR 26-10-27-880 §2), and for a use the variable its sentinel is delivered in.
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 bindingId:
                     description: The binding the credential is held under
                     type: string
@@ -4882,6 +4917,9 @@ components:
             additionalProperties: false
             description: "An agent's ask, relayed by the pool agent on behalf of one of its sandboxes: a use part (envVar with hosts, routes or policies), a delegate part, or both (ADR 26-11-02-022 §1)."
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/CreateSandboxCredentialRequestBody.json
@@ -4966,6 +5004,9 @@ components:
             additionalProperties: false
             description: One part of a request, and once granted the credential the sandbox holds under it as the approver chose it.
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 envVar:
                     description: The variable the credential is delivered in, once the use part is granted
                     type: string
@@ -6707,6 +6748,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - ssh-key
                     type: string
                 value:
                     $ref: '#/components/schemas/SecretValue'
@@ -6755,6 +6797,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - ssh-key
                     type: string
                 host:
                     description: Destination host that refused the credential
@@ -6851,6 +6894,9 @@ components:
                 allowRaw:
                     description: "The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation that passes it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"
                     type: boolean
+                publicKey:
+                    description: Public key of an SSH credential.
+                    type: string
                 anonymous:
                     description: Sandbox-managed secret created from an inline value; referenced only by ID
                     type: boolean
@@ -6904,6 +6950,7 @@ components:
                     enum:
                         - token
                         - oauth
+                        - ssh-key
                     type: string
                 updatedAt:
                     description: Last update timestamp
@@ -6957,6 +7004,8 @@ components:
                     items:
                         type: string
                     type: array
+                ssh:
+                    $ref: '#/components/schemas/SecretRouteSSH'
                 websocket:
                     $ref: '#/components/schemas/SecretRouteWebSocket'
             required:
@@ -6987,10 +7036,16 @@ components:
                     items:
                         type: string
                     type: array
+                ssh:
+                    $ref: '#/components/schemas/SecretRouteSSH'
                 websocket:
                     $ref: '#/components/schemas/SecretRouteWebSocket'
             required:
                 - hosts
+            type: object
+        SecretRouteSSH:
+            description: Grants SSH user authentication with the key on the route's hosts, which the pool performs itself when it terminates the sandbox's SSH to one of them.
+            additionalProperties: false
             type: object
         SecretRouteWebSocket:
             additionalProperties: false
@@ -7209,6 +7264,9 @@ components:
         SecretRequest:
             additionalProperties: false
             properties:
+                sshIdentity:
+                    description: "The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."
+                    type: boolean
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/SecretRequest.json
@@ -7732,6 +7790,12 @@ components:
                     type: boolean
                 sentinelGrants:
                     description: The agent holds each sentinel to grants, any one of which may allow a request, each with its own expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
+                    type: boolean
+                sourceSSH:
+                    description: "The agent takes a git source's ssh block: its SSH alias and the host keys the client knows for it. Declared on every report; an agent from before it sends none, and is sent no ssh block."
+                    type: boolean
+                sentinelSSH:
+                    description: "The agent takes a sandbox's SSH identities and a sentinel route's ssh block, and its proxy authenticates with a bound SSH key when it terminates the sandbox's SSH. Declared on every report; an agent from before it sends none, and is sent neither."
                     type: boolean
                 sourceDefaultBranch:
                     description: "The agent takes a git source's defaultBranch and hands it to the sandbox, whose origin/HEAD names it. Declared on every report; an agent from before it sends none, and is sent no defaultBranch."

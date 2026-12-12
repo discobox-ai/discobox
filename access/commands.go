@@ -85,6 +85,9 @@ func runEnv(ctx context.Context, args []string) int {
 // line says what it is instead of naming a variable.
 func writeCredential(w io.Writer, credential agentcreds.Credential) {
 	delivered := credential.EnvVar
+	if credential.SSHIdentity {
+		delivered = "SSH key, used by the pool"
+	}
 	switch {
 	case credential.Purpose == agentcreds.PurposeDelegate:
 		delivered = "delegate: give it to the discoboxes you create"
@@ -160,6 +163,7 @@ func expiry(expiresAt *time.Time) string {
 // things: the first is how long the agent asks to keep the credential, the
 // second how long this process waits for somebody to answer.
 type requestInput struct {
+	SSHIdentity     bool           `json:"sshIdentity,omitempty"`
 	Name            string         `json:"name"`
 	EnvVar          string         `json:"envVar"`
 	Add             bool           `json:"add,omitempty"`
@@ -203,6 +207,7 @@ func runRequest(ctx context.Context, args []string) int {
 	flags.BoolVar(&structured, "json", false, "read the request as JSON on stdin and emit JSON")
 	flags.StringVar(&input.Name, "name", "", "credential name (e.g. github)")
 	flags.StringVar(&input.EnvVar, "env-var", "", "environment variable to deliver it in, to use it")
+	flags.BoolVar(&input.SSHIdentity, "ssh", false, "request an SSH key, which the pool authenticates with when this discobox's SSH reaches one of the hosts")
 	flags.BoolVar(&input.Add, "add", false, "ask for these routes in addition to what you hold, for their own lifetime, leaving what you hold as it is; without it the request is your whole use of the credential")
 	flags.Var(&hosts, "hosts", "exact hosts you will send it to, comma-separated or repeated; *.example.com is the hosts beneath example.com")
 	flags.Var(&routes, "route", "a route you will send it on, "+routeSyntax+"; repeat for more")
@@ -265,6 +270,7 @@ func runRequest(ctx context.Context, args []string) int {
 
 	body := agentcreds.RequestBody{
 		Name:            input.Name,
+		SSHIdentity:     input.SSHIdentity,
 		EnvVar:          input.EnvVar,
 		Add:             input.Add,
 		Hosts:           input.Hosts,
@@ -314,13 +320,15 @@ func runRequest(ctx context.Context, args []string) int {
 // delegation with one, or policies beside inline routes on one part. Each
 // refusal names the flag and the JSON key that fixes it.
 func (input requestInput) check() string {
-	uses := input.EnvVar != "" || len(input.Hosts) > 0 || len(input.Routes) > 0 || len(input.Policies) > 0
+	uses := input.SSHIdentity || input.EnvVar != "" || len(input.Hosts) > 0 || len(input.Routes) > 0 || len(input.Policies) > 0
 	switch {
 	case strings.TrimSpace(input.Name) == "":
 		return "name the credential you need with --name (\"name\" in --json), such as github"
 	case !uses && input.Delegate == nil:
 		return "ask to use it (--env-var with --route, --hosts or --policy) or to delegate it to the discoboxes you create (--delegate-route or --delegate-policy; \"delegate\" in --json), or both"
-	case uses && strings.TrimSpace(input.EnvVar) == "":
+	case input.SSHIdentity && input.EnvVar != "":
+		return "an SSH key is used by the pool, never delivered in a variable; omit --env-var"
+	case uses && !input.SSHIdentity && strings.TrimSpace(input.EnvVar) == "":
 		return "name the variable to deliver it in with --env-var (\"envVar\" in --json), such as GITHUB_TOKEN; a request only to delegate it names no destination of its own"
 	case uses && len(input.Hosts) == 0 && len(input.Routes) == 0 && len(input.Policies) == 0:
 		return "name where you will send it with --route (\"routes\" in --json), such as 'GET api.github.com/repos/acme/web/**', --hosts (\"hosts\") or --policy (\"policies\")"
@@ -559,6 +567,8 @@ func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 			switch {
 			case credential.Purpose == agentcreds.PurposeDelegate:
 			case part.status.Status == agentcreds.StatusDelivering:
+			case credential.SSHIdentity:
+				fmt.Fprintln(w, "    (the pool signs in with it when your SSH reaches its hosts)")
 			case credential.Raw == agentcreds.RawFile:
 				fmt.Fprintf(w, "    (the value itself was handed over: %[1]s holds the path of a file with it, in a new discobox exec or terminal within seconds; a running harness and the commands it runs take it up with eval \"$(%[2]s env)\". Send it only where it is meant to go)\n", credential.EnvVar, Name)
 			case credential.Raw == agentcreds.RawEnv && credential.FileVar != "":
@@ -567,6 +577,9 @@ func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 				fmt.Fprintf(w, "    (the value itself was handed over: it is in %[1]s only in a new discobox exec or terminal, never in a running harness or the commands it runs, and env names no file for it here. To use it in this session, have whoever granted it restart the harness, or bind it to you in a file instead: how a value is handed over is theirs to choose, so say so in a new request's justification. Send it only where it is meant to go)\n", credential.EnvVar)
 			default:
 				fmt.Fprintf(w, "    (in %[1]s in a new discobox exec or terminal; a running harness and the commands it runs take it up with eval \"$(%[2]s env)\")\n", credential.EnvVar, Name)
+			}
+			if credential.SSHIdentity {
+				continue
 			}
 			switch part.status.GrantedAs {
 			case agentcreds.GrantedAsAdd:
@@ -648,7 +661,7 @@ func (r *routeList) Set(value string) error {
 // routeSyntax is a route's typed form, a copy of secretroute.Syntax: this
 // module cannot import secretroute (ADR 0031), so the CLI's conventions test
 // checks that this file holds secretroute.Syntax verbatim.
-const routeSyntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]"
+const routeSyntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth]"
 
 // hostList is --hosts: comma-separated, repeatable, or both, with empties
 // dropped, so --hosts a,b and --hosts a --hosts b ask for the same thing.

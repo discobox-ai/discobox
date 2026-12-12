@@ -508,6 +508,9 @@ components:
                     maxLength: 63
                     pattern: ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$
                     type: string
+                ssh:
+                    $ref: '#/components/schemas/GitSourceSSH'
+                    description: Public SSH endpoint and known host keys for this remote.
                 upstreamUrl:
                     description: The source's own remote. A cache-delivered source's checkout has it as origin. A source delivered before that has it as a remote named upstream, and its branch tracks origin, the pool.
                     type: string
@@ -518,6 +521,26 @@ components:
                     "$ref": "#/components/schemas/GitSourceWorkspace"
             required:
             - kind
+            type: object
+        GitSourceSSH:
+            additionalProperties: false
+            properties:
+                alias:
+                    type: string
+                hostname:
+                    type: string
+                port:
+                    type: integer
+                    minimum: 1
+                    maximum: 65535
+                user:
+                    type: string
+                knownHosts:
+                    type: array
+                    items:
+                        type: string
+            required:
+                - alias
             type: object
         GitSourceCheckout:
             additionalProperties: false
@@ -582,6 +605,18 @@ components:
                 - envName
                 - delivery
             type: object
+        SSHIdentity:
+            additionalProperties: false
+            properties:
+                publicKey:
+                    type: string
+                rawFile:
+                    type: string
+                bindingId:
+                    type: string
+            required:
+                - publicKey
+            type: object
         SecretMetadata:
             additionalProperties: false
             description: What a bound credential was recorded to be, without being it (ADR 26-12-03-730).
@@ -645,10 +680,16 @@ components:
                     items:
                         type: string
                     type: array
+                ssh:
+                    $ref: '#/components/schemas/SentinelRouteSSH'
                 websocket:
                     $ref: '#/components/schemas/SentinelRouteWebSocket'
             required:
                 - hosts
+            type: object
+        SentinelRouteSSH:
+            description: Grants SSH user authentication with the key on the route's hosts, which the pool performs itself when it terminates the sandbox's SSH to one of them.
+            additionalProperties: false
             type: object
         SentinelRouteWebSocket:
             additionalProperties: false
@@ -1219,6 +1260,11 @@ components:
                 size:
                     $ref: '#/components/schemas/SandboxSize'
                     description: The sandbox's size, resolved by the control plane from the sandbox's own and its pool's (ADR 26-11-23-445 §2), which the pool applies as it is and records in the sandbox's tree, so a machine or container made again for it later gets the same. Absent when it has none, which leaves its box to the runtime's default.
+                sshIdentities:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SSHIdentity'
+                    nullable: true
+                    type: object
                 secretMetadata:
                     description: Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
                     additionalProperties:
@@ -1927,6 +1973,11 @@ components:
                     description: Replacement secret-bound environment variable name to sentinel placeholder map for a running sandbox.
                     additionalProperties:
                         type: string
+                    nullable: true
+                    type: object
+                sshIdentities:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SSHIdentity'
                     nullable: true
                     type: object
                 secretMetadata:

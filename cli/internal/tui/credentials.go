@@ -488,6 +488,9 @@ func rawDeliveryText(delivery string) string {
 
 // variableOf is the variable a request's use part names, or a stand-in.
 func variableOf(req CredentialRequest) string {
+	if req.SSHIdentity {
+		return "an SSH key the pool uses"
+	}
 	if req.EnvVar != "" {
 		return req.EnvVar
 	}

@@ -117,13 +117,13 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 		TargetID:   targetID,
 		Use:        use,
 		Delegate:   delegate,
-		EnvName:    strings.TrimSpace(input.EnvVar.Or("")),
 		Routes:     routes,
 		Raw:        string(input.Raw.Or("")),
 		// Passing the value on raw is the delegation's own, apart from
 		// whether its holder holds it raw (ADR 26-12-09-907 §1).
 		DelegateRaw: input.DelegateRaw.Or(false),
 	}
+	ShapeUse(binding, secret.Type, input.EnvVar.Or(""))
 	if err := checkBindingShape(binding); err != nil {
 		return nil, err
 	}
@@ -131,6 +131,10 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 	if rebinding && (kind != model.SecretBindingTargetSandbox || !use) {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest,
 			"a rebind is of one discobox's variable: replaces needs targetKind sandbox and use")
+	}
+	if rebinding && binding.SSHIdentity {
+		return nil, apperrors.NewStatusError(http.StatusBadRequest,
+			"an SSH identity fills a slot of its own key, which no binding of another secret holds, so there is nothing to replace")
 	}
 	ttl, named := input.TtlSeconds.Get()
 	if !named {
@@ -177,20 +181,64 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 	return binding, nil
 }
 
+// sshKeyVariablePrefix begins the variable a raw-file SSH key is delivered
+// in when nobody named one (ShapeUse).
+const sshKeyVariablePrefix = "SSH_KEY_"
+
+// ShapeUse is the one owner of what a binding's use delivers in, from its
+// secret's type, its use and raw delivery, and the variable named for it;
+// every writer of a binding calls it before checkBindingShape. A use of an
+// SSH key by sentinel is an SSH identity (ADR 26-12-02-744 §4): the pool's
+// proxy authenticates with the key, the discobox is given no variable, so
+// none is kept, and the binding fills a slot of its own key
+// (model.UseSlot). Every other use is delivered in the variable named. A
+// raw-file SSH key with none named — an approval of an SSH identity
+// request, which names no variable — is delivered in SSH_KEY_ and its
+// secret's ID, upper-cased: one name per key, so two keys never collide.
+func ShapeUse(binding *model.SecretBinding, secretType, envName string) {
+	envName = strings.TrimSpace(envName)
+	binding.SSHIdentity = binding.Use && binding.Raw == "" && secretType == model.SecretTypeSSHKey
+	switch {
+	case binding.SSHIdentity:
+		binding.EnvName = ""
+	case binding.Use && secretType == model.SecretTypeSSHKey && envName == "":
+		binding.EnvName = sshKeyVariablePrefix + strings.ToUpper(binding.SecretID)
+	default:
+		binding.EnvName = envName
+	}
+}
+
+// ShapeChecked shapes a binding of secret on a discobox being made (ShapeUse)
+// and refuses one a create refuses (checkBindingShape, checkRawBinding): a
+// create's bindings and an import's, which recreates an archive's as a create
+// would, though never raw: an SSH key comes back as its SSH identity, or is
+// refused (one the pool can't use), never left a sentinel nothing resolves.
+func ShapeChecked(binding *model.SecretBinding, secret *model.Secret, envName string) error {
+	ShapeUse(binding, secret.Type, envName)
+	if err := checkBindingShape(binding); err != nil {
+		return err
+	}
+	return checkRawBinding(binding, secret)
+}
+
 // checkBindingShape refuses a binding that does not hold together: one that
-// does nothing, a use with no valid variable or one the discobox runs on, a
-// delegation alone naming one, or an addition that is not a use on a
-// discobox, by sentinel (ADR 26-11-03-329 §1, amended by 26-11-04-270).
+// does nothing, a use with no valid variable or one the discobox runs on, an
+// SSH identity naming one, a delegation alone naming one, or an addition
+// that is not a use on a discobox, by sentinel (ADR 26-11-03-329 §1, amended
+// by 26-11-04-270). An SSH identity may be an addition: it stacks on the
+// plain SSH identity of its key.
 func checkBindingShape(binding *model.SecretBinding) error {
 	switch {
 	case !binding.Use && !binding.Delegate:
 		return apperrors.NewStatusError(http.StatusBadRequest, "a binding is for use, for delegation, or both")
-	case binding.Use && !services.EnvVarNamePattern.MatchString(binding.EnvName):
+	case binding.SSHIdentity && (!binding.Use || binding.Raw != "" || binding.EnvName != ""):
+		return apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity is a use of a key by the pool: it is delivered in no variable and never raw")
+	case binding.Use && !binding.SSHIdentity && !services.EnvVarNamePattern.MatchString(binding.EnvName):
 		return apperrors.NewStatusError(http.StatusBadRequest, "a binding for use names the environment variable the credential is delivered in")
 	case !binding.Use && binding.EnvName != "":
 		return apperrors.NewStatusError(http.StatusBadRequest, "a binding for delegation alone delivers nothing, so it names no environment variable")
 	}
-	if binding.Use {
+	if binding.Use && !binding.SSHIdentity {
 		if err := services.RefuseRuntimeEnvVar(binding.EnvName); err != nil {
 			return apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 		}
@@ -217,6 +265,12 @@ func checkBindingShape(binding *model.SecretBinding) error {
 // well a binding passing the value on raw (ADR 26-12-09-907 §1) that does
 // not delegate, or is of a secret that does not allow raw.
 func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
+	if binding.Use && binding.Raw == "" && binding.SSHIdentity != (secret.Type == model.SecretTypeSSHKey) {
+		return apperrors.NewStatusError(http.StatusBadRequest, "an SSH key is bound as an SSH identity, which the pool authenticates with, and only an SSH key is")
+	}
+	if binding.SSHIdentity && secret.SSHRawOnly {
+		return apperrors.NewStatusError(http.StatusBadRequest, "this SSH key has a passphrase, so the pool cannot authenticate with it; bind it raw, in a file")
+	}
 	if binding.DelegateRaw {
 		switch {
 		case !binding.Delegate:
@@ -232,6 +286,8 @@ func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
 	switch {
 	case !sandboxconfig.ValidRawDelivery(binding.Raw):
 		return apperrors.NewStatusError(http.StatusBadRequest, "a raw binding delivers the value in its variable (env) or in a file whose path is in it (file)")
+	case secret.Type == model.SecretTypeSSHKey && binding.Raw != sandboxconfig.RawDeliveryFile:
+		return apperrors.NewStatusError(http.StatusBadRequest, "a raw SSH key must be delivered in a file")
 	case !binding.Use:
 		return apperrors.NewStatusError(http.StatusBadRequest, "a raw binding hands the value over to use; a delegation alone delivers nothing")
 	case !secret.AllowRaw:
@@ -282,6 +338,11 @@ func dropRawChildrenTx(ctx context.Context, txStore *store.Store, after *model.S
 // is granted (#1097). The binding's own list is among them, and always
 // allows its own places.
 func checkSecretPlaces(binding *model.SecretBinding, secret *model.Secret, parent *model.SecretBinding) error {
+	for _, route := range binding.Routes {
+		if (route.SSH != nil) != (secret.Type == model.SecretTypeSSHKey) {
+			return apperrors.NewStatusError(http.StatusBadRequest, "SSH routes and SSH keys must be used together")
+		}
+	}
 	i, err := store.PlaceRefusal(binding.Routes, store.RouteLists(secret, binding, parent))
 	if err == nil {
 		return nil
@@ -347,12 +408,13 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 			return nil, err
 		}
 	}
+	envName := binding.EnvName
 	if use, ok := input.Use.Get(); ok {
-		binding.Use = use
 		if !use {
-			binding.EnvName = ""
-			binding.Raw = ""
+			binding.ClearUse()
+			envName = ""
 		}
+		binding.Use = use
 	}
 	if raw, ok := input.Raw.Get(); ok {
 		binding.Raw = string(raw)
@@ -361,8 +423,9 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 		}
 	}
 	if env, ok := input.EnvVar.Get(); ok {
-		binding.EnvName = strings.TrimSpace(env)
+		envName = env
 	}
+	ShapeUse(binding, secret.Type, envName)
 	if delegate, ok := input.Delegate.Get(); ok {
 		if delegate && !binding.Delegate && binding.ParentID != "" {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest,
@@ -676,7 +739,7 @@ func (s *Service) PrepareSandboxBindings(ctx context.Context, projectID string, 
 	if byDiscobox {
 		out.Grantor = principal.SandboxID
 	}
-	bound := map[string]bool{}
+	bound := map[model.UseSlot]bool{}
 	delegated := map[string]bool{}
 	for _, in := range requested {
 		delegate := in.Delegate.Or(false)
@@ -686,15 +749,11 @@ func (s *Service) PrepareSandboxBindings(ctx context.Context, projectID string, 
 			TargetID:   sandbox.ID,
 			Use:        in.Use.Or(!delegate),
 			Delegate:   delegate,
-			EnvName:    strings.TrimSpace(in.EnvVar.Or("")),
 			Raw:        string(in.Raw.Or("")),
 			CreatedBy:  out.Actor,
 		}
 		var err error
 		if binding.Routes, err = routesFrom(in.Routes); err != nil {
-			return SandboxBindings{}, err
-		}
-		if err := checkBindingShape(binding); err != nil {
 			return SandboxBindings{}, err
 		}
 		var secret *model.Secret
@@ -712,18 +771,22 @@ func (s *Service) PrepareSandboxBindings(ctx context.Context, projectID string, 
 			return SandboxBindings{}, err
 		}
 		binding.SecretID, binding.SecretName = secret.ID, secret.Name
-		if err := checkRawBinding(binding, secret); err != nil {
+		if err := ShapeChecked(binding, secret, in.EnvVar.Or("")); err != nil {
 			return SandboxBindings{}, err
 		}
 		if err := checkSecretPlaces(binding, secret, nil); err != nil {
 			return SandboxBindings{}, err
 		}
 		if binding.Use {
-			if bound[binding.EnvName] {
+			if bound[binding.UseSlot()] {
+				if binding.SSHIdentity {
+					return SandboxBindings{}, apperrors.NewStatusError(http.StatusBadRequest,
+						fmt.Sprintf("%s is given twice as an SSH identity", secret.Name))
+				}
 				return SandboxBindings{}, apperrors.NewStatusError(http.StatusBadRequest,
 					fmt.Sprintf("%s is given two credentials; one environment variable carries one", binding.EnvName))
 			}
-			bound[binding.EnvName] = true
+			bound[binding.UseSlot()] = true
 		}
 		if binding.Delegate {
 			if delegated[secret.ID] {

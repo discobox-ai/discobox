@@ -4755,6 +4755,40 @@ func (s *OptSandboxRuntimeConfigSourceResets) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SandboxRuntimeConfigSshIdentities as json.
+func (o OptSandboxRuntimeConfigSshIdentities) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SandboxRuntimeConfigSshIdentities from json.
+func (o *OptSandboxRuntimeConfigSshIdentities) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSandboxRuntimeConfigSshIdentities to nil")
+	}
+	o.Set = true
+	o.Value = make(SandboxRuntimeConfigSshIdentities)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSandboxRuntimeConfigSshIdentities) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSandboxRuntimeConfigSshIdentities) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SandboxServicePortProtocol as json.
 func (o OptSandboxServicePortProtocol) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -9782,9 +9816,15 @@ func (s *SandboxAgentStatusResponse) encodeFields(e *jx.Encoder) {
 		}
 		e.ArrEnd()
 	}
+	{
+		if s.SshIdentities.Set {
+			e.FieldStart("sshIdentities")
+			s.SshIdentities.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxAgentStatusResponse = [19]string{
+var jsonFieldsNameOfSandboxAgentStatusResponse = [20]string{
 	0:  "appliedSourceResets",
 	1:  "autostop",
 	2:  "harnessConfigCandidate",
@@ -9804,6 +9844,7 @@ var jsonFieldsNameOfSandboxAgentStatusResponse = [19]string{
 	16: "sessions",
 	17: "sourceStates",
 	18: "sources",
+	19: "sshIdentities",
 }
 
 // Decode decodes SandboxAgentStatusResponse from json.
@@ -10046,6 +10087,16 @@ func (s *SandboxAgentStatusResponse) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sources\"")
+			}
+		case "sshIdentities":
+			if err := func() error {
+				s.SshIdentities.Reset()
+				if err := s.SshIdentities.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sshIdentities\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -15009,9 +15060,15 @@ func (s *SandboxRuntimeConfig) encodeFields(e *jx.Encoder) {
 			e.ArrEnd()
 		}
 	}
+	{
+		if s.SshIdentities.Set {
+			e.FieldStart("sshIdentities")
+			s.SshIdentities.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxRuntimeConfig = [9]string{
+var jsonFieldsNameOfSandboxRuntimeConfig = [10]string{
 	0: "agent",
 	1: "managedSkills",
 	2: "proxy",
@@ -15021,6 +15078,7 @@ var jsonFieldsNameOfSandboxRuntimeConfig = [9]string{
 	6: "secretMetadata",
 	7: "sourceResets",
 	8: "sources",
+	9: "sshIdentities",
 }
 
 // Decode decodes SandboxRuntimeConfig from json.
@@ -15130,6 +15188,16 @@ func (s *SandboxRuntimeConfig) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sources\"")
+			}
+		case "sshIdentities":
+			if err := func() error {
+				s.SshIdentities.Reset()
+				if err := s.SshIdentities.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sshIdentities\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -15545,14 +15613,21 @@ func (s *SandboxRuntimeConfigProxy) encodeFields(e *jx.Encoder) {
 		e.FieldStart("mtlsCa")
 		e.Str(s.MtlsCa)
 	}
+	{
+		if s.SshCa.Set {
+			e.FieldStart("sshCa")
+			s.SshCa.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxRuntimeConfigProxy = [5]string{
+var jsonFieldsNameOfSandboxRuntimeConfigProxy = [6]string{
 	0: "clientCert",
 	1: "clientKey",
 	2: "edge",
 	3: "mitmCa",
 	4: "mtlsCa",
+	5: "sshCa",
 }
 
 // Decode decodes SandboxRuntimeConfigProxy from json.
@@ -15619,6 +15694,16 @@ func (s *SandboxRuntimeConfigProxy) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"mtlsCa\"")
+			}
+		case "sshCa":
+			if err := func() error {
+				s.SshCa.Reset()
+				if err := s.SshCa.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sshCa\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -16111,6 +16196,276 @@ func (s SandboxRuntimeConfigSourceResets) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SandboxRuntimeConfigSourceResets) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s SandboxRuntimeConfigSshIdentities) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s SandboxRuntimeConfigSshIdentities) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		elem.Encode(e)
+	}
+}
+
+// Decode decodes SandboxRuntimeConfigSshIdentities from json.
+func (s *SandboxRuntimeConfigSshIdentities) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxRuntimeConfigSshIdentities to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem SandboxRuntimeConfigSshIdentitiesItem
+		if err := func() error {
+			if err := elem.Decode(d); err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxRuntimeConfigSshIdentities")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SandboxRuntimeConfigSshIdentities) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxRuntimeConfigSshIdentities) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) encodeFields(e *jx.Encoder) {
+	{
+		if s.BindingId.Set {
+			e.FieldStart("bindingId")
+			s.BindingId.Encode(e)
+		}
+	}
+	{
+		if s.Grants != nil {
+			e.FieldStart("grants")
+			e.ArrStart()
+			for _, elem := range s.Grants {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		e.FieldStart("publicKey")
+		e.Str(s.PublicKey)
+	}
+	{
+		if s.RawFile.Set {
+			e.FieldStart("rawFile")
+			s.RawFile.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfSandboxRuntimeConfigSshIdentitiesItem = [4]string{
+	0: "bindingId",
+	1: "grants",
+	2: "publicKey",
+	3: "rawFile",
+}
+
+// Decode decodes SandboxRuntimeConfigSshIdentitiesItem from json.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxRuntimeConfigSshIdentitiesItem to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "bindingId":
+			if err := func() error {
+				s.BindingId.Reset()
+				if err := s.BindingId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindingId\"")
+			}
+		case "grants":
+			if err := func() error {
+				s.Grants = make([]SandboxRuntimeConfigSshIdentitiesItemGrantsItem, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SandboxRuntimeConfigSshIdentitiesItemGrantsItem
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.Grants = append(s.Grants, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"grants\"")
+			}
+		case "publicKey":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				v, err := d.Str()
+				s.PublicKey = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"publicKey\"")
+			}
+		case "rawFile":
+			if err := func() error {
+				s.RawFile.Reset()
+				if err := s.RawFile.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"rawFile\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxRuntimeConfigSshIdentitiesItem")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000100,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfSandboxRuntimeConfigSshIdentitiesItem) {
+					name = jsonFieldsNameOfSandboxRuntimeConfigSshIdentitiesItem[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxRuntimeConfigSshIdentitiesItem) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s SandboxRuntimeConfigSshIdentitiesItemGrantsItem) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s SandboxRuntimeConfigSshIdentitiesItemGrantsItem) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		if len(elem) != 0 {
+			e.Raw(elem)
+		}
+	}
+}
+
+// Decode decodes SandboxRuntimeConfigSshIdentitiesItemGrantsItem from json.
+func (s *SandboxRuntimeConfigSshIdentitiesItemGrantsItem) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxRuntimeConfigSshIdentitiesItemGrantsItem to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem jx.Raw
+		if err := func() error {
+			v, err := d.RawAppend(nil)
+			elem = jx.Raw(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxRuntimeConfigSshIdentitiesItemGrantsItem")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SandboxRuntimeConfigSshIdentitiesItemGrantsItem) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxRuntimeConfigSshIdentitiesItemGrantsItem) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

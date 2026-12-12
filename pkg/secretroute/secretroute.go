@@ -27,6 +27,7 @@ type Route struct {
 	MCP       *MCP       `json:"mcp,omitempty"`
 	Body      *Body      `json:"body,omitempty"`
 	WebSocket *WebSocket `json:"websocket,omitempty"`
+	SSH       *SSH       `json:"ssh,omitempty"`
 }
 
 // UnmarshalJSON rejects retired policy fields and unknown route attributes.
@@ -38,7 +39,7 @@ func (r *Route) UnmarshalJSON(data []byte) error {
 	}
 	for name := range fields {
 		switch name {
-		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket":
+		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket", "ssh":
 		default:
 			return fmt.Errorf("unexpected route field %q", name)
 		}
@@ -96,20 +97,23 @@ type MCP struct {
 	Tools []string `json:"tools,omitempty"` // tools/call params.name, trailing * allowed; none = any tool
 }
 
+// SSH grants SSH user authentication on the route's hosts.
+type SSH struct{}
+
 // HostWide reports whether a route says nothing of a request but its host:
 // no methods, no paths and no protocol block. Anything a route narrows a
 // request by is a part a person approving it must see, so every view that
 // shows such a route by its hosts alone asks this, and a new block is added
 // here once.
 func (r Route) HostWide() bool {
-	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil
+	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil && r.SSH == nil
 }
 
 // AnyHost is the route host that covers every host (ADR 26-10-27-939).
 const AnyHost = "*"
 
 // Syntax is the typed form of a credential route.
-const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]"
+const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth]"
 
 var graphqlOperations = []string{"query", "mutation", "subscription"}
 
@@ -149,6 +153,12 @@ func Normalize(r Route) (Route, error) {
 			return Route{}, err
 		}
 		out.Paths = append(out.Paths, normalized)
+	}
+	if r.SSH != nil {
+		if len(r.Methods) != 0 || len(r.Paths) != 0 || r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil {
+			return Route{}, fmt.Errorf("an SSH route accepts hosts only")
+		}
+		out.SSH = &SSH{}
 	}
 	if r.GraphQL != nil && r.MCP != nil {
 		return Route{}, fmt.Errorf("a route matches GraphQL or MCP, not both: no request body is both")
@@ -350,7 +360,7 @@ func sortedSet(list []string) []string {
 
 // Parse reads a route as a person types it (Syntax):
 //
-//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
+//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth]
 //
 // METHODS is an optional first word of upper-case methods joined by commas.
 // HOSTS is a comma list up to the first "/", and PATHS from it, several
@@ -442,6 +452,11 @@ func parseWords(text string) (Route, error) {
 	for _, word := range words[1:] {
 		key, value, _ := strings.Cut(word, "=")
 		switch key {
+		case "ssh":
+			if value != "auth" || route.SSH != nil {
+				return Route{}, fmt.Errorf("an SSH route takes one ssh=auth")
+			}
+			route.SSH = &SSH{}
 		case "graphql":
 			if route.GraphQL != nil {
 				return Route{}, fmt.Errorf("a route has one graphql=")
@@ -620,6 +635,9 @@ func Format(r Route) string {
 	if r.WebSocket != nil {
 		b.WriteString(" ws=")
 		b.Write(marshalPlaces(r.WebSocket.Places))
+	}
+	if r.SSH != nil {
+		b.WriteString(" ssh=auth")
 	}
 	return b.String()
 }

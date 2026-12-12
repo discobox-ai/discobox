@@ -740,6 +740,9 @@ func (*AuthorizePoolSandboxStartNoContent) authorizePoolSandboxStartRes() {}
 // each addition stacking on it, and every route list a request carrying it is held to.
 // Ref: #/components/schemas/BoundSecret
 type BoundSecret struct {
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
+	SshIdentity OptBool `json:"sshIdentity"`
 	// An addition, stacking on the binding that delivers envVar as a grant of its own; a request passes
 	// when this or that allows it.
 	Adds OptBool `json:"adds"`
@@ -769,6 +772,11 @@ type BoundSecret struct {
 	SecretName OptString `json:"secretName"`
 	// Delivered to the target in envVar.
 	Use bool `json:"use"`
+}
+
+// GetSshIdentity returns the value of SshIdentity.
+func (s *BoundSecret) GetSshIdentity() OptBool {
+	return s.SshIdentity
 }
 
 // GetAdds returns the value of Adds.
@@ -829,6 +837,11 @@ func (s *BoundSecret) GetSecretName() OptString {
 // GetUse returns the value of Use.
 func (s *BoundSecret) GetUse() bool {
 	return s.Use
+}
+
+// SetSshIdentity sets the value of SshIdentity.
+func (s *BoundSecret) SetSshIdentity(val OptBool) {
+	s.SshIdentity = val
 }
 
 // SetAdds sets the value of Adds.
@@ -1757,6 +1770,9 @@ func (s *CreateSandboxBody) SetBindings(val []SandboxBindingInput) {
 // with hosts, routes or policies), a delegate part, or both (ADR 26-11-02-022 §1).
 // Ref: #/components/schemas/CreateSandboxCredentialRequestBody
 type CreateSandboxCredentialRequestBody struct {
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
+	SshIdentity OptBool `json:"sshIdentity"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// The use part's routes are asked in addition to what the sandbox holds, as an addition beside its
@@ -1789,6 +1805,11 @@ type CreateSandboxCredentialRequestBody struct {
 	Name string `json:"name"`
 	// Sandbox the agent is running in.
 	SandboxId string `json:"sandboxId"`
+}
+
+// GetSshIdentity returns the value of SshIdentity.
+func (s *CreateSandboxCredentialRequestBody) GetSshIdentity() OptBool {
+	return s.SshIdentity
 }
 
 // GetSchema returns the value of Schema.
@@ -1844,6 +1865,11 @@ func (s *CreateSandboxCredentialRequestBody) GetName() string {
 // GetSandboxId returns the value of SandboxId.
 func (s *CreateSandboxCredentialRequestBody) GetSandboxId() string {
 	return s.SandboxId
+}
+
+// SetSshIdentity sets the value of SshIdentity.
+func (s *CreateSandboxCredentialRequestBody) SetSshIdentity(val OptBool) {
+	s.SshIdentity = val
 }
 
 // SetSchema sets the value of Schema.
@@ -2851,8 +2877,9 @@ func (s *CreateSecretBody) SetValue(val SecretValue) {
 type CreateSecretBodyType string
 
 const (
-	CreateSecretBodyTypeToken CreateSecretBodyType = "token"
-	CreateSecretBodyTypeOAuth CreateSecretBodyType = "oauth"
+	CreateSecretBodyTypeToken  CreateSecretBodyType = "token"
+	CreateSecretBodyTypeOAuth  CreateSecretBodyType = "oauth"
+	CreateSecretBodyTypeSSHKey CreateSecretBodyType = "ssh-key"
 )
 
 // AllValues returns all CreateSecretBodyType values.
@@ -2860,6 +2887,7 @@ func (CreateSecretBodyType) AllValues() []CreateSecretBodyType {
 	return []CreateSecretBodyType{
 		CreateSecretBodyTypeToken,
 		CreateSecretBodyTypeOAuth,
+		CreateSecretBodyTypeSSHKey,
 	}
 }
 
@@ -2869,6 +2897,8 @@ func (s CreateSecretBodyType) MarshalText() ([]byte, error) {
 	case CreateSecretBodyTypeToken:
 		return []byte(s), nil
 	case CreateSecretBodyTypeOAuth:
+		return []byte(s), nil
+	case CreateSecretBodyTypeSSHKey:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -2883,6 +2913,9 @@ func (s *CreateSecretBodyType) UnmarshalText(data []byte) error {
 		return nil
 	case CreateSecretBodyTypeOAuth:
 		*s = CreateSecretBodyTypeOAuth
+		return nil
+	case CreateSecretBodyTypeSSHKey:
+		*s = CreateSecretBodyTypeSSHKey
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -4023,6 +4056,8 @@ type GitSource struct {
 	Purpose OptGitSourcePurpose `json:"purpose"`
 	// Stable URL-safe source slug used to address the source as a sandbox Git repository.
 	Slug OptString `json:"slug"`
+	// Public SSH endpoint and known host keys for this remote.
+	SSH OptGitSourceSSH `json:"ssh"`
 	// Network URL of a local source's remote on the client. It is the remote its checked-out branch
 	// tracks, else origin, else its only remote. A cache-delivered source has it as the sandbox's origin
 	// remote, and it names the pool cache the source is delivered into. A source delivered before that
@@ -4092,6 +4127,11 @@ func (s *GitSource) GetPurpose() OptGitSourcePurpose {
 // GetSlug returns the value of Slug.
 func (s *GitSource) GetSlug() OptString {
 	return s.Slug
+}
+
+// GetSSH returns the value of SSH.
+func (s *GitSource) GetSSH() OptGitSourceSSH {
+	return s.SSH
 }
 
 // GetUpstreamUrl returns the value of UpstreamUrl.
@@ -4167,6 +4207,11 @@ func (s *GitSource) SetPurpose(val OptGitSourcePurpose) {
 // SetSlug sets the value of Slug.
 func (s *GitSource) SetSlug(val OptString) {
 	s.Slug = val
+}
+
+// SetSSH sets the value of SSH.
+func (s *GitSource) SetSSH(val OptGitSourceSSH) {
+	s.SSH = val
 }
 
 // SetUpstreamUrl sets the value of UpstreamUrl.
@@ -4386,6 +4431,65 @@ func (s *GitSourcePurpose) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// Ref: #/components/schemas/GitSourceSSH
+type GitSourceSSH struct {
+	Alias      string    `json:"alias"`
+	Hostname   OptString `json:"hostname"`
+	Port       OptInt    `json:"port"`
+	User       OptString `json:"user"`
+	KnownHosts []string  `json:"knownHosts"`
+}
+
+// GetAlias returns the value of Alias.
+func (s *GitSourceSSH) GetAlias() string {
+	return s.Alias
+}
+
+// GetHostname returns the value of Hostname.
+func (s *GitSourceSSH) GetHostname() OptString {
+	return s.Hostname
+}
+
+// GetPort returns the value of Port.
+func (s *GitSourceSSH) GetPort() OptInt {
+	return s.Port
+}
+
+// GetUser returns the value of User.
+func (s *GitSourceSSH) GetUser() OptString {
+	return s.User
+}
+
+// GetKnownHosts returns the value of KnownHosts.
+func (s *GitSourceSSH) GetKnownHosts() []string {
+	return s.KnownHosts
+}
+
+// SetAlias sets the value of Alias.
+func (s *GitSourceSSH) SetAlias(val string) {
+	s.Alias = val
+}
+
+// SetHostname sets the value of Hostname.
+func (s *GitSourceSSH) SetHostname(val OptString) {
+	s.Hostname = val
+}
+
+// SetPort sets the value of Port.
+func (s *GitSourceSSH) SetPort(val OptInt) {
+	s.Port = val
+}
+
+// SetUser sets the value of User.
+func (s *GitSourceSSH) SetUser(val OptString) {
+	s.User = val
+}
+
+// SetKnownHosts sets the value of KnownHosts.
+func (s *GitSourceSSH) SetKnownHosts(val []string) {
+	s.KnownHosts = val
 }
 
 // Ref: #/components/schemas/GitSourceWorkspace
@@ -10580,6 +10684,52 @@ func (o OptGitSourcePurpose) Get() (v GitSourcePurpose, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptGitSourcePurpose) Or(d GitSourcePurpose) GitSourcePurpose {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptGitSourceSSH returns new OptGitSourceSSH with value set to v.
+func NewOptGitSourceSSH(v GitSourceSSH) OptGitSourceSSH {
+	return OptGitSourceSSH{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptGitSourceSSH is optional GitSourceSSH.
+type OptGitSourceSSH struct {
+	Value GitSourceSSH
+	Set   bool
+}
+
+// IsSet returns true if OptGitSourceSSH was set.
+func (o OptGitSourceSSH) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptGitSourceSSH) Reset() {
+	var v GitSourceSSH
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptGitSourceSSH) SetTo(v GitSourceSSH) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptGitSourceSSH) Get() (v GitSourceSSH, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptGitSourceSSH) Or(d GitSourceSSH) GitSourceSSH {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -25452,6 +25602,8 @@ type ResolveSandboxSecretBody struct {
 	Sentinel string `json:"sentinel"`
 	// Destination host of the outbound request.
 	Host string `json:"host"`
+	// Resolve the key for an authorized SSH authentication.
+	SSH OptBool `json:"ssh"`
 }
 
 // GetSchema returns the value of Schema.
@@ -25474,6 +25626,11 @@ func (s *ResolveSandboxSecretBody) GetHost() string {
 	return s.Host
 }
 
+// GetSSH returns the value of SSH.
+func (s *ResolveSandboxSecretBody) GetSSH() OptBool {
+	return s.SSH
+}
+
 // SetSchema sets the value of Schema.
 func (s *ResolveSandboxSecretBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -25492,6 +25649,11 @@ func (s *ResolveSandboxSecretBody) SetSentinel(val string) {
 // SetHost sets the value of Host.
 func (s *ResolveSandboxSecretBody) SetHost(val string) {
 	s.Host = val
+}
+
+// SetSSH sets the value of SSH.
+func (s *ResolveSandboxSecretBody) SetSSH(val OptBool) {
+	s.SSH = val
 }
 
 // Result of resolving a sentinel. The value is present only when status is approved.
@@ -28428,6 +28590,9 @@ func (s *SandboxCreateConfigTags) init() SandboxCreateConfigTags {
 // for a use the variable its sentinel is delivered in.
 // Ref: #/components/schemas/SandboxCredential
 type SandboxCredential struct {
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
+	SshIdentity OptBool `json:"sshIdentity"`
 	// The binding the credential is held under.
 	BindingId string `json:"bindingId"`
 	// Environment variable the value is delivered in.
@@ -28455,6 +28620,11 @@ type SandboxCredential struct {
 	// renewing it did not help, while something in the project has seen it refused lately. Empty when no
 	// such host is known.
 	Rejections []SandboxCredentialRejection `json:"rejections"`
+}
+
+// GetSshIdentity returns the value of SshIdentity.
+func (s *SandboxCredential) GetSshIdentity() OptBool {
+	return s.SshIdentity
 }
 
 // GetBindingId returns the value of BindingId.
@@ -28505,6 +28675,11 @@ func (s *SandboxCredential) GetGrants() []SandboxCredentialGrant {
 // GetRejections returns the value of Rejections.
 func (s *SandboxCredential) GetRejections() []SandboxCredentialRejection {
 	return s.Rejections
+}
+
+// SetSshIdentity sets the value of SshIdentity.
+func (s *SandboxCredential) SetSshIdentity(val OptBool) {
+	s.SshIdentity = val
 }
 
 // SetBindingId sets the value of BindingId.
@@ -28902,6 +29077,9 @@ func (s *SandboxCredentialRequestDelegate) SetRoutes(val []string) {
 // chose it.
 // Ref: #/components/schemas/SandboxCredentialRequestPartStatus
 type SandboxCredentialRequestPartStatus struct {
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
+	SshIdentity OptBool `json:"sshIdentity"`
 	// The variable the credential is delivered in, once the use part is granted.
 	EnvVar OptString `json:"envVar"`
 	// When the binding lapses, as the approver chose it. Absent until granted, and on a binding that
@@ -28925,6 +29103,11 @@ type SandboxCredentialRequestPartStatus struct {
 	GrantedAs OptSandboxCredentialRequestPartStatusGrantedAs `json:"grantedAs"`
 	// The part's status.
 	Status SandboxCredentialRequestPartStatusStatus `json:"status"`
+}
+
+// GetSshIdentity returns the value of SshIdentity.
+func (s *SandboxCredentialRequestPartStatus) GetSshIdentity() OptBool {
+	return s.SshIdentity
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -28970,6 +29153,11 @@ func (s *SandboxCredentialRequestPartStatus) GetGrantedAs() OptSandboxCredential
 // GetStatus returns the value of Status.
 func (s *SandboxCredentialRequestPartStatus) GetStatus() SandboxCredentialRequestPartStatusStatus {
 	return s.Status
+}
+
+// SetSshIdentity sets the value of SshIdentity.
+func (s *SandboxCredentialRequestPartStatus) SetSshIdentity(val OptBool) {
+	s.SshIdentity = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -34949,6 +35137,8 @@ type Secret struct {
 	// hands on under a delegation that passes it on raw; clearing it deletes those bindings and stops
 	// those delegations passing it on raw.
 	AllowRaw OptBool `json:"allowRaw"`
+	// Public key of an SSH credential.
+	PublicKey OptString `json:"publicKey"`
 	// Sandbox-managed secret created from an inline value; referenced only by ID.
 	Anonymous OptBool `json:"anonymous"`
 	// Creation timestamp.
@@ -35007,6 +35197,11 @@ func (s *Secret) GetSchema() OptURI {
 // GetAllowRaw returns the value of AllowRaw.
 func (s *Secret) GetAllowRaw() OptBool {
 	return s.AllowRaw
+}
+
+// GetPublicKey returns the value of PublicKey.
+func (s *Secret) GetPublicKey() OptString {
+	return s.PublicKey
 }
 
 // GetAnonymous returns the value of Anonymous.
@@ -35114,6 +35309,11 @@ func (s *Secret) SetAllowRaw(val OptBool) {
 	s.AllowRaw = val
 }
 
+// SetPublicKey sets the value of PublicKey.
+func (s *Secret) SetPublicKey(val OptString) {
+	s.PublicKey = val
+}
+
 // SetAnonymous sets the value of Anonymous.
 func (s *Secret) SetAnonymous(val OptBool) {
 	s.Anonymous = val
@@ -35210,7 +35410,10 @@ func (*Secret) updateSecretRes()  {}
 // envVar instead of replacing or shadowing it.
 // Ref: #/components/schemas/SecretBinding
 type SecretBinding struct {
-	Receipt OptSecretGrantReceipt `json:"receipt"`
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
+	SshIdentity OptBool               `json:"sshIdentity"`
+	Receipt     OptSecretGrantReceipt `json:"receipt"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// An addition: a use on a discobox, with or without expiry, that stacks on the binding delivering
@@ -35259,6 +35462,11 @@ type SecretBinding struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// The target may send the credential: it is delivered in envVar.
 	Use bool `json:"use"`
+}
+
+// GetSshIdentity returns the value of SshIdentity.
+func (s *SecretBinding) GetSshIdentity() OptBool {
+	return s.SshIdentity
 }
 
 // GetReceipt returns the value of Receipt.
@@ -35364,6 +35572,11 @@ func (s *SecretBinding) GetUpdatedAt() time.Time {
 // GetUse returns the value of Use.
 func (s *SecretBinding) GetUse() bool {
 	return s.Use
+}
+
+// SetSshIdentity sets the value of SshIdentity.
+func (s *SecretBinding) SetSshIdentity(val OptBool) {
+	s.SshIdentity = val
 }
 
 // SetReceipt sets the value of Receipt.
@@ -36848,8 +37061,9 @@ func (s *SecretRejectionReason) UnmarshalText(data []byte) error {
 type SecretRejectionSecretType string
 
 const (
-	SecretRejectionSecretTypeToken SecretRejectionSecretType = "token"
-	SecretRejectionSecretTypeOAuth SecretRejectionSecretType = "oauth"
+	SecretRejectionSecretTypeToken  SecretRejectionSecretType = "token"
+	SecretRejectionSecretTypeOAuth  SecretRejectionSecretType = "oauth"
+	SecretRejectionSecretTypeSSHKey SecretRejectionSecretType = "ssh-key"
 )
 
 // AllValues returns all SecretRejectionSecretType values.
@@ -36857,6 +37071,7 @@ func (SecretRejectionSecretType) AllValues() []SecretRejectionSecretType {
 	return []SecretRejectionSecretType{
 		SecretRejectionSecretTypeToken,
 		SecretRejectionSecretTypeOAuth,
+		SecretRejectionSecretTypeSSHKey,
 	}
 }
 
@@ -36866,6 +37081,8 @@ func (s SecretRejectionSecretType) MarshalText() ([]byte, error) {
 	case SecretRejectionSecretTypeToken:
 		return []byte(s), nil
 	case SecretRejectionSecretTypeOAuth:
+		return []byte(s), nil
+	case SecretRejectionSecretTypeSSHKey:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -36880,6 +37097,9 @@ func (s *SecretRejectionSecretType) UnmarshalText(data []byte) error {
 		return nil
 	case SecretRejectionSecretTypeOAuth:
 		*s = SecretRejectionSecretTypeOAuth
+		return nil
+	case SecretRejectionSecretTypeSSHKey:
+		*s = SecretRejectionSecretTypeSSHKey
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -36931,6 +37151,9 @@ func (s *SecretReportRule) SetStatuses(val []int) {
 
 // Ref: #/components/schemas/SecretRequest
 type SecretRequest struct {
+	// The binding is an SSH identity: the pool authenticates with its key when it terminates the
+	// sandbox's SSH, and the sandbox is given no variable.
+	SshIdentity OptBool `json:"sshIdentity"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Creation timestamp.
@@ -36966,6 +37189,11 @@ type SecretRequest struct {
 	// Last update timestamp.
 	UpdatedAt time.Time            `json:"updatedAt"`
 	Use       OptSecretRequestPart `json:"use"`
+}
+
+// GetSshIdentity returns the value of SshIdentity.
+func (s *SecretRequest) GetSshIdentity() OptBool {
+	return s.SshIdentity
 }
 
 // GetSchema returns the value of Schema.
@@ -37056,6 +37284,11 @@ func (s *SecretRequest) GetUpdatedAt() time.Time {
 // GetUse returns the value of Use.
 func (s *SecretRequest) GetUse() OptSecretRequestPart {
 	return s.Use
+}
+
+// SetSshIdentity sets the value of SshIdentity.
+func (s *SecretRequest) SetSshIdentity(val OptBool) {
+	s.SshIdentity = val
 }
 
 // SetSchema sets the value of Schema.
@@ -37990,6 +38223,7 @@ type SecretRoute struct {
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
+	SSH       *SecretRouteSSH         `json:"ssh"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
 
@@ -38021,6 +38255,11 @@ func (s *SecretRoute) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *SecretRoute) GetPaths() []string {
 	return s.Paths
+}
+
+// GetSSH returns the value of SSH.
+func (s *SecretRoute) GetSSH() *SecretRouteSSH {
+	return s.SSH
 }
 
 // GetWebsocket returns the value of Websocket.
@@ -38056,6 +38295,11 @@ func (s *SecretRoute) SetMethods(val []string) {
 // SetPaths sets the value of Paths.
 func (s *SecretRoute) SetPaths(val []string) {
 	s.Paths = val
+}
+
+// SetSSH sets the value of SSH.
+func (s *SecretRoute) SetSSH(val *SecretRouteSSH) {
+	s.SSH = val
 }
 
 // SetWebsocket sets the value of Websocket.
@@ -38194,6 +38438,7 @@ type SecretRouteInput struct {
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
+	SSH       *SecretRouteSSH         `json:"ssh"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
 
@@ -38225,6 +38470,11 @@ func (s *SecretRouteInput) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *SecretRouteInput) GetPaths() []string {
 	return s.Paths
+}
+
+// GetSSH returns the value of SSH.
+func (s *SecretRouteInput) GetSSH() *SecretRouteSSH {
+	return s.SSH
 }
 
 // GetWebsocket returns the value of Websocket.
@@ -38260,6 +38510,11 @@ func (s *SecretRouteInput) SetMethods(val []string) {
 // SetPaths sets the value of Paths.
 func (s *SecretRouteInput) SetPaths(val []string) {
 	s.Paths = val
+}
+
+// SetSSH sets the value of SSH.
+func (s *SecretRouteInput) SetSSH(val *SecretRouteSSH) {
+	s.SSH = val
 }
 
 // SetWebsocket sets the value of Websocket.
@@ -38338,6 +38593,11 @@ func (s *SecretRouteMessagePlaceWhen) init() SecretRouteMessagePlaceWhen {
 	return m
 }
 
+// Grants SSH user authentication with the key on the route's hosts, which the pool performs itself
+// when it terminates the sandbox's SSH to one of them.
+// Ref: #/components/schemas/SecretRouteSSH
+type SecretRouteSSH struct{}
+
 // Narrows a route to places in the JSON text messages a client sends on the WebSocket connection the
 // route's request upgrades: the credential is carried there and swapped there, as the whole of the
 // JSON string at one of places, and nowhere else. A route with a WebSocket block allows the
@@ -38366,8 +38626,9 @@ func (s *SecretRouteWebSocket) SetPlaces(val []SecretRouteMessagePlace) {
 type SecretType string
 
 const (
-	SecretTypeToken SecretType = "token"
-	SecretTypeOAuth SecretType = "oauth"
+	SecretTypeToken  SecretType = "token"
+	SecretTypeOAuth  SecretType = "oauth"
+	SecretTypeSSHKey SecretType = "ssh-key"
 )
 
 // AllValues returns all SecretType values.
@@ -38375,6 +38636,7 @@ func (SecretType) AllValues() []SecretType {
 	return []SecretType{
 		SecretTypeToken,
 		SecretTypeOAuth,
+		SecretTypeSSHKey,
 	}
 }
 
@@ -38384,6 +38646,8 @@ func (s SecretType) MarshalText() ([]byte, error) {
 	case SecretTypeToken:
 		return []byte(s), nil
 	case SecretTypeOAuth:
+		return []byte(s), nil
+	case SecretTypeSSHKey:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -38398,6 +38662,9 @@ func (s *SecretType) UnmarshalText(data []byte) error {
 		return nil
 	case SecretTypeOAuth:
 		*s = SecretTypeOAuth
+		return nil
+	case SecretTypeSSHKey:
+		*s = SecretTypeSSHKey
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -39427,6 +39694,13 @@ type UpdatePoolStatusBody struct {
 	// expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants
 	// sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
 	SentinelGrants OptBool `json:"sentinelGrants"`
+	// The agent takes a git source's ssh block: its SSH alias and the host keys the client knows for it.
+	// Declared on every report; an agent from before it sends none, and is sent no ssh block.
+	SourceSSH OptBool `json:"sourceSSH"`
+	// The agent takes a sandbox's SSH identities and a sentinel route's ssh block, and its proxy
+	// authenticates with a bound SSH key when it terminates the sandbox's SSH. Declared on every report;
+	// an agent from before it sends none, and is sent neither.
+	SentinelSSH OptBool `json:"sentinelSSH"`
 	// The agent takes a git source's defaultBranch and hands it to the sandbox, whose origin/HEAD names
 	// it. Declared on every report; an agent from before it sends none, and is sent no defaultBranch.
 	SourceDefaultBranch OptBool `json:"sourceDefaultBranch"`
@@ -39539,6 +39813,16 @@ func (s *UpdatePoolStatusBody) GetSentinelGrantMarks() OptBool {
 // GetSentinelGrants returns the value of SentinelGrants.
 func (s *UpdatePoolStatusBody) GetSentinelGrants() OptBool {
 	return s.SentinelGrants
+}
+
+// GetSourceSSH returns the value of SourceSSH.
+func (s *UpdatePoolStatusBody) GetSourceSSH() OptBool {
+	return s.SourceSSH
+}
+
+// GetSentinelSSH returns the value of SentinelSSH.
+func (s *UpdatePoolStatusBody) GetSentinelSSH() OptBool {
+	return s.SentinelSSH
 }
 
 // GetSourceDefaultBranch returns the value of SourceDefaultBranch.
@@ -39654,6 +39938,16 @@ func (s *UpdatePoolStatusBody) SetSentinelGrantMarks(val OptBool) {
 // SetSentinelGrants sets the value of SentinelGrants.
 func (s *UpdatePoolStatusBody) SetSentinelGrants(val OptBool) {
 	s.SentinelGrants = val
+}
+
+// SetSourceSSH sets the value of SourceSSH.
+func (s *UpdatePoolStatusBody) SetSourceSSH(val OptBool) {
+	s.SourceSSH = val
+}
+
+// SetSentinelSSH sets the value of SentinelSSH.
+func (s *UpdatePoolStatusBody) SetSentinelSSH(val OptBool) {
+	s.SentinelSSH = val
 }
 
 // SetSourceDefaultBranch sets the value of SourceDefaultBranch.

@@ -5,8 +5,8 @@
 `proxy` is the reusable pool-scoped network proxy component.
 `pool-agent/proxyagent` runs it and uses its certificate preparation output when
 launching sandboxes, but the proxy package owns certificates, traffic policy,
-HTTP/SOCKS handling, sentinel secret swapping, disk response caching, and audit
-persistence.
+HTTP/SOCKS handling, SSH termination, sentinel secret swapping, disk response
+caching, and audit persistence.
 
 The component lives in the root module so pool-agent and sandbox-agent share its
 configuration and certificate material contracts without depending on server
@@ -28,6 +28,7 @@ flowchart LR
     local -->|"mTLS client cert"| pool["pool proxy (first-byte protocol detect)"]
     pool --> mitm["HTTP/HTTPS MITM (goproxy)"]
     pool --> socks["SOCKS5"]
+    socks --> sshmitm["SSH termination"]
     mitm --> cache["disk cache"]
     mitm --> audit["async audit writer"]
     mitm --> spool["body / stream spool files"]
@@ -166,6 +167,11 @@ unrelated sandbox traffic.
 Certificate preparation is independent of running the proxy:
 
 - MITM CA: signs per-host certificates for intercepted HTTPS.
+- SSH CA (`ssh-ca`, an Ed25519 OpenSSH key, and `ssh-ca.pub`): signs the host
+  certificate of every SSH session the proxy terminates
+  ([SSH Termination](#ssh-termination)). It has no validity of its own and is
+  never reissued. Created once with `CommitNew`, so two proxies starting
+  together in a handover keep the one that landed first.
 - mTLS CA: signs the pool host proxy server certificate and per-client
   certificates.
 - Pool server certificate: presented by the pool host proxy listener.
@@ -1253,7 +1259,9 @@ The control plane decides them; the filter holds them beside the allow list
   first; the allow list refuses next; a passthrough match is spliced; anything
   else is MITM'd. Passthrough never admits a host, never applies to the gate
   or a pool host however it is spelled (`internalHost`: a trailing dot, case),
-  and plain `http://` requests and SOCKS are untouched by it.
+  and plain `http://` requests are untouched by it. A SOCKS connect to a
+  passthrough host is spliced unread whatever it carries: its SSH is not
+  terminated ([SSH Termination](#ssh-termination)).
 - **The splice** (`passthrough.go`) takes the connection through goproxy's
   `ConnectHijack`. It dials as any tunnel is dialed — `ConnectDial` behind an
   upstream proxy, honoring its exemptions, otherwise the destination dialer
@@ -1487,9 +1495,103 @@ sandbox reached it over
 It refuses an empty client rather than reading the pool-wide trail, which stays
 behind the control API's token.
 
-SOCKS5 is a TCP tunnel (no-auth method). It is authenticated by the same mTLS
-listener and records connect attempts, destination, allow/deny, and client
-identity, but it does not inspect tunneled payloads.
+SOCKS5 is a TCP tunnel (no-auth method, `CONNECT` only). It is
+authenticated by the same mTLS listener and records connect attempts,
+destination, allow/deny, and client identity. A connect's SSH is terminated
+([SSH Termination](#ssh-termination)); anything else it carries is spliced
+unread. `ClientSOCKSAudit` reads one client's SOCKS rows in process, as
+`ClientHTTPAudit` does its HTTP rows.
+
+## SSH Termination
+
+The proxy terminates SSH on a SOCKS connect as it terminates TLS on a
+`CONNECT` ([ADR 26-12-02-744](../docs/adr/26-12-02-744-a-box-reaches-ssh-remotes-through-its-pools-socks-proxy-which-terminates-ssh.md)
+§5). The sandbox's SSH reaches it through `discobox-ssh-proxy`
+([sandbox-agent](../sandbox-agent/DESIGN.md)).
+
+```mermaid
+sequenceDiagram
+    participant B as sandbox ssh
+    participant P as pool proxy
+    participant R as remote
+    B->>P: SOCKS CONNECT host:port (mTLS client)
+    P->>R: dial (upstream egress)
+    P-->>B: SOCKS success
+    B->>P: SSH identification (sniffed)
+    P-->>B: host certificate for host, signed by the SSH CA
+    B->>P: userauth none, as user
+    P->>R: key exchange, host key checked against the pool's record
+    P->>R: publickey as user, with the client's keys for host
+    R-->>P: accepted
+    P-->>B: userauth success
+    B->>P: session channels and requests
+    P->>R: relayed, forwards refused
+```
+
+- **What is terminated** (`sniffSSH`). After the dial and the SOCKS answer,
+  the first bytes each end sends are read: SSH when the client opens with
+  `SSH-`, or the server does while the client is silent (the server's word
+  is enough: a client that waits for the server's identification is never
+  answered otherwise). Anything else, and a connect to a passthrough host,
+  is spliced (`splice`), what was read handed back first.
+- **To the sandbox** (`sshTerminator.serve`), the proxy is an SSH server whose
+  host key is a certificate the SSH CA signs per connection: one principal,
+  the dialed name lowercased, valid for ten minutes after five of skew. The
+  key it certifies is generated per process. The sandbox's `none`
+  authentication is accepted once the remote has accepted the pool's; until
+  then it waits, and when the remote refuses, it fails with a
+  `BannerError` whose banner says why and how to ask for a key.
+- **To the remote** (`dialUpstream`), the proxy is the client, as the user
+  the sandbox named. The host key is checked against the pool's record
+  (`sshKnownHosts`, `Config.SSHKnownHostsPath`): recorded on first use per
+  `host:port`, refused when it differs after, and the remote asked only for
+  key types the record holds, or certificates of them. A host certificate
+  is recorded and checked by the key it certifies, as OpenSSH's accept-new,
+  so a reissued one matches.
+  The file is OpenSSH known_hosts, appended a line at a time and read again
+  on each connect before a key is matched against memory's refusal or
+  recorded, so the draining and the new proxy of a handover share it, and a
+  line an operator removes for a remote whose key changed takes effect on the
+  next connect, with no restart; each line is synced (and the directory, when the file is new)
+  before the key is trusted. It is appended rather than staged through
+  `pkg/fsdurable`, as a rewrite by one proxy would drop the other's line.
+  Empty keeps it in memory.
+- **Keys** (`sshSwapperKeys`). The client's SSH handles (`SecretClient.SSHHandles`)
+  are each authorized for the host as an SSH use (`AuthorizeRequest.SSH`,
+  the binding's `ssh` routes) and resolved through the swap cache
+  (`Swapper.SSHValue`) only once the host key has been checked
+  (`ssh.PublicKeysCallback`), then offered in turn. A key the routes refuse
+  is not offered. One the remote accepted is the one it asked a signature
+  of.
+- **Relay.** What is carried is named, and everything else refused: a
+  `session` channel the sandbox opens is opened on the remote with the same
+  data; its data, extended data and requests are carried, and a direction's
+  EOF is sent once both its data and extended data are done, and its close
+  once its requests have been too, so an exit status that follows the last
+  data arrives. A channel is closed only once every answer owed on it is
+  sent: the other direction may still be carrying the answer to a request
+  the close follows. Of the sandbox's global requests only
+  `sshSandboxGlobals` (keepalive, no-more-sessions) are carried; the
+  remote's are, but for `hostkeys-00@openssh.com`. Refused: every other
+  channel type the sandbox opens (`direct-tcpip`,
+  `direct-streamlocal@openssh.com`, `tun@openssh.com`), every channel the
+  remote opens (`auth-agent@openssh.com`, `forwarded-*`, `x11`), a
+  session's `auth-agent-req@openssh.com` and `x11-req`, and the sandbox's
+  other global requests (`tcpip-forward`, `streamlocal-forward@openssh.com`).
+  A forward would carry the sandbox's traffic past the pool's egress policy
+  to whatever the remote reaches (`ssh -L`, `-D`, `-w`, `ProxyJump`), or the
+  remote's into the sandbox (`ssh -R`, `-X`).
+- **Audit.** Every row of a connection shares its `ConnectionID`, and none is
+  updated: `connect`; `ssh-session`, refused, when the proxy can't take the
+  session up (its host certificate can't be made); `ssh-host-key` (fingerprint, `Detail` recorded, matched
+  or refused); `ssh-auth` per key offered, accepted or not (binding,
+  secret, `Detail` the user), and, only when none could be offered, per key
+  the routes or resolution refused; `ssh-exec` and `ssh-subsystem`
+  (`Detail` the command), a request whose command can't be read refused;
+  `ssh-agent-forwarding` and `ssh-port-forwarding` (`Detail` the host and
+  port or socket path it named, the channel type of another kind, or
+  `x11`), refused. The recorder redacts the client's raw
+  values from every text a SOCKS row keeps (`redactSOCKS`).
 
 ## Host Trust
 
@@ -1571,7 +1673,10 @@ the empty string counts as set), and ALL_PROXY, used only when it is an
 `http://` URL, as HTTP's last fallback. A recognized enclosing forwarder is translated
 back to its host-reachable endpoint because this consumer runs on the host.
 Both `Transport.Proxy` and the scheme-aware `ConnectDial` route through the
-selected upstream or the destination dialer. SOCKS5 connects dial directly.
+selected upstream or the destination dialer. SOCKS5 connects use the same
+route as passthrough CONNECT, retaining the requested name for the upstream
+and recording dial refusals in the SOCKS audit, so a terminated SSH session
+leaves through the upstream too.
 Upstream credentials stay private; diagnostics and tunnel metadata omit all
 URL userinfo.
 

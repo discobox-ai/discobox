@@ -420,6 +420,8 @@ type GitSource struct {
 	LocalDirectory OptString               `json:"localDirectory"`
 	// Stable URL-safe source slug used to address the source as a sandbox Git repository.
 	Slug OptString `json:"slug"`
+	// Public SSH endpoint and known host keys for this remote.
+	SSH OptGitSourceSSH `json:"ssh"`
 	// The source's own remote. A cache-delivered source's checkout has it as origin. A source delivered
 	// before that has it as a remote named upstream, and its branch tracks origin, the pool.
 	UpstreamUrl OptString             `json:"upstreamUrl"`
@@ -470,6 +472,11 @@ func (s *GitSource) GetLocalDirectory() OptString {
 // GetSlug returns the value of Slug.
 func (s *GitSource) GetSlug() OptString {
 	return s.Slug
+}
+
+// GetSSH returns the value of SSH.
+func (s *GitSource) GetSSH() OptGitSourceSSH {
+	return s.SSH
 }
 
 // GetUpstreamUrl returns the value of UpstreamUrl.
@@ -530,6 +537,11 @@ func (s *GitSource) SetLocalDirectory(val OptString) {
 // SetSlug sets the value of Slug.
 func (s *GitSource) SetSlug(val OptString) {
 	s.Slug = val
+}
+
+// SetSSH sets the value of SSH.
+func (s *GitSource) SetSSH(val OptGitSourceSSH) {
+	s.SSH = val
 }
 
 // SetUpstreamUrl sets the value of UpstreamUrl.
@@ -694,6 +706,65 @@ func (s *GitSourceKind) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// Ref: #/components/schemas/GitSourceSSH
+type GitSourceSSH struct {
+	Alias      string    `json:"alias"`
+	Hostname   OptString `json:"hostname"`
+	Port       OptInt    `json:"port"`
+	User       OptString `json:"user"`
+	KnownHosts []string  `json:"knownHosts"`
+}
+
+// GetAlias returns the value of Alias.
+func (s *GitSourceSSH) GetAlias() string {
+	return s.Alias
+}
+
+// GetHostname returns the value of Hostname.
+func (s *GitSourceSSH) GetHostname() OptString {
+	return s.Hostname
+}
+
+// GetPort returns the value of Port.
+func (s *GitSourceSSH) GetPort() OptInt {
+	return s.Port
+}
+
+// GetUser returns the value of User.
+func (s *GitSourceSSH) GetUser() OptString {
+	return s.User
+}
+
+// GetKnownHosts returns the value of KnownHosts.
+func (s *GitSourceSSH) GetKnownHosts() []string {
+	return s.KnownHosts
+}
+
+// SetAlias sets the value of Alias.
+func (s *GitSourceSSH) SetAlias(val string) {
+	s.Alias = val
+}
+
+// SetHostname sets the value of Hostname.
+func (s *GitSourceSSH) SetHostname(val OptString) {
+	s.Hostname = val
+}
+
+// SetPort sets the value of Port.
+func (s *GitSourceSSH) SetPort(val OptInt) {
+	s.Port = val
+}
+
+// SetUser sets the value of User.
+func (s *GitSourceSSH) SetUser(val OptString) {
+	s.User = val
+}
+
+// SetKnownHosts sets the value of KnownHosts.
+func (s *GitSourceSSH) SetKnownHosts(val []string) {
+	s.KnownHosts = val
 }
 
 // Ref: #/components/schemas/GitSourceWorkspace
@@ -2081,6 +2152,52 @@ func (o OptGitSourceDestination) Get() (v GitSourceDestination, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptGitSourceDestination) Or(d GitSourceDestination) GitSourceDestination {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptGitSourceSSH returns new OptGitSourceSSH with value set to v.
+func NewOptGitSourceSSH(v GitSourceSSH) OptGitSourceSSH {
+	return OptGitSourceSSH{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptGitSourceSSH is optional GitSourceSSH.
+type OptGitSourceSSH struct {
+	Value GitSourceSSH
+	Set   bool
+}
+
+// IsSet returns true if OptGitSourceSSH was set.
+func (o OptGitSourceSSH) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptGitSourceSSH) Reset() {
+	var v GitSourceSSH
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptGitSourceSSH) SetTo(v GitSourceSSH) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptGitSourceSSH) Get() (v GitSourceSSH, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptGitSourceSSH) Or(d GitSourceSSH) GitSourceSSH {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -3538,6 +3655,69 @@ func (o OptNilPoolSandboxCreateRequestSentinelRoutes) Or(d PoolSandboxCreateRequ
 	return d
 }
 
+// NewOptNilPoolSandboxCreateRequestSshIdentities returns new OptNilPoolSandboxCreateRequestSshIdentities with value set to v.
+func NewOptNilPoolSandboxCreateRequestSshIdentities(v PoolSandboxCreateRequestSshIdentities) OptNilPoolSandboxCreateRequestSshIdentities {
+	return OptNilPoolSandboxCreateRequestSshIdentities{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilPoolSandboxCreateRequestSshIdentities is optional nullable PoolSandboxCreateRequestSshIdentities.
+type OptNilPoolSandboxCreateRequestSshIdentities struct {
+	Value PoolSandboxCreateRequestSshIdentities
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilPoolSandboxCreateRequestSshIdentities was set.
+func (o OptNilPoolSandboxCreateRequestSshIdentities) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilPoolSandboxCreateRequestSshIdentities) Reset() {
+	var v PoolSandboxCreateRequestSshIdentities
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilPoolSandboxCreateRequestSshIdentities) SetTo(v PoolSandboxCreateRequestSshIdentities) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilPoolSandboxCreateRequestSshIdentities) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilPoolSandboxCreateRequestSshIdentities) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v PoolSandboxCreateRequestSshIdentities
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilPoolSandboxCreateRequestSshIdentities) Get() (v PoolSandboxCreateRequestSshIdentities, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilPoolSandboxCreateRequestSshIdentities) Or(d PoolSandboxCreateRequestSshIdentities) PoolSandboxCreateRequestSshIdentities {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptNilPoolSandboxUpdateRequestRawSecrets returns new OptNilPoolSandboxUpdateRequestRawSecrets with value set to v.
 func NewOptNilPoolSandboxUpdateRequestRawSecrets(v PoolSandboxUpdateRequestRawSecrets) OptNilPoolSandboxUpdateRequestRawSecrets {
 	return OptNilPoolSandboxUpdateRequestRawSecrets{
@@ -3910,6 +4090,69 @@ func (o OptNilPoolSandboxUpdateRequestSentinelRoutes) Get() (v PoolSandboxUpdate
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilPoolSandboxUpdateRequestSentinelRoutes) Or(d PoolSandboxUpdateRequestSentinelRoutes) PoolSandboxUpdateRequestSentinelRoutes {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilPoolSandboxUpdateRequestSshIdentities returns new OptNilPoolSandboxUpdateRequestSshIdentities with value set to v.
+func NewOptNilPoolSandboxUpdateRequestSshIdentities(v PoolSandboxUpdateRequestSshIdentities) OptNilPoolSandboxUpdateRequestSshIdentities {
+	return OptNilPoolSandboxUpdateRequestSshIdentities{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilPoolSandboxUpdateRequestSshIdentities is optional nullable PoolSandboxUpdateRequestSshIdentities.
+type OptNilPoolSandboxUpdateRequestSshIdentities struct {
+	Value PoolSandboxUpdateRequestSshIdentities
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilPoolSandboxUpdateRequestSshIdentities was set.
+func (o OptNilPoolSandboxUpdateRequestSshIdentities) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilPoolSandboxUpdateRequestSshIdentities) Reset() {
+	var v PoolSandboxUpdateRequestSshIdentities
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilPoolSandboxUpdateRequestSshIdentities) SetTo(v PoolSandboxUpdateRequestSshIdentities) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilPoolSandboxUpdateRequestSshIdentities) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilPoolSandboxUpdateRequestSshIdentities) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v PoolSandboxUpdateRequestSshIdentities
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilPoolSandboxUpdateRequestSshIdentities) Get() (v PoolSandboxUpdateRequestSshIdentities, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilPoolSandboxUpdateRequestSshIdentities) Or(d PoolSandboxUpdateRequestSshIdentities) PoolSandboxUpdateRequestSshIdentities {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -6451,7 +6694,8 @@ type PoolSandboxCreateRequest struct {
 	// 26-11-23-445 §2), which the pool applies as it is and records in the sandbox's tree, so a machine
 	// or container made again for it later gets the same. Absent when it has none, which leaves its box
 	// to the runtime's default.
-	Size OptSandboxSize `json:"size"`
+	Size          OptSandboxSize                              `json:"size"`
+	SshIdentities OptNilPoolSandboxCreateRequestSshIdentities `json:"sshIdentities"`
 	// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
 	// credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
 	SecretMetadata OptNilPoolSandboxCreateRequestSecretMetadata `json:"secretMetadata"`
@@ -6545,6 +6789,11 @@ func (s *PoolSandboxCreateRequest) GetSecretEnv() OptNilPoolSandboxCreateRequest
 // GetSize returns the value of Size.
 func (s *PoolSandboxCreateRequest) GetSize() OptSandboxSize {
 	return s.Size
+}
+
+// GetSshIdentities returns the value of SshIdentities.
+func (s *PoolSandboxCreateRequest) GetSshIdentities() OptNilPoolSandboxCreateRequestSshIdentities {
+	return s.SshIdentities
 }
 
 // GetSecretMetadata returns the value of SecretMetadata.
@@ -6642,6 +6891,11 @@ func (s *PoolSandboxCreateRequest) SetSize(val OptSandboxSize) {
 	s.Size = val
 }
 
+// SetSshIdentities sets the value of SshIdentities.
+func (s *PoolSandboxCreateRequest) SetSshIdentities(val OptNilPoolSandboxCreateRequestSshIdentities) {
+	s.SshIdentities = val
+}
+
 // SetSecretMetadata sets the value of SecretMetadata.
 func (s *PoolSandboxCreateRequest) SetSecretMetadata(val OptNilPoolSandboxCreateRequestSecretMetadata) {
 	s.SecretMetadata = val
@@ -6728,6 +6982,17 @@ func (s *PoolSandboxCreateRequestSentinelRoutes) init() PoolSandboxCreateRequest
 	m := *s
 	if m == nil {
 		m = map[string][][]SentinelRoute{}
+		*s = m
+	}
+	return m
+}
+
+type PoolSandboxCreateRequestSshIdentities map[string]SSHIdentity
+
+func (s *PoolSandboxCreateRequestSshIdentities) init() PoolSandboxCreateRequestSshIdentities {
+	m := *s
+	if m == nil {
+		m = map[string]SSHIdentity{}
 		*s = m
 	}
 	return m
@@ -7331,7 +7596,8 @@ type PoolSandboxUpdateRequest struct {
 	SentinelGenerations OptNilPoolSandboxUpdateRequestSentinelGenerations `json:"sentinelGenerations"`
 	// Replacement secret-bound environment variable name to sentinel placeholder map for a running
 	// sandbox.
-	SecretEnv OptNilPoolSandboxUpdateRequestSecretEnv `json:"secretEnv"`
+	SecretEnv     OptNilPoolSandboxUpdateRequestSecretEnv     `json:"secretEnv"`
+	SshIdentities OptNilPoolSandboxUpdateRequestSshIdentities `json:"sshIdentities"`
 	// Replacement per-variable secret metadata (ADR 26-12-03-730), sent with secretEnv to an agent that
 	// declared secretMetadata. An empty map clears it; left out, the sandbox keeps what it was last sent.
 	SecretMetadata OptNilPoolSandboxUpdateRequestSecretMetadata `json:"secretMetadata"`
@@ -7392,6 +7658,11 @@ func (s *PoolSandboxUpdateRequest) GetSecretEnv() OptNilPoolSandboxUpdateRequest
 	return s.SecretEnv
 }
 
+// GetSshIdentities returns the value of SshIdentities.
+func (s *PoolSandboxUpdateRequest) GetSshIdentities() OptNilPoolSandboxUpdateRequestSshIdentities {
+	return s.SshIdentities
+}
+
 // GetSecretMetadata returns the value of SecretMetadata.
 func (s *PoolSandboxUpdateRequest) GetSecretMetadata() OptNilPoolSandboxUpdateRequestSecretMetadata {
 	return s.SecretMetadata
@@ -7450,6 +7721,11 @@ func (s *PoolSandboxUpdateRequest) SetSentinelGenerations(val OptNilPoolSandboxU
 // SetSecretEnv sets the value of SecretEnv.
 func (s *PoolSandboxUpdateRequest) SetSecretEnv(val OptNilPoolSandboxUpdateRequestSecretEnv) {
 	s.SecretEnv = val
+}
+
+// SetSshIdentities sets the value of SshIdentities.
+func (s *PoolSandboxUpdateRequest) SetSshIdentities(val OptNilPoolSandboxUpdateRequestSshIdentities) {
+	s.SshIdentities = val
 }
 
 // SetSecretMetadata sets the value of SecretMetadata.
@@ -7530,6 +7806,17 @@ func (s *PoolSandboxUpdateRequestSentinelRoutes) init() PoolSandboxUpdateRequest
 	m := *s
 	if m == nil {
 		m = map[string][][]SentinelRoute{}
+		*s = m
+	}
+	return m
+}
+
+type PoolSandboxUpdateRequestSshIdentities map[string]SSHIdentity
+
+func (s *PoolSandboxUpdateRequestSshIdentities) init() PoolSandboxUpdateRequestSshIdentities {
+	m := *s
+	if m == nil {
+		m = map[string]SSHIdentity{}
 		*s = m
 	}
 	return m
@@ -7955,6 +8242,43 @@ func (s *ResolvedHarnessConfigEnv) init() ResolvedHarnessConfigEnv {
 		*s = m
 	}
 	return m
+}
+
+// Ref: #/components/schemas/SSHIdentity
+type SSHIdentity struct {
+	PublicKey string    `json:"publicKey"`
+	RawFile   OptString `json:"rawFile"`
+	BindingId OptString `json:"bindingId"`
+}
+
+// GetPublicKey returns the value of PublicKey.
+func (s *SSHIdentity) GetPublicKey() string {
+	return s.PublicKey
+}
+
+// GetRawFile returns the value of RawFile.
+func (s *SSHIdentity) GetRawFile() OptString {
+	return s.RawFile
+}
+
+// GetBindingId returns the value of BindingId.
+func (s *SSHIdentity) GetBindingId() OptString {
+	return s.BindingId
+}
+
+// SetPublicKey sets the value of PublicKey.
+func (s *SSHIdentity) SetPublicKey(val string) {
+	s.PublicKey = val
+}
+
+// SetRawFile sets the value of RawFile.
+func (s *SSHIdentity) SetRawFile(val OptString) {
+	s.RawFile = val
+}
+
+// SetBindingId sets the value of BindingId.
+func (s *SSHIdentity) SetBindingId(val OptString) {
+	s.BindingId = val
 }
 
 // Ref: #/components/schemas/SandboxConfig
@@ -8625,6 +8949,7 @@ type SentinelRoute struct {
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                  `json:"paths"`
+	SSH       *SentinelRouteSSH         `json:"ssh"`
 	Websocket OptSentinelRouteWebSocket `json:"websocket"`
 }
 
@@ -8656,6 +8981,11 @@ func (s *SentinelRoute) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *SentinelRoute) GetPaths() []string {
 	return s.Paths
+}
+
+// GetSSH returns the value of SSH.
+func (s *SentinelRoute) GetSSH() *SentinelRouteSSH {
+	return s.SSH
 }
 
 // GetWebsocket returns the value of Websocket.
@@ -8691,6 +9021,11 @@ func (s *SentinelRoute) SetMethods(val []string) {
 // SetPaths sets the value of Paths.
 func (s *SentinelRoute) SetPaths(val []string) {
 	s.Paths = val
+}
+
+// SetSSH sets the value of SSH.
+func (s *SentinelRoute) SetSSH(val *SentinelRouteSSH) {
+	s.SSH = val
 }
 
 // SetWebsocket sets the value of Websocket.
@@ -8882,6 +9217,11 @@ func (s *SentinelRouteMessagePlaceWhen) init() SentinelRouteMessagePlaceWhen {
 	}
 	return m
 }
+
+// Grants SSH user authentication with the key on the route's hosts, which the pool performs itself
+// when it terminates the sandbox's SSH to one of them.
+// Ref: #/components/schemas/SentinelRouteSSH
+type SentinelRouteSSH struct{}
 
 // Narrows a route to places in the JSON text messages a client sends on the WebSocket connection the
 // route's request upgrades: the credential is carried there and swapped there, as the whole of the

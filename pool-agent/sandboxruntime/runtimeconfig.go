@@ -165,6 +165,20 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		change(&next)
 	}
 	next.Agent = sandboxconfig.RuntimeAgent{ControlPlanePower: r.handsOverPower(sandboxID, recorded)}
+	// The SSH part of the document, its identities and the proxy's SSH CA,
+	// goes only to an agent that said it takes it (ADR 26-12-02-744): an
+	// older one's decoder refuses a field it does not know. Until this
+	// agent's first poll says, the record's own answer stands.
+	takes, known := r.sshIdentitiesTaken.Load(sandboxID)
+	takesSSH := takes == true || (!known && (recorded.SSHIdentities != nil || (recorded.Proxy != nil && recorded.Proxy.SSHCA != "")))
+	if takesSSH {
+		next.SSHIdentities, err = proxyagent.SandboxSSHIdentities(r.root, r.projectID, r.poolID, sandboxID)
+		if err != nil {
+			return sandboxconfig.RuntimeConfig{}, err
+		}
+	} else {
+		next.SSHIdentities = nil
+	}
 	if next.RawSecrets, err = r.rawSecretsOf(sandboxID, recorded); err != nil {
 		return sandboxconfig.RuntimeConfig{}, err
 	}
@@ -182,6 +196,9 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		return sandboxconfig.RuntimeConfig{}, err
 	}
 	proxy := material.Proxy
+	if !takesSSH {
+		proxy.SSHCA = ""
+	}
 	if r.poolEdge != nil {
 		// Read as it is now: a renewed credential, or an address the pool's
 		// host moved to, is a new revision, which the next poll delivers.
@@ -240,6 +257,7 @@ type Advertised struct {
 	// ControlPlanePower: the pool may hand its power to the control plane
 	// (ADR 26-10-16-337 §8).
 	ControlPlanePower bool
+	SSHIdentities     bool
 	// RawSecrets: it takes the names of its raw secrets, and asks the pool
 	// for their values (ADR 26-10-27-840).
 	RawSecrets bool
@@ -343,6 +361,7 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 func (r *sandboxCore) ConvergeRuntimeConfig(ctx context.Context, sandboxID string, applied int64, advertised Advertised) error {
 	r.powerHandover.Store(sandboxID, advertised.ControlPlanePower)
 	r.rawSecretsTaken.Store(sandboxID, advertised.RawSecrets)
+	r.sshIdentitiesTaken.Store(sandboxID, advertised.SSHIdentities)
 	r.secretMetadataTaken.Store(sandboxID, advertised.SecretMetadata)
 	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config convergence")
 	if err != nil || !locked {

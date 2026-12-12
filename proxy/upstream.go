@@ -1,14 +1,18 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
@@ -117,30 +121,76 @@ func applyUpstreamProxy(h *httpProxy, upstream, httpsUpstream *url.URL, noProxy 
 	if httpsUpstream != nil {
 		h.destinations.httpsVia = proxyDialAddress(httpsUpstream)
 	}
-	var viaProxy func(string, string) (net.Conn, error)
-	if httpsUpstream != nil {
-		viaProxy = h.proxy.NewConnectDialToProxyWithHandler(httpsUpstream.String(), func(req *http.Request) {
-			if httpsUpstream.User != nil {
-				password, _ := httpsUpstream.User.Password()
-				token := base64.StdEncoding.EncodeToString([]byte(httpsUpstream.User.Username() + ":" + password))
-				req.Header.Set("Proxy-Authorization", "Basic "+token)
-			}
-		})
-	}
-	direct := h.proxy.ConnectDial
-	h.proxy.ConnectDial = func(network, addr string) (net.Conn, error) {
+	h.dialTunnel = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if httpsUpstream == nil || exempt(proxyFunc, addr) {
-			if direct != nil {
-				return direct(network, addr)
-			}
-			// goproxy's ConnectDial carries no context, and the tunnel it
-			// dials lives as long as the CONNECT itself, so there is nothing
-			// narrower than Background to hand the dialer.
-			return h.proxy.Tr.DialContext(context.Background(), network, addr)
+			return h.destinations.DialContext(ctx, network, addr)
 		}
-		conn, err := viaProxy(network, addr)
+		conn, err := h.connectUpstream(ctx, httpsUpstream, addr)
 		return conn, (pooloutbound.Resolved{HTTP: proxyURLString(upstream), HTTPS: proxyURLString(httpsUpstream)}).RedactError(err)
 	}
+	h.proxy.ConnectDial = func(network, addr string) (net.Conn, error) {
+		return h.dialTunnel(context.Background(), network, addr)
+	}
+}
+
+func (h *httpProxy) connectUpstream(ctx context.Context, upstream *url.URL, dest string) (_ net.Conn, resultErr error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	hop, err := h.destinations.DialContext(ctx, "tcp", proxyDialAddress(upstream))
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if resultErr != nil {
+			_ = hop.Close()
+		}
+	}()
+	deadline, _ := ctx.Deadline()
+	if err := hop.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = hop.Close() })
+	defer stop()
+	conn := hop
+	if upstream.Scheme == "https" {
+		secured := tls.Client(hop, &tls.Config{ServerName: upstream.Hostname(), MinVersion: tls.VersionTLS12})
+		if err := secured.HandshakeContext(ctx); err != nil {
+			return nil, err
+		}
+		conn = secured
+	}
+	req := &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Opaque: dest},
+		Host:   dest,
+		Header: make(http.Header),
+	}
+	if upstream.User != nil {
+		password, _ := upstream.User.Password()
+		token := base64.StdEncoding.EncodeToString([]byte(upstream.User.Username() + ":" + password))
+		req.Header.Set("Proxy-Authorization", "Basic "+token)
+	}
+	if err := req.Write(conn); err != nil {
+		return nil, err
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		_ = conn.Close()
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("upstream CONNECT refused: %s %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	if !stop() || ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	return &peekedConn{Conn: conn, reader: reader}, nil
 }
 
 // exempt reports whether a CONNECT target bypasses the upstream. The address is

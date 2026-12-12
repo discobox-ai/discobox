@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
@@ -37,7 +38,8 @@ type RuntimeConfig struct {
 	// Revision orders documents. The sandbox applies a revision newer than the
 	// one it holds, ignores an older one, and refuses a different document
 	// under the revision it already applied. It starts at 1.
-	Revision int64 `json:"revision"`
+	Revision      int64                  `json:"revision"`
+	SSHIdentities map[string]SSHIdentity `json:"sshIdentities,omitempty"`
 	// Agent is the part of sandbox.json the pool owns after create.
 	Agent RuntimeAgent `json:"agent"`
 	// SecretEnv is the sandbox's secret-bound environment, env name to
@@ -143,6 +145,11 @@ type RuntimeProxy struct {
 	// MITMCA is the PEM CA the egress proxy signs intercepted connections with,
 	// which the sandbox adds to its trust store.
 	MITMCA string `json:"mitmCa"`
+	// SSHCA is the pool's SSH CA, one authorized_keys line: the key the host
+	// certificates of the SSH sessions the pool terminates are signed with,
+	// which the sandbox trusts for every host (ADR 26-12-02-744 §5). Empty
+	// from a pool that terminates no SSH.
+	SSHCA string `json:"sshCa,omitempty"`
 	// ClientCert and ClientKey are this sandbox's PEM client keypair, its
 	// identity on every hop to the pool. The key is delivered and never read
 	// back: a document the sandbox keeps or answers with leaves it out.
@@ -368,6 +375,11 @@ func (p RuntimeProxy) validate() error {
 	// out.
 	if _, err := tls.X509KeyPair([]byte(p.ClientCert), []byte(p.ClientKey)); err != nil {
 		errs = append(errs, fmt.Errorf("proxy client keypair: %w", err))
+	}
+	if p.SSHCA != "" {
+		if _, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(p.SSHCA)); err != nil || len(bytes.TrimSpace(rest)) != 0 {
+			errs = append(errs, errors.New("proxy.sshCa: not one SSH public key"))
+		}
 	}
 	if p.Edge != nil {
 		errs = append(errs, p.Edge.validate())

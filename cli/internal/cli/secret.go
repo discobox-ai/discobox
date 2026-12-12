@@ -194,7 +194,7 @@ reading it from the value gets it wrong, and is kept when the value changes.
 		return a.writeSecret(cmd, secret)
 	}}
 	cmd.Flags().StringVar(&name, "name", "", "Secret name")
-	cmd.Flags().StringVar(&secretType, "type", "", "Secret type: token or oauth (default token)")
+	cmd.Flags().StringVar(&secretType, "type", "", "Secret type: token, oauth, or ssh-key (default token)")
 	cmd.Flags().Var(ttl, "max-binding-ttl", maxBindingTTLCreateFlagUsage)
 	cmd.Flags().Bool("allow-raw", false, allowRawFlagUsage)
 	cmd.Flags().StringVar(&format, "format", "", secretFormatFlagUsage)
@@ -970,6 +970,9 @@ func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType s
 		return nil, err
 	}
 	if !ok || len(routes) == 0 {
+		if typed == apiclientgen.CreateSecretBodyTypeSSHKey {
+			return nil, fmt.Errorf("say which hosts the pool may use the SSH key on with --route 'HOST ssh=auth', repeated for more, or --route '* ssh=auth' for any host")
+		}
 		return nil, fmt.Errorf("say where the secret may be sent with --route ROUTE, repeated for more, or --route '*' for anywhere; see --help for a route's form")
 	}
 	body.SetRoutes(apiclientgen.NewOptNilSecretRouteInputArray(routes))
@@ -978,7 +981,7 @@ func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType s
 
 const allowRawFlagUsage = "Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead under a delegation passing it on raw (secret bind --delegate-raw), rather than only a sentinel its pool exchanges"
 
-const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route (repeatable)"
+const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route. An ssh-key is used only on SSH routes, which end in ssh=auth (repeatable)"
 
 // secretRoutesFlags reads --route, and --clear-route where the command has
 // it. ok reports whether either was given; --clear-route is an empty list,
@@ -1090,8 +1093,10 @@ func createSecretBodyType(value string) (apiclientgen.CreateSecretBodyType, erro
 		return apiclientgen.CreateSecretBodyTypeToken, nil
 	case "oauth":
 		return apiclientgen.CreateSecretBodyTypeOAuth, nil
+	case "ssh-key":
+		return apiclientgen.CreateSecretBodyTypeSSHKey, nil
 	default:
-		return "", fmt.Errorf("secret type must be token or oauth")
+		return "", fmt.Errorf("secret type must be token, oauth, or ssh-key")
 	}
 }
 

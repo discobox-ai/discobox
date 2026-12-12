@@ -175,8 +175,8 @@ func (h *httpProxy) internalHost(authority string) bool {
 // (which honors its exemptions), otherwise by the destination dialer, which
 // refuses the pool's own loopback.
 func (h *httpProxy) dialPassthrough(ctx context.Context, addr string) (net.Conn, error) {
-	if h.proxy.ConnectDial != nil {
-		return h.proxy.ConnectDial("tcp", addr)
+	if h.dialTunnel != nil {
+		return h.dialTunnel(ctx, "tcp", addr)
 	}
 	return h.destinations.DialContext(ctx, "tcp", addr)
 }

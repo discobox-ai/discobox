@@ -14,6 +14,17 @@
   client that reads the status misreads the answer. An answer to a request
   that may have gone out (an upstream that failed) uses `proxyAnswer`, so
   its exchange row never reads 200.
+- A SOCKS row keeps the client's own text since the pool terminates SSH
+  (the user it logs in as, the command it runs, a reason that repeats
+  either), so a new text field on `SOCKSEvent` goes through `redactSOCKS`
+  with the rest. Why: a box holding a raw binding can put the value in its
+  SSH user or command, and the row is on the pool's disk; the first version
+  of termination redacted only the command (#2158).
+- An SSH audit row says what happened to a key: `ssh-auth` for a key the
+  remote was offered, never for one x/crypto never reached (it stops at the
+  first accepted) or one resolved before a host key that was then refused.
+  Why: `discobox-access audit --socks --blocked` reads a row as a key the
+  remote rejected (#2158).
 - An audit schema change stays writable by the previous release's proxy:
   add a column nullable or with a default, and drop a column only through
   `retiredColumns`, never in a migration of its own. Why: both proxies of a
@@ -494,3 +505,17 @@
   after `spliceDrain`; buffers pinned small failed that way on every Linux
   CI run, and Windows ignores them (#2373). A client that already had the
   bridge's FIN cannot see the reset in its reads.
+- A terminated SSH session's relay (`relayChannel`) closes a channel only
+  once the answers owed on it are sent (`nearAnswers`, `farAnswers`): the two
+  directions run apart, and the one carrying a remote's close can otherwise
+  close the sandbox's channel while the other still carries the remote's
+  answer to `exec`, which the sandbox reads as `EOF`, its command never
+  started. Why: a remote that answers, writes and closes at once lost about
+  one exec in 80 under `-race` before this (#2158); a single run passes, so
+  stress a relay change with `-count`.
+- A terminated SSH session carries only what it names (`sshSessionChannel`,
+  `sshSandboxGlobals`), never what a refusal list leaves out: a channel type
+  or global request carried unread is a path from the box to whatever the
+  remote reaches. Why: port forwards were carried unread past the pool's
+  egress policy until a review asked, and the first refusal, a list of
+  forward types, missed `ssh -w`'s `tun@openssh.com` and X11 (#2158).

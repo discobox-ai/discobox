@@ -269,6 +269,7 @@ type CreateOptions struct {
 	// recorded to be: scopes and plan, never the credential (ADR
 	// 26-12-03-730). It travels with SecretEnv.
 	SecretMetadata map[string]sandboxconfig.SecretMetadata
+	SSHIdentities  map[string]sandboxconfig.SSHIdentity
 	// Egress is the sandbox's effective egress policy (ADR 26-10-01-032),
 	// merged from its levels. The provider records it with the pool proxy
 	// before the container is built; a later change arrives by Update.
@@ -401,6 +402,7 @@ type UpdateOptions struct {
 	// and is sent, empty rather than left out, whenever SecretEnv is, to a
 	// pool that declared it takes it. It mirrors CreateOptions.SecretMetadata.
 	SecretMetadata map[string]sandboxconfig.SecretMetadata
+	SSHIdentities  map[string]sandboxconfig.SSHIdentity
 }
 
 // ResolvedHarnessConfig is the sandbox-local harness configuration captured

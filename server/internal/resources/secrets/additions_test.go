@@ -58,7 +58,7 @@ func deliverRow(t *testing.T, st *store.Store, secretID, env, sentinel string) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	applied, ok := effective.UseFor(env)
+	applied, ok := effective.UseFor(model.UseSlot{EnvName: env})
 	if !ok {
 		t.Fatalf("nothing delivers %s", env)
 	}
@@ -117,7 +117,7 @@ func TestAnAdditionIsGrantedBesideTheBaseAndLapsesAlone(t *testing.T) {
 			t.Fatalf("%s refused while both stand: %s", name, reason)
 		}
 	}
-	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "SENT-GH", "api.github.com")
+	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "SENT-GH", "api.github.com", false)
 	if err != nil || resolved.Status != model.SecretRequestStatusApproved || resolved.ExpiresAt != nil {
 		t.Fatalf("resolve = %+v, %v; want the value, held for as long as the base", resolved, err)
 	}
@@ -181,7 +181,7 @@ func TestAnAdditionStacksOnABaseTheDiscoboxDoesNotOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, ok := effective.UseFor("GH_TOKEN"); !ok || applied.Binding.ID != base.ID || len(applied.Additions) != 1 {
+	if applied, ok := effective.UseFor(model.UseSlot{EnvName: "GH_TOKEN"}); !ok || applied.Binding.ID != base.ID || len(applied.Additions) != 1 {
 		t.Fatalf("GH_TOKEN = %+v, want the base still delivering it with the addition on it", applied)
 	}
 }

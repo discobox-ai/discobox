@@ -75,6 +75,7 @@ type sandboxCore struct {
 	// advertised that its agent takes secret metadata (ADR 26-12-03-730), as
 	// rawSecretsTaken does for raw secrets.
 	secretMetadataTaken sync.Map
+	sshIdentitiesTaken  sync.Map
 	// booting holds the boot under way of each sandbox whose box is started
 	// and whose sandbox agent has not answered yet (see beginBoot); bootMu
 	// orders its changes with the boot marks they hand over.
