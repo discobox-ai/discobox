@@ -7,10 +7,11 @@
   message on the state report (§6);
   [26-12-02-430](26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)
   §1, whose stop or removal is also abandoned when its step's window ends
-  while the request lives (§4), and §2, where a later holder waits for an
-  abandoned stop or removal while it holds the power lock: it answers
-  stalled instead (§4). 430 §1's rule that only a stop or a removal is
-  abandoned stands.
+  while the request lives (§4), and §2, where a later start, resume,
+  create, stop or removal waits for an abandoned stop or removal while it
+  holds the power lock: it answers stalled instead (§4). A freeze keeps
+  430 §2's wait. 430 §1's rule that only a stop or a removal is abandoned
+  stands.
 - **Date**: 2026-12-12
 - **Issue**: [#2444](https://github.com/discobox-ai/discobox/issues/2444)
 - **Relates to**:
@@ -130,17 +131,23 @@ wake, an ensure-running or a stop outside those writes no lifecycle state
     than the sandbox agent's wait above;
   - a call to the provider's API that timed out or failed in transport,
     such as #2319's `archil: GET /api/sandboxes … context deadline exceeded`;
-  - a driver call that failed, followed by a state read that is not the
-    step's goal. On archil, stopped is not a definite answer, so a start
-    whose call failed and which then reads stopped is stalled, not failed.
+  - a driver call whose outcome is not known: its context or its bound
+    ended, or a stop whose machine then reads anything other than stopped.
     The agent reads the state and doesn't match disco-vm's "may still be
-    running" string;
+    running" string. Any other driver error is failed: a refusal such as
+    `machine.ErrUnsupported`, a provider's 4xx, a bad snapshot. On archil a
+    start cut at its bound reads stopped while it boots, so it is stalled by
+    this rule, not failed by its state;
   - a guest that stopped answering;
   - an abandoned call of the machine still in flight (§4);
   - `machine.ErrExists`, which ADR 26-12-09-772 §2 answers by removing the
     machine for the next create to make;
-  - an operation its request ended before it did, as recorded on the state
-    report (§6). Its caller has gone and reads no answer.
+  - an operation its request's end actually cut (§6): a stop or removal
+    abandoned under 430 §1, and, until ADR 825 is implemented, any other
+    operation but the resume, which already runs on past its request. Its
+    caller has gone and reads no answer. Under 825 an operation that
+    outlives its caller's wait is not cut, and has no outcome until it
+    ends.
 
 Where an error matches both lists, stalled wins, unless it is a known exit,
 the agent's wait or a refusal.
@@ -167,7 +174,7 @@ operation has a **ceiling**.
 | Bound | Default | Applies to |
 | --- | --- | --- |
 | Silence window | 5 minutes | A step with a signal in §3. |
-| Fixed window | the step's bound today (§3) | Every other step. |
+| Fixed window | the bound §3 gives the step, which is today's where the step has one | Every other step. |
 | Operation ceiling | 2 hours | The whole operation, however its signals move. It catches a signal that keeps moving without real progress, such as a heartbeat a box can echo. |
 
 Each window, and the ceiling, can be overridden per pool, since how slow is
@@ -175,13 +182,21 @@ normal depends on the provider. The pool agent alone sees the signals, the
 guest's and the bytes it copies, so it alone keeps these deadlines.
 
 A driver call the agent can't see into (`engine.Start`, the driver's create,
-`engine.Stop`) is a fixed-window step. The agent doesn't poll the machine's
+`engine.Stop`, the machine's removal) is a fixed-window step. The agent doesn't poll the machine's
 state to renew it. On archil the state read can't move before the machine
 runs, since a machine still being made or booted reads stopped, and it costs
 a provider call per read. A driver that reports a finer status (Open) can
 make such a step a silence-window step later. A start's or create's driver
 call is given its window as its own bound (`engine.StartOptions.Timeout`,
 and the same for the create), as `machineStartTimeout` is today.
+
+**A step under a call budget ends inside it.** Where the request carries a
+budget (248 §3), a step's window ends no later than that budget, less 248
+§3's margin, less 30 seconds for §4's own steps. So a teardown's stop, whose
+5-minute window starts after the ordered stop and the archive's earlier
+steps, is answered `operation-stalled` before the budget makes the answer
+`call-budget-spent`. Without this a teardown's stall would never be
+recorded, and the 2-hour settle (§6) would never start.
 
 What moves a silence window is work evidence, as ADR 26-11-07-306 §2 defines
 it: a value that changed, counted once. A repeated value is not movement: a
@@ -206,9 +221,10 @@ docker, libkrun, vz and wslc pools, whose boxes are containers in the pool.
 | Stop the placed agent | fixed, 3 minutes (`stopAgentTimeout`) | not a step |
 | Copy the imported tree | silence: bytes the guest takes (`Place`'s progress writer, #2420) | not a step |
 | The import's flush | fixed, 25 minutes (#2420) | not a step |
-| Apply | silence: the apply's heartbeat (#2420); fixed, 25 minutes, for an agent without one | the same, from the sandbox agent |
+| Apply | silence: the apply's heartbeat (#2420); fixed, 25 minutes, for an agent without one | not a step: the Docker runtime runs no apply |
 | Wait for the sandbox agent | fixed, 5 minutes (`sandboxAgentReadyTimeout`), its expiry `errAgentNeverUp` as today | the same |
 | Stop | fixed, 5 minutes, after `machineStopTimeout`'s 1 minute in order before it forces | fixed, 5 minutes |
+| Remove the machine or container, including the removal a create makes where 772's mark stands | fixed, 5 minutes, then abandoned (430 §1) | fixed, 5 minutes |
 
 The apply's heartbeat counts as movement each time it arrives, as #2420
 counts it: it shows the apply process is alive and working. A box can echo
@@ -220,9 +236,13 @@ own included, keeps them moving, so a crash-looping agent would hold the lock
 to the ceiling. Its expiry keeps ADR 26-11-03-986 §6's blame of the snapshot,
 and is failed after that (§1).
 
-So this ADR changes few windows' lengths. It changes what their expiry
-means (stalled, §1), adds the ceiling to the steps that renew, lets a pool
-override any of them, and lets go of the lock (§4).
+In the machine runtime this ADR changes few windows' lengths: each is the
+bound the step has today. In the Docker runtime the fixed windows are new.
+Its create, start, resume, stop and removal are bounded today only by their
+request, since the Docker client honours its context; 5 minutes is far over
+what each takes. For every step, the ADR changes what an expiry means
+(stalled, §1), adds the ceiling to the steps that renew, lets a pool override
+any of them, and lets go of the lock (§4).
 
 ### 4. A stalled step lets go of the power lock
 
@@ -240,9 +260,12 @@ operation:
    on archil "stopped" includes a machine still being made. The resume's
    detached call keeps its own window.
 3. It does what a failed start does today (`machinepower.go:571-594`): it
-   stops a machine the operation left running or booting, through 430 §1's
-   seam. A start that stalled while placing doesn't leave its machine
-   running for the next start to place onto, which is where #2319 hung.
+   stops a machine that reads running, through 430 §1's seam. A start that
+   stalled while placing doesn't leave its machine running for the next
+   start to place onto, which is where #2319 hung. A boot cut at its window
+   on archil can't be stopped this way: archil goes on booting it after the
+   wait ends, and it reads stopped meanwhile. That hazard is today's, under
+   today's 10 minutes, and stays (Consequences, Open).
 4. It reads the machine's state once (`machineStateReadTimeout`), publishes
    what it read, records the stall (§6), answers stalled, and lets go of the
    lock.
@@ -264,9 +287,11 @@ first case: a stop, or the stop of an archive, finishes its own steps if the
 machine reads stopped. That stays safe because only a stop or a removal is
 ever abandoned, and either one ends with the machine off or gone. The stall
 is recorded and published once per abandoned call, not once per holder. This
-replaces 430 §2's waits for the abandoned call while the lock is held, and
-keeps its rule that a machine is never driven while an earlier call of it may
-still land.
+replaces 430 §2's waits for the abandoned call while the lock is held, for a
+start, resume, create, stop and removal, and keeps its rule that a machine is
+never driven while an earlier call of it may still land. A freeze (a suspend,
+or the freeze inside a power-down) keeps 430 §2's wait, bounded by its
+request, as it is not under this ADR (§2).
 
 ### 5. The server reads a stall as its own sentinel
 
@@ -283,7 +308,7 @@ pool-host ceiling must not start. Each site that handles
 | A teardown (`teardownNotAnswered`, `archive.go:165`) | not answered, as for a pool that didn't answer, and recorded (§6) |
 | A wake (`power_reconcile.go:308`) | keeps its wake, with backoff |
 | Start on use (`use.go:64`) and an explicit start or restart (`service.go:1170`, `:1322`) | "try again shortly", with the stall's message |
-| The attach wait (`attach_wait.go:261`, `:271`) | reports the stall's message, not "waiting for the pool to come online", and asks again no sooner than every 10 seconds. The pool's answer isn't progress, so the wait's own stall budget runs |
+| The attach wait (`attach_wait.go:261`, `:271`), and the gate that decides whether an action's wait goes on (`sandboxCanBecomeReachable`, `attach_wait.go:422-438`) | the gate accepts it, as it accepts `ErrPoolNotReachable`, so an action's wait goes on. The wait reports the stall's message, not "waiting for the pool to come online", and asks again no sooner than every 10 seconds. The pool's answer isn't progress, so the wait's own stall budget runs |
 
 A server from before this ADR maps `operation-stalled` to
 `ErrPoolNotReachable`. It then treats a stalled teardown as not answered,
@@ -306,12 +331,19 @@ database can be upgraded one at a time. The write is guarded like
 `RecordSandboxPoolWait`'s: keyed on the generation, not on whether it has
 been observed. So a rebuild of a lost machine on an observed generation
 (`reconciler.go:284-286`) records it too. The three are cleared whenever the
-reconciler converges or settles the generation, and when a create lands.
+reconciler converges or settles the generation, when a create lands, and when
+a repair's teardown lands. A repair's teardown and its create run on one
+generation (`reconciler.go:306-320`), and each gets its own 2 hours.
 
-`RuntimeMessage` serves `stall_error` while `stall_generation` is the
-sandbox's generation and the columns are set, after a teardown error and
-before `ErrorMessage`. Because settling clears them, a later definite failure
-in the same generation is never hidden behind an older stall. `DisplayState`
+`RuntimeMessage` serves `stall_error` only when the row itself says the
+stall is current: `stall_generation` is the sandbox's generation,
+`ErrorMessage` is empty, and the generation is unconverged or, for an
+observed generation's rebuild, the box doesn't run. It comes after a teardown
+error. It doesn't rely on every writer clearing the columns: a server from
+before this ADR settles and converges rows without touching them, and two
+servers share one database through a rolling upgrade. So a settled failure is
+never hidden behind an older stall, and a box another server converged
+doesn't show one while it runs. `DisplayState`
 doesn't read them, so a first create reads `starting`, and an archive asked
 for meanwhile reads `archiving`. The columns join `sandboxEventColumns` and
 `sandboxOmittedColumns` (`server/internal/store/sandbox_events.go:164-168`,
@@ -332,7 +364,7 @@ answered and records the stall the same way. The box stays `repairing` or
 and records the stall's message as its `DeleteError`.
 
 **The 2-hour settle.** A create or teardown whose generation still stalls 2
-hours after `stalled_since` is settled as an answered error would be: a
+hours after `stalled_since`, the pool's operation ceiling (§2), is settled as an answered error would be: a
 create or repair `failed`, an archive `failed`, with the last stall's
 message. That is the box that never came to life, and the teardown that never
 took. "Came up" means the generation's create succeeded. A runtime report
@@ -345,18 +377,24 @@ settles the generation.
 **On the runtime axis, by the pool.** A power operation in flight or stalled,
 create included, is reported on the state report as `powerOperation`: its
 kind, its step, when it began, when its signals last moved, its outcome
-(`running` or `stalled`) and its message. An operation whose request ended
-before it did is reported `stalled`, with a message naming the step it was
-cut at. It is stored in a new column, `power_operation`.
+(`running` or `stalled`) and its message. An operation its request's end
+cut (§1) is reported `stalled`, with a message naming the step it was cut
+at. Under 825, one that outlives its caller's wait stays `running` until it
+ends. It is stored in a new column, `power_operation`.
 `Store.ApplySandboxStateReports` is its only writer, as it is
 `runtime_state`'s (0034 §2).
 
 - **Sending.** The agent sends a change of step or outcome at once, and the
   time of the last movement at most every 30 seconds.
-- **Clearing.** A stall stays on the row until the next power operation on
-  the box begins. A complete sync that carries no `powerOperation`, which is
-  what follows an agent restart or handover, clears an in-flight one and
-  keeps a stall.
+- **Clearing.** An operation's end clears its in-flight record in the next
+  report, delta or complete: a succeeded or failed operation leaves none. A
+  stall stays until the next power operation on the box begins, or until the
+  pool reports the box in the state the stalled operation was for (running
+  for a start, stopped for a stop). The second means the stall resolved
+  itself; a box that came up after a stalled start doesn't carry the
+  warning while it runs. A complete sync that carries no `powerOperation`,
+  which is what follows an agent restart or handover, clears an in-flight
+  one and keeps a stall.
 - **Reading.** `RuntimeMessage` serves a stall's message after every other
   message, so the box shows it with its display state unchanged. It isn't
   served, nor carried in an event, once the box is archived or deleted, as
@@ -397,14 +435,16 @@ the operation. That operation is bounded by this ADR's windows and ceiling.
 A call queued on the power lock ends with its request, as today, so nothing
 it would have done runs later and lands out of order.
 
-A stop is outside 825. Its call keeps the 5-minute budget, the same as its
-step's window, and the request's end still ends it.
+A stop is outside 825. Its call keeps the 5-minute budget, and the request's
+end still ends it. Its step's window ends inside that budget (§2), so a
+stalled stop is answered as a stall, not as `call-budget-spent`.
 
-Until 825 is implemented, the request's end ends every operation. An
-explicit start and an action's ensure-running are then cut at the attach
-wait's deadline, a wake's start and a restart at 30 minutes. Such a cut is
-reported on `powerOperation` as stalled (§6), and the row records nothing
-else. The create carries no budget, so its bound is this ADR's windows and
+Until 825 is implemented, the request's end ends every operation but the
+resume. An explicit start and an action's ensure-running are then cut at the
+attach wait's deadline, a wake's start and a restart at 30 minutes. From the
+release whose agents send `powerOperation` (§6), such a cut is reported there
+as stalled, and the row records nothing else. Before that release a cut is
+recorded nowhere, as today. The create carries no budget, so its bound is this ADR's windows and
 ceiling.
 
 ### 8. Repair on use still keys on `failed`
@@ -510,6 +550,14 @@ box settled `failed` is repaired on use: a failed outcome (§1), or the
 - A box behind an abandoned stop that hangs answers every use and wake
   stalled, from memory, until the stop returns or the agent restarts, as
   under 430 it waited.
+- On archil a boot cut at its 10 minutes can still come up after a later
+  stop or archive read the machine stopped, as it can today. Closing that
+  needs disco-vm to report a pending machine (Open).
+- A create on archil that stalls while it makes the machine is retried, with
+  the engine's backoff, and each retry removes and makes the machine again
+  (772), for up to 2 hours. Today it settles `failed` after one attempt. A
+  pool whose provider is down for longer than its creates can wait lowers
+  the ceiling, and with it the settle, through §2's override.
 
 ## Open, for implementation
 
@@ -518,7 +566,7 @@ box settled `failed` is repaired on use: a failed outcome (§1), or the
 - Whether each driver's exec ends the command's process in the guest when
   its context ends (§4).
 - Three discobox-ai/vm changes: a finer provider status than `engine.State`,
-  with a terminal status (§§1 and 2); archil's stop wait taking its bound
+  with a terminal status and a pending one (§§1, 2 and 4); archil's stop wait taking its bound
   from the caller, wanted since ADR 26-12-09-772 §4; and confirming that
   archil's, boxd's and hcs's create and start honour their context and
   bound (§4).
