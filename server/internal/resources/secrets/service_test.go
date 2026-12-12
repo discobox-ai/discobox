@@ -425,10 +425,14 @@ func TestPlanUsageIsOnlyTheCurrentValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := st.CreateSandboxSecret(ctx, &model.SandboxSecret{ID: "assignment-1", ProjectID: "project-1", SandboxID: "sandbox-1",
+		SecretID: secret.ID, EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Sentinel: "sentinel-1"}); err != nil {
+		t.Fatal(err)
+	}
 	observe := func(at time.Time, utilization float64) {
 		t.Helper()
 		plan := modelusage.Plan{SecretID: secret.ID, ObservedAt: at, Windows: []modelusage.PlanWindow{{Name: "5h", Utilization: utilization}}}
-		if err := st.RecordSecretPlan(ctx, "project-1", plan); err != nil {
+		if err := st.RecordSecretPlan(ctx, "project-1", "sandbox-1", plan); err != nil {
 			t.Fatal(err)
 		}
 	}

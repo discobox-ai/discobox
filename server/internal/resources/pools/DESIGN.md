@@ -163,13 +163,17 @@ flowchart LR
   serves as `Sandbox.usage`. A report is its series' whole total, so a model
   it no longer names leaves that series. A usage or plan write that fails
   is logged and skipped: it never discards the report's resources, the
-  sandbox's or any later one's. Each reported plan lands on its
+  sandbox's or any later one's. A plan is taken, and a login named,
+  only for a secret delivered to the reporting sandbox (its `SandboxSecret`
+  rows, the sentinels its proxy can swap), checked by the store in each
+  write's transaction: a pool may not write another secret's figures, the
+  project's or not. Each reported plan lands on its
   secret alone, newest observation winning (`store.RecordSecretPlan`), an
   observation dated more than a minute ahead of the server's clock skipped,
   since a pool sends its last one again each report and it would otherwise
   win until that time came: it is
   the account's, never a sandbox's. The sandbox's usage only names those
-  secrets (`planSecretIds`, the project's own), so a reader takes the
+  secrets (`planSecretIds`, the delivered ones), so a reader takes the
   account's newest windows from each. A pool
   whose `usageRoutes` declaration flips has its sandboxes' proxy policy
   re-delivered (`MarkPoolProxyPolicyTx`), so their usage routes reach it.

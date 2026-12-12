@@ -528,6 +528,9 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 // the secrets that spent them (ADR 26-12-01-953 §§5, 8). A sandbox the pool
 // no longer hosts by the time the row is written is skipped, as the resource
 // entry is.
+//
+// Only secrets delivered to the sandbox take a plan or are named as its
+// logins: the store holds that rule, in the transaction of each write.
 func (s *Service) recordModelUsage(ctx context.Context, projectID, poolID, sandboxID string, usage serverapi.SandboxModelUsageReport, reportedAt time.Time) error {
 	report := store.SandboxModelUsageReport{
 		SeriesID:   usage.SeriesId.Or(""),
@@ -564,7 +567,7 @@ func (s *Service) recordModelUsage(ctx context.Context, projectID, poolID, sandb
 	for _, plan := range plans {
 		// Each secret's windows are their own write: one that fails leaves
 		// the others, and the usage already stored, as they are.
-		if err := s.store.RecordSecretPlan(ctx, projectID, plan); err != nil {
+		if err := s.store.RecordSecretPlan(ctx, projectID, sandboxID, plan); err != nil {
 			errs = append(errs, fmt.Errorf("plan windows of secret %s: %w", plan.SecretID, err))
 		}
 	}
