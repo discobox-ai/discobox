@@ -505,3 +505,11 @@
   after `spliceDrain`; buffers pinned small failed that way on every Linux
   CI run, and Windows ignores them (#2373). A client that already had the
   bridge's FIN cannot see the reset in its reads.
+- A terminated SSH session's relay (`relayChannel`) closes a channel only
+  once the answers owed on it are sent (`nearAnswers`, `farAnswers`): the two
+  directions run apart, and the one carrying a remote's close can otherwise
+  close the sandbox's channel while the other still carries the remote's
+  answer to `exec`, which the sandbox reads as `EOF`, its command never
+  started. Why: a remote that answers, writes and closes at once lost about
+  one exec in 80 under `-race` before this (#2158); a single run passes, so
+  stress a relay change with `-count`.

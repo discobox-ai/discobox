@@ -395,10 +395,17 @@ func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out
 	if fromSandbox {
 		judge = func(req *ssh.Request) bool { return t.sandboxRequest(s, req) }
 	}
+	// A request is answered on the channel it came on, by the direction that
+	// carries it, while the other direction may be closing that channel: a
+	// remote that answers an exec and then closes at once would otherwise
+	// have its close reach the sandbox before its answer, which the sandbox
+	// reads as the session lost. So each channel's answers hold its read
+	// lock while owed, and its close waits for them.
+	var nearAnswers, farAnswers sync.RWMutex
 	// Each direction ends with its data, its extended data and its requests
 	// all carried, and only then closes the far channel: a remote's exit
 	// status is a request that may come after its last data.
-	pipe := func(from, to ssh.Channel, requests <-chan *ssh.Request, judge func(*ssh.Request) bool) {
+	pipe := func(from, to ssh.Channel, requests <-chan *ssh.Request, judge func(*ssh.Request) bool, fromAnswers, toAnswers *sync.RWMutex) {
 		// EOF ends data and extended data alike, so it is sent once both
 		// are carried.
 		var wg sync.WaitGroup
@@ -418,22 +425,27 @@ func (t *sshTerminator) relayChannel(s *sshSession, incoming ssh.NewChannel, out
 			close(eof)
 		}()
 		for req := range requests {
+			fromAnswers.RLock()
 			if !judge(req) {
 				if req.WantReply {
 					_ = req.Reply(false, nil)
 				}
+				fromAnswers.RUnlock()
 				continue
 			}
 			ok, err := to.SendRequest(req.Type, req.WantReply, req.Payload)
 			if req.WantReply {
 				_ = req.Reply(ok && err == nil, nil)
 			}
+			fromAnswers.RUnlock()
 		}
 		<-eof
+		toAnswers.Lock()
 		_ = to.Close()
+		toAnswers.Unlock()
 	}
-	go pipe(near, far, nearRequests, judge)
-	pipe(far, near, farRequests, func(*ssh.Request) bool { return true })
+	go pipe(near, far, nearRequests, judge, &nearAnswers, &farAnswers)
+	pipe(far, near, farRequests, func(*ssh.Request) bool { return true }, &farAnswers, &nearAnswers)
 }
 
 // sandboxRequest judges a request on one of the sandbox's channels: agent
