@@ -287,7 +287,7 @@ func (a *App) pushSelected(cmd *cobra.Command, projectID, sandboxID string, clie
 			source = pushOneSource(ctx, projectID, sandboxID, sandbox, host, gitServerURL, token, entry, dirOverrides, branch, force, onlySlug != "")
 		}
 		if reset && (source.Status == pushStatusPushed || source.Status == pushStatusUpToDate) {
-			if err := sandboxpush.PublishReset(ctx, source.HostPath, gitServerURL, projectID, sandboxID, a.token, entry.source, source.Commit); err != nil {
+			if err := sandboxpush.PublishReset(ctx, source.HostPath, gitServerURL, projectID, sandboxID, token, entry.source, source.Commit); err != nil {
 				return fmt.Errorf("pin reset commit: %w", err)
 			}
 			res, err := client.PostSandboxSourceReset(ctx, &apiclientgen.SandboxSourceResetRequest{ExpectedRevision: resetState.Revision, Commit: source.Commit}, apiclientgen.PostSandboxSourceResetParams{
