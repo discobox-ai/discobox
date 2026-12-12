@@ -586,7 +586,9 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 			warning := fmt.Sprintf("%s was handed %q's value itself; here it is bound by sentinel", said, secret.Name)
 			if delivery := strings.TrimSpace(exported.Raw); sandboxconfig.ValidRawDelivery(delivery) {
 				again := fmt.Sprintf("discobox secret bind %s %s --raw %s", secret.Name, sb.ID, delivery)
-				if env != "" {
+				// An SSH-identity entry's variable was never checked
+				// above: name it only when it is a variable name.
+				if services.EnvVarNamePattern.MatchString(env) && services.RefuseRuntimeEnvVar(env) == nil {
 					again += " --as " + env
 				}
 				warning += ", and a person may hand it over again with: " + again
