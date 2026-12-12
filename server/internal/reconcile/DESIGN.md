@@ -120,7 +120,14 @@ per-node concurrency:
 claim is no longer provably this node's. Cancellation is cooperative: a run
 stops when its reconciler next checks its context, so the guarantee is only
 as tight as the reconcilers' attention to it (bounded provider calls, no
-work started after `ctx` ends).
+work started after `ctx` ends). A reconciler cannot yet tell a fence from a
+shutdown: the writes some make under `context.WithoutCancel` to record a run
+cut short (a sandbox's teardown error and pool wait, a pool's restart) are
+still made after a fence, onto a resource another server may now be running
+(#2417).
+A run is canceled once (`claim.fenced`): its lapse is not re-armed, and a
+lapsed claim is still renewed until the run returns, so no other server
+takes the row while it winds down; a claim found lost is not renewed again.
 
 A claim is held by the cluster's hold rule ([cluster](../cluster/DESIGN.md),
 Lease) and under its clock requirement (Clocks): the servers' clocks within
@@ -148,6 +155,13 @@ so the cluster's 5s is what a deployment must meet.
   still lands. A row stays in flight until its settle is written (below), so
   a settle hung on a dead connection would otherwise hold its type's
   concurrency until TCP gives up. One that times out fails like any other.
+  Its limit: a settle timed out on the client can still be applied later
+  (pgx closes the socket without a cancel request, and a statement waiting
+  on a lock runs once it gets it). By then the row is out of flight with
+  this node's expired claim on it, so this node may claim it again, and the
+  late settle clears that claim (another server can then run the row at the
+  same time) or deletes the row under the new run. It takes a settle stalled
+  for a whole lease (#2418).
 - **Lost**: a renewal that touches fewer rows than are in flight re-reads
   which are still `claimed_by = me`, and cancels the run of any other at once.
   A claim is lost only past the lapse's margin (clocks further apart than a
