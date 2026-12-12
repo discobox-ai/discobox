@@ -66,16 +66,19 @@ What is true at `8cde15bf1`, read in code and in a live archil machine box
 ### 1. `system.slice` is the box's workload, and it is capped
 
 The sandbox agent sets `system.slice`'s `MemoryMax` to the box's memory less
-a reserve (§3), and its `MemorySwapMax` to 0. Everything a person or a
+a reserve (§3), and its `MemorySwapMax` to 0. Most of what a person or a
 harness runs in the box is already in `system.slice`: exec units and rex's
 run scopes, Docker's containers, nix builds, and feature services. So the
-cap covers all of it, and a feature added later is covered without a
-drop-in of its own.
+cap covers them, and a feature's service added later is covered without a
+drop-in of its own. What the agent starts as its own children is not; §2
+says where those run.
 
 A process that pushes the slice past its cap is killed by the kernel's
 memory-cgroup out-of-memory killer (`CONSTRAINT_MEMCG`), choosing within
-the slice. With no swap for the slice there is nothing to thrash through:
-reclaim drops the slice's page cache and then kills.
+the slice. With no swap for the slice, its anonymous memory has nowhere to
+go: reclaim drops the slice's page cache and then kills. A workload that
+stays under the cap while refaulting its own file pages can still stall.
+That case is deferred (Deferred), and it stalls the slice, not the agent.
 
 No `MemoryHigh` is set. `memory.high` throttles a group above it and never
 kills, which is the stall this ADR removes.
@@ -102,6 +105,29 @@ Whether the proxy bridges belong in this slice is left to implementation.
 They carry the box's egress, not the agent's answer to the pool. Moving one
 is a `Slice=` drop-in on its unit.
 
+**What the agent runs for the box runs in the workload.** The agent starts
+some commands as its own children, and those would move with its unit into
+this slice, outside the cap, and inherit its `-1000`:
+
+- monitor scripts, declared by the repository, a skill or the image
+  (`sandbox-agent/monitors/runner.go:200`);
+- feature provisioning commands (`sandbox-agent/provision/runner.go:975`);
+- run-once commands through `execs.RunOnce`
+  (`sandbox-agent/execs/oneshot.go:90`), the harness capture hook among them
+  (`sandbox-agent/terminal/capture.go:180`).
+
+Each of these runs code the agent did not write, so each is started in a
+transient scope under `system.slice`, as rex's runs are adopted (ADR
+26-12-08-817), with its `oom_score_adj` reset to 0. The cap then covers it,
+and a global kill can choose it. A scope keeps the agent's pipes to the
+command, which a transient service would not. The moment between the fork
+and the scope's start, while the command is still in the agent's group, is
+too short to allocate much.
+
+The agent's own short tool calls (its `git` and `docker` CLI calls) stay its
+children, in this slice. Their `oom_score_adj` is reset to 0, and the 512 MiB
+floor (§3) is measured with them running.
+
 ### 3. The reserve is an eighth of the box's memory, at least 512 MiB and at most 2 GiB
 
 The reserve is `max(512 MiB, memory / 8)`, capped at 2 GiB. It is what
@@ -110,7 +136,7 @@ the cap.
 
 | Box memory | Reserve | Workload cap |
 |---|---|---|
-| 2 GiB (archil's default) | 512 MiB | 1.5 GiB |
+| 2 GiB (an archil box with no size) | 512 MiB | 1.5 GiB |
 | 8 GiB | 1 GiB | 7 GiB |
 | 32 GiB | 2 GiB | 30 GiB |
 
@@ -146,8 +172,11 @@ and runs uncapped, as today.
 
 ### 5. A kill at the cap is the box's limit
 
-A `CONSTRAINT_MEMCG` kill whose `oom_memcg` is `system.slice` is reported
-with the limit `box`, and its size is the cap the agent set. This replaces
+A `CONSTRAINT_MEMCG` kill whose `oom_memcg` is the box's `system.slice` is
+reported with the limit `box`, and its size is the cap the agent set. In a
+container box the kernel names that group by its path on the pool VM's
+side, which the agent resolves against its own cgroup root, as it already
+does for the container's root. This replaces
 ADR 26-12-01-242 §2's "none" for that group. A limit on any other group
 inside the box, a container run in it with its own limit, still reports no
 limit. Nothing else about the report changes: its count, its terminal and
@@ -171,6 +200,11 @@ exec units already are.
   It is the same cap with a long list of moves, and every unit a feature
   adds later lands in `system.slice`, uncapped, unless it remembers a
   drop-in. Moving the agent's four units out is the short list.
+- **Keep the agent's children in its slice, with `oom_score_adj` reset.**
+  A global kill could then choose a monitor or a provisioning step, but it
+  would still sit outside the cap and inside the reserve. A leaking monitor
+  would use up the memory §3 sets aside for the agent. Only the agent's own
+  `git` and `docker` calls stay its children (§2).
 - **Protect the agent alone** (`OOMScoreAdjust=-1000` and `MemoryMin`, no
   cap). A global kill then spares the agent, but nothing makes the kill
   come sooner: the guest still thrashes, and the agent stalls on the same
