@@ -143,15 +143,18 @@ func TestAnApplyWhoseHeartbeatStopsFailsTheStart(t *testing.T) {
 // bound an apply without one gets: a move of a box's data onto its volume
 // runs until placeApplyCeiling, or the start's own budget where it has one.
 func TestAnApplyThatKeepsItsHeartbeatRunsPastTheFixedBound(t *testing.T) {
-	shortenPlaceBounds(t, time.Minute, 200*time.Millisecond)
-	shortenApplySilence(t, 300*time.Millisecond)
+	// The fixed bound leaves the guest two seconds to start the apply and
+	// relay its first heartbeat, however loaded the host; the apply then
+	// heartbeats for a second past it.
+	shortenPlaceBounds(t, time.Minute, 2*time.Second)
+	shortenApplySilence(t, time.Second)
 	f := newMachineFixture(t, nil)
 	placedNotRecorded(t, f, "sbx_48")
-	script := `i=0; while [ "$i" -lt 12 ]; do echo "` + agentlayer.ApplyHeartbeat + `: moving, applying for ${i}s"; i=$((i + 1)); sleep 0.1; done`
+	script := `i=0; while [ "$i" -lt 30 ]; do echo "` + agentlayer.ApplyHeartbeat + `: moving, applying for ${i}s"; i=$((i + 1)); sleep 0.1; done`
 	f.driver.applyFirst.Store(&script)
 
-	if err := startWithin(t, f.runtime, "sbx_48", 10*time.Second); err != nil {
-		t.Fatalf("start whose apply heartbeat for 1.2s against a 200ms bound: %v", err)
+	if err := startWithin(t, f.runtime, "sbx_48", 20*time.Second); err != nil {
+		t.Fatalf("start whose apply heartbeat for 3s against a 2s bound: %v", err)
 	}
 }
 
@@ -160,16 +163,17 @@ func TestAnApplyThatKeepsItsHeartbeatRunsPastTheFixedBound(t *testing.T) {
 // holds its own power lock, and its credentials with it, for as long as it
 // likes.
 func TestAnApplyThatHeartbeatsForeverIsCutAtTheCeiling(t *testing.T) {
-	shortenPlaceBounds(t, time.Minute, 200*time.Millisecond)
-	shortenApplySilence(t, 300*time.Millisecond)
-	placeApplyCeiling = 600 * time.Millisecond
+	shortenPlaceBounds(t, time.Minute, time.Minute)
+	shortenApplySilence(t, time.Second)
+	placeApplyCeiling = 1500 * time.Millisecond
 	f := newMachineFixture(t, nil)
+	heartbeatingAgent(t, f)
 	placedNotRecorded(t, f, "sbx_50")
 	script := `while :; do echo "` + agentlayer.ApplyHeartbeat + `"; sleep 0.05; done`
 	f.driver.applyFirst.Store(&script)
 
 	err := startWithin(t, f.runtime, "sbx_50", 10*time.Second)
-	if err == nil || !strings.Contains(err.Error(), "apply in place did not finish within 600ms, heartbeat or not") {
+	if err == nil || !strings.Contains(err.Error(), "apply in place did not finish within 1.5s, heartbeat or not") {
 		t.Fatalf("start whose apply heartbeat for ever = %v, want it cut at the ceiling", err)
 	}
 }
@@ -243,4 +247,34 @@ func TestACopyOfAnImportedTreeTheGuestStopsTakingFailsTheCreate(t *testing.T) {
 	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err != nil {
 		t.Fatalf("the next create: %v", err)
 	}
+}
+
+// An apply of an agent that heartbeats, whose exec never relays a byte, as
+// a guest that stopped answering does, is judged from its start: it is cut
+// once placeApplySilence passes, not at the fixed bound an agent from before
+// the heartbeat gets, which a start from stopped can run out its whole
+// budget before (#2319's review).
+func TestAnApplyOfAHeartbeatingAgentThatSaysNothingIsCutForItsSilence(t *testing.T) {
+	shortenPlaceBounds(t, time.Minute, time.Minute)
+	shortenApplySilence(t, 300*time.Millisecond)
+	f := newMachineFixture(t, nil)
+	heartbeatingAgent(t, f)
+	placedNotRecorded(t, f, "sbx_51")
+	f.driver.applyHangs.Store(true)
+
+	err := startWithin(t, f.runtime, "sbx_51", 10*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "apply in place wrote nothing for 300ms, not even its agent's heartbeat") {
+		t.Fatalf("start whose heartbeating agent's apply said nothing = %v, want it cut for its silence", err)
+	}
+	f.driver.applyHangs.Store(false)
+	if err := startWithin(t, f.runtime, "sbx_51", 10*time.Second); err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+}
+
+// heartbeatingAgent has f's sandboxes made from here on placed an agent that
+// writes the heartbeat (agentlayer.Heartbeats).
+func heartbeatingAgent(t *testing.T, f *machineFixture) {
+	t.Helper()
+	f.runtime.agentLayers = &fakeAgentLayers{digest: "sha256:" + strings.Repeat("d", 64), layer: gzippedAgentLayer(t, "agent-v1 "+agentlayer.ApplyHeartbeat)}
 }

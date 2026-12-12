@@ -1793,22 +1793,24 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 			slog.InfoContext(ctx, "the agent placed in a sandbox machine cannot wire it in place; restarting the machine onto it", "sandboxId", sandboxID)
 			return true, nil, nil
 		}
-		heard := newApplyActivity()
+		heard := newApplyActivity(agent.Heartbeats)
 		err = placeStep(ctx, sandboxID, "apply in place", placeApplyTimeout, heard, func(ctx context.Context) error {
 			var runErr error
 			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, heard)
 			return runErr
 		})
 	default:
-		heard := newApplyActivity()
-		err = placeStep(ctx, sandboxID, "copy the agent's units and apply", placeApplyTimeout, heard, func(ctx context.Context) error {
+		// The units are copied as every tree is, under the step's bound; the
+		// apply after them under the apply's.
+		if err := placeStep(ctx, sandboxID, "copy the agent's units", placeStepTimeout, nil, func(ctx context.Context) error {
+			return provisioner.Place(ctx, guest, "/", reader, "", nil)
+		}); err != nil {
+			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
+		}
+		heard := newApplyActivity(agent.Heartbeats)
+		err = placeStep(ctx, sandboxID, "apply", placeApplyTimeout, heard, func(ctx context.Context) error {
 			var runErr error
-			result, runErr = provisioner.Provision(ctx, guest, provisioner.Plan{
-				Dir:     "/",
-				Tree:    reader,
-				Command: machine.ExecRequest{Argv: applyCommand},
-				Watch:   heard,
-			})
+			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyCommand}, nil, heard)
 			return runErr
 		})
 	}
@@ -1851,8 +1853,10 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 var placeStepTimeout = 5 * time.Minute
 
 // placeApplySilence is how long a placement's apply may go without writing
-// anything, once it has written the agent's heartbeat
-// (agentlayer.ApplyHeartbeat), before it is cut short. An apply that
+// anything before it is cut short, when the agent it runs writes the
+// heartbeat (agentlayer.ApplyHeartbeat): from its start, since such an agent
+// writes the heartbeat at once, so an exec that never starts or never relays
+// a byte is cut here too. An apply that
 // heartbeats is cut for running long only at placeApplyCeiling: an apply in place on a machine
 // first wired moves the box's data onto its volume, an entry at a time,
 // which can take as long as the data is large, and an entry cut short is
@@ -1869,11 +1873,20 @@ var placeApplySilence = 5 * time.Minute
 // that time. A variable so tests can shorten it.
 var placeApplyCeiling = 2 * time.Hour
 
-// placeApplyTimeout bounds an apply that never writes the heartbeat: one of
-// an agent from before it, whose silence says nothing. It is well under the
+// placeApplyTimeout bounds an apply of an agent from before the heartbeat
+// (agentlayer.Heartbeats), whose silence says nothing, until it writes one. It is well under the
 // server's start budget, or it would never fire on a start. A variable so
 // tests can shorten it.
 var placeApplyTimeout = 25 * time.Minute
+
+// placeFlushTimeout bounds the flush of an imported tree to the guest's
+// disk (placeImportedTree). What it writes back is what the copy left
+// dirty, which the guest kernel's dirty-page limit holds to a share of its
+// memory however large the tree, so it is sized for a whole guest's dirty
+// memory onto a slow disk; it says nothing as it goes, so a guest that
+// stops answering in it is cut here, a create having no call budget. A
+// variable so tests can shorten it.
+var placeFlushTimeout = 25 * time.Minute
 
 // placeStepLogEvery is how often a step of a placement still running is
 // logged, with how long it has run. A variable so tests can shorten it.
@@ -1966,9 +1979,9 @@ const applyOutputLineLimit = 256
 // placeStep judges it: when it last did anything, and whether its silence
 // can be judged yet. Two kinds feed it:
 //   - an apply's output (newApplyActivity), written by both its streams at
-//     once: judged once it has written the agent's heartbeat, since an
-//     agent from before it says nothing as it works; it keeps the last line,
-//     for the log.
+//     once: judged from the start when its agent writes the heartbeat,
+//     and otherwise once it has written one, since an agent from before it
+//     says nothing as it works; it keeps the last line, for the log.
 //   - a copy's progress (newCopyProgress), the bytes the guest takes of a
 //     tree the pool streams it: judged from the start. It keeps nothing of
 //     them, since the tree is the box's own files.
@@ -1976,6 +1989,8 @@ type stepActivity struct {
 	mu    sync.Mutex
 	lines bool
 	said  activitySeen
+	// beat is whether an apply has written the heartbeat.
+	beat bool
 	// carry is the end of what was written last, so a heartbeat split
 	// across two writes is still seen.
 	carry []byte
@@ -1990,8 +2005,10 @@ type activitySeen struct {
 	line   string
 }
 
-func newApplyActivity() *stepActivity {
-	return &stepActivity{lines: true, said: activitySeen{last: time.Now()}}
+// newApplyActivity is an apply's output, its agent one that writes the
+// heartbeat or not (agentlayer.Agent.Heartbeats).
+func newApplyActivity(heartbeats bool) *stepActivity {
+	return &stepActivity{lines: true, said: activitySeen{judged: heartbeats, last: time.Now()}}
 }
 
 func newCopyProgress() *stepActivity {
@@ -2008,9 +2025,10 @@ func (o *stepActivity) Write(p []byte) (int, error) {
 	if !o.lines {
 		return len(p), nil
 	}
-	if !o.said.judged {
+	if !o.beat {
 		seen := append(slices.Clip(o.carry), p...)
-		o.said.judged = bytes.Contains(seen, []byte(agentlayer.ApplyHeartbeat))
+		o.beat = bytes.Contains(seen, []byte(agentlayer.ApplyHeartbeat))
+		o.said.judged = o.said.judged || o.beat
 		o.carry = bytes.Clone(seen[max(0, len(seen)-len(agentlayer.ApplyHeartbeat)+1):])
 	}
 	for _, b := range p {
@@ -2035,8 +2053,16 @@ func (o *stepActivity) seen() activitySeen {
 }
 
 func (o *stepActivity) silenceReason(step string, said activitySeen) string {
-	if o.lines {
+	o.mu.Lock()
+	beat := o.beat
+	o.mu.Unlock()
+	switch {
+	case o.lines && beat:
 		return fmt.Sprintf("%s wrote nothing for %s after its heartbeat (last: %q)", step, placeApplySilence, said.line)
+	case o.lines && said.line != "":
+		return fmt.Sprintf("%s wrote nothing for %s, and never its agent's heartbeat (last: %q)", step, placeApplySilence, said.line)
+	case o.lines:
+		return fmt.Sprintf("%s wrote nothing for %s, not even its agent's heartbeat, which it writes as it starts", step, placeApplySilence)
 	}
 	return fmt.Sprintf("%s moved nothing for %s", step, placeApplySilence)
 }

@@ -292,6 +292,9 @@ type Agent struct {
 	// Open opens the agent binary; Size is its length.
 	Open func() (io.ReadCloser, error)
 	Size int64
+	// Heartbeats is whether the agent writes ApplyHeartbeat as its apply
+	// runs (Heartbeats).
+	Heartbeats bool
 }
 
 // Archive writes what a box's maker places in it before it starts or

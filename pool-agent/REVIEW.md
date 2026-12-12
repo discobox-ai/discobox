@@ -1004,6 +1004,24 @@ is #2285 again.
   move longer than a start. And a heartbeat comes from a timer, so it proves
   the apply is alive, not that it moves: without the ceiling, a wiring
   stuck on a volume that never answers heartbeats for ever.
+- **An apply of an agent that heartbeats is judged from its start**
+  (`agentlayer.Heartbeats`, `newApplyActivity`), never only once its first
+  heartbeat is heard. Why: an exec that never starts or never relays a byte
+  is #2319's guest that stopped answering, and judged only after a
+  heartbeat it got the fixed 25 minutes, which a start from stopped runs
+  out its budget before (#2319's review). `Heartbeats` reads the agent's
+  binary for `ApplyHeartbeat`'s text, so that text stays the literal apply
+  writes.
+- **Size a guest call's bound by what bounds its work, not by the box.**
+  The imported tree's copy and its restores take as long as the tree is
+  large, so they are judged by progress; its flush writes back only what
+  the guest's dirty-page limit let the copy leave, a share of its memory,
+  so it gets a fixed `placeFlushTimeout`, not the ceiling; and a copy never
+  shares a step with an apply. Why: a fixed bound a large box outruns fails
+  every create of it, since the next create copies the whole tree again; a
+  silent step given the ceiling lets a dead guest hold a create's lock for
+  two hours; and a copy inside an apply's step got the apply's 25 minutes,
+  not a copy's 5 (#2319's review).
 - **No bound on a guest call is lifted for good by what the guest writes.**
   Why: the guest's binaries are the box's, and it can write the heartbeat
   itself; the first heartbeat bound had no ceiling, so a box could hold its
