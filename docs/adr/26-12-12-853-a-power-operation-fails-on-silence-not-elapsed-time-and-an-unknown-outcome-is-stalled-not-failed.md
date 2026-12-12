@@ -190,13 +190,17 @@ make such a step a silence-window step later. A start's or create's driver
 call is given its window as its own bound (`engine.StartOptions.Timeout`,
 and the same for the create), as `machineStartTimeout` is today.
 
-**A step under a call budget ends inside it.** Where the request carries a
-budget (248 §3), a step's window ends no later than that budget, less 248
+**A teardown's step under a call budget ends inside it.** Where the request
+of a stop, an archive, a removal or a delete carries a budget (248 §3), the
+operations whose request's end still ends them under 825, a step's window
+ends no later than that budget, less 248
 §3's margin, less 30 seconds for §4's own steps. So a teardown's stop, whose
 5-minute window starts after the ordered stop and the archive's earlier
 steps, is answered `operation-stalled` before the budget makes the answer
 `call-budget-spent`. Without this a teardown's stall would never be
-recorded, and the 2-hour settle (§6) would never start.
+recorded, and the 2-hour settle (§6) would never start. A start, restart,
+ensure-running or create is not clamped: its steps keep their windows, and
+the sandbox agent's wait keeps running detached past the request, as today.
 
 What moves a silence window is work evidence, as ADR 26-11-07-306 §2 defines
 it: a value that changed, counted once. A repeated value is not movement: a
@@ -331,9 +335,10 @@ database can be upgraded one at a time. The write is guarded like
 `RecordSandboxPoolWait`'s: keyed on the generation, not on whether it has
 been observed. So a rebuild of a lost machine on an observed generation
 (`reconciler.go:284-286`) records it too. The three are cleared whenever the
-reconciler converges or settles the generation, when a create lands, and when
-a repair's teardown lands. A repair's teardown and its create run on one
-generation (`reconciler.go:306-320`), and each gets its own 2 hours.
+reconciler converges or settles the generation, and when a create lands. A
+repair's teardown and its create run on one generation
+(`reconciler.go:306-320`) and share one clock: a retry runs the teardown
+again, so its landing doesn't clear the clock.
 
 `RuntimeMessage` serves `stall_error` only when the row itself says the
 stall is current: `stall_generation` is the sandbox's generation,
