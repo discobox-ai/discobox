@@ -1,6 +1,9 @@
 # 26-12-02-744 — A box reaches SSH remotes through its pool's SOCKS proxy and signs through a relay
 
-- **Status**: Proposed
+- **Status**: Superseded by
+  [26-12-12-398](26-12-12-398-a-box-reaches-ssh-remotes-through-its-pools-socks-proxy-which-terminates-ssh.md),
+  before anything shipped against it. Accepted by the owner by merging #1939,
+  2026-12-07.
 - **Date**: 2026-12-02
 - **Issue**: [#1800](https://github.com/discobox-ai/discobox/issues/1800)
 - **Relates to**: [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md) §6 (origin is the source's remote),
