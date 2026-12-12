@@ -103,11 +103,17 @@ SSH reachable.
   container, since the pool can't reach those networks.
 - The same config names the pool's SSH CA (§5) in the box's system known-hosts
   file as `@cert-authority *`, so every session the pool terminates is
-  trusted without a prompt, and names the box's SSH certificate (§5) as an
-  identity, before the raw keys of §7: the one key of the pool's the box
-  holds, good only for signing in to the pool. The box holds no SSH agent. A user's own `~/.ssh/config` is read
-  before the system file and wins where it sets something, as OpenSSH orders
-  them.
+  trusted without a prompt. It names the box's SSH certificate (§5), the one
+  key of the pool's the box holds, as an identity only inside a
+  `Match exec "discobox-ssh-proxy --via-pool %h"` block, which matches only
+  a destination the personality sends to the pool: a destination it dials
+  directly, such as a nested container, is never offered the certificate
+  (§5). Naming any `IdentityFile` turns off OpenSSH's default keys, so the
+  config names them too (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ecdsa_sk`,
+  `id_ed25519`, `id_ed25519_sk`), after the raw keys of §7: SSH with a key
+  the box's user keeps in `~/.ssh` works as it does without this config.
+  The box holds no SSH agent. A user's own `~/.ssh/config` is read before the
+  system file and wins where it sets something, as OpenSSH orders them.
 - For a session the pool doesn't terminate (§7), the box's SSH checks the
   remote's host key itself, against the lines §3 carried and its own record,
   with `StrictHostKeyChecking accept-new`: a host it has no line for is
@@ -116,8 +122,14 @@ SSH reachable.
   source alias whose host keys were carried is `StrictHostKeyChecking yes`.
 - The pool proxy's SOCKS connects leave through the pool's upstream egress the
   way a passthrough `CONNECT` does (`Config.Outbound`, honoring its
-  `NO_PROXY`), not by dialing directly. Without that, SSH would fail on any
-  pool behind an upstream proxy. The SOCKS server keeps the name the box
+  `NO_PROXY`), not by dialing directly, so a pool that can reach the
+  internet only through an upstream proxy reaches an SSH remote through it
+  too, where that proxy passes the connection through unread. An upstream
+  that terminates what it carries does not: a pool nested in a box (a
+  development pool run in a box) leaves through that box's pool, which
+  takes a `CONNECT` to a host that isn't passthrough as TLS to terminate,
+  so its SSH reaches no remote unless the outer box makes the host
+  passthrough. The SOCKS server keeps the name the box
   asked for until the dial, so an upstream `CONNECT` names the host, not an
   address the pool resolved, and `NO_PROXY` and an upstream's name rules
   match it. If the upstream proxy refuses a connection to a port, the
@@ -212,10 +224,21 @@ public, so they ride the source spec in the clear.
   no key. A session that proves nothing is refused there, and audited (§6). What holds the key is the box's user, the
   principal a binding is for. One CA signs both the host certificates the
   box trusts and the user certificates it presents; each side takes only
-  its own type, so neither stands in for the other. The box's SSH offers
-  its certificate to every server, a session the pool doesn't terminate
-  (§7) included: such a server learns the sandbox's ID and the CA's public
-  key, and its signature, bound to that session, is good for nothing else.
+  its own type, so neither stands in for the other.
+- **The box offers its certificate only to the pool.** A server that is
+  offered it learns it, and one that can also reach the pool as the sandbox
+  is placed to relay the box's authentication there, with only the
+  signature's binding to its session in the way; the design doesn't rest on
+  that binding. A nested container is such a server: the box dials it
+  directly (§2), and it reaches the pool through the box's bridge with the
+  sandbox's mTLS identity. So the box's SSH names the certificate only for a destination
+  `discobox-ssh-proxy` sends to the pool (§2), and a directly dialed
+  destination is never offered it, nor learns the key exists. What the pool
+  sends on unterminated (a passthrough host, §7) is a remote outside the
+  box, which reaches the pool as no sandbox: it learns the sandbox's ID and
+  the CA's public key, and can do nothing with a signature it gets. A
+  `ProxyCommand` or `IdentityFile` that the box's user writes into their own
+  config is theirs to choose, as any use of a key they hold is.
 - **To the remote, the pool is the client.** Once the box has proved its
   certificate, the pool runs the key exchange with the remote over the
   connection it dialed, and checks the remote's host key (below). It then
@@ -353,13 +376,16 @@ scope.
 
 The runtime-config document names each identity's route hosts beside its
 public key (hosts aren't secret). When `discobox-ssh-proxy` opens a
-destination that no identity's routes cover, it writes one line to stderr,
+destination it sends to the pool that no identity's routes cover, it writes
+one line to stderr,
 which ssh shows, saying the box holds no SSH key for that host and naming
 `discobox-access request` as the way to ask for one. A raw key's routes are
-named only on the sandbox's passthrough hosts, the one place it reaches a
-remote (§7), so a raw key routed there raises no line. When the box holds raw
-keys and none reaches the host, the line adds that a raw key works only for a
-passthrough host it is routed to. When the pool can't
+named only on the sandbox's passthrough hosts, the one place through the
+pool it reaches a remote (§7), so a raw key routed there raises no line. A
+destination the personality dials directly (§2) gets no line: the pool
+holds nothing for it, and whatever key works there is the box's own. When
+the box holds raw keys and none reaches the host, the line adds that a raw
+key works only for a passthrough host it is routed to. When the pool can't
 authenticate to the remote, its banner to the box says the same, or why the
 key it offered was refused, and the reason is in the box's own audit rows
 (§6). A box no longer sees a DNS error for an SSH remote.
@@ -454,6 +480,13 @@ key it offered was refused, and the reason is in the box's own audit rows
 - **Authenticate at the server, not the pool.** Another hop on every authentication,
   and a dependency on the control plane being reachable the swap path already
   has a retry window for. The pool already holds swapped values in memory.
+- **Offer the box's certificate everywhere, and have the pool refuse a proof
+  that came through a nested bridge.** The pool can't tell: the bridges carry
+  a nested container's and a build step's connections with the sandbox's own
+  mTLS identity, the same as the box's (§5). Marking them would change every
+  bridge and still leave the box's signature in the hands of any server it
+  dials directly. Offering the certificate only where it goes to the pool
+  (§5) needs nothing of the bridges.
 
 ## Consequences
 
@@ -464,12 +497,18 @@ key it offered was refused, and the reason is in the box's own audit rows
 - The proxy terminates SSH on SOCKS connections, as it terminates TLS on
   `CONNECT`s. Its DESIGN.md's "does not inspect tunneled payloads" becomes
   "terminates SSH and splices the rest unread".
-- A raw SSH key (§7) works only for a passthrough host, and making a host
-  passthrough also ends its HTTPS credential swaps. A raw key bound for a
+- A raw SSH key (§7) works only for a passthrough host or a destination in
+  the box's own subnets, and making a host passthrough also ends its HTTPS
+  credential swaps. A raw key bound for a
   terminated host is never used, and the box's SSH says so (§8).
 - The pool keeps a known-hosts record on its disk. A remote that changes its
   host key is refused from that pool until the record's line is removed
   (Open for implementation).
+- The box's certificate is offered only to the pool (§5), and naming it
+  means naming OpenSSH's default keys by hand (§2); a default key a later
+  OpenSSH adds isn't offered until the config names it.
+- A pool nested in a box, as a development pool is, reaches an SSH remote
+  only when the outer box makes that host passthrough (§2).
 - SOCKS connects now follow the pool's upstream egress, which changes them for
   every SOCKS client, not only SSH. On a pool behind an upstream proxy that
   allows `CONNECT` only to some ports (443, as Squid does by default), a
@@ -496,12 +535,14 @@ key it offered was refused, and the reason is in the box's own audit rows
     now meets a certificate it doesn't trust, and fails.
   - A server of an earlier release, started on a database of this one (a
     rollback, or beside this one in a rolling upgrade), doesn't know an
-    `ssh` route or an `ssh-key` secret, and reads them as an HTTP route and
-    a token. It can't spend the key over HTTP: an identity's handle never
-    leaves the pool (§4), so no request carries it. But what it makes of
-    such a binding is unbounded by this release, so `ssh-key` secrets are
-    made only once every server runs this release, and deleted before a
-    rollback. Nothing enforces that: a server keeps no record of its peers'
+    `ssh` route: its route decoder refuses an attribute it doesn't know, so
+    a read that loads a binding carrying one fails whole. It can't list
+    that project's secrets or work out its sandboxes' grants, so their
+    credentials stop reaching their pools from that server, HTTP ones
+    included. An older CLI refuses such a route the same way. Nothing it
+    does spends the key: an identity's handle never leaves the pool (§4).
+    So `ssh` routes and `ssh-key` secrets are made only once every server
+    runs this release, and deleted before a rollback. Nothing enforces that: a server keeps no record of its peers'
     releases. Revisit when one does.
 - A new secret type, a route block, a runtime-config identity list and SSH CA,
   a pool SSH CA and known-hosts record, and a sandbox-agent personality.
