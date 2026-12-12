@@ -212,6 +212,7 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if !validSecretType(secretType) {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "invalid secret type")
 	}
+	input.Value = canonicalSSHKey(secretType, input.Value)
 	valueBytes, err := marshalSecretValue(input.Value)
 	if err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
@@ -355,6 +356,7 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
 				return err
 			}
+			valueVal = canonicalSSHKey(sec.Type, valueVal)
 			valueBytes, err := marshalSecretValue(valueVal)
 			if err != nil {
 				return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
@@ -1525,6 +1527,17 @@ func checkTokenValue(secretType string, val apigen.SecretValue) error {
 			"a token secret needs a value: give the token, or use a refresh command that prints it")
 	}
 	return nil
+}
+
+// canonicalSSHKey ends an SSH key's value with the newline its PEM armor ends
+// in. A key given as "$(cat key)" has lost it, and OpenSSH refuses to load a
+// key file without it: a raw file delivery of the key is that file, which
+// the box's SSH offers itself. Every other value is kept as given.
+func canonicalSSHKey(secretType string, val apigen.SecretValue) apigen.SecretValue {
+	if token, ok := val.Token.Get(); ok && secretType == model.SecretTypeSSHKey && token != "" && !strings.HasSuffix(token, "\n") {
+		val.Token.SetTo(token + "\n")
+	}
+	return val
 }
 
 func setSSHPublicKey(secret *model.Secret, value string) error {

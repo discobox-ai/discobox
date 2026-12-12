@@ -497,7 +497,9 @@ the same field. The server never trades a stored key for a token itself (see
 [A retired exchange secret](#a-retired-exchange-secret)).
 
 An SSH credential stores an encrypted OpenSSH private key and its public
-key. An SSH identity fills a slot of its own key (`model.UseSlot`), outside
+key; the key is stored ending in the newline its PEM armor ends in
+(`canonicalSSHKey`), which a key pasted as `"$(cat key)"` loses and OpenSSH
+needs to load a raw-file delivery of it. An SSH identity fills a slot of its own key (`model.UseSlot`), outside
 the environment variable namespace, on its binding and its assignment row
 (`ssh_identity` on both). Its private key resolves only for SSH
 authentication under a standing binding and an SSH route, to the pool's
