@@ -3279,7 +3279,8 @@ flowchart LR
   pool's clock must allow it, so an addition stops at its expiry whether or
   not the delivery removing it has landed; and a grant allows it with
   `secretroute.Decide` over every one of its lists: in each list, every reading of its
-  path (`secretroute.RequestPaths`, every way an upstream might route it:
+  path (`secretroute.RequestPaths`, the ways upstreams read an ASCII path,
+  and no route naming a path matches one an upstream may read another way:
   [Deciding a list](../pkg/secretroute/DESIGN.md#deciding-a-list)) must fall on an open route whose hosts, methods (every one the
   request names, overrides included), paths and GraphQL or MCP block all
   match (ADR 26-12-08-015). Each grant is evaluated independently, and

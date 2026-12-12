@@ -39,7 +39,7 @@ func TestSecretRoutesFlagsReplaceOrClear(t *testing.T) {
 	// fields, never a second route.
 	for i, want := range []secretroute.Route{
 		{Hosts: []string{"*.githubcopilot.com", "githubcopilot.com"}},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/"}}, // a trailing / is kept: it matches only /mcp/
 		{Hosts: []string{"github.com"}},
 		{Hosts: []string{"api.github.com"}, Methods: []string{"GET", "HEAD"}, Paths: []string{"/repos/*/*/pulls/**", "/user"}},
 		{Hosts: []string{"api.github.com"}, Paths: []string{"/graphql"}, GraphQL: &secretroute.GraphQL{Operations: []string{"mutation"}, Fields: []string{"addComment", "createPullRequest"}}},
