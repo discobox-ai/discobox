@@ -2067,6 +2067,12 @@ func (s *HarnessCaptureOAuth) encodeFields(e *jx.Encoder) {
 		e.Str(s.ClientId)
 	}
 	{
+		if s.ClientSecret.Set {
+			e.FieldStart("clientSecret")
+			s.ClientSecret.Encode(e)
+		}
+	}
+	{
 		if s.Encoding.Set {
 			e.FieldStart("encoding")
 			s.Encoding.Encode(e)
@@ -2078,10 +2084,11 @@ func (s *HarnessCaptureOAuth) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfHarnessCaptureOAuth = [3]string{
+var jsonFieldsNameOfHarnessCaptureOAuth = [4]string{
 	0: "clientId",
-	1: "encoding",
-	2: "tokenUrl",
+	1: "clientSecret",
+	2: "encoding",
+	3: "tokenUrl",
 }
 
 // Decode decodes HarnessCaptureOAuth from json.
@@ -2105,6 +2112,16 @@ func (s *HarnessCaptureOAuth) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"clientId\"")
 			}
+		case "clientSecret":
+			if err := func() error {
+				s.ClientSecret.Reset()
+				if err := s.ClientSecret.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"clientSecret\"")
+			}
 		case "encoding":
 			if err := func() error {
 				s.Encoding.Reset()
@@ -2116,7 +2133,7 @@ func (s *HarnessCaptureOAuth) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"encoding\"")
 			}
 		case "tokenUrl":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 3
 			if err := func() error {
 				v, err := d.Str()
 				s.TokenUrl = string(v)
@@ -2137,7 +2154,7 @@ func (s *HarnessCaptureOAuth) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00000101,
+		0b00001001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

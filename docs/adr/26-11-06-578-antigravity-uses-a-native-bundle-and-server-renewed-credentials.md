@@ -1,7 +1,8 @@
 # 26-11-06-578 — Antigravity uses a native bundle and server-renewed credentials
 
-- **Status**: Proposed (would extend 0114 §§1, 7 beyond npm; preserves its pin, refresh and retention rules)
+- **Status**: Accepted (extends 0114 §§1, 7 beyond npm; preserves its pin, refresh and retention rules)
 - **Date**: 2026-11-06
+- Accepted by the owner by merging #753, 2026-11-18. The owner confirmed the sign-in scope on 2026-12-02.
 - **Issue**: [#744](https://github.com/discobox-ai/discobox/issues/744)
 - **Related**: [0114](0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md),
   [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md).
@@ -117,7 +118,7 @@ includes workspace `AGENTS.md`/`GEMINI.md`, personal `~/.gemini/AGENTS.md` and
 `~/.gemini/GEMINI.md`, and skills in standard `.agents`/Gemini directories.
 These paths are also described by the binary's extracted built-in guidance.
 
-## Decision proposed
+## Decision
 
 ### 1. One Linux harness, one native installation lifecycle
 
@@ -155,12 +156,11 @@ in a layer outside portable settings, proven against the pinned binary.
 
 ### 2. Authentication uses explicit save-back, never a shared keyring
 
-**Owner choice pending:** recommend supporting personal Google OAuth plus
-Gemini API keys, subject to the gates below. The alternative is API-key-only
-initial support with personal OAuth deferred. Acceptance must settle this
-choice; neither the issue's request nor a route allowlist is consent to the
-OAuth scope expansion. Enterprise/ADC/WIF, cloud profiles and plugin accounts
-are outside automatic capture in either case.
+Support personal Google OAuth and Gemini API keys on the current harness
+framework. The owner accepts the scope expansion for personal consumer sign-in,
+including the `cloud-platform` scope. Enterprise/ADC/WIF, cloud profiles and
+plugin accounts are outside automatic capture. If the CLI requires a terms or
+telemetry choice, present it during sign-in for the user to answer.
 
 For OAuth, use the CLI's native file-backed headless path, made deterministic
 for console and SSH starts. Do not start a secret-service daemon, copy an OS
@@ -301,8 +301,8 @@ by scraping changing TUI text or equating every tool hook with waiting.
 ## Consequences and open release gates
 
 This is design only: no runtime, manifest, registry or current-state DESIGN.md
-changes. It does not claim #744's completion. Acceptance must resolve the owner
-choice in §2. The following remain explicit implementation/probing gates:
+changes. It does not claim #744’s completion. The following remain explicit
+implementation and probing gates:
 
 - arm64 artifact/version verification and both Linux runtime controls;
   deterministic file storage without invented SSH identity;

@@ -447,6 +447,7 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 		}
 		value.TokenURL = provider.OAuth.TokenURL
 		value.ClientID = provider.OAuth.ClientID
+		value.ClientSecret = provider.OAuth.ClientSecret
 		value.TokenRequestEncoding = provider.OAuth.Encoding
 	}
 	//nolint:gosec // Credential bytes go directly to the sealing store, never to clients or logs.

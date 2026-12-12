@@ -12,6 +12,10 @@
 package agentstore_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha512"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,7 +28,7 @@ import (
 // scriptPath is the agent-store script as it sits in the image context,
 // relative to this directory. The Dockerfile installs it as
 // /usr/local/bin/discobox-agent-store.
-const scriptPath = "../features/node/agent-store"
+const scriptPath = "../features/core/agent-store"
 
 // box is one sandbox's view of the world: its own HOME (where the pin lives, on
 // what would be its data volume) and a store directory (what would be the pool
@@ -786,5 +790,107 @@ func TestUpgradeSaysWhenTheRegistryIsBehind(t *testing.T) {
 	}
 	if got := b.pinnedVersion(); got != "2.6.0" {
 		t.Fatalf("pin moved to %q on a rolled-back tag", got)
+	}
+}
+
+func TestNativeUpgradeChecksDigestAndSeparatesArchitectures(t *testing.T) {
+	for _, tool := range []string{"jq", "sha512sum", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s is required to install native archives", tool)
+		}
+	}
+
+	b := newBox(t, t.TempDir(), "")
+	writeFile(t, b.conf, `AGENT_DISTRIBUTION=native
+AGENT_PACKAGE=antigravity
+AGENT_BIN=agy
+AGENT_NATIVE_VERSION=1.0.0
+AGENT_NATIVE_DISCOVERY=https://updates.example/manifests
+AGENT_NATIVE_ORIGIN=https://downloads.example
+`, 0o644)
+	t.Setenv("PATH", b.binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeFile(t, filepath.Join(b.binDir, "uname"), "#!/bin/sh\nprintf '%s\\n' \"$NATIVE_TEST_ARCH\"\n", 0o755)
+	writeFile(t, filepath.Join(b.binDir, "curl"), `#!/bin/sh
+target=
+while [ "$#" -gt 1 ]; do
+    if [ "$1" = -o ]; then
+        target=$2
+        shift
+    fi
+    shift
+done
+case "$1" in
+https://updates.example/manifests/linux_*.json) cat "$NATIVE_TEST_MANIFEST" ;;
+https://downloads.example/1.1.0-fixture/agent.tar.gz) cp "$NATIVE_TEST_ARCHIVE" "$target" ;;
+*) exit 1 ;;
+esac
+`, 0o755)
+
+	writeFile(t, filepath.Join(b.binDir, "timeout"), `#!/bin/sh
+[ "$1" = 10 ] && [ "$3" = --version ] || exit 1
+echo 1.1.0
+`, 0o755)
+	asset := filepath.Join(t.TempDir(), "agent.tar.gz")
+	t.Setenv("NATIVE_TEST_ARCHIVE", asset)
+	manifest := filepath.Join(t.TempDir(), "manifest.json")
+	t.Setenv("NATIVE_TEST_MANIFEST", manifest)
+	writeManifest := func(digest [sha512.Size]byte) {
+		writeFile(t, manifest, fmt.Sprintf(`{"version":"1.1.0","url":"https://downloads.example/1.1.0-fixture/agent.tar.gz","sha512":"%x"}`, digest), 0o600)
+	}
+	publishArchive := func(machine byte) {
+		var archive bytes.Buffer
+		gz := gzip.NewWriter(&archive)
+		tw := tar.NewWriter(gz)
+		// The timeout stub stands in for execution. The installer still
+		// checks the archive's real ELF magic and machine bytes.
+		header := [20]byte{0x7f, 'E', 'L', 'F', 2, 1, 18: machine}
+		if err := tw.WriteHeader(&tar.Header{Name: "antigravity", Mode: 0o755, Size: int64(len(header))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(header[:]); err != nil {
+			t.Fatal(err)
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, asset, archive.String(), 0o600)
+		writeManifest(sha512.Sum512(archive.Bytes()))
+	}
+
+	t.Setenv("NATIVE_TEST_ARCH", "x86_64")
+	publishArchive(0x3e)
+	writeManifest([sha512.Size]byte{})
+	if out := b.runFailing("upgrade"); !strings.Contains(out, "installing the newest agy failed") {
+		t.Fatalf("upgrade with bad digest reported %q", out)
+	}
+	version := filepath.Join("antigravity", "1.1.0", "bin", "agy")
+	amd64 := filepath.Join(b.store, "native", "amd64", version)
+	if _, err := os.Stat(amd64); !os.IsNotExist(err) {
+		t.Fatalf("bad archive installed at %s: %v", amd64, err)
+	}
+
+	publishArchive(0x3e)
+	b.run("upgrade")
+	assertPin := func(arch string) {
+		t.Helper()
+		got, err := os.Readlink(filepath.Join(b.home, ".local", "bin", "agy"))
+		want := filepath.Join(b.home, ".local", "share", "discobox", "agents", "native", arch, version)
+		if err != nil || got != want {
+			t.Fatalf("native pin = %q, %v, want %q", got, err, want)
+		}
+	}
+	assertPin("amd64")
+	t.Setenv("NATIVE_TEST_ARCH", "aarch64")
+	if out := b.runFailing("upgrade"); !strings.Contains(out, "installing the newest agy failed") {
+		t.Fatalf("arm64 upgrade with amd64 archive reported %q", out)
+	}
+	publishArchive(0xb7)
+	b.run("upgrade")
+	assertPin("arm64")
+	if _, err := os.Stat(amd64); err != nil {
+		t.Fatal(err)
 	}
 }

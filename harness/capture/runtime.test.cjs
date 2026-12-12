@@ -1404,3 +1404,75 @@ test("account-specific provider is protected and asks for explicit endpoint poli
     assert(!JSON.stringify(out).includes("private-azure-value"));
   } finally {f.close();}
 });
+
+test("Antigravity captures consumer OAuth and hands back only its delivered sentinel", () => {
+  const f = fixture("antigravity");
+  const p = f.definition.credentialFiles[0];
+  const onboardingPath = ".gemini/antigravity-cli/cache/onboarding.json";
+  const login = {
+    auth_method: "consumer",
+    token: {
+      access_token: "consumer-access",
+      refresh_token: "consumer-refresh",
+      expiry: "2026-12-12T09:00:00Z",
+    },
+  };
+  try {
+    assert.equal(f.run().credentials.length, 0);
+    // Uncompleted onboarding defaults must not trigger a portable file change.
+    f.write(onboardingPath, {
+      onboardingComplete: false,
+      consumerOnboardingComplete: false,
+      enterpriseOnboardingComplete: false,
+    });
+    assert.equal(f.run().files.length, 0);
+
+    f.write(p, login);
+    f.write(f.definition.settings[0].path, {
+      theme: "dark",
+      trustedWorkspaces: ["/workspace"],
+      customModelsConfig: { apiKey: "never-export" },
+      sandboxProxy: { http: { password: "never-export-proxy-password" } },
+    });
+    f.write(onboardingPath, {
+      onboardingComplete: true,
+      consumerOnboardingComplete: true,
+      enterpriseOnboardingComplete: false,
+    });
+
+    const captured = f.run();
+    const [credential] = captured.credentials;
+    assert.equal(credential.type, "oauth");
+    assert.deepEqual(credential.value, {
+      token: login.token.access_token,
+      refreshToken: login.token.refresh_token,
+      accessTokenExpiresAt: Date.parse(login.token.expiry),
+    });
+    const portable = JSON.stringify(captured.files);
+    assert(!portable.includes("consumer-refresh"));
+    assert(!portable.includes("trustedWorkspaces"));
+    assert(!portable.includes("never-export"));
+    assert(!portable.includes("sandboxProxy"));
+    const capturedOnboarding = captured.files.find((file) => file.path === onboardingPath);
+    assert(capturedOnboarding, "completed onboarding.json must be captured");
+    assert.deepEqual(JSON.parse(capturedOnboarding.content), {
+      consumerOnboardingComplete: true,
+      onboardingComplete: true,
+    });
+
+    const sentinels = { ANTIGRAVITY_OAUTH_TOKEN: "delivered-access" };
+    const handoffInput = { sentinels, files: captured.files, credentials: [credential] };
+    f.write(p, { ...login, token: { ...login.token, access_token: "more-recent" } });
+    assert.equal(handoff("antigravity", handoffInput, f.normalizer).state, "local-conflict");
+    f.write(p, login);
+    assert.equal(handoff("antigravity", handoffInput, f.normalizer).state, "applied");
+    const delivered = JSON.parse(fs.readFileSync(path.join(f.home, p), "utf8"));
+    assert.equal(delivered.token.access_token, sentinels.ANTIGRAVITY_OAUTH_TOKEN);
+    assert.equal(delivered.token.refresh_token, "");
+    const kept = f.run({ ...f.input, sentinels });
+    assert.equal(kept.credentials[0].keep, true);
+    assert.equal(kept.credentials[0].value, undefined);
+  } finally {
+    f.close();
+  }
+});
