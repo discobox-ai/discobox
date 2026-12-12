@@ -47,6 +47,21 @@
   `%2500` into a NUL), and one moves where another cuts: with decodings
   before rewrites, a `;` parameter dropped before `%5C` became a `/` was
   never read, and `/public/a%3B%5Cb/..%5C..%5Cadmin` left `/public/**`.
+- Resolving dot segments is a step like the others, and each base reading
+  is read both as sent and resolved. Resolving them only at the end missed
+  a proxy in front that resolves them before the upstream reads `\` or
+  `%2F`: `/public/a%5Cb/../..%5Cadmin` left `/public/**`.
+- When a step models a conversion, read everything it maps that can move
+  a path, for every variant of it (each code page, each continuation-bit
+  check), not only the characters that look like they matter. A character
+  that finishes an escape (`％２ｆ`, `%²f`) or becomes a space (`.. ` is
+  `..`) moves a path as surely as a separator. Read a look-alike only where
+  it can move the path: read everywhere, `é` as `e` would refuse a route
+  naming `/docs/café`. A half-read family was found six times in one PR:
+  overlong bytes without their continuation bits, fullwidth forms without
+  the other best-fit characters (`¥` is `\` under cp932), dot resolution
+  only at the end, fullwidth digits after `％`, best-fit spaces, and hex
+  look-alikes after `%`.
 - Match a segment's other trailing dots and spaces exactly; never read
   them away. A reading that dropped them held every route to it, so a
   route naming `zones/example.org./**` refused every request under it.

@@ -259,8 +259,8 @@ string
   count, so `/admin/**` does not allow `/admin./x`. Absent is any path. A
   `:port` in a host is dropped, so a host is every port of it.
   A request is held to every way an upstream may read its path, such as
-  decoded or not, with `;` parameters dropped, decoded twice, or with `\` as
-  `/`, in every order. One whose path is longer than **16 KiB**, or reads
+  decoded or not, with `;` parameters dropped, decoded twice, with `\` as
+  `/`, or with its dot segments resolved first, in every order. One whose path is longer than **16 KiB**, or reads
   too many ways, carries no credential.
 - `graphql=OPS[:FIELDS]`: the GraphQL operation types allowed (`query`,
   `mutation`, `subscription`, comma-separated), and optionally the root fields
