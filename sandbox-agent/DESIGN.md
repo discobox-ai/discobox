@@ -431,12 +431,16 @@ sequenceDiagram
   has queued it. rex takes it as text: a character split between frames is
   held for the next, and bytes that are not UTF-8 arrive as U+FFFD. A write
   rex has been sent is waited for (`rexexec.writeWait`), so a rex slow to take
-  input holds the client, as a full terminal does. A write that fails is a
+  input holds the client, as a full terminal does. Sending any request is
+  bounded by `callTimeout`: one that cannot finish holds the control
+  connection's write lock, so it closes the connection, which is redialled. A write that fails is a
   transport error (`host.ErrRetry`): the input stays unacknowledged, the
   connection closes with no `Error` frame, and a resumable client reconnects
   and sends it again. Where rex took it and only the answer was lost, it is
   typed twice. A direct attach cannot send it again, so it is sent the error
-  and ends, as is any attach whose write rex answered and refused.
+  and ends, as is any attach whose write rex refused (`rexexec.IsRefused`: a
+  4xx other than 408 and 429, or 501). Input to a program that has exited is
+  dropped without being sent.
   **Resize** takes the block's ownership first, so the last client to ask
   wins. **Signal** goes to the launcher on the run's socket, which signals
   the terminal's foreground group. One that cannot be delivered is recorded on

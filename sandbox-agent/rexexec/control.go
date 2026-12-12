@@ -59,6 +59,23 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &rexErr) && (rexErr.Code == "not_found" || rexErr.Code == "session_not_found")
 }
 
+// IsRefused reports whether err is rex refusing what was asked, so that asking
+// again would be refused again. Any other failure may pass, a fault of rex's
+// own among them.
+func IsRefused(err error) bool {
+	var rexErr *Error
+	if !errors.As(err, &rexErr) {
+		return false
+	}
+	switch rexErr.Status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	case http.StatusNotImplemented:
+		return true
+	}
+	return rexErr.Status >= 400 && rexErr.Status < 500
+}
+
 // ErrClosed is a call on a control connection that has closed.
 var ErrClosed = errors.New("rex control connection closed")
 
@@ -232,7 +249,13 @@ func (c *control) call(ctx context.Context, method string, payload, result any) 
 		forget()
 		return err
 	}
-	if err := c.conn.Write(ctx, websocket.MessageText, data); err != nil {
+	// The send is bounded however long the answer is waited for: one that
+	// cannot finish holds the connection's write lock, and every other call
+	// with it. Cut off, it closes the connection, so rex never has part of a
+	// request.
+	send, sendCancel := context.WithTimeout(ctx, callTimeout)
+	defer sendCancel()
+	if err := c.conn.Write(send, websocket.MessageText, data); err != nil {
 		forget()
 		return fmt.Errorf("rex %s: %w", method, err)
 	}

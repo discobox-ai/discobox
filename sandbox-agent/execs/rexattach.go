@@ -64,6 +64,8 @@ const (
 // was told arrived outlives the agent too, kept beside the run's record
 // (rexRunState), as a shim outlives it.
 type rexRun struct {
+	// load guards the first attach's taking up of what is kept.
+	load sync.Once
 	// resume holds each logical session's applied input position.
 	resume *resume.Server
 	// held is partial as it is kept, under a lock of its own: a write can
@@ -96,9 +98,10 @@ func (m *Manager) rexRunPath(id string) string {
 	return filepath.Join(m.runtimeDir, safeName(id)+".attach")
 }
 
-// newRexRun is the run of an exec, continuing what an agent before this one
-// kept of it.
-func (m *Manager) newRexRun(id, unit string) *rexRun {
+// loadRexRun takes up a run of an exec, continuing what an agent before this
+// one kept of it. It saves at once, under the record's lock, so the caller
+// holds neither that nor recordsMu.
+func (m *Manager) loadRexRun(run *rexRun, id, unit string) {
 	path := m.rexRunPath(id)
 	var kept rexRunState
 	if data, err := readRuntimeFile(path); err == nil {
@@ -106,10 +109,13 @@ func (m *Manager) newRexRun(id, unit string) *rexRun {
 			kept = rexRunState{}
 		}
 	}
-	run := &rexRun{partial: kept.Partial, held: kept.Partial}
+	run.partial, run.held = kept.Partial, kept.Partial
 	run.resume = resume.NewKeptServer(kept.Resume, func(state resume.State) {
 		// A deleted exec keeps nothing, and a run it has replaced does not
-		// write over the file of the one now running.
+		// write over the file of the one now running. The record's lock keeps
+		// a delete from landing between this check and the write.
+		record := m.lockRecord(id)
+		defer record.Unlock()
 		if exec, ok := m.readRuntime(id); !ok || unitBaseName(exec.Unit) != unit {
 			return
 		}
@@ -127,7 +133,6 @@ func (m *Manager) newRexRun(id, unit string) *rexRun {
 			slog.Warn("keep a rex run's attach state; an agent restart would drop unacknowledged input", "execID", id, "error", err)
 		}
 	})
-	return run
 }
 
 // rexAttach is one client's attach to a run on rex.
@@ -177,12 +182,13 @@ func (m *Manager) newRexAttach(ctx context.Context, exec Exec) *rexAttach {
 	m.recordsMu.Lock()
 	run := m.rexRuns[a.unit]
 	if run == nil {
-		run = m.newRexRun(a.id, a.unit)
+		run = &rexRun{}
 		m.rexRuns[a.unit] = run
 	}
 	a.run = run
 	m.rexAttached[a.id]++
 	m.recordsMu.Unlock()
+	run.load.Do(func() { m.loadRexRun(run, a.id, a.unit) })
 	a.stream = host.New(host.Options{OnFrame: a.onFrame, Replay: a, Resume: run.resume, MaxPendingBytes: rexAttachPending})
 	if m.logs != nil {
 		logger, err := NewAsyncLogger(m.logs, a.id, func(err error) {
@@ -593,8 +599,7 @@ func (a *rexAttach) input(payload []byte) error {
 		if err != nil {
 			slog.Warn("type into a rex terminal", "execID", a.id, "error", err)
 			a.run.failed, a.run.typed = data, sent
-			var refused *rexexec.Error
-			if errors.As(err, &refused) {
+			if rexexec.IsRefused(err) {
 				return err
 			}
 			return fmt.Errorf("%w: %w", host.ErrRetry, err)

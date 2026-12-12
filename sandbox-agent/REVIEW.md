@@ -589,9 +589,14 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   Return `host.ErrRetry` from `OnFrame`: the client keeps the input and sends
   it again, as over any lost connection. Acknowledging and dropping it loses
   keystrokes, and an `Error` frame stops a resumable client for good. A write
-  rex answered and refused (`*rexexec.Error`) is the exception: it would be
-  refused again, so it is a plain error.
-- **A write rex has been sent is not timed out short.** A timeout leaves
+  rex refused (`rexexec.IsRefused`) is the exception: it would be refused
+  again, so it is a plain error. A fault of rex's own (a 500) is not a refusal.
+- **Only a send is timed short.** A request that cannot be sent holds the
+  control connection's write lock, and every other call in the box with it, so
+  `control.call` bounds the send by `callTimeout` however long the caller
+  waits for the answer.
+- **A write rex has been sent is not timed out short.** Waiting for its answer
+  is not the send. A timeout leaves
   unknown whether it arrived, and every resend behind a slow rex is queued too,
   so the program reads it many times.
 - **What an attach acknowledges must outlive the agent.** A rex run lives

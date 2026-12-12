@@ -133,6 +133,15 @@ func (r *Runtime) Write(ctx context.Context, ref RunRef, text string) error {
 	if _, err := r.awaitSession(ctx); err != nil {
 		return err
 	}
+	run, err := r.run(ref)
+	if err != nil {
+		return err
+	}
+	// rex's block outlives the program for a while, and what it answers a
+	// write to one is not input's refusal.
+	if run.Exited() {
+		return ErrEnded
+	}
 	sent, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeWait)
 	defer cancel()
 	if err := r.Type(sent, ref, text); err != nil {

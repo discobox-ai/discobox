@@ -124,16 +124,17 @@ func (run *Run) load() {
 	if err != nil {
 		return
 	}
-	ctx, cancelCall := context.WithTimeout(ctx, callTimeout)
+	// A context of its own name: the goroutine above reads ctx.
+	call, cancelCall := context.WithTimeout(ctx, callTimeout)
 	defer cancelCall()
-	if title, err := current.ctl.title(ctx, current.id, run.block); err == nil {
+	if title, err := current.ctl.title(call, current.id, run.block); err == nil {
 		run.mu.Lock()
 		if run.title == "" {
 			run.title = title
 		}
 		run.mu.Unlock()
 	}
-	if records, err := current.ctl.programStatus(ctx, current.id, run.block); err == nil {
+	if records, err := current.ctl.programStatus(call, current.id, run.block); err == nil {
 		run.mu.Lock()
 		if run.status.Len() == 0 {
 			for _, record := range records {
