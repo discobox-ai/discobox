@@ -10,6 +10,7 @@ import (
 	"time"
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
 // relistEvery is how often a followed server is listed whole anyway: what
@@ -59,6 +60,9 @@ type sandboxFollow struct {
 	// harness is each box's last harness-change answer, kept for as long as
 	// its candidate is the same (§5).
 	harness map[string]harnessAnswer
+	// plans is each login's plan windows as last read, by secret ID: from a
+	// whole listing, or from a followed beat's read of a row's login.
+	plans map[string]tui.SecretPlan
 }
 
 // harnessAnswer is whether a box's harness change was worth offering, when
@@ -167,6 +171,34 @@ func (f *sandboxFollow) keepHarness(answers map[string]harnessAnswer) {
 		_, ok := f.boxes[id]
 		return !ok
 	})
+}
+
+// keepPlans replaces the kept plans with a whole listing's.
+func (f *sandboxFollow) keepPlans(plans map[string]tui.SecretPlan) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.plans = maps.Clone(plans)
+}
+
+// keepLoginPlans records the logins a followed beat read, and returns every
+// login's kept plan. A read that failed (nil) keeps what was kept; a login
+// read with no windows, or gone, drops it.
+func (f *sandboxFollow) keepLoginPlans(read map[string]*tui.SecretPlan) map[string]tui.SecretPlan {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.plans == nil {
+		f.plans = map[string]tui.SecretPlan{}
+	}
+	for id, plan := range read {
+		switch {
+		case plan == nil:
+		case len(plan.Windows) == 0:
+			delete(f.plans, id)
+		default:
+			f.plans[id] = *plan
+		}
+	}
+	return maps.Clone(f.plans)
 }
 
 // touch marks a box the window itself just changed (apiDataSource.changedBox).

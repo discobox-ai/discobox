@@ -3379,8 +3379,10 @@ They are given up before any resource: first the split, then from the right
 the plan, the task and the total. A plan window is the account's, shared by
 every discobox on the login: `Sandbox.usage` names the login
 (`planSecretIds`), and the listing takes its windows from the secret
-(`attachLoginPlans`, one secret listing per beat, only when a row names a
-login), so two discoboxes on one login show the same, newest figure. The
+(`attachLoginPlans`, only when a row names a login: one secret listing on a
+whole listing, and on a followed beat a read of each login of the rows it
+read, every other login keeping the windows last read for it), so two
+discoboxes on one login show the same, newest figure. The
 credential's detail shows them too (`planField`, `plan usage 5h 42% resets
 2h · 7d 90% · 4m ago`).
 
