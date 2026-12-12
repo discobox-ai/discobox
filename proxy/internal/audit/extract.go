@@ -968,18 +968,10 @@ func (r *Recorder) taskUsage(db *gorm.DB, clientID string, since, retainedFrom t
 		OutputTokens     int64
 		ReasoningTokens  int64
 	}
-	selectSums := "usage_model AS model, COUNT(*) AS requests, SUM(usage_input_tokens) AS input_tokens, SUM(usage_cache_read_tokens) AS cache_read_tokens, " +
-		"SUM(usage_cache_write_tokens) AS cache_write_tokens, SUM(usage_output_tokens) AS output_tokens, SUM(usage_reasoning_tokens) AS reasoning_tokens"
 	byModel := map[string]modelusage.ModelCounts{}
 	for _, model := range []any{&HTTPExchange{}, &WebSocketResponse{}} {
 		var sums []sum
-		if err := db.Model(model).Select(selectSums).
-			// From the task's start, not its send: once the retention has
-			// passed the send, records before it are the sweep's to take, and
-			// counting the ones it has not reached yet would count under a
-			// start that leaves them out, and shrink as the sweep goes.
-			Where("client_id = ? AND created_at >= ? AND usage_state IN ?", clientID, task.Start, []string{UsageStateRecorded, UsageStateNone}).
-			Group("usage_model").Find(&sums).Error; err != nil {
+		if err := taskSums(db, model, clientID, task.Start).Find(&sums).Error; err != nil {
 			return task, err
 		}
 		for _, s := range sums {
@@ -994,6 +986,23 @@ func (r *Recorder) taskUsage(db *gorm.DB, clientID string, since, retainedFrom t
 		task.Models = append(task.Models, byModel[model])
 	}
 	return task, nil
+}
+
+// taskSums is the query taskUsage runs on each table that holds model
+// responses: one client's records from start on, summed by model. It reads
+// by the table's client and creation time index, so it costs what the task
+// recorded, not what the client has in retention; the write pool it runs on
+// has one connection, which the audit writer waits on meanwhile.
+func taskSums(db *gorm.DB, model any, clientID string, start time.Time) *gorm.DB {
+	return db.Model(model).
+		Select("usage_model AS model, COUNT(*) AS requests, SUM(usage_input_tokens) AS input_tokens, SUM(usage_cache_read_tokens) AS cache_read_tokens, "+
+			"SUM(usage_cache_write_tokens) AS cache_write_tokens, SUM(usage_output_tokens) AS output_tokens, SUM(usage_reasoning_tokens) AS reasoning_tokens").
+		// From the task's start, not its send: once the retention has passed
+		// the send, records before it are the sweep's to take, and counting
+		// the ones it has not reached yet would count under a start that
+		// leaves them out, and shrink as the sweep goes.
+		Where("client_id = ? AND created_at >= ? AND usage_state IN ?", clientID, start, []string{UsageStateRecorded, UsageStateNone}).
+		Group("usage_model")
 }
 
 // HTTPExchangeDetail is one HTTP row read whole, with the model responses a
