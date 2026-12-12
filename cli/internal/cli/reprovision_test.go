@@ -24,7 +24,7 @@ func reprovisionServer(t *testing.T, started string, recorded ...string) *httpte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/project-1/sandboxes/"+reprovisionSandboxID+"/reprovision":
+		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes/"+reprovisionSandboxID+"/agent/reprovision":
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(started))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/sandboxes":

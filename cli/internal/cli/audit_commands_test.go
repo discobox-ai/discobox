@@ -55,7 +55,7 @@ func TestAuditHTTPBodyReadsTheRecordingFromItsPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if gotPath != "/api/projects/project-1/pools/"+poolID+"/audit/http/http_42/stream" || gotSandbox != "" {
+	if gotPath != "/projects/project-1/pools/"+poolID+"/audit/http/http_42/stream" || gotSandbox != "" {
 		t.Fatalf("read %s?sandboxId=%s", gotPath, gotSandbox)
 	}
 	// Not a terminal: the recording is written exactly, for a redirect to a
@@ -114,7 +114,7 @@ func TestAuditHooksAndExecsSendTheirFiltersAndPrintNewestFirst(t *testing.T) {
 	}
 	var query url.Values
 	stdout, _, err := runAudit(context.Background(), t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/projects/project-1/sandboxes/"+sandboxID+"/harness-hooks" {
+		if r.URL.Path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/harness-hooks" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		query = r.URL.Query()
@@ -135,7 +135,7 @@ func TestAuditHooksAndExecsSendTheirFiltersAndPrintNewestFirst(t *testing.T) {
 	}
 
 	stdout, _, err = runAudit(context.Background(), t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/projects/project-1/sandboxes/"+sandboxID+"/exec-events" {
+		if r.URL.Path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/exec-events" {
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		query = r.URL.Query()

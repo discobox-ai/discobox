@@ -27,7 +27,7 @@ func TestStreamPoolLogsSeparatesSourceFromLog(t *testing.T) {
 		t.Fatalf("stream pool logs: %v", err)
 	}
 
-	if gotPath != "/api/projects/proj_1/pools/pool_1/logs" {
+	if gotPath != "/projects/proj_1/pools/pool_1/logs" {
 		t.Fatalf("request path = %q", gotPath)
 	}
 	if !strings.Contains(gotQuery, "tail=50") || !strings.Contains(gotQuery, "follow=true") {

@@ -50,7 +50,7 @@ func newFakeFilesAPI(t *testing.T) (*fakeFilesAPI, *App) {
 func (f *fakeFilesAPI) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	const base = "/api/projects/project-1/sandboxes/sbx_1/files/"
+	const base = "/projects/project-1/sandboxes/sbx_1/agent/files/"
 	op, ok := strings.CutPrefix(r.URL.Path, base)
 	if !ok {
 		http.Error(w, `{"error":"not a files route"}`, http.StatusNotFound)

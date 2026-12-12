@@ -98,7 +98,7 @@ func (a *App) streamPoolLogs(ctx context.Context, projectID, poolID string, tail
 	if follow {
 		query.Set("follow", "true")
 	}
-	resp, err := a.openPoolText(ctx, "/api/projects/"+url.PathEscape(projectID)+"/pools/"+url.PathEscape(poolID)+"/logs", query, "read pool host logs")
+	resp, err := a.openPoolText(ctx, "/projects/"+url.PathEscape(projectID)+"/pools/"+url.PathEscape(poolID)+"/logs", query, "read pool host logs")
 	if err != nil {
 		return err
 	}

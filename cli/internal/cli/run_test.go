@@ -307,7 +307,7 @@ func runAttachesVirtualPrimaryTerminal(t *testing.T, flags []string) {
 			_, _ = w.Write([]byte(runTestSandboxJSON(sandboxID, "pending")))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/sandboxes/"+sandboxID:
 			_, _ = w.Write([]byte(runTestSandboxJSON(sandboxID, "running")))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/projects/project-1/sandboxes/"+sandboxID+"/execs":
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/sandboxes/"+sandboxID+"/agent/execs":
 			_, _ = w.Write([]byte(`{"execs":[{"id":"ex_primaryterminal000","harnessId":"codex","primary":true,"status":"running","command":["codex"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}]}`))
 		case strings.HasSuffix(r.URL.Path, "/attach"):
 			attachPath = r.URL.Path
@@ -333,7 +333,7 @@ func runAttachesVirtualPrimaryTerminal(t *testing.T, flags []string) {
 	if err == nil {
 		t.Fatal("execute run error = nil, want the rejected attach")
 	}
-	if want := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs/primary/attach"; attachPath != want {
+	if want := "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs/primary/attach"; attachPath != want {
 		t.Fatalf("attach path = %q, want %q", attachPath, want)
 	}
 	// The attach is over, so the discobox it was on is named last, where

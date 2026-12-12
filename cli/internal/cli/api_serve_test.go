@@ -241,12 +241,13 @@ func TestAPIServePreservesUpstreamPathStatusAndCredentialScope(t *testing.T) {
 	registerForTest(t, registeredServer{Name: "other", Address: upstream.URL + "/api"})
 	h := apiHandlerFor(t, upstream.URL+"/API")
 	h.app.token = "invocation"
+	const route = "/projects/p/sandboxes/s/agent/execs/a%2Fb?raw=%2F"
 	for _, tc := range []struct{ name, want string }{
-		{addressLabel(upstream.URL), "/API/a%2Fb?raw=%2F Bearer invocation"},
-		{"other", "/api/a%2Fb?raw=%2F"},
+		{addressLabel(upstream.URL), "/API" + route + " Bearer invocation"},
+		{"other", "/api" + route},
 	} {
 		rec := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/servers/"+tc.name+"/api/a%2Fb?raw=%2F", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/servers/"+tc.name+"/api"+route, nil)
 		req.Header.Set("Authorization", "Bearer caller")
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusTeapot || strings.TrimSpace(rec.Body.String()) != tc.want {

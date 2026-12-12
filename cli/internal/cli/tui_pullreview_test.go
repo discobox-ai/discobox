@@ -27,7 +27,7 @@ func execServer(t *testing.T, answer func(command []string) (stdout string, code
 		}
 	}
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		const execs = "/api/projects/project-1/sandboxes/sbx_1/execs"
+		const execs = "/projects/project-1/sandboxes/sbx_1/agent/execs"
 		rest, isExec := strings.CutPrefix(r.URL.Path, execs+"/exec_")
 		id, tail, _ := strings.Cut(rest, "/")
 		n, _ := strconv.Atoi(id)

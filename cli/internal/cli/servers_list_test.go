@@ -53,7 +53,7 @@ func fakePeerServerHandler(name, peerID string, sandboxIDs ...string) http.Handl
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/server":
 			_, _ = fmt.Fprintf(w, `{"name":%q}`, name)
-		case r.Method == http.MethodGet && r.URL.Path == "/peer":
+		case r.Method == http.MethodGet && r.URL.Path == "/server/peer":
 			if peerID == "" {
 				_, _ = w.Write([]byte(`{}`))
 				return

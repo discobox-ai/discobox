@@ -132,7 +132,7 @@ type poolExecRoute struct {
 // poolConsoleRoute is the console of the host of pool poolID.
 func poolConsoleRoute(projectID, poolID string) poolExecRoute {
 	return poolExecRoute{
-		path: "/api/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/console",
+		path: "/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/console",
 		kind: "pool console", where: "the pool host",
 	}
 }

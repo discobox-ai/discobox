@@ -178,7 +178,8 @@ that label collides with a registered name (`unregisteredPrimaryName`).
 `--server` resolves that name too, against the primary a command run without
 `--server` reaches, so a program can pass back the name an `api serve` started
 without `--server` gave it. `admin remote ls` can ask a server for its offered
-name. The proxy streams the upstream response with the caller's
+name. Use the published server path after `/v1/servers/NAME/api`, for example
+`/v1/servers/NAME/api/projects/PROJECT/events`. The proxy streams the upstream response with the caller's
 `Authorization` dropped. The socket lives in a private directory and uses mode
 0600 on Unix or a private ACL on Windows. A per-path file lock serializes
 socket recovery and ownership. The TCP option binds to loopback and checks the

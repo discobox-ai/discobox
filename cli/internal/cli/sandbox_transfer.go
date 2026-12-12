@@ -429,7 +429,7 @@ func (a *App) openSandboxExport(ctx context.Context, projectID, sandboxID string
 	if err != nil {
 		return nil, err
 	}
-	target, err := joinServerPath(baseURL, "/api/projects/"+url.PathEscape(projectID)+"/sandboxes/"+url.PathEscape(sandboxID)+"/export")
+	target, err := joinServerPath(baseURL, "/projects/"+url.PathEscape(projectID)+"/sandboxes/"+url.PathEscape(sandboxID)+"/export")
 	if err != nil {
 		return nil, err
 	}
@@ -455,7 +455,7 @@ func (a *App) importSandbox(ctx context.Context, projectID string, archive io.Re
 	if err != nil {
 		return nil, err
 	}
-	target, err := joinServerPath(baseURL, "/api/projects/"+url.PathEscape(projectID)+"/sandboxes/import")
+	target, err := joinServerPath(baseURL, "/projects/"+url.PathEscape(projectID)+"/sandboxes/import")
 	if err != nil {
 		return nil, err
 	}

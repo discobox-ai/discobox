@@ -535,7 +535,7 @@ func TestTransferWithinOneServerMovesToAnotherPoolUnderANewName(t *testing.T) {
 			if err != nil {
 				t.Fatalf("transfer: %v", err)
 			}
-			if want := "/api/projects/project-1/sandboxes/import?name=my-box-vm&pool=" + otherPool; imported != want {
+			if want := "/projects/project-1/sandboxes/import?name=my-box-vm&pool=" + otherPool; imported != want {
 				t.Errorf("imported %q, want %q: into its own project, on the pool and under the name asked", imported, want)
 			}
 			if !stopped || !archived {

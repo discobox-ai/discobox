@@ -355,7 +355,7 @@ func TestTerminalListUsesAdminCommand(t *testing.T) {
 	var requested bool
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		requested = true
-		if got := r.URL.Path; got != "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs" {
+		if got := r.URL.Path; got != "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs" {
 			t.Fatalf("path = %q, want sandbox exec path", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -385,14 +385,14 @@ func TestTerminalCreateFallsBackWhenStartResponseIsTruncated(t *testing.T) {
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs":
+		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs":
 			created = true
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"exec":{"id":"` + terminalID + `","status":"starting","command":["/bin/bash"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs/"+terminalID+"/start":
+		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs/"+terminalID+"/start":
 			started = true
 			_, _ = w.Write([]byte(`{`))
-		case r.Method == http.MethodGet && r.URL.Path == "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs/"+terminalID:
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs/"+terminalID:
 			listed = true
 			_, _ = w.Write([]byte(`{"id":"` + terminalID + `","status":"running","command":["/bin/bash"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}`))
 		default:
@@ -451,7 +451,7 @@ func TestTerminalAttachPrimaryUsesVirtualExecID(t *testing.T) {
 	if err == nil {
 		t.Fatal("execute terminal attach primary error = nil")
 	}
-	if want := "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs/primary/attach"; attachPath != want {
+	if want := "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs/primary/attach"; attachPath != want {
 		t.Fatalf("attach path = %q, want %q", attachPath, want)
 	}
 	if got := err.Error(); !strings.Contains(got, "has ended with exit code 0") {
@@ -492,7 +492,7 @@ func TestAttachUsesVirtualPrimaryExecID(t *testing.T) {
 	if err == nil {
 		t.Fatal("execute attach error = nil")
 	}
-	if want := "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs/primary/attach"; attachPath != want {
+	if want := "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs/primary/attach"; attachPath != want {
 		t.Fatalf("attach path = %q, want %q", attachPath, want)
 	}
 	if got := err.Error(); !strings.Contains(got, "has ended with exit code 0") {
@@ -502,7 +502,7 @@ func TestAttachUsesVirtualPrimaryExecID(t *testing.T) {
 
 func TestTerminalCreateTextPlainErrorIncludesBody(t *testing.T) {
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs" {
+		if r.Method != http.MethodPost || r.URL.Path != "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs" {
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -533,7 +533,7 @@ func TestTerminalCreateEnvSupportsShortFlagAndShellLookup(t *testing.T) {
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs":
+		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs":
 			var body struct {
 				Env map[string]string `json:"env"`
 			}
@@ -543,7 +543,7 @@ func TestTerminalCreateEnvSupportsShortFlagAndShellLookup(t *testing.T) {
 			env = body.Env
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"exec":{"id":"` + terminalID + `","status":"starting","command":["/bin/bash"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs/"+terminalID+"/start":
+		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs/"+terminalID+"/start":
 			_, _ = w.Write([]byte(`{"id":"` + terminalID + `","status":"running","command":["/bin/bash"],"workdir":"/workspace","createdAt":"2026-01-01T00:00:00Z"}`))
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)

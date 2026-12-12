@@ -298,7 +298,7 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 	if err != nil {
 		return false, err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/events"
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/events"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return false, err

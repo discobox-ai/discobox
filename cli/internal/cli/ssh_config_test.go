@@ -85,7 +85,7 @@ func (f *sshConfigFakeServer) start(t *testing.T) *httptest.Server {
 				"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 		case r.URL.Path == "/projects/project-1/sandboxes":
 			_, _ = w.Write([]byte(f.sandboxesJSON()))
-		case strings.HasPrefix(r.URL.Path, "/api/projects/project-1/sandboxes/") && strings.HasSuffix(r.URL.Path, "/tools"):
+		case strings.HasPrefix(r.URL.Path, "/projects/project-1/sandboxes/") && strings.HasSuffix(r.URL.Path, "/agent/tools"):
 			if f.toolsError != "" {
 				http.Error(w, f.toolsError, f.toolsCode)
 				return

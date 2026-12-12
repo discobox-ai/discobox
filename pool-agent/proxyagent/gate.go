@@ -210,19 +210,21 @@ func gateDialContext(dial func(context.Context, string, string) (net.Conn, error
 // progress responses.
 func gateStream(r *http.Request) bool {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	if len(parts) > 0 && parts[0] == "api" {
+	legacy := parts[0] == "api"
+	if legacy {
 		parts = parts[1:]
 	}
-	if len(parts) != 6 && len(parts) != 7 {
+	if len(parts) < 5 || parts[0] != "projects" || parts[2] != "sandboxes" {
 		return false
 	}
-	if parts[0] != "projects" || parts[2] != "sandboxes" {
-		return false
+	route := parts[4:]
+	if !legacy && route[0] == "agent" {
+		route = route[1:]
 	}
-	if len(parts) == 6 && parts[4] == "files" && (parts[5] == "content" || parts[5] == "archive") {
+	if len(route) == 2 && route[0] == "files" && (route[1] == "content" || route[1] == "archive") {
 		return r.Method == http.MethodGet || r.Method == http.MethodPut
 	}
-	return len(parts) == 7 && parts[4] == "execs" && parts[6] == "attach" && (r.Method == http.MethodGet || r.Method == http.MethodPost)
+	return len(route) == 3 && route[0] == "execs" && route[2] == "attach" && (r.Method == http.MethodGet || r.Method == http.MethodPost)
 }
 
 // gateLifetime cancels a forwarded call once it has gone a window without a

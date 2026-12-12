@@ -218,7 +218,7 @@ func TestExecAndTerminalListingsAreTerminalSafe(t *testing.T) {
 // confirms is the box's text: shown, in every output form, not obeyed.
 func TestTerminalRemoveConfirmationIsTerminalSafe(t *testing.T) {
 	t.Parallel()
-	const execs = "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs"
+	const execs = "/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs"
 	id := "termx" + hostile
 	for _, output := range []string{"", "json"} {
 		server := completionServer(t, map[string]string{
@@ -256,7 +256,7 @@ func TestTerminalRemoveConfirmationIsTerminalSafe(t *testing.T) {
 func TestExecAndTerminalCompletionDescriptionsAreTerminalSafe(t *testing.T) {
 	t.Parallel()
 	server := completionServer(t, map[string]string{
-		"/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs": `{"execs":[{"id":"exec-1","harnessId":"` + hostileJSON + `","status":"` + hostileJSON + `","command":["` + hostileJSON + `"],"workdir":"/","tty":true,"createdAt":"2026-01-01T00:00:00Z"},` +
+		"/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs": `{"execs":[{"id":"exec-1","harnessId":"` + hostileJSON + `","status":"` + hostileJSON + `","command":["` + hostileJSON + `"],"workdir":"/","tty":true,"createdAt":"2026-01-01T00:00:00Z"},` +
 			`{"id":"exec-2\t` + hostileJSON + `","harnessId":"shell","status":"running","command":["sh"],"workdir":"/","tty":true,"createdAt":"2026-01-01T00:00:00Z"}]}`,
 	})
 	for _, list := range []string{"exec", "terminal"} {

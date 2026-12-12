@@ -8,16 +8,16 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 )
 
-func TestGeneratedServerClientUsesLegacyRoutes(t *testing.T) {
+func TestGeneratedServerClientUsesCanonicalRoutes(t *testing.T) {
 	const basePath = "/registered/server"
 	requests := make(chan string, 3)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Method + " " + r.URL.EscapedPath()
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.EscapedPath() {
-		case basePath + "/peer", basePath + "/server":
+		case basePath + "/server/peer", basePath + "/server":
 			_, _ = w.Write([]byte("{}"))
-		case basePath + "/api/projects/p/sandboxes/s/execs/my%2Fexec":
+		case basePath + "/projects/p/sandboxes/s/agent/execs/my%2Fexec":
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"exec not found"}`))
 		default:
@@ -25,7 +25,8 @@ func TestGeneratedServerClientUsesLegacyRoutes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := newServerAPIClient(server.URL+basePath+"/", server.Client())
+	app := &App{serverURL: server.URL + basePath + "/", autoStart: autoStartServerFalse}
+	client, err := app.apiClient()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +43,8 @@ func TestGeneratedServerClientUsesLegacyRoutes(t *testing.T) {
 		t.Fatalf("server lookup: %v", err)
 	}
 	for _, want := range []string{
-		"GET " + basePath + "/peer",
-		"GET " + basePath + "/api/projects/p/sandboxes/s/execs/my%2Fexec",
+		"GET " + basePath + "/server/peer",
+		"GET " + basePath + "/projects/p/sandboxes/s/agent/execs/my%2Fexec",
 		"GET " + basePath + "/server",
 	} {
 		select {

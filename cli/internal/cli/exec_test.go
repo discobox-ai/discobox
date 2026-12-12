@@ -129,7 +129,7 @@ func TestExecFullSandboxIDSkipsListingAndRunsCommand(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&createBody); err != nil {
 				t.Fatalf("decode create body: %v", err)
 			}
-			if want := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"; r.URL.Path != want {
+			if want := "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs"; r.URL.Path != want {
 				t.Fatalf("create path = %q, want %q", r.URL.Path, want)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -180,7 +180,7 @@ func TestExecShortIDMatchUsesListedSandbox(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&createBody); err != nil {
 				t.Fatalf("decode create body: %v", err)
 			}
-			if want := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"; r.URL.Path != want {
+			if want := "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs"; r.URL.Path != want {
 				t.Fatalf("create path = %q, want %q", r.URL.Path, want)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -230,7 +230,7 @@ func TestExecWithNoDiscoboxPicksTheSoleOne(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&createBody); err != nil {
 				t.Fatalf("decode create body: %v", err)
 			}
-			if want := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"; r.URL.Path != want {
+			if want := "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs"; r.URL.Path != want {
 				t.Fatalf("create path = %q, want %q", r.URL.Path, want)
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -752,7 +752,7 @@ func TestExecRunsInTheDiscoboxNamedAsListedAmongSeveral(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "has ended with exit code 0") {
 			t.Fatalf("exec %q -- true error = %v, want the exec to have run", reference, err)
 		}
-		if want := "/api/projects/project-1/sandboxes/" + wantID + "/execs"; execPath != want {
+		if want := "/projects/project-1/sandboxes/" + wantID + "/agent/execs"; execPath != want {
 			t.Fatalf("exec %q ran in %q, want %q", reference, execPath, want)
 		}
 	}

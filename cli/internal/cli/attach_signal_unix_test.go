@@ -34,7 +34,7 @@ type rawAttach struct {
 func startRawAttach(t *testing.T, stdout io.Writer, resume []string, token string) *rawAttach {
 	t.Helper()
 	const sandboxID = "sbx_9qk5n25t2hh2rv00"
-	execPath := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs/primary"
+	execPath := "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs/primary"
 
 	hostDone := make(chan struct{})
 	t.Cleanup(func() { close(hostDone) })

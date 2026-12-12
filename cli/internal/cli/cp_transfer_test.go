@@ -30,12 +30,12 @@ func copyRemote(t *testing.T) (*App, *api.Client, map[string]string, map[string]
 			return
 		}
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) != 7 || parts[5] != "files" {
+		if len(parts) != 7 || parts[0] != "projects" || parts[2] != "sandboxes" || parts[4] != "agent" || parts[5] != "files" {
 			t.Errorf("non-files route: %s", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-		root, ok := roots[parts[4]]
+		root, ok := roots[parts[3]]
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -143,7 +143,7 @@ func copyRemote(t *testing.T) (*App, *api.Client, map[string]string, map[string]
 		}
 	}))
 	t.Cleanup(server.Close)
-	client, err := newServerAPIClient(server.URL, server.Client())
+	client, err := api.NewClient(server.URL, api.WithClient(server.Client()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestCopyIncompleteBodyNeverPublishes(t *testing.T) {
 				io.WriteString(w, "short")
 			}))
 			defer server.Close()
-			client, err := newServerAPIClient(server.URL, server.Client())
+			client, err := api.NewClient(server.URL, api.WithClient(server.Client()))
 			if err != nil {
 				t.Fatal(err)
 			}

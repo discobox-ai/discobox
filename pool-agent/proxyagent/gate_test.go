@@ -165,7 +165,7 @@ func TestGateExecUpgradePreservesDuplexAndPoolIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolver := newSecretResolver(root, testProjectID, testPoolID)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+GateHost+"/api/projects/default/sandboxes/child/execs/primary/attach", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+GateHost+"/projects/default/sandboxes/child/agent/execs/primary/attach", nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	req.Header.Set(poolauth.ForwardedSandboxHeader, "someone-else")
@@ -210,7 +210,7 @@ func TestFileGateDoesNotInheritOrdinaryClientTimeout(t *testing.T) {
 	}
 	resolver := newSecretResolver(root, testProjectID, testPoolID)
 	resolver.gateClient.Timeout = 15 * time.Millisecond
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+GateHost+"/api/projects/default/sandboxes/child/files/content?path=x", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+GateHost+"/projects/default/sandboxes/child/agent/files/content?path=x", nil)
 	admitted, err := resolver.Gate(t.Context(), proxy.SecretGateRequest{ClientID: "lead", Request: req})
 	if err != nil {
 		t.Fatal(err)
@@ -287,5 +287,24 @@ func TestGateCutsACallTheControlPlaneFallsSilentOn(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("cut off after %s, want about the window", elapsed)
+	}
+}
+
+func TestGateStreamKeepsLegacyTransferRoutes(t *testing.T) {
+	const legacy = "https://" + GateHost + "/api/projects/default/sandboxes/child"
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   bool
+	}{
+		{http.MethodGet, "/execs/primary/attach", true},
+		{http.MethodPut, "/files/archive", true},
+		{http.MethodGet, "/files/list", false},
+		{http.MethodGet, "/agent/execs/primary/attach", false},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, legacy+tc.path, nil)
+		if got := gateStream(req); got != tc.want {
+			t.Errorf("gateStream(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
 	}
 }

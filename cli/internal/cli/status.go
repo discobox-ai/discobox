@@ -215,7 +215,7 @@ func (a *App) statusAPIStep(ctx context.Context) endpoint.DiagnosisStep {
 		step.Error = err.Error()
 		return step
 	}
-	client, err := newServerAPIClient(baseURL, httpClient)
+	client, err := apiclientgen.NewClient(baseURL, apiclientgen.WithClient(httpClient))
 	if err != nil {
 		step.Status = endpoint.DiagnosisFailed
 		step.Summary = "no API client for this endpoint"
@@ -257,7 +257,7 @@ func (a *App) statusServer(ctx context.Context, diagnosis endpoint.Diagnosis) *s
 	if err != nil {
 		return nil
 	}
-	client, err := newServerAPIClient(baseURL, httpClient)
+	client, err := apiclientgen.NewClient(baseURL, apiclientgen.WithClient(httpClient))
 	if err != nil {
 		return nil
 	}
@@ -529,7 +529,7 @@ func (a *App) statusPoolOutbound(ctx context.Context, diagnosis endpoint.Diagnos
 	if err != nil {
 		return nil
 	}
-	client, err := newServerAPIClient(base, httpClient)
+	client, err := apiclientgen.NewClient(base, apiclientgen.WithClient(httpClient))
 	if err != nil {
 		return nil
 	}
