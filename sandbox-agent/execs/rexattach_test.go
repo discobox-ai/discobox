@@ -1,6 +1,7 @@
 package execs
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
+	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
 
 // An ended run's output can still be on its way: a connection not yet past its
@@ -94,22 +96,94 @@ func TestRexAttachOpensData(t *testing.T) {
 			return open(ctx, ref)
 		}
 		manager, _ := newRexManager(t, rex)
-		client := dialRexAttach(t, manager, startRex(t, manager))
+		client := dialRexAttach(t, manager, startRex(t, manager), false)
 		client.await(t, fakeDataOutput)
 	})
-	t.Run("without the launch's", func(t *testing.T) {
-		rex := &fakeRex{ready: true, open: fakeData(t)}
+	// An attach made before the start is fed by the stream the launch opens
+	// for it, and opens its own only if that never arrives.
+	for name, delivered := range map[string]bool{"from the launch's": true, "without the launch's": false} {
+		t.Run(name, func(t *testing.T) {
+			open := fakeData(t)
+			var opened atomic.Int32
+			rex := &fakeRex{ready: true, launched: make(chan rexexec.DataBlock, 1)}
+			rex.open = func(ctx context.Context, ref rexexec.RunRef) (*rexexec.RunData, error) {
+				opened.Add(1)
+				return open(ctx, ref)
+			}
+			manager, _ := newRexManager(t, rex)
+			created, err := manager.Create(t.Context(), CreateRequest{Command: []string{"bash"}, TTY: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// With replay, as `discobox attach` does: a stream fed since the
+			// start needs no repaint as the client joins.
+			client := dialRexAttach(t, manager, created, true)
+			if delivered {
+				stream, err := open(t.Context(), rexexec.RunRef{Block: "block"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rex.launched <- rexexec.DataBlock{Block: "block", Stream: stream}
+			}
+			if _, err := manager.Start(t.Context(), created.ID); err != nil {
+				t.Fatal(err)
+			}
+			client.await(t, fakeDataOutput)
+			if got := opened.Load(); (got == 0) != delivered {
+				t.Errorf("opened %d data connections", got)
+			}
+		})
+	}
+}
+
+// What an attach cannot apply yet is sent again, what may have been applied is
+// dropped, and neither a signal that fails nor a write that fails part of the
+// way ends it.
+func TestRexAttachFailures(t *testing.T) {
+	t.Run("a signal that fails", func(t *testing.T) {
+		rex := &fakeRex{ready: true, signalErr: errors.New("the launcher is gone")}
 		manager, _ := newRexManager(t, rex)
+		attach := manager.newRexAttach(t.Context(), startRex(t, manager))
+		defer attach.close()
+		attach.awaitRun()
+		if err := attach.signal("INT"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("before the run has started", func(t *testing.T) {
+		manager, _ := newRexManager(t, &fakeRex{ready: true})
 		created, err := manager.Create(t.Context(), CreateRequest{Command: []string{"bash"}, TTY: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Attached before the start, whose launch hands it no stream.
-		client := dialRexAttach(t, manager, created)
-		if _, err := manager.Start(t.Context(), created.ID); err != nil {
+		attach := manager.newRexAttach(t.Context(), created)
+		defer attach.close()
+		// The wait for the start ends with the attach, as it does on time.
+		attach.cancel()
+		if err := attach.input([]byte("x")); !errors.Is(err, host.ErrRetry) {
+			t.Errorf("input: %v", err)
+		}
+		if err := attach.signal("INT"); !errors.Is(err, host.ErrRetry) {
+			t.Errorf("signal: %v", err)
+		}
+	})
+	t.Run("part of the input", func(t *testing.T) {
+		rex := &fakeRex{ready: true, writeErrs: []error{nil, rexexec.ErrNotUp}}
+		manager, _ := newRexManager(t, rex)
+		attach := manager.newRexAttach(t.Context(), startRex(t, manager))
+		defer attach.close()
+		attach.awaitRun()
+		// Sending it all again would type the first chunk twice.
+		first := strings.Repeat("a", rexInputChunk)
+		if err := attach.input([]byte(first + "rest")); err != nil {
 			t.Fatal(err)
 		}
-		client.await(t, fakeDataOutput)
+		if err := attach.input([]byte("next")); err != nil {
+			t.Fatal(err)
+		}
+		if len(rex.written) != 2 || rex.written[0] != first || rex.written[1] != "next" {
+			t.Fatalf("wrote %d chunks, the last %q", len(rex.written), rex.written[len(rex.written)-1])
+		}
 	})
 }
 
@@ -147,7 +221,7 @@ func TestRexAttachRunGoesAway(t *testing.T) {
 			rex := &fakeRex{ready: true, open: fakeData(t), done: make(chan struct{})}
 			manager, _ := newRexManager(t, rex)
 			exec := startRex(t, manager)
-			client := dialRexAttach(t, manager, exec)
+			client := dialRexAttach(t, manager, exec, false)
 			client.await(t, fakeDataOutput)
 			test.end(t, manager, exec.ID)
 			close(rex.done)
@@ -186,10 +260,19 @@ type rexClient struct {
 	closed chan struct{}
 }
 
-func dialRexAttach(t *testing.T, manager *Manager, exec Exec) *rexClient {
+func dialRexAttach(t *testing.T, manager *Manager, exec Exec, replay bool) *rexClient {
 	t.Helper()
-	conn := manager.pipeAttach(t.Context(), exec)
+	conn, server := net.Pipe()
 	t.Cleanup(func() { _ = conn.Close() })
+	// Made before the client goes on, as one served over HTTP is.
+	attach := manager.newRexAttach(t.Context(), exec)
+	go func() {
+		defer attach.close()
+		_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), replay)
+	}()
+	if replay {
+		go func() { _ = frame.Write(conn, frame.Ready, nil) }()
+	}
 	client := &rexClient{frames: map[byte]string{}, closed: make(chan struct{})}
 	go func() {
 		defer close(client.closed)
