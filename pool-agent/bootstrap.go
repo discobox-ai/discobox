@@ -433,9 +433,11 @@ type SandboxState struct {
 
 // SandboxStartedFrom is a sandbox's startedFrom on the state channel.
 type SandboxStartedFrom struct {
-	// From is "snapshot" or "base".
+	// From is "warm", "snapshot", or "base".
 	From     string `json:"from"`
 	Snapshot string `json:"snapshot,omitempty"`
+	Warm     string `json:"warm,omitempty"`
+	Commit   string `json:"commit,omitempty"`
 	// Reason is, when From is "base", why a box its own egress restricts was
 	// not made from its plan's snapshot.
 	Reason string `json:"reason,omitempty"`

@@ -30,25 +30,36 @@ func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool
 	if reason := from.Reason.Or(""); reason != "" {
 		fmt.Fprintf(w, "\nWhy:          %s", terminalSafe(reason))
 	}
-	if from.From != "snapshot" {
+	if from.From != "snapshot" && from.From != "warm" {
 		return
 	}
-	plan := "its pool cannot be read: "
+	label, detail := "Plan:        ", "its pool cannot be read: "
+	if from.From == "warm" {
+		label = "Warm image:  "
+	}
 	switch {
 	case poolErr != nil:
-		plan += poolErr.Error()
+		detail += poolErr.Error()
 	case pool == nil:
-		plan = "the box names no pool"
+		detail = "the box names no pool"
+	case from.From == "warm":
+		held, listed := heldWarmImage(*pool, from.Warm.Or(""))
+		if !listed {
+			detail = "not listed by its pool (replaced or removed since, or not reported)"
+			break
+		}
+		detail = fmt.Sprintf("%s at %s, %s as %s, over snapshot %s", held.Remote, shortSnapshotKey(held.Commit),
+			held.Target, held.Account, shortSnapshotKey(held.Snapshot))
 	default:
 		held, listed := heldSnapshot(*pool, from.Snapshot.Or(""))
 		if !listed {
-			plan = "not listed by its pool (removed since, or not reported)"
+			detail = "not listed by its pool (removed since, or not reported)"
 			break
 		}
 		planned, known := held.Plan.Get()
-		plan = formatSnapshotPlan(planned, known)
+		detail = formatSnapshotPlan(planned, known)
 	}
-	fmt.Fprintf(w, "\nPlan:         %s", terminalSafe(plan))
+	fmt.Fprintf(w, "\n%s %s", label, terminalSafe(detail))
 }
 
 // writePoolSnapshotsCard is one pool on a card: its name and the summary

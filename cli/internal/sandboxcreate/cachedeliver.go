@@ -174,9 +174,11 @@ func (d cacheDelivery) deliverLocal(ctx context.Context, source apimodel.GitSour
 		if err != nil {
 			return err
 		}
-		// Not the remote's HEAD: a push would land it as a plain ref frozen
-		// at one commit, where a clone has a symbolic one.
-		delete(tracking, "HEAD")
+		if head := tracking["HEAD"]; head != "" {
+			refs[sourcecache.DefaultHeadRef] = head
+			refspecs = append(refspecs, "+"+head+":"+sourcecache.DefaultHeadRef)
+			delete(tracking, "HEAD")
+		}
 		for name, object := range tracking {
 			refs[remoteTrackingPrefix+name] = object
 		}
@@ -246,6 +248,9 @@ func (d cacheDelivery) deliverRemote(ctx context.Context, source apimodel.GitSou
 				listed[prefix+name] = object
 			}
 		}
+		if head, err := gitutil.Output(ctx, cachePath, nil, nil, "--git-dir=.", "rev-parse", "--verify", "--quiet", sourcecache.DefaultHeadRef); err == nil {
+			listed[sourcecache.DefaultHeadRef] = strings.TrimSpace(head)
+		}
 	} else {
 		if done, err := d.waitForPull(ctx, slug, remote, commit); err != nil || done {
 			return err
@@ -295,11 +300,15 @@ func (d cacheDelivery) deliverRemote(ctx context.Context, source apimodel.GitSou
 		}
 	}
 	d.report.step(StepPushingSource)
-	return d.push(ctx, cache, originURL, []string{
+	refspecs := []string{
 		commit + "^{commit}:refs/heads/" + pushBranch(branch),
 		"+" + remoteTrackingPrefix + "*:" + remoteTrackingPrefix + "*",
 		"+refs/tags/*:refs/tags/*",
-	}, "--git-dir=.")
+	}
+	if _, err := gitutil.Output(ctx, cache, nil, nil, "--git-dir=.", "show-ref", "--verify", "--quiet", sourcecache.DefaultHeadRef); err == nil {
+		refspecs = append(refspecs, "+"+sourcecache.DefaultHeadRef+":"+sourcecache.DefaultHeadRef)
+	}
+	return d.push(ctx, cache, originURL, refspecs, "--git-dir=.")
 }
 
 // checkRemoteWorkingPath refuses a remote source whose commit has no
@@ -536,6 +545,8 @@ func listRemote(ctx context.Context, remote string) (refs, peeled map[string]str
 		}
 		object, ref := fields[0], fields[1]
 		switch {
+		case ref == "HEAD":
+			refs[sourcecache.DefaultHeadRef] = object
 		case strings.HasSuffix(ref, "^{}"):
 			if tag, ok := refs[strings.TrimSuffix(ref, "^{}")]; ok {
 				peeled[tag] = object
@@ -588,7 +599,7 @@ func clientCache(ctx context.Context, remote string) (string, error) {
 // hang with nothing on screen to explain it.
 func fetchRemote(ctx context.Context, cache, remote, commit string, report Report) error {
 	fetch := []string{"--git-dir=.", "fetch", "--progress", "--prune", "--no-tags", remote,
-		"+refs/heads/*:" + remoteTrackingPrefix + "*", "+refs/tags/*:refs/tags/*"}
+		"+refs/heads/*:" + remoteTrackingPrefix + "*", "+refs/tags/*:refs/tags/*", "+HEAD*:" + sourcecache.DefaultHeadRef + "*"}
 	var err error
 	for attempt := 0; attempt < clientFetchAttempts; attempt++ {
 		if err = gitTransfer(ctx, cache, sandboxgit.NoPromptEnv, StepFetchingSource, report, fetch...); err == nil || ctx.Err() != nil {

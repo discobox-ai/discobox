@@ -56,6 +56,11 @@ const (
 // sandbox, and names no repository anyone else could reach.
 const PoolOriginsHost = "git.discobox.internal"
 
+// DefaultHeadRef carries the remote HEAD observed by a source delivery.
+// It is separate from branches so a remote branch beneath HEAD can still
+// be delivered.
+const DefaultHeadRef = "refs/discobox/default-head"
+
 // OnPoolOriginsHost reports whether remote is on a pool's origins host.
 func OnPoolOriginsHost(remote string) bool {
 	normalized := sourceref.NormalizeRemote(remote)

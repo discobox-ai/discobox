@@ -83,7 +83,8 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	var pull sync.WaitGroup
 	pull.Add(1)
 	go func() { defer pull.Done(); deliveries, pullErr = s.pullSources(ctx, &converted) }()
-	sb, err := s.runtime.CreateSandbox(ctx, &converted)
+	claims, _ := SignedTokenClaimsFromContext(ctx)
+	sb, err := s.runtime.CreateSandbox(ctx, &converted, claims.HasScope(ScopeWarmCreate))
 	pull.Wait()
 	if err == nil {
 		err = pullErr

@@ -131,7 +131,7 @@
 - When the disco-vm pin moves, check what each linked driver's
   `machine.Process.Close` error means, until disco-vm defines it (the
   issue to file on #2068: https://github.com/discobox-ai/discobox/issues/2068#issuecomment-7540032867).
-  At `cbde564` archil's is the kill API's answer, while boxd's and the guest
+  At `055683e` archil's is the kill API's answer, while boxd's and the guest
   agent's close the client's stream and say nothing of the guest. The
   console never reports a command as ended (128+n) on the strength of a kill
   that failed, and once disco-vm defines the contract this check goes.

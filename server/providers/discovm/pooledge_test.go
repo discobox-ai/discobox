@@ -676,7 +676,7 @@ func TestEdgeClientClosesItsIdleConnections(t *testing.T) {
 
 func mustEdgeClient(t *testing.T, base *http.Transport, url string, credential machine.Credential) *http.Client {
 	t.Helper()
-	client, err := edgeHTTPClient(base, machine.Endpoint{URL: url, Credential: &credential}, nil, nil)
+	client, err := edgeHTTPClient(base, machine.Reach{URL: url, Credential: &credential}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,3 +736,35 @@ func TestEdgeClientSendsItsCredentialToItsHostAlone(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A driver whose URLs answer credentials gets the pool's own machine named
+// for a warm build's listener credential, in the agent's environment and not
+// its bootstrap, which an agent from before it decodes strictly and would
+// refuse to start on (pool-agent/REVIEW.md, "Bootstrap fields reach older
+// agents"). Any other driver's pool is given none.
+func TestFakePoolMachineNamesItsHostInTheEnvironmentNotTheBootstrap(t *testing.T) {
+	for _, edge := range []bool{true, false} {
+		r, driver := newFakePool(t, "")
+		driver.edge = edge
+		ctx := context.Background()
+		pool := &model.Pool{ID: "pool_0123456789abcdef", ProjectID: "project-1"}
+		t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+		if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+			t.Fatalf("edge=%v: EnsurePool() error = %v", edge, err)
+		}
+		inst, err := r.host.(*poolMachine).instance(ctx, pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if driver.applies() != 1 {
+			t.Fatalf("edge=%v: applied %d times, want once", edge, driver.applies())
+		}
+		if raw := string(mustJSON(t, driver.applied[0])); strings.Contains(raw, inst.Pool+"/"+inst.Name) || strings.Contains(raw, "machineHost") {
+			t.Fatalf("edge=%v: the bootstrap names the pool's machine: %s", edge, raw)
+		}
+		line := bundle.MachineHostEnv + "=" + machine.PoolHost{Pool: inst.Pool, Name: inst.Name}.String() + "\n"
+		if got := strings.Contains(driver.environments[0], line); got != edge {
+			t.Fatalf("edge=%v: environment %q names the host %v, want %v", edge, driver.environments[0], got, edge)
+		}
+	}
+}

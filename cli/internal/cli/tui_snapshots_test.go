@@ -76,6 +76,9 @@ func TestStartedFromCard(t *testing.T) {
 		"a snapshot no longer listed": {`,"startedFrom":{"from":"snapshot","snapshot":"ffffffffffffffff"}`, []string{
 			"Started from: snapshot ffffffffffff", "not listed by its pool",
 		}},
+		"a warm image no longer listed": {`,"startedFrom":{"from":"warm","warm":"eeeeeeeeeeeeeeee","commit":"abcdef0123456789"}`, []string{
+			"Started from: warm eeeeeeeeeeee at abcdef012345", "Warm image:   not listed by its pool",
+		}},
 		"the base":     {`,"startedFrom":{"from":"base"}`, []string{"Started from: base"}},
 		"not reported": {"", []string{"Started from: not reported"}},
 	} {

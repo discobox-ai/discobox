@@ -236,7 +236,10 @@ if [ -n "$1" ] && cut -d ' ' -f 2 /proc/self/mounts | grep -qxF -- "$1"; then
 	fi
 fi
 exit 0`
-	archilEnter = `p=
+	// archilEnteredMarker is what archilEnter writes once in systemd's
+	// namespaces (disco-vm's enteredMarker).
+	archilEnteredMarker = "\x00disco-vm-entered\x00"
+	archilEnter         = `p=
 for d in /proc/[0-9]*; do
 	[ "$(cat "$d/comm" 2>/dev/null)" = systemd ] || continue
 	grep -Eq '^NSpid:[[:space:]]+[0-9]+[[:space:]]+1$' "$d/status" 2>/dev/null || continue
@@ -244,7 +247,7 @@ for d in /proc/[0-9]*; do
 	break
 done
 if [ -z "$p" ]; then echo "systemd is not running in the guest" >&2; exit 125; fi
-exec nsenter --target "$p" --all -- setpriv --pdeathsig TERM -- sh -c 'cd -- "$1" || exit; u=$2; shift 2
+exec nsenter --target "$p" --all -- setpriv --pdeathsig TERM -- sh -c 'printf "\000disco-vm-entered\000"; cd -- "$1" || exit; u=$2; shift 2
 if [ -z "$u" ]; then exec "$@"; fi
 exec runuser -u "$u" -- setpriv --pdeathsig TERM -- env HOME="$(getent passwd "$u" | cut -d: -f6)" "$@"' sh "$@"`
 )
@@ -516,7 +519,21 @@ func (p *dockerProcess) Close() error {
 
 func (p *dockerProcess) Wait(stdout, stderr io.Writer) (int, error) {
 	done := make(chan error, 2)
-	go func() { _, err := io.Copy(stdout, p.stdout); done <- err }()
+	entered := make(chan bool, 1)
+	go func() {
+		// The driver cuts archilEnteredMarker from stdout, and fails a
+		// process that ends without it as one that never entered.
+		marker := make([]byte, len(archilEnteredMarker))
+		if _, err := io.ReadFull(p.stdout, marker); err != nil || string(marker) != archilEnteredMarker {
+			entered <- false
+			_, err := io.Copy(io.Discard, p.stdout)
+			done <- err
+			return
+		}
+		entered <- true
+		_, err := io.Copy(stdout, p.stdout)
+		done <- err
+	}()
 	go func() { _, err := io.Copy(stderr, p.stderr); done <- err }()
 	for range 2 {
 		if err := <-done; err != nil {
@@ -524,6 +541,9 @@ func (p *dockerProcess) Wait(stdout, stderr io.Writer) (int, error) {
 		}
 	}
 	err := p.cmd.Wait()
+	if !<-entered {
+		return -1, fmt.Errorf("the process exited before it entered systemd's namespaces: %w", machine.ErrGuestNotRunning)
+	}
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode(), nil
 	}

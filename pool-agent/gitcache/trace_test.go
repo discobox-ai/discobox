@@ -79,9 +79,10 @@ func TestPullLogsItsStartAndItsTimedSteps(t *testing.T) {
 			t.Errorf("end line has no %s: %v", field, finished)
 		}
 	}
-	// One branch: the remote's record of it, and the namespace's remote
-	// branch beside the branch created for the checkout.
-	if finished["fetchedRefs"] != float64(1) || finished["namespaceRefs"] != float64(2) || finished["sharedFetch"] != false {
+	// One branch and the remote's HEAD: the remote's record of each, and
+	// the namespace's remote branch and default head beside the branch
+	// created for the checkout.
+	if finished["fetchedRefs"] != float64(2) || finished["namespaceRefs"] != float64(3) || finished["sharedFetch"] != false {
 		t.Errorf("end line counts: fetchedRefs=%v namespaceRefs=%v sharedFetch=%v", finished["fetchedRefs"], finished["namespaceRefs"], finished["sharedFetch"])
 	}
 	if _, ok := finished["fetchError"]; ok {

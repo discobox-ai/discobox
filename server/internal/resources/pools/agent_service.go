@@ -597,6 +597,8 @@ func (s *Service) ReportPoolSandboxStates(ctx context.Context, poolID string, in
 			observed := serverapi.SandboxStartedFrom{
 				From:     serverapi.SandboxStartedFromFrom(from.From),
 				Snapshot: from.Snapshot,
+				Warm:     from.Warm,
+				Commit:   from.Commit,
 				Reason:   from.Reason,
 			}
 			payload, err := observed.MarshalJSON()

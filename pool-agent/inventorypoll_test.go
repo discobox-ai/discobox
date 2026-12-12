@@ -59,7 +59,7 @@ func newInventoryPoller(t *testing.T, agent http.Handler) (*sandboxAgentStatusPo
 		MemorySandboxRuntime: sandboxruntime.NewMemorySandboxRuntime(),
 		servers:              map[string]*httptest.Server{"sandbox-1": srv},
 	}
-	if _, err := runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	client := &fakeSandboxAgentStatusClient{}

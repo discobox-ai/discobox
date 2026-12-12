@@ -17,8 +17,10 @@ import (
 
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
 // On a machine pool a snapshot is a committed disco-vm VM, and only where the
@@ -295,9 +297,24 @@ func (r *MachineSandboxRuntime) buildMachineSnapshot(ctx context.Context, plan s
 	if err := r.destroyMachine(ctx, name); err != nil {
 		return err
 	}
+	return r.buildMachineImage(ctx, plan, name, id, "", nil, nil, func(committed machine.Instance) error {
+		now := time.Now().UTC()
+		planName := plan.name()
+		if err := r.writeSnapshotRecord(key, snapshotRecord{Instance: committed.ID, Built: now, LastUsed: now, Plan: &planName}); err != nil {
+			return fmt.Errorf("record the snapshot: %w", err)
+		}
+		return nil
+	})
+}
+
+// buildMachineImage owns the VM and build material through publication.
+func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, plan snapshotPlan, name, id, from string, warm *agentlayer.WarmSnapshotPlan, revoke func() error, publish func(machine.Instance) error) (err error) {
 	made, published := false, false
 	defer func() {
 		detached := context.WithoutCancel(ctx)
+		if warm != nil {
+			err = errors.Join(err, r.revokeWarmEdge(detached, id))
+		}
 		if made && !published {
 			if destroyErr := r.destroyMachine(detached, name); destroyErr != nil {
 				// Its proxy record stays while the VM may run: the sweep
@@ -308,10 +325,6 @@ func (r *MachineSandboxRuntime) buildMachineSnapshot(ctx context.Context, plan s
 		}
 		err = errors.Join(err, r.removeSnapshotBuildMaterial(id))
 	}()
-	data, agent, err := r.prepareSnapshotBuild(ctx, plan)
-	if err != nil {
-		return err
-	}
 	var size MachineSize
 	if plan.Size != nil {
 		size = *plan.Size
@@ -320,6 +333,7 @@ func (r *MachineSandboxRuntime) buildMachineSnapshot(ctx context.Context, plan s
 	// start of a machine made stopped. A create that fails to start it
 	// leaves none.
 	opts := r.createOptions(name, size)
+	opts.From = from
 	opts.Start = &engine.StartOptions{Timeout: machineStartTimeout}
 	inst, err := r.engine.Create(ctx, opts)
 	if err != nil {
@@ -328,18 +342,42 @@ func (r *MachineSandboxRuntime) buildMachineSnapshot(ctx context.Context, plan s
 		return fmt.Errorf("create the build's machine: %w", err)
 	}
 	made = true
+	var edge *sandboxconfig.RuntimeEdge
+	if warm != nil {
+		edge, err = r.issueWarmEdge(ctx, id, inst)
+		if err != nil {
+			return err
+		}
+	}
+	data, agent, err := r.prepareSnapshotBuild(ctx, plan, id, warm, edge)
+	if err != nil {
+		return err
+	}
 	guest, err := r.engine.Guest(ctx, inst)
 	if err != nil {
 		return err
 	}
-	if err := runSnapshotCommand(ctx, guest, agent, plan.Pins, data); err != nil {
+	if err := runSnapshotCommand(ctx, guest, agent, plan.Pins, data, warm != nil); err != nil {
 		return err
+	}
+	if revoke != nil {
+		if err := revoke(); err != nil {
+			return err
+		}
 	}
 	if err := r.engine.Stop(ctx, inst, snapshotStopTimeout); err != nil {
 		return fmt.Errorf("stop the build's machine: %w", err)
 	}
 	if state := r.engine.State(ctx, inst); state != engine.Stopped {
 		return fmt.Errorf("the build's machine is %s after its stop", state)
+	}
+	if warm != nil {
+		if err := r.revokeWarmEdge(ctx, id); err != nil {
+			return err
+		}
+		if err := r.removeSnapshotBuildMaterial(id); err != nil {
+			return err
+		}
 	}
 	committed, err := r.engine.Commit(ctx, inst)
 	if err != nil {
@@ -350,10 +388,8 @@ func (r *MachineSandboxRuntime) buildMachineSnapshot(ctx context.Context, plan s
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	now := time.Now().UTC()
-	planName := plan.name()
-	if err := r.writeSnapshotRecord(key, snapshotRecord{Instance: committed.ID, Built: now, LastUsed: now, Plan: &planName}); err != nil {
-		return fmt.Errorf("record the snapshot: %w", err)
+	if err := publish(committed); err != nil {
+		return err
 	}
 	published = true
 	return nil
@@ -388,6 +424,12 @@ func (r *MachineSandboxRuntime) sweepSnapshots(ctx context.Context, logger *slog
 	if err != nil {
 		logger.Warn("list the pool's machines for its snapshots", "error", err)
 		return
+	}
+	if err := r.sweepWarmEdges(ctx); err != nil {
+		logger.Warn("revoke abandoned warm-build edge credentials", "error", err)
+	}
+	if err := r.sweepWarm(ctx, instances, now); err != nil {
+		logger.Warn("sweep warm images", "error", err)
 	}
 	building := map[string]bool{}
 	for key := range r.buildingSnapshots() {
@@ -444,7 +486,16 @@ func (r *MachineSandboxRuntime) sweepSnapshots(ctx context.Context, logger *slog
 		return
 	}
 	for _, entry := range entries {
-		name := snapshotMachinePrefix + strings.TrimPrefix(entry.Name(), layout.SnapshotIDPrefix)
+		suffix := strings.TrimPrefix(entry.Name(), layout.SnapshotIDPrefix)
+		if warmMachineName(suffix) {
+			if _, err := r.engine.Driver.Instance(ctx, suffix); errors.Is(err, machine.ErrNotFound) {
+				if err := r.removeSnapshotBuildMaterial(entry.Name()); err != nil {
+					logger.Warn("remove warm build material", "error", err)
+				}
+			}
+			continue
+		}
+		name := snapshotMachinePrefix + suffix
 		if building[name] || left[name] {
 			continue
 		}
@@ -468,6 +519,7 @@ func (r *MachineSandboxRuntime) Snapshots(ctx context.Context) (*SnapshotReport,
 		return nil, err
 	}
 	boxes := map[string]int64{}
+	warmBoxes := map[string]int64{}
 	for _, sandboxID := range ids {
 		if r.isArchived(sandboxID) {
 			continue
@@ -476,7 +528,9 @@ func (r *MachineSandboxRuntime) Snapshots(ctx context.Context) (*SnapshotReport,
 		if err != nil {
 			return nil, err
 		}
-		if ok && record.Snapshot != "" {
+		if ok && record.Warm != "" {
+			warmBoxes[record.WarmMachine]++
+		} else if ok && record.Snapshot != "" {
 			boxes[record.Snapshot]++
 		}
 	}
@@ -486,7 +540,14 @@ func (r *MachineSandboxRuntime) Snapshots(ctx context.Context) (*SnapshotReport,
 		held = append(held, HeldSnapshot{Key: key, Plan: record.Plan, BuiltAt: record.Built.UTC(), LastUsedAt: &lastUsed, Boxes: boxes[key]})
 	}
 	slices.SortFunc(held, func(a, b HeldSnapshot) int { return b.BuiltAt.Compare(a.BuiltAt) })
-	return r.snapshotReport(held)
+	report, err := r.snapshotReport(held)
+	if err != nil {
+		return nil, err
+	}
+	if r.commits() {
+		report.Warm, err = r.warmReport(warmBoxes, time.Now().UTC())
+	}
+	return report, err
 }
 
 // clearSnapshots drops every snapshot of the pool and forgets which plans
@@ -497,7 +558,7 @@ func (r *MachineSandboxRuntime) clearSnapshots(ctx context.Context) error {
 	// dropped, so none publishes after the clear.
 	release := r.holdSnapshotClear()
 	defer release()
-	errs := []error{r.forgetSnapshotHistory()}
+	errs := []error{r.sweepWarmEdges(ctx), r.clearWarm(ctx), r.forgetSnapshotHistory()}
 	records, err := r.snapshotRecords()
 	if err != nil {
 		return errors.Join(append(errs, err)...)

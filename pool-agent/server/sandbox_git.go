@@ -7,7 +7,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/gitbackend"
+	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/githttp"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxtoken"
@@ -57,7 +60,36 @@ func (s *sandboxService) sandboxOriginHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		location, err := s.runtime.GitOriginPath(r.Context(), chi.URLParam(r, "sandboxId"), slug)
+		id := chi.URLParam(r, "sandboxId")
+		if layout.IsSnapshotID(id) {
+			claims, _ := SignedTokenClaimsFromContext(r.Context())
+			if claims.SandboxID != id || slug != agentlayer.WarmSourceSlug || !claims.HasScope(sandboxtoken.ScopeOriginFetch) || gitbackend.IsReceivePack(r) {
+				http.NotFound(w, r)
+				return
+			}
+			cache := s.runtime.GitCache()
+			if r.Method == http.MethodDelete && suffix == "/" {
+				if err := cache.RevokeWarmOrigin(id); err != nil {
+					http.Error(w, "could not revoke warm origin", http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			path, release, ok, err := cache.WarmOrigin(r.Context(), id)
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			if err != nil {
+				http.Error(w, "could not open warm origin", http.StatusInternalServerError)
+				return
+			}
+			defer release()
+			githttp.ServeBackend(w, r, githttp.Repository{Path: path, UID: -1, GID: -1, Namespace: gitcache.Namespace(id, slug), FetchOnly: true}, suffix)
+			return
+		}
+		location, err := s.runtime.GitOriginPath(r.Context(), id, slug)
 		if err != nil {
 			http.Error(w, err.Error(), statusCodeForGitError(err))
 			return

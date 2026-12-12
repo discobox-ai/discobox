@@ -693,6 +693,7 @@ func TestSandboxStateStartedFromMatchesTheGeneratedContract(t *testing.T) {
 			{SandboxID: "sbx_a", State: "running", StartedFrom: sandboxStartedFrom(&sandboxruntime.StartedFrom{Snapshot: "k1"})},
 			{SandboxID: "sbx_b", State: "stopped", StartedFrom: sandboxStartedFrom(&sandboxruntime.StartedFrom{})},
 			{SandboxID: "sbx_c", State: "stopped", StartedFrom: sandboxStartedFrom(nil)},
+			{SandboxID: "sbx_d", State: "running", StartedFrom: sandboxStartedFrom(&sandboxruntime.StartedFrom{Warm: "warm-key", Commit: "tip"})},
 		},
 	}
 	body, err := json.Marshal(sent)
@@ -711,6 +712,9 @@ func TestSandboxStateStartedFromMatchesTheGeneratedContract(t *testing.T) {
 	}
 	if got.States[2].StartedFrom.Set {
 		t.Errorf("sbx_c, which said nothing, started from %+v", got.States[2].StartedFrom)
+	}
+	if from, ok := got.States[3].StartedFrom.Get(); !ok || from.From != "warm" || from.Warm.Or("") != "warm-key" || from.Commit.Or("") != "tip" {
+		t.Errorf("sbx_d started from %+v", got.States[3].StartedFrom)
 	}
 }
 

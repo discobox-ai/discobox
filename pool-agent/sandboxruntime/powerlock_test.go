@@ -341,7 +341,7 @@ func TestDockerTeardownsWaitForThePowerLockOnlyWhileTheirRequestLives(t *testing
 func TestMachineTeardownsWaitForThePowerLockOnlyWhileTheirRequestLives(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	r := f.runtime
-	if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_7")); err != nil {
+	if _, err := r.CreateSandbox(context.Background(), machineCreate("sbx_7"), false); err != nil {
 		t.Fatal(err)
 	}
 	defer holdPower(t, r, "sbx_7")()

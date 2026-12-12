@@ -30,6 +30,15 @@ const (
 	SandboxEdgeCredentialFile = "/etc/discobox/pool-agent/sandbox-edge-credential.json" //nolint:gosec // G101: a path, not a credential
 )
 
+// MachineHostEnv names a machine pool's own machine, as disco-vm's
+// POOL/NAME, in the environment the agent runs with (EnvironmentFile): the
+// host a driver whose URLs answer credentials mints a warm build's listener
+// credential for (ADR 26-11-23-564 §7). It is not in the bootstrap, which an
+// agent from before it would refuse to start on (pool-agent/REVIEW.md,
+// "Bootstrap fields reach older agents"), and an agent from before it ignores
+// it.
+const MachineHostEnv = "DISCOBOX_POOL_MACHINE_HOST"
+
 // HandOverEnv, set to "1" in the environment a pool's maker runs `apply`
 // and `units apply` with, has the box hand over to a new agent and proxy
 // beside the running ones when what they run moves, rather than restarting

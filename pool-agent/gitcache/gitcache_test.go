@@ -224,6 +224,71 @@ func TestAMembersDeliveryRecordsTheRemoteOutsideEveryNamespace(t *testing.T) {
 	}
 }
 
+// A delivery that names no default head does not replay the one its
+// namespace held from before over a newer record: the namespace's copy is as
+// old as what last wrote it, and the record has moved since.
+func TestADeliveryWithoutADefaultHeadKeepsTheNewerRecord(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "caches"))
+	path := use(t, s, "github.com/acme/widget")
+	w := newWork(t)
+	old := w.commit("a")
+	if out, err := w.push(s, path, "sbx-one", "widget", "", old+":refs/heads/main", old+":refs/remotes/origin/main", old+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	newer := w.commit("b")
+	if out, err := w.push(s, path, "sbx-two", "widget", "", newer+":refs/heads/main", newer+":refs/remotes/origin/main", newer+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != newer {
+		t.Fatalf("recorded remote HEAD = %q, want %s", got, newer)
+	}
+	// sbx-one's view moves (a new branch), but it names no default head: its
+	// namespace still holds the older one.
+	if out, err := w.push(s, path, "sbx-one", "widget", "", newer+":refs/remotes/origin/main", newer+":refs/remotes/origin/topic"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != newer {
+		t.Fatalf("recorded remote HEAD = %q after a delivery that named none, want %s (the older %s was replayed)", got, newer, old)
+	}
+	// One that moves its namespace's default head is recorded.
+	newest := w.commit("c")
+	if out, err := w.push(s, path, "sbx-one", "widget", "", newest+":refs/remotes/origin/main", "+"+newest+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != newest {
+		t.Fatalf("recorded remote HEAD = %q after a delivery that moved it, want %s", got, newest)
+	}
+}
+
+// A delivery into a new namespace that names an older HEAD (a client's cache
+// or checkout fetched before the record moved) does not move the record back
+// to it; one naming a HEAD the record does not reach (the remote's history
+// rewritten) is recorded.
+func TestADeliveryNeverMovesTheRecordedHeadBack(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "caches"))
+	path := use(t, s, "github.com/acme/widget")
+	w := newWork(t)
+	old := w.commit("a")
+	newer := w.commit("b")
+	if out, err := w.push(s, path, "sbx-one", "widget", "", newer+":refs/heads/main", newer+":refs/remotes/origin/main", newer+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if out, err := w.push(s, path, "sbx-two", "widget", "", old+":refs/heads/main", old+":refs/remotes/origin/main", old+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != newer {
+		t.Fatalf("recorded remote HEAD = %q after a new box delivered the older %s, want %s", got, old, newer)
+	}
+	w.git("checkout", "--quiet", "--orphan", "rewritten")
+	rewritten := w.commit("c")
+	if out, err := w.push(s, path, "sbx-three", "widget", "", rewritten+":refs/heads/main", rewritten+":refs/remotes/origin/main", rewritten+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != rewritten {
+		t.Fatalf("recorded remote HEAD = %q after a delivery of a rewritten history, want %s", got, rewritten)
+	}
+}
+
 // The record of a remote is what was last delivered, not everything ever
 // delivered: a branch the remote dropped goes, which is also what lets the
 // remote replace a branch with branches beneath its name.
@@ -232,13 +297,22 @@ func TestTheRecordOfARemoteFollowsWhatWasLastDelivered(t *testing.T) {
 	path := use(t, s, "github.com/acme/widget")
 	w := newWork(t)
 	tip := w.commit("a")
-	if out, err := w.push(s, path, "sbx-one", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release", tip+":refs/remotes/origin/HEAD"); err != nil {
+	if out, err := w.push(s, path, "sbx-one", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release", tip+":refs/remotes/origin/HEAD", tip+":refs/discobox/default-head"); err != nil {
 		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != tip {
+		t.Fatalf("recorded remote HEAD = %q, want %s", got, tip)
+	}
+	// A delivered origin/HEAD is the remote's HEAD, not a branch of it.
+	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/HEAD", "refs/cache/heads/main", "refs/cache/heads/release"}) {
+		t.Fatalf("remote refs = %v", got)
 	}
 	if out, err := w.push(s, path, "sbx-two", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release/1.0"); err != nil {
 		t.Fatalf("a delivery after the remote renamed a branch beneath itself: %v\n%s", err, out)
 	}
-	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
+	// A delivery that names no default head (a CLI from before it was
+	// delivered) leaves the recorded one standing.
+	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/HEAD", "refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
 		t.Fatalf("remote refs = %v", got)
 	}
 	// A later push into an older sandbox's namespace moves its branch and
@@ -248,7 +322,7 @@ func TestTheRecordOfARemoteFollowsWhatWasLastDelivered(t *testing.T) {
 	if out, err := w.push(s, path, "sbx-one", "widget", "", next+":refs/heads/main"); err != nil {
 		t.Fatalf("push: %v\n%s", err, out)
 	}
-	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
+	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/HEAD", "refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
 		t.Fatalf("remote refs after a push into an older namespace = %v", got)
 	}
 	// A delivery that brings only a tag still records the tag.

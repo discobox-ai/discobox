@@ -67,7 +67,8 @@ func TestASpecChangeThatCannotGetItsImageKeepsTheContainer(t *testing.T) {
 		Agent:                 workerclient.NewOptBundlePin(testAgentPin),
 		Bundles:               workerclient.NewOptNilBundlePinArray(replacePlatformPins()),
 		ResolvedHarnessConfig: workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{}),
-	})
+	}, false)
+
 	if !errors.Is(err, ErrImageUnavailable) || errors.Is(err, ErrUndelivered) {
 		t.Fatalf("CreateSandbox = %v, want ErrImageUnavailable for the base image", err)
 	}
@@ -156,7 +157,8 @@ func TestACreateAskedToStartFinishesOneThatNeverStartedItsContainer(t *testing.T
 				Agent:                 workerclient.NewOptBundlePin(testAgentPin),
 				Bundles:               workerclient.NewOptNilBundlePinArray(replacePlatformPins()),
 				ResolvedHarnessConfig: workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{}),
-			})
+			}, false)
+
 			mu.Lock()
 			defer mu.Unlock()
 			if pulled != tc.wantRebuild {
@@ -262,7 +264,8 @@ func TestPinsMovedToAnAgentThatDoesNotReadTheFileRebuildTheContainer(t *testing.
 				Agent:                 workerclient.NewOptBundlePin(testAgentPin),
 				Bundles:               workerclient.NewOptNilBundlePinArray(replacePlatformPins()),
 				ResolvedHarnessConfig: workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{}),
-			})
+			}, false)
+
 			mu.Lock()
 			defer mu.Unlock()
 			if pulled != tc.wantRebuild {
@@ -321,7 +324,8 @@ func TestAnAgentThatReadsNothingThePoolWritesKeepsTheContainer(t *testing.T) {
 		Agent:                 workerclient.NewOptBundlePin(testAgentPin),
 		Bundles:               workerclient.NewOptNilBundlePinArray(replacePlatformPins()),
 		ResolvedHarnessConfig: workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{}),
-	})
+	}, false)
+
 	if err == nil || !strings.Contains(err.Error(), "discobox.ai/sandbox/v2") {
 		t.Fatalf("CreateSandbox = %v, want the agent refused for what it reads", err)
 	}
@@ -432,7 +436,8 @@ func TestAnUndeliveredSpecChangeKeepsTheContainer(t *testing.T) {
 		SandboxId:             "sbx_1",
 		Config:                workerapimodel.SandboxConfig{SpecFingerprint: workerclient.NewOptString("spec-new")},
 		ResolvedHarnessConfig: workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{}),
-	})
+	}, false)
+
 	if !errors.Is(err, ErrUndelivered) {
 		t.Fatalf("CreateSandbox = %v, want ErrUndelivered", err)
 	}

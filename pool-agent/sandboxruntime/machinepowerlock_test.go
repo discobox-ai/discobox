@@ -23,7 +23,7 @@ func TestAPowerOperationWhoseDriverHangsDoesNotKeepThePowerLockPastItsRequest(t 
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	hang := make(chan struct{})
@@ -64,7 +64,7 @@ func TestARetriedArchiveOfAMachineLeftOffByAnAbandonedStopCompletes(t *testing.T
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	hang := make(chan struct{})
@@ -94,7 +94,7 @@ func TestAStartWaitsForAnAbandonedStopOfItsMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	hang := make(chan struct{})
@@ -188,7 +188,7 @@ func TestAStartWaitsForAnotherAgentsAbandonedStop(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	name, err := machineName("sbx_9")
@@ -230,7 +230,7 @@ func TestADeleteWaitsForAnAbandonedStop(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	hang := make(chan struct{})
