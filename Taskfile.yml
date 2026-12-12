@@ -1108,7 +1108,7 @@ tasks:
       - go test {{.WORKSPACE_PACKAGES}}
 
   test:postgres:
-    desc: Run the server's tests that need a real PostgreSQL (the move from SQLite, row-lock races, the cluster's leases); starts a throwaway one in Docker unless DISCOBOX_TEST_POSTGRES_DSN names one
+    desc: Run the server's tests that need a real PostgreSQL (the move from SQLite, row-lock races, the cluster's leases, the reconcile engine's claims); starts a throwaway one in Docker unless DISCOBOX_TEST_POSTGRES_DSN names one
     cmds:
       # Silent, because a DSN given on Task's command line can carry a
       # password. Passed on the command for the reason test:server-container:run

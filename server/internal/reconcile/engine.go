@@ -38,6 +38,14 @@ type claim struct {
 	// more, but stays in running, so this node cannot claim the row again
 	// before the settle lands.
 	settling bool
+	// fenced is set, under Engine.mu, once the run has been canceled for its
+	// claim: it is canceled, and warned about, once. Its lapse is not pushed
+	// back again, and a lapsed claim is still renewed while the run winds
+	// down, so no other worker takes the row before it has stopped.
+	fenced bool
+	// lost is set, under Engine.mu, once a renewal found the row held by
+	// another worker: the claim is not this node's, so it is not renewed.
+	lost bool
 }
 
 // errFenced is the cause of a run's cancellation when its claim is no longer
@@ -305,7 +313,8 @@ func (e *Engine) holdLeft(expires time.Time) time.Duration {
 // by then.
 func (e *Engine) lapsed(resourceType, id string, c *claim) {
 	e.mu.Lock()
-	current := e.running[resourceType][id] == c && !c.settling
+	current := e.running[resourceType][id] == c && !c.settling && !c.fenced
+	c.fenced = c.fenced || current
 	e.mu.Unlock()
 	if !current {
 		return
@@ -428,13 +437,15 @@ func (e *Engine) notInFlight(types []string) clause.Expression {
 	return clause.Expr{SQL: "NOT " + rows.SQL, Vars: rows.Vars}
 }
 
-// rowsOf matches the given ids of each resource type.
+// rowsOf matches the given ids of each resource type. Types and ids are in
+// sorted order, so the same rows make the same SQL text, which the driver's
+// statement cache prepares once.
 func rowsOf(ids map[string][]string) clause.Expr {
 	var conditions []string
 	var vars []any
-	for resourceType, list := range ids {
+	for _, resourceType := range slices.Sorted(maps.Keys(ids)) {
 		conditions = append(conditions, "(resource_type = ? AND resource_id IN ?)")
-		vars = append(vars, resourceType, list)
+		vars = append(vars, resourceType, slices.Sorted(slices.Values(ids[resourceType])))
 	}
 	return clause.Expr{SQL: "(" + strings.Join(conditions, " OR ") + ")", Vars: vars}
 }
@@ -644,7 +655,9 @@ func (e *Engine) leaseLoop() {
 
 // renewLeases extends the lease of every row this worker is running, pushes
 // back each renewed claim's lapse, and cancels the run of each claim it finds
-// another worker holding. It reports whether the renewal reached the
+// another worker holding. A run is canceled once (claim.fenced); a claim found
+// lost is not renewed again, while a lapsed one is, until its run returns, so
+// the row stays this node's while the run winds down. It reports whether the renewal reached the
 // database; one that did not leaves every lapse where it was, to be tried
 // again soon. timeout bounds the attempt, so a database that hangs rather than
 // erroring is retried too.
@@ -654,7 +667,7 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 	ids := make(map[string][]string, len(e.running))
 	for resourceType, claims := range e.running {
 		for id, c := range claims {
-			if c.settling {
+			if c.settling || c.lost {
 				continue
 			}
 			if inFlight[resourceType] == nil {
@@ -687,11 +700,18 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 				continue
 			}
 			if held[resourceType][id] {
-				if c.lapse != nil {
+				// A fenced run's lapse has fired; pushing it back would fire
+				// it, and warn, again.
+				if c.lapse != nil && !c.fenced {
 					c.lapse.Reset(e.holdLeft(lease))
 				}
 				continue
 			}
+			c.lost = true
+			if c.fenced {
+				continue
+			}
+			c.fenced = true
 			if e.ctx.Err() == nil {
 				e.log.Warn("reconcile claim taken by another worker; canceling the run",
 					"type", resourceType, "id", id)

@@ -32,3 +32,16 @@
   dead connection holds its type's concurrency until TCP gives up, and the
   fence fires exactly when the database is unhealthy; on `e.ctx` a settle
   made while the engine stops would be dropped (#2288 rebase review).
+  A settle that timed out can still land later, and clears or deletes a
+  newer claim this node made: don't rely on the bound for correctness
+  (#2418).
+- Cancel a fenced run once (`claim.fenced`), never re-arm a fired lapse, and
+  don't renew a claim found lost. Why: a renewal that pushed back a fired
+  lapse canceled and warned again a lease later, and a lost claim left in
+  the renewal made every renewal miss a row and read them all back (#2288
+  merge score).
+- A reconciler's write under `context.WithoutCancel` after its run is cut
+  short (sandboxes' `recordTeardownError` and pool wait, pools'
+  `RecordPoolRestart`) is also made after a fence, onto a resource another
+  server may hold. Don't add more until reconcilers can tell a fence from a
+  shutdown (#2417).

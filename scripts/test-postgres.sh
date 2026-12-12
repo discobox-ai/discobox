@@ -1,7 +1,8 @@
 #!/bin/sh
 # Run the server's tests that need a real PostgreSQL: the move of a SQLite
-# database into one (ADR 26-12-09-704 §7), the row-lock races, and the
-# leases of servers sharing one database (ADR 26-12-08-417).
+# database into one (ADR 26-12-09-704 §7), the row-lock races, the leases of
+# servers sharing one database (ADR 26-12-08-417), and the reconcile engine's
+# claim and renewal SQL.
 #
 # Usage: scripts/test-postgres.sh
 #
@@ -46,5 +47,6 @@ fi
 go test -count=1 \
 	./server/internal/cluster \
 	./server/internal/database \
+	./server/internal/reconcile \
 	./server/internal/store \
 	./server/internal/resources/secrets
