@@ -4,16 +4,26 @@
 // A Go binary has no VS_VERSIONINFO resource, and the -X linker flag that
 // stamps version.Version is invisible to Windows: Get-Command, Explorer's
 // Details tab, and anything else that asks the file rather than the program
-// see 0.0.0.0, and Windows Defender Firewall's prompt says "Publisher: Unknown"
-// because it reads the publisher from the resource, not the signature. The
-// resource has to be linked in, which Go does for any
+// see 0.0.0.0, and Windows Defender Firewall's prompt reads the publisher from
+// the resource, not the signature. The resource has to be linked in, which Go does for any
 // *_windows_<arch>.syso object in the main package's directory.
 //
 //	discobox-winres write -version v1.2.3 -arch amd64 \
 //	  -name discobox.exe -description "Discobox CLI" \
+//	  -company "Example, Inc" -copyright "Copyright © Example, Inc" \
 //	  -out cli/cmd/discobox/zz_version_windows_amd64.syso
 //
-//	discobox-winres verify -version v1.2.3 build/release/bin/discobox-windows-amd64.exe
+//	discobox-winres verify -version v1.2.3 \
+//	  -company "Example, Inc" -copyright "Copyright © Example, Inc" \
+//	  build/release/bin/discobox-windows-amd64.exe
+//
+// The company and copyright name whoever publishes the build, not the source:
+// this is open source, and a build anyone else makes must not carry our name.
+// So they are flags, empty unless the release sets them (the Taskfile reads
+// RELEASE_PUBLISHER and RELEASE_COPYRIGHT, which the release workflow takes
+// from the repository's variables), and an empty one leaves its field out.
+// Without a CompanyName, Windows Defender Firewall's prompt says "Publisher:
+// Unknown" even on a signed executable.
 //
 // verify exists because a .syso that is not in the package directory, or not
 // named for the target architecture, is ignored without a word: the build
@@ -39,18 +49,21 @@ import (
 	winversion "github.com/tc-hib/winres/version"
 )
 
-const (
-	productName = "Discobox"
-	// companyName is the publisher Windows names wherever it reads the file
-	// rather than its signature: Windows Defender Firewall's prompt, Explorer's
-	// Details tab, Task Manager. Without it the firewall prompt says "Publisher:
-	// Unknown" even on a signed executable. It is the publisher winget's
-	// manifest names too (scripts/winget-manifests.sh). Nothing checks it
-	// against the signing certificate's subject: a build nobody signs carries
-	// it as well.
-	companyName    = "Obot AI, Inc"
-	legalCopyright = "Copyright © Obot AI, Inc"
-)
+const productName = "Discobox"
+
+// publisher is who a build says published it. CompanyName is the publisher
+// Windows names wherever it reads the file rather than its signature: the
+// firewall prompt, Explorer's Details tab, Task Manager. Nothing checks it
+// against the signing certificate's subject.
+type publisher struct {
+	company   string
+	copyright string
+}
+
+func (p *publisher) register(flags *flag.FlagSet) {
+	flags.StringVar(&p.company, "company", "", "CompanyName, who publishes the build; empty leaves it out")
+	flags.StringVar(&p.copyright, "copyright", "", "LegalCopyright; empty leaves it out")
+}
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -81,7 +94,9 @@ func runWrite(args []string) error {
 		name        = flags.String("name", "", "file name the executable is run as")
 		description = flags.String("description", "", "what the executable is, as Explorer shows it")
 		out         = flags.String("out", "", "path of the .syso to write")
+		pub         publisher
 	)
+	pub.register(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -94,7 +109,7 @@ func runWrite(args []string) error {
 		return fmt.Errorf("write: -out %s must end in %s or go build will not link it", *out, want)
 	}
 
-	info, err := versionInfo(*tag, *name, *description)
+	info, err := versionInfo(*tag, *name, *description, pub)
 	if err != nil {
 		return err
 	}
@@ -111,6 +126,8 @@ func runWrite(args []string) error {
 func runVerify(args []string) error {
 	flags := flag.NewFlagSet("verify", flag.ContinueOnError)
 	tag := flags.String("version", "", "release tag the binaries should carry; empty for an untagged build")
+	var pub publisher
+	pub.register(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -133,8 +150,8 @@ func runVerify(args []string) error {
 		table := got.Table().GetMainTranslation()
 		for key, want := range map[string]string{
 			winversion.ProductName:    productName,
-			winversion.CompanyName:    companyName,
-			winversion.LegalCopyright: legalCopyright,
+			winversion.CompanyName:    pub.company,
+			winversion.LegalCopyright: pub.copyright,
 		} {
 			if table[key] != want {
 				return fmt.Errorf("%s: %s is %q, not %q", path, key, table[key], want)
@@ -174,7 +191,7 @@ func readVersionInfo(path string) (*winversion.Info, error) {
 }
 
 // versionInfo is the resource for one executable of the release tag names.
-func versionInfo(tag, name, description string) (winversion.Info, error) {
+func versionInfo(tag, name, description string, pub publisher) (winversion.Info, error) {
 	release, err := parseTag(tag)
 	if err != nil {
 		return winversion.Info{}, err
@@ -191,14 +208,17 @@ func versionInfo(tag, name, description string) (winversion.Info, error) {
 	}
 	for key, value := range map[string]string{
 		winversion.ProductName:      productName,
-		winversion.CompanyName:      companyName,
-		winversion.LegalCopyright:   legalCopyright,
+		winversion.CompanyName:      pub.company,
+		winversion.LegalCopyright:   pub.copyright,
 		winversion.ProductVersion:   display,
 		winversion.FileVersion:      display,
 		winversion.FileDescription:  description,
 		winversion.OriginalFilename: name,
 		winversion.InternalName:     name,
 	} {
+		if value == "" {
+			continue
+		}
 		if err := info.Set(winversion.LangDefault, key, value); err != nil {
 			return winversion.Info{}, err
 		}

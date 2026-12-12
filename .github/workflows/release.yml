@@ -96,6 +96,11 @@ jobs:
           AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
           AZURE_SIGNING_SUBJECT: ${{ vars.AZURE_SIGNING_SUBJECT }}
+          # Who the Windows executables name as publisher and copyright
+          # holder. Variables rather than source, so nobody else's build of
+          # this repository carries our name; unset, they name nobody.
+          RELEASE_PUBLISHER: ${{ vars.RELEASE_PUBLISHER }}
+          RELEASE_COPYRIGHT: ${{ vars.RELEASE_COPYRIGHT }}
         with:
           target: release:build
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

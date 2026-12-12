@@ -562,6 +562,11 @@ request from a fork of somebody else's. The restored job should fail without
 the secret: nothing else submits, so a missing token is a version winget
 silently never gets, and that is worth a red run.
 
+By hand, set `RELEASE_PUBLISHER` to the repository's Actions variable of that
+name (`gh variable get RELEASE_PUBLISHER`) first: it is the manifest's
+Publisher, the name the release's Windows executables carry. `winget:publish`
+refuses without it; `winget:manifests` falls back to "Discobox authors".
+
 `go tool task winget:manifests` generates the three manifests without opening
 anything, which is the safe dry run. Nothing about the submission is validated
 on Windows — `winget validate` and `winget install --manifest` need Windows and

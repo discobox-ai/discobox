@@ -36,6 +36,14 @@ identifier=Discobox.Discobox
 # discobox.exe by construction — see `release:windows-zip`.
 nested=discobox.exe
 
+# Who publishes the package, which the source does not say: anyone can run
+# this, and their manifest must not name us. The release passes
+# RELEASE_PUBLISHER, the name its Windows executables carry as CompanyName
+# (Taskfile.yml); winget requires a Publisher, so without one it is the
+# generic "Discobox authors". Single-quoted for YAML, which doubles a quote.
+publisher="${RELEASE_PUBLISHER:-Discobox authors}"
+publisher="'$(printf %s "$publisher" | sed "s/'/''/g")'"
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -106,8 +114,8 @@ cat > "$out/$identifier.locale.en-US.yaml" <<LOCALE
 PackageIdentifier: $identifier
 PackageVersion: $version
 PackageLocale: en-US
-Publisher: Obot AI, Inc
-PublisherUrl: https://github.com/discobox-ai
+Publisher: $publisher
+PublisherUrl: https://github.com/${repo%%/*}
 PublisherSupportUrl: https://github.com/$repo/issues
 PackageName: Discobox
 PackageUrl: https://github.com/$repo

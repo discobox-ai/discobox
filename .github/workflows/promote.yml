@@ -105,8 +105,10 @@ jobs:
   # there is no published version going stale.
   #
   # To restore it, put back the `winget` job removed in this commit — `needs:
-  # brew`, `GH_TOKEN: ${{ secrets.WINGET_TOKEN }}`, a guard for the empty token,
-  # and `uses: ./.github/actions/task` with `target: winget:publish`. Do that
+  # brew`, `GH_TOKEN: ${{ secrets.WINGET_TOKEN }}`, `RELEASE_PUBLISHER: ${{
+  # vars.RELEASE_PUBLISHER }}` (the manifest's Publisher, the name the Windows
+  # executables carry), a guard for the empty token, and `uses:
+  # ./.github/actions/task` with `target: winget:publish`. Do that
   # once 432935 has merged, so the submission after it is a "New version:" onto
   # a package that exists.
   #

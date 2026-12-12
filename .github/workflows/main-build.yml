@@ -144,6 +144,11 @@ jobs:
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      # A main build is ours too, so its Windows executables name the same
+      # publisher a release's do; unset, they name nobody. Repository
+      # variables, not the signing environment's.
+      RELEASE_PUBLISHER: ${{ vars.RELEASE_PUBLISHER }}
+      RELEASE_COPYRIGHT: ${{ vars.RELEASE_COPYRIGHT }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

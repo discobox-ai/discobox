@@ -391,6 +391,13 @@ unsigned with a warning
 The signer's subject is checked only once `AZURE_SIGNING_SUBJECT` names it;
 until then each signed file's CN is printed in a warning
 ([ADR 26-12-10-417](docs/adr/26-12-10-417-the-expected-windows-signer-subject-is-optional-and-warns-until-it-is-set.md)).
+Who publishes a release is its configuration, not the source, so nobody
+else's build carries our name: the Windows executables' CompanyName and
+LegalCopyright, and winget's Publisher, come from the `RELEASE_PUBLISHER` and
+`RELEASE_COPYRIGHT` repository variables, which a release and a main build
+both pass to their Windows build. A build without them names nobody,
+and its winget manifest says "Discobox authors". `release:verify` checks the
+executables carry exactly what was set.
 A main build starts itself whenever CI goes green on `main`, so it never
 signs: its job has no environment and no `id-token`, the Taskfile skips
 signing for a main version whatever the configuration, and `release:verify`

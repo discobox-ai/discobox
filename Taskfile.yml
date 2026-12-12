@@ -202,6 +202,19 @@ vars:
   #                         (ADR 26-12-10-417): without it release:verify
   #                         checks the signature and timestamp, and warns with
   #                         the CN it found instead of matching one.
+  #
+  # Who publishes a release, which the source does not say: anyone can build
+  # it, and their build must not carry our name. The workflow passes these in
+  # from the repository variables of the same names; unset, a build names
+  # nobody.
+  #
+  # RELEASE_PUBLISHER       the Windows executables' CompanyName (the publisher
+  #                         the firewall prompt and Explorer show) and winget's
+  #                         Publisher. Unset, the executables carry no
+  #                         CompanyName and winget's manifest says "Discobox
+  #                         authors".
+  # RELEASE_COPYRIGHT       the Windows executables' LegalCopyright. Unset,
+  #                         they carry none.
   AZURE_SIGNING:
     sh: |
       n=0
@@ -1806,6 +1819,7 @@ tasks:
           go run ./internal/cmd/discobox-winres write
           -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
           -name "{{.SERVER_NAME}}" -description "Discobox server"
+          -company "${RELEASE_PUBLISHER:-}" -copyright "${RELEASE_COPYRIGHT:-}"
           -out "{{.SERVER_SYSO}}"
         if: '[ "{{.TARGET_OS}}" = windows ]'
       - >-
@@ -1875,6 +1889,7 @@ tasks:
           go run ./internal/cmd/discobox-winres write
           -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
           -name discobox.exe -description "Discobox CLI"
+          -company "${RELEASE_PUBLISHER:-}" -copyright "${RELEASE_COPYRIGHT:-}"
           -out "{{.CLI_SYSO}}"
         if: '[ "{{.TARGET_OS}}" = windows ]'
       # The manifest is generated here rather than in a var because it is a
@@ -2082,7 +2097,8 @@ tasks:
           # fails nothing but this. The CLI's .zip carries the same executable.
           case "$name" in
             *-windows-*.exe)
-              go run ./internal/cmd/discobox-winres verify -version "{{.PIN_TAG}}" "$binary"
+              go run ./internal/cmd/discobox-winres verify -version "{{.PIN_TAG}}" \
+                -company "${RELEASE_PUBLISHER:-}" -copyright "${RELEASE_COPYRIGHT:-}" "$binary"
               verify_signature "$binary" "$name"
               ;;
           esac
@@ -2453,6 +2469,13 @@ tasks:
         if [ -z "{{.DOT_RELEASE}}" ] && [ -z "{{.ALLOW_PRERELEASE}}" ]; then
           echo "winget:publish: $tag is a prerelease and winget serves one channel." >&2
           echo "Publish it anyway with: task winget:publish -- --prerelease $tag" >&2
+          exit 1
+        fi
+        # A submission is a release's, and names its publisher: unset, the
+        # manifest would fall back to the generic name and disagree with the
+        # executables it installs, which carry the release's CompanyName.
+        if [ -z "${RELEASE_PUBLISHER:-}" ]; then
+          echo "winget:publish: set RELEASE_PUBLISHER to the name the release's Windows executables carry (gh variable get RELEASE_PUBLISHER)" >&2
           exit 1
         fi
         # Fail on the token here rather than on the first write it cannot make.

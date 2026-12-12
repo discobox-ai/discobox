@@ -51,7 +51,8 @@ func TestParseTagRejects(t *testing.T) {
 // The resource round-trips through its binary form with the fields verify
 // checks, so a write and a verify of the same tag agree.
 func TestVersionInfoRoundTrip(t *testing.T) {
-	info, err := versionInfo("v0.8.0-alpha.2", "discobox.exe", "Discobox CLI")
+	info, err := versionInfo("v0.8.0-alpha.2", "discobox.exe", "Discobox CLI",
+		publisher{company: "Example, Inc", copyright: "Copyright © Example, Inc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +70,8 @@ func TestVersionInfoRoundTrip(t *testing.T) {
 	table := decoded.Table().GetMainTranslation()
 	for key, value := range map[string]string{
 		winversion.ProductName:      productName,
-		winversion.CompanyName:      "Obot AI, Inc",
-		winversion.LegalCopyright:   "Copyright © Obot AI, Inc",
+		winversion.CompanyName:      "Example, Inc",
+		winversion.LegalCopyright:   "Copyright © Example, Inc",
 		winversion.ProductVersion:   "v0.8.0-alpha.2",
 		winversion.FileDescription:  "Discobox CLI",
 		winversion.OriginalFilename: "discobox.exe",
@@ -78,5 +79,27 @@ func TestVersionInfoRoundTrip(t *testing.T) {
 		if table[key] != value {
 			t.Errorf("%s = %q, want %q", key, table[key], value)
 		}
+	}
+}
+
+// A build no publisher is set for, such as anyone's build of the open source
+// tree, names nobody: the fields are left out rather than written empty.
+func TestVersionInfoWithoutPublisher(t *testing.T) {
+	info, err := versionInfo("v1.2.3", "discobox.exe", "Discobox CLI", publisher{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := winversion.FromBytes(info.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := decoded.Table().GetMainTranslation()
+	for _, key := range []string{winversion.CompanyName, winversion.LegalCopyright} {
+		if value, ok := table[key]; ok {
+			t.Errorf("%s = %q, want it left out", key, value)
+		}
+	}
+	if table[winversion.ProductName] != productName {
+		t.Errorf("ProductName = %q, want %q", table[winversion.ProductName], productName)
 	}
 }
