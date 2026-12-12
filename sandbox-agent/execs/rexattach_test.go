@@ -80,12 +80,20 @@ func TestRexAttachInput(t *testing.T) {
 	if err := typed("maybe"); err != nil {
 		t.Fatal(err)
 	}
+	// A fault of rex's own may pass, so that is sent again as well.
+	rex.writeErrs = []error{&rexexec.Error{Code: "internal", Status: 500}}
+	if err := typed("faulted"); !errors.Is(err, host.ErrRetry) {
+		t.Fatalf("input rex faulted on: %v", err)
+	}
+	if err := typed("faulted"); err != nil {
+		t.Fatal(err)
+	}
 	// One rex refused would be refused again: it is not left to be resent.
-	rex.writeErrs = []error{&rexexec.Error{Code: "bad_request"}}
+	rex.writeErrs = []error{&rexexec.Error{Code: "bad_request", Status: 400}}
 	if err := typed("refused"); err == nil || errors.Is(err, host.ErrRetry) {
 		t.Fatalf("input rex refused: %v", err)
 	}
-	if want := []string{"a", "éb", "é", "maybe"}; !slices.Equal(rex.written, want) {
+	if want := []string{"a", "éb", "é", "maybe", "faulted"}; !slices.Equal(rex.written, want) {
 		t.Fatalf("written %q, want %q", rex.written, want)
 	}
 }
@@ -260,6 +268,16 @@ func startRex(t *testing.T, manager *Manager) Exec {
 	return started
 }
 
+// awaitAttaches is for the attaches a test serves, which are waited for as it
+// ends: one can still be keeping its run's state in a directory about to be
+// removed. Ask before making the connections, so they are closed first.
+func awaitAttaches(t *testing.T) *sync.WaitGroup {
+	t.Helper()
+	attaches := &sync.WaitGroup{}
+	t.Cleanup(attaches.Wait)
+	return attaches
+}
+
 // rexClient is the client's end of an attach: what it has been sent.
 type rexClient struct {
 	mu     sync.Mutex
@@ -269,14 +287,15 @@ type rexClient struct {
 
 func dialRexAttach(t *testing.T, manager *Manager, exec Exec, replay bool) *rexClient {
 	t.Helper()
+	attaches := awaitAttaches(t)
 	conn, server := net.Pipe()
 	t.Cleanup(func() { _ = conn.Close() })
 	// Made before the client goes on, as one served over HTTP is.
 	attach := manager.newRexAttach(t.Context(), exec)
-	go func() {
+	attaches.Go(func() {
 		defer attach.close()
 		_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), replay)
-	}()
+	})
 	if replay {
 		go func() { _ = frame.Write(conn, frame.Ready, nil) }()
 	}
@@ -385,14 +404,15 @@ func TestRexAttachResendsAFailedWrite(t *testing.T) {
 	rex := &fakeRex{ready: true, writeErrs: []error{errors.New("rex block.terminal: connection lost")}}
 	manager, _ := newRexManager(t, rex)
 	exec := startRex(t, manager)
+	attaches := awaitAttaches(t)
 	dial := func(context.Context) (execstream.Conn, error) {
 		client, server := net.Pipe()
 		t.Cleanup(func() { _ = client.Close() })
 		attach := manager.newRexAttach(t.Context(), exec)
-		go func() {
+		attaches.Go(func() {
 			defer attach.close()
 			_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
-		}()
+		})
 		return shimruntime.FrameConn(client, bufio.NewReadWriter(bufio.NewReader(client), bufio.NewWriter(client))), nil
 	}
 	physical, _ := dial(t.Context())
@@ -450,6 +470,7 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	var dials atomic.Int32
+	attaches := awaitAttaches(t)
 	dial := func(context.Context) (execstream.Conn, error) {
 		manager := before
 		if dials.Add(1) > 1 {
@@ -458,10 +479,10 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 		client, server := net.Pipe()
 		t.Cleanup(func() { _ = client.Close() })
 		attach := manager.newRexAttach(t.Context(), exec)
-		go func() {
+		attaches.Go(func() {
 			defer attach.close()
 			_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
-		}()
+		})
 		return shimruntime.FrameConn(client, bufio.NewReadWriter(bufio.NewReader(client), bufio.NewWriter(client))), nil
 	}
 	physical, _ := dial(t.Context())
@@ -488,11 +509,13 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 		rex.mu.Lock()
 		written := slices.Clone(rex.written)
 		rex.mu.Unlock()
-		if slices.Equal(written, want) {
+		// Acknowledged too: a frame is kept after rex has it.
+		accepted, acknowledged := conn.Positions()
+		if slices.Equal(written, want) && accepted == acknowledged {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("written %q, want %q", written, want)
+			t.Fatalf("written %q, want %q; acknowledged %d of %d", written, want, acknowledged, accepted)
 		}
 	}
 	// A run since replaced does not write over the current one's state.
@@ -500,9 +523,36 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after.newRexRun(exec.ID, "replaced")
+	after.loadRexRun(&rexRun{}, exec.ID, "replaced")
 	if now, err := os.ReadFile(after.rexRunPath(exec.ID)); err != nil || string(now) != string(current) {
 		t.Errorf("attach state after a replaced run's save: %s, %v", now, err)
+	}
+	// A save waits for a delete in progress, so none lands after it.
+	record := after.lockRecord(exec.ID)
+	saved := make(chan struct{})
+	go func() {
+		after.loadRexRun(&rexRun{}, exec.ID, unitBaseName(exec.Unit))
+		close(saved)
+	}()
+	select {
+	case <-saved:
+		t.Error("saved without the record's lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	record.Unlock()
+	<-saved
+	// State that cannot be read starts a new host over it.
+	if err := os.WriteFile(after.rexRunPath(exec.ID), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after.loadRexRun(&rexRun{}, exec.ID, unitBaseName(exec.Unit))
+	var fresh rexRunState
+	data, err := os.ReadFile(after.rexRunPath(exec.ID))
+	if err == nil {
+		err = json.Unmarshal(data, &fresh)
+	}
+	if err != nil || len(fresh.Resume.Instance) == 0 || len(fresh.Resume.Applied) != 0 {
+		t.Errorf("state kept over a corrupt file: %s, %v", data, err)
 	}
 	if err := after.Delete(t.Context(), exec.ID); err != nil {
 		t.Fatal(err)

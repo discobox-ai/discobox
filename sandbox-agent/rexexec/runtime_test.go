@@ -24,7 +24,8 @@ import (
 
 // fakeControl is rex-server's control socket as admission reads it: a
 // welcome, and each block's program pid.
-func fakeControl(t *testing.T, child int) *control {
+// Each request is handed to before, when given, ahead of its answer.
+func fakeControl(t *testing.T, child int, before ...func(method string)) *control {
 	t.Helper()
 	socket := filepath.Join(shorttmp.Dir(t), "rex.sock")
 	var config net.ListenConfig
@@ -56,6 +57,9 @@ func fakeControl(t *testing.T, child int) *control {
 			}
 			if err := json.Unmarshal(data, &request); err != nil {
 				return
+			}
+			for _, fn := range before {
+				fn(request.Method)
 			}
 			payload := "{}"
 			if request.Method == TerminalCreator+".process" {
