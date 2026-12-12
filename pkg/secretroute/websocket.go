@@ -270,11 +270,16 @@ func placesOverlap(a, b MessagePlace) bool {
 // is what tells the proxy to inspect the connection's messages (ADR
 // 26-11-06-442 §3), and nothing more: it need not pass every list, since a
 // connection not inspected gets no message swapped, and whatever is found in
-// a message is decided by DecideGrants.
+// a message is decided by DecideGrants. It matches the path decoded alone
+// (decodedPath), and nothing past pathLimit.
 func WebSocketCandidate(grants []Grant, now time.Time, req Request) bool {
 	host := hostscope.Normalize(req.Host)
 	method := strings.ToUpper(req.Method)
-	paths := RequestPaths(req.URL)
+	requestPath, ok := decodedPath(req.URL)
+	if !ok {
+		return false
+	}
+	segments := splitPath(requestPath)
 	for _, grant := range grants {
 		if !grant.Live(now) {
 			continue
@@ -290,7 +295,7 @@ func WebSocketCandidate(grants []Grant, now time.Time, req Request) bool {
 				if len(route.Methods) > 0 && !slices.Contains(route.Methods, method) {
 					continue
 				}
-				if slices.ContainsFunc(paths, func(p string) bool { _, ok := pathScore(route.Paths, p); return ok }) {
+				if _, ok := pathScore(route.Paths, segments); ok {
 					return true
 				}
 			}

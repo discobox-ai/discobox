@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // routes parses typed routes, failing the test on a bad one.
@@ -32,35 +33,75 @@ func get(method, rawURL string) Request {
 	return Request{Method: method, Host: u.Hostname(), URL: rawURL, Body: func() ([]byte, bool) { return nil, true }}
 }
 
-func TestRequestPathsResolveDotSegments(t *testing.T) {
-	for raw, want := range map[string][]string{
-		"https://x.test":                       {"/"},
-		"https://x.test/mcp/readonly?q=1":      {"/mcp/readonly"},
-		"https://x.test/mcp/readonly/../write": {"/mcp/write"},
-		"https://x.test/mcp/%2e%2e/write":      {"/write"},
-		"https://x.test/mcp/readonly/":         {"/mcp/readonly"},
-		"/relative/only":                       {"/relative/only"},
-		"https://x.test/%zz":                   {"/"},
+// A path is read the ways upstreams read an ASCII path, and anything an
+// upstream may read in more ways than those makes it ambiguous.
+func TestRequestPaths(t *testing.T) {
+	for raw, want := range map[string]struct {
+		paths     []string
+		ambiguous string // a word of why, or "" for none
+	}{
+		"https://x.test":                  {[]string{"/"}, ""},
+		"https://x.test/mcp/readonly?q=1": {[]string{"/mcp/readonly"}, ""},
+		"https://x.test/mcp/readonly/":    {[]string{"/mcp/readonly/"}, ""},
+		"/relative/only":                  {[]string{"/relative/only"}, ""},
+		"https://x.test/admin./x":         {[]string{"/admin./x"}, ""},
+		"https://x.test/admin%20/x":       {[]string{"/admin /x"}, "escaped"},
+		"https://x.test/v1/x:run":         {[]string{"/v1/x:run"}, ""},
+		"https://x.test/public/x::$DATA":  {[]string{"/public/x::$DATA"}, ""},
+		// A URL that does not parse is sent on as it is.
+		"https://x.test/%zz":          {[]string{"/"}, "parse"},
+		"https://x.test/admin/%u0061": {[]string{"/"}, "parse"},
 		// An encoded "/" is read both ways: decoded, and kept in its segment
 		// as a server routing on the path as sent would keep it.
-		"https://x.test/mcp/x%2F..%2Freadonly":            {"/mcp/readonly", "/mcp/x%2F..%2Freadonly"},
-		"https://x.test/mcp/readonly/a%2F..%2F..%2Fwrite": {"/mcp/write", "/mcp/readonly/a%2F..%2F..%2Fwrite"},
+		"https://x.test/mcp/x%2Freadonly": {[]string{"/mcp/x/readonly", "/mcp/x%2Freadonly"}, ""},
 		// A ";" is read both ways too: as data, and as the start of path
-		// parameters a servlet container drops before resolving dot segments.
-		"https://x.test/admin;x/who.jsp":           {"/admin;x/who.jsp", "/admin/who.jsp"},
-		"https://x.test/public/..;/admin/who.jsp":  {"/public/..;/admin/who.jsp", "/admin/who.jsp"},
-		"https://x.test/public/..;a=b/admin":       {"/public/..;a=b/admin", "/admin"},
-		"https://x.test/public;a/b;c=d/e?q=;":      {"/public;a/b;c=d/e", "/public/b/e"},
-		"https://x.test/public/;/admin":            {"/public/;/admin", "/public/admin"},
-		"https://x.test/public/..%3b/admin":        {"/public/..;/admin", "/admin"},
-		"https://x.test/admin%3Bx/who.jsp":         {"/admin;x/who.jsp", "/admin/who.jsp"},
-		"https://x.test/public/x;%2F..%2F..%2Fadm": {"/adm", "/public/x;%2F..%2F..%2Fadm", "/public/x"},
-		// A "%3B" beside a "%2F" in one segment is decoded in the reading
-		// that keeps the "/" as data, and its parameters removed.
-		"https://x.test/admin%3B%2Fx/who": {"/admin;/x/who", "/admin/x/who", "/admin;%2Fx/who", "/admin/who"},
+		// parameters a servlet container drops, as sent or decoded.
+		"https://x.test/admin;x/who.jsp":      {[]string{"/admin;x/who.jsp", "/admin/who.jsp"}, ""},
+		"https://x.test/public;a/b;c=d/e?q=;": {[]string{"/public;a/b;c=d/e", "/public/b/e"}, ""},
+		"https://x.test/admin%3Bx/who.jsp":    {[]string{"/admin;x/who.jsp", "/admin/who.jsp"}, ""},
+		"https://x.test/public/x;%2Fy":        {[]string{"/public/x;/y", "/public/x/y", "/public/x;%2Fy", "/public/x"}, ""},
+		// The steps in every order: decoded twice, then parameters removed.
+		"https://x.test/admin%253Bx/y": {[]string{"/admin%3Bx/y", "/admin;x/y", "/admin/y"}, ""},
+		// Dot segments, as sent, encoded, decoded twice or three times,
+		// behind a ";" parameter, or from an IIS %u escape.
+		"https://x.test/mcp/readonly/../write":         {[]string{"/mcp/write"}, "dots"},
+		"https://x.test/mcp/%2e%2e/write":              {[]string{"/write"}, "dots"},
+		"https://x.test/public/%252e%252e/admin":       {[]string{"/public/%2e%2e/admin", "/admin"}, "dots"},
+		"https://x.test/public/%25252e%25252e/admin":   {[]string{"/public/%252e%252e/admin", "/public/%2e%2e/admin", "/admin"}, "dots"},
+		"https://x.test/public/..;/admin/who.jsp":      {[]string{"/public/..;/admin/who.jsp", "/admin/who.jsp"}, "dots"},
+		"https://x.test/public/%25u002e%25u002e/admin": {[]string{"/public/%u002e%u002e/admin", "/admin"}, "dots"},
+		// Segments of dots and spaces Windows reads as dot segments, and
+		// one ahead of an NTFS stream name.
+		"https://x.test/public/..%20/admin": {[]string{"/public/.. /admin"}, "escaped"},
+		"https://x.test/public/..+/admin":   {[]string{"/public/..+/admin"}, "dots"},
+		"https://x.test/public/.../x":       {[]string{"/public/.../x"}, "dots"},
+		"https://x.test/a/.:x/b":            {[]string{"/a/.:x/b"}, "dots"},
+		// An empty segment.
+		"https://x.test/a//b": {[]string{"/a/b"}, "empty"},
+		// A "?" or "#" once decoded, which a server reading the decoded path
+		// as a URL ends it at.
+		"https://x.test/a/x%3F/b":   {[]string{"/a/x?/b"}, "ends it"},
+		"https://x.test/a/x%23/b":   {[]string{"/a/x#/b"}, "ends it"},
+		"https://x.test/a/x%253F/b": {[]string{"/a/x%3F/b", "/a/x?/b"}, "ends it"},
+		// "\", a control byte, and a byte outside ASCII, however reached.
+		"https://x.test/public/..%5Cadmin":         {[]string{"/public/..\\admin"}, "read as"},
+		"https://x.test/admin%00/x":                {[]string{"/admin\x00/x"}, "control"},
+		"https://x.test/admin%2500/x":              {[]string{"/admin%00/x", "/admin\x00/x"}, "control"},
+		"https://x.test/public/%c0%ae%c0%ae/admin": {[]string{"/public/\xc0\xae\xc0\xae/admin"}, "ASCII"},
+		"https://x.test/public/%EF%BC%A1":          {[]string{"/public/\uff21"}, "ASCII"},
+		"https://x.test/public/%25u0101":           {[]string{"/public/%u0101", "/public/\u0101"}, "ASCII"},
 	} {
-		if got := RequestPaths(raw); !slices.Equal(got, want) {
-			t.Fatalf("RequestPaths(%q) = %q, want %q", raw, got, want)
+		got, ambiguous, err := RequestPaths(raw)
+		if err != nil || !slices.Equal(got, want.paths) {
+			t.Errorf("RequestPaths(%q) = %q (%v), want %q", raw, got, err, want.paths)
+			continue
+		}
+		if want.ambiguous == "" && ambiguous != "" || !strings.Contains(ambiguous, want.ambiguous) {
+			t.Errorf("RequestPaths(%q) ambiguous = %q, want %q", raw, ambiguous, want.ambiguous)
+		}
+		// BodyPlaces and WebSocketCandidate match the first reading alone.
+		if decoded, ok := decodedPath(raw); !ok || decoded != got[0] {
+			t.Errorf("decodedPath(%q) = %q, want RequestPaths' first, %q", raw, decoded, got[0])
 		}
 	}
 }
@@ -89,6 +130,79 @@ func TestHostPatterns(t *testing.T) {
 	}
 }
 
+// A route's literal segment matches a request's exactly, trailing dots and
+// spaces included: a route never reaches a path its writer did not name, and
+// one naming a segment that ends in a dot (a DNS zone) matches it.
+func TestPathPatternsTrailingDots(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"/admin/**", "/admin./x", false},
+		{"/admin/**", "/admin .. /x", false},
+		{"/admin./**", "/admin/x", false},
+		{"/admin./**", "/admin./x", true},
+		{"/admin/**", "/administrator", false},
+		{"/admin/**", "/admin.x/y", false},
+		{"/*/x", "/a./x", true},
+	} {
+		if got := pathMatches(splitPath(tc.pattern), splitPath(tc.path)); got != tc.want {
+			t.Errorf("pattern %q on %q = %v, want %v", tc.pattern, tc.path, got, tc.want)
+		}
+	}
+}
+
+// A path is read a bounded number of ways, none longer than it, and one past
+// pathLimit, or one whose readings come to more than readingBytes, has no
+// readings: Decide refuses it, and BodyPlaces and WebSocketCandidate name
+// nothing past the length. The sandbox writes the path.
+func TestRequestPathsAreBounded(t *testing.T) {
+	// Every step changes something here, and each decoding level is a
+	// reading of its own, so the readings multiply.
+	crafted := "/a;x/" + strings.Repeat("%25", 24) + "3B/%2F/d%253B/%25u002f/"
+	readings, _, err := RequestPaths("https://x.test" + crafted)
+	if err != nil || len(readings) < 8 || len(readings) > 256 {
+		t.Fatalf("a crafted path read %d ways (%v), want a bounded few hundred", len(readings), err)
+	}
+	for _, reading := range readings {
+		if len(reading) > len(crafted) {
+			t.Fatalf("reading %q is longer than its path %q", reading, crafted)
+		}
+	}
+	list := [][]Route{routes(t, "x.test/** body=/k", "x.test/**")}
+	// Long, so a few readings pass the bound.
+	many := "https://x.test" + crafted + strings.Repeat("a/", (pathLimit-len(crafted))/2)
+	if got, _, err := RequestPaths(many); got != nil || err == nil {
+		t.Fatalf("a path reading too many ways read %d, want none and an error", len(got))
+	}
+	if allowed, reason := Decide(list, get("GET", many)); allowed || !strings.Contains(reason, "too many ways") {
+		t.Fatalf("Decide on a path reading too many ways = %v (%s), want refused for it", allowed, reason)
+	}
+	// One ambiguity reads a long path a few ways, within the bound.
+	if allowed, reason := Decide(list, get("GET", "https://x.test/a;x/"+strings.Repeat("a/", (pathLimit-8)/2))); !allowed {
+		t.Fatalf("Decide on a long path with one ambiguity refused: %s", reason)
+	}
+
+	over := "https://x.test/public/" + strings.Repeat("a", pathLimit)
+	if got, _, err := RequestPaths(over); got != nil || err == nil {
+		t.Fatalf("a path past the limit read %d ways, want none and an error", len(got))
+	}
+	list = [][]Route{routes(t, "x.test/public/** body=/k", "x.test/public/**")}
+	if allowed, reason := Decide(list, get("GET", over)); allowed || !strings.Contains(reason, "longer than 16 KiB") {
+		t.Fatalf("Decide past the limit = %v (%s), want refused for its length", allowed, reason)
+	}
+	if allowed, reason := Decide(list, get("GET", "https://x.test/public/"+strings.Repeat("a", pathLimit-len("/public/")))); !allowed {
+		t.Fatalf("Decide at the limit refused: %s", reason)
+	}
+	grants := []Grant{{Lists: list}}
+	if got := BodyPlaces(grants, time.Now(), get("POST", over)); len(got) != 0 {
+		t.Fatalf("BodyPlaces past the limit = %q, want none", got)
+	}
+	if got := BodyPlaces(grants, time.Now(), get("POST", "https://x.test/public/a")); len(got) != 1 {
+		t.Fatalf("BodyPlaces under the limit = %q, want /k", got)
+	}
+}
+
 func TestPathPatterns(t *testing.T) {
 	for _, tc := range []struct {
 		pattern, path string
@@ -97,7 +211,17 @@ func TestPathPatterns(t *testing.T) {
 		{"/", "/", true},
 		{"/", "/a", false},
 		{"/a", "/a", true},
-		{"/a", "/A", true},
+		{"/a", "/A", false},  // an upstream may mind case
+		{"/a", "/a/", false}, // or serve /a/ apart from /a
+		{"/a/*", "/a/", false},
+		{"/a/**", "/a/", true},
+		{"/a/*", "/a/b/", false},
+		{"/a/*/**", "/a/b/", true},
+		{"/a/", "/a/", true}, // a pattern's trailing "/" is the request's
+		{"/a/", "/a", false},
+		{"/a/", "/a/b", false},
+		{"/a/*/", "/a/b/", true},
+		{"/a/*/", "/a/b", false},
 		{"/a", "/a/b", false}, // a literal path is the whole path
 		{"/a", "/ab", false},
 		{"/a/*", "/a/b", true},
@@ -113,6 +237,172 @@ func TestPathPatterns(t *testing.T) {
 	} {
 		if got := pathMatches(splitPath(tc.pattern), splitPath(tc.path)); got != tc.want {
 			t.Fatalf("path pattern %q on %q = %v, want %v", tc.pattern, tc.path, got, tc.want)
+		}
+	}
+}
+
+// A route whose pattern ends in "/" matches the requests it names, and an
+// ASP.NET cookieless token in place of a "*" segment does not carry a
+// credential to the path ASP.NET routes once it is removed.
+func TestDecidePathShapes(t *testing.T) {
+	for _, tc := range []struct {
+		route, path string
+		want        bool
+	}{
+		{"x.test/v1/users/", "/v1/users/", true},
+		{"x.test/v1/users/", "/v1/users", false},
+		{"x.test/v1/users", "/v1/users/", false},
+		{"x.test/a/*/b", "/a/x/b", true},
+		{"x.test/a/*/b", "/a/(S(x))/b", false},
+		{"x.test/a/*/b", "/a/(s(x)x)/b", false},
+		{"x.test/odata/*", "/odata/Products(1)", true},
+		{"x.test/**", "/a/(S(x))/b", true},
+		{"x.test/a/100%", "/a/100%25", true}, // a "%" that starts no escape stays in the decoded path
+	} {
+		req := Request{Method: "GET", Host: "x.test", URL: "https://x.test" + tc.path, Body: func() ([]byte, bool) { return nil, true }}
+		if allowed, reason := Decide([][]Route{routes(t, tc.route)}, req); allowed != tc.want {
+			t.Errorf("Decide(%s under %s) = %v (%s), want %v", tc.path, tc.route, allowed, reason, tc.want)
+		}
+	}
+}
+
+// An upstream that normalizes a path further before routing it cannot take a
+// credential out of the open path it was granted for: every reading must be
+// covered, and a path an upstream may read in a way none is matches no route
+// that names a path. A route that names none, or only /**, allows them all.
+func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
+	list := routes(t, "x.test/public/**")
+	unbounded := [][]Route{routes(t, "x.test"), routes(t, "x.test/**")}
+	for request, want := range map[string]bool{
+		"GET https://x.test/public/a.b~c":                       true,
+		"GET https://x.test/public/a.b%20c":                     false,
+		"GET https://x.test/PUBLIC/x":                           false,
+		"GET https://x.test/public/..%5Cadmin":                  false,
+		"GET https://x.test/public/..\\admin":                   false,
+		"GET https://x.test/public/%252e%252e/admin":            false,
+		"GET https://x.test/public/%25252e%25252e/admin":        false,
+		"GET https://x.test/public/%c0%ae%c0%ae/admin":          false,
+		"GET https://x.test/public/%c0%ae%c0%ae%c0%afadmin":     false,
+		"GET https://x.test/public/..%20/admin":                 false,
+		"GET https://x.test/public/..%2e/admin":                 false,
+		"GET https://x.test/public/..%253B/admin":               false,
+		"GET https://x.test/public/x%2500/..%5C..%5Cadmin":      false,
+		"GET https://x.test/public/x%00/..%5C..%5Cadmin":        false,
+		"GET https://x.test/public/%252e%252e%255c..%255cadmin": false,
+		// A ";" parameter dropped before a decoding that makes a "/".
+		"GET https://x.test/public/a%3B%5Cb%5Cc/..%5C..%5C..%5Cadmin": false,
+		"GET https://x.test/public/a%3B%252Fb/..%252F..%252Fadmin":    false,
+		"GET https://x.test/public/a%3B%c0%afb/..%c0%af..%c0%afadmin": false,
+		// A NUL cut before a decoding that makes a "/".
+		"GET https://x.test/public/a%00%252F../../../admin": false,
+		// Dot segments resolved by a proxy in front, then "\" or "%2F" read
+		// by the upstream behind it.
+		"GET https://x.test/public/a%5Cb/../..%5Cadmin":                  false,
+		"GET https://x.test/public/a%2Fb/../..%2Fadmin":                  false,
+		"GET https://x.test/public/a%252fb/../c%252f..%252f..%252fadmin": false,
+		"GET https://x.test/public/a%5C..%5C..%5Cx/../admin":             false,
+		// IIS's %u escapes, and fullwidth forms Windows' best fit converts.
+		"GET https://x.test/public/%25u002e%25u002e/admin":   false,
+		"GET https://x.test/public/..%EF%BC%BCadmin":         false,
+		"GET https://x.test/public/..%EF%BC%8Fadmin":         false,
+		"GET https://x.test/public/%EF%BC%8E%EF%BC%8E/admin": false,
+		"GET https://x.test/public/%EF%BC%A1":                false,
+		// Characters some code page's best fit turns into "\\", "/", ".", ";"
+		// or "%", and ordinary characters outside ASCII: none is read, so
+		// all are refused under a route that names a path.
+		"GET https://x.test/public/..%C2%A5admin":            false,
+		"GET https://x.test/public/..%E2%82%A9admin":         false,
+		"GET https://x.test/public/..%E2%88%95admin":         false,
+		"GET https://x.test/public/..%EF%B9%A8admin":         false,
+		"GET https://x.test/public/%E2%80%A4%E2%80%A4/admin": false,
+		"GET https://x.test/public/..%CD%BE/admin":           false,
+		"GET https://x.test/public/price%C2%A5100":           false,
+		"GET https://x.test/public/..%EF%BC%852fadmin":       false,
+		"GET https://x.test/public/%EF%BD%81dmin":            false,
+		// Fullwidth digits and letters that finish an escape, and best-fit
+		// spaces Windows then trims.
+		"GET https://x.test/public/..%EF%BC%85%EF%BC%92%EF%BD%86admin":                                                                                 false,
+		"GET https://x.test/public/%EF%BC%85%EF%BD%95%EF%BC%90%EF%BC%90%EF%BC%92%EF%BD%85%EF%BC%85%EF%BD%95%EF%BC%90%EF%BC%90%EF%BC%92%EF%BD%85/admin": false,
+		"GET https://x.test/public/..%E3%80%80/admin":                                                                                                  false,
+		"GET https://x.test/public/..%E2%80%83/admin":                                                                                                  false,
+		// Best-fit look-alikes of hex digits that finish an escape: ² is 2,
+		// Ē is E, Ć is C, ② is 2.
+		"GET https://x.test/public/..%25%C2%B2fadmin":                      false,
+		"GET https://x.test/public/%EF%B9%AA2%C4%92%EF%B9%AA2%C4%92/admin": false,
+		"GET https://x.test/public/..%EF%B9%AA5%C4%86admin":                false,
+		"GET https://x.test/public/%C4%92%C2%B2/x":                         false,
+		"GET https://x.test/public/..%25%E2%91%A1fadmin":                   false,
+		// Microsoft's published best-fit tables: ´ is "/" under cp1253 and
+		// ٪ "%" under cp1252; φ, ε and ٢ are f, e and 2; ð is d under cp932
+		// and e under cp936.
+		"GET https://x.test/public/..%C2%B4admin":              false,
+		"GET https://x.test/public/..%D9%AA2fadmin":            false,
+		"GET https://x.test/public/..%252%CF%86admin":          false,
+		"GET https://x.test/public/%252%CE%B5%252%CE%B5/admin": false,
+		"GET https://x.test/public/..%25%D9%A2fadmin":          false,
+		"GET https://x.test/public/%252%C3%B0%252%C3%B0/admin": false,
+		"GET https://x.test/public/%CF%86%CE%B5%D9%A2/x":       false,
+		// Overlong forms, read by old IIS without checking continuation bits.
+		"GET https://x.test/public/..%c1%1cadmin": false,
+		"GET https://x.test/public/..%c0%2fadmin": false,
+		// One code page's best fit alone: cp932 turns ¥ into "\" and keeps
+		// ／ as it is.
+		"GET https://x.test/public/a/b%EF%BC%8Fc/..%C2%A5..%C2%A5..%C2%A5admin": false,
+		// An overlong decoder that checks continuation bits keeps the "/"
+		// after C1 that one ignoring them swallows.
+		"GET https://x.test/public/a/x%C1/%C0%AE%C0%AE/%C0%AE%C0%AE/%C0%AE%C0%AE/admin": false,
+		// Dot segments an upstream routes on unresolved (an Express router
+		// mounted at /admin).
+		"GET https://x.test/admin/../public/x": false,
+		"GET https://x.test/public/./x":        false,
+		// An empty segment, a URL that does not parse, and a double-byte
+		// character whose second byte is "\" (ソ is 83 5C in cp932).
+		"GET https://x.test/public//x":        false,
+		"GET https://x.test/public/%u0061":    false,
+		"GET https://x.test/public/%E3%82%BD": false,
+		// A "?" or "#" once decoded, which a server reading the decoded path
+		// as a URL (nginx proxy_pass with $uri, Apache mod_rewrite) ends it
+		// at, and "+" read as a space.
+		"GET https://x.test/public/..%3F/admin": false,
+		"GET https://x.test/public/..%23/admin": false,
+		"GET https://x.test/public/..+/admin":   false,
+		// An ASP.NET cookieless token, removed before routing.
+		"GET https://x.test/public/(S(x))/x":         false,
+		"GET https://x.test/public/%28A%28x%29%29/x": false,
+	} {
+		method, rawURL, _ := strings.Cut(request, " ")
+		req := Request{Method: method, Host: "x.test", URL: rawURL, Body: func() ([]byte, bool) { return nil, true }}
+		allowed, reason := Decide([][]Route{list}, req)
+		if allowed != want {
+			t.Errorf("Decide(%s) = %v (%s), want %v", request, allowed, reason, want)
+		}
+		if !allowed && reason == "" {
+			t.Errorf("Decide(%s) refused without a reason", request)
+		}
+		for _, open := range unbounded {
+			if allowed, reason := Decide([][]Route{open}, req); !allowed {
+				t.Errorf("Decide(%s) under %s refused: %s", request, Format(open[0]), reason)
+			}
+		}
+	}
+}
+
+// Trailing dots and spaces are matched, not read: an open route naming a
+// segment that ends in a dot matches it, and one naming the segment without
+// the dot does not match it with one.
+func TestDecideTrailingDotSegments(t *testing.T) {
+	list := routes(t, "pdns.example/api/v1/servers/localhost/zones/example.org./**", "pdns.example/api/v1/servers/localhost/zones/x.test/**")
+	for request, want := range map[string]bool{
+		"GET https://pdns.example/api/v1/servers/localhost/zones/example.org.":         true,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/example.org./records": true,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/example.org/records":  false,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/x.test/records":       true,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/x.test./records":      false,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/x.test%20/records":    false,
+	} {
+		method, rawURL, _ := strings.Cut(request, " ")
+		if allowed, reason := Decide([][]Route{list}, get(method, rawURL)); allowed != want {
+			t.Fatalf("Decide(%s) = %v (%s), want %v", request, allowed, reason, want)
 		}
 	}
 }
@@ -138,6 +428,11 @@ func TestDecideReasons(t *testing.T) {
 			[]string{"x.test"},
 			get("GET", "https://y.test/"),
 			"this credential has no route to GET y.test/",
+		},
+		{
+			[]string{"x.test/public/**"},
+			get("GET", "https://x.test/public/..%5Cadmin"),
+			`route x.test/public/** names a path, so does not allow one an upstream may read another way: the request's path holds a "\", which some servers read as "/"`,
 		},
 		{
 			[]string{"x.test"},

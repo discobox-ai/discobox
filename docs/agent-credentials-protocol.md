@@ -254,9 +254,25 @@ string
 - `PATHS`, optional: from the first `/`; several are joined by `,` followed
   by `/` (`api.github.com/a/**,/b`). Each is matched against the whole
   request path, segment by segment: `*` is exactly one segment, `**` (only as
-  the last) zero or more, anything else literal, compared ignoring case
-  (`/repos/acme/**` also allows `/Repos/ACME/...`). Absent is any path. A
-  `:port` in a host is dropped, so a host is every port of it.
+  the last) zero or more, anything else literal, compared exactly, case and
+  trailing dots and spaces included, so `/repos/acme/**` does not allow
+  `/Repos/ACME/...` and `/admin/**` does not allow `/admin./x`. A trailing
+  `/` counts too: `/a` does not allow `/a/`, which `/a/**` and `/a/` do, and
+  `/a/` allows only `/a/`. Absent is any
+  path. A `:port` in a host is dropped, so a host is every port of it.
+  A request is held to every way upstreams read an ASCII path: decoded or
+  not, with `;` parameters dropped, and decoded twice, in every order. A path
+  an upstream may read in other ways carries no credential under a route
+  that names a path, only under one that names none or `/**`: one holding,
+  sent or encoded, a character outside ASCII, a control character, a `\`, a
+  `?`, `#`, space or other character a path carries only escaped, a `(`, a
+  letter and a `(` (an ASP.NET cookieless token such as `(S(x))`, removed
+  before routing), an empty segment (`//`), or a segment of dots, spaces and
+  `+` alone (`.`, `..`, `...`), or whose URL does not parse. A route path is
+  refused when one of its literal segments holds any of these or an escape
+  (`%2F`, `%u002F`: a route names the decoded path), since no request could match it. One
+  whose path is longer than **16 KiB**, or reads too many ways, carries no
+  credential under any route.
 - `graphql=OPS[:FIELDS]`: the GraphQL operation types allowed (`query`,
   `mutation`, `subscription`, comma-separated), and optionally the root fields
   every operation may select, each optionally ending in `*`. The document is

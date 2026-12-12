@@ -1,8 +1,32 @@
 # Deciding a list
 
 A required list grants a request when at least one route covers each reading
-of the path and each credential placement. Specificity selects refusal
-diagnostics. `HostAllowed` checks whether each list covers a host.
+of the path and each credential placement (ADR 26-12-12-118). The readings
+(`RequestPaths`) are the ways upstreams read an ASCII path: decoded or with
+an encoded `/` kept, `;` parameters removed at a `;` as sent or not, and each
+of those through a second decoding, IIS `%u` escapes and `;` parameters
+removed, in every order until no step makes a new reading. What upstreams do
+beyond that differs too much to read, so a path that holds any of it in any
+reading, before dot segments are resolved, is ambiguous (`pathAmbiguity`),
+and a route that names a path does not match it: a byte outside ASCII
+(best fit under each code page, overlong UTF-8 under each decoder), a
+control byte, `\` or any other byte a path carries only escaped (`?`, `#`,
+space), a `(`, a letter and a `(` (an ASP.NET cookieless token), a segment
+of dots, spaces and `+` alone (`.`, `..`, `...`, `.. `), an empty segment
+but a trailing `/`, or a URL that does not parse. A route
+that names no path, or only `/**`, allows every reading, so it matches them
+(`pathUnbounded`). A literal segment compares exactly, case and trailing
+dots and spaces included, and a trailing `/` is kept: only `**`, or a
+pattern that ends in `/`, matches it. `normalizePath` keeps a pattern's
+trailing `/` and refuses a literal segment `pathAmbiguity` would find
+ambiguous, or one holding an escape (`%` then a hex digit or `u`), so the parser accepts no route the matcher
+could never match.
+So a route never reaches a path its writer did not name, and one naming
+`example.org.` still matches it. A path whose escaped form is longer than
+`pathLimit` (16 KiB), or whose readings come to more than `readingBytes`
+(256 KiB), has no readings and carries no credential under any route: the
+sandbox writes it, and every reading costs its length.
+Specificity selects refusal diagnostics. `HostAllowed` checks whether each list covers a host.
 
 A constrained route requires every effective method, GraphQL operation and
 root field, or MCP call to be known and covered. Method-scoped POST routes

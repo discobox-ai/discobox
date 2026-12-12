@@ -250,10 +250,14 @@ func normalizeMethod(method string) (string, error) {
 	return method, nil
 }
 
-// normalizePath reads one path pattern: it starts with "/", loses a trailing
-// "/", and its segments are literal but for `*`, exactly one segment, and
-// `**`, any number of segments and only last. It holds no query, fragment,
-// space, "=" or ",/" (the separator between paths).
+// normalizePath reads one path pattern: it starts with "/", keeps a trailing
+// "/" (which then matches only a request path ending in "/"), and its
+// segments are literal but for `*`, exactly one non-empty segment, and `**`,
+// any number of segments and only last. It holds no query, fragment, space,
+// "=" or ",/" (the separator between paths). A literal segment holds only
+// what a request path read one way can hold (pathAmbiguity), and no escape
+// (escapeLike): a route compares against the decoded path, so a pattern no
+// request can match is refused rather than stored.
 func normalizePath(routePath string) (string, error) {
 	routePath = strings.TrimSpace(routePath)
 	if !strings.HasPrefix(routePath, "/") {
@@ -265,21 +269,41 @@ func normalizePath(routePath string) (string, error) {
 	if routePath == "/" {
 		return routePath, nil
 	}
-	trimmed := strings.TrimSuffix(routePath, "/")
-	segments := strings.Split(trimmed, "/")[1:]
+	segments := strings.Split(strings.TrimSuffix(routePath, "/"), "/")[1:]
 	for i, segment := range segments {
 		switch {
 		case segment == "":
 			return "", fmt.Errorf("route path %q has an empty segment", routePath)
 		case segment == "." || segment == "..":
 			return "", fmt.Errorf("route path %q has a %q segment", routePath, segment)
-		case segment == "**" && i != len(segments)-1:
+		case segment == "**" && (i != len(segments)-1 || strings.HasSuffix(routePath, "/")):
 			return "", fmt.Errorf("route path %q has ** before its last segment", routePath)
-		case segment != "*" && segment != "**" && strings.Contains(segment, "*"):
+		case segment == "*" || segment == "**":
+		case strings.Contains(segment, "*"):
 			return "", fmt.Errorf("route path %q has * inside a segment: * is a whole segment, ** the rest", routePath)
+		case escapeLike(segment):
+			return "", fmt.Errorf("route path %q has a %% escape: a route names the decoded path, so write the character itself", routePath)
+		default:
+			if why := pathAmbiguity("/" + segment); why != "" {
+				return "", fmt.Errorf("route path %q names a segment no request matches: a request path that %s carries no credential", routePath, strings.TrimPrefix(why, "holds "))
+			}
 		}
 	}
-	return trimmed, nil
+	return routePath, nil
+}
+
+// escapeLike reports whether a segment holds a "%" followed by a hex digit
+// or "u": the start of an escape (%2F, %u002F), which every reading of a
+// request decodes away, so a route literal holding one matches no request. A
+// "%" followed by anything else ("100%") stays in a decoded path, and a route
+// may name it.
+func escapeLike(segment string) bool {
+	for i := 0; i+1 < len(segment); i++ {
+		if c := segment[i+1]; segment[i] == '%' && (c == 'u' || c == 'U' || strings.IndexByte("0123456789abcdefABCDEF", c) >= 0) {
+			return true
+		}
+	}
+	return false
 }
 
 // validatePlace checks one body place. A form place is FormPlacePrefix and a
