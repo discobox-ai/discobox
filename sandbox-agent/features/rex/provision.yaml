@@ -1,13 +1,12 @@
 # rex-server, run by discobox-rex.service (ADR 26-12-08-817 §§2, 8). The
-# bundle carries no rex: a box that asks for the feature installs it with
-# rex's own installer. Off unless .discobox/settings.json turns it on
-# (§11). Once it is ready, the box's terminal execs run on it.
+# bundle carries no rex: a box installs it with rex's own installer. On for
+# every Linux box unless .discobox/settings.json turns it off (§11). Once it
+# is ready, the box's terminal execs run on it; if it fails, they stay on the
+# exec shim.
 #
-# Out of every snapshot: boxes that did not ask for rex are made from the
-# same one, and each box that did takes the newest release.
+# Out of every snapshot, so that each box takes the newest release.
 apiVersion: discobox.ai/provision/v1
 async: true
-optIn: true
 snapshot: false
 steps:
   # What the installer is fetched with.

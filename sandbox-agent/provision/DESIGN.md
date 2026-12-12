@@ -103,7 +103,10 @@ flowchart TD
   Core (`provisionspec.Core`) is never off: the server refuses it in a
   create's `features`, and a run refuses it outright. A feature whose
   `provision.yaml` says `optIn` (only an `async` one with `snapshot: false`
-  may) is off unless the box's `features` turn it on (`BootPlan`).
+  may) is off unless the box's `features` turn it on (`BootPlan`). No feature
+  here says it now. It stays because released agents accept it and a harness
+  bundle's feature may say it: parsing is strict, so dropping the field would
+  refuse such a bundle.
 - **Adopted.** `adopt` is checked by the agent, not a script: each command on
   `SystemPath`, run by every user, never in a home directory, never the
   agent's own personality or a placeholder; the version floor; the writable
