@@ -618,6 +618,130 @@ func TestServersPrimaryRegisterCurrent(t *testing.T) {
 	}
 }
 
+// --unset clears the recorded primary, so the local server is the primary
+// again, and rm can then remove the server that was the primary. It takes no
+// name, and the server it replaces stays registered.
+func TestServersPrimaryUnsetGoesBackToTheLocalServer(t *testing.T) {
+	useTempServersFile(t)
+	t.Setenv(serverEnv, "")
+	lab := fakeServer(t, "lab")
+	registerForTest(t, registeredServer{Name: "lab", Address: lab.URL})
+
+	run := func(args ...string) (string, string, error) {
+		t.Helper()
+		cmd := NewRootCommand()
+		var out, errOut strings.Builder
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return out.String(), errOut.String(), err
+	}
+	registry := func() serverRegistry {
+		t.Helper()
+		reg, err := loadServerRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+
+	if _, _, err := run("admin", "remote", "primary", "lab"); err != nil {
+		t.Fatalf("admin remote primary lab: %v", err)
+	}
+	if _, _, err := run("admin", "remote", "rm", "lab"); err == nil || !strings.Contains(err.Error(), "--unset") {
+		t.Fatalf("admin remote rm of the primary error = %v, want a refusal naming --unset", err)
+	}
+	if _, _, err := run("admin", "remote", "primary", "lab", "--unset"); err == nil {
+		t.Fatal("admin remote primary lab --unset took a server name")
+	}
+	if got := registry(); got.Primary != lab.URL {
+		t.Fatalf("primary after a refused --unset = %q, want lab still", got.Primary)
+	}
+
+	_, errOut, err := run("admin", "remote", "primary", "--unset")
+	if err != nil || errOut != "" {
+		t.Fatalf("admin remote primary --unset = %q, %v, want no notes", errOut, err)
+	}
+	want := serverRegistry{Servers: []registeredServer{{Name: "lab", Address: lab.URL}}}
+	if got := registry(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("registry after --unset = %+v, want %+v", got, want)
+	}
+	// The local server is the primary a command without --server talks to.
+	if out, _, err := run("--auto-start-server=false", "admin", "remote", "primary"); err != nil || !strings.HasSuffix(out, "\t"+endpoint.DefaultEndpoint()+"\n") {
+		t.Fatalf("admin remote primary after --unset = %q, %v, want the local server", out, err)
+	}
+	// Nothing recorded already: unsetting again changes nothing.
+	if _, _, err := run("admin", "remote", "primary", "--unset"); err != nil {
+		t.Fatalf("admin remote primary --unset again: %v", err)
+	}
+	if got := registry(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("registry after a second --unset = %+v, want %+v", got, want)
+	}
+	// --server still wins for the command it is given to, and the note says so.
+	if _, errOut, err := run("--server", "lab", "admin", "remote", "primary", "--unset"); err != nil || !strings.Contains(errOut, "The local server is the primary wherever --server") {
+		t.Fatalf("--server lab admin remote primary --unset = %q, %v, want it to say --server still wins here", errOut, err)
+	}
+	if _, _, err := run("admin", "remote", "rm", "lab"); err != nil {
+		t.Fatalf("admin remote rm of the former primary: %v", err)
+	}
+	if got := registry(); len(got.Servers) != 0 || got.Primary != "" {
+		t.Fatalf("registry after rm = %+v, want it empty", got)
+	}
+}
+
+// --unset --register-current registers the primary it replaces when nothing
+// registered is that server, as a named primary does. The local server is
+// never that primary: it is the one --unset makes the primary again, so it is
+// neither asked nor registered, and a local server that is down does not fail
+// the command.
+func TestServersPrimaryUnsetRegisterCurrent(t *testing.T) {
+	useTempServersFile(t)
+	t.Setenv(serverEnv, "")
+	beta := fakeServer(t, "beta")
+
+	run := func(args ...string) (string, error) {
+		t.Helper()
+		cmd := NewRootCommand()
+		var errOut strings.Builder
+		cmd.SetOut(new(strings.Builder))
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		return errOut.String(), err
+	}
+	registry := func() serverRegistry {
+		t.Helper()
+		reg, err := loadServerRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reg
+	}
+
+	// Nothing recorded and no --server: the primary being replaced is the
+	// local server, which must be neither asked nor registered, whether or
+	// not one is running.
+	if _, err := run("--auto-start-server=false", "admin", "remote", "primary", "--unset", "--register-current"); err != nil {
+		t.Fatalf("admin remote primary --unset --register-current with the local server down: %v", err)
+	}
+	if got := registry(); !reflect.DeepEqual(got, serverRegistry{}) {
+		t.Fatalf("registry after replacing the local server with itself = %+v, want it empty", got)
+	}
+
+	errOut, err := run("--server", beta.URL, "admin", "remote", "primary", "--unset", "--register-current")
+	if err != nil {
+		t.Fatalf("admin remote primary --unset --register-current: %v", err)
+	}
+	if !strings.Contains(errOut, "as beta") {
+		t.Fatalf("admin remote primary --unset --register-current said %q, want it to say beta was registered", errOut)
+	}
+	want := serverRegistry{Servers: []registeredServer{{Name: "beta", Address: beta.URL}}}
+	if got := registry(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("registry = %+v, want %+v", got, want)
+	}
+}
+
 // The launcher lists every server, names each row's, and sends what is done to
 // a discobox to the server it was listed from.
 func TestLauncherListsEveryServerAndRoutesToIt(t *testing.T) {
