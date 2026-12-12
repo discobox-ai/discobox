@@ -10,26 +10,26 @@ import (
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/discobox-ai/discobox/proxy/internal/filter"
 	"github.com/things-go/go-socks5"
+	"github.com/things-go/go-socks5/bufferpool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
 
+// socksProxy serves SOCKS5 connections. Each connection gets a socks5.Server
+// of its own, whose rule is bound to that connection's client identity: the
+// library hands a rule no context of the connection's, and the identity is
+// never looked up by the remote address, which another connection can report
+// too.
 type socksProxy struct {
-	server *socks5.Server
-	filter *filter.Filter
-	mu     sync.RWMutex
-	ids    map[string]clientIdentity
+	audit   *audit.Recorder
+	dial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	buffers bufferpool.BufPool
+	mu      sync.RWMutex
+	filter  *filter.Filter
 }
 
 func newSOCKSProxy(flt *filter.Filter, recorder *audit.Recorder, dial func(ctx context.Context, network, addr string) (net.Conn, error)) *socksProxy {
-	s := &socksProxy{filter: flt, ids: map[string]clientIdentity{}}
-	s.server = socks5.NewServer(
-		socks5.WithDial(dial),
-		socks5.WithRule(&socksRule{audit: recorder, identities: s}),
-		socks5.WithAuthMethods([]socks5.Authenticator{socks5.NoAuthAuthenticator{}}),
-		socks5.WithLogger(socksLogger{}),
-	)
-	return s
+	return &socksProxy{audit: recorder, dial: dial, buffers: bufferpool.NewPool(32 * 1024), filter: flt}
 }
 
 func (s *socksProxy) setFilter(flt *filter.Filter) {
@@ -47,35 +47,22 @@ func (s *socksProxy) currentFilter() *filter.Filter {
 func (s *socksProxy) serveConn(ctx context.Context, conn net.Conn, identity clientIdentity) error {
 	_, span := proxyTracer().Start(ctx, "proxy.socks.connection", trace.WithAttributes(clientAttrs(identity)...))
 	defer span.End()
-	key := ""
-	if conn.RemoteAddr() != nil {
-		key = conn.RemoteAddr().String()
-		s.mu.Lock()
-		s.ids[key] = identity
-		s.mu.Unlock()
-		defer func() {
-			s.mu.Lock()
-			delete(s.ids, key)
-			s.mu.Unlock()
-		}()
-	}
-	err := s.server.ServeConn(conn)
+	server := socks5.NewServer(
+		socks5.WithDial(s.dial),
+		socks5.WithBufferPool(s.buffers),
+		socks5.WithRule(&socksRule{proxy: s, client: identity}),
+		socks5.WithAuthMethods([]socks5.Authenticator{socks5.NoAuthAuthenticator{}}),
+		socks5.WithLogger(socksLogger{}),
+	)
+	err := server.ServeConn(conn)
 	recordSpanError(span, err)
 	return err
 }
 
-func (s *socksProxy) identity(remote net.Addr) clientIdentity {
-	if remote == nil {
-		return clientIdentity{}
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.ids[remote.String()]
-}
-
+// socksRule judges the requests of one connection, whose client is client.
 type socksRule struct {
-	audit      *audit.Recorder
-	identities *socksProxy
+	proxy  *socksProxy
+	client clientIdentity
 }
 
 func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Context, bool) {
@@ -83,8 +70,14 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 	if host == "" {
 		host = req.DestAddr.IP.String()
 	}
-	client := r.identities.identity(req.RemoteAddr)
-	allowed := r.identities.currentFilter().AllowHostForClient(host, client.ID)
+	client := r.client
+	// A connection the proxy cannot name is refused: an empty ID is absent
+	// from every allow list, which reads as unrestricted.
+	allowed := client.ID != "" && r.proxy.currentFilter().AllowHostForClient(host, client.ID)
+	reason := blockedReason(allowed)
+	if client.ID == "" {
+		reason = unidentifiedClientReason
+	}
 	ctx, span := proxyTracer().Start(ctx, "proxy.socks.connect",
 		trace.WithAttributes(append(clientAttrs(client),
 			attribute.String("server.address", host),
@@ -93,7 +86,7 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 		)...),
 	)
 	defer span.End()
-	r.audit.RecordSOCKS(audit.SOCKSEvent{
+	r.proxy.audit.RecordSOCKS(audit.SOCKSEvent{
 		Context:       ctx,
 		Time:          time.Now().UTC(),
 		ClientID:      client.ID,
@@ -102,7 +95,7 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 		Destination:   host,
 		Port:          req.DestAddr.Port,
 		Allowed:       allowed,
-		BlockedReason: blockedReason(allowed),
+		BlockedReason: reason,
 	})
 	return ctx, allowed
 }

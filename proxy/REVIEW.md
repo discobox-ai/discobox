@@ -91,6 +91,12 @@
   client traffic is a clone of the proxy's `Tr`, which carries it.
 - Preserve mTLS as the pool host proxy client identity boundary. Do not accept
   client identity from sandbox-supplied headers.
+- Carry a client's identity with its connection: on the request context
+  (`withClientIdentity`), in goproxy's `UserData` for a MITM'd tunnel's
+  requests (`connectTunnel`), in a SOCKS connection's own rule. Never key it
+  by network address, which another connection can report too (#2415), and
+  refuse a request, CONNECT or SOCKS connect with an empty client ID: the
+  filter reads a client it does not list as unrestricted.
 - Anything in a sandbox that reaches a pool service dials through
   `bridge.Dialer`, never a `tls.Dial` over `"tcp"` of its own: the URL's scheme
   picks the transport (`wire`), and a sandbox in a host-VM pool has no network

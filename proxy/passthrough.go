@@ -69,7 +69,7 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(strings.Trim(addr, "[]"), "443")
 	}
-	identity := h.clientIdentity(req)
+	identity := requestClient(req, nil)
 	ctx, span := proxyTracer().Start(req.Context(), "proxy.http.passthrough", trace.WithSpanKind(trace.SpanKindServer),
 		trace.WithAttributes(append(clientAttrs(identity),
 			attribute.String("proxy.http.connect_host", authority),

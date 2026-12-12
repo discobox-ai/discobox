@@ -56,7 +56,6 @@ type httpProxy struct {
 	// credentialreport.go.
 	reports *credentialReporter
 	mu      sync.RWMutex
-	ids     map[string]clientIdentity
 	// servers are the servers of the client connections being served, which
 	// a drain tells to stop keeping connections alive; draining says one
 	// has begun. Both under mu.
@@ -230,9 +229,12 @@ type upgradedResponseStream struct {
 
 // connectTunnel is the CONNECT a MITM'd request arrived through. goproxy
 // hands the CONNECT's UserData to the context of every request read from the
-// tunnel, which is how the request handler knows the tunnel's authority.
+// tunnel, which is how the request handler knows the tunnel's authority and
+// the client that opened it: a request read from the tunnel has a context of
+// its own, without the connection's.
 type connectTunnel struct {
 	authority string
+	client    clientIdentity
 }
 
 // misdirected reports whether req names a host other than the tunnel's. The
@@ -278,7 +280,7 @@ func newHTTPProxy(certs *CertificateBundle, flt *filter.Filter, gateways map[str
 	enableHTTP2(p)
 	h := &httpProxy{
 		proxy: p, certs: certs, filter: flt, gateways: gateways, resolver: resolver, gatewayValues: newGatewayValues(),
-		swapper: swapper, cache: c, audit: recorder, ids: map[string]clientIdentity{},
+		swapper: swapper, cache: c, audit: recorder,
 		destinations: &destinationDialer{},
 	}
 	// Every upstream a client's request goes to is dialed here, the upstream
@@ -353,10 +355,31 @@ func (h *httpProxy) setupHandlers() {
 		if proxyCtx != nil {
 			req = proxyCtx.Req
 		}
-		client := h.clientIdentity(req)
+		client := requestClient(req, nil)
 		flt := h.policy()
 		if proxyCtx != nil {
-			proxyCtx.UserData = &connectTunnel{authority: host}
+			proxyCtx.UserData = &connectTunnel{authority: host, client: client}
+		}
+		// A connection the proxy cannot name is refused outright: an empty
+		// ID is absent from every allow list, which reads as unrestricted.
+		if client.ID == "" {
+			span.SetAttributes(attribute.Bool("proxy.blocked", true))
+			h.audit.RecordHTTP(audit.HTTPEvent{
+				Context:       ctx,
+				Time:          time.Now().UTC(),
+				Method:        http.MethodConnect,
+				Host:          host,
+				URL:           host,
+				Status:        http.StatusForbidden,
+				Blocked:       true,
+				BlockedReason: unidentifiedClientReason,
+			})
+			if proxyCtx != nil && proxyCtx.Req != nil {
+				//nolint:bodyclose // Handed to goproxy, which writes it to the client and closes it.
+				proxyCtx.Resp = unidentifiedClientResponse(proxyCtx.Req)
+				proxyCtx.Resp.Close = true
+			}
+			return h.rejectConnect, host
 		}
 		// The gate host and the pool's own hosts are intercepted whatever the
 		// allowlist says: none reaches the internet, and what may reach them
@@ -400,7 +423,7 @@ func (h *httpProxy) setupHandlers() {
 	})
 
 	h.proxy.OnRequest().DoFunc(func(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
-		client := h.clientIdentity(req)
+		client := requestClient(req, ctx.UserData)
 		traceCtx, span := proxyTracer().Start(req.Context(), "proxy.http.request", trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(append(clientAttrs(client),
 				attribute.String("http.request.method", req.Method),
@@ -423,6 +446,28 @@ func (h *httpProxy) setupHandlers() {
 			meta.answered = true
 			resp := refusalResponse(req, http.StatusBadRequest, "bad request: the request line names no URL")
 			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			span.End()
+			resp.Close = true
+			return req, resp
+		}
+
+		// Fail closed, as the CONNECT handler does: a request the proxy
+		// cannot name a client for is held to no allow list.
+		if client.ID == "" {
+			meta.answered = true
+			resp := unidentifiedClientResponse(req)
+			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			h.audit.RecordHTTP(audit.HTTPEvent{
+				Context:        traceCtx,
+				Time:           time.Now().UTC(),
+				Method:         req.Method,
+				URL:            requestURL(req),
+				Host:           req.Host,
+				Status:         resp.StatusCode,
+				Blocked:        true,
+				BlockedReason:  unidentifiedClientReason,
+				RequestHeaders: req.Header,
+			})
 			span.End()
 			resp.Close = true
 			return req, resp
@@ -595,7 +640,7 @@ func (h *httpProxy) setupHandlers() {
 		meta, _ := ctx.UserData.(*requestMeta)
 		if meta == nil {
 			traceCtx, span := proxyTracer().Start(ctx.Req.Context(), "proxy.http.request", trace.WithSpanKind(trace.SpanKindServer))
-			meta = &requestMeta{ctx: traceCtx, span: span, start: time.Now(), client: clientIdentityFromRequest(ctx.Req)}
+			meta = &requestMeta{ctx: traceCtx, span: span, start: time.Now(), client: requestClient(ctx.Req, ctx.UserData)}
 		}
 		if meta.cacheHit || meta.answered {
 			return resp
@@ -2081,19 +2126,6 @@ func headerContainsToken(header http.Header, key, token string) bool {
 // counted apart, in recording.
 func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity clientIdentity) {
 	served := &servedConn{peekedConn: conn, closed: make(chan struct{})}
-	// Bind the client identity to the connection's RemoteAddr for as long as
-	// the connection is open: MITM'd requests read it on goproxy's goroutine.
-	if conn.RemoteAddr() != nil {
-		key := conn.RemoteAddr().String()
-		h.mu.Lock()
-		h.ids[key] = identity
-		h.mu.Unlock()
-		defer func() {
-			h.mu.Lock()
-			delete(h.ids, key)
-			h.mu.Unlock()
-		}()
-	}
 	listener := &singleConnListener{conn: served, done: make(chan struct{})}
 	// net/http serves a connection's requests one at a time, so this counts
 	// at most one handler.
@@ -2114,8 +2146,12 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 			}
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
+		// The client identity rides on every request's context, which is
+		// the connection's: a CONNECT hands it on to its tunnel's requests
+		// (connectTunnel). Never key it by the remote address, which another
+		// connection can report too.
 		BaseContext: func(net.Listener) context.Context {
-			return contextOrBackground(ctx)
+			return withClientIdentity(contextOrBackground(ctx), identity)
 		},
 		ConnState: func(_ net.Conn, state http.ConnState) {
 			if state == http.StateHijacked {
@@ -2140,16 +2176,37 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 	}
 }
 
-func (h *httpProxy) clientIdentity(req *http.Request) clientIdentity {
-	if req != nil && req.RemoteAddr != "" {
-		h.mu.RLock()
-		identity := h.ids[req.RemoteAddr]
-		h.mu.RUnlock()
-		if identity.ID != "" || identity.Serial != "" {
+// clientIdentityKey keys the client identity in a request's context.
+type clientIdentityKey struct{}
+
+func withClientIdentity(ctx context.Context, identity clientIdentity) context.Context {
+	return context.WithValue(ctx, clientIdentityKey{}, identity)
+}
+
+// requestClient is the client a request came from: the identity serveConn put
+// on the connection's context, or, for a request read from a MITM'd tunnel
+// (whose context is its own), the identity of the CONNECT that opened it,
+// carried in goproxy's UserData. A request with neither is unidentified, and
+// is refused.
+func requestClient(req *http.Request, userData any) clientIdentity {
+	if req != nil {
+		if identity, ok := req.Context().Value(clientIdentityKey{}).(clientIdentity); ok {
 			return identity
 		}
 	}
-	return clientIdentityFromRequest(req)
+	if tunnel, ok := userData.(*connectTunnel); ok {
+		return tunnel.client
+	}
+	return clientIdentity{}
+}
+
+// unidentifiedClientReason is the audit reason for a request refused because
+// no client certificate names it.
+const unidentifiedClientReason = "client unidentified"
+
+func unidentifiedClientResponse(req *http.Request) *http.Response {
+	return refusalResponse(req, http.StatusForbidden,
+		"blocked by proxy: client unidentified: the connection's client certificate names no sandbox")
 }
 
 // servedConn is the connection handed to net/http and, on a hijack, to
@@ -2307,18 +2364,6 @@ type clientIdentity struct {
 	ID      string
 	Subject string
 	Serial  string
-}
-
-func clientIdentityFromRequest(req *http.Request) clientIdentity {
-	if req == nil || req.TLS == nil || len(req.TLS.PeerCertificates) == 0 {
-		return clientIdentity{}
-	}
-	cert := req.TLS.PeerCertificates[0]
-	id := cert.Subject.CommonName
-	if id == "" {
-		id = cert.SerialNumber.String()
-	}
-	return clientIdentity{ID: id, Subject: cert.Subject.String(), Serial: cert.SerialNumber.String()}
 }
 
 func requestURL(req *http.Request) string {

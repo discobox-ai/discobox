@@ -40,8 +40,12 @@ The pool proxy requires client certificates. Client identity is the verified
 mTLS certificate's CommonName (the sandbox ID; the serial when the CN is empty)
 and is attached to every HTTP audit row, SOCKS connect row, gateway
 decision, destination policy decision, cache event, and upgraded-stream audit
-row. The listener sniffs each connection's first byte: `0x05` is served as
-SOCKS5, an ASCII capital letter as HTTP, and anything else (SOCKS4 included) is
+row. It travels with the connection, never by address: on the request
+context, in the CONNECT's `connectTunnel` for the requests read from its
+tunnel, and in a SOCKS connection's own rule. A request with no identity is
+refused ([Runtime Policy](#runtime-policy)). The listener sniffs each
+connection's first byte: `0x05` is served as SOCKS5, an ASCII capital letter
+as HTTP, and anything else (SOCKS4 included) is
 closed. Every allowed `CONNECT` is MITM'd with a per-host certificate from the
 MITM CA, naming the host as `hostscope.Host` spells it (lowercase, without a
 trailing dot: a client's `host.:443` gets a leaf for `host`; policy compares
@@ -1209,7 +1213,10 @@ the control plane; the proxy only enforces it. HTTP requests and `CONNECT`s it
 denies are answered `403` with a body naming the host (`deniedHostResponse`),
 so a client sees why rather than a closed connection; the `CONNECT`'s
 connection then closes. Denied SOCKS connects are refused. All are audited as
-`host denied`.
+`host denied`. A request, `CONNECT` or SOCKS connect with an empty client ID
+never reaches the filter, which would read it as unrestricted: it is refused
+(`403` over HTTP, `unidentifiedClientResponse`) and audited as `client
+unidentified`.
 
 [`egress`](egress) is the policy's shared vocabulary: an entry is a domain
 pattern (matched by `egress`'s own domain rule, so `github.com` is that host
