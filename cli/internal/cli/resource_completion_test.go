@@ -60,7 +60,7 @@ func TestPoolFlagCompletionListsPools(t *testing.T) {
 
 func TestTerminalCompletionUsesSandboxScope(t *testing.T) {
 	server := completionServer(t, map[string]string{
-		"/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs": `{"execs":[{"id":"terminal-1","harnessId":"codex","status":"running","command":["codex"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}]}`,
+		"/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs": `{"execs":[{"id":"terminal-1","harnessId":"codex","status":"running","command":["codex"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}]}`,
 	})
 	root := NewRootCommand()
 	setFlag(t, root, "server", server.URL)
@@ -78,7 +78,7 @@ func TestTerminalCompletionUsesSandboxScope(t *testing.T) {
 
 func TestExecCompletionUsesSandboxScope(t *testing.T) {
 	server := completionServer(t, map[string]string{
-		"/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs": `{"execs":[{"id":"exec-1","status":"exited","command":["go","test"],"workdir":"/workspace","tty":false,"createdAt":"2026-01-01T00:00:00Z"}]}`,
+		"/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/agent/execs": `{"execs":[{"id":"exec-1","status":"exited","command":["go","test"],"workdir":"/workspace","tty":false,"createdAt":"2026-01-01T00:00:00Z"}]}`,
 	})
 	root := NewRootCommand()
 	setFlag(t, root, "server", server.URL)

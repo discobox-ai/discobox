@@ -22,7 +22,7 @@ import (
 // report it as a success.
 func TestExecStreamCutWhileCommandRunsIsNotASuccess(t *testing.T) {
 	const sandboxID = "sbx_23x11jnw03w11nf2"
-	const execPath = "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"
+	const execPath = "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs"
 	const running = `{"id":"ex_1","status":"running","command":["tick"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}`
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -74,7 +74,7 @@ func TestExecStreamCutWhileCommandRunsIsNotASuccess(t *testing.T) {
 // is, and the box's own words in it reach the terminal escaped.
 func TestExecStreamCutNamesWhatTheExecDidAfter(t *testing.T) {
 	const sandboxID = "sbx_23x11jnw03w11nf2"
-	const execPath = "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"
+	const execPath = "/projects/project-1/sandboxes/" + sandboxID + "/agent/execs"
 	record := func(id, fields string) string {
 		return `{"id":` + strconv.Quote(id) + `,"command":["tick"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z",` + fields + `}`
 	}

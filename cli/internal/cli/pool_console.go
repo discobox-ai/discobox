@@ -196,7 +196,7 @@ func (a *App) openPoolConsoleAttach(ctx context.Context, projectID, poolID strin
 	default:
 		return nil, fmt.Errorf("open pool console: unsupported websocket base URL scheme %q", u.Scheme)
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/console"
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/console"
 	query := url.Values{}
 	for _, arg := range argv {
 		query.Add("command", arg)

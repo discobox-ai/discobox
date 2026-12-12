@@ -315,10 +315,11 @@ connection until they timed out. Configuring the transport again on a second
 build sets iroh's own tracing only the first time, because iroh refuses a
 second call (`SetIrohLogging`).
 
-During the server route migration, the CLI and console send the legacy paths
-so the same requests work with older registered servers. `newServerAPIClient`
-maps moved generated operations before sending them. Hand-built streaming
-and upgrade requests continue to use their legacy paths directly.
+The CLI and console use the server's canonical paths, including when the CLI
+runs inside a box through `api.discobox.internal`. The generated client takes
+its paths from the server OpenAPI contract. Streaming and upgrade requests
+use the same route scheme, with forwarded sandbox calls under
+`/projects/{projectId}/sandboxes/{sandboxId}/agent`.
 
 ## A Client Remembers Where a Server Answered
 
@@ -617,7 +618,7 @@ is an error rather than a lost convenience.
   recorded primary.
 - **A registration records the server's peer ID** (`registeredServer.ID`),
   read the way `discobox admin id` reads it: off the address when that names a peer,
-  a `discobox://` name resolved to one included, and from `GET /peer`
+  a `discobox://` name resolved to one included, and from `GET /server/peer`
   otherwise. Every current server has one, whatever it listens on (ADR 0117),
   so it is empty only for a server from before that. It is
   what `discobox admin remote` lists in its ID column, and what recognizes one
@@ -2257,7 +2258,7 @@ report the console's rows are drawn from) and the transport
 console runs the same forwarder over the same transport and draws the events
 instead (below).
 
-- The transport is the control plane's `/api/projects/{p}/sandboxes/{s}/tcp/attach`
+- The transport is the control plane's `/projects/{p}/sandboxes/{s}/agent/tcp/attach`
   websocket, which is ADR 0024 §3's tunnel exposed at the HTTP edge. Each
   forwarded connection is one websocket, and `tunnelConn`
   (`internal/cli/port_tunnel.go`) presents its
@@ -3932,7 +3933,7 @@ top-level `id` it was still runs it, hidden (ADR 26-11-04-204 §1).
   the two commands can never mint different identities for one machine.
 - **The server half** comes from `--server` when the address names a peer —
   a `discobox://` name whose `_discobox` record names one included (ADR 0116
-  §1) — and from `GET /peer` otherwise (ADR 0098). The address first because it costs no
+  §1) — and from `GET /server/peer` otherwise (ADR 0098). The address first because it costs no
   round trip and answers while the server is down; the row says which source it
   was, since an ID read out of an address was never confirmed by the server
   that answers to it.

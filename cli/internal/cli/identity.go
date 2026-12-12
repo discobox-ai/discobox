@@ -6,6 +6,7 @@ import (
 	"io"
 	"text/tabwriter"
 
+	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/spf13/cobra"
@@ -188,7 +189,7 @@ func (a *App) serverIdentity(ctx context.Context) identityValue {
 	if err != nil {
 		return identityFailure(err)
 	}
-	client, err := newServerAPIClient(baseURL, httpClient)
+	client, err := apiclientgen.NewClient(baseURL, apiclientgen.WithClient(httpClient))
 	if err != nil {
 		return identityFailure(err)
 	}

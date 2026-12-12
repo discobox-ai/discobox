@@ -32,7 +32,7 @@ func TestFollowSandboxEventsResumesFromTheLastEvent(t *testing.T) {
 		n := requests
 		cursors = append(cursors, r.Header.Get("Last-Event-ID"))
 		mu.Unlock()
-		if r.URL.Path != "/api/projects/proj_1/events" {
+		if r.URL.Path != "/projects/proj_1/events" {
 			t.Errorf("path = %q", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")

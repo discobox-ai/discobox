@@ -16,7 +16,7 @@ import (
 )
 
 // fakeExecPath is the exec a fakeExecAttachServer serves.
-const fakeExecPath = "/api/projects/project-1/sandboxes/sandbox-1/execs/exec-1"
+const fakeExecPath = "/projects/project-1/sandboxes/sandbox-1/agent/execs/exec-1"
 
 // fakeExecAttachServer is a running exec's API as the CLI's attach sees it:
 // the exec's status and its /attach websocket, served by a real host.Stream

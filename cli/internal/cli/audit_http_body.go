@@ -57,7 +57,7 @@ func (a *App) writeHTTPAuditArtifact(ctx context.Context, out, errOut io.Writer,
 	if err != nil {
 		return err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) +
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) +
 		"/audit/http/" + id.String() + "/" + artifact
 	if sandboxID != "" {
 		u.RawQuery = url.Values{"sandboxId": []string{sandboxID}}.Encode()

@@ -60,7 +60,7 @@ func TestSendTypesTextAndPrintsNothing(t *testing.T) {
 	if out != "" {
 		t.Fatalf("send printed %q, want nothing", out)
 	}
-	if len(calls) != 1 || calls[0].path != "/api/projects/project-1/sandboxes/"+sandboxID+"/execs/primary/input" {
+	if len(calls) != 1 || calls[0].path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/execs/primary/input" {
 		t.Fatalf("requests = %+v, want one input to the primary terminal", calls)
 	}
 	if parts := jsonOf(t, calls[0].body["input"]); parts != `[{"text":"run the tests Enter"}]` {
@@ -113,7 +113,7 @@ func TestCapturePrintsEveryRowUnlessTrimmed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("capture: %v", err)
 	}
-	if calls[0].path != "/api/projects/project-1/sandboxes/"+sandboxID+"/execs/primary/screen" || calls[0].query != "scrollback=5" {
+	if calls[0].path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/execs/primary/screen" || calls[0].query != "scrollback=5" {
 		t.Fatalf("request = %+v", calls[0])
 	}
 	if out != "earlier\n$ make test\n\nok\n\n" {

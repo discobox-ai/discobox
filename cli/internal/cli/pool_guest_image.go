@@ -128,7 +128,7 @@ func (a *App) streamGuestImageBuild(ctx context.Context, projectID, poolID, sour
 	if err != nil {
 		return err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/guest-image"
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/guest-image"
 	query := url.Values{"source": []string{source}}
 	if restart {
 		query.Set("restart", "true")
