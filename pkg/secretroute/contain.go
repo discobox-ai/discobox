@@ -179,7 +179,7 @@ func pathContained(g, d string) bool {
 		if p == "**" {
 			return true
 		}
-		if i >= len(gs) || gs[i] == "**" || p != "*" && p != gs[i] {
+		if i >= len(gs) || gs[i] == "**" || p == "*" && gs[i] == "" || p != "*" && p != gs[i] {
 			return false
 		}
 	}

@@ -9,8 +9,8 @@ func TestReplaceRoutes(t *testing.T) {
 	var sec Secret
 	changed, err := sec.ReplaceRoutes([]SecretRoute{
 		{Hosts: []string{"GitHubCopilot.com"}},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/"}},
 		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"GitHubCopilot.com"}, Paths: []string{" /mcp"}},
 		{Hosts: []string{"github.com", "*.github.com"}, Methods: []string{"post", "GET"}},
 	})
 	if err != nil || !changed {
