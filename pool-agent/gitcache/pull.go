@@ -313,8 +313,10 @@ func pullArgs(tmp string, u *url.URL, credential *sourcecache.Credential) (env, 
 // credential. Git asks askpass for an HTTP credential only after an auth
 // challenge.
 func needsCredential(challenged bool, err error) bool {
+	// Git's message names the remote's URL, so a 401 counts only in Git's
+	// own words: bare digits match a port or a path (#2429).
 	message := err.Error()
-	return challenged || strings.Contains(message, "could not read Username") || strings.Contains(message, "Authentication failed") || strings.Contains(message, "401")
+	return challenged || strings.Contains(message, "could not read Username") || strings.Contains(message, "Authentication failed") || strings.Contains(message, "returned error: 401")
 }
 
 // recordFetched points the cache's shared record of its remote at what the

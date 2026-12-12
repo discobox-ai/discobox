@@ -1484,3 +1484,8 @@ tracked in #1699, not a pattern to copy.
   egress or secret policy is a new revision the next poll delivers. Never
   compute it only in a one-off delivery: a policy update doesn't redeliver the
   document itself, and the box keeps acting on the old policy (#2158).
+
+- **Classify a Git failure by Git's own phrase, never by bare status
+  digits.** Git's message names the remote's URL, so `"401"` matches a port
+  (`127.0.0.1:44401`) or a path and reads a remote that is down as needing a
+  credential; match `returned error: 401` (#2300, #2429).
