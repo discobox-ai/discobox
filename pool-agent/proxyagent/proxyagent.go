@@ -476,10 +476,10 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	}
 	select {
 	case <-ctx.Done():
-		_ = server.Close()
+		_ = closeProxy(logger, server)
 		return ctx.Err()
 	case err := <-failed:
-		_ = server.Close()
+		_ = closeProxy(logger, server)
 		return err
 	case <-drainRequested:
 	}
@@ -510,10 +510,21 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	case <-bounded.Done():
 	}
 	logger.Info("pool proxy drained")
-	if err := server.Close(); err != nil {
+	if err := closeProxy(logger, server); err != nil {
 		return errors.Join(handover.ErrDrained, err)
 	}
 	return handover.ErrDrained
+}
+
+// closeProxy closes the proxy and logs what its Close reports, however the
+// unit ends: the audit events left past the flush bound are counted only in
+// memory that ends with this process, so the log is their one record.
+func closeProxy(logger *slog.Logger, server *proxy.Server) error {
+	err := server.Close()
+	if err != nil {
+		logger.Warn("pool proxy closed", "error", err)
+	}
+	return err
 }
 
 // proxyUnitListeners are the listeners the proxy unit serves.

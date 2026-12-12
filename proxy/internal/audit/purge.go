@@ -27,7 +27,7 @@ type PurgeResult struct {
 // it after every event queued before it, so no row of the client's written
 // before the purge was asked for is left behind it. Once queued it runs
 // whether or not its caller still waits: ctx carries the caller's values but
-// not its cancellation.
+// not its cancellation. Only the recorder's close stops it (closing).
 type purgeRequest struct {
 	ctx      context.Context
 	clientID string
@@ -59,8 +59,10 @@ type purgeOutcome struct {
 // A purge waits behind every event queued before it, and a writer slower than
 // the caller's deadline means the caller can give up first. The purge it
 // queued still runs when the writer reaches it, and on no deadline of the
-// caller's: a delete cut short by one is rolled back, and every retry would
-// start again from nothing. A later purge of a client whose purge has run (one
+// caller's: every retry would otherwise be cut short the same way. It deletes
+// in bounded batches (deleteBatches), so the other proxy of a handover writes
+// between them; one stopped part-way, by the recorder's close, fails and is
+// not remembered, and a retry deletes what is left. A later purge of a client whose purge has run (one
 // the writer still remembers, purgedClientMemory) is answered at once, empty,
 // waiting neither for its turn nor for room in the queue: the writer drops
 // every row of that client's that reaches it. It is offered to the queue
@@ -251,9 +253,13 @@ func (r *Recorder) purge(request purgeRequest) {
 		r.writeRows(rows[:n])
 		rows = rows[n:]
 	}
-	result, err := r.purgeClient(request.ctx, request.clientID)
+	// None of the caller's deadline, but the recorder's close (closing).
+	ctx, cancel := context.WithCancel(request.ctx)
+	defer cancel()
+	defer context.AfterFunc(r.closing, cancel)()
+	result, err := r.purgeClient(ctx, request.clientID)
 	if err == nil {
-		err = r.notePurgeForHandover(request.ctx, request.clientID)
+		err = r.notePurgeForHandover(ctx, request.clientID)
 	}
 	if err == nil {
 		// Remembered only once it has succeeded, its handover record
@@ -389,22 +395,20 @@ func (r *Recorder) notePurgeForHandover(ctx context.Context, clientID string) er
 
 func (r *Recorder) purgeClient(ctx context.Context, clientID string) (PurgeResult, error) {
 	var result PurgeResult
-	db := r.db.WithContext(ctx)
-	res := db.Where("client_id = ?", clientID).Delete(&HTTPExchange{})
-	if res.Error != nil {
-		return result, fmt.Errorf("delete http audit rows of %s: %w", clientID, res.Error)
+	var err error
+	// In bounded batches (deleteBatches): a client's rows can be thousands,
+	// and one statement for them all held the write lock against the other
+	// proxy of a handover for minutes (#2314). A purge stopped part-way
+	// fails, and its retry deletes what is left.
+	if result.HTTPRows, err = deleteBatches(ctx, r.db, &HTTPExchange{}, "client_id = ?", clientID); err != nil {
+		return result, fmt.Errorf("delete http audit rows of %s: %w", clientID, err)
 	}
-	result.HTTPRows = res.RowsAffected
-	res = db.Where("client_id = ?", clientID).Delete(&SOCKSConnect{})
-	if res.Error != nil {
-		return result, fmt.Errorf("delete socks audit rows of %s: %w", clientID, res.Error)
+	if result.SOCKSRows, err = deleteBatches(ctx, r.db, &SOCKSConnect{}, "client_id = ?", clientID); err != nil {
+		return result, fmt.Errorf("delete socks audit rows of %s: %w", clientID, err)
 	}
-	result.SOCKSRows = res.RowsAffected
-	res = db.Where("client_id = ?", clientID).Delete(&DNSQuery{})
-	if res.Error != nil {
-		return result, fmt.Errorf("delete dns audit rows of %s: %w", clientID, res.Error)
+	if result.DNSRows, err = deleteBatches(ctx, r.db, &DNSQuery{}, "client_id = ?", clientID); err != nil {
+		return result, fmt.Errorf("delete dns audit rows of %s: %w", clientID, err)
 	}
-	result.DNSRows = res.RowsAffected
 
 	var errs []error
 	for _, tree := range []struct{ dir, kind string }{{r.bodyDir, "bodies"}, {r.streamDir, "streams"}} {

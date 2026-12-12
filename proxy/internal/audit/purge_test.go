@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/discobox-ai/x/gormdb"
+	"gorm.io/gorm"
 )
 
 // A purge takes everything one client's audit holds, rows and spools, and
@@ -437,5 +439,136 @@ func TestPurgeClientIsNotInterruptedWhenItsCallerGivesUp(t *testing.T) {
 	recorder.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&gone)
 	if gone != 0 {
 		t.Errorf("rows of the purged client after its caller gave up mid-delete = %d, want 0", gone)
+	}
+}
+
+// A purge holds the database's write lock for as long as its transaction runs,
+// against the other proxy of a handover, so it commits in bounded batches.
+func TestPurgeClientDeletesInBoundedTransactions(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	for range 4 * writeBatchMax {
+		if err := recorder.db.Create(&HTTPExchange{CreatedAt: time.Now(), ClientID: "sbx_gone", Host: "example.com"}).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	var largest int64
+	if err := recorder.db.Callback().Delete().After("gorm:delete").Register("test:count", func(db *gorm.DB) {
+		largest = max(largest, db.RowsAffected)
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if _, err := recorder.PurgeClient(context.Background(), "sbx_gone"); err != nil {
+		t.Fatalf("PurgeClient() error = %v", err)
+	}
+	if largest > writeBatchMax {
+		t.Fatalf("one transaction deleted %d rows, want at most %d", largest, writeBatchMax)
+	}
+}
+
+// A proxy closing (after a drain) gives up the purge its writer is running and
+// any still queued, rather than run them on the closing process for as long as
+// they take: it must exit, and the purge's caller retries against the proxy
+// that took over (#2314). A purge given up is not remembered, so that retry is
+// not answered as done.
+func TestCloseGivesUpAPurgeUnderWay(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	release := holdWriter(t, recorder)
+	defer release()
+
+	purged := make(chan error, 1)
+	go func() {
+		_, err := recorder.PurgeClient(context.Background(), "sbx_gone")
+		purged <- err
+	}()
+	// Queued and taken by the writer, which waits for the held connection.
+	sqlDB, err := recorder.db.DB()
+	if err != nil {
+		t.Fatalf("DB() error = %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); sqlDB.Stats().WaitCount == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the writer never took the purge")
+		}
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	select {
+	case err := <-purged:
+		if err == nil {
+			t.Fatal("PurgeClient() succeeded though the recorder closed under it")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() did not give up the purge under way")
+	}
+	if recorder.remembersPurge("sbx_gone") {
+		t.Fatal("a purge given up is remembered as done")
+	}
+	release()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() did not return")
+	}
+}
+
+// A closing recorder writes out what is queued for a bounded time, then gives
+// up the rest, counted as dropped and reported by Close: a proxy closing after
+// its drain wrote a full queue for hours on a slow disk, holding the write
+// lock in turns with the proxy that took over (#2314).
+func TestCloseGivesUpWritingTheQueuePastItsBound(t *testing.T) {
+	dir := t.TempDir()
+	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	recorder.flushBound = 100 * time.Millisecond
+	release := holdWriter(t, recorder)
+	defer release()
+	for range 10 {
+		recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_late", Method: http.MethodGet, Host: "example.com"})
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil || !strings.Contains(err.Error(), "10 queued events not written") {
+			t.Fatalf("Close() error = %v, want the 10 events it gave up", err)
+		}
+		// No stream was open: the bound having passed is no reason to
+		// report one.
+		if strings.Contains(err.Error(), "upgraded-stream") {
+			t.Fatalf("Close() error = %v, reports a stream spool though none was open", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() went on writing past its bound")
+	}
+	if drops := recorder.Drops("sbx_late"); drops.Dropped != 10 {
+		t.Fatalf("drops = %+v, want the 10 events counted", drops)
+	}
+}
+
+// An upgraded stream whose exchange never ended keeps its spool open, and
+// Close waits for that spool only within the same bound: a proxy closing after
+// its drain must exit, and the spool stays as far as it was written.
+func TestCloseLeavesAStreamSpoolStillOpenPastItsBound(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	recorder.flushBound = 100 * time.Millisecond
+	_, session, err := recorder.BeginUpgradeStream("sbx_stream", "websocket", "")
+	if err != nil {
+		t.Fatalf("BeginUpgradeStream() error = %v", err)
+	}
+	session.RecordChunk(StreamClientToServer, []byte("hello"))
+	defer func() { _ = session.Close() }()
+
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil || !strings.Contains(err.Error(), "upgraded-stream spools still being written") {
+			t.Fatalf("Close() error = %v, want the stream spool it left", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() waited on an open stream spool past its bound")
 	}
 }

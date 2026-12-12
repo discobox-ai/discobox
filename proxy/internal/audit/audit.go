@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -258,8 +259,7 @@ type DNSQuery struct {
 	// every API above this database, for the reason HTTPExchange's is.
 	ID auditid.DNSQueryID `gorm:"primaryKey"`
 	// CreatedAt is indexed, unlike the smaller tables': this is the trail
-	// with the most rows, and both a read by time and the retention sweep
-	// would otherwise scan all of it.
+	// with the most rows, and a read by time would otherwise scan all of it.
 	CreatedAt     time.Time `gorm:"index"`
 	EnqueuedAt    time.Time
 	WrittenAt     time.Time
@@ -334,6 +334,21 @@ type Recorder struct {
 	// (BeginHandover, FinishHandover). It is set before the proxy serves and
 	// cleared only on the writer, which alone reads it.
 	handover atomic.Bool
+	// closing ends once Close begins. A purge the writer runs stops with it,
+	// between batches or by interrupting one, and so does every purge still
+	// queued: a proxy closing after a drain must exit, and a purge it gave up
+	// fails, unremembered, so its caller's retry reaches the proxy that took
+	// over (#2314).
+	closing     context.Context
+	stopClosing context.CancelFunc
+	// flushing ends flushBound (closeFlushBound) after Close begins. The writer writes
+	// what is queued until then; past it, a batch under way is interrupted
+	// and every event still queued is counted as dropped, not written, in
+	// unwritten (#2314).
+	flushing     context.Context
+	stopFlushing context.CancelFunc
+	unwritten    atomic.Uint64
+	flushBound   time.Duration
 	// redactor is what each client's trail is kept clean of (SetRedactor).
 	redactor atomic.Pointer[func(clientID string) Redactor]
 	// pools owns the database handle db borrows. Close releases it: without
@@ -504,14 +519,21 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		_ = pools.Close()
 		return nil, err
 	}
+	closing, stopClosing := context.WithCancel(context.Background())
+	flushing, stopFlushing := context.WithCancel(context.Background())
 	r := &Recorder{
-		enabled:    true,
-		overBudget: make(chan struct{}, 1),
-		db:         pools.Write,
-		pools:      pools,
-		ch:         make(chan any, queueSize),
-		dnsCh:      make(chan any, queueSize),
-		done:       make(chan struct{}),
+		enabled:      true,
+		closing:      closing,
+		stopClosing:  stopClosing,
+		flushing:     flushing,
+		stopFlushing: stopFlushing,
+		flushBound:   closeFlushBound,
+		overBudget:   make(chan struct{}, 1),
+		db:           pools.Write,
+		pools:        pools,
+		ch:           make(chan any, queueSize),
+		dnsCh:        make(chan any, queueSize),
+		done:         make(chan struct{}),
 	}
 	r.wg.Add(1)
 	go r.run()
@@ -727,7 +749,19 @@ func (r *Recorder) OpenBody(row HTTPExchange, kind string) (*OpenedSpool, error)
 	return opened, nil
 }
 
-// Close flushes queued events.
+// closeFlushBound bounds how long Close writes out the events still queued,
+// and the upgraded streams' spools still being written.
+// A proxy closing after its drain shares the write lock with the proxy that
+// took over, and on a slow disk a full queue took it hours to write, holding
+// that lock in turns with the successor all the while (#2314). What is left
+// past the bound is counted as dropped, as a full queue's events are.
+const closeFlushBound = 30 * time.Second
+
+// Close writes out queued events, and waits for the upgraded streams' spools,
+// for up to closeFlushBound in all (flushing), and gives up the purges still
+// queued or under way (closing). It reports what it gave up as an error: the
+// drop counts it adds the events to end with the process, and a stream spool
+// left past the bound stays as far as it was written, as after a crash.
 func (r *Recorder) Close() error {
 	if r == nil || !r.enabled {
 		return nil
@@ -735,16 +769,39 @@ func (r *Recorder) Close() error {
 	if r.closed.Swap(true) {
 		return nil
 	}
+	r.stopClosing()
+	bound := time.AfterFunc(r.flushBound, r.stopFlushing)
+	defer bound.Stop()
+	defer r.stopFlushing()
 	r.enqueueMu.Lock()
 	close(r.ch)
 	close(r.dnsCh)
 	r.enqueueMu.Unlock()
+	// Watched from before the queue's flush, so streams that ended while it
+	// ran are seen as ended when it uses up the bound.
+	streamed := make(chan struct{})
+	go func() {
+		r.streamWg.Wait()
+		close(streamed)
+	}()
 	r.wg.Wait()
-	r.streamWg.Wait()
-	if r.pools != nil {
-		return r.pools.Close()
+	var errs []error
+	select {
+	case <-streamed:
+	case <-r.flushing.Done():
+		select {
+		case <-streamed:
+		default:
+			errs = append(errs, fmt.Errorf("audit: upgraded-stream spools still being written %s after closing, left as written", r.flushBound))
+		}
 	}
-	return nil
+	if n := r.unwritten.Load(); n > 0 {
+		errs = append(errs, fmt.Errorf("audit: %d queued events not written within %s of closing, counted as dropped", n, r.flushBound))
+	}
+	if r.pools != nil {
+		errs = append(errs, r.pools.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // enqueue queues an HTTP or SOCKS event, counting it against the pool and
@@ -887,16 +944,20 @@ const writeBatchAttempts = 3
 // waits per batch, never one per row. A row the database refuses inside the
 // transaction sends the batch back a row at a time, so that row loses only
 // itself. A row never written either way is counted as dropped (Drops).
+// Once a closing recorder's flush bound has passed (flushing), a batch under
+// way is interrupted and nothing more is tried: every row is counted as
+// dropped, and as unwritten.
 func (r *Recorder) writeRows(rows []any) []any {
 	if len(rows) == 0 {
 		return rows
 	}
 	_, span := tracer().Start(context.Background(), "proxy.audit.commit", trace.WithAttributes(attribute.Int("proxy.audit.rows", len(rows))))
 	defer span.End()
+	db := r.db.WithContext(r.flushing)
 	var err error
 	refused := false
-	for attempt := 1; attempt <= writeBatchAttempts && !refused; attempt++ {
-		err = r.db.Transaction(func(tx *gorm.DB) error {
+	for attempt := 1; attempt <= writeBatchAttempts && !refused && r.flushing.Err() == nil; attempt++ {
+		err = db.Transaction(func(tx *gorm.DB) error {
 			for _, row := range rows {
 				if err := r.insert(tx, row); err != nil {
 					refused = true
@@ -911,12 +972,24 @@ func (r *Recorder) writeRows(rows []any) []any {
 		}
 		span.SetAttributes(attribute.Int("proxy.audit.attempts", attempt))
 	}
+	if r.flushing.Err() != nil {
+		span.SetAttributes(attribute.Bool("proxy.audit.unwritten", true))
+		r.unwritten.Add(uint64(len(rows)))
+		for _, row := range rows {
+			r.lost(row)
+		}
+		clear(rows)
+		return rows[:0]
+	}
 	recordError(span, err)
 	if refused {
 		span.SetAttributes(attribute.Bool("proxy.audit.rows_one_by_one", true))
 		for _, row := range rows {
-			if r.insert(r.db, row) != nil {
+			if r.insert(db, row) != nil {
 				r.lost(row)
+				if r.flushing.Err() != nil {
+					r.unwritten.Add(1)
+				}
 			}
 		}
 	} else {
