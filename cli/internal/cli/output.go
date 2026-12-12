@@ -1029,7 +1029,7 @@ func (a *App) writeSecrets(cmd *cobra.Command, secrets []apimodel.Secret) error 
 		return writeJSON(cmd.OutOrStdout(), map[string]any{"secrets": secrets})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tPLAN\tUPDATED")
+	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tPLAN USAGE\tUPDATED")
 	now := time.Now()
 	for _, secret := range secrets {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
