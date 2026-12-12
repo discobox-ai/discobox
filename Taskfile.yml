@@ -1591,13 +1591,17 @@ tasks:
         set -e
         sudo=sudo
         [ -t 0 ] || sudo="sudo -n"
+        $sudo sh sandbox-agent/features/rex/download-rex.sh
         $sudo sh sandbox-agent/features/rex/install-rex.sh
         sandbox-agent/features/rex/check-rex.sh
         $sudo scripts/rex-unit-check.sh
         mkdir -p build
         CGO_ENABLED=0 go test -c -o build/rexconformance.test ./test/rexconformance
         CGO_ENABLED=0 go test -c -o build/rexlive.test ./sandbox-agent/execs/rexlive
+        CGO_ENABLED=0 go test -c -o build/rexexec.test ./sandbox-agent/rexexec
         (cd test/rexconformance && $sudo env DISCOBOX_TEST_REX=/usr/bin/rex ../../build/rexconformance.test -test.v)
+        # The snapshot decoder against this rex: draw, decode, render, replay.
+        $sudo env DISCOBOX_TEST_REX=/usr/bin/rex build/rexexec.test -test.run Live -test.v
         # Terminal execs under the box's own rex-server, as the agent runs
         # them: its unit, systemd scopes, and the launcher.
         $sudo systemctl start discobox-rex.service

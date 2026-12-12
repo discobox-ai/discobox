@@ -374,7 +374,6 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 		Rows:     req.Rows,
 		Cols:     req.Cols,
 		Metadata: metadata,
-		Terminal: true,
 	}
 	// Every terminal runs as the resolved login shell so its command is the
 	// shell's own foreground job rather than the exec's session leader: a
@@ -568,7 +567,6 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		Env: env,
 		// No user, as for a launch: the default is s.defaultUser.
 		StartupCommand: startup,
-		Terminal:       true,
 	})
 	if err != nil {
 		giveBack()

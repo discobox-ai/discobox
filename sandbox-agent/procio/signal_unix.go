@@ -58,7 +58,7 @@ var posixSignals = map[string]syscall.Signal{
 // Without a PTY, or when it cannot say, every signal goes to the process's own
 // group: every process here starts in a new session, so that group reaches the
 // command and anything it spawned without job control.
-func signalProcessGroup(cmd *exec.Cmd, _ processHandle, tty *os.File, name string) (Delivery, error) {
+func signalProcessGroup(cmd *exec.Cmd, _ processHandle, foregroundGroup func() int, name string) (Delivery, error) {
 	delivery := deliveryFor(posixDeliveries, name)
 	sig, ok := posixSignals[delivery.Delivered]
 	if !ok || cmd == nil || cmd.Process == nil {
@@ -66,7 +66,7 @@ func signalProcessGroup(cmd *exec.Cmd, _ processHandle, tty *os.File, name strin
 	}
 	own := cmd.Process.Pid
 	if sig != syscall.SIGSTOP && sig != syscall.SIGCONT {
-		if foreground := ForegroundGroup(tty); foreground > 0 && foreground != own {
+		if foreground := foregroundGroup(); foreground > 0 && foreground != own {
 			if err := syscall.Kill(-foreground, sig); !errors.Is(err, syscall.ESRCH) {
 				return delivery, err
 			}

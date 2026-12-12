@@ -266,7 +266,17 @@ func (p *Process) Wait() Status {
 func (p *Process) Signal(name string) (Delivery, error) {
 	p.handleMu.Lock()
 	defer p.handleMu.Unlock()
-	return signalProcessGroup(p.cmd, p.handle, p.tty, name)
+	return signalProcessGroup(p.cmd, p.handle, p.foregroundGroup, name)
+}
+
+// foregroundGroup is the group in front on the process's terminal, or zero. A
+// borrowed terminal is one this process does not control, which only the
+// program's own view of it tells.
+func (p *Process) foregroundGroup() int {
+	if p.borrowed {
+		return foregroundGroupOf(int(p.PID()))
+	}
+	return ForegroundGroup(p.tty)
 }
 
 // Terminate asks the process group to stop.

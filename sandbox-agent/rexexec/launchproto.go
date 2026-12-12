@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 )
 
 // The launch socket protocol (ADR 26-12-08-817 §4). A block's launcher
@@ -97,6 +99,24 @@ type LaunchStarted struct {
 type WatchUpdate struct {
 	OutputAt *time.Time `json:"outputAt,omitempty"`
 	Exited   bool       `json:"exited,omitempty"`
+	// Signaled answers the connection's RunRequest to signal the program.
+	Signaled *Signaled `json:"signaled,omitempty"`
+}
+
+// RunRequest is what the agent asks of a running launcher, on a connection to
+// its watch socket: one JSON value per line. A launcher from an agent that
+// served none reads nothing, and does not answer.
+type RunRequest struct {
+	// Signal is a signal to send the program, by the name an attach's signal
+	// frame carries.
+	Signal string `json:"signal,omitempty"`
+}
+
+// Signaled is what became of a signal: how the platform carried it, and Error,
+// why it was not delivered.
+type Signaled struct {
+	Delivery procio.Delivery `json:"delivery"`
+	Error    string          `json:"error,omitempty"`
 }
 
 // maxLaunchLine bounds one line of the launch protocol: a spec carries an

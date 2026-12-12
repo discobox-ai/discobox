@@ -3,11 +3,11 @@ package execs
 import (
 	"context"
 	"errors"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -36,6 +36,19 @@ type fakeRex struct {
 	// program's exit, as the run's end reaching a wait in flight does.
 	awaiting func()
 	release  int
+	// open opens an attach's data connection; nil has none to give.
+	open func(context.Context, rexexec.RunRef) (*rexexec.RunData, error)
+	// done is closed by a test to end the run.
+	done chan struct{}
+	// launched delivers the launch's data stream to an attach made before
+	// the start; nil never does.
+	launched chan rexexec.DataBlock
+	// signalErr fails each signal.
+	signalErr error
+	// written is an attach's input, and writeErrs fail its writes in turn,
+	// before any succeeds.
+	written   []string
+	writeErrs []error
 	// typedUnreleased counts typing calls made while the launch was still
 	// unreleased: its launcher holding the run's end.
 	typedUnreleased int
@@ -114,6 +127,39 @@ func (f *fakeRex) Await(context.Context, rexexec.RunRef, shimruntime.Await) (shi
 
 func (f *fakeRex) Live(rexexec.RunRef) rexexec.Live { return rexexec.Live{Title: "live title"} }
 
+func (f *fakeRex) AwaitData(string) (<-chan rexexec.DataBlock, func()) { return f.launched, func() {} }
+
+func (f *fakeRex) OpenData(ctx context.Context, ref rexexec.RunRef) (*rexexec.RunData, error) {
+	if f.open == nil {
+		return nil, errors.New("no data connections here")
+	}
+	return f.open(ctx, ref)
+}
+
+func (f *fakeRex) Done(rexexec.RunRef) <-chan struct{} { return f.done }
+
+func (f *fakeRex) Touch(rexexec.RunRef) {}
+
+func (f *fakeRex) Write(_ context.Context, _ rexexec.RunRef, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.writeErrs) > 0 {
+		err := f.writeErrs[0]
+		f.writeErrs = f.writeErrs[1:]
+		if err != nil {
+			return err
+		}
+	}
+	f.written = append(f.written, text)
+	return nil
+}
+
+func (f *fakeRex) Resize(context.Context, rexexec.RunRef, uint16, uint16) error { return nil }
+
+func (f *fakeRex) Signal(context.Context, rexexec.RunRef, string) (procio.Delivery, error) {
+	return procio.Delivery{}, f.signalErr
+}
+
 func (f *fakeRex) CloseBlock(unit, block string, _ time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -174,15 +220,14 @@ func newRexManager(t *testing.T, rex *fakeRex) (*Manager, *rexUnits) {
 	return manager, units
 }
 
-// A terminal goes to rex once rex is ready; a pipe exec, an exec with a
-// terminal that is not the terminal layer's (it is only ever attached to),
-// or any exec while rex is not ready, stays on the shim.
+// An exec with a terminal goes to rex once rex is ready; a pipe exec, or any
+// exec while rex is not ready, stays on the shim.
 func TestPlaceRun(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
 
-	terminal, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Rows: 30, Cols: 90, Terminal: true})
+	terminal, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Rows: 30, Cols: 90})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,19 +241,12 @@ func TestPlaceRun(t *testing.T) {
 	if pipe.Runtime != RuntimeShim || len(units.starts) != 1 {
 		t.Fatalf("pipe: %s, %d shim starts", pipe.Runtime, len(units.starts))
 	}
-	attached, err := manager.Create(ctx, CreateRequest{Shell: true, TTY: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if attached.Runtime != RuntimeShim || len(units.starts) != 2 {
-		t.Fatalf("an exec only attached to: %s, %d shim starts", attached.Runtime, len(units.starts))
-	}
 	rex.ready = false
-	shim, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	shim, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shim.Runtime != RuntimeShim || len(units.starts) != 3 {
+	if shim.Runtime != RuntimeShim || len(units.starts) != 2 {
 		t.Fatalf("terminal without rex: %s, %d shim starts", shim.Runtime, len(units.starts))
 	}
 
@@ -230,9 +268,6 @@ func TestPlaceRun(t *testing.T) {
 	if got.Title != "live title" || got.Runtime != RuntimeRex || got.BlockID != started.BlockID {
 		t.Fatalf("got %+v", got)
 	}
-	if err := manager.Attach(ctx, httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/", nil), terminal.ID, false); !errors.Is(err, ErrNoAttach) {
-		t.Fatalf("attach: %v", err)
-	}
 }
 
 // Two starts of one run open one block: the second waits for the first and
@@ -241,7 +276,7 @@ func TestStartRexOnce(t *testing.T) {
 	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1)}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +306,7 @@ func TestStartRexOnce(t *testing.T) {
 func TestStartRexTypesStartupCommand(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, _ := newRexManager(t, rex)
-	created, err := manager.Create(context.Background(), CreateRequest{Shell: true, StartupCommand: []string{"claude", "--resume"}, TTY: true, Terminal: true})
+	created, err := manager.Create(context.Background(), CreateRequest{Shell: true, StartupCommand: []string{"claude", "--resume"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,14 +325,14 @@ func TestStartRexFailures(t *testing.T) {
 	rex := &fakeRex{ready: true, notRun: &code}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"nope"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"nope"}, TTY: true})
 	started, err := manager.Start(ctx, created.ID)
 	if err != nil || started.Status != StatusFailed || started.ExitCode == nil || *started.ExitCode != 127 || started.StartedAt != nil {
 		t.Fatalf("not runnable: %+v, %v", started, err)
 	}
 
 	rex.notRun, rex.fail = nil, errors.New("rex went away")
-	created, _ = manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ = manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	started, err = manager.Start(ctx, created.ID)
 	if err == nil || started.Status != StatusFailed {
 		t.Fatalf("failed launch: %+v, %v", started, err)
@@ -313,7 +348,7 @@ func TestStopAndRelaunchRex(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	started, err := manager.Start(ctx, created.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -330,7 +365,7 @@ func TestStopAndRelaunchRex(t *testing.T) {
 	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
 		t.Fatal(err)
 	}
-	relaunched, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Rows: 10, Cols: 20, Terminal: true})
+	relaunched, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Rows: 10, Cols: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +393,7 @@ func TestStopDuringARexLaunchStands(t *testing.T) {
 	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1)}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +445,7 @@ func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
 	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1)}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +496,7 @@ func TestStopThatFailsARexLaunchStands(t *testing.T) {
 	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1), fail: errors.New("launcher went away")}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +539,7 @@ func TestRexStartupCommandFailureLeavesTheRun(t *testing.T) {
 			rex := &fakeRex{ready: true, typeErrs: tc.errs}
 			manager, _ := newRexManager(t, rex)
 			ctx := context.Background()
-			created, err := manager.Create(ctx, CreateRequest{Shell: true, StartupCommand: []string{"claude"}, TTY: true, Terminal: true})
+			created, err := manager.Create(ctx, CreateRequest{Shell: true, StartupCommand: []string{"claude"}, TTY: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -561,7 +596,7 @@ func containsString(values []string, want string) bool {
 func TestStartRexStopsWhatAnEarlierStartLeft(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
-	created, _ := manager.Create(context.Background(), CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(context.Background(), CreateRequest{Command: []string{"bash"}, TTY: true})
 	if _, err := manager.Start(context.Background(), created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +614,7 @@ func TestEndedRexRunIsRefused(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if _, err := manager.Start(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -637,7 +672,7 @@ func TestAWaitOnARunLostMeanwhileIsRefused(t *testing.T) {
 			rex := &fakeRex{ready: true}
 			manager, _ := newRexManager(t, rex)
 			ctx := context.Background()
-			created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+			created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 			if _, err := manager.Start(ctx, created.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -673,7 +708,7 @@ func TestStartSurvivesAnInFlightUnitObservation(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +732,7 @@ func TestALostRecordIsNotRevivedByItsLiveScope(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +760,7 @@ func TestStopOutlastedByARelaunchStopsTheNewUnit(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if _, err := manager.Start(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -752,7 +787,7 @@ func TestStopOutlastedByARelaunchStopsTheNewUnit(t *testing.T) {
 			units.hold = nil
 			units.mu.Unlock()
 			rex.ready = false
-			got, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Terminal: true})
+			got, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID})
 			if err != nil {
 				t.Error(err)
 			}
@@ -784,7 +819,7 @@ func TestObservingAnEndedRexRunRetiresItInTheBackground(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	started, err := manager.Start(ctx, created.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -835,7 +870,7 @@ func TestStopDuringAShimRelaunchStands(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if _, err := manager.Start(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -853,7 +888,7 @@ func TestStopDuringAShimRelaunchStands(t *testing.T) {
 		}
 	}
 	units.mu.Unlock()
-	relaunched, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Terminal: true})
+	relaunched, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -887,7 +922,7 @@ func TestDeleteDuringAShimRelaunchStopsItsUnit(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
-	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if _, err := manager.Start(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -909,7 +944,7 @@ func TestDeleteDuringAShimRelaunchStopsItsUnit(t *testing.T) {
 		units.mu.Unlock()
 	}
 	units.mu.Unlock()
-	if _, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Terminal: true}); !errors.Is(err, ErrNotFound) {
+	if _, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("relaunch of a deleted exec: %v", err)
 	}
 	units.mu.Lock()
