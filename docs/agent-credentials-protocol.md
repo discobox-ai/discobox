@@ -258,10 +258,13 @@ string
   (`/repos/acme/**` also allows `/Repos/ACME/...`). Trailing dots and spaces
   count, so `/admin/**` does not allow `/admin./x`. Absent is any path. A
   `:port` in a host is dropped, so a host is every port of it.
-  A request is held to every way an upstream may read its path, such as
-  decoded or not, with `;` parameters dropped, decoded twice, with `\` as
-  `/`, or with its dot segments resolved first, in every order. One whose path is longer than **16 KiB**, or reads
-  too many ways, carries no credential.
+  A request is held to the ways upstreams read its path before routing it,
+  such as decoded or not, with `;` parameters dropped, decoded twice, with
+  `\` as `/`, converted with a Windows code page's best fit, or with its dot
+  segments resolved first, in every order. Every reading has its dot
+  segments resolved, so `/admin/../public/x` is matched as `/public/x`. One
+  whose path is longer than **16 KiB**, or reads too many ways, carries no
+  credential.
 - `graphql=OPS[:FIELDS]`: the GraphQL operation types allowed (`query`,
   `mutation`, `subscription`, comma-separated), and optionally the root fields
   every operation may select, each optionally ending in `*`. The document is

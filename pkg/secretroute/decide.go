@@ -72,7 +72,7 @@ const methodOverrideParam = "_method"
 // segments resolved, so a request cannot step out of the path it names
 // (/mcp/readonly/../write is /mcp/write). The first is the path decoded. A
 // request is held to every reading, and the proxy cannot tell how the
-// upstream reads a path, so one is read every way an upstream might:
+// upstream reads a path, so one is read the ways upstreams are known to:
 //
 //   - An encoded "/" is data to a server that routes on the path as sent and a
 //     separator to one that decodes it first, so a path holding one is also
@@ -88,9 +88,8 @@ const methodOverrideParam = "_method"
 // Each of those is also read as servers that normalize a path further
 // before routing it would (pathSteps): a second decoding (IIS), IIS's %uXXXX
 // escapes, overlong UTF-8 for an ASCII byte read as that byte (old IIS and
-// Tomcat), a fullwidth form and a character Windows' best-fit conversion
-// turns into a separator, dot, ";", "%" or space read as that ASCII ("．",
-// "／", "％２ｆ", "¥"), "\" read as a separator (IIS, ASP.NET), each
+// Tomcat), Windows' best-fit conversion under any code page (bestFitASCII:
+// "．", "／", "％２ｆ", "¥", "%φ2"), "\" read as a separator (IIS, ASP.NET), each
 // segment's ";" parameters removed (servlet containers), the path cut at its
 // first NUL (C strings), a segment of dots and spaces alone read as Windows
 // reads it (".. " is "..", "..." is dropped), and dot segments resolved (a
@@ -116,9 +115,10 @@ const methodOverrideParam = "_method"
 // Not read: NTFS alternate streams (::$DATA) and 8.3 short names (ADMINI~1),
 // which name a file only the upstream's disk can resolve; a segment of three
 // or more dots as "..", which Windows drops instead: no server is known to
-// make either; and best-fit mappings outside the fullwidth forms to
-// anything but a separator, a dot, a ";", a "%" or a space, but where they
-// finish an escape: anywhere else they cannot move a path.
+// make either; a best-fit mapping to a hex digit or "u" outside an escape,
+// or to any other ASCII, which cannot move a path; and a path with its dot
+// segments left as sent, for an upstream that routes without resolving
+// them.
 //
 // A URL that does not parse has the root path. A path longer than pathLimit,
 // or one whose readings past its base readings (four, each as read and with
@@ -210,7 +210,7 @@ const pathLimit = 16 << 10
 // decision costs: each reading is taken through every step once and matched
 // against every list. An ordinary path reads a few ways; one past the bound
 // carries no credential. A long path reaches it in a few readings; a short
-// one can read hundreds of ways, each as short as it.
+// one can read thousands of ways, each as short as it.
 const readingBytes = 256 << 10
 
 // limitedPath is the escaped path every reading of a request's path is built
@@ -248,7 +248,8 @@ var pathSteps = []func(string) string{
 	decodedAgain,
 	percentUDecoded,
 	overlongASCII,
-	bestFitASCII,
+	func(p string) string { return bestFitASCII(p, false) },
+	func(p string) string { return bestFitASCII(p, true) },
 	backslashSeparated,
 	withoutPathParams,
 	cutAtNUL,
@@ -296,33 +297,55 @@ func percentUDecoded(p string) string {
 // page before routing it does, with Windows' best-fit conversion: each
 // fullwidth form (U+FF01 to U+FF5E) as the ASCII it is the wide form of, so
 // "．．／" is "../" and "％２ｆ" an escape a second decoding reads as "/", and
-// each character in bestFit as the separator, dot, ";", "%" or space it
-// becomes. Which of bestFit a server makes depends on its code page (¥ is
-// "\" under cp932 only), so all are read: reading one the upstream's code
-// page does not make refuses a path, never lets one out.
+// each character in bestFitMoves or bestFitObserved as the separator, dot,
+// ";", "%" or space it becomes. Which of them a server makes depends on its
+// code page (¥ is "\" under cp932 only), so all are read: reading one the
+// upstream's code page does not make refuses a path, never lets one out.
 //
-// Best-fit also turns most other characters into the ASCII letter or digit
-// they are drawn from (Ē is E, ² is 2), which moves a path only where it
+// Best-fit also turns other characters into an ASCII letter or digit (φ is
+// f under cp1252, ٢ is 2 under cp1256), which moves a path only where it
 // finishes an escape: after a "%", the two hex digits, or a "u" and four, are
-// each read as the ASCII their compatibility decomposition starts with
-// (escapeASCII). Elsewhere they are left as they are, so a route naming
-// /docs/café still matches its own requests. Bytes that are not UTF-8 are
-// kept as they are.
-func bestFitASCII(p string) string {
+// each read as bestFitEscapes has it or, for a character the published
+// tables leave out, as the ASCII its compatibility decomposition starts with
+// (escapeASCII: ② is 2, Ⓐ is A). Where code pages disagree (₁ is 1 under
+// cp1252 and 0 under cp1254), alternate picks the second: the generator
+// splits the code pages into two groups, one making every first choice and
+// the other every second, and refuses tables it cannot split, so the
+// reading of a path converted with any one code page is one of the two. Elsewhere they
+// are left as they are, so a route naming /docs/café still matches its own
+// requests. Bytes that are not UTF-8 are kept as they are.
+func bestFitASCII(p string, alternate bool) string {
+	if !hasNonASCII(p) {
+		return p
+	}
 	var b strings.Builder
-	copied := 0  // p[:copied] is in b once anything maps
-	escape := -1 // characters of an escape still to come after a "%", or -1
+	copied := 0    // p[:copied] is in b once anything maps
+	escape := -1   // characters of an escape still to come after a "%", or -1
+	chose := false // whether alternate picked a second choice
 	for i := 0; i < len(p); {
 		r, size := rune(p[i]), 1
 		if r >= utf8.RuneSelf {
 			r, size = utf8.DecodeRuneInString(p[i:])
 		}
-		ascii, ok := bestFit[r]
+		var ascii byte
+		var ok bool
+		if r >= utf8.RuneSelf {
+			if ascii, ok = bestFitMoves[r]; !ok {
+				ascii, ok = bestFitObserved[r]
+			}
+		}
 		if 0xFF01 <= r && r <= 0xFF5E {
 			ascii, ok = byte(r-0xFF01+'!'), true
 		}
 		if !ok && escape > 0 && r >= utf8.RuneSelf {
-			ascii, ok = escapeASCII(r)
+			if choices := bestFitEscapes[r]; choices != "" {
+				ascii, ok = choices[0], true
+				if alternate && len(choices) > 1 {
+					ascii, chose = choices[1], true
+				}
+			} else {
+				ascii, ok = escapeASCII(r)
+			}
 		}
 		c := ascii
 		if !ok && r < utf8.RuneSelf {
@@ -345,15 +368,25 @@ func bestFitASCII(p string) string {
 		}
 		i += size
 	}
-	if copied == 0 {
+	if copied == 0 || alternate && !chose {
 		return p
 	}
 	b.WriteString(p[copied:])
 	return b.String()
 }
 
+func hasNonASCII(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if p[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
+}
+
 // escapeASCII is the ASCII hex digit or "u" a character's compatibility
-// decomposition starts with (², Ē, Ć), as best-fit reads it, or false.
+// decomposition starts with (② is 2, Ⓐ is A), for one the published tables
+// leave out, or false.
 func escapeASCII(r rune) (byte, bool) {
 	var buf [utf8.UTFMax]byte
 	n := utf8.EncodeRune(buf[:], r)
@@ -367,29 +400,21 @@ func escapeASCII(r rune) (byte, bool) {
 	return 0, false
 }
 
-// bestFit are the characters outside the fullwidth forms that best-fit
-// conversions are known to turn into a path separator, a dot, a ";", a "%"
-// or a space (Orange Tsai and splitline's WorstFit, 2025), with the ASCII
-// each becomes. A space counts because Windows drops a segment's trailing
-// spaces, so ".. " is "..".
-var bestFit = map[rune]byte{
-	'\u00A5': '\\', // ¥, cp932
-	'\u20A9': '\\', // ₩, cp949
-	'\u2216': '\\', // ∖ set minus
-	'\uFE68': '\\', // ﹨ small reverse solidus
-	'\u2215': '/',  // ∕ division slash
-	'\u2044': '/',  // ⁄ fraction slash
-	'\u2024': '.',  // ․ one dot leader
-	'\uFE52': '.',  // ﹒ small full stop
-	'\u037E': ';',  // ; Greek question mark
-	'\uFE54': ';',  // ﹔ small semicolon
-	'\uFE6A': '%',  // ﹪ small percent sign
-	'\u00A0': ' ',  // no-break space
-	'\u2000': ' ', '\u2001': ' ', '\u2002': ' ', '\u2003': ' ', '\u2004': ' ', '\u2005': ' ',
-	'\u2006': ' ', '\u2007': ' ', '\u2008': ' ', '\u2009': ' ', '\u200A': ' ', // en quad to hair space
+// bestFitObserved are characters best-fit conversions are known to turn
+// into a path separator, a dot, a ";", a "%" or a space that the tables
+// bestFitMoves is generated from leave out (Orange Tsai and splitline's
+// WorstFit, 2025), with the ASCII each becomes. A space counts because
+// Windows drops a segment's trailing spaces, so ".. " is "..".
+var bestFitObserved = map[rune]byte{
+	'\uFE68': '\\',                                             // ﹨ small reverse solidus
+	'\u2024': '.',                                              // ․ one dot leader
+	'\uFE52': '.',                                              // ﹒ small full stop
+	'\uFE54': ';',                                              // ﹔ small semicolon
+	'\uFE6A': '%',                                              // ﹪ small percent sign
+	'\u00A0': ' ',                                              // no-break space
+	'\u2007': ' ', '\u2008': ' ', '\u2009': ' ', '\u200A': ' ', // figure space to hair space
 	'\u202F': ' ', // narrow no-break space
 	'\u205F': ' ', // medium mathematical space
-	'\u3000': ' ', // ideographic space
 }
 
 // decodedAgain decodes every valid escape in an already decoded path, and

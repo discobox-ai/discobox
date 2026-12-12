@@ -59,6 +59,8 @@
   older than fourteen days),
   `discobox-vm-pins` (the release's refusal of a pool VM guest or kernel pin older
   than `vm-image/`),
+  `discobox-bestfit` (`pkg/secretroute`'s best-fit table, from Microsoft's
+  published Windows best-fit tables),
   `discobox-adr-index` (the ADR index, printed from `docs/adr`'s files, and the
   check that each ADR has the heading and Status line it reads, a heading ID
   matching its file name and unique, and no dead relative links).

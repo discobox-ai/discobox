@@ -1463,6 +1463,11 @@ tasks:
       # So is the CLI's, from clientconfig.Config.
       - cd cli && go generate ./...
 
+  generate:bestfit:
+    desc: Regenerate pkg/secretroute's best-fit table from Microsoft's published tables (fetches them, so it is not part of generate)
+    cmds:
+      - go run ./internal/cmd/discobox-bestfit
+
   generate:verify:
     desc: Fail when a generated file is stale
     # Dagger ran the generators as checks; this is what replaces that
