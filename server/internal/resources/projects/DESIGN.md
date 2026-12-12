@@ -19,6 +19,11 @@ flag the `default` alias resolves.
   admits them to the project their assertion names, and set-default refuses
   them, since their `default` is that project and the flag is a column the
   project's other members share.
+- A peer enrolled in a project (ADR 26-12-09-609 §4) is held the same way, by
+  its enrollment rather than a member row: listing answers its one project,
+  set-default refuses it, and creating a project is refused to it by
+  `auth.AuthenticatedAuthorizer`, since a project's admin holds that project
+  and no more.
 - A project is addressed by ID. Its name is the only human-facing handle, and
   is unique per owner (`idx_project_owner_name`) so clients can resolve it
   unambiguously; create and rename check it first to report a conflict rather
@@ -45,7 +50,8 @@ flag the `default` alias resolves.
 - `DeleteProject` refuses the default project and any project still holding
   sandboxes or pools; those own runtime that has to drain through its own
   reconcilers. Once empty, `store.DeleteProject` removes the project's own
-  configuration rows, including enrolled SSH keys, in one transaction. The
+  configuration rows, including enrolled SSH keys and the peers enrolled in
+  it, in one transaction. The
   store checks the default flag and remaining project references in that
   transaction. The service reports a blocker as a 409 conflict.
 - `Project.HarnessChangesExplained` records that the console has explained saving

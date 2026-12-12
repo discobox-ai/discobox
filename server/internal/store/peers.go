@@ -55,27 +55,30 @@ func (s *Store) ListPeers(ctx context.Context) ([]model.Peer, error) {
 	return out, err
 }
 
-// PeerExists reports whether a peer is enrolled. It is the admission path's
-// question, so it is an exact primary-key lookup and never a prefix match:
-// admitting a peer whose ID merely starts like an enrolled one would admit a
-// different identity.
+// EnrolledPeer returns a peer's enrollment, and whether it is enrolled. It is
+// the admission path's question, and the authenticator's, which builds the
+// peer's principal from the row (ADR 26-12-09-609 §2), so it is an exact
+// primary-key lookup and never a prefix match: admitting a peer whose ID
+// merely starts like an enrolled one would admit a different identity.
 //
 // It takes the identity rather than a string, and derives the stored form
 // itself. A string parameter invited exactly one bug, and got it: admission
 // passed the display form while rows are keyed on the compact one, so every
 // peer enrolled through the API was refused at the gate with the API insisting
 // it was enrolled. Types are what stop the two spellings meeting.
-func (s *Store) PeerExists(ctx context.Context, peer endpoint.IrohID) (bool, error) {
-	id := peer.Key()
+func (s *Store) EnrolledPeer(ctx context.Context, peer endpoint.IrohID) (model.Peer, bool, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {
-		return false, err
+		return model.Peer{}, false, err
 	}
-	var count int64
-	if err := read.Model(&model.Peer{}).Where("id = ?", id).Count(&count).Error; err != nil {
-		return false, err
+	var out []model.Peer
+	if err := read.Where("id = ?", peer.Key()).Limit(1).Find(&out).Error; err != nil {
+		return model.Peer{}, false, err
 	}
-	return count > 0, nil
+	if len(out) == 0 {
+		return model.Peer{}, false, nil
+	}
+	return out[0], true, nil
 }
 
 // DeletePeer revokes an enrollment by its full endpoint ID or a unique

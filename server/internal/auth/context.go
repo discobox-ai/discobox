@@ -31,7 +31,12 @@ type Principal struct {
 	// IrohPeer is the enrolled iroh identity a user principal was
 	// authenticated by (IrohPeerAuthenticator), when it was. Empty otherwise.
 	IrohPeer string
-	Scopes   []string
+	// Role is what a peer enrolled in a project may do there (ADR
+	// 26-12-09-609 §3), as the user its enrollment names, in ProjectID. Empty
+	// for every other principal, including a peer enrolled on the whole
+	// server, which acts as the default user.
+	Role   model.PeerRole
+	Scopes []string
 }
 
 type irohPeerKey struct{}
@@ -81,6 +86,7 @@ func WithPrincipal(ctx context.Context, principal Principal) context.Context {
 	principal.ProjectID = strings.TrimSpace(principal.ProjectID)
 	principal.Issuer = strings.TrimSpace(principal.Issuer)
 	principal.IrohPeer = strings.TrimSpace(principal.IrohPeer)
+	principal.Role = model.PeerRole(strings.TrimSpace(string(principal.Role)))
 	principal.Scopes = normalizeScopes(principal.Scopes)
 	return context.WithValue(ctx, principalKey{}, principal)
 }
@@ -118,6 +124,28 @@ func ActingUserID(ctx context.Context) (string, error) {
 // for (see Issuer), rather than one this server authenticated itself.
 func (p Principal) Asserted() bool {
 	return p.Type == PrincipalTypeUser && p.Issuer != ""
+}
+
+// NamedPeer reports whether the principal is a peer enrolled in a project,
+// acting there as the user its enrollment names (ADR 26-12-09-609 §2): its
+// project is decided by its enrollment, never by member rows.
+func (p Principal) NamedPeer() bool {
+	return p.Type == PrincipalTypeUser && p.Role != "" && strings.HasPrefix(p.UserID, model.PeerUserIDPrefix)
+}
+
+// ProjectBound reports whether the principal acts in one project its
+// credential names, rather than in what its membership reaches: a person
+// discobot asserted, or a peer enrolled in a project. Such a principal holds
+// no part of the server beyond the read-only catalogs.
+func (p Principal) ProjectBound() bool {
+	return p.Asserted() || p.NamedPeer()
+}
+
+// Limited reports whether the principal holds a role narrower than its
+// project: a viewer or a member peer (ADR 26-12-09-609 §3). What such a
+// principal is sent is narrowed as a discobox's is.
+func (p Principal) Limited() bool {
+	return p.Type == PrincipalTypeUser && (p.Role == model.PeerRoleViewer || p.Role == model.PeerRoleMember)
 }
 
 // HasScope reports whether the principal carries the requested authorization
@@ -176,10 +204,11 @@ func ActorFromContext(ctx context.Context) string {
 	return principal.Actor()
 }
 
-// DirectUser returns the person this server authenticated itself. A pool
-// agent, a sandbox, and a person another service vouches for (Asserted) are
-// not one.
+// DirectUser returns the person this server authenticated itself, holding
+// the whole server: the default user, however it arrived. A pool agent, a
+// sandbox, a person another service vouches for (Asserted), and a peer
+// enrolled in one project (ADR 26-12-09-609 §4) are not one.
 func DirectUser(ctx context.Context) (Principal, bool) {
 	p, ok := PrincipalFromContext(ctx)
-	return p, ok && p.Type == PrincipalTypeUser && p.UserID != "" && !p.Asserted()
+	return p, ok && p.Type == PrincipalTypeUser && p.UserID != "" && !p.ProjectBound() && !p.Limited()
 }

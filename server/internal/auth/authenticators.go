@@ -13,6 +13,8 @@ import (
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
+	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -188,9 +190,10 @@ func (a DiscobotAuthenticator) Authenticate(r *http.Request) (Principal, bool, e
 }
 
 // IrohAdmission is the enrolled-peer gate an iroh connection was admitted by
-// (irohd.Admission): authorized_ids and the managed enrollments.
+// (irohd.Admission): authorized_ids and the managed enrollments. Enrollment
+// answers what the peer is enrolled as, or why it is refused.
 type IrohAdmission interface {
-	Authorize(ctx context.Context, peer endpoint.IrohID) error
+	Enrollment(ctx context.Context, peer endpoint.IrohID) (model.Peer, error)
 	// Hold registers a request peer holds open and returns the context to
 	// serve it with, which ends once the peer is no longer authorized;
 	// release is called when the request ends (HoldIrohPeerRequests).
@@ -209,9 +212,13 @@ type IrohAdmission interface {
 // rather than passed on, since the next authenticator may be the default
 // user.
 //
-// An enrolled peer is the operator's own client and acts as the default user
-// (ADR 0095 §1), with IrohPeer recording which one. It is what lets the CLI
-// reach a server that requires authentication (authRequired) over iroh.
+// The principal is what the enrollment names (ADR 26-12-09-609 §2). One on
+// the whole server is the operator's own client and acts as the default user
+// with every scope (ADR 0095 §1): what every enrollment made before roles
+// existed is, and what authorized_ids grants. It is what lets the CLI reach a
+// server that requires authentication (authRequired) over iroh. One in a
+// project acts as its user (model.Peer.UserID), there, with its role, and
+// holds every scope only as an admin.
 type IrohPeerAuthenticator struct {
 	Admission IrohAdmission
 	UserID    string
@@ -225,15 +232,60 @@ func (a IrohPeerAuthenticator) Authenticate(r *http.Request) (Principal, bool, e
 	if a.Admission == nil {
 		return Principal{}, false, errors.New("this server has no iroh enrollments to check the peer against")
 	}
-	if err := a.Admission.Authorize(r.Context(), peer); err != nil {
+	enrolled, err := a.Admission.Enrollment(r.Context(), peer)
+	if err != nil {
 		return Principal{}, false, fmt.Errorf("iroh peer %s refused: %w", peer.Short(), err)
 	}
-	return Principal{
-		Type:     PrincipalTypeUser,
-		UserID:   a.UserID,
-		IrohPeer: peer.String(),
-		Scopes:   []string{ScopeAll},
-	}, true, nil
+	// The peers service enrolls a user exactly when it enrolls a project,
+	// and a role always; a row that says otherwise is refused rather than
+	// read generously, since reading it as the operator's would hand out the
+	// whole server.
+	if !enrolled.Role.Valid() || (enrolled.User == "") != (enrolled.ProjectID == "") {
+		return Principal{}, false, fmt.Errorf("iroh peer %s refused: its enrollment's role %q, user %q and project %q do not go together", peer.Short(), enrolled.Role, enrolled.User, enrolled.ProjectID)
+	}
+	if enrolled.ProjectID == "" {
+		if enrolled.Role != model.PeerRoleAdmin {
+			return Principal{}, false, fmt.Errorf("iroh peer %s refused: only an admin is enrolled on the whole server", peer.Short())
+		}
+		return Principal{
+			Type:     PrincipalTypeUser,
+			UserID:   a.UserID,
+			IrohPeer: peer.String(),
+			Scopes:   []string{ScopeAll},
+		}, true, nil
+	}
+	principal := Principal{
+		Type:      PrincipalTypeUser,
+		UserID:    enrolled.UserID(),
+		ProjectID: enrolled.ProjectID,
+		IrohPeer:  peer.String(),
+		Role:      enrolled.Role,
+	}
+	principal.Scopes = PeerRoleScopes(enrolled.Role)
+	return principal, true, nil
+}
+
+// PeerRoleScopes is the scopes a project-enrolled peer holds (ADR
+// 26-12-09-609 §3): every scope as an admin, and for a viewer or a member the
+// agent scopes its routes ask of the box they reach (the sandboxes service's
+// authorizeRequestedScopes) and no more. PeerRoleAuthorizer decides which
+// routes and which boxes; these keep the service's own check meaning
+// something: a viewer that reached a write route by mistake still holds no
+// write scope to use it.
+func PeerRoleScopes(role model.PeerRole) []string {
+	read := []string{poolagentauth.ScopeSandboxRead, poolagentauth.ScopeExecRead, poolagentauth.ScopeFilesRead}
+	switch role {
+	case model.PeerRoleAdmin:
+		return []string{ScopeAll}
+	case model.PeerRoleViewer:
+		return read
+	case model.PeerRoleMember:
+		return append(read,
+			poolagentauth.ScopeSandboxWrite, poolagentauth.ScopeSandboxHTTP,
+			poolagentauth.ScopeExecWrite, poolagentauth.ScopeFilesWrite,
+			poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUDPConnect)
+	}
+	return nil
 }
 
 // DefaultUserAuthenticator authenticates every request as the configured user.

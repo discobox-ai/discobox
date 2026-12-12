@@ -108,7 +108,7 @@ func TestRunGivesItsBindings(t *testing.T) {
 	if !strings.Contains(out.String(), runJSONSandboxID) {
 		t.Fatalf("output = %q, want the created discobox", out.String())
 	}
-	if !strings.Contains(errOut.String(), "SSH config not synced: a discobox can't enroll SSH keys; the new discobox is unaffected") {
+	if !strings.Contains(errOut.String(), "SSH config not synced: this caller can't enroll SSH keys (a discobox, a viewer or a member can't); the new discobox is unaffected") {
 		t.Fatalf("stderr = %q, want the skipped sync noted as expected", errOut.String())
 	}
 }

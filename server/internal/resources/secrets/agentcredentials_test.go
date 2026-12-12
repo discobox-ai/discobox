@@ -624,3 +624,41 @@ func newAgentCredentialService(t *testing.T, dsns ...string) (*resourcesecrets.S
 	st := store.New(db.Write, db.Read)
 	return resourcesecrets.NewService(st, testMember(t, db.Write)), st
 }
+
+// A peer enrolled as its project's admin answers a request as its own user,
+// and that user is what the request and the binding it made record (ADR
+// 26-12-09-609 §2), never the server's default user.
+func TestAPeersApprovalRecordsItsUser(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newAgentCredentialService(t)
+	svc.SetSecretHolders(&sentinelMarks{})
+	secret := createBearerSecret(ctx, t, svc)
+	req := createAgentRequest(ctx, t, svc)
+
+	asPeer := auth.WithPrincipal(context.Background(), auth.Principal{
+		Type: auth.PrincipalTypeUser, UserID: "peer:pat", ProjectID: "project-1",
+		Role: model.PeerRoleAdmin, IrohPeer: "d1-pat", Scopes: []string{auth.ScopeAll},
+	})
+	approved, err := svc.ApproveSecretRequest(asPeer, "project-1", req.ID, approveUse(secret.Name))
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if approved.DecidedBy != "peer:pat" {
+		t.Fatalf("decidedBy = %q, want the peer's user", approved.DecidedBy)
+	}
+	binding, err := st.SecretBindingByExactID(ctx, "project-1", approved.Use.BindingID)
+	if err != nil {
+		t.Fatalf("read binding: %v", err)
+	}
+	if binding.CreatedBy != "peer:pat" {
+		t.Fatalf("binding createdBy = %q, want the peer's user", binding.CreatedBy)
+	}
+	// The binding's history, which the audit routes read, names it too.
+	events, err := st.ListSecretBindingEvents(ctx, "project-1", store.SecretBindingEventFilter{BindingID: binding.ID})
+	if err != nil {
+		t.Fatalf("read binding history: %v", err)
+	}
+	if len(events) == 0 || events[len(events)-1].Event != "created" || events[len(events)-1].Actor != "peer:pat" {
+		t.Fatalf("binding history = %+v, want its creation by the peer's user", events)
+	}
+}

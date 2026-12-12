@@ -253,6 +253,9 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		}
 		createdBySandboxID = &principal.SandboxID
 	}
+	if err := refuseMemberAuthority(ctx, input); err != nil {
+		return nil, err
+	}
 	sandboxID, err := id.New(id.PrefixSandbox)
 	if err != nil {
 		return nil, err

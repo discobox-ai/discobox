@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
 // enrollments is a peer store whose enrollments change under a running gate,
@@ -18,10 +19,13 @@ type enrollments struct {
 	err      error
 }
 
-func (e *enrollments) PeerExists(_ context.Context, peer endpoint.IrohID) (bool, error) {
+func (e *enrollments) EnrolledPeer(_ context.Context, peer endpoint.IrohID) (model.Peer, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.enrolled[peer], e.err
+	if !e.enrolled[peer] {
+		return model.Peer{}, false, e.err
+	}
+	return model.Peer{ID: peer.Key(), Role: model.PeerRoleAdmin}, true, e.err
 }
 
 func (e *enrollments) set(peer endpoint.IrohID, enrolled bool, err error) {

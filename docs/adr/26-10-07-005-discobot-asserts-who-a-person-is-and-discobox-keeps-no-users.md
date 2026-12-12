@@ -1,6 +1,8 @@
 # 26-10-07-005 — discobot asserts who a person is, and discobox keeps no users
 
-- **Status**: Accepted
+- **Status**: Accepted. §1 narrowed by
+  [26-12-09-609](26-12-09-609-an-enrolled-peer-acts-as-a-named-user-in-one-project-with-a-role.md):
+  an enrollment names the user a peer acts as, its project and its role.
 - **Date**: 2026-10-07
 - **Relates to**: [ADR 0011](0011-oauth-secrets-refresh-server-side-on-resolve.md),
   whose server-side refresh this keeps and extends with a client secret;

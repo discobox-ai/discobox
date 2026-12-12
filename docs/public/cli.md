@@ -2233,26 +2233,47 @@ Aliases: peers.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for peer Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox admin peer add
 
 ~~~~text
-Enroll a peer, permitting it to connect to this server.
+Enroll a peer, permitting it to connect to this server, and say what it may do.
 
 With no argument, this machine's own ID is enrolled — what `discobox admin
 peer id` prints — which is the usual shape of the first enrollment, run on the
-server host over its local socket. After that, an enrolled client can enroll
-the next one remotely.
+server host over its local socket with --role admin. After that, an enrolled
+admin of the whole server can enroll the next one remotely.
 
-An enrolled ID authenticates as this server's default user and reaches
-everything that user reaches. It is not scoped to a project.
+--role is required:
+  viewer  lists and reads the project's discoboxes: their terminals' output,
+          services, logs and files. It creates nothing, types into nothing,
+          and sees no secret.
+  member  is a viewer that also creates discoboxes and uses the ones it
+          created: their terminals, files, power, ports and source. It uses
+          no other user's discobox, and binds or approves no secret.
+  admin   holds everything in its project. With no --in-project, it holds the
+          whole server and acts as its default user: what every enrollment
+          made before roles existed is.
+
+A viewer or a member names the user it acts as (--user) and the project it
+acts in (--in-project); so does an admin of one project. What a peer creates or
+answers is recorded as that user's, and peers naming the same user act as one.
+Only an admin of the whole server enrolls or revokes peers. To change what a
+peer may do, remove it and enroll it again.
 ~~~~
 
 ```text
-discobox admin peer add [PEER_ID] [flags]
+discobox admin peer add [PEER_ID] --role viewer|member|admin [--user NAME --in-project PROJECT] [flags]
+```
+
+Examples:
+
+```text
+  discobox admin peer add --role admin
+  discobox admin peer add d1-... --role member --user alice --in-project web
+  discobox admin peer add d1-... --role viewer --user bob --in-project web
 ```
 
 | Flag | Type | Default | Description |
@@ -2260,18 +2281,20 @@ discobox admin peer add [PEER_ID] [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for add Value when passed without an argument: true. |
+| --in-project | string |  | The project the peer acts in, by name, ID or "default"; omitted, the whole server (admin only) |
 | --name | string |  | Optional label for the peer |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --role | string |  | What the peer may do: viewer, member or admin (required) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --user | string |  | The user the peer acts as, with --in-project |
 
 ## discobox admin peer id
 
 ~~~~text
 Print this machine's peer ID, generating the identity on first use.
 
-Enroll the printed ID on a server — `discobox admin peer add <id>` there, or in
+Enroll the printed ID on a server — `discobox admin peer add <id> --role <role>` there, or in
 its authorized_ids file — to let this machine reach it. The ID is an address,
 not a secret: it is disclosed to any relay that forwards for it, so enrolling
 it is what grants access, and removing it is what revokes access.
@@ -2288,7 +2311,6 @@ discobox admin peer id [flags]
 | --help, -h | bool | false | help for id Value when passed without an argument: true. |
 | --identity-file | string |  | Path to the iroh identity key (default: the CLI state directory) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
@@ -2313,7 +2335,6 @@ Aliases: list.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -2344,7 +2365,6 @@ Aliases: delete, remove.
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 

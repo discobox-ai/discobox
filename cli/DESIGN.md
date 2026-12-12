@@ -1219,6 +1219,14 @@ is no unset. `create --from` copies an existing project's configuration
 ([ADR 0023](../docs/adr/0023-projects-are-created-by-copy-and-deleted-only-when-empty.md)),
 with `--copy` selecting what comes across and `--copy none` taking nothing.
 
+`discobox admin peer` is server-wide too, and leaves the global `--project`
+out the same way. `peer add` names the project an enrollment is scoped to with
+its own `--in-project`, resolved like `admin project`'s arguments, never with
+the global flag: that says where a command runs and defaults to
+`DISCOBOX_PROJECT`, which, set for everything else a shell runs, must never
+narrow an enrollment. An omitted `--in-project` is the whole server (ADR
+26-12-09-609 §5).
+
 `discobox rm DISCOBOX...` (`internal/cli/rm.go`) is the everyday archive, with
 `delete`, `remove` and `archive` as aliases, and `admin box rm` (aliased the
 same) stays the raw form. Both post the

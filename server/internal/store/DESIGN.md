@@ -304,8 +304,10 @@ credentials as having none.
 Every resource query must use the store-owned GORM handles rather than opening or
 resolving databases itself. Project-owned resources should filter by `project_id`;
 user-owned resources should
-filter by `user_id`. Peers and `server_state` rows are server-wide and carry no
-project scope. `*ByID` lookups (`GetPoolByID`, `GetSandboxByID`,
+filter by `user_id`. `server_state` rows are server-wide and carry no
+project scope. Peers are server-wide records that may name a project
+(`project_id`, empty for the whole server); they are read by ID, never listed
+per project, and `DeleteProject` removes the ones it names. `*ByID` lookups (`GetPoolByID`, `GetSandboxByID`,
 `GetHarnessConfigByID`) skip project scope and are for trusted control-plane
 paths that hold only an ID (agent auth, reconcile dirty IDs).
 

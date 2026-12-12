@@ -850,8 +850,9 @@ by the hand-wired `GET /projects/{projectId}/events` (`internal/server`).
 The store writes the events with each change ([`store/DESIGN.md`](../../store/DESIGN.md#sandbox-events));
 this package owns where a client stands in them (`events.go`):
 
-- A sandbox principal's stream leaves `rejections` out of every event: a
-  refusal names a secret and a host, and is a person's to fix. It is deleted
+- A sandbox principal's stream, and a viewer's or member's peer's (ADR
+  26-12-09-609 §3), leaves `rejections` out of every event: a refusal names a
+  secret and a host, and is for someone who holds the secret to fix. It is deleted
   from the stored JSON, so the rest goes as written
   ([ADR 26-12-02-358](../../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md) §3).
 - `OpenSandboxEvents` takes the client's cursor. None is a replay of the
@@ -991,6 +992,20 @@ project (ADR 26-12-08-382 §6): it needs `--pool` naming another pool, and
 index counts it. The CLI refuses both, and a name the project holds, before it
 stops the discobox. The moved discobox is a new one — a new ID, and no parent
 link, which an archive does not carry — so a parent adopts it again.
+
+## Created by a member
+
+A peer enrolled with the `member` role (ADR 26-12-09-609 §3) creates boxes in
+its project as `peer:<user>`, and is held to the floor a workload is: what it
+creates may not carry authority its creator does not hold (`member.go`). The
+create is checked against the shape of what a member may set
+(`memberCreate`), at every depth of the body's encoding, so a field added to
+the create body, or to a type it nests, is refused to members until it is
+named there (`TestMemberCreateShapeClassifiesEveryField` fails until it is
+classified); egress is not on it, nor are followed skills. Then a non-empty `secrets` or `bindings`, or
+`discoboxApi` set, is refused. Every refusal is a 403. A secret reaches a
+member's box only through a binding an admin made. The routes a member uses on
+the boxes it created, and only those, are `auth.PeerRoleAuthorizer`'s.
 
 ## Created by a discobox
 

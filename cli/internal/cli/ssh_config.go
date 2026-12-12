@@ -205,8 +205,9 @@ func (a *App) writeProjectSSHConfig(ctx context.Context, client *apiclientgen.Cl
 // syncSSHConfigAfterCreate is the sync a create ends with, so that a person can
 // `ssh` to the discobox they just made. A caller the server refuses it (403) —
 // a discobox creating another, which may not enroll a key that would reach
-// every discobox in the project — has no use for it, and the create stands
-// (ADR 26-09-24-630 §4). What it says then is that expected skip, not the
+// every discobox in the project (ADR 26-09-24-630 §4), or a viewer's or
+// member's peer, whose role lists no SSH key route (ADR 26-12-09-609 §3) — has
+// no use for it, and the create stands. What it says then is that expected skip, not the
 // server's authorization error: relayed verbatim, that reads as a failed
 // create. `admin ssh-config --write` calls writeProjectSSHConfig directly:
 // there the sync is what was asked for, and a refusal is its answer.
@@ -214,7 +215,7 @@ func (a *App) syncSSHConfigAfterCreate(ctx context.Context, client *apiclientgen
 	err := a.writeProjectSSHConfig(ctx, client, projectID, "", prompt, notes)
 	var refused *plainStatusError
 	if errors.As(err, &refused) && refused.code == http.StatusForbidden {
-		notes("SSH config not synced: a discobox can't enroll SSH keys; the new discobox is unaffected")
+		notes("SSH config not synced: this caller can't enroll SSH keys (a discobox, a viewer or a member can't); the new discobox is unaffected")
 		return nil
 	}
 	if err != nil {

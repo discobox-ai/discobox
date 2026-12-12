@@ -26,6 +26,9 @@ func (a *App) newPeerCommand() *cobra.Command {
 		Use:     "peer",
 		Aliases: []string{"peers"},
 		Short:   "Manage this machine's peer ID and the peers this server admits",
+		// Enrollments are server-wide; peer add names its project with
+		// --in-project.
+		Annotations: map[string]string{ignoresGlobalFlagsAnnotation: "project"},
 	}
 	cmd.AddCommand(a.newPeerIDCommand())
 	cmd.AddCommand(a.newPeerListCommand())
@@ -40,7 +43,7 @@ func (a *App) newPeerIDCommand() *cobra.Command {
 		Use:   "id",
 		Short: "Print this machine's peer ID",
 		Long: "Print this machine's peer ID, generating the identity on first use.\n\n" +
-			"Enroll the printed ID on a server — `discobox admin peer add <id>` there, or in\n" +
+			"Enroll the printed ID on a server — `discobox admin peer add <id> --role <role>` there, or in\n" +
 			"its authorized_ids file — to let this machine reach it. The ID is an address,\n" +
 			"not a secret: it is disclosed to any relay that forwards for it, so enrolling\n" +
 			"it is what grants access, and removing it is what revokes access.",
@@ -88,36 +91,69 @@ func (a *App) newPeerListCommand() *cobra.Command {
 }
 
 func (a *App) newPeerAddCommand() *cobra.Command {
-	var name string
+	var name, role, user, project string
 	cmd := &cobra.Command{
-		Use:   "add [PEER_ID]",
+		Use:   "add [PEER_ID] --role viewer|member|admin [--user NAME --in-project PROJECT]",
 		Short: "Enroll a peer on this server",
-		Long: "Enroll a peer, permitting it to connect to this server.\n\n" +
+		Long: "Enroll a peer, permitting it to connect to this server, and say what it may do.\n\n" +
 			"With no argument, this machine's own ID is enrolled — what `discobox admin\n" +
 			"peer id` prints — which is the usual shape of the first enrollment, run on the\n" +
-			"server host over its local socket. After that, an enrolled client can enroll\n" +
-			"the next one remotely.\n\n" +
-			"An enrolled ID authenticates as this server's default user and reaches\n" +
-			"everything that user reaches. It is not scoped to a project.",
+			"server host over its local socket with --role admin. After that, an enrolled\n" +
+			"admin of the whole server can enroll the next one remotely.\n\n" +
+			"--role is required:\n" +
+			"  viewer  lists and reads the project's discoboxes: their terminals' output,\n" +
+			"          services, logs and files. It creates nothing, types into nothing,\n" +
+			"          and sees no secret.\n" +
+			"  member  is a viewer that also creates discoboxes and uses the ones it\n" +
+			"          created: their terminals, files, power, ports and source. It uses\n" +
+			"          no other user's discobox, and binds or approves no secret.\n" +
+			"  admin   holds everything in its project. With no --in-project, it holds the\n" +
+			"          whole server and acts as its default user: what every enrollment\n" +
+			"          made before roles existed is.\n\n" +
+			"A viewer or a member names the user it acts as (--user) and the project it\n" +
+			"acts in (--in-project); so does an admin of one project. What a peer creates or\n" +
+			"answers is recorded as that user's, and peers naming the same user act as one.\n" +
+			"Only an admin of the whole server enrolls or revokes peers. To change what a\n" +
+			"peer may do, remove it and enroll it again.",
+		Example: "  discobox admin peer add --role admin\n" +
+			"  discobox admin peer add d1-... --role member --user alice --in-project web\n" +
+			"  discobox admin peer add d1-... --role viewer --user bob --in-project web",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := a.apiClient()
 			if err != nil {
 				return err
 			}
-			var endpointID string
+			peerRole := apiclientgen.CreatePeerBodyRole(strings.TrimSpace(role))
+			if err := peerRole.Validate(); err != nil {
+				return fmt.Errorf("--role is required: viewer, member or admin")
+			}
+			body := &apimodel.CreatePeerBody{Role: apiclientgen.NewOptCreatePeerBodyRole(peerRole)}
 			if len(args) == 1 {
-				endpointID = strings.TrimSpace(args[0])
+				body.PeerId = strings.TrimSpace(args[0])
 			} else {
 				local, err := a.localPeerID(cmd, "")
 				if err != nil {
 					return err
 				}
-				endpointID = local
+				body.PeerId = local
 			}
-			body := &apimodel.CreatePeerBody{PeerId: endpointID}
 			if trimmed := strings.TrimSpace(name); trimmed != "" {
 				body.SetName(apiclientgen.NewOptString(trimmed))
+			}
+			if trimmed := strings.TrimSpace(user); trimmed != "" {
+				body.SetUser(apiclientgen.NewOptString(trimmed))
+			}
+			// Not the root's --project, which says where a command runs and
+			// defaults to DISCOBOX_PROJECT: an enrollment's project is what
+			// it is scoped to, and an environment variable set for
+			// everything else this shell runs must never narrow it.
+			if trimmed := strings.TrimSpace(project); trimmed != "" {
+				projectID, err := a.resolvePeerProject(cmd, client, trimmed)
+				if err != nil {
+					return err
+				}
+				body.SetProjectId(apiclientgen.NewOptString(projectID))
 			}
 			res, err := client.CreatePeer(cmd.Context(), body)
 			if err != nil {
@@ -131,7 +167,30 @@ func (a *App) newPeerAddCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "Optional label for the peer")
+	cmd.Flags().StringVar(&role, "role", "", "What the peer may do: viewer, member or admin (required)")
+	cmd.Flags().StringVar(&user, "user", "", "The user the peer acts as, with --in-project")
+	cmd.Flags().StringVar(&project, "in-project", "", "The project the peer acts in, by name, ID or \"default\"; omitted, the whole server (admin only)")
+	_ = cmd.RegisterFlagCompletionFunc("role", cobra.FixedCompletions([]string{"viewer", "member", "admin"}, cobra.ShellCompDirectiveNoFileComp))
 	return cmd
+}
+
+// resolvePeerProject resolves --in-project, a name, an ID or "default", to the
+// project ID an enrollment records: the server resolves "default" for the
+// caller, and an enrollment must name the project, not the alias.
+func (a *App) resolvePeerProject(cmd *cobra.Command, client *apiclientgen.Client, project string) (string, error) {
+	projectID, err := a.resolveProjectID(cmd.Context(), client, project)
+	if err != nil {
+		return "", err
+	}
+	res, err := client.GetProject(cmd.Context(), apiclientgen.GetProjectParams{ProjectId: projectID})
+	if err != nil {
+		return "", err
+	}
+	resolved, err := expectResponse[apimodel.Project](res)
+	if err != nil {
+		return "", err
+	}
+	return resolved.ID, nil
 }
 
 func (a *App) newPeerRemoveCommand() *cobra.Command {

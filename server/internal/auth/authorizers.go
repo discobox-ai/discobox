@@ -23,6 +23,26 @@ type Authorizer interface {
 	Authorize(*http.Request) (bool, error)
 }
 
+// Authorizers is the server's authorization chain, in the order it runs: the
+// first to admit a request serves it. Its tests run this list, not a copy, so
+// an order that breaks a role fails them.
+func Authorizers(st *store.Store) []Authorizer {
+	return []Authorizer{
+		// First, so a sandbox is held to its role before any authorizer that
+		// admits every authenticated principal.
+		SandboxRoleAuthorizer{Store: st},
+		// Next, and for the same reason: a viewer or member peer is held to
+		// its role before membership or being authenticated admits it. The
+		// authorizers after it refuse such a peer themselves too, so the
+		// order is not the only thing holding it.
+		PeerRoleAuthorizer{Store: st},
+		ProjectAuthorizer{Store: st},
+		PoolRouteAuthorizer{},
+		SSHConnectAuthorizer{},
+		AuthenticatedAuthorizer{},
+	}
+}
+
 // ProjectAuthorizer authorizes user membership for project-scoped routes and
 // resolves /projects/default for downstream handlers.
 type ProjectAuthorizer struct {
@@ -38,19 +58,31 @@ func (a ProjectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if !ok || principal.Type != PrincipalTypeUser || principal.UserID == "" {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
 	}
+	// A viewer or member is answered by its role's routes alone
+	// (PeerRoleAuthorizer); reaching here means its role does not hold this
+	// route, whatever order the chain runs in.
+	if principal.Limited() {
+		return false, refuseLimitedPeer(principal, r)
+	}
 	// A person discobot vouches for acts in the one project discobot signed,
 	// and "default" means that one. Who is in which project is discobot's to
-	// know, so no member row is read (ADR 26-10-07-005 §2).
-	if principal.Asserted() {
+	// know, so no member row is read (ADR 26-10-07-005 §2). A peer enrolled
+	// in a project acts in that one alike: its enrollment, not membership,
+	// says where (ADR 26-12-09-609 §4).
+	if principal.ProjectBound() {
+		grant := "the discobot assertion"
+		if principal.NamedPeer() {
+			grant = "this peer's enrollment"
+		}
 		if principal.ProjectID == "" {
-			return false, authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion names no project")}
+			return false, authorizationError{status: http.StatusForbidden, err: errors.New(grant + " names no project")}
 		}
 		if projectID == "default" {
 			*r = *r.WithContext(context.WithValue(r.Context(), defaultProjectIDContextKey{}, principal.ProjectID))
 			return true, nil
 		}
 		if projectID != principal.ProjectID {
-			return false, authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion is for another project")}
+			return false, authorizationError{status: http.StatusForbidden, err: errors.New(grant + " is for another project")}
 		}
 		return true, nil
 	}
@@ -500,8 +532,9 @@ func (PoolRouteAuthorizer) Authorize(r *http.Request) (bool, error) {
 // only way SSH reaches the server (ADR 0024, ADR 0057).
 const SSHConnectPath = "/ssh/connect"
 
-// SSHConnectAuthorizer admits SSHConnectPath for the CLI, its only client: a
-// user principal that is not one discobot asserted. SSH then authenticates
+// SSHConnectAuthorizer admits SSHConnectPath for the CLI, its only client: the
+// default user (DirectUser), directly or as a peer enrolled on the whole
+// server, and never a principal bound to one project. SSH then authenticates
 // its key inside its own protocol as before; this is the HTTP credential in
 // front of it, so SSH is reached only by someone the server already
 // authenticated. A pool agent, a sandbox, or a person discobot vouches for
@@ -538,7 +571,24 @@ func (AuthenticatedAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if principal.Asserted() && !isAssertedAllowedPath(r.URL.Path) {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("a discobot assertion does not reach this route")}
 	}
+	if principal.Limited() {
+		return false, refuseLimitedPeer(principal, r)
+	}
+	// A peer enrolled as one project's admin reaches what an asserted person
+	// does, and what the server calls itself, as a viewer in its project does;
+	// less creating a project it could not then reach (ADR 26-12-09-609 §3).
+	// Enrolling peers is the whole server's (§5).
+	if principal.NamedPeer() &&
+		(!matchesAllowedPath(projectAdminAllowedPaths, r.URL.Path) || (r.URL.Path == "/projects" && r.Method != http.MethodGet)) {
+		return false, authorizationError{status: http.StatusForbidden, err: fmt.Errorf("a peer enrolled in project %s does not reach this route; it is the whole server's", principal.ProjectID)}
+	}
 	return true, nil
+}
+
+// refuseLimitedPeer is the refusal of a route a viewer's or member's role does
+// not list, as PeerRoleAuthorizer words it.
+func refuseLimitedPeer(principal Principal, r *http.Request) error {
+	return authorizationError{status: http.StatusForbidden, err: fmt.Errorf("a %s peer may not %s %s", principal.Role, r.Method, r.URL.Path)}
 }
 
 type authorizationError struct {
@@ -563,19 +613,18 @@ var authenticatedAllowedPaths = []string{
 	"/harness-definitions/",
 	// Enrolling and revoking peers (ADR 0095 §1, enrolled iroh IDs). There is no
 	// resource-specific authorizer for it: the resource is server-scoped, so
-	// there is no project membership to check, and an enrolled peer
-	// authenticates as the default user rather than as a principal of its own.
+	// there is no project membership to check.
 	//
-	// This authorizes any authenticated principal, which today is every caller
-	// the pipeline sees as a user, on every listener the router serves. A pool
-	// guest's carrier stream is not one: it is refused at authentication
-	// unless it is its pool's own request (CarrierPoolAuthenticator, ADR
-	// 26-10-30-875 §3). ADR 0095 §1 (enrolled iroh IDs) accepts the rest
-	// knowingly and says why: such a caller already holds ScopeAll, so this
-	// grants no new scope, but it does let transient reach become a durable
-	// external credential, and it lets that caller revoke every enrollment.
-	// Narrow this if a user principal ever needs to be told apart by the
-	// connection it arrived on.
+	// It is the whole server's (ADR 26-12-09-609 §5): what reaches it here is
+	// the default user, directly or as a peer enrolled on the whole server. A
+	// viewer or member peer never gets this far (PeerRoleAuthorizer), and a
+	// principal bound to a project is refused below, since this is not among
+	// assertedAllowedPaths. A pool guest's carrier stream is refused at
+	// authentication unless it is its pool's own request
+	// (CarrierPoolAuthenticator, ADR 26-10-30-875 §3). ADR 0095 §1 accepts the
+	// rest knowingly: such a caller already holds ScopeAll, so this grants no
+	// new scope, but it does let transient reach become a durable external
+	// credential, and it lets that caller revoke every enrollment.
 	"/peers",
 	"/peers/",
 	// This server's own peer ID (ADR 0098). Server-scoped like /peers, and
@@ -601,6 +650,11 @@ var assertedAllowedPaths = []string{
 	"/projects",
 	"/providers/catalog",
 }
+
+// projectAdminAllowedPaths is the part of authenticatedAllowedPaths a peer
+// enrolled as one project's admin may reach: an asserted person's, and what
+// the server calls itself, which a viewer of the same project reads too.
+var projectAdminAllowedPaths = append([]string{"/server", "/server/peer"}, assertedAllowedPaths...)
 
 func isAuthenticatedAllowedPath(path string) bool {
 	return matchesAllowedPath(authenticatedAllowedPaths, path)

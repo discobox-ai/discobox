@@ -27,17 +27,19 @@ that serves every listener, in this order:
 - `HoldIrohPeerRequests`, after authentication because it reads the
   principal: a request authenticated as an enrolled iroh peer is served with a
   context the admission gate ends once that peer is revoked
-- `Authorization(SandboxRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
+- `Authorization(SandboxRoleAuthorizer, PeerRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`,
+  the list `Authorizers` returns, so the router and the authorization tests
+  run one chain
 
 Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
 `/openapi.yaml`, `/docs`, `/docs/*`, and `/ssh` (the SSH endpoint discovery
 document, only the host's public key).
 
 `/ssh/connect`, SSH carried over HTTP, is not public: it passes both phases
-like any route, and `SSHConnectAuthorizer` admits it only for a user
-principal discobot did not assert — the CLI, its one client, as the default
-user, or as its enrolled iroh peer. A pool agent, a sandbox, or an asserted
-person is refused, and with `authRequired` only the CLI over iroh reaches
+like any route, and `SSHConnectAuthorizer` admits it only for the default
+user (`DirectUser`) — the CLI, its one client, directly or as an iroh peer
+enrolled on the whole server. A pool agent, a sandbox, an asserted person, or
+a peer enrolled in a project is refused, and with `authRequired` only the CLI over iroh reaches
 SSH. Past that gate `internal/sshd`'s SSH
 control-plane ingress (ADR 0024) does not use `Authentication`/`Authorization`
 again: identity is decided during the SSH key exchange. Its `PublicKeyCallback`
@@ -117,10 +119,22 @@ Current authenticators:
   with a context the gate cancels once that peer is refused, so what it
   already holds open (an event stream, an attach, a tunnel) ends as well. A
   request another authenticator claimed on the same stream is not held. A
-  peer no longer enrolled
-  is a 401, never passed on to the default user. An enrolled peer is the
-  operator's own client and acts as the default user (ADR 0095 §1), with
-  `Principal.IrohPeer` naming which.
+  peer no longer enrolled is a 401, never passed on to the default user. The
+  principal is what the
+  enrollment names
+  ([ADR 26-12-09-609](../../../docs/adr/26-12-09-609-an-enrolled-peer-acts-as-a-named-user-in-one-project-with-a-role.md)
+  §2), with `Principal.IrohPeer` naming the peer:
+  - a peer enrolled on the whole server (always an admin, and what an
+    `authorized_ids` entry and every enrollment from before roles is) is the
+    operator's own client and acts as the default user with `ScopeAll` (ADR
+    0095 §1);
+  - a peer enrolled in a project acts as `peer:<user>` (`model.Peer.UserID`)
+    with `ProjectID` its project and `Role` its role, holding `ScopeAll` only
+    as an admin. That user ID is what `createdByUserId`, a request's
+    `decidedBy` and a binding's actor record.
+
+  A row whose role, user and project do not go together is a 401, never read
+  as the operator's.
 - `DefaultUserAuthenticator` authenticates every other request as the
   configured default user with `ScopeAll`, in the current single-user server
   mode. With `authRequired` (ADR 26-10-07-005) it is not in the chain at all,
@@ -232,13 +246,41 @@ Current authorizers:
   ([ADR 26-09-30-782](../../../docs/adr/26-09-30-782-a-discobox-answers-its-own-discoboxes-requests-within-what-it-may-delegate.md)
   §2 and §3 respectively). `ActingUserID` is the user such a call acts as: the sandbox's
   creator.
+- `PeerRoleAuthorizer` answers every request a peer enrolled as a viewer or a
+  member makes (`Principal.Limited`), and only those, before every authorizer
+  that admits by membership or by being authenticated (ADR 26-12-09-609 §3).
+  Those authorizers refuse a viewer or member themselves too, so the chain's
+  order is not all that holds it.
+  It allows its role's routes (`peerRole`) in the peer's project, `default`
+  meaning it, and of the server only `GET` of the read-only catalogs,
+  `/server`, `/server/peer` and `/projects`; everything else is refused,
+  `/peers`, `/shutdown` and `/ssh/connect` included. No grant is read:
+  - **viewer**: the project; its boxes (list, get) and its event stream; on
+    any box its terminals' listing, records, transcript, screen, events,
+    resource use and `wait`, its services and their logs, its provisioning
+    log, and the files API's reads; the project's pools, skills sources and
+    harness configurations.
+  - **member**: a viewer's routes, creating a box, and on a box whose
+    `CreatedByUserID` is its user: terminal create, start, attach, input and
+    delete, the files API's writes, power (start, stop, restart, suspend,
+    repair, upgrade, reprovision), archive, meta, its services' start, stop
+    and restart, HTTP to its ports, TCP and UDP tunnels, and source delivery
+    (pin, receive-pack, `complete-source-push`, `sources/{slug}/pull`). The
+    sandboxes service refuses a member's create bindings, inline secret values
+    and `DiscoboxAPI` (ADR 26-12-02-549 §5's floor for a workload).
+
+  Neither role reaches a secret, binding, request, approval, trust, adoption,
+  API-access, audit, provider, gateway or SSH-key route, and what each is sent
+  of a pool and of the event stream is narrowed as a discobox's is
+  (`services.PoolToAPI`, the stream's withheld refusals).
 - `ProjectAuthorizer` authorizes `/projects/{projectId}/...` routes by user principal and project
   membership. It resolves `/projects/default` to the
   user's default project and rewrites the path before the handler sees the
-  request. A person discobot asserted is authorized by the signed project
-  instead: that project and no other, `default` meaning it, and no member row
-  read (membership is discobot's). An assertion naming no project reaches no
-  project route.
+  request. A principal bound to a project (`ProjectBound`) is authorized by
+  that project instead: a person discobot asserted, by the signed project, and
+  a peer enrolled in a project, by its enrollment. That project and no other,
+  `default` meaning it, and no member row read (membership is discobot's, or
+  the enrollment's). One naming no project reaches no project route.
 - `PoolRouteAuthorizer` authorizes pool principals on the same allow-listed
   pool runtime routes `PoolAuthenticator` applies to. Services still verify
   resource-specific authorization, such as matching the authenticated
@@ -248,7 +290,8 @@ Current authorizers:
   do not have a resource-specific authorizer. A person discobot asserted holds
   a project, not the server: of these routes they reach only
   `assertedAllowedPaths` (listing and creating projects and the read-only
-  catalogs), never `/shutdown` or `/peers`.
+  catalogs), never `/shutdown` or `/peers`. A peer enrolled as one project's
+  admin reaches the same, less creating a project.
 
 The authenticated allow-list is hard-coded in `authenticatedAllowedPaths`.
 Entries ending in `/` are prefixes; entries without a trailing `/` require exact
@@ -265,17 +308,17 @@ path equality:
 
 `/peers` is the enrolled-peer resource
 ([ADR 0095 §1](../../../docs/adr/0095-an-enrolled-iroh-id-is-a-managed-resource.md)).
-It is server-scoped, so there is no project membership to authorize on, and an
-enrolled peer authenticates as the default user rather than as a principal of
-its own — there is nothing narrower for it to be. ADR 0095 §1 accepts the
-consequence: this authorizes every principal the pipeline authenticates, on
-every listener the router serves; a pool guest's carrier stream is not one of
-them, since it never authenticates as a user. Such a caller already holds
-`ScopeAll`, so no new scope is granted; what is new
-is that it can mint a durable external credential, and that it can revoke every
+It is server-scoped, so there is no project membership to authorize on. It is
+reached only by a principal holding the whole server: the default user,
+directly or as a peer enrolled on the whole server (ADR 26-12-09-609 §5). A
+viewer or member is refused by `PeerRoleAuthorizer`, and an asserted person or
+a project's admin by `AuthenticatedAuthorizer`, so a peer is never enrolled
+with more than its enroller holds. ADR 0095 §1 accepts the rest: such a
+caller already holds `ScopeAll`, so no new scope is granted; what is new is
+that it can mint a durable external credential, and that it can revoke every
 enrollment. `authorized_ids` is deliberately unreachable from the API and is
-what bounds that. Narrow this entry when a connection carries provenance to
-authorize on.
+what bounds that. A pool guest's carrier stream never authenticates as a
+user.
 
 `/server/peer` serves this server's own peer ID
 ([ADR 0098](../../../docs/adr/0098-a-server-serves-its-own-peer-id.md)). It is
@@ -299,8 +342,12 @@ its agent starts
 ## Principal Context
 
 `Principal` (`Type`, `UserID`, `PoolID`, `SandboxID`, `ProjectID`, `Issuer`,
-`Scopes`) is the only request identity stored in context. `Issuer` names who
-vouched for a user principal (discobot) and `Asserted()` reports one. Use `WithPrincipal`, `PrincipalFromContext`, and `UserID` to
+`IrohPeer`, `Role`, `Scopes`) is the only request identity stored in context.
+`Issuer` names who vouched for a user principal (discobot) and `Asserted()`
+reports one. `Role` is a project-enrolled peer's role and `NamedPeer()`
+reports one; `ProjectBound()` is either kind of principal bound to one
+project, and `Limited()` a viewer or member. `DirectUser` is the default user,
+however it arrived: never a project-bound principal. Use `WithPrincipal`, `PrincipalFromContext`, and `UserID` to
 read/write it. `WithPrincipal` trims fields and de-duplicates scopes.
 
 Rules:

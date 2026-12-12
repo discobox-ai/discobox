@@ -61,7 +61,7 @@ func TestRevokingAPeerEndsItsOpenEventStream(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		return rec
 	}
-	if rec := operator(http.MethodPost, "/peers", `{"peerId":"`+peer.String()+`"}`); rec.Code != http.StatusOK {
+	if rec := operator(http.MethodPost, "/peers", `{"peerId":"`+peer.String()+`","role":"admin"}`); rec.Code != http.StatusOK {
 		t.Fatalf("POST /peers = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 	rec := operator(http.MethodGet, "/projects", "")

@@ -98,6 +98,12 @@ func testMigrateFromRelease(t *testing.T, release string) {
 		request("srq_agent", map[string]any{"name": "npm", "env_name": "NPM_TOKEN", "grant_ttl_seconds": 600})
 	}
 
+	// An enrollment from before roles, where the release has peers at all.
+	enrolledPeers := db.Write.Migrator().HasTable("peers")
+	if enrolledPeers {
+		insert("peers", map[string]any{"id": "d1peer", "name": "laptop", "created_at": now, "updated_at": now})
+	}
+
 	for pass := range 2 {
 		if err := db.Migrate(context.Background()); err != nil {
 			t.Fatalf("migrate, start %d: %v", pass+1, err)
@@ -121,6 +127,17 @@ func testMigrateFromRelease(t *testing.T, release string) {
 	}
 	if earlierRun["sbx_1"] || !earlierRun["sbx_2"] {
 		t.Fatalf("agent status from an earlier run: %v, want only the stopped sbx_2's", earlierRun)
+	}
+	// It keeps the access it had: an admin of the whole server, acting as the
+	// default user (ADR 26-12-09-609 §6).
+	if enrolledPeers {
+		var peer model.Peer
+		if err := db.Write.First(&peer, "id = ?", "d1peer").Error; err != nil {
+			t.Fatal(err)
+		}
+		if peer.Role != model.PeerRoleAdmin || peer.User != "" || peer.ProjectID != "" || peer.Name != "laptop" {
+			t.Fatalf("an enrollment from before roles became %+v, want an admin of the whole server", peer)
+		}
 	}
 	var secret model.Secret
 	if err := db.Write.First(&secret, "id = ?", "sec_use").Error; err != nil {

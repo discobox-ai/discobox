@@ -345,6 +345,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		PoolOutbound:                        opts.PoolOutbound,
 		ServerDefaults:                      opts.ServerDefaults,
 		WSLCCommand:                         opts.WSLCCommand,
+		DataDir:                             opts.DataDir,
 		AssetDir:                            opts.AssetDir,
 	})
 	appServices.SetWorkerAgentAuthManager(poolAgentAuth)
@@ -401,15 +402,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	// Once the request is a peer's, so revoking the peer ends it even when it
 	// is already open.
 	router.Use(auth.HoldIrohPeerRequests(opts.IrohAdmission))
-	router.Use(auth.Authorization(
-		// First, so a sandbox is held to its role before any authorizer that
-		// admits every authenticated principal.
-		auth.SandboxRoleAuthorizer{Store: appStore},
-		auth.ProjectAuthorizer{Store: appStore},
-		auth.PoolRouteAuthorizer{},
-		auth.SSHConnectAuthorizer{},
-		auth.AuthenticatedAuthorizer{},
-	))
+	router.Use(auth.Authorization(auth.Authorizers(appStore)...))
 	RegisterHealthRoutes(router)
 	RegisterDocsRoutes(router)
 	registerSandboxGitRoutes(router, appServices)

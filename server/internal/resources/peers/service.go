@@ -1,15 +1,19 @@
 // Package peers implements the enrolled peer resource (ADR 0095, enrolled iroh
 // IDs): a machine permitted to connect to this server, managed through the API,
-// beside the server-wide authorized_ids file that is not.
+// beside the server-wide authorized_ids file that is not. An enrollment names
+// the user the peer acts as, its project and its role (ADR 26-12-09-609 §1).
 package peers
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/irohd"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -17,14 +21,17 @@ import (
 
 type Service struct {
 	store *store.Store
+	// dataDir holds the authorized_ids file, which admits a peer as the
+	// operator ahead of any enrollment of it.
+	dataDir string
 	// revoked is told when a peer is revoked, so what the peer holds open
 	// ends now rather than at the admission gate's next re-check. Nil when
 	// the server does not listen on iroh.
 	revoked func()
 }
 
-func NewService(store *store.Store, revoked func()) *Service {
-	return &Service{store: store, revoked: revoked}
+func NewService(store *store.Store, dataDir string, revoked func()) *Service {
+	return &Service{store: store, dataDir: dataDir, revoked: revoked}
 }
 
 func (s *Service) ListPeers(ctx context.Context) ([]model.Peer, error) {
@@ -48,16 +55,33 @@ func (s *Service) CreatePeer(ctx context.Context, input services.CreatePeerBody)
 	if err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
+	enrolled, err := s.scope(ctx, input)
+	if err != nil {
+		return nil, err
+	}
 	id := parsed.Key()
-	existing, err := s.store.PeerExists(ctx, parsed)
+	_, existing, err := s.store.EnrolledPeer(ctx, parsed)
 	if err != nil {
 		return nil, err
 	}
 	if existing {
-		return nil, apperrors.NewStatusError(http.StatusConflict, "peer "+parsed.String()+" is already enrolled")
+		return nil, apperrors.NewStatusError(http.StatusConflict, "peer "+parsed.String()+" is already enrolled; to change what it may do, remove it and enroll it again")
 	}
-	enrolled := &model.Peer{ID: id, Name: strings.TrimSpace(input.Name.Or(""))}
-	if err := s.store.CreatePeer(ctx, enrolled); err != nil {
+	// Admission reads the file first and answers a peer in it as the
+	// operator, so a narrower enrollment of the same ID would be listed and
+	// never applied (ADR 26-12-09-609 §6).
+	if enrolled.Role != model.PeerRoleAdmin || enrolled.ProjectID != "" {
+		fileIDs, err := irohd.LoadAuthorizedIDs(s.dataDir)
+		if err != nil {
+			return nil, err
+		}
+		if fileIDs.Allows(parsed) {
+			return nil, apperrors.NewStatusError(http.StatusConflict, "peer "+parsed.String()+" is in the server's authorized_ids file, which admits it as an admin of the whole server; remove it from that file to enroll it with less")
+		}
+	}
+	enrolled.ID = id
+	enrolled.Name = strings.TrimSpace(input.Name.Or(""))
+	if err := s.store.CreatePeer(ctx, &enrolled); err != nil {
 		return nil, err
 	}
 	stored, err := s.store.GetPeer(ctx, id)
@@ -66,6 +90,48 @@ func (s *Service) CreatePeer(ctx context.Context, input services.CreatePeerBody)
 	}
 	out := display(*stored)
 	return &out, nil
+}
+
+// userNamePattern is what a peer's user may be called: a name that reads the
+// same in a listing, a log line and a record, and that leaves the user ID it
+// makes (model.PeerUserIDPrefix) unambiguous.
+var userNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+
+// scope checks what the enrollment names it acts as (ADR 26-12-09-609 §1): a
+// role always, said out loud, since full access is never what an omitted
+// field gives; a user exactly when a project, which a viewer and a member
+// always name; and a project that exists. A peer on the whole server has no
+// user: it is the operator, acting as the default user.
+func (s *Service) scope(ctx context.Context, input services.CreatePeerBody) (model.Peer, error) {
+	role := model.PeerRole(input.Role.Or(""))
+	if !role.Valid() {
+		return model.Peer{}, apperrors.NewStatusError(http.StatusBadRequest, "a peer's role is required: viewer, member or admin")
+	}
+	user := strings.TrimSpace(input.User.Or(""))
+	projectID := strings.TrimSpace(input.ProjectId.Or(""))
+	if user != "" && !userNamePattern.MatchString(user) {
+		return model.Peer{}, apperrors.NewStatusError(http.StatusBadRequest, "a peer's user is lower-case letters, digits, '.', '_' and '-', starting with a letter or digit, at most 63 characters")
+	}
+	if role != model.PeerRoleAdmin && projectID == "" {
+		return model.Peer{}, apperrors.NewStatusError(http.StatusBadRequest, "a "+string(role)+" peer needs a project to act in")
+	}
+	if projectID != "" && user == "" {
+		return model.Peer{}, apperrors.NewStatusError(http.StatusBadRequest, "a peer enrolled in a project needs a user to act as there")
+	}
+	if projectID == "" && user != "" {
+		return model.Peer{}, apperrors.NewStatusError(http.StatusBadRequest, "an admin of the whole server acts as the server's default user and takes no user; name a project to enroll a peer as a user")
+	}
+	if projectID != "" {
+		project, err := s.store.GetProject(ctx, projectID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return model.Peer{}, apperrors.NewStatusError(http.StatusBadRequest, "project "+projectID+" not found")
+			}
+			return model.Peer{}, err
+		}
+		projectID = project.ID
+	}
+	return model.Peer{User: user, ProjectID: projectID, Role: role}, nil
 }
 
 func (s *Service) DeletePeer(ctx context.Context, idOrPrefix string) error {

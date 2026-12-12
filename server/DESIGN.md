@@ -756,6 +756,12 @@ handlers close the hijacked connection when their request ends. A re-check
 that cannot answer (an unreadable store) ends nothing. The re-check runs only
 while some peer holds a request open.
 
+The row also says what the peer acts
+as (ADR 26-12-09-609): an admin of the whole server is the default user, as a
+file entry always is; a peer enrolled in a project acts there as the user its
+row names, with its role (viewer, member or admin; see
+[auth](internal/auth/DESIGN.md)).
+
 The wait exists because the server binds before it initializes: `configureIroh`
 runs once the database is open but before `NewApp` builds the services
 (ADR 26-11-24-664 §3), and the gate is handed its store by `SetStore` when
@@ -767,9 +773,9 @@ that window waits rather than being told it is not enrolled — refusing would b
 a wrong answer that sends an operator to the wrong file. Startup failure closes
 the listener, which cancels the wait and refuses the peers parked on it.
 
-Enrollment is authorized for any authenticated principal, on every listener the
-router serves; see [auth](internal/auth/DESIGN.md) for what that costs and why
-it is accepted.
+Enrollment is authorized for any principal holding the whole server, on every
+listener the router serves; see [auth](internal/auth/DESIGN.md) for what that
+costs and why it is accepted.
 
 Every accept outcome is logged by `endpoint`'s admission hook, because that is
 the one place all of them pass through: a server whose log records only

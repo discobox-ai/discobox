@@ -93,19 +93,24 @@ func TestGetPeerResolvesFullIDAndUniquePrefix(t *testing.T) {
 // compact form, admission held the display form, and every peer enrolled
 // through the API was refused at the gate. Taking the identity rather than a
 // string is what makes the two unable to differ.
-func TestPeerExistsAnswersForTheIdentity(t *testing.T) {
+func TestEnrolledPeerAnswersForTheIdentity(t *testing.T) {
 	peerA, peerB := testPeer(0xaa), testPeer(0xbb)
 	s := enrollIrohIDs(t, peerA.Key())
 
-	exists, err := s.PeerExists(context.Background(), peerA)
+	enrolled, exists, err := s.EnrolledPeer(context.Background(), peerA)
 	if err != nil {
-		t.Fatalf("PeerExists() error = %v", err)
+		t.Fatalf("EnrolledPeer() error = %v", err)
 	}
-	if !exists {
-		t.Fatal("an enrolled peer reported as not enrolled")
+	if !exists || enrolled.ID != peerA.Key() {
+		t.Fatalf("EnrolledPeer() = %+v, %v; want the enrolled row", enrolled, exists)
 	}
-	if exists, err = s.PeerExists(context.Background(), peerB); err != nil || exists {
-		t.Fatalf("PeerExists(other) = %v, %v; want false", exists, err)
+	// An enrollment made with no role, as every one before roles existed
+	// was, is an admin of the whole server (ADR 26-12-09-609 §6).
+	if enrolled.Role != model.PeerRoleAdmin || enrolled.User != "" || enrolled.ProjectID != "" {
+		t.Fatalf("a roleless enrollment reads back as %+v, want an admin of the whole server", enrolled)
+	}
+	if _, exists, err = s.EnrolledPeer(context.Background(), peerB); err != nil || exists {
+		t.Fatalf("EnrolledPeer(other) = %v, %v; want not enrolled", exists, err)
 	}
 }
 
@@ -184,5 +189,38 @@ func TestLookupFoldsTheSameConfusablesAsEnrollment(t *testing.T) {
 	}
 	if found.ID != peer.Key() {
 		t.Fatalf("resolved %q, want %q", found.ID, peer.Key())
+	}
+}
+
+// Deleting a project revokes the peers enrolled in it, and only those: a
+// peer of the whole server, or of another project, keeps its enrollment.
+func TestDeleteProjectRevokesItsPeers(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	for _, project := range []*model.Project{
+		{ID: "proj_gone", OwnerUserID: "user_default", Name: "gone"},
+		{ID: "proj_kept", OwnerUserID: "user_default", Name: "kept"},
+	} {
+		if err := s.UpsertProject(ctx, project); err != nil {
+			t.Fatalf("create project: %v", err)
+		}
+	}
+	inGone, inKept, whole := testPeer(0xa1), testPeer(0xa2), testPeer(0xa3)
+	for _, peer := range []*model.Peer{
+		{ID: inGone.Key(), User: "alice", ProjectID: "proj_gone", Role: model.PeerRoleMember},
+		{ID: inKept.Key(), User: "bob", ProjectID: "proj_kept", Role: model.PeerRoleViewer},
+		{ID: whole.Key(), Role: model.PeerRoleAdmin},
+	} {
+		if err := s.CreatePeer(ctx, peer); err != nil {
+			t.Fatalf("enroll %s: %v", peer.ID, err)
+		}
+	}
+	if err := s.DeleteProject(ctx, "proj_gone"); err != nil {
+		t.Fatalf("DeleteProject() error = %v", err)
+	}
+	for peer, want := range map[endpoint.IrohID]bool{inGone: false, inKept: true, whole: true} {
+		if _, enrolled, err := s.EnrolledPeer(ctx, peer); err != nil || enrolled != want {
+			t.Errorf("peer %s enrolled = %v, %v; want %v", peer.Short(), enrolled, err, want)
+		}
 	}
 }

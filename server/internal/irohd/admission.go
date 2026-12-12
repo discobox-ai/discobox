@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
 // storeWait is how long an admission check waits for the store before giving
@@ -45,9 +46,10 @@ var errNotAuthorized = errors.New("not authorized")
 //
 // It takes the identity, not a string. Admission compares an identity proven
 // by a TLS handshake against a row, and the two must not be able to differ by
-// spelling.
+// spelling. It answers with the row, because the row says what the peer acts
+// as (ADR 26-12-09-609 §2).
 type PeerStore interface {
-	PeerExists(ctx context.Context, peer endpoint.IrohID) (bool, error)
+	EnrolledPeer(ctx context.Context, peer endpoint.IrohID) (model.Peer, bool, error)
 }
 
 // Admission decides which peers may connect to this server's iroh listener.
@@ -107,45 +109,54 @@ func (a *Admission) SetStore(store PeerStore) {
 // Authorize is the accept-time policy, matching endpoint.IrohConfig.Authorize.
 // A nil error admits the peer; the error it returns otherwise is the close
 // reason that peer reads, so a refusal says which refusal it is.
+func (a *Admission) Authorize(ctx context.Context, id endpoint.IrohID) error {
+	_, err := a.Enrollment(ctx, id)
+	return err
+}
+
+// Enrollment returns what an admitted peer is enrolled as, or the refusal
+// Authorize gives. A peer in authorized_ids is the operator's own client: an
+// admin of the whole server acting as the default user, which is what that
+// file has always granted (ADR 26-12-09-609 §1).
 //
 // The layers are checked file-first, which is ADR 0024 §5's ordering: the
-// recovery layer is the one that answers when both would. Today both grant the
-// same principal, so the order arbitrates nothing — it is kept so that it
-// already means the right thing if the grants ever diverge.
-func (a *Admission) Authorize(ctx context.Context, id endpoint.IrohID) error {
+// recovery layer is the one that answers when both would, so a peer in the
+// file keeps the operator's access whatever its enrollment says. The file is
+// the way back in, and is not reachable from the API.
+func (a *Admission) Enrollment(ctx context.Context, id endpoint.IrohID) (model.Peer, error) {
 	return a.check(ctx, id, a.awaitStore)
 }
 
-// check is Authorize with the way it reaches the managed layer passed in:
+// check is Enrollment with the way it reaches the managed layer passed in:
 // a connection or request waits for it (awaitStore), a re-check of what is
 // already open does not (installedStore). A refusal that is an answer wraps
 // errNotAuthorized.
-func (a *Admission) check(ctx context.Context, id endpoint.IrohID, storeFor func(context.Context) (PeerStore, error)) error {
+func (a *Admission) check(ctx context.Context, id endpoint.IrohID, storeFor func(context.Context) (PeerStore, error)) (model.Peer, error) {
 	authorized, err := LoadAuthorizedIDs(a.dataDir)
 	if err != nil {
 		// Fail closed. An unreadable allowlist is not a reason to admit
 		// everyone.
 		log.Printf("iroh: read authorized IDs: %v", err)
-		return errors.New("this server cannot read its allowlist")
+		return model.Peer{}, errors.New("this server cannot read its allowlist")
 	}
 	if authorized.Allows(id) {
-		return nil
+		return model.Peer{ID: id.Key(), Role: model.PeerRoleAdmin}, nil
 	}
 
 	store, err := storeFor(ctx)
 	if err != nil {
-		return err
+		return model.Peer{}, err
 	}
-	enrolled, err := store.PeerExists(ctx, id)
+	enrolled, ok, err := store.EnrolledPeer(ctx, id)
 	if err != nil {
 		log.Printf("iroh: look up enrolled peer %s: %v", id.Short(), err)
-		return errors.New("this server cannot read its enrollments")
+		return model.Peer{}, errors.New("this server cannot read its enrollments")
 	}
-	if !enrolled {
+	if !ok {
 		log.Printf("iroh: refused peer %s: not enrolled", id.Short())
-		return fmt.Errorf("peer %s is %w on this server", id, errNotAuthorized)
+		return model.Peer{}, fmt.Errorf("peer %s is %w on this server", id, errNotAuthorized)
 	}
-	return nil
+	return enrolled, nil
 }
 
 // Hold registers a request peer holds open, once it has been authorized, and
@@ -225,7 +236,7 @@ func (a *Admission) enforce() {
 func (a *Admission) recheckPeer(peer endpoint.IrohID) {
 	ctx, cancel := context.WithTimeout(context.Background(), recheckTimeout)
 	defer cancel()
-	err := a.check(ctx, peer, a.installedStore)
+	_, err := a.check(ctx, peer, a.installedStore)
 	if err == nil || !errors.Is(err, errNotAuthorized) {
 		return
 	}
