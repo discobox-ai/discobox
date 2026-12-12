@@ -278,8 +278,12 @@ the terminal layer's terminals, `discobox exec -t`, and SSH sessions. The
 feature is on for every Linux box unless its settings turn it off. A run the
 terminal layer launches in a box whose rex feature is still provisioning waits
 for it: the feature is async, and the primary would otherwise always start
-before it. `discobox exec -t` and an SSH session do not wait: they start on the
-shim until the feature is ready.
+before it. Terminals wait until 1 minute after the first of them
+began to (`rexexec.Config.FeatureWait`, under the 90 seconds a caller waits for
+a terminal), then run on the shim, and the install's downloads and installer have time limits of
+their own, so a stalled one fails rather than holding the apt lock.
+`discobox exec -t` and an SSH session do not wait: they start on the shim until
+the feature is ready.
 A pipe exec, and any exec in a box whose feature failed or is off, stay on
 the shim; a reprovision that makes the feature ready brings the agent's side
 up then. `execs.Manager`'s methods are the same either way, save where the

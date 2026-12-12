@@ -10,5 +10,8 @@ set -eu
 
 installer=$(mktemp)
 trap 'rm -f "$installer"' EXIT
-curl -fsSL --retry 5 --retry-all-errors -o "$installer" https://pkgs.superlogical.com/rex/install.sh
-sh "$installer"
+# Both are bounded, so that a stall fails the step rather than holding the apt
+# lock for as long as the box is up.
+curl -fsSL --connect-timeout 20 --max-time 120 --retry 5 --retry-max-time 300 --retry-all-errors \
+  -o "$installer" https://pkgs.superlogical.com/rex/install.sh
+timeout --kill-after=30 600 sh "$installer"

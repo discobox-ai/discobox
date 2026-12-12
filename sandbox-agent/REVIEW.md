@@ -239,7 +239,11 @@
   when the box asked for it, is part of this wait (the server composes
   `rexexec.Runtime.AwaitFeature` into `AwaitProvision`), never a wait inside
   `execs`' placement: placement runs under the launch's detached context,
-  where nobody can cut a stalled install short.
+  where nobody can cut a stalled install short. That wait is bounded
+  (`rexexec.featureWait`), by one deadline for every call, since a launch waits
+  more than once: a download that stalls never fails, so an unbounded
+  wait is a box with no primary terminal. Keep it under `terminalReadyTimeout`,
+  or an attach made during a stall fails before the shim terminal starts.
 - **A step that reads what it then writes takes a lock.** Background
   features run in parallel, so a read-modify-write of a file two features
   touch — a `merge: json` file step into `daemon.json` — loses one's change

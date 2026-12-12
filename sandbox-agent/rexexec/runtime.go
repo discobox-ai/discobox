@@ -40,6 +40,9 @@ type Config struct {
 	Feature func() (provisionspec.State, bool)
 	// AwaitFeature waits for the rex feature to finish provisioning.
 	AwaitFeature func(context.Context) error
+	// FeatureWait bounds how long terminals wait for that; zero is
+	// featureWait.
+	FeatureWait time.Duration
 	// Reprovisioned is closed when the next reprovision's run ends, which
 	// can make a failed feature ready: what the runtime waits on to look
 	// again. Taken before looking. Nil never reprovisions.
@@ -66,9 +69,12 @@ type Runtime struct {
 	// current is the session the control connection is attached to; nil
 	// while there is none. up closes when there is one.
 	current *session
-	up      chan struct{}
-	pending map[string]*pending
-	runs    map[string]*Run
+	// featureBy is when terminals stop waiting for the rex feature; zero
+	// until one first waits.
+	featureBy time.Time
+	up        chan struct{}
+	pending   map[string]*pending
+	runs      map[string]*Run
 	// awaiting are those to hand a data stream to the next block launched
 	// for a label (AwaitData).
 	awaiting map[string][]chan DataBlock
@@ -118,6 +124,9 @@ func New(cfg Config) *Runtime {
 	if cfg.LaunchSocket == "" {
 		cfg.LaunchSocket = LaunchSocket
 	}
+	if cfg.FeatureWait == 0 {
+		cfg.FeatureWait = featureWait
+	}
 	if cfg.InRexGroup == nil {
 		cfg.InRexGroup = inUnitGroup(rexUnit)
 	}
@@ -136,6 +145,15 @@ func (r *Runtime) wanted() (wanted, settled bool) {
 	}
 	return true, state.Done()
 }
+
+// featureWait bounds how long terminals wait for a rex feature still being
+// provisioned, counted from the first that waits, so that a stalled install
+// costs a delay and not the terminal. It is one bound for them all: a launch
+// asks more than once, and waits of its own would add up. It is under the 90
+// seconds a caller waits for a terminal once blocking provisioning is done
+// (server's terminalReadyTimeout), which leaves an attach made during a stall
+// time to get one. A rex install takes well under it.
+const featureWait = time.Minute
 
 // sessionWait bounds how long a run waits for the control connection to
 // come up once the feature is ready.
@@ -162,14 +180,23 @@ func (r *Runtime) Ready(ctx context.Context) bool {
 // AwaitFeature waits, within ctx, for the box's rex feature while it is
 // still being provisioned, so that a box that asked for rex has its terminals
 // there rather than on the shim while rex installs. It is nil once the
-// feature is settled, failed included (the terminal then runs on the shim),
-// and for a box that did not ask for rex; otherwise ctx's error.
+// feature is settled, failed included, or Config.FeatureWait has passed since
+// the first wait began (the terminal then runs on the shim), and for a box
+// that did not ask for rex; otherwise ctx's error.
 func (r *Runtime) AwaitFeature(ctx context.Context) error {
 	wanted, settled := r.wanted()
 	if !wanted || settled || r.cfg.AwaitFeature == nil {
 		return nil
 	}
-	if err := r.cfg.AwaitFeature(ctx); err != nil {
+	r.mu.Lock()
+	if r.featureBy.IsZero() {
+		r.featureBy = time.Now().Add(r.cfg.FeatureWait)
+	}
+	by := r.featureBy
+	r.mu.Unlock()
+	waitCtx, cancel := context.WithDeadline(ctx, by)
+	defer cancel()
+	if err := r.cfg.AwaitFeature(waitCtx); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
