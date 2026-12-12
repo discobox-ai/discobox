@@ -244,6 +244,10 @@
   more than once: a download that stalls never fails, so an unbounded
   wait is a box with no primary terminal. Keep it under `terminalReadyTimeout`,
   or an attach made during a stall fails before the shim terminal starts.
+- **A step keeps what a later step reads.** Each step is skipped or run again
+  on its own record and check, so a file a `download` leaves for the next step
+  is not fetched again just because that step runs again: deleting it there
+  fails the feature.
 - **A step that reads what it then writes takes a lock.** Background
   features run in parallel, so a read-modify-write of a file two features
   touch — a `merge: json` file step into `daemon.json` — loses one's change

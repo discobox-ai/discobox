@@ -1591,6 +1591,7 @@ tasks:
         set -e
         sudo=sudo
         [ -t 0 ] || sudo="sudo -n"
+        $sudo sh sandbox-agent/features/rex/download-rex.sh
         $sudo sh sandbox-agent/features/rex/install-rex.sh
         sandbox-agent/features/rex/check-rex.sh
         $sudo scripts/rex-unit-check.sh

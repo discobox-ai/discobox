@@ -152,7 +152,8 @@ func (r *Runtime) wanted() (wanted, settled bool) {
 // asks more than once, and waits of its own would add up. It is under the 90
 // seconds a caller waits for a terminal once blocking provisioning is done
 // (server's terminalReadyTimeout), which leaves an attach made during a stall
-// time to get one. A rex install takes well under it.
+// time to get one. A rex install takes well under it, unless it waits its turn
+// behind other features' apt work, and then the terminal runs on the shim.
 const featureWait = time.Minute
 
 // sessionWait bounds how long a run waits for the control connection to

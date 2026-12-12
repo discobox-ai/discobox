@@ -13,6 +13,11 @@ steps:
   - name: packages
     packages:
       debian: [ca-certificates, curl]
+  # A step of its own, so that a slow download holds no other feature's apt
+  # work back.
+  - name: download
+    check: check-rex.sh
+    run: download-rex.sh
   - name: install
     apt: true
     check: check-rex.sh
