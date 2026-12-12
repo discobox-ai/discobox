@@ -97,19 +97,21 @@ kills, which is the stall this ADR removes.
 
 ### 2. The agent's control path runs outside it, protected
 
-A new top-level `discobox-agent.slice` holds what the agent needs to answer
+A new top-level `discobox.slice` holds what the agent needs to answer
 the pool and start a terminal:
 
 - `discobox-sandbox-agent.service`;
 - `dbus.service`, which the agent uses to start and read units;
 - `systemd-journald.service`;
-- `discobox-agent-terminals.slice`, nested in it, which holds rex-server
+- `discobox-terminals.slice`, nested in it by its name, which holds rex-server
   and what else serves a box's terminals, under one limit (§6).
 
 The agent's unit names the slice itself. The others get a `Slice=` drop-in
 from the agent layer (`pkg/agentlayer/units`) or from their feature. The
 slice has `MemoryMin=256M`, so its pages are not reclaimed while it is under
-that. The agent's unit gains `OOMScoreAdjust=-1000`, so a global kill never
+that. Its name has no dash, because systemd nests a slice under
+the name before its last dash, and a group's `memory.min` is limited by
+every ancestor's. The agent's unit gains `OOMScoreAdjust=-1000`, so a global kill never
 picks it.
 
 The slice has no `MemoryMax` of its own. Its members other than the nested
@@ -153,7 +155,7 @@ is measured with them running.
 ### 3. The reserve is an eighth of the box's memory, at least 512 MiB and at most 2 GiB
 
 The reserve is `max(512 MiB, memory / 8)`, capped at 2 GiB. It is what
-`discobox-agent.slice`, `init.scope` and the kernel's own use have outside
+`discobox.slice`, `init.scope` and the kernel's own use have outside
 the cap.
 
 | Box memory | Reserve | Workload cap |
@@ -217,7 +219,7 @@ ADR does not wait on that work. It sets what the work has to keep:
   harness, its shell and what they start are the workload, and a kill in
   one ends only the process the kernel chose (`OOMPolicy=continue`, ADR
   26-12-01-242 §1).
-- **rex-server runs in `discobox-agent-terminals.slice`, outside the
+- **rex-server runs in `discobox-terminals.slice`, outside the
   cap.** It holds each block's screen and scrollback, and serves the
   agent's control connection. If it sat in the cap, a hog would stall every
   terminal's screen and attach along with the workload. This holds for
@@ -331,7 +333,7 @@ ADR does not wait on that work. It sets what the work has to keep:
 - A box's workload has less memory than today: an eighth of the box, from
   512 MiB to 2 GiB. With §1's no swap, it also loses zram's room, which on
   archil was up to 4 GB.
-- `discobox-agent.slice` and `discobox-agent-terminals.slice` are new,
+- `discobox.slice` and `discobox-terminals.slice` are new,
   with drop-ins moving `dbus`, `journald` and rex-server. The agent writes
   `system.slice`'s limits, and the nested slice's, on every start.
 - rex-server and everything else that serves terminals share half the
