@@ -122,6 +122,24 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 	path := "/projects/default/sandboxes"
 	valid := sign(private, issuerURL, audience, "123", soon, now)
 	do(http.MethodGet, path, valid, nil, http.StatusOK)
+	t.Run("authentication while the SQLite writer is held", func(t *testing.T) {
+		tx := db.Write.WithContext(t.Context()).Begin()
+		if tx.Error != nil {
+			t.Fatal(tx.Error)
+		}
+		defer tx.Rollback()
+
+		// The catalog needs a workload principal, but no sandbox database reads.
+		requestCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		req := httptest.NewRequestWithContext(requestCtx, http.MethodGet, "/providers/catalog", nil)
+		req.Header.Set("Authorization", "Bearer "+valid)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("catalog with the writer held = %d (%s), want 200", resp.Code, resp.Body.String())
+		}
+	})
 	for _, token := range []string{
 		"invalid",
 		sign(private, issuerURL, audience, "123", now.Add(-2*time.Minute), now),

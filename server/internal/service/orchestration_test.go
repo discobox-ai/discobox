@@ -331,7 +331,7 @@ func TestCreateSandboxRequiresResolvedPool(t *testing.T) {
 
 	appStore := store.New(db.Write, db.Read)
 	engine := newTestReconcileEngine(t, db.Write)
-	svc := service.New(appStore, engine, testServiceOptions(t))
+	svc := service.New(appStore, appStore, engine, testServiceOptions(t))
 	project, err := svc.InitializeDefaults(ctx, service.DefaultUserID, service.WithoutDefaultProviderInstallation())
 	if err != nil {
 		t.Fatalf("initialize defaults: %v", err)
@@ -377,7 +377,7 @@ func TestSandboxIntentIsReconciledByJobQueue(t *testing.T) {
 
 	appStore := store.New(db.Write, db.Read)
 	engine := newTestReconcileEngine(t, db.Write)
-	svc := service.New(appStore, engine, testServiceOptions(t))
+	svc := service.New(appStore, appStore, engine, testServiceOptions(t))
 
 	project, err := svc.InitializeDefaults(ctx, service.DefaultUserID, service.WithoutDefaultProviderInstallation())
 	if err != nil {
@@ -559,7 +559,7 @@ func newSandboxTestService(t *testing.T, notify func()) (*service.Service, *sand
 	}
 	_ = notifyContext
 	engine := newTestReconcileEngine(t, db.Write)
-	svc := service.New(appStore, engine, testServiceOptions(t))
+	svc := service.New(appStore, appStore, engine, testServiceOptions(t))
 	project, err := svc.InitializeDefaults(ctx, service.DefaultUserID, service.WithoutDefaultProviderInstallation())
 	if err != nil {
 		t.Fatalf("initialize defaults: %v", err)

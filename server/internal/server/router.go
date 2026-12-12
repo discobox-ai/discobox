@@ -329,7 +329,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if opts.IrohAdmission != nil {
 		peerRevoked = opts.IrohAdmission.Recheck
 	}
-	appServices = service.New(appStore, reconcileEngine, service.Options{
+	oidcStore := store.New(writeDB, currentReadDB)
+	appServices = service.New(appStore, oidcStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: opts.SandboxPowerReconcileJobConcurrency,
@@ -363,7 +364,6 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		return nil, services.Services{}, nil, nil, err
 	}
 	started = true
-	oidcStore := store.New(writeDB, currentReadDB)
 	svc := services.Services{
 		SSH:            sshIngress(sshHostKey),
 		ServerPeer:     opts.ServerPeer,

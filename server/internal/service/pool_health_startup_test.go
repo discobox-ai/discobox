@@ -49,7 +49,7 @@ func startWithReportedPool(ctx context.Context, t *testing.T, st *store.Store, d
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(st, engine, Options{Cluster: member(), AssetDir: t.TempDir()})
+	svc := New(st, st, engine, Options{Cluster: member(), AssetDir: t.TempDir()})
 	if err := svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
