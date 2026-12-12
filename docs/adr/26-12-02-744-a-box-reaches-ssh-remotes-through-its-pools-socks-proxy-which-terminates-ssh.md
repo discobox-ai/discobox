@@ -5,7 +5,8 @@
 - Accepted by the owner by merging #1939, 2026-12-07
 - Amended with #2158, 2026-12-10, before anything shipped against it: the pool
   terminates SSH and authenticates to the remote itself (§§2, 4, 5, 7, 8), in
-  place of the signing relay first accepted
+  place of the signing relay first accepted; and, by the owner's word on the
+  same PR, 2026-12-12, refuses port forwards (§§5-7)
 - **Issue**: [#1800](https://github.com/discobox-ai/discobox/issues/1800)
 - **Relates to**: [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md) §6 (origin is the source's remote),
   [0031](0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md),
@@ -182,15 +183,21 @@ public, so they ride the source spec in the clear.
   connection closed and audited. This is OpenSSH's `accept-new`, held once
   per pool rather than by each box. A sandbox's identity is spent only on a
   remote whose key the pool has recorded for the dialed name.
-- **Everything after authentication is relayed as opened.** Each channel
-  either side opens is opened on the other with the same type and data, and
-  its requests, data, extended data, EOF and close are carried across: exec,
-  shell, subsystem, pty, environment, signals and exit status, and port
-  forwards in either direction. Global requests are carried the same way. Two
-  are refused rather than relayed: agent forwarding (the box has no agent the
-  remote should reach through the pool), and the remote's host-key update
-  (`hostkeys-00@openssh.com`), which names keys the box can't prove against
-  the session it holds.
+- **The box's sessions are relayed after authentication, and nothing else.**
+  A session channel the box opens is opened on the remote, and its
+  requests, data, extended data, EOF and close are carried across: exec,
+  shell, subsystem, pty, environment, signals and exit status. Of the box's
+  global requests only those that keep the connection are carried
+  (`keepalive@openssh.com`, `no-more-sessions@openssh.com`). The pool names
+  what it carries rather than what it refuses, so everything else is refused:
+  every other channel the box opens, and every channel the remote opens;
+  agent forwarding (the box has no agent the remote should reach through the
+  pool); forwards in either direction (`ssh -L`, `-D`, `-w`, `-R`, `-X`, and
+  the `ProxyJump` hop that rides on one), each refusal audited (§6), since a
+  forward would carry the box's traffic past the pool's egress policy to
+  whatever the remote reaches, or the remote's into the box; and the
+  remote's host-key update (`hostkeys-00@openssh.com`), which names keys the
+  box can't prove against the session it holds.
 
 So a key bound to `github.com` authenticates only a session the pool itself
 dialed to `github.com` and whose host key it has recorded for that name, and
@@ -210,7 +217,9 @@ other server. What the box sends can't change that.
   whether it was recorded new, matched or refused; each identity offered, with
   the binding and secret, accepted or refused and why, as a spend in the
   pool's trail; and each exec or subsystem request a session makes, with its
-  command (`git-upload-pack 'OWNER/REPO.git'`). The sandbox reads its own rows
+  command (`git-upload-pack 'OWNER/REPO.git'`); and each refused agent or
+  port forward, with the host and port, or socket path, a port forward named.
+  The sandbox reads its own rows
   through the access protocol as it does its HTTP rows (26-10-02-678).
 
 ### 7. What the pool can't terminate needs a key in the box
@@ -221,8 +230,10 @@ today. Its file under `/run/discobox/raw-secrets/` is named in the box's SSH
 config as an `IdentityFile` when the binding says it is an SSH key. That is:
 
 - a session to a passthrough host (§5), spliced unread;
-- a hop behind `ProxyJump`: the pool terminates the first session, and the
-  second runs end to end inside one of its forwarded channels;
+- a hop behind `ProxyJump`, whose jump host must be a passthrough host: the
+  pool refuses the forwarded channel the hop rides in from a session it
+  terminates (§5), so the jump host's session is spliced unread and the
+  second session runs end to end inside it;
 - SSH to a host in the box's own subnets (§2), which never reaches the pool;
 - a key the pool can't use itself, such as one protected by a passphrase,
   which a person binds raw and whose host is a passthrough host.
@@ -294,6 +305,14 @@ key it offered was refused, and the reason is in the box's own audit rows
 - **Relay the box's own authentication** (its keys through an agent forwarded
   to the pool, or its password) to the remote. That puts a key or a secret
   back in the box, which §4 keeps out.
+- **Relay forwards as opened** (this ADR as amended on 2026-12-10). A box's
+  `ssh -L`, `-D` or `ProxyJump` would reach whatever a remote it holds a key
+  for can reach, past the pool's egress policy, and `-R` would bring the
+  remote's traffic into the box, none of it in the trail. Checking each
+  forward's destination against the egress allow list instead would leave
+  `-R`, `-w` and a forward's own traffic unread. The cost of refusing:
+  `ProxyJump` works only through a jump host that is a passthrough host
+  (§7).
 - **Authenticate at the server, not the pool.** Another hop on every authentication,
   and a dependency on the control plane being reachable the swap path already
   has a retry window for. The pool already holds swapped values in memory.

@@ -535,12 +535,16 @@ window.
 in newest-first order. An event gives the destination host and port and
 whether it was allowed, its `operation`, and a `connectionId` shared by the
 events of one connection. `connect` is the connect itself. On a connection
-whose SSH the implementation terminated, `ssh-host-key` is its check of the
+whose SSH the implementation terminated, `ssh-session` is a session it
+could not take up (refused, with why), `ssh-host-key` is its check of the
 remote's host key (`detail`: `recorded`, `matched` or `refused`, with the
 fingerprint), `ssh-auth` is one SSH key offered to the remote (`detail`: the
 user, with the binding ID and, when refused, why), `ssh-exec` and
-`ssh-subsystem` are a command a session ran (`detail`: the command), and
-`ssh-agent-forwarding` is a refused request to forward an agent. The
+`ssh-subsystem` are a command a session ran (`detail`: the command),
+`ssh-agent-forwarding` is a refused request to forward an agent, and
+`ssh-port-forwarding` is a refused forward, local, dynamic, remote, tunnel or
+X11 (`detail`: the host and port or socket path it named, the channel type
+of another kind, or `x11`). The
 transport scopes this read to the caller's sandbox.
 
 A use request may set `sshIdentity: true` and name hosts or SSH routes.

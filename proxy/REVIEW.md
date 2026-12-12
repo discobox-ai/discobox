@@ -513,3 +513,9 @@
   started. Why: a remote that answers, writes and closes at once lost about
   one exec in 80 under `-race` before this (#2158); a single run passes, so
   stress a relay change with `-count`.
+- A terminated SSH session carries only what it names (`sshSessionChannel`,
+  `sshSandboxGlobals`), never what a refusal list leaves out: a channel type
+  or global request carried unread is a path from the box to whatever the
+  remote reaches. Why: port forwards were carried unread past the pool's
+  egress policy until a review asked, and the first refusal, a list of
+  forward types, missed `ssh -w`'s `tun@openssh.com` and X11 (#2158).
