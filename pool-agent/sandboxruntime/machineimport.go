@@ -106,7 +106,14 @@ func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID
 	}()
 	// The owners' paths are kept beside the staged tree, on the pool's disk,
 	// and go with it.
-	err = provisioner.Place(ctx, guest, "/", reader, r.sandboxRoot(sandboxID))
+	// A tree is as large as the box it came from, and so is the restore of
+	// its owners after the copy, so the step is judged by the bytes the guest
+	// takes, of the tree and of the restores' paths, never by its length
+	// alone (placeStep).
+	progress := newCopyProgress()
+	err = placeStep(ctx, sandboxID, "copy the imported tree", placeStepTimeout, progress, func(ctx context.Context) error {
+		return provisioner.Place(ctx, guest, "/", reader, r.sandboxRoot(sandboxID), progress)
+	})
 	reader.Close()
 	<-written
 	if err != nil {
@@ -116,7 +123,12 @@ func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID
 	// can stop the machine: a restart the wiring asks for, forced, would
 	// otherwise lose a copy that no later placement makes again.
 	stderr := &tailBuffer{limit: stopAgentStderrLimit}
-	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: guestSync}, nil, io.Discard, stderr)
+	var code int
+	err = placeStep(ctx, sandboxID, "flush the imported tree to disk", placeStepTimeout, nil, func(ctx context.Context) error {
+		var runErr error
+		code, runErr = machine.Run(ctx, guest, machine.ExecRequest{Argv: guestSync}, nil, io.Discard, stderr)
+		return runErr
+	})
 	switch {
 	case err != nil:
 		return fmt.Errorf("flush sandbox %s's imported tree to its machine's disk: %w", sandboxID, err)

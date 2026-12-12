@@ -1755,7 +1755,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		}
 	}
 	if err := placeStep(ctx, sandboxID, "copy the bootstrap", placeStepTimeout, nil, func(ctx context.Context) error {
-		return provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair), "")
+		return provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair), "", nil)
 	}); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
@@ -1773,7 +1773,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	switch {
 	case moved || restarted:
 		if err := placeStep(ctx, sandboxID, "copy the agent layer", placeStepTimeout, nil, func(ctx context.Context) error {
-			return provisioner.Place(ctx, guest, "/", reader, "")
+			return provisioner.Place(ctx, guest, "/", reader, "", nil)
 		}); err != nil {
 			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
 		}
@@ -1793,14 +1793,14 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 			slog.InfoContext(ctx, "the agent placed in a sandbox machine cannot wire it in place; restarting the machine onto it", "sandboxId", sandboxID)
 			return true, nil, nil
 		}
-		heard := newApplyOutput()
+		heard := newApplyActivity()
 		err = placeStep(ctx, sandboxID, "apply in place", placeApplyTimeout, heard, func(ctx context.Context) error {
 			var runErr error
 			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, heard)
 			return runErr
 		})
 	default:
-		heard := newApplyOutput()
+		heard := newApplyActivity()
 		err = placeStep(ctx, sandboxID, "copy the agent's units and apply", placeApplyTimeout, heard, func(ctx context.Context) error {
 			var runErr error
 			result, runErr = provisioner.Provision(ctx, guest, provisioner.Plan{
@@ -1889,16 +1889,16 @@ type placeStepCut struct{ reason string }
 func (c *placeStepCut) Error() string { return c.reason }
 
 // placeStep runs step, one call of a placement into a sandbox machine's
-// guest, and cuts it short once it has run for bound; or, for an apply
-// (heard, what it writes), once it has written the agent's heartbeat, after
-// placeApplySilence without a word, or at placeApplyCeiling, which nothing
-// it writes extends. While it runs past
-// placeStepLogEvery it is logged with how long it has run, and what an
-// apply last wrote, and once it ends, how it ended: the log says what a
-// slow start waits on. A step cut short fails with an error that says so,
-// which fails the start (startLocked's fail stops the machine, so the next
-// start places it again).
-func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration, heard *applyOutput, run func(context.Context) error) error {
+// guest, and cuts it short once it has run for bound; or, for a step that
+// may run as long as the data it moves is large (heard, its activity: an
+// apply's output, or a copy's progress), once its activity can be judged,
+// after placeApplySilence without any, or at placeApplyCeiling, which
+// nothing the guest does extends. While it runs past placeStepLogEvery it is
+// logged with how long it has run, and what an apply last wrote, and once it
+// ends, how it ended: the log says what a slow start waits on. A step cut
+// short fails with an error that says so, which fails the start
+// (startLocked's fail stops the machine, so the next start places it again).
+func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration, heard *stepActivity, run func(context.Context) error) error {
 	stepCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	began := time.Now()
@@ -1915,16 +1915,16 @@ func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration,
 			case <-done:
 				return
 			case now := <-check.C:
-				var said applyHeard
+				var said activitySeen
 				if heard != nil {
-					said = heard.heard()
+					said = heard.seen()
 				}
 				switch {
-				case said.heartbeat && now.Sub(began) >= placeApplyCeiling:
-					cancel(&placeStepCut{fmt.Sprintf("%s did not finish within %s, heartbeat or not", step, placeApplyCeiling)})
-				case said.heartbeat && now.Sub(said.last) >= placeApplySilence:
-					cancel(&placeStepCut{fmt.Sprintf("%s wrote nothing for %s after its heartbeat (last: %q)", step, placeApplySilence, said.line)})
-				case !said.heartbeat && now.Sub(began) >= bound:
+				case said.judged && now.Sub(began) >= placeApplyCeiling:
+					cancel(&placeStepCut{heard.ceilingReason(step)})
+				case said.judged && now.Sub(said.last) >= placeApplySilence:
+					cancel(&placeStepCut{heard.silenceReason(step, said)})
+				case !said.judged && now.Sub(began) >= bound:
 					cancel(&placeStepCut{fmt.Sprintf("%s did not finish within %s", step, bound)})
 				}
 				if now.Before(nextLog) {
@@ -1933,8 +1933,11 @@ func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration,
 				nextLog = now.Add(placeStepLogEvery)
 				slow = true
 				attrs := []any{"sandboxId", sandboxID, "step", step, "runningFor", now.Sub(began).Round(time.Second)}
-				if said.heartbeat {
-					attrs = append(attrs, "silentFor", now.Sub(said.last).Round(time.Second), "lastSaid", said.line)
+				if said.judged {
+					attrs = append(attrs, "silentFor", now.Sub(said.last).Round(time.Second))
+					if said.line != "" {
+						attrs = append(attrs, "lastSaid", said.line)
+					}
 				} else {
 					attrs = append(attrs, "bound", bound)
 				}
@@ -1959,12 +1962,20 @@ func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration,
 // the pool reads from a guest is bounded").
 const applyOutputLineLimit = 256
 
-// applyOutput is what a placement's apply writes, as placeStep judges it:
-// when it last wrote anything, its last line, and whether it has written
-// the agent's heartbeat. Its streams write at once, so it is locked.
-type applyOutput struct {
-	mu   sync.Mutex
-	said applyHeard
+// stepActivity is what a step of a placement that may run long does, as
+// placeStep judges it: when it last did anything, and whether its silence
+// can be judged yet. Two kinds feed it:
+//   - an apply's output (newApplyActivity), written by both its streams at
+//     once: judged once it has written the agent's heartbeat, since an
+//     agent from before it says nothing as it works; it keeps the last line,
+//     for the log.
+//   - a copy's progress (newCopyProgress), the bytes the guest takes of a
+//     tree the pool streams it: judged from the start. It keeps nothing of
+//     them, since the tree is the box's own files.
+type stepActivity struct {
+	mu    sync.Mutex
+	lines bool
+	said  activitySeen
 	// carry is the end of what was written last, so a heartbeat split
 	// across two writes is still seen.
 	carry []byte
@@ -1972,24 +1983,34 @@ type applyOutput struct {
 	partial []byte
 }
 
-// applyHeard is what an apply has written, as of a moment.
-type applyHeard struct {
-	heartbeat bool
-	last      time.Time
-	line      string
+// activitySeen is a step's activity as of a moment.
+type activitySeen struct {
+	judged bool
+	last   time.Time
+	line   string
 }
 
-func newApplyOutput() *applyOutput {
-	return &applyOutput{said: applyHeard{last: time.Now()}}
+func newApplyActivity() *stepActivity {
+	return &stepActivity{lines: true, said: activitySeen{last: time.Now()}}
 }
 
-func (o *applyOutput) Write(p []byte) (int, error) {
+func newCopyProgress() *stepActivity {
+	return &stepActivity{said: activitySeen{judged: true, last: time.Now()}}
+}
+
+func (o *stepActivity) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
 	o.said.last = time.Now()
-	if !o.said.heartbeat {
+	if !o.lines {
+		return len(p), nil
+	}
+	if !o.said.judged {
 		seen := append(slices.Clip(o.carry), p...)
-		o.said.heartbeat = bytes.Contains(seen, []byte(agentlayer.ApplyHeartbeat))
+		o.said.judged = bytes.Contains(seen, []byte(agentlayer.ApplyHeartbeat))
 		o.carry = bytes.Clone(seen[max(0, len(seen)-len(agentlayer.ApplyHeartbeat)+1):])
 	}
 	for _, b := range p {
@@ -2007,10 +2028,24 @@ func (o *applyOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (o *applyOutput) heard() applyHeard {
+func (o *stepActivity) seen() activitySeen {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.said
+}
+
+func (o *stepActivity) silenceReason(step string, said activitySeen) string {
+	if o.lines {
+		return fmt.Sprintf("%s wrote nothing for %s after its heartbeat (last: %q)", step, placeApplySilence, said.line)
+	}
+	return fmt.Sprintf("%s moved nothing for %s", step, placeApplySilence)
+}
+
+func (o *stepActivity) ceilingReason(step string) string {
+	if o.lines {
+		return fmt.Sprintf("%s did not finish within %s, heartbeat or not", step, placeApplyCeiling)
+	}
+	return fmt.Sprintf("%s did not finish within %s", step, placeApplyCeiling)
 }
 
 // recordGuestInitFailure records that the sandbox's guest init is gone, so

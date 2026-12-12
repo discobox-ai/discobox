@@ -87,7 +87,7 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	case len(plan.Command.Argv) == 0:
 		return Result{}, errors.New("provision a machine: no command to run")
 	}
-	if err := Place(ctx, guest, plan.Dir, plan.Tree, ""); err != nil {
+	if err := Place(ctx, guest, plan.Dir, plan.Tree, "", nil); err != nil {
 		return Result{}, err
 	}
 	return Run(ctx, guest, plan.Command, plan.Stdin, plan.Watch)
@@ -133,7 +133,16 @@ func (e *PlaceError) Unwrap() error { return e.Err }
 // what its maker meant everyone to have, so the next placement puts them back
 // whatever an earlier one left. Nothing is taken away, and a directory whose
 // entry states none for others stays as the machine has it.
-func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader, spool string) error {
+//
+// progress, when not nil, is written every byte Place gives the guest as the
+// guest takes it: the tree, then each restore's paths. A caller judges by it
+// whether a placement as large as a box's tree still moves, through its copy
+// and through the restores after it, which take as long as the tree is
+// large. It is the tree's own bytes, so a caller keeps nothing of them.
+func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader, spool string, progress io.Writer) error {
+	if progress != nil {
+		tree = io.TeeReader(tree, progress)
+	}
 	scan := scanDirs(tree, spool)
 	defer scan.close()
 	err := guest.CopyTo(ctx, dir, scan.tree)
@@ -155,7 +164,7 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader,
 		}
 		argv := []string{"/bin/sh", "-c", RestoreOwners, "sh", owner}
 		var stderr tailBuffer
-		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, paths, io.Discard, &stderr)
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, watched(paths, progress), io.Discard, &stderr)
 		switch {
 		case err != nil:
 			return &PlaceError{Dir: dir, Err: fmt.Errorf("give the tree its owners: %w", err)}
@@ -169,7 +178,7 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader,
 	for _, mode := range modes {
 		argv := []string{"/bin/sh", "-c", RestoreDirModes, "sh", mode}
 		var stderr tailBuffer
-		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, bytes.NewReader(byMode[mode]), io.Discard, &stderr)
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, watched(bytes.NewReader(byMode[mode]), progress), io.Discard, &stderr)
 		switch {
 		case err != nil:
 			return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: %w", err)}
@@ -178,6 +187,15 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader,
 		}
 	}
 	return nil
+}
+
+// watched is r, its bytes also written to progress as they are read, where
+// there is a progress.
+func watched(r io.Reader, progress io.Writer) io.Reader {
+	if progress == nil {
+		return r
+	}
+	return io.TeeReader(r, progress)
 }
 
 // RestoreDirModes is the script Place runs after a copy, as root, once for
