@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -207,6 +208,53 @@ func TestProvisionKeepsAHungCommandsOutput(t *testing.T) {
 	if result.ExitCode != -1 || string(result.Stderr) != "waiting for the unit\n" {
 		t.Fatalf("result = %+v", result)
 	}
+}
+
+// A watch is written what the command writes to either stream as it
+// arrives, while the command still runs, and the Result keeps it all the
+// same.
+func TestProvisionWatchSeesOutputAsItArrives(t *testing.T) {
+	g := fakeMachine(t)
+	plan := installPlan(t)
+	plan.Command.Argv = []string{"sh", "-c", `echo beat; echo said >&2; exec sleep 60`}
+	watch := &lockedBuffer{}
+	plan.Watch = watch
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Result, 1)
+	go func() {
+		result, _ := Provision(ctx, g, plan)
+		done <- result
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !(strings.Contains(watch.String(), "beat\n") && strings.Contains(watch.String(), "said\n")) {
+		if time.Now().After(deadline) {
+			t.Fatalf("watch saw %q while the command ran, want both streams", watch.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	result := <-done
+	if string(result.Stdout) != "beat\n" || string(result.Stderr) != "said\n" {
+		t.Fatalf("result = %+v, want what the watch saw too", result)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // A tree that cannot be placed fails before anything runs, and its error does
