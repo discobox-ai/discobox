@@ -764,22 +764,7 @@ func (r *shimRuntime) recordSignal(delivery procio.Delivery, deliveryErr error) 
 	if r.cfg.Events == nil {
 		return
 	}
-	details := map[string]any{
-		"signal":    delivery.Requested,
-		"delivered": delivery.Delivered,
-		"reason":    delivery.Reason,
-	}
-	message := "signal " + delivery.Requested + " delivered as " + delivery.Delivered
-	typ := "exec.signal.mapped"
-	switch {
-	case deliveryErr != nil:
-		message = "signal " + delivery.Requested + " failed as " + delivery.Delivered + " (" + deliveryErr.Error() + ")"
-		typ = "exec.signal.failed"
-		details["error"] = deliveryErr.Error()
-	case delivery.Delivered == "":
-		message = "signal " + delivery.Requested + " not delivered"
-		typ = "exec.signal.undelivered"
-	}
+	typ, message, details := signalEvent(delivery, deliveryErr)
 	r.mu.Lock()
 	status := r.status
 	r.mu.Unlock()
@@ -791,6 +776,32 @@ func (r *shimRuntime) recordSignal(delivery procio.Delivery, deliveryErr error) 
 	if err := r.cfg.Events.RecordExecEvent(ctx, r.cfg.ExecID, typ, message, details); err != nil {
 		slog.Error("record exec signal", "execID", r.cfg.ExecID, "signal", delivery.Requested, "error", err)
 	}
+}
+
+// signalEvent is the audit event for a signal that was not carried as asked,
+// for a run in a shim or on rex.
+func signalEvent(delivery procio.Delivery, deliveryErr error) (typ, message string, details map[string]any) {
+	details = map[string]any{
+		"signal":    delivery.Requested,
+		"delivered": delivery.Delivered,
+		"reason":    delivery.Reason,
+	}
+	message = "signal " + delivery.Requested + " delivered as " + delivery.Delivered
+	typ = "exec.signal.mapped"
+	switch {
+	case deliveryErr != nil:
+		message = "signal " + delivery.Requested + " failed"
+		if delivery.Delivered != "" {
+			message += " as " + delivery.Delivered
+		}
+		message += " (" + deliveryErr.Error() + ")"
+		typ = "exec.signal.failed"
+		details["error"] = deliveryErr.Error()
+	case delivery.Delivered == "":
+		message = "signal " + delivery.Requested + " not delivered"
+		typ = "exec.signal.undelivered"
+	}
+	return typ, message, details
 }
 
 func (r *shimRuntime) writeInput(payload []byte) error {

@@ -399,15 +399,13 @@ func TestTerminalErrorStatus(t *testing.T) {
 	}
 }
 
-// An attach, or a one-shot, to an exec that runs where nothing can attach to
-// it yet is a conflict naming why, not a server error.
+// An attach, or a one-shot, that could not connect says why in its status.
 func TestAttachErrorStatus(t *testing.T) {
 	h := &handler{}
 	for _, tc := range []struct {
 		err  error
 		want int
 	}{
-		{fmt.Errorf("attach: %w", execs.ErrNoAttach), http.StatusConflict},
 		{execs.ErrNotFound, http.StatusNotFound},
 		{errors.New("shim went away"), http.StatusInternalServerError},
 	} {
@@ -416,10 +414,5 @@ func TestAttachErrorStatus(t *testing.T) {
 		if recorder.Code != tc.want {
 			t.Errorf("%v: status %d, want %d", tc.err, recorder.Code, tc.want)
 		}
-	}
-	recorder := httptest.NewRecorder()
-	h.writeAttachError(recorder, "ex_1", execs.ErrNoAttach)
-	if !strings.Contains(recorder.Body.String(), "capture") {
-		t.Errorf("body %s does not say how to read it instead", recorder.Body.String())
 	}
 }

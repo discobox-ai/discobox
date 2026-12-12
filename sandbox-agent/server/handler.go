@@ -207,16 +207,14 @@ func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID 
 }
 
 // writeAttachError answers an attach, or a one-shot's, that could not
-// connect: an exec that is gone is not found, and one whose session ended,
-// or that runs where nothing can attach to it yet, is a conflict.
+// connect: an exec that is gone is not found, and one whose session ended is
+// a conflict.
 func (h *handler) writeAttachError(w http.ResponseWriter, execID string, err error) {
 	switch {
 	case errors.Is(err, execs.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
 	case errors.Is(err, execs.ErrSessionGone):
 		writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
-	case errors.Is(err, execs.ErrNoAttach):
-		writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: execs.ErrNoAttach.Error()})
 	default:
 		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})
 	}

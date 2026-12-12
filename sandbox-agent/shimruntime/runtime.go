@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
@@ -317,7 +318,7 @@ func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool) {
 	// conn from here on, so clear them.
 	_ = netConn.SetDeadline(time.Time{})
 
-	conn := &upgradeConn{rw: rw, conn: netConn}
+	conn := FrameConn(netConn, rw)
 	err = r.stream.Attach(context.Background(), conn, host.AttachOptions{
 		Replay: repaintRequested,
 		Ready: func() error {
@@ -334,25 +335,30 @@ func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool) {
 	}
 }
 
-// upgradeConn is an execstream.Conn over a hijacked HTTP connection.
-type upgradeConn struct {
+// FrameConn is an execstream.Conn over a byte stream: a hijacked HTTP
+// connection, with what it has buffered in rw, or any other conn.
+func FrameConn(conn net.Conn, rw *bufio.ReadWriter) execstream.Conn {
+	return &frameConn{rw: rw, conn: conn}
+}
+
+type frameConn struct {
 	rw   *bufio.ReadWriter
 	conn net.Conn
 	mu   sync.Mutex
 }
 
-func (u *upgradeConn) ReadFrame() (frame.Frame, error) { return frame.Read(u.rw) }
+func (f *frameConn) ReadFrame() (frame.Frame, error) { return frame.Read(f.rw) }
 
-func (u *upgradeConn) WriteFrame(typ byte, payload []byte) error {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if err := frame.Write(u.rw, typ, payload); err != nil {
+func (f *frameConn) WriteFrame(typ byte, payload []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := frame.Write(f.rw, typ, payload); err != nil {
 		return err
 	}
-	return u.rw.Flush()
+	return f.rw.Flush()
 }
 
-func (u *upgradeConn) Close() error { return u.conn.Close() }
+func (f *frameConn) Close() error { return f.conn.Close() }
 
 // Broadcast delivers one chunk of process output to every attacher.
 func (r *Runtime) Broadcast(typ byte, payload []byte) { r.stream.Broadcast(typ, payload) }

@@ -15,7 +15,9 @@ logs.
 How a terminal run ends with rex — rex drops its clients before it hangs up
 its blocks' programs, which is how a run's launcher tells rex going away
 from the program exiting — is checked by `sandbox-agent/execs/rexlive`'s
-`TestRexRestartLosesTheRun`, which `ci:rex` runs after these.
+`TestRexRestartLosesTheRun`, which `ci:rex` runs after these. So is the
+snapshot an attach repaints from, by
+`sandbox-agent/rexexec/snapshot_live_test.go`.
 
 ```bash
 go tool task test:rex                 # against /usr/bin/rex

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -54,19 +55,24 @@ type RexRuntime interface {
 	Type(context.Context, rexexec.RunRef, string) error
 	Await(context.Context, rexexec.RunRef, shimruntime.Await) (shimruntime.AwaitResult, *time.Time, error)
 	Live(rexexec.RunRef) rexexec.Live
+	// What an attach uses (rexattach.go).
+	AwaitData(label string) (<-chan rexexec.DataBlock, func())
+	OpenData(context.Context, rexexec.RunRef) (*rexexec.RunData, error)
+	Done(rexexec.RunRef) <-chan struct{}
+	Touch(rexexec.RunRef)
+	Write(context.Context, rexexec.RunRef, string) error
+	Resize(ctx context.Context, ref rexexec.RunRef, rows, cols uint16) error
+	Signal(context.Context, rexexec.RunRef, string) (procio.Delivery, error)
 	// CloseBlock forgets a run's live state and closes its block after
 	// linger.
 	CloseBlock(unit, block string, linger time.Duration)
 }
 
 // placeRun says which runtime a new run of an exec goes to (ADR
-// 26-12-08-817 §§6, 11): a terminal of the terminal layer's goes to rex once
-// the box's rex feature is ready. Everything else stays on the shim: an exec
-// without a terminal until rex has a block for pipes, and one with a terminal
-// that is not the terminal layer's (`discobox exec`, SSH) until a rex run can
-// be attached to, which is all such an exec is for.
-func (m *Manager) placeRun(ctx context.Context, terminal bool) Runtime {
-	if terminal && m.rex != nil && m.rex.Ready(ctx) {
+// 26-12-08-817 §§6, 11): one with a terminal goes to rex once the box's rex
+// feature is ready. One without stays on the shim: rex is for terminals only.
+func (m *Manager) placeRun(ctx context.Context, tty bool) Runtime {
+	if tty && m.rex != nil && m.rex.Ready(ctx) {
 		return RuntimeRex
 	}
 	return RuntimeShim
@@ -331,6 +337,7 @@ func (m *Manager) retireRex(ctx context.Context, exec Exec, linger time.Duration
 		return
 	}
 	m.rexRetired[unit] = true
+	delete(m.rexRuns, unitBaseName(unit))
 	m.recordsMu.Unlock()
 	// Its own bound, not the caller's: a retirement outlasts the call that
 	// found the end.
@@ -416,11 +423,6 @@ func rexTerminalError(err error) error {
 	return err
 }
 
-// ErrNoAttach is an attach to a run in a rex block. The attach stream over
-// rex comes later (ADR 26-12-08-817 §7); until then such a terminal is read,
-// typed into and waited on through the input, screen and wait routes.
-var ErrNoAttach = errors.New("sandbox exec runs on rex-server, which cannot be attached to yet; read it with capture and type into it with send")
-
 // takeLaunchSize is the size a terminal asked to start at, for the start that
 // follows its create or relaunch.
 func (m *Manager) takeLaunchSize(id string) (rows, cols uint16) {
@@ -484,10 +486,17 @@ func (m *Manager) rexLive(exec Exec) Exec {
 		return exec
 	}
 	live := m.rex.Live(rexRef(exec))
-	exec.AttacherCount = 0
+	m.recordsMu.Lock()
+	exec.AttacherCount = m.rexAttached[exec.ID]
+	m.recordsMu.Unlock()
 	exec.Title = live.Title
 	exec.ScreenChangedAt = live.ScreenChangedAt
 	exec.ProgramStatus = live.ProgramStatus
 	exec.LastAccessedAt = live.LastAccessedAt
+	if exec.AttacherCount > 0 {
+		// It is being accessed now, however long ago the client arrived.
+		now := time.Now().UTC()
+		exec.LastAccessedAt = &now
+	}
 	return exec
 }

@@ -132,12 +132,11 @@ func (b box) start(t *testing.T, startup ...string) execs.Exec {
 	t.Helper()
 	ctx := t.Context()
 	req := execs.CreateRequest{
-		Command:  []string{"/bin/bash", "--norc", "--noprofile", "-i"},
-		Env:      map[string]string{"PS1": "rexlive$ ", "TERM": "xterm-256color"},
-		TTY:      true,
-		Rows:     24,
-		Cols:     100,
-		Terminal: true,
+		Command: []string{"/bin/bash", "--norc", "--noprofile", "-i"},
+		Env:     map[string]string{"PS1": "rexlive$ ", "TERM": "xterm-256color"},
+		TTY:     true,
+		Rows:    24,
+		Cols:    100,
 	}
 	if len(startup) > 0 {
 		req.Command, req.Shell, req.StartupCommand = nil, true, startup
@@ -375,7 +374,7 @@ func TestRunOutlivesTheAgent(t *testing.T) {
 // A program the launcher cannot run ends as a shell gives it, without a start.
 func TestNotRunnable(t *testing.T) {
 	b := newBox(t)
-	created, err := b.manager.Create(t.Context(), execs.CreateRequest{Command: []string{"/nonexistent/program"}, TTY: true, Terminal: true})
+	created, err := b.manager.Create(t.Context(), execs.CreateRequest{Command: []string{"/nonexistent/program"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}

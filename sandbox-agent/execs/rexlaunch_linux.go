@@ -116,7 +116,9 @@ type rexLauncher struct {
 	logger      *AsyncLogger
 	closeLogger func()
 
-	mu          sync.Mutex
+	mu sync.Mutex
+	// proc is the program, once it has started.
+	proc        *procio.Process
 	outputAt    time.Time
 	programDone bool
 	watchers    map[chan struct{}]struct{}
@@ -213,6 +215,9 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 		return fail(err)
 	}
 	defer proc.Close()
+	l.mu.Lock()
+	l.proc = proc
+	l.mu.Unlock()
 	started := time.Now().UTC()
 	identity, err := processIdentity(int(proc.PID()))
 	if err != nil {
@@ -443,7 +448,8 @@ func (l *rexLauncher) serveWatch(listener net.Listener) {
 }
 
 // watch streams the run's live state to one agent connection
-// (rexexec.WatchUpdate) until the program has exited.
+// (rexexec.WatchUpdate) until the program has exited, and answers what the
+// agent asks on it (rexexec.RunRequest).
 func (l *rexLauncher) watch(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	wake := make(chan struct{}, 1)
@@ -455,34 +461,72 @@ func (l *rexLauncher) watch(conn net.Conn) {
 		delete(l.watchers, wake)
 		l.mu.Unlock()
 	}()
+	requests := make(chan rexexec.RunRequest)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		reader := rexexec.NewLineReader(conn)
+		for {
+			var request rexexec.RunRequest
+			if err := reader.Read(&request); err != nil {
+				return
+			}
+			select {
+			case requests <- request:
+			case <-done:
+				return
+			}
+		}
+	}()
 	var sent time.Time
+	var answer *rexexec.Signaled
 	for {
 		l.mu.Lock()
-		outputAt, done := l.outputAt, l.programDone
+		outputAt, programDone := l.outputAt, l.programDone
 		l.mu.Unlock()
-		update := rexexec.WatchUpdate{}
+		update := rexexec.WatchUpdate{Signaled: answer}
+		answer = nil
 		if !outputAt.IsZero() && (outputAt.After(sent) || sent.IsZero()) {
 			at := outputAt
 			update.OutputAt = &at
 			sent = outputAt
 		}
-		if done && l.exitRecorded() {
+		if programDone && l.exitRecorded() {
 			update.Exited = true
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err := rexexec.WriteLine(conn, update); err != nil || update.Exited {
 			return
 		}
-		<-wake
-		l.mu.Lock()
-		finishing := l.finishing
-		l.mu.Unlock()
-		if !finishing {
-			// Output is coalesced; the end is sent at once, while the
-			// launcher waits for it (finishWatches).
-			time.Sleep(watchSpacing)
+		select {
+		case <-wake:
+			l.mu.Lock()
+			finishing := l.finishing
+			l.mu.Unlock()
+			if !finishing {
+				// Output is coalesced; the end is sent at once, while the
+				// launcher waits for it (finishWatches).
+				time.Sleep(watchSpacing)
+			}
+		case request := <-requests:
+			answer = l.signal(request.Signal)
 		}
 	}
+}
+
+// signal sends the program a signal a client asked for.
+func (l *rexLauncher) signal(name string) *rexexec.Signaled {
+	l.mu.Lock()
+	proc, programDone := l.proc, l.programDone
+	l.mu.Unlock()
+	if proc == nil || programDone {
+		return &rexexec.Signaled{Delivery: procio.Delivery{Requested: name}, Error: "the program is not running"}
+	}
+	delivery, err := proc.Signal(name)
+	if err != nil {
+		return &rexexec.Signaled{Delivery: delivery, Error: err.Error()}
+	}
+	return &rexexec.Signaled{Delivery: delivery}
 }
 
 // exitRecorded reports whether the run's end is in its record: what the

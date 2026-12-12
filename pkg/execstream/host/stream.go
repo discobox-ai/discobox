@@ -99,6 +99,11 @@ type Options struct {
 	// writes have no deadline, for the reason MaxPendingBytes gives.
 	// Zero means DefaultWriteTimeout.
 	WriteTimeout time.Duration
+	// Resume holds the input positions of the process's resumable sessions,
+	// for a process served by more than one Stream: a reconnecting client
+	// resumes on whichever Stream takes it. Nil is this Stream's own, which
+	// is right when one Stream serves the process for as long as it runs.
+	Resume *resume.Server
 }
 
 const (
@@ -178,11 +183,14 @@ func New(opts Options) *Stream {
 		done:         opts.Done,
 		replay:       opts.Replay,
 		onFrame:      opts.OnFrame,
-		resumes:      resume.NewServer(),
+		resumes:      opts.Resume,
 		maxPending:   opts.MaxPendingBytes,
 		writeTimeout: opts.WriteTimeout,
 		attachers:    map[*Attacher]struct{}{},
 		resizeReady:  make(chan struct{}),
+	}
+	if s.resumes == nil {
+		s.resumes = resume.NewServer()
 	}
 	if s.maxPending <= 0 {
 		s.maxPending = DefaultMaxPendingBytes
