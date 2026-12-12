@@ -306,7 +306,7 @@ func PublishReset(ctx context.Context, repoRoot, serverURL, projectID, sandboxID
 		return err
 	}
 	ref := intent.Ref()
-	args := sandboxgit.PushArgs(token, []string{"push", "--force-with-lease=" + ref + ":", originURL, commit + ":" + ref})
-	_, err = gitutil.Output(ctx, repoRoot, nil, sandboxgit.NoPromptEnv, args...)
+	args, env := sandboxgit.PushConfig(token, originURL, []string{"push", "--force-with-lease=" + ref + ":", originURL, commit + ":" + ref})
+	_, err = sandboxgit.Output(ctx, repoRoot, nil, env, args...)
 	return err
 }
