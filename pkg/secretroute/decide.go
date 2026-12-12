@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -82,34 +83,40 @@ const methodOverrideParam = "_method"
 //     decoded from %3B, for a server that decodes first.
 //
 // Each of those is also read as servers that normalize a path further
-// before routing it would. Some steps only decode, and so make the
-// characters the others look for (pathDecodings): a second decoding (IIS),
-// overlong UTF-8 for an ASCII byte read as that byte (old IIS and Tomcat),
-// and "\" read as a separator (IIS, ASP.NET). The others rewrite a decoded
-// path, dropping text (pathRewrites): each segment's ";" parameters removed
+// before routing it would (pathSteps): a second decoding (IIS), overlong
+// UTF-8 for an ASCII byte read as that byte (old IIS and Tomcat), "\" read
+// as a separator (IIS, ASP.NET), each segment's ";" parameters removed
 // (servlet containers), the path cut at its first NUL (C strings), and a
 // segment of dots and spaces alone read as Windows reads it (".. " is "..",
 // "..." is dropped). A segment's other trailing dots and spaces, which
 // Windows drops too, are not read away: a route's segment compares exactly
 // (pathMatches), so a route never reaches a path its writer did not name,
 // and one naming a segment that ends in a dot (a DNS zone, example.org.)
-// still matches it. A path is read
-// through every combination of them, decodings before rewrites, each kind in
-// that order, so no step hides what another would have made: /public/..%5Cadmin,
-// /public/%252e%252e/admin and /admin%253Bx/y step out to /admin,
-// /admin/x/... and /admin/x/.%20. are /admin/x, and /admin%2500/x is /admin.
-// Not read: NTFS
-// alternate streams (::$DATA) and 8.3 short names (ADMINI~1), which name a
-// file only the upstream's disk can resolve; a third decoding; and a segment
-// of three or more dots as "..", which Windows drops instead: no server is
+// still matches it.
+//
+// The steps are taken in every order, each on every reading the others
+// made, until no step makes a reading not already read: one step makes what
+// another reads (a second decoding turns %2500 into a NUL and %253B into a
+// ";"), and one step moves where another cuts (a decoding that makes a "/"
+// ends a ";" parameter sooner, so dropping parameters before it reads a path
+// that dropping them after does not). So /public/..%5Cadmin and
+// /public/%252e%252e/admin step out to /admin, /admin%253Bx/y is /admin/y,
+// /admin/x/... and /admin/x/.%20. are /admin/x, /admin%2500/x is /admin, and
+// /public/a%3B%5Cb/..%5C..%5Cadmin is /admin. A second decoding is taken
+// again on what it made, so a path encoded three times is read decoded too.
+// Not read: NTFS alternate streams (::$DATA) and 8.3 short names (ADMINI~1),
+// which name a file only the upstream's disk can resolve, and a segment of
+// three or more dots as "..", which Windows drops instead: no server is
 // known to make either.
 //
-// A URL that does not parse has the root path. A path longer than
-// pathLimit has no readings, and Decide refuses it.
-func RequestPaths(rawURL string) []string {
+// A URL that does not parse has the root path. A path longer than pathLimit,
+// or one whose readings past its four base readings come to more than
+// readingBytes in all, has no readings: the error says which, and Decide
+// refuses the request with it.
+func RequestPaths(rawURL string) ([]string, error) {
 	escapedPath, ok := limitedPath(rawURL)
 	if !ok {
-		return nil
+		return nil, fmt.Errorf("the request's path is longer than %d KiB, which no credential is sent on", pathLimit>>10)
 	}
 	escaped := strings.Split(escapedPath, "/")
 	// Readings are kept in sets: the sandbox writes the path, and comparing
@@ -117,54 +124,72 @@ func RequestPaths(rawURL string) []string {
 	// number squared.
 	var paths []string
 	cleaned := map[string]bool{}
-	add := func(p string) {
-		if p = path.Clean("/" + p); !cleaned[p] {
-			cleaned[p] = true
-			paths = append(paths, p)
-		}
-	}
+	read := 0
 	for _, paramsAsSent := range []bool{false, true} {
 		for _, slashDecoded := range []bool{true, false} {
-			segments := make([]string, len(escaped))
-			for i, segment := range escaped {
-				if paramsAsSent {
-					segment, _, _ = strings.Cut(segment, ";")
-				}
-				// Every escape is read as the server would, so an encoded dot
-				// segment (%2e%2e) or ";" (%3B) still counts, but for a "/"
-				// in the reading that keeps it in its segment.
-				if slashDecoded {
-					segments[i] = unescapeSegment(segment)
-				} else {
-					segments[i] = unescapeExceptSlash(segment)
-				}
-			}
-			joined := strings.Join(segments, "/")
-			readings, seen := []string{joined}, map[string]bool{joined: true}
-			for _, step := range pathSteps {
-				for _, reading := range readings {
-					if next := step(reading); !seen[next] {
+			readings := []string{baseReading(escaped, paramsAsSent, slashDecoded)}
+			seen := map[string]bool{readings[0]: true}
+			// Every step on every reading, the ones it makes included, until
+			// none makes a new one.
+			for i := 0; i < len(readings); i++ {
+				for _, step := range pathSteps {
+					if next := step(readings[i]); !seen[next] {
+						if read += len(next); read > readingBytes {
+							return nil, errors.New("the request's path reads too many ways, which no credential is sent on")
+						}
 						seen[next] = true
 						readings = append(readings, next)
 					}
 				}
 			}
 			for _, reading := range readings {
-				add(reading)
+				if p := path.Clean("/" + reading); !cleaned[p] {
+					cleaned[p] = true
+					paths = append(paths, p)
+				}
 			}
 		}
 	}
-	return paths
+	return paths, nil
+}
+
+// baseReading is one of RequestPaths' four base readings of a request's
+// escaped path, split at "/": each segment's ";" parameters removed as sent
+// or not, and an encoded "/" decoded or kept in its segment. Every other
+// escape is read as the server would, so an encoded dot segment (%2e%2e) or
+// ";" (%3B) still counts.
+func baseReading(escaped []string, paramsAsSent, slashDecoded bool) string {
+	segments := make([]string, len(escaped))
+	for i, segment := range escaped {
+		if paramsAsSent {
+			segment, _, _ = strings.Cut(segment, ";")
+		}
+		if slashDecoded {
+			segments[i] = unescapeSegment(segment)
+		} else {
+			segments[i] = unescapeExceptSlash(segment)
+		}
+	}
+	return strings.Join(segments, "/")
 }
 
 // pathLimit is the longest path a request may carry a credential on,
 // measured as the URL's escaped path (url.URL.EscapedPath), which every
-// reading is built from. RequestPaths reads a path dozens of ways, each about its length, and a
-// sandbox writes the path: the proxy decides every request carrying a
-// credential, once for each sentinel and each WebSocket message, so a path
-// without a bound is work without one. No API a route is written for routes
-// on a path anywhere near it.
+// reading is built from. RequestPaths reads a path many ways, each about
+// its length, and a sandbox writes the path: the proxy decides every request
+// carrying a credential, once for each sentinel and each WebSocket message,
+// so a path without a bound is work without one. No API a route is written
+// for routes on a path anywhere near it.
 const pathLimit = 16 << 10
+
+// readingBytes bounds the readings RequestPaths makes of one path past its
+// four base readings, in bytes all told. Every ambiguity in a path adds
+// readings, and the sandbox writes the path, so this bounds what one
+// decision costs: each reading is taken through every step once and matched
+// against every list. An ordinary path reads a few ways; one past the bound
+// carries no credential. A long path reaches it in a few readings, and a
+// short one, however ambiguous, reads a few hundred ways at most.
+const readingBytes = 256 << 10
 
 // limitedPath is the escaped path every reading of a request's path is built
 // from: "/" for a URL that does not parse or has none, and false past
@@ -188,43 +213,22 @@ func decodedPath(rawURL string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	segments := strings.Split(escaped, "/")
-	for i, segment := range segments {
-		segments[i] = unescapeSegment(segment)
-	}
-	return path.Clean("/" + strings.Join(segments, "/")), true
+	return path.Clean("/" + baseReading(strings.Split(escaped, "/"), false, true)), true
 }
 
-// pathDecodings are the steps a server may take to decode a path further
-// before routing it, in the order they are taken. Each only turns escapes
-// and spellings into the characters they stand for, so every pathRewrites
-// step runs after them.
-var pathDecodings = []func(string) string{
+// pathSteps are the steps a server may take to normalize a decoded path
+// before routing it. RequestPaths takes them in every order. Each returns
+// its input at once on a path without what it reads, so a path without
+// ";", "\", "%", a byte past ASCII, a NUL or a segment of dots and spaces
+// reads one way, for little more than it cost before these steps.
+var pathSteps = []func(string) string{
 	decodedAgain,
 	overlongASCII,
 	backslashSeparated,
-}
-
-// pathRewrites are the steps a server may take to rewrite a decoded path
-// before routing it, in the order they are taken. Each drops text, so none
-// runs before a decoding: a NUL cut first would hide the "\" after it.
-//
-// RequestPaths reads every combination of the two, taking each step on every
-// reading the steps before it made, so a path reads at most 64 ways for each
-// of its four readings above, and Decide runs a pass over a list for each. A
-// step that changes nothing adds no reading, and each returns at once on a
-// path without what it reads, so a path without ";", "\", "%", a byte past
-// ASCII, a NUL or a trailing dot or space in a segment reads one way, for
-// little more than it cost before these steps.
-var pathRewrites = []func(string) string{
 	withoutPathParams,
 	cutAtNUL,
 	dotSegmentsTrimmed,
 }
-
-// pathSteps are pathDecodings then pathRewrites, in the order RequestPaths
-// takes them.
-var pathSteps = slices.Concat(pathDecodings, pathRewrites)
 
 // decodedAgain decodes every valid escape in an already decoded path, and
 // leaves any "%" that does not start one as it is, as a server decoding a
@@ -261,9 +265,9 @@ func unhex(c byte) byte {
 }
 
 // overlongASCII reads each overlong UTF-8 sequence for an ASCII byte — a lead
-// byte and up to five continuation bytes whose value is below 0x80, such as
-// C0 AE for "." and E0 80 AF for "/" — as that byte, as a decoder that does
-// not refuse overlong forms does.
+// byte and up to five more bytes whose value is below 0x80, such as C0 AE
+// for "." and E0 80 AF for "/" — as that byte, as a decoder that does not
+// refuse overlong forms does.
 func overlongASCII(p string) string {
 	if utf8.ValidString(p) {
 		return p
@@ -302,11 +306,11 @@ func overlongByte(s string) (byte, int) {
 	if len(s) < n {
 		return 0, 0
 	}
+	// A continuation byte's top two bits are not checked, as old IIS did
+	// not check them: C0 2F and C1 1C are "/" and "\" there. Valid UTF-8
+	// never has an overlong form, so this reads only text that is not.
 	value := uint32(lead) & (0x7F >> n)
 	for _, c := range []byte(s[1:n]) {
-		if c&0xC0 != 0x80 {
-			return 0, 0
-		}
 		value = value<<6 | uint32(c&0x3F)
 	}
 	if value >= 0x80 {
@@ -431,8 +435,8 @@ func (m *matcher) decide(lists [][]Route) (allowed bool, reason string) {
 	if slices.ContainsFunc(lists, func(routes []Route) bool { return len(routes) == 0 }) {
 		return false, "this credential has no routes"
 	}
-	if m.paths == nil {
-		return false, fmt.Sprintf("the request's path is longer than %d KiB, which no credential is sent on", pathLimit>>10)
+	if m.pathsErr != nil {
+		return false, m.pathsErr.Error()
 	}
 	// One reading at a time, split once for every list and use, and never
 	// every reading held split at once.
@@ -632,10 +636,11 @@ func pathMatches(pattern, request []string) bool {
 
 // matcher matches routes against one request, reading its body at most once.
 type matcher struct {
-	req    Request
-	method string
-	host   string
-	paths  []string // RequestPaths, read once for every grant, list and use; nil past pathLimit
+	req      Request
+	method   string
+	host     string
+	paths    []string // RequestPaths, read once for every grant, list and use
+	pathsErr error    // why RequestPaths read none
 
 	bodyRead bool
 	body     []byte
@@ -671,7 +676,8 @@ const bodyMethodParam = "_method in the body"
 const unreadableBody = "needs the body, which could not be read (too large, of undeclared length, or in an encoding the proxy cannot decode)"
 
 func newMatcher(req Request) *matcher {
-	m := &matcher{req: req, method: strings.ToUpper(req.Method), host: hostscope.Normalize(req.Host), paths: RequestPaths(req.URL)}
+	m := &matcher{req: req, method: strings.ToUpper(req.Method), host: hostscope.Normalize(req.Host)}
+	m.paths, m.pathsErr = RequestPaths(req.URL)
 	m.methods = []namedMethod{{method: m.method}}
 	for _, name := range methodOverrideHeaders {
 		for _, value := range req.Header.Values(name) {
