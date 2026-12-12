@@ -150,13 +150,13 @@ func TestSandboxTunnelWebSocketURL(t *testing.T) {
 		target  portforward.Target
 		want    string
 	}{
-		{"http://127.0.0.1:8080", tcp, "ws://127.0.0.1:8080/api/projects/proj-1/sandboxes/sbx-1/tcp/attach?host=127.0.0.1&port=8080"},
-		{"https://discobox.example/", tcp, "wss://discobox.example/api/projects/proj-1/sandboxes/sbx-1/tcp/attach?host=127.0.0.1&port=8080"},
+		{"http://127.0.0.1:8080", tcp, "ws://127.0.0.1:8080/projects/proj-1/sandboxes/sbx-1/agent/tcp/attach?host=127.0.0.1&port=8080"},
+		{"https://discobox.example/", tcp, "wss://discobox.example/projects/proj-1/sandboxes/sbx-1/agent/tcp/attach?host=127.0.0.1&port=8080"},
 		// A unix endpoint keeps its scheme-less host: the HTTP client dials the
 		// socket regardless of what the URL says.
-		{"http://localhost", tcp, "ws://localhost/api/projects/proj-1/sandboxes/sbx-1/tcp/attach?host=127.0.0.1&port=8080"},
+		{"http://localhost", tcp, "ws://localhost/projects/proj-1/sandboxes/sbx-1/agent/tcp/attach?host=127.0.0.1&port=8080"},
 		// A UDP port rides its own tunnel (ADR 0109 §4).
-		{"http://127.0.0.1:8080", udp, "ws://127.0.0.1:8080/api/projects/proj-1/sandboxes/sbx-1/udp/attach?host=127.0.0.1&port=5353"},
+		{"http://127.0.0.1:8080", udp, "ws://127.0.0.1:8080/projects/proj-1/sandboxes/sbx-1/agent/udp/attach?host=127.0.0.1&port=5353"},
 	} {
 		got, err := sandboxTunnelWebSocketURL(testCase.baseURL, "proj-1", "sbx-1", testCase.target)
 		if err != nil {

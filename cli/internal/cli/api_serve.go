@@ -62,6 +62,8 @@ or "_primary" if a registered server already has that name. Started without
   /v1/servers/NAME/api/PATH              the API of the server listed as NAME,
                                          reached the way this CLI reaches it:
                                          iroh, a socket or HTTPS, with its token
+                                         For example, use /projects/PROJECT/events
+                                         at /v1/servers/NAME/api/projects/PROJECT/events
   GET /v1/health                         whether this command is serving
 
 It runs until it is interrupted.`,

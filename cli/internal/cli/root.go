@@ -489,7 +489,7 @@ func (a *App) apiClient() (*apiclientgen.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newServerAPIClient(baseURL, client)
+	return apiclientgen.NewClient(baseURL, apiclientgen.WithClient(client))
 }
 
 func (a *App) httpClient() (string, *http.Client, error) {

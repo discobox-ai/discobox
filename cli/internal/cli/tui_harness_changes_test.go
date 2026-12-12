@@ -337,8 +337,8 @@ func TestHarnessChangesResolvesADiscoboxByName(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == collection:
 			_, _ = w.Write([]byte(`{"sandboxes":[` + namedSandboxJSON(id, "brave_aryabhata", "brave_aryabhata", "present") + `]}`))
-		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api"+collection+"/") && strings.HasSuffix(r.URL.Path, "/harness-config-changes"):
-			asked = strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api"+collection+"/"), "/harness-config-changes")
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, collection+"/") && strings.HasSuffix(r.URL.Path, "/harness-config-changes"):
+			asked = strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, collection+"/"), "/harness-config-changes")
 			_, _ = w.Write([]byte(`{"candidateId":"","harnessConfigId":"harness","configRevision":1,"state":"none","files":[],"credentials":[]}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)

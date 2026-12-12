@@ -175,6 +175,28 @@ and `admin box purge` (it takes `</dev/null`, no `--yes`).
 - An edit rebuilds and restarts the server under a running `d events`: it
   should reconnect and print nothing twice.
 
+# Exercising canonical routes against a released server
+
+Use the preceding release that serves both route forms. Download its
+platform server binary and check its digest against the published release
+metadata. Run that binary with isolated directories and a dedicated socket
+as in "Verifying a server/API change against an isolated server". Build the
+CLI under test with `go tool task build:cli`.
+
+- Point `discobox admin id` and `discobox events` at the release server. Run the
+  console against the same server in a separate tmux session. Create a shell
+  box, open its terminal in the console, and check that the event stream
+  reports the lifecycle change.
+- Through `admin api serve`, request
+  `/v1/servers/NAME/api/projects/PROJECT/events` and check the event stream.
+  Use the newly built CLI inside the shell box and confirm its calls through
+  `api.discobox.internal` reach the server. Use an updated pool gate for in-box
+  file transfer and attach. An earlier pool gate only recognizes the legacy
+  paths for transfer lifetimes and WebSocket upgrades.
+- Check the new client's requests on the wire or in the server's HTTP log.
+  A successful response alone cannot tell the two route forms apart when
+  aliases are present.
+
 # Verifying `discobox notify` and the console's bell (ADR 26-12-02-939)
 
 Both need a box that files a request. With the dev loop up: `d run -d -H
@@ -188,8 +210,7 @@ a small Python `ThreadingHTTPServer`
 that answers `/projects`, `/projects/<p>`, `.../sandboxes` (and
 `.../sandboxes/<id>` for the listed name), `.../approval-requests`,
 `.../secret-rejections` from a JSON file, and `.../events` by tailing a file
-of SSE blocks you append to (strip an `/api` prefix: the stream is read at
-`/api/projects/<p>/events`, the generated client at `/projects/...`).
+of SSE blocks you append to at `/projects/<p>/events`.
 
 - **The desktop:** `dbus-daemon --session --address=unix:path=/tmp/vbus.sock
   --fork --print-pid`, then a 20-line godbus program that exports

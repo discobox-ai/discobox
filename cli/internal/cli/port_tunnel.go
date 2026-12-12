@@ -129,11 +129,11 @@ func sandboxTunnelWebSocketURL(baseURL, projectID, sandboxID string, target port
 	default:
 		parsed.Scheme = "ws"
 	}
-	route := "/tcp/attach"
+	route := "/agent/tcp/attach"
 	if target.Network == portforward.UDP {
-		route = "/udp/attach"
+		route = "/agent/udp/attach"
 	}
-	parsed.Path = "/api/projects/" + url.PathEscape(projectID) + "/sandboxes/" + url.PathEscape(sandboxID) + route
+	parsed.Path = "/projects/" + url.PathEscape(projectID) + "/sandboxes/" + url.PathEscape(sandboxID) + route
 	parsed.RawQuery = url.Values{
 		"host": {target.Host},
 		"port": {strconv.Itoa(target.Port)},

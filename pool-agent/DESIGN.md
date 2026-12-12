@@ -3222,8 +3222,8 @@ flowchart LR
   renews the window (`pkg/requestprogress`). So a repair, purge or start that
   the control plane answers only once a slow rebuild lands, and reports as a
   phase meanwhile, is not cut off and read by the sandbox as a failure. File
-  transfer and exec attach traffic renews it too; an ordinary call's response
-  body does not. The gate consumes the `102`s and does not relay them: the
+  transfer and exec attach traffic renews it on both canonical paths and
+  their legacy forms. An ordinary call's response body does not. The gate consumes the `102`s and does not relay them: the
   sandbox's client sees only the final response, so the `discobox` CLI in a
   sandbox shows no phase while it waits. The window bounds a control plane
   that is gone, not work that is slow: a call the control plane keeps

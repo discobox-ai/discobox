@@ -643,7 +643,7 @@ func (a *App) openSandboxExecAttach(ctx context.Context, projectID, sandboxID, e
 	default:
 		return nil, fmt.Errorf("attach exec: unsupported websocket base URL scheme %q", u.Scheme)
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/sandboxes/" + url.PathEscape(sandboxID) + "/execs/" + url.PathEscape(execID) + "/attach"
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/sandboxes/" + url.PathEscape(sandboxID) + "/agent/execs/" + url.PathEscape(execID) + "/attach"
 	if replay {
 		u.RawQuery = "replay=true"
 	}
@@ -1097,7 +1097,7 @@ func (a *App) execJSON(ctx context.Context, method, projectID, sandboxID, suffix
 		return err
 	}
 	pathSuffix, rawQuery, _ := strings.Cut(suffix, "?")
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/sandboxes/" + url.PathEscape(sandboxID) + "/execs" + pathSuffix
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/sandboxes/" + url.PathEscape(sandboxID) + "/agent/execs" + pathSuffix
 	if rawQuery != "" {
 		u.RawQuery = rawQuery
 	}

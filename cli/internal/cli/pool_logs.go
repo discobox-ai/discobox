@@ -99,7 +99,7 @@ func (a *App) streamPoolLogs(ctx context.Context, projectID, poolID string, tail
 	if err != nil {
 		return err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/api/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/logs"
+	u.Path = strings.TrimRight(u.Path, "/") + "/projects/" + url.PathEscape(projectID) + "/pools/" + url.PathEscape(poolID) + "/logs"
 	query := url.Values{}
 	if tail > 0 {
 		query.Set("tail", strconv.Itoa(tail))

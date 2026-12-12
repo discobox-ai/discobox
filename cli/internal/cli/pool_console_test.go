@@ -116,6 +116,9 @@ func TestPoolConsoleCommandStream(t *testing.T) {
 	defer cancel()
 	received := make(chan string, 1)
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/projects/proj_1/pools/pool_1/console" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
 		if got := r.URL.Query()["command"]; !reflect.DeepEqual(got, []string{"sh", "-c", "echo a b"}) || r.URL.Query().Has("tty") || r.URL.Query().Has("rows") {
 			t.Errorf("query = %v", r.URL.Query())
 		}

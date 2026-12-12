@@ -22,8 +22,8 @@ func auditBodyServer(t *testing.T, bodies map[string]string) *apiDataSource {
 				"displayName":"box","poolId":"pool-1","config":{"name":"box","image":""},
 				"runtime":{"state":"ready","desiredState":"present","generation":1,"observedGeneration":1},
 				"createdAt":"2026-09-17T09:00:00Z","updatedAt":"2026-09-17T09:00:01Z"}`))
-		case strings.HasPrefix(r.URL.Path, "/api/projects/project-1/pools/pool-1/audit/http/http_42/"):
-			body, ok := bodies[strings.TrimPrefix(r.URL.Path, "/api/projects/project-1/pools/pool-1/audit/http/http_42/")]
+		case strings.HasPrefix(r.URL.Path, "/projects/project-1/pools/pool-1/audit/http/http_42/"):
+			body, ok := bodies[strings.TrimPrefix(r.URL.Path, "/projects/project-1/pools/pool-1/audit/http/http_42/")]
 			if !ok || r.URL.Query().Get("sandboxId") != "sbx_1" {
 				w.WriteHeader(http.StatusNotFound)
 				return

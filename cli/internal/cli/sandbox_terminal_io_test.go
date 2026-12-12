@@ -75,7 +75,7 @@ func TestTerminalScreenPrintsTheRenderedScreen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("screen: %v", err)
 	}
-	if call.path != "/api/projects/project-1/sandboxes/"+sandboxID+"/execs/primary/screen" || call.query != "scrollback=5" {
+	if call.path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/execs/primary/screen" || call.query != "scrollback=5" {
 		t.Fatalf("request = %+v, want the primary terminal's screen with scrollback", call)
 	}
 	if out != "earlier\n$ make test\nok\n" {
@@ -94,7 +94,7 @@ func TestTerminalInputSendsKeysAndText(t *testing.T) {
 	if out != "2026-09-18T00:00:01.5Z\n" {
 		t.Fatalf("output = %q, want the resume point to wait from", out)
 	}
-	if call.method != http.MethodPost || call.path != "/api/projects/project-1/sandboxes/"+sandboxID+"/execs/primary/input" {
+	if call.method != http.MethodPost || call.path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/execs/primary/input" {
 		t.Fatalf("request = %+v", call)
 	}
 	if parts := jsonOf(t, call.body["input"]); parts != `[{"text":"run the tests"},{"key":"Enter"},{"key":"C-c"}]` {
@@ -118,7 +118,7 @@ func TestTerminalWaitIsOneCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wait: %v", err)
 	}
-	if call.path != "/api/projects/project-1/sandboxes/"+sandboxID+"/execs/primary/wait" {
+	if call.path != "/projects/project-1/sandboxes/"+sandboxID+"/agent/execs/primary/wait" {
 		t.Fatalf("request = %+v", call)
 	}
 	if body := jsonOf(t, call.body); body != `{"timeoutSeconds":30,"until":{"after":"2026-09-18T00:00:01.5Z","hookEvents":["Stop"],"quietSeconds":10}}` {

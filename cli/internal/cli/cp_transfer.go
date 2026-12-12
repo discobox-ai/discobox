@@ -310,7 +310,7 @@ func (a *App) copyRequest(ctx context.Context, project string, operand cpOperand
 		q = url.Values{}
 	}
 	q.Set("path", operand.path)
-	endpoint := strings.TrimSuffix(base, "/") + "/api/projects/" + url.PathEscape(project) + "/sandboxes/" + url.PathEscape(operand.reference) + "/files/" + suffix + "?" + q.Encode()
+	endpoint := strings.TrimSuffix(base, "/") + "/projects/" + url.PathEscape(project) + "/sandboxes/" + url.PathEscape(operand.reference) + "/agent/files/" + suffix + "?" + q.Encode()
 	streamCtx, cancel := context.WithCancel(ctx)
 	lifetime := &copyLifetime{cancel: cancel}
 	lifetime.timer = time.AfterFunc(2*time.Minute, cancel)
