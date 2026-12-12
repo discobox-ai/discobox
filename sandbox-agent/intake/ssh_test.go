@@ -88,10 +88,12 @@ func TestSSHFilesCarryTheSourcesAliasesAndHostKeys(t *testing.T) {
 	}
 }
 
-// The certificate the box's SSH signs in to the pool with is offered before
-// any other key, from the proxy material (ADR 26-12-12-398 §5); a document
-// without one offers none.
-func TestSSHFilesOfferTheSandboxCertificateFirst(t *testing.T) {
+// The certificate the box's SSH signs in to the pool with is named only for
+// a connection to the pool, from the proxy material, so a server the box
+// dials directly never gets a signature to relay (ADR 26-12-12-398 §5); every
+// host keeps the raw keys and OpenSSH's own defaults. A document without a
+// certificate names none.
+func TestSSHFilesOfferTheSandboxCertificateOnlyToThePool(t *testing.T) {
 	proxyDir := t.TempDir()
 	doc := sandboxconfig.RuntimeConfig{
 		Proxy: &sandboxconfig.RuntimeProxy{SSHCA: "ca", SSHClientCert: "cert", SSHClientKey: "key"},
@@ -99,28 +101,34 @@ func TestSSHFilesOfferTheSandboxCertificateFirst(t *testing.T) {
 			"raw": {PublicKey: "public", RawFile: "DEPLOY_KEY"},
 		},
 	}
-	conf := func() string {
+	files := func() map[string]string {
 		t.Helper()
 		ops, err := sshFiles(t.TempDir(), proxyDir, doc, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		out := map[string]string{}
 		for _, op := range ops {
-			if filepath.Base(op.path) == "identities.conf" {
-				return string(op.data)
-			}
+			out[filepath.Base(op.path)] = string(op.data)
 		}
-		t.Fatal("no identities.conf")
-		return ""
+		return out
 	}
-	want := "Host *\n    IdentityFile " + filepath.Join(proxyDir, sshClientKeyFile) + "\n    CertificateFile " + filepath.Join(proxyDir, sshClientCertFile) +
-		"\n    IdentityFile " + filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY") + "\n"
-	if got := conf(); got != want {
-		t.Fatalf("identities.conf = %q, want %q", got, want)
+	got := files()
+	// The certificate only where ssh-proxy.conf matches a connection to the
+	// pool, never in the block every host reads.
+	if want := "    IdentityFile " + filepath.Join(proxyDir, sshClientKeyFile) + "\n    CertificateFile " + filepath.Join(proxyDir, sshClientCertFile) + "\n"; got["pool_identity.conf"] != want {
+		t.Fatalf("pool_identity.conf = %q, want %q", got["pool_identity.conf"], want)
+	}
+	// Every host: the raw keys, then OpenSSH's own defaults, which naming
+	// any IdentityFile would otherwise turn off.
+	want := "Host *\n    IdentityFile " + filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY") + "\n" +
+		"    IdentityFile ~/.ssh/id_rsa\n    IdentityFile ~/.ssh/id_ecdsa\n    IdentityFile ~/.ssh/id_ecdsa_sk\n    IdentityFile ~/.ssh/id_ed25519\n    IdentityFile ~/.ssh/id_ed25519_sk\n"
+	if got["identities.conf"] != want {
+		t.Fatalf("identities.conf = %q, want %q", got["identities.conf"], want)
 	}
 	doc.Proxy.SSHClientCert, doc.Proxy.SSHClientKey = "", ""
-	if got := conf(); strings.Contains(got, sshClientKeyFile) {
-		t.Fatalf("identities.conf = %q offers a certificate there is none of", got)
+	if got := files(); got["pool_identity.conf"] != "" || strings.Contains(got["identities.conf"], sshClientKeyFile) {
+		t.Fatalf("offers a certificate there is none of: %q, %q", got["pool_identity.conf"], got["identities.conf"])
 	}
 }
 

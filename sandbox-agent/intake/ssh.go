@@ -54,15 +54,26 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 	if err != nil {
 		return nil, err
 	}
+	// The certificate the box's SSH proves itself to the pool with, which
+	// the proxy material holds (proxyFiles), is named only in the block
+	// ssh-proxy.conf matches for a connection discobox-ssh-proxy sends to
+	// the pool, and offered first there: a server the box dials directly (a
+	// nested container) never gets a signature it could relay to the pool
+	// as the box (§5).
+	var poolIdentity strings.Builder
+	if doc.Proxy != nil && doc.Proxy.SSHClientCert != "" {
+		fmt.Fprintf(&poolIdentity, "    IdentityFile %s\n    CertificateFile %s\n", filepath.Join(proxyDir, sshClientKeyFile), filepath.Join(proxyDir, sshClientCertFile))
+	}
+	// Then the raw keys, and then OpenSSH's own default keys, named here
+	// because naming any IdentityFile turns them off: a key the box's user
+	// made keeps working to a nested container or a passthrough host (§7).
 	var config strings.Builder
 	config.WriteString("Host *\n")
-	// The certificate the box's SSH proves itself to the pool with, which
-	// the proxy material holds (proxyFiles), is offered first.
-	if doc.Proxy != nil && doc.Proxy.SSHClientCert != "" {
-		fmt.Fprintf(&config, "    IdentityFile %s\n    CertificateFile %s\n", filepath.Join(proxyDir, sshClientKeyFile), filepath.Join(proxyDir, sshClientCertFile))
-	}
 	for _, file := range slices.Compact(files) {
 		fmt.Fprintf(&config, "    IdentityFile %s\n", file)
+	}
+	for _, name := range defaultSSHIdentities {
+		fmt.Fprintf(&config, "    IdentityFile ~/.ssh/%s\n", name)
 	}
 	sourcesConf, knownHosts := sourceSSHFiles(sources)
 	return []op{
@@ -71,9 +82,14 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 		{path: filepath.Join(dir, "sources.conf"), data: []byte(sourcesConf), mode: 0o644},
 		{path: filepath.Join(dir, "identities.json"), data: hints, mode: 0o644},
 		{path: filepath.Join(dir, "raw_identities.json"), data: rawHints, mode: 0o644},
+		{path: filepath.Join(dir, "pool_identity.conf"), data: []byte(poolIdentity.String()), mode: 0o644},
 		{path: filepath.Join(dir, "identities.conf"), data: []byte(config.String()), mode: 0o644},
 	}, nil
 }
+
+// defaultSSHIdentities are the key files OpenSSH offers when no IdentityFile
+// is configured, in its order (ssh_config(5), IdentityFile).
+var defaultSSHIdentities = []string{"id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk"}
 
 // plainKnownHostsLine reports whether line is one known_hosts entry for named
 // hosts alone, as ssh-keygen -F prints one: no @cert-authority or @revoked

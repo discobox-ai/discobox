@@ -1330,3 +1330,11 @@ user waits on every single start.
   does not, so a box on a laptop that has slept reads every line as older
   than itself. Read the log from where it stands (`Seek` to its end) instead
   of filtering its backlog by time.
+
+- **Nothing in the system SSH config may assume its `ProxyCommand` runs.**
+  `-J`/`ProxyJump`, or a `ProxyCommand` from the user's own config or `-o`,
+  is set before `ssh-proxy.conf` is read and replaces it, so the hop goes
+  wherever that says, a nested container included. The pool certificate's
+  `Match exec` passes `%j` and refuses when it is set; a new setting there
+  that holds only on the pool path needs the same guard (ADR 26-12-12-398
+  §5).

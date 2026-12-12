@@ -20,6 +20,19 @@ import (
 )
 
 func runSSHProxy(args []string) int {
+	// --via-pool HOST JUMP answers ssh-proxy.conf's Match: exit 0 when a
+	// connection to HOST goes to the pool, the only place the box's SSH
+	// offers the certificate it signs in to the pool with (ADR 26-12-12-398
+	// §5). It decides as dialSSHProxy does, from the host, and only when no
+	// ProxyJump is set (JUMP, ssh's %j): a ProxyJump replaces the
+	// ProxyCommand that runs this personality, so the hop behind it reaches
+	// wherever the jump host forwards it, which can be a nested container.
+	if len(args) == 3 && args[0] == "--via-pool" {
+		if args[1] == "" || args[2] != "" || sshDialsDirect(args[1]) {
+			return 1
+		}
+		return 0
+	}
 	if len(args) != 2 || args[0] == "" {
 		fmt.Fprintln(os.Stderr, "usage: discobox-ssh-proxy host port")
 		return 2
@@ -54,29 +67,45 @@ func runSSHProxy(args []string) int {
 	return 0
 }
 
+// sshDialsDirect reports whether SSH to host is dialed from the box itself,
+// not through the pool: localhost, and, as in the bridge's HTTP path, a
+// literal loopback address or one in a directly connected subnet. The pool
+// resolves every name on the SOCKS path.
+func sshDialsDirect(host string) bool {
+	if isLocalhost(host) {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	if addr.Unmap().IsLoopback() {
+		return true
+	}
+	for _, cidr := range nestedbridge.LocalSubnets() {
+		if prefix, err := netip.ParsePrefix(cidr); err == nil && prefix.Contains(addr.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLocalhost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), "localhost")
+}
+
 // dialSSHProxy dials host:port, through the pool's SOCKS proxy unless the
 // host is this sandbox's own (localhost, a loopback or directly connected
 // address), and says whether it went through the pool.
 func dialSSHProxy(ctx context.Context, host, port string) (net.Conn, bool, error) {
 	target := net.JoinHostPort(host, port)
 	var direct net.Dialer
-	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
-		conn, err := direct.DialContext(ctx, "tcp", net.JoinHostPort("localhost", port))
+	if sshDialsDirect(host) {
+		if isLocalhost(host) {
+			target = net.JoinHostPort("localhost", port)
+		}
+		conn, err := direct.DialContext(ctx, "tcp", target)
 		return conn, false, err
-	}
-	// As in the bridge's HTTP path, only literal IPs in directly connected
-	// subnets go direct. The pool resolves names on the SOCKS path.
-	if addr, err := netip.ParseAddr(host); err == nil {
-		if addr.Unmap().IsLoopback() {
-			conn, err := direct.DialContext(ctx, "tcp", target)
-			return conn, false, err
-		}
-		for _, cidr := range nestedbridge.LocalSubnets() {
-			if prefix, err := netip.ParsePrefix(cidr); err == nil && prefix.Contains(addr.Unmap()) {
-				conn, err := direct.DialContext(ctx, "tcp", target)
-				return conn, false, err
-			}
-		}
 	}
 	dialer, err := proxy.SOCKS5("tcp", sandboxconfig.SandboxEgressListenAddress, nil, &direct)
 	if err != nil {

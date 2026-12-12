@@ -67,3 +67,24 @@ func TestSSHIdentityHintNamesARawKeyOnlyWhereItCannotWork(t *testing.T) {
 		t.Fatalf("raw key at a port its route doesn't name: hint = %q", got)
 	}
 }
+
+// ssh-proxy.conf offers the pool certificate only where --via-pool exits 0,
+// which is where dialSSHProxy goes to the pool: never a host of the
+// sandbox's own, which could relay the signature to the pool as the box.
+func TestSSHProxyNamesThePoolOnlyForHostsItSendsThere(t *testing.T) {
+	for _, host := range []string{"localhost", "LOCALHOST.", "127.0.0.1", "::1", ""} {
+		if code := runSSHProxy([]string{"--via-pool", host, ""}); code == 0 {
+			t.Errorf("--via-pool %q = 0, want a host of the sandbox's own refused", host)
+		}
+	}
+	for _, host := range []string{"github.com", "git.example.com", "203.0.113.7"} {
+		if code := runSSHProxy([]string{"--via-pool", host, ""}); code != 0 {
+			t.Errorf("--via-pool %q = %d, want 0", host, code)
+		}
+		// Behind a ProxyJump the hop never runs discobox-ssh-proxy: the jump
+		// host, perhaps a nested container, carries it wherever it likes.
+		if code := runSSHProxy([]string{"--via-pool", host, "dev@172.17.0.2"}); code == 0 {
+			t.Errorf("--via-pool %q behind a ProxyJump = 0, want refused", host)
+		}
+	}
+}
