@@ -523,6 +523,16 @@ clears both unless the update names them, and one handing back the value
 already stored clears nothing. A refresh renews the login it answers for, so
 it keeps them, as OAuth renewal does.
 
+`planUsage` is the newest plan windows a model response that spent the
+secret reported (`store.SecretPlan`), served on a get and a list. It is
+served only when that response came after the current value was written
+(`describePlanUsage`, against `ValueWrittenAt`): windows reported before a
+value was replaced may be another account's, and a pool's proxy sends its
+newest observation again on every report, so the stale row is passed over on
+read rather than deleted. OAuth renewal in place keeps the write time and the
+windows; any write the store stamps, an answered refresh included, hides them
+until the next response reports.
+
 A `token` secret with an empty (or blank) value is refused at create and at
 update: the value is what the proxy swaps in for the sentinel, and with none
 the resolve stays pending, so every use would send the sentinel itself. Rows
