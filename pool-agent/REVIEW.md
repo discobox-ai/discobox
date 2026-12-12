@@ -1478,3 +1478,10 @@ tracked in #1699, not a pattern to copy.
   beside the create (the handler's source pulls) asks `Runtime.AwaitSnapshot`
   first. A new write at the top of `CreateSandbox` goes after the wait decision
   or is undone by it.
+- **A deadline shared by a loop over sorted sandboxes rotates where it
+  starts.** The resource report's model usage reads share one deadline
+  (`attachModelUsage`), and each tick starts after the read the last one
+  stopped on (`usageAfter`). Why: the sandbox IDs come sorted, and a loop that
+  starts from the first every tick leaves the same tail unread for as long as
+  the reads before it spend the time; "the next tick retries" only holds when
+  the next tick reaches them.
