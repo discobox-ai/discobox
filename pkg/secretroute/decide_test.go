@@ -283,11 +283,24 @@ func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
 		"GET https://x.test/public/..%E3%80%80/admin":                                                                                                  false,
 		"GET https://x.test/public/..%E2%80%83/admin":                                                                                                  false,
 		// A best-fit look-alike of a hex digit, read only where it finishes
-		// an escape: ² is 2, Ē is E, Ć is C.
+		// an escape: ² is 2, Ē is E, Ć is C, and ② (in no published table)
+		// is 2 by its compatibility decomposition.
 		"GET https://x.test/public/..%25%C2%B2fadmin":                      false,
 		"GET https://x.test/public/%EF%B9%AA2%C4%92%EF%B9%AA2%C4%92/admin": false,
 		"GET https://x.test/public/..%EF%B9%AA5%C4%86admin":                false,
 		"GET https://x.test/public/%C4%92%C2%B2/x":                         true,
+		"GET https://x.test/public/..%25%E2%91%A1fadmin":                   false,
+		// Mappings from Microsoft's published best-fit tables: ´ is "/"
+		// under cp1253 and ٪ "%" under cp1252; φ, ε and ٢ are f, e and 2
+		// where they finish an escape; ð is d under cp932 and e under
+		// cp936, and either is read.
+		"GET https://x.test/public/..%C2%B4admin":              false,
+		"GET https://x.test/public/..%D9%AA2fadmin":            false,
+		"GET https://x.test/public/..%252%CF%86admin":          false,
+		"GET https://x.test/public/%252%CE%B5%252%CE%B5/admin": false,
+		"GET https://x.test/public/..%25%D9%A2fadmin":          false,
+		"GET https://x.test/public/%252%C3%B0%252%C3%B0/admin": false,
+		"GET https://x.test/public/%CF%86%CE%B5%D9%A2/x":       true,
 		// Overlong forms old IIS read without checking continuation bits.
 		"GET https://x.test/public/..%c1%1cadmin": false,
 		"GET https://x.test/public/..%c0%2fadmin": false,
