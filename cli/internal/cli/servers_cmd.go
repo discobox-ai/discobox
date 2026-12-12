@@ -49,6 +49,7 @@ With no subcommand, this lists the servers.`,
   discobox admin remote add discobox://10.0.0.5:8443 --name lab
   discobox admin remote rename lab workstation
   discobox admin remote primary workstation
+  discobox admin remote primary --unset
   discobox admin remote rm workstation`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -280,7 +281,7 @@ func (a *App) newServersRemoveCommand() *cobra.Command {
 					// aimed at a server nothing lists; which one takes its place
 					// is the user's to say.
 					if reg.Primary != "" && serverKey(reg.Servers[i].Address) == serverKey(reg.Primary) {
-						return false, fmt.Errorf("%s is the primary server; make another one primary with `discobox admin remote primary` first", name)
+						return false, fmt.Errorf("%s is the primary server; make another one primary with `discobox admin remote primary`, or the local server with `discobox admin remote primary --unset`, first", name)
 					}
 					reg.Servers = append(reg.Servers[:i], reg.Servers[i+1:]...)
 				}
@@ -291,15 +292,20 @@ func (a *App) newServersRemoveCommand() *cobra.Command {
 }
 
 func (a *App) newServersPrimaryCommand() *cobra.Command {
-	var registerCurrent bool
+	var registerCurrent, unset bool
 	cmd := &cobra.Command{
-		Use:   "primary [NAME]",
-		Short: "Print the primary server, or make a registered server the primary",
-		Long: `Print the primary server, or make a registered server the primary.
+		Use:   "primary [NAME | --unset]",
+		Short: "Print the primary server, or make a registered server or the local one the primary",
+		Long: `Print the primary server, or make a registered server or the local one the
+primary.
 
 The primary is where discoboxes are created unless you choose otherwise, and
 what every command talks to when --server and DISCOBOX_SERVER name no server.
 Both still win for the command they are given to.
+
+--unset clears the recorded primary, so the local server is the primary again,
+as it is when none was ever chosen. The server that was the primary stays
+registered, and "discobox admin remote rm" can then remove it.
 
 The primary being replaced is not registered unless --register-current says
 so: a server only --server named, or the local one, is otherwise no longer
@@ -307,10 +313,17 @@ listed until "discobox admin remote add" registers it. As with add, it has to
 answer to be registered, and nothing is changed when it does not.`,
 		Example: `  discobox admin remote primary
   discobox admin remote primary workstation
+  discobox admin remote primary --unset
   discobox --server discobox://10.0.0.5:8443 admin remote primary workstation --register-current`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeServerNames(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if unset {
+				if len(args) > 0 {
+					return fmt.Errorf("--unset makes the local server the primary; it takes no server name")
+				}
+				return a.setPrimaryServer(cmd, "", registerCurrent)
+			}
 			if len(args) == 0 {
 				if registerCurrent {
 					return fmt.Errorf("--register-current needs a server to make the primary")
@@ -321,6 +334,7 @@ answer to be registered, and nothing is changed when it does not.`,
 		},
 	}
 	cmd.Flags().BoolVar(&registerCurrent, "register-current", false, "Register the primary being replaced, under the name it offers, when it is not registered already")
+	cmd.Flags().BoolVar(&unset, "unset", false, "Clear the recorded primary, so the local server is the primary again")
 	return cmd
 }
 
@@ -338,21 +352,26 @@ func (a *App) printPrimaryServer(cmd *cobra.Command) error {
 }
 
 // setPrimaryServer records the registered server name as the primary (ADR
-// 0135). registerCurrent also registers the primary it replaces — this
+// 0135), or, when name is empty, clears the recorded primary so the local
+// server is the primary again, as it is when none was ever recorded: the
+// person saying which server replaces it, as 0135 §3 asks before rm removes
+// the old one. registerCurrent also registers the primary it replaces — this
 // invocation's, however it was named — in the same write, when nothing
-// registered is that server; without it, one nobody registered is listed no
-// longer.
+// registered is that server and it is not the local server being made the
+// primary again; without it, one nobody registered is listed no longer.
 func (a *App) setPrimaryServer(cmd *cobra.Command, name string, registerCurrent bool) error {
 	notes := printedNotes(cmd.ErrOrStderr())
 	// Checked before the current primary is asked anything, so a mistyped name
 	// is said to be one rather than waiting out a server that is down; the
 	// check under the lock below is the one that decides.
-	reg, err := loadServerRegistry()
-	if err != nil {
-		return err
-	}
-	if _, ok := reg.byName(name); !ok {
-		return fmt.Errorf("no server named %s is registered; `discobox admin remote add` registers one", name)
+	if name != "" {
+		reg, err := loadServerRegistry()
+		if err != nil {
+			return err
+		}
+		if _, ok := reg.byName(name); !ok {
+			return fmt.Errorf("no server named %s is registered; `discobox admin remote add` registers one", name)
+		}
 	}
 	var current *server
 	var offered, peerID string
@@ -361,7 +380,8 @@ func (a *App) setPrimaryServer(cmd *cobra.Command, name string, registerCurrent 
 		if err != nil {
 			return err
 		}
-		if !set[0].registered {
+		replacingLocal := name == "" && serverKey(set[0].address) == serverKey(endpoint.DefaultEndpoint())
+		if !set[0].registered && !replacingLocal {
 			current = set[0]
 			// Asked before the lock, and without being started, as add asks:
 			// what gets registered is a server that answered, and one that
@@ -389,9 +409,18 @@ func (a *App) setPrimaryServer(cmd *cobra.Command, name string, registerCurrent 
 	}
 	var registered string
 	if err := withServerRegistry(func(reg *serverRegistry) (bool, error) {
-		i, ok := reg.byName(name)
-		if !ok {
-			return false, fmt.Errorf("no server named %s is registered; `discobox admin remote add` registers one", name)
+		// The local server is the primary when none is recorded, so choosing
+		// it records nothing, and a later release that moves its socket moves
+		// the primary with it.
+		primary := ""
+		if name != "" {
+			i, ok := reg.byName(name)
+			if !ok {
+				return false, fmt.Errorf("no server named %s is registered; `discobox admin remote add` registers one", name)
+			}
+			if serverKey(reg.Servers[i].Address) != serverKey(endpoint.DefaultEndpoint()) {
+				primary = reg.Servers[i].Address
+			}
 		}
 		changed := false
 		if current != nil {
@@ -400,13 +429,6 @@ func (a *App) setPrimaryServer(cmd *cobra.Command, name string, registerCurrent 
 				reg.Servers = append(reg.Servers, registeredServer{Name: registered, Address: current.address, ID: peerID})
 				changed = true
 			}
-		}
-		// The local server is the primary when none is recorded, so choosing
-		// it records nothing, and a later release that moves its socket moves
-		// the primary with it.
-		primary := reg.Servers[i].Address
-		if serverKey(primary) == serverKey(endpoint.DefaultEndpoint()) {
-			primary = ""
 		}
 		if reg.Primary != primary {
 			reg.Primary = primary
@@ -423,6 +445,9 @@ func (a *App) setPrimaryServer(cmd *cobra.Command, name string, registerCurrent 
 	// DISCOBOX_SERVER names a server the switch does not take, and saying
 	// nothing would look like it had.
 	if serverChosen(cmd) {
+		if name == "" {
+			name = "The local server"
+		}
 		notes("%s is the primary wherever --server and %s name no server; here they still do", name, serverEnv)
 	}
 	return nil

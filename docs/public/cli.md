@@ -3341,6 +3341,7 @@ Examples:
   discobox admin remote add discobox://10.0.0.5:8443 --name lab
   discobox admin remote rename lab workstation
   discobox admin remote primary workstation
+  discobox admin remote primary --unset
   discobox admin remote rm workstation
 ```
 
@@ -3414,11 +3415,16 @@ Aliases: list.
 ## discobox admin remote primary
 
 ~~~~text
-Print the primary server, or make a registered server the primary.
+Print the primary server, or make a registered server or the local one the
+primary.
 
 The primary is where discoboxes are created unless you choose otherwise, and
 what every command talks to when --server and DISCOBOX_SERVER name no server.
 Both still win for the command they are given to.
+
+--unset clears the recorded primary, so the local server is the primary again,
+as it is when none was ever chosen. The server that was the primary stays
+registered, and "discobox admin remote rm" can then remove it.
 
 The primary being replaced is not registered unless --register-current says
 so: a server only --server named, or the local one, is otherwise no longer
@@ -3427,7 +3433,7 @@ answer to be registered, and nothing is changed when it does not.
 ~~~~
 
 ```text
-discobox admin remote primary [NAME] [flags]
+discobox admin remote primary [NAME | --unset] [flags]
 ```
 
 Examples:
@@ -3435,6 +3441,7 @@ Examples:
 ```text
   discobox admin remote primary
   discobox admin remote primary workstation
+  discobox admin remote primary --unset
   discobox --server discobox://10.0.0.5:8443 admin remote primary workstation --register-current
 ```
 
@@ -3448,6 +3455,7 @@ Examples:
 | --register-current | bool | false | Register the primary being replaced, under the name it offers, when it is not registered already Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --unset | bool | false | Clear the recorded primary, so the local server is the primary again Value when passed without an argument: true. |
 
 ## discobox admin remote rename
 
