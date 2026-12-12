@@ -105,13 +105,15 @@ SSH reachable.
   file as `@cert-authority *`, so every session the pool terminates is
   trusted without a prompt. It names the box's SSH certificate (§5), the one
   key of the pool's the box holds, as an identity only inside a
-  `Match exec "discobox-ssh-proxy --via-pool %h"` block, which matches only
-  a destination the personality sends to the pool: a destination it dials
-  directly, such as a nested container, is never offered the certificate
-  (§5). Naming any `IdentityFile` turns off OpenSSH's default keys, so the
-  config names them too (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ecdsa_sk`,
-  `id_ed25519`, `id_ed25519_sk`), after the raw keys of §7: SSH with a key
-  the box's user keeps in `~/.ssh` works as it does without this config.
+  `Match exec "discobox-ssh-proxy --via-pool %h %j"` block, which matches
+  only a destination the personality sends to the pool and only when no
+  `ProxyJump` is set: a destination it dials directly, such as a nested
+  container, and a hop behind a jump host, which reaches whatever the jump
+  host forwards it to, are never offered the certificate (§5). Naming any
+  `IdentityFile` turns off OpenSSH's default keys, so the config names them
+  too (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ecdsa_sk`, `id_ed25519`,
+  `id_ed25519_sk`), after the raw keys of §7: SSH with a key the box's user
+  keeps in `~/.ssh` works as it does without this config.
   The box holds no SSH agent. A user's own `~/.ssh/config` is read before the
   system file and wins where it sets something, as OpenSSH orders them.
 - For a session the pool doesn't terminate (§7), the box's SSH checks the
@@ -231,14 +233,20 @@ public, so they ride the source spec in the clear.
   signature's binding to its session in the way; the design doesn't rest on
   that binding. A nested container is such a server: the box dials it
   directly (§2), and it reaches the pool through the box's bridge with the
-  sandbox's mTLS identity. So the box's SSH names the certificate only for a destination
-  `discobox-ssh-proxy` sends to the pool (§2), and a directly dialed
-  destination is never offered it, nor learns the key exists. What the pool
+  sandbox's mTLS identity. So the box's SSH names the certificate only for
+  a destination `discobox-ssh-proxy` sends to the pool (§2). A directly
+  dialed destination is never offered it, nor learns the key exists, and
+  neither is a hop behind `ProxyJump`: that hop doesn't run the
+  personality, and a jump host can carry it anywhere, a nested container
+  included. A jump through a passthrough host (§7) loses nothing by it,
+  since that hop never reaches the pool. What the pool
   sends on unterminated (a passthrough host, §7) is a remote outside the
   box, which reaches the pool as no sandbox: it learns the sandbox's ID and
   the CA's public key, and can do nothing with a signature it gets. A
-  `ProxyCommand` or `IdentityFile` that the box's user writes into their own
-  config is theirs to choose, as any use of a key they hold is.
+  `ProxyCommand` the box's user sets, in their own config or with `-o`,
+  takes the personality's place where the match can't see it; like an
+  `IdentityFile` they name, it is theirs to choose, as any use of a key
+  they hold is.
 - **To the remote, the pool is the client.** Once the box has proved its
   certificate, the pool runs the key exchange with the remote over the
   connection it dialed, and checks the remote's host key (below). It then
