@@ -84,6 +84,11 @@ func TestRequestPathsResolveDotSegments(t *testing.T) {
 		"https://x.test/public/a%3B%5Cb/..%5C..%5Cadmin": {"/public/a;\\b/..\\..\\admin", "/public/admin", "/public/a/..\\..\\admin", "/admin"},
 		// A second decoding is taken again on what it made.
 		"https://x.test/public/%25252e%25252e/admin": {"/public/%252e%252e/admin", "/public/%2e%2e/admin", "/admin"},
+		// Dot segments resolved before "\" is read as a separator.
+		"https://x.test/public/a%5Cb/../..%5Cadmin": {"/public/..\\admin", "/public/admin", "/admin"},
+		// IIS's %u escapes after a second decoding, and fullwidth forms.
+		"https://x.test/public/%25u002e%25u002e/admin": {"/public/%u002e%u002e/admin", "/admin"},
+		"https://x.test/public/..%EF%BC%8Fadmin":       {"/public/..\uff0fadmin", "/admin"},
 		// Overlong forms are read without checking continuation bits.
 		"https://x.test/public/..%c0%2fadmin": {"/public/..\xc0/admin", "/admin", "/public/..\xc0%2Fadmin", "/public/..%2Fadmin"},
 	} {
@@ -154,7 +159,7 @@ func TestRequestPathsAreBounded(t *testing.T) {
 	crafted := "/a;x/%2541/%c0%ae/b%5Cc/%2F/d%253B/e%2500/.%20./f%00/"
 	readings, err := RequestPaths("https://x.test" + crafted)
 	if err != nil || len(readings) < 8 || len(readings) > 256 {
-		t.Fatalf("a crafted path read %d ways (%v), want a few dozen", len(readings), err)
+		t.Fatalf("a crafted path read %d ways (%v), want a bounded few hundred", len(readings), err)
 	}
 	for _, reading := range readings {
 		if len(reading) > len(crafted) {
@@ -248,6 +253,41 @@ func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
 		"GET https://x.test/public/a%3B%c0%afb/..%c0%af..%c0%afadmin": false,
 		// A NUL cut before a decoding that makes a "/".
 		"GET https://x.test/public/a%00%252F../../../admin": false,
+		// Dot segments resolved by a proxy in front, then "\" or "%2F" read
+		// by the upstream behind it.
+		"GET https://x.test/public/a%5Cb/../..%5Cadmin":                  false,
+		"GET https://x.test/public/a%2Fb/../..%2Fadmin":                  false,
+		"GET https://x.test/public/a%252fb/../c%252f..%252f..%252fadmin": false,
+		"GET https://x.test/public/a%5C..%5C..%5Cx/../admin":             false,
+		// IIS's %u escapes, and fullwidth forms read by best-fit.
+		"GET https://x.test/public/%25u002e%25u002e/admin":   false,
+		"GET https://x.test/public/..%EF%BC%BCadmin":         false,
+		"GET https://x.test/public/..%EF%BC%8Fadmin":         false,
+		"GET https://x.test/public/%EF%BC%8E%EF%BC%8E/admin": false,
+		"GET https://x.test/public/%EF%BC%A1":                true,
+		// Best-fit characters some code page turns into "\\", "/", ".", ";"
+		// or "%".
+		"GET https://x.test/public/..%C2%A5admin":            false,
+		"GET https://x.test/public/..%E2%82%A9admin":         false,
+		"GET https://x.test/public/..%E2%88%95admin":         false,
+		"GET https://x.test/public/..%EF%B9%A8admin":         false,
+		"GET https://x.test/public/%E2%80%A4%E2%80%A4/admin": false,
+		"GET https://x.test/public/..%CD%BE/admin":           false,
+		"GET https://x.test/public/price%C2%A5100":           true,
+		"GET https://x.test/public/..%EF%BC%852fadmin":       false,
+		"GET https://x.test/public/%EF%BD%81dmin":            true,
+		// Fullwidth digits and letters that finish an escape, and best-fit
+		// spaces that Windows then trims.
+		"GET https://x.test/public/..%EF%BC%85%EF%BC%92%EF%BD%86admin":                                                                                 false,
+		"GET https://x.test/public/%EF%BC%85%EF%BD%95%EF%BC%90%EF%BC%90%EF%BC%92%EF%BD%85%EF%BC%85%EF%BD%95%EF%BC%90%EF%BC%90%EF%BC%92%EF%BD%85/admin": false,
+		"GET https://x.test/public/..%E3%80%80/admin":                                                                                                  false,
+		"GET https://x.test/public/..%E2%80%83/admin":                                                                                                  false,
+		// A best-fit look-alike of a hex digit, read only where it finishes
+		// an escape: ² is 2, Ē is E, Ć is C.
+		"GET https://x.test/public/..%25%C2%B2fadmin":                      false,
+		"GET https://x.test/public/%EF%B9%AA2%C4%92%EF%B9%AA2%C4%92/admin": false,
+		"GET https://x.test/public/..%EF%B9%AA5%C4%86admin":                false,
+		"GET https://x.test/public/%C4%92%C2%B2/x":                         true,
 		// Overlong forms old IIS read without checking continuation bits.
 		"GET https://x.test/public/..%c1%1cadmin": false,
 		"GET https://x.test/public/..%c0%2fadmin": false,
