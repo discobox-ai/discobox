@@ -467,6 +467,13 @@ flowchart LR
   upgrade discobox-main` when it runs as `discobox-main`, the install script
   otherwise. After publishing, the build tells the tap (below) and prunes;
   each runs whether or not the other failed.
+- **Live provider runs** (ADR 26-12-08-246): `live-providers.yml` runs
+  `ci:live-run` once a day, and by hand, for each remote driver: boxd,
+  archil and daytona. It runs `scripts/live-run.sh` against the commit's own
+  server, with the provider key and the harness's Anthropic key from
+  repository secrets. A driver with no key, or one the server does not link,
+  is skipped and passes. Each driver's report is its job's summary, and its
+  evidence an artifact. It never runs on a pull request.
 
 The two package channels are fed in opposite directions, and the difference is
 ownership.

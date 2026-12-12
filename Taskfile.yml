@@ -1564,6 +1564,24 @@ tasks:
       - python3 -B test/ux-smoke/test_runner.py
       - timeout --signal=TERM --kill-after=60s 25m python3 test/ux-smoke/run.py
 
+  ci:live-run:
+    desc: "Live run of one remote driver on this commit's own server, as the daily Live providers workflow runs it; skips when the driver's key is unset (usage: go tool task ci:live-run DRIVER=boxd|archil|daytona)"
+    # scripts/live-run-ci.sh says what it builds, how its server is isolated,
+    # and when it skips (ADR 26-12-08-246).
+    platforms: [linux]
+    requires:
+      vars: [DRIVER]
+    cmds:
+      - scripts/live-run-ci.sh {{.DRIVER | shellQuote}}
+
+  ci:live-run:sweep:
+    desc: "Remove what a cut-short live run left in the scopes it recorded, as the Live providers workflow does after a failed or cancelled job (usage: go tool task ci:live-run:sweep DRIVER=boxd|archil|daytona)"
+    platforms: [linux]
+    requires:
+      vars: [DRIVER]
+    cmds:
+      - scripts/live-run-ci.sh {{.DRIVER | shellQuote}} sweep
+
   ci:test:
     desc: Run every module's tests the way CI does
     # No Docker and no harness bundles: the suite that would need them seeds its

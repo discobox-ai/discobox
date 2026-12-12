@@ -1,0 +1,95 @@
+# The live end-to-end run of every remote driver, daily, against main's head
+# (ADR 26-12-08-246). Each job is one Taskfile target, ci:live-run, which
+# skips a driver whose key secret is not set, or that this commit's server
+# does not link. A failed run fails its job, and the report's table is the
+# job's summary, for whoever reads the failure.
+name: Live providers
+
+on:
+  # Off the hour, and in the small hours UTC, when the runners and the
+  # providers are quietest.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      driver:
+        description: The driver to run, or all of them
+        type: choice
+        options: [all, boxd, archil, daytona]
+        default: all
+  # Never on a pull request: a live run only uses code that has landed
+  # through review (ADR 26-11-18-174 §2). A run by hand of another branch
+  # is skipped (the job's if), so the keys reach main's code alone.
+
+permissions:
+  contents: read
+
+jobs:
+  live-run:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: >-
+          ${{ (inputs.driver == '' || inputs.driver == 'all')
+          && fromJSON('["boxd","archil","daytona"]')
+          || fromJSON(format('["{0}"]', inputs.driver)) }}
+    # One live run per key at a time (ADR 26-11-18-174 §6): each driver has a
+    # group of its own, and a run in progress is never cancelled by a newer
+    # one, which waits. A run cut short anyway (by hand, or past its step's
+    # limit) gets seconds before it is killed, too few for its own cleanup,
+    # so the sweep step removes what it left.
+    concurrency:
+      group: live-providers-${{ matrix.driver }}
+      cancel-in-progress: false
+    runs-on: depot-ubuntu-24.04-4
+    # The live run's step has 150m: the builds, cold on a schedule, then the
+    # run's own waits (20m for each of the two pools and each box, up to 5m
+    # for an egress change, 15m for the harness) and its cleanup. The job's
+    # limit leaves the sweep its time after a step that ran out.
+    timeout-minutes: 175
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          # live-run.sh's report says whether the commit is on origin/main.
+          fetch-depth: 0
+      - uses: ./.github/actions/task
+        env:
+          # Each job gets its own driver's key alone.
+          BOXD_API_KEY: ${{ matrix.driver == 'boxd' && secrets.BOXD_API_KEY || '' }}
+          ARCHIL_API_KEY: ${{ matrix.driver == 'archil' && secrets.ARCHIL_API_KEY || '' }}
+          DAYTONA_API_KEY: ${{ matrix.driver == 'daytona' && secrets.DAYTONA_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        timeout-minutes: 150
+        with:
+          target: ci:live-run DRIVER=${{ matrix.driver }}
+      - name: Sweep what a cut-short run left
+        if: failure() || cancelled()
+        timeout-minutes: 20
+        env:
+          BOXD_API_KEY: ${{ matrix.driver == 'boxd' && secrets.BOXD_API_KEY || '' }}
+          ARCHIL_API_KEY: ${{ matrix.driver == 'archil' && secrets.ARCHIL_API_KEY || '' }}
+          DAYTONA_API_KEY: ${{ matrix.driver == 'daytona' && secrets.DAYTONA_API_KEY || '' }}
+          DRIVER: ${{ matrix.driver }}
+        # A second target, in the devShell the task action entered (ADR 0066 §2).
+        run: nix develop -c go tool task ci:live-run:sweep DRIVER="$DRIVER"
+      - name: Summary
+        if: always()
+        env:
+          DISCOBOX_CI_LIVE_RUN: build/live-run/${{ matrix.driver }}
+        run: |
+          if [ -f "$DISCOBOX_CI_LIVE_RUN/summary.md" ]; then
+            cat "$DISCOBOX_CI_LIVE_RUN/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No summary: the job stopped before the live run's target wrote one." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: live-run-${{ matrix.driver }}
+          path: |
+            build/live-run/${{ matrix.driver }}/summary.md
+            build/live-run/${{ matrix.driver }}/*.log
+            build/live-run/${{ matrix.driver }}/evidence/
+          if-no-files-found: ignore
+          retention-days: 14
