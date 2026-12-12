@@ -1,6 +1,6 @@
 # 26-12-12-825 — A pool agent owns the power operations it accepts, and a retry joins the one in flight
 
-- **Status**: Proposed. To be accepted with or after
+- **Status**: Proposed. To be accepted and implemented with or after
   [26-12-12-853](https://github.com/discobox-ai/discobox/pull/2447) (#2444,
   Proposed in PR #2447), whose §7 relies on this ADR: 853 bounds how long an
   operation runs, and this ADR lets it outlive the server's wait. It refines
@@ -16,8 +16,8 @@
 - **Date**: 2026-12-12
 - **Issue**: [#2446](https://github.com/discobox-ai/discobox/issues/2446)
 - **Relates to**: [26-12-02-430](26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)
-  §2, whose waits for an abandoned call keep the request's context here
-  until 853 §4 replaces them (§4);
+  §2, whose waits for an abandoned call, and a restart's stop, take a fixed
+  bound on the detached context inside an accepted operation (§4);
   [26-12-09-772](26-12-09-772-a-machine-create-cut-short-is-made-again-not-taken-over.md),
   as 853 §5 narrows it (§8);
   [26-11-15-829](26-11-15-829-a-scheduled-wake-is-kept-until-its-pool-takes-the-start.md)
@@ -115,7 +115,7 @@ relies on this ADR to let the operation outlive them.
 
 A start, an admitted start, a restart, an ensure-running and a create run on
 a context of the pool agent's own, made from the request's context with
-`context.WithoutCancel` and a ceiling (§4). It keeps the request's values
+`context.WithoutCancel` and bounded as §4 says. It keeps the request's values
 and loses its end. The operation holds the power lock as today, and runs its
 steps to their end whether or not a caller still waits: the driver calls,
 the placement, the in-guest apply, the boot's wait for the sandbox agent,
@@ -132,11 +132,21 @@ context:
 - the wait for the power lock: a request that gives up while queued was
   never accepted, and nothing of it runs later, as 853 §7 requires;
 - for an admitted start, the start epoch's authorization, which runs under
-  the power lock as today.
+  the power lock as today;
+- for a create, the snapshot question asked again under the lock. Both
+  runtimes ask it there, and on some paths only there: a Docker rebuild for
+  sources, pins or agent (`runtime.go:581-586`, `:666`), and a machine
+  create of the same spec that must remake the machine (`machine.go:857-869`).
+  An operation that ends with `ErrSnapshotPending` was never accepted: its
+  "pending" is answered as today, it is not kept, and it drops nothing.
 
 `pullSources` starts beside `CreateSandbox` today, before the lock is held.
-It moves inside the accepted operation, so that a create cut before
-acceptance pulls nothing to its end.
+It moves inside the accepted operation and starts only once the create is
+past its snapshot question, so that a create cut or answered "pending"
+before acceptance pulls nothing.
+
+No step of an accepted operation runs on the request's context. Every step
+takes the detached context, bounded as §4 says.
 
 This holds for both runtimes, machine and Docker: the contract is the pool
 agent's, in `sandboxCore`, not one runtime's. Out of scope, and unchanged: a
@@ -167,8 +177,9 @@ A request's **admission** says which request it is a retry of:
   upgrade or a harness change differs in one of them. The credential and
   egress fields (sentinels and their grants and generations, raw secrets,
   secret metadata, egress policy, gateways) are not part of it: they change
-  between attempts with nothing to rebuild, and `ensureSandboxCreated`
-  delivers them again after the create.
+  between attempts with nothing to rebuild, and the server delivers them
+  again after the create (the sentinel check in `ensureSandboxCreated`, and
+  `updateAfterCreate`'s proxy-policy mark for egress and gateways).
 - a start without an epoch, a restart and an ensure-running: none.
 
 The record keeps the admission of the request that began the operation, and
@@ -176,10 +187,22 @@ adds the admission of every request that joins it. A request **joins** the
 operation in flight when all three hold:
 
 - **Nothing was accepted after it.** The operation in flight is the last
-  one the sandbox's power lock accepted, and nothing waits on the lock
-  behind it. A stop queued behind a start keeps a later start from joining
-  the first: the later start queues behind the stop, so operations still run
-  in the order the pool accepted them.
+  one the sandbox's power lock accepted, and no power operation waits on the
+  lock behind it. A stop queued behind a start keeps a later start from
+  joining the first: the later start queues behind the stop, so operations
+  still run in the order the pool accepted them.
+
+Today's lock counts no waiters, so the record does. A request for a **power
+operation** registers on the record before it waits for the lock, and the
+join decision and that registration happen under one per-sandbox mutex, the
+record's, so a join and a waiter never pass each other unseen. The power
+operations are: a start, an admitted start, a restart, an ensure-running, a
+create, a stop, an archive, a removal, a suspend, a power-down and a harness
+change. They block a join, and their acceptance drops a kept outcome.
+Housekeeping that takes the lock does neither, whether it takes it with
+`lockPower` or `tryLockPower`: the freeze settle (`machinepower.go:270`),
+the resume in the background (`machine.go:2585`), a tree import and a cache
+clear.
 - **It asks for what the operation does.**
   - A start, an admitted start or an ensure-running joins a start, an
     admitted start, a restart or an ensure-running: each ends with the
@@ -201,12 +224,19 @@ it is definite, whether or not a caller was waiting, since an answer can be
 lost on its way back:
 
 - a create's outcome, success or failure, with its full answer;
-- an admitted start's failure. A start's success is not kept: a retry
-  finds the sandbox running, or, if it went down since (a crash, a guest
-  that powered off, neither of which takes the lock), starts it again;
-- never a stalled outcome (`operation-stalled`, 853 §1) or the end of the
-  operation's ceiling (§4). The outcome is not known, and 853 has the retry
-  run the operation again.
+- a definite failure, for every epoch-bearing admission the record holds,
+  whatever kind of operation began it. An explicit start that joined an
+  ensure-running or a restart keeps that operation's failure under its own
+  epoch. A start's success is not kept: a retry finds the sandbox running,
+  or, if it went down since (a crash, a guest that powered off, neither of
+  which takes the lock), starts it again.
+
+Never kept, and dropping nothing:
+
+- "pending" (`ErrSnapshotPending`), which is not an outcome (§1);
+- any end of an accepted operation because its context ended (§4): its
+  outcome is not known, and the retry runs the operation again. A stalled
+  outcome under 853 is one of these.
 
 A request whose admission is one of those the record holds reads the kept
 outcome and answers it without running anything. So in this order the
@@ -230,9 +260,8 @@ A start without an epoch, a restart and an ensure-running never read a kept
 outcome: a use after a failed start starts the sandbox again, as ADR 0017
 §12's auto-start does today. Reading does not remove the outcome, so a retry
 whose answer is lost again reads it again. The outcome is dropped when the
-power lock accepts another power operation for the sandbox (a lock taken for
-housekeeping, `tryLockPower`, does not count), when the pool agent exits, and
-in the case above. A new admission never matches an old outcome, so a kept
+power lock accepts another power operation for the sandbox (the list above),
+when the pool agent exits, and in the case above. A new admission never matches an old outcome, so a kept
 outcome needs no expiry. The pool agent keeps at most one record per
 sandbox.
 
@@ -283,7 +312,11 @@ The server's callers:
   second time. The person is told the restart goes on on the pool.
 - **A scheduled wake** keeps itself, as on a start not answered. Its next
   attempt carries the same epoch and wake time, and joins or reads.
-- **An ensure-running** sent again on the next use joins.
+- **An action's ensure-running** (exec, attach, port traffic) runs inside
+  the attach wait's attempt (`attach_wait.go:88-101`), and gets the
+  explicit start's treatment: an attempt that ends with
+  `ErrPoolOperationRunning` is retried, joins, reports "starting on the
+  pool", and does not start the pool-host ceiling.
 - **A create** carries no budget, so it is never answered
   `operation-running`. Its wait ends only with the reconcile's context, as
   on a server restart. The next reconcile's create, with the same admission,
@@ -293,33 +326,41 @@ A server restart drops an explicit start's HTTP caller with it. A person who
 asks again sends a new explicit start, with a new epoch, which joins a start
 in flight when §2 allows.
 
-### 4. A detached operation is bounded by a ceiling of its own
+### 4. A detached operation is bounded by 853, and is implemented with it or after it
 
 The caller's deadline bounds how long the caller waits, never how long the
-operation runs. The detached context carries a ceiling,
-`context.WithTimeout(context.WithoutCancel(ctx), ceiling)`.
+operation runs. This ADR is implemented with ADR 26-12-12-853 or after it,
+never before. 853's progress deadline and operation ceiling bound a detached
+operation, and this ADR adds no ceiling of its own. So a create keeps no
+bound of a fixed length, as today (`provider.go:704`), and a slow image pull
+or placement is never cut at a length this ADR picks.
 
-**Until ADR 26-12-12-853 is implemented,** the ceiling is 30 minutes, a
-pool-agent constant equal to the server's `poolAgentStartDeadline`, the
-longest a start's request can live today. Every step that honours its context
-ends at it, as it ends at the request's end today: the in-guest apply, the
-boot's wait, the driver calls that honour their context. One exception
-keeps today's bound. ADR 26-12-02-430 §2's waits for an abandoned call of the
-machine (`awaitAbandoned`, `machinedriver.go:103`), and the abandon of a
-restart's hung stop (`driveDown`), run on the request's context, not the
-detached one. A start or restart that meets a hung stop then lets go of the
-lock when its caller does, about 2 minutes for an explicit start, as today,
-instead of holding it for the ceiling with no caller. Nothing has run on the
-machine yet at that point, so ending there leaves nothing half done. A driver
-call that ignores its context holds the lock as it does today.
+Two waits inside an accepted operation are not progress a deadline can
+read. Each gets a fixed bound on the detached context, `abandonedCallBound`,
+5 minutes: the server's teardown deadline, which bounds both today when a
+stop request makes them.
 
-**Once 853 is implemented,** its progress deadline and 2-hour ceiling bound
-the operation, and this constant goes. A holder that finds an abandoned call
-answers stalled at once (853 §4), so the exception above has nothing left to
-bound and goes too.
+- ADR 26-12-02-430 §2's wait for an abandoned call of the machine
+  (`awaitAbandoned`, `machinedriver.go:103`), wherever an accepted
+  operation meets one. That is a start's first step, a start's restart onto
+  a moved placement (`machinepower.go:642`), and a create's
+  remove-and-remake (`machine.go:405`, `:1398`).
+- The driver stop inside an accepted operation (`driveDown`,
+  `machinedriver.go:70`). The stop runs on the detached context, so a
+  server restart no longer cuts a restart's ordinary stop. If the driver
+  ignores the context, the stop is abandoned as 26-12-02-430 §1 says once
+  the bound ends.
 
-The operation's outcome when its ceiling ends is the error the step
-returned. It is not kept (§2). Under 853 it is `operation-stalled`.
+If 853 settles these waits itself, its rule replaces this bound.
+
+**An accepted operation that ends because its context ended** answers 503
+with a type saying its outcome is not known, never a 500, and its outcome is
+not kept (§2). Its context ends when one of these ends: this bound, 853's
+deadline or ceiling, or the drain's bound (§6). The server reads a 503 as
+the pool not answering, so a wake keeps its wake and a create's reconcile
+retries rather than settling `failed`. The boot's wait for the sandbox agent
+is outside all of these: `finishBoot` already runs it detached
+(`power.go:877`), bounded by `agentReadyBound`.
 
 ### 5. The server's deadlines become waits, not cuts
 
@@ -334,12 +375,18 @@ request ends, change to say this.
 ### 6. A draining agent waits for its detached operations
 
 Each accepted operation is counted in the runtime's background set, as a
-boot is (`r.background.Begin()`), from its acceptance until its outcome. A
-draining agent waits for it in `AwaitBackground` until `handover.DrainBound`
-(30 minutes) ends the wait and the agent exits, which cuts what is left.
-With §4's interim 30-minute ceiling, a drain begun after an operation was
-accepted waits it out. Under 853's 2-hour ceiling a drain can cut an
-operation, which is a pool agent exit (§8).
+boot is (`r.background.Begin()`), from its acceptance until its outcome.
+Today `drain` (`pool-agent/server/server.go:251-272`) runs `AwaitBackground`
+alongside the connection drain, and the wait returns at once when nothing is
+counted. A request still queued on the lock then could be accepted
+afterwards, and the exit would kill it partway, which `pool-agent/REVIEW.md`
+forbids. So the drain waits for the background set again once the
+connections have drained, and nothing accepted during the drain is missed.
+Both waits are within `handover.DrainBound` (30 minutes). When it ends, the
+drain cancels the detached context of every operation still running, which
+answers as §4 says if a caller still waits, and the agent exits. Under 853's
+longer ceiling a drain can cut an operation, which is a pool agent exit
+(§8).
 
 ### 7. A handover does not carry the operation record
 
@@ -384,8 +431,23 @@ These tests are part of the decision:
   The provider maps the first to `ErrPoolOperationRunning`, which
   `errors.Is` `ErrPoolNotReachable`, at once and without waiting out the
   caller's deadline.
-- An explicit restart answered `operation-running` is not sent again.
-- A draining agent waits for a detached operation.
+- An explicit restart answered `operation-running` is not sent again. A
+  restart whose caller goes away during its stop runs the stop and the start
+  to the end.
+- An action's ensure-running answered `operation-running` is retried and
+  reports "starting on the pool", without the pool-host ceiling.
+- A create whose operation answers `ErrSnapshotPending` under the lock is
+  answered "pending", keeps nothing, drops nothing and pulls no sources. Its
+  retry after the snapshot is built runs the create.
+- An accepted create whose context ends is answered 503 with the
+  not-known type, keeps nothing, and its reconcile retries rather than
+  settling `failed`.
+- An explicit start that joined an ensure-running which then failed reads
+  that failure on its retry with its own epoch.
+- A housekeeping lock taker (a freeze settle) queued behind a start neither
+  blocks a join nor drops a kept failure. A stop does both.
+- A draining agent waits for a detached operation, including one accepted
+  after its connection drain began.
 
 ## Alternatives rejected
 
@@ -427,11 +489,16 @@ These tests are part of the decision:
   something else.** A create may leave the sandbox stopped, and a create with
   a new spec would have the server record the new generation as converged on
   the old build.
-- **Run the operation without a ceiling until 853 lands,** or run 26-12-02-430
-  §2's waits under the ceiling. A step that waits on its context alone would
-  hold the power lock until the agent exits. A start behind a hung stop would
-  hold it for 30 minutes with no caller, and every stop and update behind it
-  would be cut at its 5-minute deadline, as in #2319.
+- **Implement this before 853 with an interim ceiling of its own.** A
+  30-minute ceiling would cut a create, which has no bound today, and settle
+  it `failed`. Any length this ADR picked would be a second bound beside
+  853's to keep in step.
+- **Run 26-12-02-430 §2's waits, or a restart's stop, on the request's
+  context.** A server restart would still cut a restart's ordinary stop and
+  leave the box stopped, which is this ADR's bug. Run under the operation's
+  whole ceiling instead, a start behind a hung stop would hold the lock with
+  no caller, and every stop and update behind it would be cut at its 5-minute
+  deadline, as in #2319. The fixed `abandonedCallBound` keeps today's length.
 - **Persist the record and the kept outcome on disk,** so a handover or an
   agent restart carries them. An agent that exits has stopped the operation,
   so a persisted "in flight" would be false.
@@ -452,7 +519,10 @@ These tests are part of the decision:
   outcome. A new admission, or a use, runs the operation again, so a box
   whose start failed can be started again without anything being cleared.
 - A stop or an update sent while a start runs waits for that start to end,
-  up to §4's ceiling. On Docker the start holds the power lock through its
+  up to 853's ceiling while the start keeps moving, where today it waits
+  about 2 minutes, the explicit start's attempt. That is the price of not
+  cutting a start partway, and "a stop cancels a start" stays rejected. A
+  start with nothing moving lets go at 853's progress deadline. On Docker the start holds the power lock through its
   boot's wait for the sandbox agent (`sandboxAgentReadyTimeout`, 5 minutes),
   as today's start does while its request lives. The server's 5-minute
   teardown deadline reads a stop that waited past it as not answered, and
