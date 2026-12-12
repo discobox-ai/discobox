@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -38,10 +39,15 @@ func TestAPCFilter(t *testing.T) {
 }
 
 // A data connection says hello with its ticket, takes the welcome's nonce,
-// and passes on the program's output without the snapshot it opens with or
-// the messages carrying that nonce.
+// and passes on the program's output without the snapshot it opens with, which
+// is as many messages as its length takes, or the messages carrying that
+// nonce.
 func TestDialData(t *testing.T) {
 	ticket := []byte("0123456789abcdef")
+	snapshot, err := os.ReadFile("ghostsnp/testdata/rex-1.0.1.ghostsnp")
+	if err != nil {
+		t.Fatal(err)
+	}
 	socket := filepath.Join(t.TempDir(), "s.sock")
 	var config net.ListenConfig
 	listener, err := config.Listen(t.Context(), "unix", socket)
@@ -67,7 +73,7 @@ func TestDialData(t *testing.T) {
 		welcome := make([]byte, 32)
 		welcome[0] = 0x81
 		binary.LittleEndian.PutUint64(welcome[24:], 99)
-		for _, message := range [][]byte{welcome, []byte("GHOSTSNP...snapshot"), []byte("out\x1b_rex1;99;{}"), []byte("\x1b\\put")} {
+		for _, message := range [][]byte{welcome, snapshot[:100], snapshot[100:], []byte("out\x1b_rex1;99;{}"), []byte("\x1b\\put")} {
 			if err := conn.Write(ctx, websocket.MessageBinary, message); err != nil {
 				return
 			}
