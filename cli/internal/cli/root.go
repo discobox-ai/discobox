@@ -199,11 +199,8 @@ See "%[1]s run --help" for everything run takes.`, name),
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			app.errOut = cmd.ErrOrStderr()
 			flags := cmd.Root().PersistentFlags()
-			if flags.Changed("token") {
-				if flags.Changed("token-file") {
-					return fmt.Errorf("--token and --token-file cannot be used together")
-				}
-				app.tokenFile = ""
+			if err := app.selectBearerSource(flags.Changed("token"), flags.Changed("token-file")); err != nil {
+				return err
 			}
 			if showVersion && cmd == cmd.Root() {
 				return nil
@@ -991,6 +988,16 @@ func localServerEnv(listen string) []string {
 		}
 	}
 	return env
+}
+
+func (a *App) selectBearerSource(explicitToken, explicitFile bool) error {
+	if explicitToken && explicitFile {
+		return errors.New("--token and --token-file cannot be used together")
+	}
+	if explicitToken {
+		a.tokenFile = ""
+	}
+	return nil
 }
 
 func readBearerToken(token, tokenFile string) (string, error) {
