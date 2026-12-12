@@ -777,17 +777,23 @@ func (r *Recorder) Close() error {
 	close(r.ch)
 	close(r.dnsCh)
 	r.enqueueMu.Unlock()
-	r.wg.Wait()
-	var errs []error
+	// Watched from before the queue's flush, so streams that ended while it
+	// ran are seen as ended when it uses up the bound.
 	streamed := make(chan struct{})
 	go func() {
 		r.streamWg.Wait()
 		close(streamed)
 	}()
+	r.wg.Wait()
+	var errs []error
 	select {
 	case <-streamed:
 	case <-r.flushing.Done():
-		errs = append(errs, fmt.Errorf("audit: upgraded-stream spools still being written %s after closing, left as written", r.flushBound))
+		select {
+		case <-streamed:
+		default:
+			errs = append(errs, fmt.Errorf("audit: upgraded-stream spools still being written %s after closing, left as written", r.flushBound))
+		}
 	}
 	if n := r.unwritten.Load(); n > 0 {
 		errs = append(errs, fmt.Errorf("audit: %d queued events not written within %s of closing, counted as dropped", n, r.flushBound))

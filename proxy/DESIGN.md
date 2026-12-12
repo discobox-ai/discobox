@@ -366,7 +366,8 @@ pool agent's delete takes the trail through the control API's purge
 
 One pass deletes rows by their creation timestamp and spool files by their
 modification time, against the one cutoff. Pairing them that way is exact
-rather than approximate: a spool file is written across the life of the
+rather than approximate, for one writer's rows (a handover's two writers are
+below): a spool file is written across the life of the
 exchange it belongs to and that exchange's row is written when it ends, so a
 file last modified before the cutoff can only belong to a row that is also
 before it. Sweeping files on their own terms — rather than only the ones a
@@ -376,18 +377,28 @@ behavior under burst, and spools left by a crash mid-write. Rows go first, so a
 failure part-way leaves unreachable files that the next pass reclaims rather
 than rows pointing at files that are gone.
 
-Rows go in bounded batches (`writeBatchMax` each, one transaction per batch,
-`deleteBatchPause` between them), as a purge's do, so neither holds the
-database's write lock for longer than a batch takes. The other proxy of a
-handover waits for that lock, and a pass on a large table held it for close to
-an hour (#2314). Which rows a pass takes is found by the primary key: a row's
-`created_at` is when its event was queued (HTTP, SOCKS) or written (DNS), so
-it follows the write order, and a binary search finds the first row created at
-or after the cutoff; the rows below it go. `created_at` has no index on the
-HTTP and SOCKS tables, so a filter on it alone scans the whole table, under
-the lock in a delete, even when nothing has expired. During a handover the two
-writers' rows interleave a few seconds out of order, so a row just before the
-cutoff can wait for the next pass.
+Rows go in bounded batches (one transaction per batch, `deleteBatchPause`
+between them), sized by time: the first is `deleteBatchFirst` rows, each next
+one is sized to `deleteBatchTarget` by how long the one before held the lock,
+not counting its wait for it, and none is over `writeBatchMax`, as a purge's do, so
+neither holds the database's write lock for much longer than a second at a
+time. The other proxy of a handover waits for that lock, for up to its busy
+timeout, and a pass on a large table held it for close to an hour (#2314).
+Which rows a pass takes is found by the primary key: a row's `created_at` is
+when its event was recorded (an HTTP or SOCKS exchange's end, a DNS lookup's
+start), so one writer's rows follow the write order, and a binary search finds
+the first row created at or after the cutoff; the rows below it go, those
+still inside the window excepted. `created_at` has no index on the HTTP and
+SOCKS tables, so a filter on it alone scans the whole table, under the lock in
+a delete, even when nothing has expired.
+
+Two writers break that order: during a handover the draining proxy writes rows
+stamped as long ago as its queue lags (85 minutes in #2314) among the new
+proxy's current ones. Such a row outlives the window by up to that lag, until a
+pass's boundary passes the rows around it, and the pairing above is exact only
+for one writer: the row's spool file, swept by its own modification time, can
+go first, and a read of the row finds its spool gone, as after the
+[spool budget](#spool-budget) reclaims one.
 
 A spool still being written is the one file that reasoning does not cover: an
 upgraded stream can sit open and idle past the cutoff, and it has no row until
@@ -1431,8 +1442,9 @@ behind the same backlog and time out the same way, so a box would never leave
 retry short the same way. It deletes in bounded batches, as the age sweep
 does ([Retention](#retention)), so the other proxy of a handover writes between
 them. This proxy's own writer does not: the purge is on it, and holds it for
-its batches and their pauses, about 0.4s for each thousand rows, during which
-events past the queue are dropped and counted. Only the recorder's close stops one: a proxy closing after its drain
+its batches, at what a deleted row costs on that storage (69-150ms on
+#2314's), and their pauses, about 0.4s for each thousand rows where batches
+are full, during which events past the queue are dropped and counted. Only the recorder's close stops one: a proxy closing after its drain
 gives up the purge under way and those still queued, which fail and are not
 remembered, and their caller's retry reaches the proxy that took over. The
 batches a purge committed before it stopped stay deleted, and the retry takes
@@ -1455,7 +1467,8 @@ that failed is not remembered, so its retry still finds the rows it left. A
 proxy restart forgets every purge, which costs nothing: the exchanges it would
 have caught end with the old process, whose queue is written, or past
 `closeFlushBound` dropped, before it exits (`Recorder.Close`). A row that arrives after a day is written, and the age
-sweep takes it within the retention window.
+sweep takes it once the rows written around it expire
+([Retention](#retention)).
 
 A purge holds across a handover too. While a pool hands over, the control API
 is served only by the new proxy, so a purge reaches only it, and the draining

@@ -77,11 +77,15 @@
   one statement for all of them or a filter on an unindexed column. Why: the
   write lock is held for the statement's whole run, a scan included, and the
   other proxy of a handover waited on it for close to an hour (#2314).
-- An audit row's `created_at` is stamped when its event is recorded (HTTP,
-  SOCKS) or written (DNS), never at the exchange's start. Why: the age sweep
-  finds the cutoff by a binary search on the primary key
-  (`createdBefore`), which holds only while `created_at` follows write order.
-  A row stamped earlier would sit above the boundary and outlive the window.
+- An audit row's `created_at` stays stamped when its event is recorded: an
+  HTTP or SOCKS exchange's end, a DNS lookup's start (before its upstream
+  attempts: about 15s at most with a fallback to TCP), never the start of a long exchange. Why: the age
+  sweep finds the cutoff by a binary search on the primary key
+  (`createdBefore`), which holds only while one writer's `created_at` follows
+  its write order. A row stamped earlier sits above the boundary and outlives
+  the window. Two writers already break it during a handover, by as much as
+  the draining proxy's queue lags (85 minutes in #2314); that is the accepted
+  cost, not a margin for more.
 - Nothing `Recorder.Close` waits on is unbounded: queued rows, and the
   upgraded streams' spools still being written, get `closeFlushBound` in all,
   and a purge stops with `closing`. A new wait in `Close` joins that bound. Why: a drained proxy
