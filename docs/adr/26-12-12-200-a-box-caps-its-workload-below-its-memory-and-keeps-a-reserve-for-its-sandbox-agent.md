@@ -11,7 +11,8 @@
   [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
   (a box's memory size); [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md)
   §2 (exec units); [26-12-08-817](26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md)
-  (rex-server runs a box's terminals).
+  (rex-server runs a box's terminals); [26-12-12-338](https://github.com/discobox-ai/discobox/pull/2436),
+  proposed (rex as the run user, with restore).
 
 ## Context
 
@@ -55,6 +56,17 @@ What is true at `8cde15bf1`, read in code and in a live archil machine box
   the provider's, not discobox's. The boxd guest was not checked.
 - **No session uses `user.slice`.** A machine box's cgroup root holds only
   `init.scope` and `system.slice`.
+- **rex runs a box's TTY terminals, behind the `rex` feature.** Phase 2 of
+  ADR 26-12-08-817 has landed (#2221): rex-server, `discobox-rex.service`,
+  runs as root in `system.slice`, and starts each terminal block's
+  `rex-launch`. The agent adopts the launcher into
+  `discobox-exec-<id>[-gN].scope` (`sandbox-agent/execs/rex.go:79`) before
+  the program starts. A scope with no `Slice=` is in `system.slice`. The
+  feature stays off by default until phase 3, attach over rex (#2222).
+  Execs without a TTY stay on `exec-shim` (ADR 26-12-08-817 §6). The
+  proposed ADR 26-12-12-338 (#2436) would run a second rex as the run user,
+  with restore on, and move the launcher's duties to a root keeper per run,
+  each in a unit of its own.
 - **The kill report needs a live agent.** ADR 26-12-01-242 has shipped: the
   agent's `oomwatch` counts `oom_kill` in `memory.events` and reads the
   kernel's `oom-kill:` line. A kill reaches the box's state only when the
@@ -91,9 +103,8 @@ the pool and start a terminal:
 - `discobox-sandbox-agent.service`;
 - `dbus.service`, which the agent uses to start and read units;
 - `systemd-journald.service`;
-- `discobox-rex.service`. Its runs are adopted into scopes under
-  `system.slice` (ADR 26-12-08-817), so a terminal's processes stay in the
-  workload.
+- rex-server's unit, with a limit of its own. §6 says how rex's terminals
+  fit the cap.
 
 The agent's unit names the slice itself. The others get a `Slice=` drop-in
 from the agent layer (`pkg/agentlayer/units`) or from their feature. The
@@ -183,6 +194,52 @@ limit. Nothing else about the report changes: its count, its terminal and
 its process are read as 26-12-01-242 says, and `system.slice` is where its
 exec units already are.
 
+### 6. Under rex, the terminal's program is in the cap and rex-server is not
+
+The owner's direction for rex (on this ADR's PR, 2026-12-12) is that rex
+controls a box's TTY terminals and discobox controls everything else. This
+ADR does not wait on that work. It sets what the work has to keep:
+
+- **A terminal's program runs in the cap.** Its process is adopted into its
+  run's scope under `system.slice` before it starts, as ADR 26-12-08-817
+  §4.2 does today. A terminal's scope never names another slice. So a
+  harness, its shell and what they start are the workload, and a kill in
+  one ends only the process the kernel chose (`OOMPolicy=continue`, ADR
+  26-12-01-242 §1).
+- **rex-server runs in `discobox-agent.slice`, with a limit of its own.**
+  It holds each block's screen and scrollback, and serves the agent's
+  control connection. If it sat in the cap, a hog would stall every
+  terminal's screen and attach along with the workload. Its unit gets its
+  own `MemoryMax`, inside the reserve, so a terminal that prints without end
+  cannot use up the memory set aside for the agent. A rex-server that
+  reaches its limit is killed and restarts: its runs are `lost` and revive
+  (ADR 26-12-08-817 §3), or rex restores them where ADR 26-12-12-338 is
+  accepted. It keeps the kernel's default `oom_score_adj`, not the agent's
+  `-1000`, so what it starts does not inherit protection. This holds for
+  `discobox-rex.service` and for 26-12-12-338's `discobox-rex-user.service`
+  alike. The limit's size is measured at implementation, with the
+  terminal count and scrollback the box allows.
+- **Nothing runs a person's code in rex-server's group.** A block's
+  launcher is in rex's group only until it is adopted, and the program
+  starts after that. A shell that rex restores starts in rex's group. It
+  has to be taken into its run's scope before its startup files run
+  anything, which 26-12-12-338 §3 already requires for its own reasons.
+  Leftover processes in rex's group are killed when rex starts again, as
+  that ADR says.
+- **What serves a terminal and does not run the person's code is outside
+  the cap, and bounded.** A per-run keeper (26-12-12-338 §2) goes in
+  `discobox-agent.slice` with a small `MemoryMax` of its own. The agent's
+  attach bridge over rex (ADR 26-12-08-817 §7, #2222) and its proxy of the
+  box's Rex route (#2223) run in the agent, so their buffers are in the
+  reserve. Each bounds what it holds per client, and the 512 MiB floor
+  (§3) is measured with terminals attached.
+- **Execs without a TTY** stay on `exec-shim` as units in `system.slice`,
+  in the cap. Monitors, provisioning commands and run-once commands run in
+  scopes under `system.slice` (§2).
+- **A kill is reported the same way.** `oomwatch` already counts an exec's
+  `.scope` as well as its `.service`, so a kill in a rex terminal is
+  attributed to it (§5).
+
 ## Alternatives considered
 
 - **Let the workload swap, capped** (`MemorySwapMax` a quarter of the cap,
@@ -205,6 +262,12 @@ exec units already are.
   would still sit outside the cap and inside the reserve. A leaking monitor
   would use up the memory §3 sets aside for the agent. Only the agent's own
   `git` and `docker` calls stay its children (§2).
+- **rex-server in the cap, beside its terminals.** Simpler, since rex is
+  a box service. But a hog would stall rex with it, and the screens and
+  attach of every terminal, where §6 keeps them answering.
+- **rex-server protected like the agent** (`OOMScoreAdjust=-1000`, no limit
+  of its own). Its memory grows with the box's terminals and their output,
+  which the person controls, and its children would inherit the protection.
 - **Protect the agent alone** (`OOMScoreAdjust=-1000` and `MemoryMin`, no
   cap). A global kill then spares the agent, but nothing makes the kill
   come sooner: the guest still thrashes, and the agent stalls on the same
