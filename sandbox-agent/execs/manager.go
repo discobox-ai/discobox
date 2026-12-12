@@ -1,6 +1,7 @@
 package execs
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/nestedbridge"
 	"github.com/discobox-ai/discobox/sandbox-agent/runuser"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
+	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 	"github.com/discobox-ai/x/id"
 )
 
@@ -170,11 +172,6 @@ type CreateRequest struct {
 	Rows     uint16
 	Cols     uint16
 	Metadata map[string]string
-	// Terminal is a terminal of the terminal layer's, which is read, typed
-	// into and waited on as well as attached to: it runs on rex-server once
-	// the box has it (placeRun). Every other exec is used by attaching to it,
-	// which a rex run cannot have yet.
-	Terminal bool
 }
 
 type UnitManager interface {
@@ -348,7 +345,11 @@ type Manager struct {
 	// to start on rex asked for; rexStarting the starts on rex in flight,
 	// by exec, each closed when its start is done. All are guarded by
 	// recordsMu.
-	rexRetired  map[string]bool
+	rexRetired map[string]bool
+	// rexAttached counts each exec's attaches to a run on rex, and rexRuns
+	// holds what a run's attaches share, by unit.
+	rexAttached map[string]int
+	rexRuns     map[string]*rexRun
 	rexSizes    map[string][2]uint16
 	rexStarting map[string]chan struct{}
 }
@@ -435,6 +436,8 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 		rex:            cfg.Rex,
 		records:        map[string]*recordLock{},
 		rexRetired:     map[string]bool{},
+		rexAttached:    map[string]int{},
+		rexRuns:        map[string]*rexRun{},
 		rexSizes:       map[string][2]uint16{},
 		rexStarting:    map[string]chan struct{}{},
 	}, nil
@@ -644,7 +647,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Exec, error) {
 	unit := "discobox-exec-" + id
 	socketPath := m.socketPath(id)
 	runtimePath := m.runtimePath(id)
-	runtime := m.placeRun(ctx, req.TTY && req.Terminal)
+	runtime := m.placeRun(ctx, req.TTY)
 	now := time.Now().UTC()
 	exec := Exec{
 		ID:             id,
@@ -950,6 +953,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	}
 	if exec.onRex() && m.rex != nil {
 		m.rex.CloseBlock(unitName(exec), exec.BlockID, 0)
+		m.forgetRexRun(exec)
 	}
 	_ = m.recordEvent(ctx, exec, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
 	record := m.lockRecord(id)
@@ -1094,8 +1098,6 @@ type RelaunchRequest struct {
 	StartupCommand []string
 	Rows           uint16
 	Cols           uint16
-	// Terminal is CreateRequest.Terminal, for the new run.
-	Terminal bool
 }
 
 // Relaunch revives an ended exec record in place: same exec id, socket, and
@@ -1131,9 +1133,10 @@ func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, erro
 	}
 	if exec.onRex() && m.rex != nil {
 		m.rex.CloseBlock(unitName(exec), exec.BlockID, 0)
+		m.forgetRexRun(exec)
 	}
 	_ = os.Remove(exec.SocketPath)
-	runtime := m.placeRun(ctx, exec.TTY && req.Terminal)
+	runtime := m.placeRun(ctx, exec.TTY)
 	current := m.withRuntimePaths(exec)
 	current.Status = StatusStarting
 	current.Runtime = runtime
@@ -1248,6 +1251,14 @@ func nextUnitGeneration(id, current string) string {
 	return base + "-g" + strconv.Itoa(generation)
 }
 
+// forgetRexRun drops what the attaches to a run share, for a run that will
+// not be attached to again.
+func (m *Manager) forgetRexRun(exec Exec) {
+	m.recordsMu.Lock()
+	delete(m.rexRuns, unitBaseName(exec.Unit))
+	m.recordsMu.Unlock()
+}
+
 func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Request, id string, replay bool) error {
 	exec, ok := m.Get(id)
 	if !ok {
@@ -1256,8 +1267,8 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err := checkAttachable(exec); err != nil {
 		return err
 	}
-	if exec.onRex() {
-		return ErrNoAttach
+	if exec.onRex() && m.rex == nil {
+		return ErrNotUp
 	}
 	opened := time.Now()
 	_ = m.recordEvent(ctx, exec, "exec.attach.opened", "attach opened", map[string]any{"unit": exec.Unit, "replay": replay})
@@ -1271,7 +1282,19 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 		_ = m.recordEvent(context.Background(), exec, "exec.attach.closed", "attach closed after "+held.Round(time.Second).String(),
 			map[string]any{"unit": exec.Unit, "durationMs": held.Milliseconds()})
 	}()
-	return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachPingInterval, attachPingTimeout)
+	if !exec.onRex() {
+		return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachPingInterval, attachPingTimeout)
+	}
+	// Made before the client is told it is connected, so that one which
+	// then starts the exec misses nothing.
+	attach := m.newRexAttach(ctx, exec)
+	defer attach.close()
+	conn, err := shimproxy.AcceptWebSocket(ctx, w, r, attachPingInterval, attachPingTimeout)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	return attach.serve(shimruntime.FrameConn(conn, bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))), replay)
 }
 
 // attachPingInterval paces the keepalive pings on a websocket exec attach, and
@@ -1296,12 +1319,17 @@ func (m *Manager) ConnectOneShot(ctx context.Context, id string) (*shimproxy.One
 	if err := checkAttachable(exec); err != nil {
 		return nil, err
 	}
-	if exec.onRex() {
-		return nil, ErrNoAttach
-	}
-	oneShot, err := shimproxy.ConnectOneShot(ctx, exec.SocketPath, "discobox-sandbox-exec")
-	if err != nil {
-		return nil, err
+	var oneShot *shimproxy.OneShot
+	switch {
+	case !exec.onRex():
+		var err error
+		if oneShot, err = shimproxy.ConnectOneShot(ctx, exec.SocketPath, "discobox-sandbox-exec"); err != nil {
+			return nil, err
+		}
+	case m.rex == nil:
+		return nil, ErrNotUp
+	default:
+		oneShot = shimproxy.NewOneShot(m.pipeAttach(ctx, exec))
 	}
 	_ = m.recordEvent(ctx, exec, "exec.attach.opened", "one-shot attach opened", map[string]any{"unit": exec.Unit, "oneShot": true})
 	return oneShot, nil
@@ -1337,10 +1365,21 @@ const ExecEndedMessage = "sandbox exec has ended"
 // checkAttachable rejects an attach that cannot possibly connect. The shim
 // outlives its command so late attachers can replay output, so a finished exec
 // is still attachable while its socket is there; once the socket is gone the
-// dial would only burn its retry timeout and surface a bare ENOENT.
+// dial would only burn its retry timeout and surface a bare ENOENT. A run on
+// rex has its screen while its block lingers (retireLinger), and none once it
+// is lost or was stopped.
 func checkAttachable(exec Exec) error {
 	if !exec.Status.Ended() {
 		// A created-but-unstarted exec has no socket yet; the dial waits for it.
+		return nil
+	}
+	if exec.onRex() {
+		switch {
+		case exec.Status == StatusLost:
+			return ErrExecLost
+		case exec.Stopped || exec.BlockID == "" || exec.ExitedAt == nil || time.Since(*exec.ExitedAt) >= retireLinger:
+			return ErrSessionGone
+		}
 		return nil
 	}
 	if _, err := os.Stat(exec.SocketPath); err == nil {

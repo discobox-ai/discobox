@@ -69,6 +69,9 @@ type Runtime struct {
 	up      chan struct{}
 	pending map[string]*pending
 	runs    map[string]*Run
+	// awaiting are those to hand a data stream to the next block launched
+	// for a label (AwaitData).
+	awaiting map[string][]chan DataBlock
 	// retired are the units whose runs CloseBlock forgot: never taken up
 	// again, so a late call on an ended run cannot keep its state alive.
 	// Each keeps what its run's ended screen reports (EndedScreen).
@@ -118,7 +121,7 @@ func New(cfg Config) *Runtime {
 	if cfg.InRexGroup == nil {
 		cfg.InRexGroup = inUnitGroup(rexUnit)
 	}
-	return &Runtime{cfg: cfg, up: make(chan struct{}), pending: map[string]*pending{}, runs: map[string]*Run{}, retired: map[string]retiredRun{}}
+	return &Runtime{cfg: cfg, up: make(chan struct{}), pending: map[string]*pending{}, runs: map[string]*Run{}, awaiting: map[string][]chan DataBlock{}, retired: map[string]retiredRun{}}
 }
 
 // wanted reports whether this box asked for rex, and whether that is
@@ -443,6 +446,8 @@ func (r *Runtime) Launch(ctx context.Context, req LaunchRequest) (Launched, erro
 	r.mu.Lock()
 	p.block = block
 	r.mu.Unlock()
+	// Before the launcher is answered, and so before the program starts.
+	r.serveAwaiting(ctx, current, req.Label, block)
 	close(p.blockReady)
 	fail := func(err error) (Launched, error) {
 		release()

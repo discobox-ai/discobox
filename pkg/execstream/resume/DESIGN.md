@@ -69,13 +69,19 @@ with in every `Session`.
   retained actions instead of retransmitting them into the new process, then
   restores resize and ready and reconnects normally. The replay attach repaints
   the new process's screen.
+- A run under rex has no shim: the sandbox agent is its host, one
+  `resume.Server` per run
+  ([`sandbox-agent/DESIGN.md`](../../../sandbox-agent/DESIGN.md#attach)). An
+  agent restart draws a new instance although the process is the same, so a
+  client that reconnects across one abandons its retained actions too.
 - Abandoned actions count as acknowledged in `Positions`, which stays monotonic,
   and emit no acknowledgement timing or observer events.
 
 ## Wire Compatibility
 
 The handshake is not negotiated: `Session` and `SessionOK` are exact-length, and
-the client and the host must share one format. The host runs in the exec shim
+the client and the host must share one format. The host runs in the exec shim,
+or in the sandbox agent for a run under rex, both
 inside the sandbox image, which stays pinned until the sandbox is upgraded, so a
 CLI and a running sandbox from different releases can disagree. That mismatch is
 unsupported — attach fails until the sandbox is upgraded. The host detects it and
@@ -145,7 +151,7 @@ sandbox-agent WebSocket endpoint. It does not enter the exec shim or the PTY.
 `TimingActionAcknowledgement` measures from local acceptance of a positioned
 action until the host acknowledges applying it. For `frame.Input`, the host
 acknowledges only after the sandbox shim's write to the process PTY or stdin
-returns.
+returns, or, for a run under rex, after rex has queued it.
 
 - `Input()` distinguishes input delivery from signal and close-input actions.
 - `Position`, `ActionType`, `PayloadBytes`, and `PendingBytes` describe the
