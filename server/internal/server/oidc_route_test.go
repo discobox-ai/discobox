@@ -180,6 +180,7 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 	issuerPath := "/oidc-issuers/" + issuer.ID
 	settings := map[string]any{"audience": audience, "algorithms": []string{"RS256"}, "jwks": string(jwks)}
 	do(http.MethodPut, issuerPath, valid, settings, http.StatusForbidden)
+	do(http.MethodPut, "/oidc-issuers/missing", "", settings, http.StatusNotFound)
 	do(http.MethodPut, issuerPath, "", settings, http.StatusOK)
 	do(http.MethodGet, path, valid, nil, http.StatusUnauthorized)
 	settings["algorithms"] = []string{"EdDSA"}

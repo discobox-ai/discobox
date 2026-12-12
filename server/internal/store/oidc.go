@@ -37,7 +37,7 @@ func (s *Store) OIDCIssuerByID(ctx context.Context, id string) (model.OIDCIssuer
 	}
 	var issuer model.OIDCIssuer
 	err = read.Where("id = ?", id).Take(&issuer).Error
-	return issuer, err
+	return issuer, mapNotFound(err)
 }
 
 func (s *Store) UpdateOIDCIssuer(ctx context.Context, issuer *model.OIDCIssuer) error {

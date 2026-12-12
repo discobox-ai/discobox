@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func TestAPITokenFileIsReadForEachRequest(t *testing.T) {
@@ -61,5 +63,39 @@ func TestExplicitTokenOverridesEnvironmentTokenFile(t *testing.T) {
 	cmd.SetArgs([]string{"--server", server.URL, "--token", "explicit", "admin", "oidc", "issuer", "ls"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDynamicProviderTokenFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		rootFile     bool
+		args         []string
+		wantFile     string
+		wantConflict bool
+	}{
+		{name: "explicit token overrides environment file", args: []string{"--token", "explicit"}},
+		{name: "explicit token conflicts with file", args: []string{"--token=explicit", "--token-file", "explicit-file"}, wantConflict: true},
+		{name: "explicit token conflicts with root file flag", rootFile: true, args: []string{"--token=explicit"}, wantConflict: true},
+		{name: "explicit file overrides environment file", args: []string{"--token-file=explicit-file"}, wantFile: "explicit-file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &App{token: "env-token", tokenFile: "env-file"}
+			cmd := &cobra.Command{}
+			flags := cmd.PersistentFlags()
+			flags.StringVar(&app.tokenFile, "token-file", app.tokenFile, "")
+			if tc.rootFile {
+				if err := flags.Set("token-file", "root-file"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args, err := app.consumeProviderCreateGlobalFlags(cmd, append(append([]string(nil), tc.args...), "provider"))
+			if (err != nil) != tc.wantConflict {
+				t.Fatalf("credential selection error = %v, want conflict %v", err, tc.wantConflict)
+			}
+			if !tc.wantConflict && (app.tokenFile != tc.wantFile || len(args) != 1 || args[0] != "provider") {
+				t.Fatalf("token file = %q, args = %v", app.tokenFile, args)
+			}
+		})
 	}
 }
