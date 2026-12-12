@@ -174,12 +174,17 @@ which 853 §1 does not classify. For them this ADR decides: an expired
 `machineFreezeTimeout` or a driver error is a failure, and nothing else is.
 Their refusals change nothing and take no snapshot (below).
 
-**One more case is captured, outside 853's outcomes.** A stop cut by its
-5-minute budget, whose driver call is abandoned (430 §1, 853 §7), is not in
-853 §1's stalled list, and this ADR does not add it there. Its
-`powerOperation` reports what 853 says. This ADR captures it with the
-snapshot outcome `abandoned`, because it is the moment the stalls after it
-come from: its snapshot is the one later stalls of that box name (below).
+**One more case is captured, outside 853's outcomes.** An operation whose
+driver call is abandoned at its caller's budget (430 §1) is captured with
+the snapshot outcome `abandoned`. That is any stop, explicit or inside an
+archive, a restart or a power-down (`PowerDownSandbox` reaches
+`stopMachine`, `machinepower.go:875-903`), and any removal
+(`destroyMachine`, `machine.go:2359`). Its error is the context's, not a
+driver error, so none of the other rules here would capture it. This case
+is not in 853 §1's stalled list, and this ADR does not add it there; its
+`powerOperation` reports what 853 says. This ADR captures it because it is
+the moment the stalls after it come from. Its snapshot's ID is kept beside
+the abandoned call's mark, and later stalls of that box name it (below).
 
 If 853 or 825 changes before acceptance, this ADR is revised to match.
 
@@ -189,8 +194,11 @@ holds the power lock, and for an admitted start once its start epoch is
 authorized under that lock. A start whose epoch is refused
 (`ErrStartNotAuthorized`) was never accepted. Neither is a request that
 finds a kept outcome under its admission (825 §2): it answers that outcome,
-naming that operation's snapshot if it has one. Neither gets an ID or takes
-a snapshot. The ID is for diagnosis alone: 825 rejects an operation ID as the
+naming that operation's snapshot if it has one. Nor is a create still
+waiting on its plan's snapshot (`CreateSandbox`, `machine.go:668-704`),
+which answers "pending" and was never accepted (825 §1): a create gets its
+ID only once that wait has passed. None of these gets an ID or takes a
+snapshot. The ID is for diagnosis alone: 825 rejects an operation ID as the
 key of a join, and this ADR keys no join on it.
 
 **The lock file names its holder.** Every holder of a box's power lock, a
@@ -209,10 +217,14 @@ for success.
 
 **The answer comes first, and the capture before the lock is let go.** In
 853 §4's sequence, once the outcome is decided the holder:
-1. gives the snapshot its ID, before anything is captured;
+1. gives the snapshot its ID, and writes to the outbox (§4) a first
+   version holding the sections that need no call out: `operation`,
+   `steps` and `pool`;
 2. records the outcome and answers the caller, both naming that ID (§2);
-3. captures the snapshot, still holding the power lock;
-4. writes it to the outbox (§4), and lets go of the lock.
+3. captures the `provider` and `guest` sections, still holding the power
+   lock;
+4. replaces the outbox entry with the whole snapshot, and lets go of the
+   lock.
 
 The caller's answer waits for no capture, so an explicit start's attach
 wait still gets the failure and its ID in time. Nothing else can drive the
@@ -223,9 +235,15 @@ needed: the lock still held, and a stop's abandoned call still in flight.
 (`r.background.Begin()`), from step 1 until step 4 has written it to the
 outbox, as 825 §6 counts an operation until its outcome. A draining agent
 waits for it in `AwaitBackground`, so a handover does not cut it. The wait
-is at most the capture's 30 seconds. Only a pool agent that crashes, or a
-drain that reaches `handover.DrainBound`, between the answer and the outbox
-leaves an ID with no snapshot. `discobox admin box diagnose` says so.
+is at most the capture's 30 seconds. Any exit without a drain cuts the
+capture: a crash, a SIGTERM (`Serve` shuts down without `AwaitBackground`),
+a container stop or replacement, a systemd stop, a reboot, or a drain that
+reaches `handover.DrainBound`. The outbox then still holds step 1's first
+version, so the named ID has a snapshot, without its `provider` and `guest`
+sections, and each of those says it was cut. The outbox does not send an
+entry while its capture's mark (below) is held. The server keeps the first
+post of an ID, so sending the first version early would lose the whole
+one.
 
 **Only the pool agent takes snapshots.** It is the only component that sees
 the guest, the driver, the lock and the machine record. The server takes
@@ -244,16 +262,17 @@ operation when it decides the outcome, and sends it (§4).
   ID the machine record keeps beside the flag.
 - **A power-down or suspend refusal**: `ErrPowerDownRefused`, a box that
   did not confirm its power-down, and `ErrNotRunning`, a suspend of a box
-  not running. Nothing changed, and the server treats both as nothing to do
-  (`power_reconcile.go:137`). A box that keeps declining idle power-downs
+  not running. Nothing changed. The server treats a refused power-down as
+  nothing to do (`power_reconcile.go:137`), and answers a suspend's
+  `ErrNotRunning` to its caller as a 409 (`service.go:1318`). A box that keeps declining idle power-downs
   would otherwise take a snapshot every 10 minutes, open a streak, and push
   a later real failure out of the newest 5.
 - **A stall answered at once because an abandoned stop or removal is in
   flight** (853 §4). While that call hangs, every start-on-use, wake retry
   and ensure-running is such a stall. It costs 853 a lock acquire and a state
   read, and a capture of up to 30 seconds would undo that. It names the
-  snapshot of the stop that abandoned the call, whose ID is kept beside
-  the abandoned call's mark.
+  snapshot of the operation that abandoned the call, whose ID is kept
+  beside the abandoned call's mark.
 - **A request that gives up while queued on the power lock.** It was never
   accepted (825 §1) and has no operation ID. It is answered
   `call-budget-spent`, which the server reads as not answered and keeps no
@@ -651,8 +670,8 @@ can already read the box.
 
 ## Consequences
 
-- A box whose power operation failed or stalled has a snapshot of that
-  moment that outlives the pool's journal: its 5 most recent and the first
+- A box whose power operation failed, stalled or was abandoned has a
+  snapshot of that moment that outlives the pool's journal: its 5 most recent and the first
   of its latest streak, until the box is deleted. An investigation of #2441
   or #2443 starts from `discobox admin box diagnose`, not a 60000-line log.
 - Every power path in the pool agent gains an operation ID and a capture at
