@@ -205,3 +205,42 @@ func TestAStartFromStoppedWhoseApplyNeverAnswersFails(t *testing.T) {
 		t.Fatalf("the next start: %v", err)
 	}
 }
+
+// An imported tree is as large as the box it came from, so its copy is
+// judged by the bytes the guest takes: a guest that takes none is cut once
+// placeApplySilence passes, however short the step's own bound, and the
+// staged tree stays for the next create.
+func TestACopyOfAnImportedTreeTheGuestStopsTakingFailsTheCreate(t *testing.T) {
+	requirePOSIXHost(t)
+	shortenPlaceBounds(t, time.Minute, time.Minute)
+	shortenApplySilence(t, 300*time.Millisecond)
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	ctx := context.Background()
+	const sandboxID = "sbx_importhang"
+	if err := r.ImportTree(ctx, sandboxID, importedBox(t)); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.copyToRootHangs.Store(true)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "copy the imported tree moved nothing for 300ms") {
+			t.Fatalf("create whose imported tree's copy stalled = %v, want it cut for moving nothing", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a create whose imported tree's copy stalled still holds the power lock after 10s")
+	}
+	if staged, err := r.importedTreeStaged(sandboxID); err != nil || !staged {
+		t.Fatalf("staged after a cut copy = %v, %v; want it kept", staged, err)
+	}
+	f.driver.copyToRootHangs.Store(false)
+	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err != nil {
+		t.Fatalf("the next create: %v", err)
+	}
+}

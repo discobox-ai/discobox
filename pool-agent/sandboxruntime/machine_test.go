@@ -1840,6 +1840,10 @@ type agentDriver struct {
 	// copyHangs has every copy into a guest wait without answering until
 	// its caller gives up, as a guest copy that never ends does.
 	copyHangs atomic.Bool
+	// copyToRootHangs does the same to a placement's copies into "/" alone
+	// (an imported tree, the bootstrap, the agent layer), so the engine's
+	// own writes at a boot still land.
+	copyToRootHangs atomic.Bool
 	// applyFirst, when set, is a shell script every apply in place runs
 	// before it applies, its output on stderr: a heartbeat, or a heartbeat
 	// and then a guest that stops answering.
@@ -2166,7 +2170,7 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 // CopyTo copies tree into the guest. With oldAgentSweeps, an agent left
 // running sweeps the layers beside it as the copy lands.
 func (m *agentMachine) CopyTo(ctx context.Context, dst string, tree io.Reader) error {
-	if m.driver.copyHangs.Load() {
+	if m.driver.copyHangs.Load() || dst == "/" && m.driver.copyToRootHangs.Load() {
 		<-ctx.Done()
 		return ctx.Err()
 	}
