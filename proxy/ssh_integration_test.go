@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -748,5 +750,64 @@ func TestSSHKnownHostsRecordsACertificatesKey(t *testing.T) {
 	}
 	if got := known.algorithms("git.example:22"); strings.Join(got, ",") != ssh.KeyAlgoED25519+","+ssh.CertAlgoED25519v01 {
 		t.Fatalf("algorithms = %v", got)
+	}
+}
+
+// A remote whose key changed is refused until an operator removes its line
+// from the record, and then its new key is recorded on the next connect,
+// with no restart of the proxy.
+func TestSSHKnownHostsTakesARemovedLineWithoutARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "known_hosts")
+	known, err := newSSHKnownHosts(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := newSSHTestSigner(t).PublicKey()
+	kept := newSSHTestSigner(t).PublicKey()
+	if verdict, err := known.check("git.example:22", old); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("first use = %s, %v", verdict, err)
+	}
+	if verdict, err := known.check("other.example:22", kept); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("another host = %s, %v", verdict, err)
+	}
+	// The remote's new key is of another type, so the record must also stop
+	// asking for the old one's.
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := ssh.NewSignerFromKey(ecdsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict, err := known.check("git.example:22", changed.PublicKey()); err == nil || verdict != sshHostRefused {
+		t.Fatalf("a changed key = %s, %v", verdict, err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if !strings.HasPrefix(line, "git.example ") {
+			lines = append(lines, line)
+		}
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := known.algorithms("git.example:22"); got != nil {
+		t.Fatalf("algorithms after the line is removed = %v, want the client's own", got)
+	}
+	if verdict, err := known.check("git.example:22", changed.PublicKey()); err != nil || verdict != sshHostRecorded {
+		t.Fatalf("the new key after the line is removed = %s, %v", verdict, err)
+	}
+	if verdict, err := known.check("git.example:22", old); err == nil || verdict != sshHostRefused {
+		t.Fatalf("the old key after the new one is recorded = %s, %v", verdict, err)
+	}
+	if verdict, err := known.check("other.example:22", kept); err != nil || verdict != sshHostMatched {
+		t.Fatalf("the host whose line was kept = %s, %v", verdict, err)
 	}
 }

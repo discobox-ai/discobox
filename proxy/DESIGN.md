@@ -1549,8 +1549,10 @@ sequenceDiagram
   is recorded and checked by the key it certifies, as OpenSSH's accept-new,
   so a reissued one matches.
   The file is OpenSSH known_hosts, appended a line at a time and read again
-  before a host is recorded, so the draining and the new proxy of a handover
-  share it; each line is synced (and the directory, when the file is new)
+  on each connect before a key is matched against memory's refusal or
+  recorded, so the draining and the new proxy of a handover share it, and a
+  line an operator removes for a remote whose key changed takes effect on the
+  next connect, with no restart; each line is synced (and the directory, when the file is new)
   before the key is trusted. It is appended rather than staged through
   `pkg/fsdurable`, as a rewrite by one proxy would drop the other's line.
   Empty keeps it in memory.
