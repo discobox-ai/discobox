@@ -340,14 +340,13 @@ func TestRefreshExampleReplacesAStaleReference(t *testing.T) {
 	}
 }
 
-// Requiring authentication with neither discobot's key nor an iroh endpoint,
-// whose enrolled peers authenticate, would leave nobody able to, so it is
-// refused (ADR 26-10-07-005).
-func TestAuthRequiredNeedsSomeoneToAuthenticate(t *testing.T) {
+// OIDC issuers are database records, so config loading defers the admission
+// check to server startup.
+func TestAuthRequiredCanUseDatabaseOIDCIssuer(t *testing.T) {
 	clearConfigEnv(t)
 	writeConfigFile(t, "authRequired: true\n")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "requires discobotPublicKey") {
-		t.Fatalf("Load() error = %v, want it to require discobotPublicKey", err)
+	if cfg, err := Load(); err != nil || !cfg.AuthRequired {
+		t.Fatalf("Load() = %v, %v; want authRequired on", cfg, err)
 	}
 
 	clearConfigEnv(t)

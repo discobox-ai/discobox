@@ -858,9 +858,9 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 	}
 	// serve answers the box's read with box(gets) and every terminal wait with
 	// the refusal.
-	serve := func(box func(gets int) string, status int, contentType, refusal string) (*httptest.Server, *int) {
+	serve := func(box func(gets int) string, status int, contentType, refusal string) (*httptest.Server, *atomic.Int32) {
 		var mu sync.Mutex
-		gets, waits := 0, new(int)
+		gets, waits := 0, new(atomic.Int32)
 		return httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -870,7 +870,7 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 				_, _ = w.Write([]byte(box(gets)))
 				return
 			}
-			*waits++
+			waits.Add(1)
 			w.Header().Set("Content-Type", contentType)
 			w.WriteHeader(status)
 			_, _ = w.Write([]byte(refusal))
@@ -898,8 +898,8 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 		if out != "" || strings.Count(errOut, "could not be reached; waiting") != 1 || !strings.Contains(errOut, "still could not be reached") {
 			t.Fatalf("wait printed %q and %q, want the outage said once, then that it lasted", out, errOut)
 		}
-		if *waits < 2 {
-			t.Fatalf("wait called the terminal %d times, want it called again", *waits)
+		if waits.Load() < 2 {
+			t.Fatalf("wait called the terminal %d times, want it called again", waits.Load())
 		}
 	})
 
@@ -908,8 +908,8 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 		defer server.Close()
 		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		var exit client.ExitError
-		if !errors.As(err, &exit) || exit.Code != 124 || *waits < 2 {
-			t.Fatalf("wait through a hop's 503: err = %v after %d calls, want it called again until --for", err, *waits)
+		if !errors.As(err, &exit) || exit.Code != 124 || waits.Load() < 2 {
+			t.Fatalf("wait through a hop's 503: err = %v after %d calls, want it called again until --for", err, waits.Load())
 		}
 	})
 
@@ -940,8 +940,8 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 		server, waits := serve(func(int) string { return box }, http.StatusConflict, "application/json", `{"error":"cannot wait sandbox: it is not running"}`)
 		defer server.Close()
 		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
-		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it") || *waits != 1 || strings.Contains(errOut, "waiting") {
-			t.Fatalf("wait on a stopped box: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
+		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it") || waits.Load() != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait on a stopped box: err %v, %d calls, stderr %q; want it refused at once", err, waits.Load(), errOut)
 		}
 	})
 
@@ -1017,8 +1017,8 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusConflict, "application/json", `{"error":"terminal t-2 not found"}`)
 		defer server.Close()
 		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
-		if err == nil || *waits != 1 || strings.Contains(errOut, "waiting") {
-			t.Fatalf("wait on a 409 that is an answer: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
+		if err == nil || waits.Load() != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait on a 409 that is an answer: err %v, %d calls, stderr %q; want it refused at once", err, waits.Load(), errOut)
 		}
 	})
 
@@ -1026,8 +1026,8 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusServiceUnavailable, "application/json", `{"error":"this sandbox agent keeps no harness hook record"}`)
 		defer server.Close()
 		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "hook:Stop", "--for", "30s")
-		if err == nil || !strings.Contains(err.Error(), "keeps no harness hook record") || *waits != 1 || strings.Contains(errOut, "waiting") {
-			t.Fatalf("wait refused by the agent: err = %v after %d calls (%q), want the refusal at once", err, *waits, errOut)
+		if err == nil || !strings.Contains(err.Error(), "keeps no harness hook record") || waits.Load() != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait refused by the agent: err = %v after %d calls (%q), want the refusal at once", err, waits.Load(), errOut)
 		}
 	})
 }

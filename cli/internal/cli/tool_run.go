@@ -277,7 +277,7 @@ func (a *App) runHostTool(ctx context.Context, def tools.Definition, target tool
 	fmt.Fprintf(stderr, "opening %s in %s\n", remote.describe(), launch.program)
 	// No token: the CLI a tool runs is authorized by its transport, and
 	// clearing an inherited one keeps the primary's off another server.
-	return launch.run(ctx, target.app.childCLIEnv(""), handed, expanded, args, stdin, stdout, stderr)
+	return launch.run(ctx, target.app.childCLIEnv("", ""), handed, expanded, args, stdin, stdout, stderr)
 }
 
 // toolTarget is the discobox a tool was pointed at, on the server it is on.

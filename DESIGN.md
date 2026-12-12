@@ -50,13 +50,15 @@ in its people, decides who may do what, and asserts the person behind each
 request, which the server verifies, records, and propagates (ADR
 26-10-07-005; [`server/internal/auth`](server/internal/auth/DESIGN.md)). The
 same front end runs OAuth sign-in and the first code exchange; the server
-stores the raw values and refreshes them.
+stores the raw values and refreshes them. External workloads present OIDC
+bearers and act under a [fixed project role](server/internal/auth/DESIGN.md).
 
 ```mermaid
 flowchart LR
     cli["CLI"] -->|"generated client"| server["Server / control plane"]
     clients["API clients"] --> server
     front["Team front end (discobot)"] -->|"asserts the person"| server
+    workload["External workload"] -->|"presents OIDC ID token"| server
     server -->|"Go interface"| provider["Sandbox provider"]
     provider -->|"delegates access"| sandbox["Pool-local sandbox operations API"]
     server -->|"REST/OpenAPI through provider"| sandbox

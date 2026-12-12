@@ -98,8 +98,14 @@ func sandboxGitProxyHandler(service services.SandboxService, route gitRoute) htt
 			http.Error(w, fmt.Sprintf("source %q is not delivered into a pool cache", repositoryID), http.StatusNotFound)
 			return
 		}
-		if principal, ok := auth.PrincipalFromContext(r.Context()); ok && principal.Type == auth.PrincipalTypeSandbox {
+		principal, _ := auth.PrincipalFromContext(r.Context())
+		switch principal.Type {
+		case auth.PrincipalTypeSandbox:
 			headers.Set(sourcecache.CallerHeader, principal.SandboxID)
+		case auth.PrincipalTypeWorkload:
+			// A workload delivers into its owned sandbox’s namespace. The
+			// target is the limit of its pool-cache authority.
+			headers.Set(sourcecache.CallerHeader, sandboxModel.ID)
 		}
 
 		target, err := sandboxGitProxyTargetURL(lease.BaseURL, sandboxModel.ProjectID, strings.TrimSpace(sandboxModel.PoolID), sandboxModel.ID, kind, repositoryID, suffix)

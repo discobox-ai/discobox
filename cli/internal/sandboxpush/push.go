@@ -177,7 +177,8 @@ func pushTo(ctx context.Context, repoRoot, originURL, token, sandboxID string, s
 		// fast-forward cannot lose a commit, and a rewind needs --force.
 	}
 	args = append(args, originURL, commit+":refs/heads/"+branch)
-	if _, err := gitutil.Output(ctx, repoRoot, nil, sandboxgit.NoPromptEnv, sandboxgit.PushArgs(token, args)...); err != nil {
+	args, env := sandboxgit.PushConfig(token, originURL, args)
+	if _, err := sandboxgit.Output(ctx, repoRoot, nil, env, args...); err != nil {
 		return result, pushError(err, hasLease, opts.Force)
 	}
 	if err := gitutil.UpdateRef(ctx, repoRoot, pending.LeaseRef, commit); err != nil {
@@ -305,7 +306,7 @@ func PublishReset(ctx context.Context, repoRoot, serverURL, projectID, sandboxID
 		return err
 	}
 	ref := intent.Ref()
-	args := sandboxgit.PushArgs(token, []string{"push", "--force-with-lease=" + ref + ":", originURL, commit + ":" + ref})
-	_, err = gitutil.Output(ctx, repoRoot, nil, sandboxgit.NoPromptEnv, args...)
+	args, env := sandboxgit.PushConfig(token, originURL, []string{"push", "--force-with-lease=" + ref + ":", originURL, commit + ":" + ref})
+	_, err = sandboxgit.Output(ctx, repoRoot, nil, env, args...)
 	return err
 }

@@ -42,6 +42,7 @@ type App struct {
 	irohLogLevel   string
 	projectID      string
 	token          string
+	tokenFile      string
 	output         string
 	quiet          bool
 	debug          bool
@@ -197,6 +198,10 @@ See "%[1]s run --help" for everything run takes.`, name),
 		SuggestionsMinimumDistance: 2,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			app.errOut = cmd.ErrOrStderr()
+			flags := cmd.Root().PersistentFlags()
+			if err := app.selectBearerSource(flags.Changed("token"), flags.Changed("token-file")); err != nil {
+				return err
+			}
 			if showVersion && cmd == cmd.Root() {
 				return nil
 			}
@@ -287,6 +292,7 @@ See "%[1]s run --help" for everything run takes.`, name),
 	cmd.PersistentFlags().Lookup("project").DefValue = ""
 	// Not a chdir: nothing about this invocation's working directory changes.
 	cmd.PersistentFlags().StringVar(&app.token, "token", os.Getenv("DISCOBOX_TOKEN"), "bearer `TOKEN` for API requests")
+	cmd.PersistentFlags().StringVar(&app.tokenFile, "token-file", os.Getenv("DISCOBOX_TOKEN_FILE"), "Read the API bearer from this file for each request (overrides an environment token)")
 	// A default taken from DISCOBOX_TOKEN is a credential, never printed.
 	cmd.PersistentFlags().Lookup("token").DefValue = ""
 	cmd.PersistentFlags().StringVarP(&app.output, "output", "o", "table", "output `FORMAT`: table or json")
@@ -561,10 +567,11 @@ func (a *App) httpClientWithAutoStart(autoStart bool) (string, *http.Client, err
 	if !a.preserveHTTPErrorResponses {
 		transport = textPlainErrorTransport{base: transport}
 	}
-	if strings.TrimSpace(a.token) != "" {
+	if strings.TrimSpace(a.token) != "" || a.tokenFile != "" {
 		transport = requestHeaderTransport{
-			token: strings.TrimSpace(a.token),
-			base:  transport,
+			token:     a.token,
+			tokenFile: a.tokenFile,
+			base:      transport,
 		}
 	}
 	// Outermost, so everything underneath is marked before it reaches a caller:
@@ -574,7 +581,19 @@ func (a *App) httpClientWithAutoStart(autoStart bool) (string, *http.Client, err
 	transport = serverTransport{
 		base: transport,
 	}
-	a.client, a.clientBaseURL = &http.Client{Transport: transport}, baseURL
+	a.client, a.clientBaseURL = &http.Client{
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			if (a.tokenFile != "" || a.token != "") &&
+				(req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}, baseURL
 	return a.clientBaseURL, a.client, nil
 }
 
@@ -971,15 +990,48 @@ func localServerEnv(listen string) []string {
 	return env
 }
 
+func (a *App) selectBearerSource(explicitToken, explicitFile bool) error {
+	if explicitToken && explicitFile {
+		return errors.New("--token and --token-file cannot be used together")
+	}
+	if explicitToken {
+		a.tokenFile = ""
+	}
+	return nil
+}
+
+func readBearerToken(token, tokenFile string) (string, error) {
+	if tokenFile == "" {
+		return strings.TrimSpace(token), nil
+	}
+	data, err := os.ReadFile(tokenFile)
+	if err != nil {
+		return "", fmt.Errorf("read API token file: %w", err)
+	}
+	token = strings.TrimSpace(string(data))
+	if token == "" {
+		return "", errors.New("API token file is empty")
+	}
+	return token, nil
+}
+
 type requestHeaderTransport struct {
-	token string
-	base  http.RoundTripper
+	token     string
+	tokenFile string
+	base      http.RoundTripper
 }
 
 func (t requestHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	token, err := readBearerToken(t.token, t.tokenFile)
+	if err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
 	cloned := req.Clone(req.Context())
-	if t.token != "" {
-		cloned.Header.Set("Authorization", "Bearer "+t.token)
+	if token != "" {
+		cloned.Header.Set("Authorization", "Bearer "+token)
 	}
 	base := t.base
 	if base == nil {

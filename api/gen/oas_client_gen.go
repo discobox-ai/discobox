@@ -133,6 +133,18 @@ type Invoker interface {
 	//
 	// POST /projects/{projectId}/harness-configs
 	CreateHarnessConfig(ctx context.Context, request *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error)
+	// CreateOidcIssuer invokes create-oidc-issuer operation.
+	//
+	// Create an OIDCIssuer.
+	//
+	// POST /oidc-issuers
+	CreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error)
+	// CreateOidcRule invokes create-oidc-rule operation.
+	//
+	// Create an OIDCRule.
+	//
+	// POST /oidc-rules
+	CreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (CreateOidcRuleRes, error)
 	// CreatePeer invokes create-peer operation.
 	//
 	// Enroll a peer.
@@ -217,6 +229,18 @@ type Invoker interface {
 	//
 	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
 	DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error)
+	// DeleteOidcIssuer invokes delete-oidc-issuer operation.
+	//
+	// Remove an OIDCIssuer.
+	//
+	// DELETE /oidc-issuers/{issuerId}
+	DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error)
+	// DeleteOidcRule invokes delete-oidc-rule operation.
+	//
+	// Remove an OIDCRule.
+	//
+	// DELETE /oidc-rules/{ruleId}
+	DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error)
 	// DeletePeer invokes delete-peer operation.
 	//
 	// Revoke an enrolled peer.
@@ -592,6 +616,18 @@ type Invoker interface {
 	//
 	// GET /projects/{projectId}/jobs
 	ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error)
+	// ListOidcIssuers invokes list-oidc-issuers operation.
+	//
+	// List trusted OIDCIssuers.
+	//
+	// GET /oidc-issuers
+	ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error)
+	// ListOidcRules invokes list-oidc-rules operation.
+	//
+	// List trusted OIDCRules.
+	//
+	// GET /oidc-rules
+	ListOidcRules(ctx context.Context) (ListOidcRulesRes, error)
 	// ListPeers invokes list-peers operation.
 	//
 	// List the peers enrolled on this server.
@@ -1182,6 +1218,12 @@ type Invoker interface {
 	//
 	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, request *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
+	// UpdateOidcIssuer invokes update-oidc-issuer operation.
+	//
+	// Replace trust settings for an existing OIDC issuer.
+	//
+	// PUT /oidc-issuers/{issuerId}
+	UpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool invokes update-pool operation.
 	//
 	// Update a pool.
@@ -3150,6 +3192,160 @@ func (c *Client) sendCreateHarnessConfig(ctx context.Context, request *CreateHar
 	return result, nil
 }
 
+// CreateOidcIssuer invokes create-oidc-issuer operation.
+//
+// Create an OIDCIssuer.
+//
+// POST /oidc-issuers
+func (c *Client) CreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error) {
+	res, err := c.sendCreateOidcIssuer(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendCreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (res CreateOidcIssuerRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("create-oidc-issuer"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/oidc-issuers"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, CreateOidcIssuerOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-issuers"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeCreateOidcIssuerRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeCreateOidcIssuerResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// CreateOidcRule invokes create-oidc-rule operation.
+//
+// Create an OIDCRule.
+//
+// POST /oidc-rules
+func (c *Client) CreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (CreateOidcRuleRes, error) {
+	res, err := c.sendCreateOidcRule(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendCreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (res CreateOidcRuleRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("create-oidc-rule"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/oidc-rules"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, CreateOidcRuleOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-rules"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeCreateOidcRuleRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeCreateOidcRuleResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // CreatePeer invokes create-peer operation.
 //
 // Enroll a peer.
@@ -4523,6 +4719,190 @@ func (c *Client) sendDeleteHarnessConfig(ctx context.Context, params DeleteHarne
 
 	stage = "DecodeResponse"
 	result, err := decodeDeleteHarnessConfigResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// DeleteOidcIssuer invokes delete-oidc-issuer operation.
+//
+// Remove an OIDCIssuer.
+//
+// DELETE /oidc-issuers/{issuerId}
+func (c *Client) DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error) {
+	res, err := c.sendDeleteOidcIssuer(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendDeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (res DeleteOidcIssuerRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("delete-oidc-issuer"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/oidc-issuers/{issuerId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, DeleteOidcIssuerOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/oidc-issuers/"
+	{
+		// Encode "issuerId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "issuerId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.IssuerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeDeleteOidcIssuerResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// DeleteOidcRule invokes delete-oidc-rule operation.
+//
+// Remove an OIDCRule.
+//
+// DELETE /oidc-rules/{ruleId}
+func (c *Client) DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error) {
+	res, err := c.sendDeleteOidcRule(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendDeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (res DeleteOidcRuleRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("delete-oidc-rule"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/oidc-rules/{ruleId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, DeleteOidcRuleOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/oidc-rules/"
+	{
+		// Encode "ruleId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "ruleId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.RuleId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeDeleteOidcRuleResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -11985,6 +12365,154 @@ func (c *Client) sendListJobs(ctx context.Context, params ListJobsParams) (res L
 
 	stage = "DecodeResponse"
 	result, err := decodeListJobsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListOidcIssuers invokes list-oidc-issuers operation.
+//
+// List trusted OIDCIssuers.
+//
+// GET /oidc-issuers
+func (c *Client) ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error) {
+	res, err := c.sendListOidcIssuers(ctx)
+	return res, err
+}
+
+func (c *Client) sendListOidcIssuers(ctx context.Context) (res ListOidcIssuersRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-oidc-issuers"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/oidc-issuers"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListOidcIssuersOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-issuers"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListOidcIssuersResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListOidcRules invokes list-oidc-rules operation.
+//
+// List trusted OIDCRules.
+//
+// GET /oidc-rules
+func (c *Client) ListOidcRules(ctx context.Context) (ListOidcRulesRes, error) {
+	res, err := c.sendListOidcRules(ctx)
+	return res, err
+}
+
+func (c *Client) sendListOidcRules(ctx context.Context) (res ListOidcRulesRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-oidc-rules"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/oidc-rules"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListOidcRulesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-rules"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListOidcRulesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -21440,6 +21968,101 @@ func (c *Client) sendUpdateHarnessConfig(ctx context.Context, request *UpdateHar
 
 	stage = "DecodeResponse"
 	result, err := decodeUpdateHarnessConfigResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// UpdateOidcIssuer invokes update-oidc-issuer operation.
+//
+// Replace trust settings for an existing OIDC issuer.
+//
+// PUT /oidc-issuers/{issuerId}
+func (c *Client) UpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error) {
+	res, err := c.sendUpdateOidcIssuer(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendUpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (res UpdateOidcIssuerRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("update-oidc-issuer"),
+		semconv.HTTPRequestMethodKey.String("PUT"),
+		semconv.URLTemplateKey.String("/oidc-issuers/{issuerId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, UpdateOidcIssuerOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/oidc-issuers/"
+	{
+		// Encode "issuerId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "issuerId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.IssuerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "PUT", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeUpdateOidcIssuerRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeUpdateOidcIssuerResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

@@ -8,7 +8,7 @@ in resource packages under `internal/resources`.
 
 ```mermaid
 flowchart LR
-    server[internal/server] -->|"New(store, engine, Options)"| service[internal/service.Service]
+    server[internal/server] -->|"New(store, oidcStore, engine, Options)"| service[internal/service.Service]
     handlers[internal/handlers] -->|services.Services fields| service
     service --> registry["server/providers (built-in factories)"]
     service --> pm[sandbox.ProviderManager]
@@ -18,7 +18,7 @@ flowchart LR
     service --> pools["resources/pools.Service + ControlPlane"]
     service --> providers[resources/providers.Service]
     service --> jobs[resources/jobs.Service]
-    service --> others["resources/{secrets,sshkeys,peers}.Service"]
+    service --> others["resources/{secrets,sshkeys,peers,oidc}.Service"]
     service --> assets[resources/assets.Service]
     service --> engine[internal/reconcile.Engine]
     service --> store[internal/store]
@@ -27,7 +27,7 @@ flowchart LR
 `Service` embeds one implementation of each `internal/services` contract
 (`ProjectService`, `HarnessConfigService`, `SandboxService` via
 `*sandboxes.Service`, `SandboxProviderInstanceService`, `PoolService`,
-`JobService`, `SecretService`, `SSHKeyService`, `PeerService`).
+`JobService`, `SecretService`, `SSHKeyService`, `PeerService`, `OIDCService`).
 `internal/server.NewApp` assigns the one `*Service` to every field of
 `services.Services` but `Assets`, so API calls reach the resource package directly.
 That one has no route a person calls — only a pool reaches it — and is not
@@ -73,6 +73,7 @@ internal/resources/projects.Service
 internal/resources/secrets.Service
 internal/resources/sshkeys.Service
 internal/resources/peers.Service
+internal/resources/oidc.Service
 internal/resources/assets.Service
 ```
 

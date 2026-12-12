@@ -168,6 +168,24 @@ func (UnimplementedHandler) CreateHarnessConfig(ctx context.Context, req *Create
 	return r, ht.ErrNotImplemented
 }
 
+// CreateOidcIssuer implements create-oidc-issuer operation.
+//
+// Create an OIDCIssuer.
+//
+// POST /oidc-issuers
+func (UnimplementedHandler) CreateOidcIssuer(ctx context.Context, req *CreateOIDCIssuerBody) (r CreateOidcIssuerRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// CreateOidcRule implements create-oidc-rule operation.
+//
+// Create an OIDCRule.
+//
+// POST /oidc-rules
+func (UnimplementedHandler) CreateOidcRule(ctx context.Context, req *CreateOIDCRuleBody) (r CreateOidcRuleRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // CreatePeer implements create-peer operation.
 //
 // Enroll a peer.
@@ -291,6 +309,24 @@ func (UnimplementedHandler) CreateSecretBinding(ctx context.Context, req *Create
 //
 // DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (r DeleteHarnessConfigRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// DeleteOidcIssuer implements delete-oidc-issuer operation.
+//
+// Remove an OIDCIssuer.
+//
+// DELETE /oidc-issuers/{issuerId}
+func (UnimplementedHandler) DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (r DeleteOidcIssuerRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// DeleteOidcRule implements delete-oidc-rule operation.
+//
+// Remove an OIDCRule.
+//
+// DELETE /oidc-rules/{ruleId}
+func (UnimplementedHandler) DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (r DeleteOidcRuleRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -848,6 +884,24 @@ func (UnimplementedHandler) ListHarnessHooks(ctx context.Context, params ListHar
 //
 // GET /projects/{projectId}/jobs
 func (UnimplementedHandler) ListJobs(ctx context.Context, params ListJobsParams) (r ListJobsRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ListOidcIssuers implements list-oidc-issuers operation.
+//
+// List trusted OIDCIssuers.
+//
+// GET /oidc-issuers
+func (UnimplementedHandler) ListOidcIssuers(ctx context.Context) (r ListOidcIssuersRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ListOidcRules implements list-oidc-rules operation.
+//
+// List trusted OIDCRules.
+//
+// GET /oidc-rules
+func (UnimplementedHandler) ListOidcRules(ctx context.Context) (r ListOidcRulesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1680,6 +1734,15 @@ func (UnimplementedHandler) UnsetDefaultPool(ctx context.Context, params UnsetDe
 //
 // PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (r UpdateHarnessConfigRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// UpdateOidcIssuer implements update-oidc-issuer operation.
+//
+// Replace trust settings for an existing OIDC issuer.
+//
+// PUT /oidc-issuers/{issuerId}
+func (UnimplementedHandler) UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (r UpdateOidcIssuerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

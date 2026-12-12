@@ -27,7 +27,7 @@ func (a *App) newAdminCommand() *cobra.Command {
 	cmd.AddCommand(a.newSSHConfigCommand())
 	cmd.AddCommand(a.newSSHProxyCommand())
 	cmd.AddCommand(a.newConsoleGuardCommand())
-	cmd.AddCommand(a.newPeerCommand())
+	cmd.AddCommand(a.newPeerCommand(), a.newOIDCCommand())
 	cmd.AddCommand(a.newIDCommand())
 	cmd.AddCommand(a.newUninstallCommand())
 	return cmd

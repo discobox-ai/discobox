@@ -78,7 +78,7 @@ func (a *App) startSSHClientSession(cmd *cobra.Command, client *apiclientgen.Cli
 	}
 	return &sshClientSession{
 		options: sshClientOptions(identityFile, knownHosts, hostKeyAlias, proxyCommand),
-		env:     a.childCLIEnv(a.token),
+		env:     a.childCLIEnv(a.token, a.tokenFile),
 		cleanup: cleanup,
 	}, nil
 }
@@ -132,9 +132,10 @@ func sshClientHost(sandboxID string) string {
 // for a registered server). The ProxyCommand hands on the App's own token; a
 // host tool is handed none, since a CLI is authorized by
 // its transport and the user's own program has no use for the bearer token.
-func (a *App) childCLIEnv(token string) []string {
+func (a *App) childCLIEnv(token, tokenFile string) []string {
 	return append(os.Environ(),
 		"DISCOBOX_TOKEN="+token,
+		"DISCOBOX_TOKEN_FILE="+tokenFile,
 		"DISCOBOX_IROH_RELAY_URLS="+a.irohRelayURLs,
 		endpoint.IrohLogEnv+"="+a.irohLogLevel,
 	)

@@ -276,14 +276,18 @@ func (a *App) pushSelected(cmd *cobra.Command, projectID, sandboxID string, clie
 			resetState = *state
 		}
 		var source pushSourceReport
+		token, err := readBearerToken(a.token, a.tokenFile)
+		if err != nil {
+			return err
+		}
 		if sandboxcreate.IsRemoteSource(entry.source) {
-			source = refreshOneSource(ctx, client, projectID, sandboxID, gitServerURL, a.token, entry, refresh, onlySlug != "")
+			source = refreshOneSource(ctx, client, projectID, sandboxID, gitServerURL, token, entry, refresh, onlySlug != "")
 			status.clear()
 		} else {
-			source = pushOneSource(ctx, projectID, sandboxID, sandbox, host, gitServerURL, a.token, entry, dirOverrides, branch, force, onlySlug != "")
+			source = pushOneSource(ctx, projectID, sandboxID, sandbox, host, gitServerURL, token, entry, dirOverrides, branch, force, onlySlug != "")
 		}
 		if reset && (source.Status == pushStatusPushed || source.Status == pushStatusUpToDate) {
-			if err := sandboxpush.PublishReset(ctx, source.HostPath, gitServerURL, projectID, sandboxID, a.token, entry.source, source.Commit); err != nil {
+			if err := sandboxpush.PublishReset(ctx, source.HostPath, gitServerURL, projectID, sandboxID, token, entry.source, source.Commit); err != nil {
 				return fmt.Errorf("pin reset commit: %w", err)
 			}
 			res, err := client.PostSandboxSourceReset(ctx, &apiclientgen.SandboxSourceResetRequest{ExpectedRevision: resetState.Revision, Commit: source.Commit}, apiclientgen.PostSandboxSourceResetParams{
@@ -563,7 +567,11 @@ func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Clie
 		}
 		sandbox = repaired
 	}
-	if err := sandboxcreate.DeliverSource(ctx, client, projectID, sandbox, local, gitServerURL, a.token, step, options); err != nil {
+	token, err := readBearerToken(a.token, a.tokenFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := sandboxcreate.DeliverSource(ctx, client, projectID, sandbox, local, gitServerURL, token, step, options); err != nil {
 		return nil, err
 	}
 	return sources, nil

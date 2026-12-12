@@ -114,6 +114,18 @@ type Handler interface {
 	//
 	// POST /projects/{projectId}/harness-configs
 	CreateHarnessConfig(ctx context.Context, req *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error)
+	// CreateOidcIssuer implements create-oidc-issuer operation.
+	//
+	// Create an OIDCIssuer.
+	//
+	// POST /oidc-issuers
+	CreateOidcIssuer(ctx context.Context, req *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error)
+	// CreateOidcRule implements create-oidc-rule operation.
+	//
+	// Create an OIDCRule.
+	//
+	// POST /oidc-rules
+	CreateOidcRule(ctx context.Context, req *CreateOIDCRuleBody) (CreateOidcRuleRes, error)
 	// CreatePeer implements create-peer operation.
 	//
 	// Enroll a peer.
@@ -198,6 +210,18 @@ type Handler interface {
 	//
 	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
 	DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error)
+	// DeleteOidcIssuer implements delete-oidc-issuer operation.
+	//
+	// Remove an OIDCIssuer.
+	//
+	// DELETE /oidc-issuers/{issuerId}
+	DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error)
+	// DeleteOidcRule implements delete-oidc-rule operation.
+	//
+	// Remove an OIDCRule.
+	//
+	// DELETE /oidc-rules/{ruleId}
+	DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error)
 	// DeletePeer implements delete-peer operation.
 	//
 	// Revoke an enrolled peer.
@@ -573,6 +597,18 @@ type Handler interface {
 	//
 	// GET /projects/{projectId}/jobs
 	ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error)
+	// ListOidcIssuers implements list-oidc-issuers operation.
+	//
+	// List trusted OIDCIssuers.
+	//
+	// GET /oidc-issuers
+	ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error)
+	// ListOidcRules implements list-oidc-rules operation.
+	//
+	// List trusted OIDCRules.
+	//
+	// GET /oidc-rules
+	ListOidcRules(ctx context.Context) (ListOidcRulesRes, error)
 	// ListPeers implements list-peers operation.
 	//
 	// List the peers enrolled on this server.
@@ -1163,6 +1199,12 @@ type Handler interface {
 	//
 	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
+	// UpdateOidcIssuer implements update-oidc-issuer operation.
+	//
+	// Replace trust settings for an existing OIDC issuer.
+	//
+	// PUT /oidc-issuers/{issuerId}
+	UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool implements update-pool operation.
 	//
 	// Update a pool.

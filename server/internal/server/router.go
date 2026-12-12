@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
@@ -222,6 +223,9 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if opts.UserID == "" {
 		opts.UserID = service.DefaultUserID
 	}
+	if strings.HasPrefix(strings.TrimSpace(opts.UserID), auth.WorkloadUserPrefix) {
+		return nil, services.Services{}, nil, nil, errors.New("default user ID uses the workload namespace")
+	}
 	appStore := store.New(writeDB, readDB, store.WithKeyring(opts.Keyring))
 	// Before anything the app owns reads a sealed value: every stored one is
 	// brought up to the configured provider (ADR 26-11-02-902 §§4, 5). The
@@ -325,7 +329,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if opts.IrohAdmission != nil {
 		peerRevoked = opts.IrohAdmission.Recheck
 	}
-	appServices = service.New(appStore, reconcileEngine, service.Options{
+	oidcStore := store.New(writeDB, currentReadDB)
+	appServices = service.New(appStore, oidcStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: opts.SandboxPowerReconcileJobConcurrency,
@@ -376,6 +381,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		SkillsSources:  appServices,
 		Gateways:       appServices,
 		Peers:          appServices,
+		OIDC:           appServices,
 		Assets:         appServices.Assets(),
 		PoolUpgrades:   appServices,
 	}
@@ -386,6 +392,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		// Next, so a pool's control-plane stream that neither of those
 		// claimed is refused before anything that answers as the operator.
 		auth.CarrierPoolAuthenticator{},
+		appServices.OIDCAuthenticator(),
 		// Before the default user, so an assertion is never answered as it.
 		auth.DiscobotAuthenticator{PublicKey: opts.DiscobotPublicKey},
 		// Last before the default user: a request over iroh that nothing else
@@ -405,6 +412,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		// First, so a sandbox is held to its role before any authorizer that
 		// admits every authenticated principal.
 		auth.SandboxRoleAuthorizer{Store: appStore},
+		auth.WorkloadRoleAuthorizer{Store: oidcStore},
 		auth.ProjectAuthorizer{Store: appStore},
 		auth.PoolRouteAuthorizer{},
 		auth.SSHConnectAuthorizer{},

@@ -132,6 +132,34 @@ func encodeCreateHarnessConfigRequest(
 	return nil
 }
 
+func encodeCreateOidcIssuerRequest(
+	req *CreateOIDCIssuerBody,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeCreateOidcRuleRequest(
+	req *CreateOIDCRuleBody,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeCreatePeerRequest(
 	req *CreatePeerBody,
 	r *http.Request,
@@ -784,6 +812,20 @@ func encodeSuspendSandboxRequest(
 
 func encodeUpdateHarnessConfigRequest(
 	req *UpdateHarnessConfigBody,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
+func encodeUpdateOidcIssuerRequest(
+	req *UpdateOIDCIssuerBody,
 	r *http.Request,
 ) error {
 	const contentType = "application/json"
