@@ -118,15 +118,24 @@ func (r *Runtime) Touch(ref RunRef) {
 	run.mu.Unlock()
 }
 
-// Write types an attached client's input into a run's terminal as it is,
-// waiting within ctx for a session that is being taken up again. It returns
-// once rex has queued the input for the program. ErrNotUp is input that never
-// reached rex; any other error but ErrEnded leaves that unknown.
+// writeWait bounds how long a write rex has been sent is waited for. It is long
+// because giving up leaves unknown whether the input arrived, and its sender
+// then sends it again: a rex slow to take input holds the sender, as a full
+// terminal does.
+const writeWait = 5 * time.Minute
+
+// Write types an attached client's input into a run's terminal as it is. It
+// waits within ctx for a session that is being taken up again, and then, past
+// ctx's end, for rex to queue the input for the program: a write cut off as a
+// client leaves may still arrive. ErrEnded is a run whose program has exited;
+// after any other error the input may or may not have arrived.
 func (r *Runtime) Write(ctx context.Context, ref RunRef, text string) error {
 	if _, err := r.awaitSession(ctx); err != nil {
 		return err
 	}
-	if err := r.Type(ctx, ref, text); err != nil {
+	sent, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeWait)
+	defer cancel()
+	if err := r.Type(sent, ref, text); err != nil {
 		return err
 	}
 	r.Touch(ref)

@@ -20,8 +20,10 @@ import (
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/x/shorttmp"
 
+	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
+	"github.com/discobox-ai/discobox/pkg/execstream/resume"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -70,14 +72,20 @@ func TestRexAttachInput(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// One that may have reached rex is sent again too: it is unacknowledged.
 	rex.writeErrs = []error{errors.New("rex block.terminal: connection lost")}
-	if err := typed("maybe"); err != nil {
+	if err := typed("maybe"); !errors.Is(err, host.ErrRetry) {
 		t.Fatalf("input that may have reached rex: %v", err)
 	}
-	if err := typed("next"); err != nil {
+	if err := typed("maybe"); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"a", "éb", "é", "next"}; !slices.Equal(rex.written, want) {
+	// One rex refused would be refused again: it is not left to be resent.
+	rex.writeErrs = []error{&rexexec.Error{Code: "bad_request"}}
+	if err := typed("refused"); err == nil || errors.Is(err, host.ErrRetry) {
+		t.Fatalf("input rex refused: %v", err)
+	}
+	if want := []string{"a", "éb", "é", "maybe"}; !slices.Equal(rex.written, want) {
 		t.Fatalf("written %q, want %q", rex.written, want)
 	}
 }
@@ -136,9 +144,8 @@ func TestRexAttachOpensData(t *testing.T) {
 	}
 }
 
-// What an attach cannot apply yet is sent again, what may have been applied is
-// dropped, and neither a signal that fails nor a write that fails part of the
-// way ends it.
+// A signal that fails leaves the attach up, and input it could not type is left
+// for the client to send again.
 func TestRexAttachFailures(t *testing.T) {
 	t.Run("a signal that fails", func(t *testing.T) {
 		rex := &fakeRex{ready: true, signalErr: errors.New("the launcher is gone")}
@@ -173,15 +180,15 @@ func TestRexAttachFailures(t *testing.T) {
 		attach := manager.newRexAttach(t.Context(), startRex(t, manager))
 		defer attach.close()
 		attach.awaitRun()
-		// Sending it all again would type the first chunk twice.
+		// The frame sent again does not type its first chunk twice.
 		first := strings.Repeat("a", rexInputChunk)
+		if err := attach.input([]byte(first + "rest")); !errors.Is(err, host.ErrRetry) {
+			t.Fatal(err)
+		}
 		if err := attach.input([]byte(first + "rest")); err != nil {
 			t.Fatal(err)
 		}
-		if err := attach.input([]byte("next")); err != nil {
-			t.Fatal(err)
-		}
-		if len(rex.written) != 2 || rex.written[0] != first || rex.written[1] != "next" {
+		if len(rex.written) != 2 || rex.written[0] != first || rex.written[1] != "rest" {
 			t.Fatalf("wrote %d chunks, the last %q", len(rex.written), rex.written[len(rex.written)-1])
 		}
 	})
@@ -370,4 +377,60 @@ func fakeData(t *testing.T) func(context.Context, rexexec.RunRef) (*rexexec.RunD
 
 func websocketProtocols(r *http.Request) []string {
 	return strings.Split(r.Header.Get("Sec-WebSocket-Protocol"), ",")
+}
+
+// Input whose write failed is unacknowledged: the client's own buffer sends it
+// again over a new connection, and it is typed once.
+func TestRexAttachResendsAFailedWrite(t *testing.T) {
+	rex := &fakeRex{ready: true, writeErrs: []error{errors.New("rex block.terminal: connection lost")}}
+	manager, _ := newRexManager(t, rex)
+	exec := startRex(t, manager)
+	dial := func(context.Context) (execstream.Conn, error) {
+		client, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close() })
+		attach := manager.newRexAttach(t.Context(), exec)
+		go func() {
+			defer attach.close()
+			_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
+		}()
+		return shimruntime.FrameConn(client, bufio.NewReadWriter(bufio.NewReader(client), bufio.NewWriter(client))), nil
+	}
+	physical, _ := dial(t.Context())
+	conn, err := resume.New(t.Context(), physical, resume.Options{Dial: dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	failed := make(chan error, 1)
+	go func() {
+		for {
+			next, err := conn.ReadFrame()
+			if err == nil && next.Type == frame.Error {
+				err = errors.New(string(next.Payload))
+			}
+			if err != nil {
+				failed <- err
+				return
+			}
+		}
+	}()
+	if err := conn.WriteFrame(frame.Input, []byte("once")); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		rex.mu.Lock()
+		written := slices.Clone(rex.written)
+		rex.mu.Unlock()
+		if slices.Equal(written, []string{"once"}) {
+			return
+		}
+		select {
+		case err := <-failed:
+			t.Fatalf("the attach ended: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("written %q", written)
+		}
+	}
 }
