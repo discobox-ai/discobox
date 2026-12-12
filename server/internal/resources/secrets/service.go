@@ -140,7 +140,7 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 	}
 	for i := range secrets {
 		if plan, ok := plans[secrets[i].ID]; ok {
-			secrets[i].PlanUsage = &plan
+			describePlanUsage(&secrets[i], &plan)
 		}
 		s.describeOAuth(ctx, &secrets[i])
 		describeStaleness(&secrets[i])
@@ -148,6 +148,18 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 		withholdAccountMetadata(ctx, &secrets[i])
 	}
 	return secrets, nil
+}
+
+// describePlanUsage serves the plan windows a response that spent the secret
+// reported, when that response spent its current value. An observation from
+// before the value was replaced describes the login it replaced, which may be
+// another account's, and a pool's proxy sends its newest observation again on
+// every report, so the stale row is passed over here rather than deleted. A
+// renewal in place keeps the value's write time, and the windows with it.
+func describePlanUsage(sec *model.Secret, plan *model.SecretPlan) {
+	if plan != nil && !plan.ObservedAt.Before(sec.ValueWrittenAt()) {
+		sec.PlanUsage = plan
+	}
 }
 
 // describeOAuth fills in what an OAuth credential is, for a caller that may not
@@ -259,9 +271,11 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 	if err != nil {
 		return nil, apperrors.NotFound(err, "secret not found")
 	}
-	if sec.PlanUsage, err = s.store.SecretPlan(ctx, projectID, secretID); err != nil {
+	plan, err := s.store.SecretPlan(ctx, projectID, secretID)
+	if err != nil {
 		return nil, err
 	}
+	describePlanUsage(sec, plan)
 	s.describeOAuth(ctx, sec)
 	describeStaleness(sec)
 	withholdRenewalFromSandbox(ctx, sec)
