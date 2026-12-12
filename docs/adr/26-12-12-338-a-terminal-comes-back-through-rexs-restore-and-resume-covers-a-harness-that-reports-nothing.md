@@ -143,8 +143,10 @@ the runs it held are `lost` and revived. A root rex (below, and §7) is reachabl
 by root only, and the agent takes the session it finds there, as today.
 
 The agent keeps the session ID in its database, and there too, for each exec's
-latest run, the block ID, whether it was running, and what rex last held for it
-(§5). The runtime records under `/run` are cleared at boot.
+latest run: the block ID; the rex instance it runs in (§3); whether it exited,
+failed or was stopped; what rex last held for it; and whether its runner, where
+it has one, started the harness (§5). The runtime records under `/run` are
+cleared at boot.
 
 rex starts with the run user's IDs and supplementary groups as the box
 resolves them then. A terminal runs on rex only when its exec's user ID, group
@@ -183,31 +185,40 @@ nothing else.
 
 ### 3. A restored shell is taken back before anything runs in it
 
-**Only a new instance of rex is restored.** A lost connection holds starts, but
-only a new instance opens a window, closes a block or kills a process. An
-instance is one start of the unit, known by its `InvocationID`.
-The agent keeps, under `/run`, the instance it last finished a hold for, so at a
-box's start there is none. Each run records the instance it runs in. When the
-agent starts, and each time it connects to rex, it compares the instance with
-the one it kept, before it launches anything on it.
+**Only a new instance of rex is restored.** An instance is one start of the
+unit, known by its `InvocationID`. A lost connection holds starts, but only a
+new instance opens a window or kills what is left in rex's cgroup. The sweep of
+blocks no run claims runs on every connection, as today, and a run claims its
+block by block ID. The agent keeps, under `/run`, the instance it last finished
+a hold for, so at a box's start there is none. When the agent starts, and each
+time it connects to rex, it compares the instance with the one it kept, before
+it launches anything on it.
 
 **Everything waits for the list.** From the box's start, or from the moment the
-agent loses its connection to rex, until the hold is released below, the agent holds revive, attach,
-start and every new launch on rex, so nothing starts a terminal before rex has
-restored it. It keeps a hook's call waiting until it has the list of its
-session's blocks. If rex has not listed them within 60 seconds of the agent
-starting it, or of losing it without reaching it again, a number the
-implementation may tune, the agent stops the unit, discards rex's saved state so
-the next start does not repeat the wait, puts the terminals on `exec-shim`, and
-refuses any later call.
+agent loses its connection to rex, until the hold is released below, the agent
+holds revive, attach, start and every new launch on rex, so nothing starts a
+terminal before rex has restored it. It keeps a hook's call waiting until it has
+the list of its session's blocks.
+
+The wait for that list is bounded, at 60 seconds, a number the implementation
+may tune. The time runs from the agent starting or restarting the unit, or from
+losing the kept instance. An instance that systemd starts during one hold does
+not reset it, so a rex that crashes on every restore cannot extend the hold.
+
+- If the kept instance is lost and not reached again in that time, the agent
+  restarts the unit and keeps rex's saved state, so the new instance is restored
+  from it.
+- After a start or a restart, if no new instance has listed its blocks in that
+  time, the agent stops the unit, discards rex's saved state so the next start does not repeat the wait,
+  puts the terminals on `exec-shim`, and refuses any later call.
 
 A connection that comes back to the instance the agent kept releases the hold at
-once. No window opens and nothing is closed or killed.
+once. No window opens and nothing is killed.
 
 An agent that restarts during a hold finds the instance unfinished and holds
 again. A run it had already taken back records the current instance, so it is
-running and its block is not expected or closed. A takeover the agent never saw
-confirmed is a failed takeover (below).
+running, its block is claimed, and it is not expected. A takeover the agent
+never saw confirmed is a failed takeover (below).
 
 A box that will not start a restoring rex has no hold: its readiness failed,
 its `rex` feature failed or is off, or it is one whose rex has restore off (§1).
@@ -219,17 +230,20 @@ the agent lists those blocks.
 A block is **expected** when all of these hold:
 
 - its ID is the block ID on the latest run of an exec;
-- that run is of an earlier instance, ended `lost` because rex went away, and
-  is a harness terminal that revive would relaunch;
+- that run was running when its instance went away: it belongs to an earlier
+  instance or an earlier boot, and it did not exit, fail or get stopped. Whether
+  its end is recorded as `lost`, for any reason, or not yet at all makes no
+  difference, and the agent records it as `lost` before it lists;
+- it is a harness terminal that revive would relaunch;
 - the exec's user and groups are rex's (§1);
 - rex held a trusted record for that run, whether or not it has since cleared
   it (§5);
-- its runner did not end without starting its harness (§5);
+- it had no runner, or its runner started the harness (§5);
 - it is not a primary that would be resumed from a report past a source's
   pre-harness gate (26-11-05-719). That one is revived, so the gate runs.
 
-An expected block is exempt from the sweep of unclaimed blocks. Every other
-unclaimed block is closed as today.
+An expected block counts as claimed until its window closes, so the sweep
+leaves it. Every other unclaimed block is closed as today.
 
 **The old run is retired at once, all but its block.** Before the agent adopts
 the shell, it stops the old run's scope and keeper and drops its live state, so
@@ -335,15 +349,17 @@ report or a detect rule:
 
 | Stored state | After a restart |
 | --- | --- |
-| no trusted record ever, or a runner that ended without starting its harness | the agent does not take the shell back, and revive starts the terminal with `--resume` |
+| no trusted record ever, or a runner that never started its harness | the agent does not take the shell back, and revive starts the terminal with `--resume` |
 | a trusted record | rex resumes it |
 | cleared, because the program quit | the agent takes the shell back, and it stays a shell |
 
 The runner tells the agent, through the agent binary, when it starts the
-harness. A runner that ended first, as when the user leaves a pre-harness gate
-without passing it, never started one, whatever rex recorded for the runner
-itself, so the first row applies even when the record was cleared. Revive runs
-the gate again, as 26-11-05-719 requires.
+harness, and the agent stores it (§1). A runner that never did, as when the user
+leaves a pre-harness gate without passing it, falls in the first row, even when
+rex's record for the runner itself was cleared. Revive runs the gate again, as
+26-11-05-719 requires. The test applies only to a run that had a runner: a run
+rex resumed from a report, and a shell taken back after a quit, have none and go
+by their record alone.
 
 A new generation starts with no record, with one exception. A shell taken back
 because its record was cleared keeps that state until a program in it reports or
