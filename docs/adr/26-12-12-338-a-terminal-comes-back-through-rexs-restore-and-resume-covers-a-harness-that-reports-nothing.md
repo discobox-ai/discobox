@@ -34,7 +34,9 @@
   [26-10-27-840](26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md),
   raw secrets, which the hook exports and rex must never write to disk;
   [26-12-01-209](26-12-01-209-a-harness-reads-its-prompt-from-a-file-the-agent-writes.md),
-  `discobox-harness-run --resume`.
+  `discobox-harness-run --resume`;
+  [26-10-08-127](26-10-08-127-a-sandboxs-bootstrap-is-static-and-the-intake-carries-the-rest.md),
+  the runtime config every first launch waits for.
 
 ## Context
 
@@ -114,10 +116,12 @@ user, with restore on. `discobox-rex.service` stays as it is, root with restore
 off, for the boxes named at the end of this section. The `rex` feature installs
 both and enables, starts and restarts neither, and disables
 `discobox-rex.service` where an earlier version enabled it. The agent starts the
-one the box needs once the box is ready for a terminal: features and files are
-provisioned, the harness's hooks and files are installed again, and the
-primary's prompt file is written. "The unit" below is
-`discobox-rex-user.service`.
+one the box needs once the box is ready for a terminal. That means everything
+a terminal start waits for today has happened: this boot's first runtime-config
+document is applied (26-10-08-127 §6), its managed skills are installed, and
+the sources are delivered. Features and files are provisioned too, the
+harness's hooks and files are installed again, and the primary's prompt file is
+written. "The unit" below is `discobox-rex-user.service`.
 Nothing is restored into a box that is half provisioned, and the agent is
 always there to be asked.
 
@@ -177,13 +181,19 @@ nothing else.
 
 ### 3. A restored shell is taken back before anything runs in it
 
-**Everything waits for the list.** From the moment the agent starts rex, or
-loses it, until the windows below have closed, the agent holds revive, attach,
-start and every new launch on rex. It keeps a hook's call waiting until it has
-the list of its session's blocks. If rex has not listed them within 60 seconds,
-a number the implementation may tune, the agent stops the unit, discards rex's
+**Everything waits for the list.** From the box's start, or from the moment the
+agent loses rex, until the hold is released below, the agent holds revive,
+attach, start and every new launch on rex, so nothing starts a terminal before
+rex has restored it. It keeps a hook's call waiting until it has
+the list of its session's blocks. If rex has not listed them within 60 seconds
+of the agent starting it, or of losing it, a number the implementation may tune, the agent stops the unit, discards rex's
 saved state so the next start does not repeat the wait, puts the terminals on
 `exec-shim`, and refuses any later call.
+
+A box that will not start a restoring rex has no hold: its readiness failed,
+its `rex` feature failed or is off, or it is one whose rex has restore off (§1).
+The agent releases the hold as soon as it knows, and attach, start and revive
+behave as today, the readiness error included.
 
 **A restored block waits for its shell.** When rex reports ready, after the
 agent started it or after systemd restarted it, the agent lists those blocks.
@@ -211,17 +221,22 @@ on its run, because the block's label still names the old one.
 **The window is bounded.** It opens when the list returns. It closes for a block
 when its shell has called in, or for every block after 30 seconds, a number the
 implementation may tune. At the bound the agent closes every expected block
-that has not called in and gives their processes 5 seconds. Then it kills every
-process left in rex's cgroup except the rex server, which also ends a `setsid`
-child that `block.close` leaves behind. Every launched or taken-back terminal
-has left that cgroup for its scope. A later call is refused.
+that has not called in, gives their processes 5 seconds, and refuses any later
+call.
+
+**The hold is released last.** Once every window has closed and every shell that
+called in has confirmed or failed (below), the agent kills every process left in
+rex's cgroup except the rex server. That also ends a `setsid` child that
+`block.close` leaves behind. Every launched or taken-back terminal has left that
+cgroup for its scope by then. Only after the kill does the agent release the
+hold.
 
 **What "revived" means here.** A terminal with no expected block, because rex
 listed none for it or the agent closed it, is treated as a terminal is today
-after a box start: the primary is relaunched as soon as the windows have closed,
+after a box start: the primary is relaunched as soon as the hold is released,
 and any other harness terminal at its next attach or start. An attach or a start
-made while a window is open waits for it, then acts on the running or revived
-terminal. A stop or a delete closes the block at once.
+made during the hold waits for it, then acts on the running or revived terminal.
+A stop or a delete closes the block at once.
 
 **The hook.** The box installs a hook for each shell rex can restore into, as
 the first thing that shell runs from any system startup file, so no other
@@ -236,10 +251,20 @@ is in rex's cgroup, and the block is not yet taken back. `DISCOBOX_EXEC_ID`
 and a block's label only say which exec to look up: any run-user rex client
 can set them.
 
-It then starts a new generation of the exec (0038): adopts the shell into the
-run's scope, starts the keeper, and returns the environment revive would give
-it, `DISCOBOX_WAKE` included, and the exec's secrets. The hook exports them and
-runs the preparation the harness declares (§4).
+It then adopts the shell and the helper into the scope of a new generation of
+the exec (0038), starts the keeper, and returns the environment revive would
+give it, `DISCOBOX_WAKE` included, and the exec's secrets. It waits for raw
+secret values as a relaunch does before it answers. The hook exports them, runs
+the preparation the harness declares (§4), and confirms to the agent that both
+succeeded.
+
+**A takeover can fail.** The agent records the new generation as started only
+when the hook confirms. If the preparation fails, or no confirmation arrives
+within 60 seconds, a number the implementation may tune, the agent closes the
+block, records a failed start and revives the terminal through the launcher,
+which shows the error as a launch does today. A failed takeover is never
+recorded as the harness exiting, so the box does not power off on it, and rex's
+resume command does not run.
 
 Otherwise, or when it cannot reach the agent, the hook ends the shell, and the
 agent closes the block. A harness terminal is then left to revive. Plain
@@ -408,19 +433,20 @@ depend on its arguments exists.
   terminal comes back as a shell. Revive starts it again today. Recommended:
   stay a shell, as rex does. The other choice is to revive it with `--resume`,
   which also restarts one the user quit on purpose.
-- **Q3. May a primary resumed from a report go without an ending report?** It
-  has no runner, so a wait for it to finish does not complete. Recommended:
-  accept it, because the session resumed is the one the terminal was running.
-  The other choice is to revive every primary with `--resume` and resume only
-  other terminals from reports.
+- **Q3. May a primary resumed from a report go without an exit report?** It has
+  no runner, so no `done` or `error` is reported when the harness exits or
+  crashes. A resumed harness still reports its own state, so a wait for the end
+  of a turn completes. Recommended: accept it, because the session resumed is
+  the one the terminal was running. The other choice is to revive every primary
+  with `--resume` and resume only other terminals from reports.
 
 ## Consequences
 
 - A box that restarts has the harnesses rex resumes running before anyone
   attaches. An idle box that is started again resumes them too.
 - A run rex resumes from a report is the command rex built. It has no runner,
-  so the harness's ending is not reported, and a wait for a primary to finish
-  does not complete.
+  so nothing reports that its harness exited or crashed. The harness's own
+  reports still arrive.
 - Where rex declines a trusted record, the terminal is a plain shell until the
   next restart.
 - `exec-shim` stays for terminals of other users and groups, so 26-12-08-817's
