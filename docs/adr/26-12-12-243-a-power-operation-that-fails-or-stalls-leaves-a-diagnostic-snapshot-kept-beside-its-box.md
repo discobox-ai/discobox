@@ -3,13 +3,16 @@
 - **Status**: Proposed (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, as [26-12-07-186](26-12-07-186-sandbox-events-carry-a-listing-projection.md)
   left it: the event data gains `lastDiagnostic`, a reference with no
-  diagnostic content. Builds on [26-12-12-853](https://github.com/discobox-ai/discobox/pull/2447)
-  (Proposed in #2447, for #2444), and takes up its Deferred "A diagnostic
-  snapshot on a stall". It is meant to be accepted after 853: see §1)
+  diagnostic content. Builds on 26-12-12-853, Proposed in
+  [#2447](https://github.com/discobox-ai/discobox/pull/2447) for #2444, as
+  of its `eed3fc4`, and takes up its Deferred "A diagnostic snapshot on a
+  stall")
 - **Date**: 2026-12-12
 - **Issue**: [#2445](https://github.com/discobox-ai/discobox/issues/2445)
-- **Relates to**: [26-12-12-853](https://github.com/discobox-ai/discobox/pull/2447)
-  (a power operation fails on silence, and an unknown outcome is stalled);
+- **Relates to**: 26-12-12-853 ([#2447](https://github.com/discobox-ai/discobox/pull/2447)),
+  whose outcomes, steps and records this uses;
+  26-12-12-825 ([#2451](https://github.com/discobox-ai/discobox/pull/2451)),
+  under which a power operation outlives the server's wait;
   [26-11-07-519](26-11-07-519-a-running-box-keeps-its-reconcile-failure-as-a-warning.md)
   (a running box keeps its failure as a warning);
   [26-12-02-200](26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
@@ -53,28 +56,31 @@ What is true at `8cde15bf1`:
   the one component every power operation passes through.
 - **The pool agent knows most of what an investigation needs, and keeps it
   nowhere it can be read.**
-  - The power lock's holder and when it began live only in `watchPowerHold`'s
-    closure (`pool-agent/sandboxruntime/powerlock.go:130`), which logs every
-    5 minutes.
-  - Abandoned driver calls are in `r.abandoned`
-    (`machinedriver.go:45`, `:64`).
+  - The power lock is a semaphore per sandbox plus a lock file,
+    `<sandbox>.power` (`pool-agent/sandboxruntime/powerlock.go:100`). Its
+    holder and when it began live only in `watchPowerHold`'s closure
+    (`:130`), which logs every 5 minutes.
+  - Abandoned driver calls are in `r.abandoned` (`machine.go:150`), with a
+    mark in the lock tree (`machinedriver.go:64`).
   - The machine record (`machine.go:247`) holds `GuestRepairNeeded`,
     `Started`, `StartedReason` and `Frozen`. The placement is
     `placedRecord` (`agentlayer.go:251`).
   - A power operation has no ID.
   - The pool has no per-box debug route.
+  - During a handover two agent processes serve at once and share the lock
+    files (`pool-agent/DESIGN.md`, "Handing Over"). What one keeps in
+    memory, the other does not see, and a restart loses it.
 - **The pool's answer has no room for it.** The pool agent answers with a
   problem whose schema is closed (`ErrorModel`, `additionalProperties:
   false`, `pool-agent/api/openapi/pool.yaml:436`). The server decodes every
   `application/problem+json` body with the generated decoder
-  (`agent_client.go:960`), which refuses a field it does not know. It reads
-  only `type` and `detail` (`mapPoolClientError`, `agent_client.go:1420`).
-  A state report carries no error at all (`PoolSandboxState`,
-  `api/openapi/server.yaml`), by design.
-- **Upgrades restart the server first.** A pool's agent is replaced after
-  it (`refusesAnUnknownField`, `agent_client.go:982`). For a while, a
-  newer server talks to an older agent, and during a rolling restart some
-  replicas are older than others.
+  (`agent_client.go:960`), which refuses a field it does not know. A body
+  field added there breaks every problem's decoding on a server older than
+  the agent, after a rollback as much as during a rollout. A create runs as
+  an HTTP request over the `discobox-create` WebSocket
+  (`pool-agent/createprotocol/protocol.go`), so it has response headers as
+  the other routes do. A state report carries no error at all
+  (`PoolSandboxState`, `api/openapi/server.yaml`), by design.
 - **The provider's own view is lost on the way up.** disco-vm's
   `machine.Driver.State` returns only a state enum, which the pool agent
   reads as stopped, running, paused or unknown. Archil's `sandbox_id`,
@@ -96,30 +102,49 @@ What is true at `8cde15bf1`:
   `sandbox_inventories.document` holds documents up to 4 MiB
   (`maxSandboxInventoryBytes`, `pools/agent_service.go:330`). It is sealed
   under the project's key (`sealedColumns`,
-  `server/internal/store/encryption.go:47`). `PutSandboxInventory` checks,
-  in the transaction that writes, that the pool still hosts the box
-  (`agent_service.go:379`). `UpdateSandbox` writes every column but
-  `sandboxOmittedColumns` (`server/internal/store/sandboxes.go:571`).
+  `server/internal/store/encryption.go:47`). Its write checks that the pool
+  still hosts the box with a plain count, which takes no lock
+  (`server/internal/store/sandbox_inventories.go:31`). `harness_captures`
+  goes with its box by a foreign key with `ON DELETE CASCADE`
+  (`server/internal/model/harness_capture.go:21`). `UpdateSandbox` writes
+  every column but `sandboxOmittedColumns`
+  (`server/internal/store/sandboxes.go:571`).
 - **A lead box reads its children's logs.** The sandbox role admits a box to
   the exec, service and provision logs of a box it created
   (`childDiscobox`, `server/internal/auth/authorizers.go:184-233`).
 
 The triage named four questions: where the snapshot lives, how it gets from
 the pool to the server, its bounds and who reads it, and what "stalls" means.
-The last is #2444's, and its ADR, 26-12-12-853, is proposed in #2447 as this
-is written. It decides:
-- a power operation ends succeeded, failed or stalled, and the pool agent
-  classifies its error where the error is made (853 §1);
+The last is #2444's. Its ADR, 26-12-12-853, is proposed in #2447, and at
+`eed3fc4` it decides:
+- a power operation is a create, start, restart or ensure-running, or a
+  stop, including the stop inside an archive, a removal or a restart. It
+  ends succeeded, failed or stalled, and the pool agent classifies its
+  error where the error is made. A stalled outcome is answered as an error
+  of type `operation-stalled`, on the power routes and on the create
+  (853 §1);
 - the progress deadline is the pool agent's alone, per step, with a silence
-  window, an opaque window and a ceiling (853 §§2-3);
+  window, an opaque window and a ceiling. A driver call the agent cannot
+  see into is watched from beside it (853 §§2-3);
 - a stalled step's holder ends the step, abandons a driver call that ignores
   its context, reads the machine's state, records the stall, answers, and
-  lets go of the power lock (853 §4);
-- the server judges only whether the pool answers, by a stream of frames on
-  the call (853 §5);
-- a stalled create keeps `ErrorMessage` with `ErrorReason` `stalled`, and any
-  other stalled operation is reported as `powerOperation` on the state
-  report, the row and the event (853 §§6-7).
+  lets go of the power lock. A holder that finds an abandoned call of its
+  machine in flight answers stalled at once (853 §4);
+- a stalled create leaves its generation unobserved, with its message in
+  the `TeardownError` pair, which `RuntimeMessage` serves. A stalled
+  teardown is read as not answered. Any other stalled operation is reported
+  as `powerOperation` on the state report and the row, with its message
+  (853 §6);
+- suspend, and the freeze inside a power-down, keep `machineFreezeTimeout`
+  (853 §2, Deferred);
+- the server's bounds on its calls stay, and the server's "the pool did not
+  answer" is not a stall (853 §§1, 7).
+
+26-12-12-825, proposed in #2451, makes the pool agent own an operation it
+accepted past the server's wait. A call whose wait ends is answered
+`operation-running`, and its retry joins the operation in flight, keyed by
+the sandbox (825 §§1-3). A request that gives up while queued on the power
+lock was never accepted, and nothing of it runs (825 §1).
 
 853 defers this snapshot to #2445 and names `powerOperation` as what it
 attaches to.
@@ -128,14 +153,19 @@ attaches to.
 
 ### 1. The pool agent takes a snapshot when it decides an operation failed or stalled
 
-A power operation is create, start, restart, stop, suspend, ensure-running
-and power-down, on every path in Context: reconciler, explicit instruction,
-use, wake and the pool's start-on-use. Archive is one too. 853 does not
-stream it, so it keeps 248's fixed bound, and its expiry is a failure.
+A power operation is one of 853's: a create, start, restart or
+ensure-running, or a stop, including the stop inside an archive, a removal
+or a restart. A suspend and a power-down are power operations here too.
+They keep `machineFreezeTimeout`, so their expiry is a failure. This ADR
+follows 853 as accepted: if 853 changes, this ADR is revised to match.
 
-The pool agent gives each power operation an **operation ID** when the
-operation takes the power lock. The snapshot, 853's `powerOperation` and
-the power lock's holder record carry it.
+**An operation has an ID.** The pool agent gives each power operation an
+operation ID when it accepts it (825 §1), which for every operation is when
+it takes the power lock. The pool agent writes the ID, the operation's kind
+and when it began into the lock file, `<sandbox>.power`, while it holds the
+lock, so either agent of a handover can read who holds it. The ID is for
+diagnosis alone: 825 rejects an operation ID as the key of a join, and this
+ADR keys no join on it.
 
 **The outcome model is 853's.** The pool agent takes a snapshot when an
 operation ends failed or stalled, as 853 §1 classifies them. It takes none
@@ -144,110 +174,141 @@ and the machine's state is read, and before the stall is recorded and the
 power lock is let go. That is the moment #2319 needed: the lock still held,
 the abandoned call still in flight.
 
-**This ADR is to be accepted after 853.** If 853 changes in its review, this
-ADR is revised to match in its own PR before it is accepted. Once 853 has
-landed, its links here become relative links, a mechanical correction.
-Until 853 is implemented, the fixed bounds it replaces are the deadlines.
-Each expiry is a failure, as today, and gets a snapshot as a failure.
-
 **Only the pool agent takes snapshots.** It is the only component that sees
 the guest, the driver, the lock and the machine record. The server takes
-none, even when the pool does not answer. That case is already recorded:
-`ErrPoolNotReachable`, the pool's own status, and 853's `stalled`. A pool
-agent that is alive takes its own snapshot of the same operation and sends
-it when it can (§4).
+none, even when the pool does not answer. That case is recorded already:
+`ErrPoolNotReachable`, the pool's own status, and the not-answered handling
+853 keeps. A pool agent that is alive takes its own snapshot of the same
+operation when it decides the outcome, and sends it (§4).
 
-**Some failures take no snapshot.** 853 §1 counts as failed the refusals
-that answer what the box is, not how it is doing:
-- `ErrNoContainer`;
-- `ErrArchived`;
-- an image that is not available;
-- a harness fence;
-- a recorded `GuestRepairNeeded`.
+**Some outcomes take no snapshot, and name an earlier one instead.**
 
-Start-on-use meets these on every proxied request, so a snapshot of each
-would push out the snapshot of their cause. The refusal of a box with
-`GuestRepairNeeded` names the snapshot of the failure that set it. The
-machine record keeps that snapshot's ID beside the flag.
+- **The refusals that answer what the box is**, which 853 §1 counts as
+  failed: `ErrNoContainer`, `ErrArchived`, an image that is not available,
+  a harness fence, and a recorded `GuestRepairNeeded`. Start-on-use meets
+  them on every proxied request. The refusal of a box with
+  `GuestRepairNeeded` names the snapshot of the failure that set it, whose
+  ID the machine record keeps beside the flag.
+- **A stall answered at once because an abandoned call is in flight**
+  (853 §4). While that call hangs, every start-on-use, wake retry and
+  ensure-running is such a stall. It costs 853 a lock acquire and a state
+  read, and a capture of up to 30 seconds would undo that. It names the
+  snapshot of the stall that abandoned the call, whose ID is kept beside
+  the abandoned call's mark.
+- **A request that gives up while queued on the power lock.** It was never
+  accepted (825 §1) and has no operation ID. Its message names the holding
+  operation's ID, read from the lock file, so the person can find that
+  operation's snapshot when it has one.
+- **A repeat.** A capture's key is the operation kind, the outcome, the
+  step, and the error's problem type. The pool agent keeps, per box, the
+  last capture of each key: its ID and when it was taken. An outcome whose
+  key was captured within the last 10 minutes takes no snapshot, and names
+  that capture. Each key has its own window, so a stall is never hidden
+  behind a failure, and two keys that alternate, an ensure-running and a
+  wake's start, say, are each captured once.
 
-**A repeat is not captured again.** A capture's key is the operation kind,
-the outcome, the step, and the error's problem type. A failure whose key
-matches the box's last capture within 10 minutes takes no snapshot. Its
-message names that last snapshot. A stall, or a failure with a new key, is
-always captured. A box that fails start-on-use on every request takes one
-snapshot, not one per request.
+**The first snapshot of a streak is marked.** The pool agent keeps, per box,
+whether a streak is open: a capture opens one, and a power operation that
+succeeds closes it. A snapshot taken with no streak open is marked `first`.
+
+**This state is on disk, beside the box, written under its power lock.** The
+per-key captures, the open streak, and the capture in flight are kept in one
+file in the box's lock tree, `<sandbox>.diagnostics`, written while the
+power lock is held. A restart or a handover keeps them, as it keeps the
+lock file and the abandoned calls' marks. A capture in flight is recorded
+with the agent process that runs it. One whose process has exited counts as
+ended.
 
 ### 2. Snapshots live in their own table, and only a reference is on the box and its events
 
 A server table, `sandbox_diagnostics`, holds the snapshots. Each row has:
-- `id`, a ULID the pool assigns, so IDs sort by time;
+- `id`, a ULID the pool assigns;
 - `project_id`, `sandbox_id` and `pool_id`, from the box's assignment, not
-  from the posted body;
+  from the posted body. `sandbox_id` is a foreign key to `sandboxes` with
+  `ON DELETE CASCADE`, as `harness_captures`' is;
 - `operation_id`, `operation`, `outcome` and `step`, for listing without
   reading the document;
-- `at`, when the pool took it, and `received_at`;
-- `first`: whether this is the first snapshot since a power operation on
-  the box last succeeded, as the pool agent knows it;
+- `at` and `received_at`. `at` is when the pool took it, clamped on receipt
+  to no later than `received_at`. The pool's own time stays in the
+  document. A pool whose clock runs ahead cannot make its snapshots sort
+  after ones it takes later;
+- `first`, from §1;
 - `document`: the snapshot, at most 64 KiB serialized (§3).
 
 **The document is sealed at rest**, under the project's key, as the
 inventory's document is (`sealedColumns`, keyed by `project_id` and `id`).
 It holds the guest's journal unredacted.
 
+**A box's hard delete takes its snapshots.** The foreign key's cascade does
+it in the database, in the delete's own statement. No server code has to
+know the table, including an older server replica during a rolling restart.
+An insert that races the delete fails on the foreign key and is refused
+(§4). It cannot leave a row behind. A plain count, as the inventory's write
+uses, can.
+
 **The insert is the only writer.** In one transaction it:
-1. checks that the pool still hosts the box, as `PutSandboxInventory` does;
-   a box deleted or moved since is refused (§4), so a late post leaves no
-   row behind a hard delete;
+1. checks that the pool still hosts the box; a box moved since is refused
+   (§4);
 2. inserts the row;
 3. sets the box's `last_diagnostic`, only when the new row's `(at, id)` is
    later than the current one's, so a retry that arrives late does not turn
    the reference back;
-4. prunes the box's rows beyond what retention keeps.
+4. prunes the box's rows beyond what retention keeps, ordered by the same
+   `(at, id)`.
 
-`last_diagnostic` joins `sandboxOmittedColumns`, so `UpdateSandbox` never
-writes it.
+The event the change emits is written in the same transaction, by the
+store's batch, as every sandbox event is. `last_diagnostic` joins
+`sandboxOmittedColumns`, so `UpdateSandbox` never writes it.
 
-**Retention is by count, not age.** A box keeps its newest 5 snapshots, by
-`(at, id)`, and also the newest row with `first` set, if that is older. A
-streak of failures cannot push out the snapshot of its cause. Snapshots stay
-through an archive and go with the box's hard delete (ADR 0010), in the
-delete's transaction. At most 6 rows, 384 KiB, per box, and only boxes that
-failed or stalled have any.
+**Retention is by count, not age.** A box keeps its newest 5 snapshots, and
+also the newest row with `first` set, if that is older. A streak of failures
+cannot push out the snapshot of its cause. Snapshots stay through an archive
+and go with the box's hard delete (ADR 0010). At most 6 rows, 384 KiB, per
+box, and only boxes that failed or stalled have any.
 
 **The box carries a reference.** The sandbox resource gains
 `runtime.lastDiagnostic: {id, at, operation, outcome}`. The event data gains
 the same `lastDiagnostic` (amending 316 §1). A new snapshot that moves it
 emits `sandbox.updated`. That event is what `discobox events` shows. It
 carries no diagnostic content: no step timeline, no guest output, no error
-text beyond what `errorMessage` already carries. So the stream's visibility
-(186 §3) needs no change.
+text. So the stream's visibility (186 §3) needs no change.
 
 It is history, as the pool's `lastRestart` is (200 §2). A later success does
 not clear it. A later snapshot replaces it.
 
-**853's `powerOperation` names it.** A `powerOperation` whose outcome has a
-snapshot carries its `diagnosticId` and the `operationId`, on the state
-report, the row and the event. It goes with that record when the next power
-operation begins. `lastDiagnostic` stays.
+**853's `powerOperation` names it.** A stalled `powerOperation` whose stall
+has a snapshot carries its `diagnosticId`, on the state report and the row.
+It goes with that record when the next power operation begins.
+`powerOperation` is not on the event (853 §6), and this ADR does not put it
+there. `lastDiagnostic` is the event's reference.
 
 **A message names it.** Wherever an operation's outcome is written as a
 message, that message ends with `(diagnostic <id>)`. This covers:
-- the row's `errorMessage` where the reconciler writes it, a failure today
-  and a stalled create under 853 §6;
-- the message of a stalled `powerOperation`;
+- `ErrorMessage`, where the reconciler records a failed create or teardown;
+- the `TeardownError` pair's message, for a stalled create and a stalled
+  teardown (853 §6);
+- `powerOperation`'s message;
 - the problem `detail` returned to the caller of an explicit start, stop,
   restart, suspend or ensure-running.
 
-A repeat that took no snapshot (§1) names the snapshot it repeats.
+An outcome that took no snapshot (§1) names the snapshot or operation §1
+says it names.
 
-The pool's answer carries the ID, so the server can name a snapshot before
-the snapshot has arrived. `ErrorModel` in `pool.yaml` declares
-`diagnosticId`, and 853 §5's final frame carries the same field. Because
-`ErrorModel` is closed, the server that knows the field rolls out before an
-agent that sends it, which is the upgrade order already. This ADR adds no
-new writer of `errorMessage` and changes no path's recorded state. Which
-outcomes reach the row is 853's decision. A failure outside a create still
-reaches only its caller and `lastDiagnostic`.
+**The ID travels in a header.** The pool agent's answer to a power route,
+and to a create over the `discobox-create` stream, carries
+`X-Discobox-Diagnostic-Id` when its outcome has a snapshot, failed or
+`operation-stalled`. The server reads it to name the snapshot before the
+snapshot has arrived. `ErrorModel` does not change. A header needs no
+rollout order, and a server rolled back past this change ignores it.
+
+**A caller whose wait ended first** gets `operation-running` (825 §3), with
+no ID, since the outcome is not known yet. It finds the snapshot through
+the box's `lastDiagnostic`, and for a stall through `powerOperation`.
+
+This ADR adds no new writer of `ErrorMessage` or the `TeardownError` pair,
+and changes no path's recorded state. Which outcomes reach the row is 853's
+decision. A failure outside a create or a teardown still reaches only its
+caller and `lastDiagnostic`.
 
 ### 3. What a snapshot holds, and its bounds
 
@@ -277,9 +338,10 @@ at ERROR and drops the snapshot (§4).
 
 **Every string the pool supplies is untrusted**, the operation's error text
 included, since it can hold guest stderr and provider text (Context). The
-server removes control characters other than newline and tab from every
-string in the document when it receives it, before it stores it. Every
-reader, the console included, gets clean text.
+server removes control characters from every string in the document when it
+receives it, before it stores it: the C0 range except tab and newline, DEL,
+and the C1 range, U+0080 to U+009F. Every reader, the console included, gets
+clean text.
 
 **One deadline covers the whole capture: 30 seconds.** The capture runs on a
 context detached from the operation's request. A request whose call budget
@@ -291,16 +353,17 @@ for it. The driver that just ignored its context (853 §4) may ignore this
 one too. Only the deadline bounds the capture.
 
 **An abandoned capture is tracked.** A box has at most one capture in
-flight. An abandoned capture's goroutine is recorded beside the box until it
-returns, but it is not one of 430's abandoned calls: it only reads, so no
-later holder waits for it. A capture that finds an earlier one still in
-flight skips the provider and guest sections, and records when that capture
-began.
+flight, recorded in `<sandbox>.diagnostics` (§1). An abandoned capture's
+goroutine stays recorded until it returns, but it is not one of 430's
+abandoned calls: it only reads, so no later holder waits for it. A capture
+that finds an earlier one still in flight skips the provider and guest
+sections, and records when that capture began.
 
 **The capture runs before the holder lets go of the power lock**, for a
 failure and a stall alike, so the next operation does not change what is
 recorded. It adds at most 30 seconds to the lock's hold, on top of 853 §4's
-windows.
+windows. The outcomes §1 exempts, a stall answered at once among them, add
+nothing.
 
 **No redaction.** A guest's journal is the box's own output, and may hold
 anything the box printed. §5 limits who reads it, and §2 seals it at rest.
@@ -313,8 +376,11 @@ snapshot. It is authorized as the pool's other reports are. The snapshot's
 `id` makes the post idempotent: a second post of the same ID answers as the
 first did.
 
-**The pool agent keeps a small outbox on its own disk.** It writes the
-snapshot there first, then sends it. It drops a snapshot only on:
+**The pool agent keeps an outbox on the pool's disk**, a directory beside
+the lock tree, not in either agent's memory. It writes the snapshot there
+first, then sends it. During a handover, the agent holding the outbox's own
+lock file sends from it. A double send is harmless, since the post is
+idempotent. The pool agent drops a snapshot only on:
 - a 2xx;
 - one of the route's terminal refusals, each a problem type of its own: the
   box is not hosted by this pool (deleted or moved), the document is
@@ -326,7 +392,8 @@ rollback), a 401 (an expired pool assertion), a 400 unknown field (a server
 older than the document), a 5xx, or no answer. The outbox holds at most the
 newest 3 snapshots per box, plus a box's `first` snapshot. A snapshot taken
 while the server is unreachable, or just before the pool agent restarts,
-still arrives. One taken just before the pool's host is replaced may not.
+still arrives. One taken just before the pool's host is replaced may not,
+nor one for a box moved to another pool before it was sent.
 
 **The server logs each snapshot once, at WARN, when it receives it.** The
 line has the box, the pool, the operation and its ID, the outcome, the step,
@@ -351,8 +418,10 @@ A project member can already run commands in any box of the project
 **A lead box reads its children's.** The sandbox role admits both routes
 for a box the caller created (`childDiscobox`), as it admits that box's
 exec, service and provision logs. The issue names a factory worker as a
-reader, and that worker is a lead box. Any other sandbox principal is
-refused, so one box cannot read a peer's journal.
+reader, and that worker is a lead box. It also sees the `pool` and
+`provider` sections, which no sandbox route serves today: the lock, the
+machine record and the provider's status, none of them secret. Any other
+sandbox principal is refused, so one box cannot read a peer's journal.
 
 **The CLI command is `discobox admin box diagnose <box>`.** It prints the
 latest snapshot:
@@ -391,13 +460,18 @@ retention needs no change to the stream.
 console's cursor line and in events. It is for one line, and most failing
 paths do not write it (Context).
 
-**The server takes its own snapshot when the pool does not answer.** The
-first draft of this ADR had it. Every ensure-running, wake retry and
-reconcile retry for every box of an unreachable pool, on every server
-replica, would take one. Bounding that needs shared state in the database,
-and the snapshots would push out each box's pool snapshots while saying only
-"unreachable", which `ErrPoolNotReachable` and the pool's status already
-say.
+**The diagnostic ID as a field of `ErrorModel`.** An earlier draft had it.
+`ErrorModel` is closed, and the server's decoder refuses a field it does not
+know. A server rolled back past the change would fail to decode every
+problem from an agent that sends it, and lose `mapPoolClientError`'s
+classification with it. A header is ignored where it is not known.
+
+**The server takes its own snapshot when the pool does not answer.** An
+earlier draft had it. Every ensure-running, wake retry and reconcile retry
+for every box of an unreachable pool, on every server replica, would take
+one. Bounding that needs shared state in the database, and the snapshots
+would push out each box's pool snapshots while saying only "unreachable",
+which `ErrPoolNotReachable` and the pool's status already say.
 
 **The server pulls a snapshot from the pool agent when it records a
 failure.** Most failures never reach the server (Context), so nothing would
@@ -422,8 +496,19 @@ that fails often.
 **A plain time limit on captures per box.** The first draft took at most one
 capture every 2 minutes. A box in use after a refusal kept failing, and a
 new snapshot every 2 minutes pushed out the one that recorded the cause.
-The window could also hide a stall behind a trivial failure. Keying on the
-outcome and keeping the first snapshot of a streak keeps the cause.
+The window could also hide a stall behind a trivial failure. A window per
+key, and keeping the first snapshot of a streak, keep the cause.
+
+**Keep the capture state in the pool agent's memory.** A restart, common in
+the middle of an incident, would forget the open streak, so the next
+failure would be marked `first` and the real cause pruned five snapshots
+later. During a handover the two agents would each keep their own, and both
+could capture at once.
+
+**Check that the pool hosts the box with a count, as the inventory does.**
+Under PostgreSQL's read committed isolation a delete that commits between
+the count and the insert leaves a row behind, here one holding a box's
+journal. A foreign key with a cascade closes the race in the database.
 
 **Redact the guest's journal.** There is no rule that tells a secret from a
 log line, and a partial redaction would invite trust in it. §5's readers
@@ -431,11 +516,11 @@ can already read the box.
 
 ## Open for implementation
 
-- **Where the capture key and the `first` flag live.** They can be in the
-  pool agent's memory and reset on its restart, or in the outbox.
 - **The terminal refusals' problem type URIs.**
 - **Which existing driver call carries the Docker runtime's view**, so its
   20-line log tail is read once, not twice.
+- **The format of `<sandbox>.diagnostics`**, and how the outbox's lock file
+  is taken over when its holder exits.
 
 ## Consequences
 
@@ -446,11 +531,13 @@ can already read the box.
 - Every power path in the pool agent gains an operation ID and a capture at
   its outcome. Every path that answers a caller names the snapshot in its
   message.
-- The server gains a sealed table, two read routes, a pool route, and a
-  field on the sandbox resource and the event data. The pool agent gains an
-  outbox directory on its disk. `ErrorModel` gains `diagnosticId`.
+- The server gains a sealed table with a cascading foreign key, two read
+  routes, a pool route, and a field on the sandbox resource and the event
+  data. The pool agent gains a file per box in its lock tree and an outbox
+  directory. Its power answers gain a header.
 - disco-vm's `machine.Driver` gains a required method in every driver.
 - A failing or stalling operation holds the power lock up to 30 seconds
-  longer, for its capture.
-- The `steps` section and `powerOperation`'s fields wait on 853's
-  implementation. The other sections do not.
+  longer, for its capture. A stall answered at once does not.
+- The `steps` section and `powerOperation`'s `diagnosticId` wait on 853's
+  implementation. The operation-running caller's path waits on 825's. The
+  other sections wait on neither.
