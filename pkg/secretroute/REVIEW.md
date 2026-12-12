@@ -57,11 +57,21 @@
   that finishes an escape (`％２ｆ`, `%²f`) or becomes a space (`.. ` is
   `..`) moves a path as surely as a separator. Read a look-alike only where
   it can move the path: read everywhere, `é` as `e` would refuse a route
-  naming `/docs/café`. A half-read family was found six times in one PR:
-  overlong bytes without their continuation bits, fullwidth forms without
-  the other best-fit characters (`¥` is `\` under cp932), dot resolution
-  only at the end, fullwidth digits after `％`, best-fit spaces, and hex
-  look-alikes after `%`.
+  naming `/docs/café`. A half-read family was the finding most often
+  repeated in review.
+- Take best-fit mappings from Microsoft's published tables
+  (`go tool task generate:bestfit` writes `bestfit.go`), never from a
+  hand-picked list: a hand-picked list missed `´` (`/` under cp1253) and
+  `٪`. Add a character the tables leave out to `bestFitObserved`, with
+  where it was seen, if it becomes a separator, dot, `;`, `%` or space; one
+  that becomes a hex digit or `u` is read by `escapeASCII`, its
+  compatibility decomposition.
+- When `bestFitASCII` relies on something about the tables, make
+  `discobox-bestfit` refuse a table without it. Its two readings are each a
+  real code page's only because the generator splits the code pages that
+  disagree into two consistent groups (`orderChoices`); sorted by value,
+  one code page could take the first choice of one character and the
+  second of another, and neither reading would be its.
 - Match a segment's other trailing dots and spaces exactly; never read
   them away. A reading that dropped them held every route to it, so a
   route naming `zones/example.org./**` refused every request under it.
