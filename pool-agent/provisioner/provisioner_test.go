@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -209,6 +210,51 @@ func TestProvisionKeepsAHungCommandsOutput(t *testing.T) {
 	}
 }
 
+// A watch is written what the command writes to either stream as it
+// arrives, while the command still runs, and the Result keeps it all the
+// same.
+func TestRunsWatchSeesOutputAsItArrives(t *testing.T) {
+	g := fakeMachine(t)
+	command := machine.ExecRequest{Argv: []string{"sh", "-c", `echo beat; echo said >&2; exec sleep 60`}}
+	watch := &lockedBuffer{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Result, 1)
+	go func() {
+		result, _ := Run(ctx, g, command, nil, watch)
+		done <- result
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(watch.String(), "beat\n") || !strings.Contains(watch.String(), "said\n") {
+		if time.Now().After(deadline) {
+			t.Fatalf("watch saw %q while the command ran, want both streams", watch.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	result := <-done
+	if string(result.Stdout) != "beat\n" || string(result.Stderr) != "said\n" {
+		t.Fatalf("result = %+v, want what the watch saw too", result)
+	}
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // A tree that cannot be placed fails before anything runs, and its error does
 // not carry the tree's contents.
 func TestProvisionRefusedCopyNamesNoSecret(t *testing.T) {
@@ -333,7 +379,7 @@ func TestPlaceRestoresTheModesItsDirectoriesState(t *testing.T) {
 		if err := tw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := Place(ctx, g, "/", &buf, ""); err != nil {
+		if err := Place(ctx, g, "/", &buf, "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -394,7 +440,7 @@ func TestPlaceRestoresOnlyTheTreesDirectories(t *testing.T) {
 	_ = tw.Close()
 	size := buf.Len()
 	g := &copyGuest{exitGuest: exitGuest{}}
-	if err := Place(context.Background(), g, "/", &buf, t.TempDir()); err != nil {
+	if err := Place(context.Background(), g, "/", &buf, t.TempDir(), nil); err != nil {
 		t.Fatal(err)
 	}
 	// One restore for each mode the tree states, in the order it first
@@ -417,7 +463,7 @@ func TestPlaceRestoresOnlyTheTreesDirectories(t *testing.T) {
 	}
 
 	failing := &copyGuest{fail: errors.New("copy cut short")}
-	if err := Place(context.Background(), failing, "/", tree(t, map[string]string{}, "opt/"), ""); err == nil || len(failing.argv) != 0 {
+	if err := Place(context.Background(), failing, "/", tree(t, map[string]string{}, "opt/"), "", nil); err == nil || len(failing.argv) != 0 {
 		t.Fatalf("a failed copy: %v, ran %v; want its error and no restore", err, failing.argv)
 	}
 }
@@ -498,7 +544,7 @@ func TestPlaceRestoresATreeOfMoreDirectoriesThanArgumentsHold(t *testing.T) {
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := Place(ctx, g, "/", bytes.NewReader(buf.Bytes()), ""); err != nil {
+	if err := Place(ctx, g, "/", bytes.NewReader(buf.Bytes()), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	last := fmt.Sprintf("/work/%s-%05d", segment, dirs-1)
@@ -507,7 +553,7 @@ func TestPlaceRestoresATreeOfMoreDirectoriesThanArgumentsHold(t *testing.T) {
 	if code, err := machine.Run(ctx, g, machine.ExecRequest{Argv: chmod, Dir: "/"}, nil, io.Discard, &stderr); err != nil || code != 0 {
 		t.Fatalf("chmod: %d, %v: %s", code, err, &stderr)
 	}
-	if err := Place(ctx, g, "/", bytes.NewReader(buf.Bytes()), ""); err != nil {
+	if err := Place(ctx, g, "/", bytes.NewReader(buf.Bytes()), "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, mode := readGuestDirMode(t, g, last); mode&0o777 != 0o755 {
@@ -537,7 +583,7 @@ func TestPlaceGivesEachEntryItsOwnerBack(t *testing.T) {
 	_ = tw.Close()
 	g := &copyGuest{exitGuest: exitGuest{}}
 	spool := t.TempDir()
-	if err := Place(context.Background(), g, "/", &buf, spool); err != nil {
+	if err := Place(context.Background(), g, "/", &buf, spool, nil); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := os.ReadDir(spool); len(left) != 0 {
@@ -565,6 +611,37 @@ func TestPlaceGivesEachEntryItsOwnerBack(t *testing.T) {
 	}
 }
 
+// A progress is written every byte Place gives the guest: the tree, then
+// each restore's paths. A placement as large as a box's tree is judged by
+// it, through its copy and through the restores after it.
+func TestPlaceProgressIsEveryByteTheGuestTakes(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range []*tar.Header{
+		{Name: "home/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "home/dev/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: 1000, Gid: 1000},
+		{Name: "home/dev/notes", Typeflag: tar.TypeReg, Mode: 0o644, Uid: 1000, Gid: 1000},
+	} {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = tw.Close()
+	tree := bytes.Clone(buf.Bytes())
+	g := &copyGuest{exitGuest: exitGuest{}}
+	var progress bytes.Buffer
+	if err := Place(context.Background(), g, "/", &buf, t.TempDir(), &progress); err != nil {
+		t.Fatal(err)
+	}
+	want := string(tree)
+	for i := range g.argv {
+		want += g.stdin(i)
+	}
+	if len(g.argv) < 2 || progress.String() != want {
+		t.Fatalf("progress = %d bytes, want the tree's %d and the %d restores' paths, %d in all", progress.Len(), len(tree), len(g.argv), len(want))
+	}
+}
+
 // Each owner is a file the pool agent holds open and a run in the guest, so a
 // tree that states more than MaxTreeOwners is refused, before anything is
 // given an owner, and keeps nothing in the spool.
@@ -580,7 +657,7 @@ func TestPlaceRefusesATreeOfMoreOwnersThanItKeeps(t *testing.T) {
 		_ = tw.Close()
 		g := &copyGuest{exitGuest: exitGuest{}}
 		spool := t.TempDir()
-		err := Place(context.Background(), g, "/", &buf, spool)
+		err := Place(context.Background(), g, "/", &buf, spool, nil)
 		if left, _ := os.ReadDir(spool); len(left) != 0 {
 			t.Errorf("%d owners: the spool kept %d files", owners, len(left))
 		}
@@ -605,7 +682,7 @@ func TestPlaceWithNoSpoolRefusesATreeOfAnotherOwner(t *testing.T) {
 	_ = tw.WriteHeader(&tar.Header{Name: "home/dev/", Typeflag: tar.TypeDir, Mode: 0o755, Uid: 1000, Gid: 1000})
 	_ = tw.Close()
 	g := &copyGuest{exitGuest: exitGuest{}}
-	if err := Place(context.Background(), g, "/", &buf, ""); err == nil || !strings.Contains(err.Error(), "no spool") || len(g.argv) != 0 {
+	if err := Place(context.Background(), g, "/", &buf, "", nil); err == nil || !strings.Contains(err.Error(), "no spool") || len(g.argv) != 0 {
 		t.Fatalf("err = %v, ran %v; want the tree refused and nothing run", err, g.argv)
 	}
 }

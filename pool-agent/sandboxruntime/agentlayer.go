@@ -56,6 +56,10 @@ type agentExtract struct {
 	// mu serializes removing what no sandbox's platform reaches with an
 	// extraction, so a sweep never takes a layer mid-extraction.
 	mu sync.Mutex
+	// heartbeats is, by layer digest, whether its agent heartbeats
+	// (agentlayer.Heartbeats): read once per layer, its binary being tens of
+	// megabytes.
+	heartbeats sync.Map
 }
 
 // agentsDir holds each agent layer's agent, by layer digest, in the pool's
@@ -114,11 +118,37 @@ func (r *sandboxCore) sandboxAgent(ctx context.Context, sandboxID string) (agent
 	if err != nil {
 		return agentlayer.Agent{}, true, err
 	}
+	heartbeats, err := r.agentHeartbeats(digest, path)
+	if err != nil {
+		return agentlayer.Agent{}, true, err
+	}
 	return agentlayer.Agent{
-		Digest: digest,
-		Size:   info.Size(),
-		Open:   func() (io.ReadCloser, error) { return os.Open(path) },
+		Digest:     digest,
+		Size:       info.Size(),
+		Open:       func() (io.ReadCloser, error) { return os.Open(path) },
+		Heartbeats: heartbeats,
 	}, true, nil
+}
+
+// agentHeartbeats is whether the agent extracted at path, layer digest's,
+// heartbeats as its apply runs.
+func (r *sandboxCore) agentHeartbeats(digest, path string) (bool, error) {
+	if known, ok := r.agents.heartbeats.Load(digest); ok {
+		if heartbeats, ok := known.(bool); ok {
+			return heartbeats, nil
+		}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	heartbeats, err := agentlayer.Heartbeats(f)
+	if err != nil {
+		return false, fmt.Errorf("read layer %s's agent: %w", digest, err)
+	}
+	r.agents.heartbeats.Store(digest, heartbeats)
+	return heartbeats, nil
 }
 
 // extractAgent reads the layer digest and writes its agent to path,

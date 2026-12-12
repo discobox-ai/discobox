@@ -82,10 +82,10 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	case len(plan.Command.Argv) == 0:
 		return Result{}, errors.New("provision a machine: no command to run")
 	}
-	if err := Place(ctx, guest, plan.Dir, plan.Tree, ""); err != nil {
+	if err := Place(ctx, guest, plan.Dir, plan.Tree, "", nil); err != nil {
 		return Result{}, err
 	}
-	return Run(ctx, guest, plan.Command, plan.Stdin)
+	return Run(ctx, guest, plan.Command, plan.Stdin, nil)
 }
 
 // PlaceError is Place failing: the copy of its tree, or the restore of the
@@ -128,7 +128,16 @@ func (e *PlaceError) Unwrap() error { return e.Err }
 // what its maker meant everyone to have, so the next placement puts them back
 // whatever an earlier one left. Nothing is taken away, and a directory whose
 // entry states none for others stays as the machine has it.
-func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader, spool string) error {
+//
+// progress, when not nil, is written every byte Place gives the guest as the
+// guest takes it: the tree, then each restore's paths. A caller judges by it
+// whether a placement as large as a box's tree still moves, through its copy
+// and through the restores after it, which take as long as the tree is
+// large. It is the tree's own bytes, so a caller keeps nothing of them.
+func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader, spool string, progress io.Writer) error {
+	if progress != nil {
+		tree = io.TeeReader(tree, progress)
+	}
 	scan := scanDirs(tree, spool)
 	defer scan.close()
 	err := guest.CopyTo(ctx, dir, scan.tree)
@@ -150,7 +159,7 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader,
 		}
 		argv := []string{"/bin/sh", "-c", RestoreOwners, "sh", owner}
 		var stderr tailBuffer
-		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, paths, io.Discard, &stderr)
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, watched(paths, progress), io.Discard, &stderr)
 		switch {
 		case err != nil:
 			return &PlaceError{Dir: dir, Err: fmt.Errorf("give the tree its owners: %w", err)}
@@ -164,7 +173,7 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader,
 	for _, mode := range modes {
 		argv := []string{"/bin/sh", "-c", RestoreDirModes, "sh", mode}
 		var stderr tailBuffer
-		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, bytes.NewReader(byMode[mode]), io.Discard, &stderr)
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, watched(bytes.NewReader(byMode[mode]), progress), io.Discard, &stderr)
 		switch {
 		case err != nil:
 			return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: %w", err)}
@@ -173,6 +182,15 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader,
 		}
 	}
 	return nil
+}
+
+// watched is r, its bytes also written to progress as they are read, where
+// there is a progress.
+func watched(r io.Reader, progress io.Writer) io.Reader {
+	if progress == nil {
+		return r
+	}
+	return io.TeeReader(r, progress)
 }
 
 // RestoreDirModes is the script Place runs after a copy, as root, once for
@@ -343,13 +361,21 @@ func readSearchBits(mode int64) string {
 // Run runs command in the machine, with stdin as its standard input (nil is
 // none), and reports as Provision does: a non-zero exit is its Result with an
 // *ExitError, and one that never reported an exit code is what it wrote
-// until then, with ExitCode -1.
-func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader) (Result, error) {
+// until then, with ExitCode -1. watch, when not nil, is also written
+// everything the command writes to either stream, as it arrives, so a
+// caller can judge a command still running by what it says (a heartbeat).
+// The two streams may write at once, so it must be safe for concurrent
+// writes.
+func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader, watch io.Writer) (Result, error) {
 	if len(command.Argv) == 0 {
 		return Result{}, errors.New("run in a machine: no command to run")
 	}
 	var stdout, stderr tailBuffer
-	code, err := machine.Run(ctx, guest, command, stdin, &stdout, &stderr)
+	var outW, errW io.Writer = &stdout, &stderr
+	if watch != nil {
+		outW, errW = io.MultiWriter(&stdout, watch), io.MultiWriter(&stderr, watch)
+	}
+	code, err := machine.Run(ctx, guest, command, stdin, outW, errW)
 	result := Result{ExitCode: code, Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
 	if err != nil {
 		result.ExitCode = -1
