@@ -2951,7 +2951,7 @@ components:
                     description: The terminal the process was in.
                     type: string
                 limit:
-                    description: Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's), host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run in it.
+                    description: Which memory ran out - box is the sandbox's own (its memory size, the whole of its machine's, or the cap its sandbox agent sets on its workload, which leaves the agent a reserve), host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other sandboxes share. Absent when it was a limit on any other group inside the sandbox, such as a container run in it.
                     enum:
                         - box
                         - host

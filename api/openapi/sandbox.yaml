@@ -739,13 +739,13 @@ components:
                     description: The killed process's command name.
                     type: string
                 limit:
-                    description: Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a limit on a group inside the box.
+                    description: Which memory ran out - the box's own (a container's limit, a machine's memory, or the cap the sandbox agent sets on the box's workload), or the memory where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a limit on any other group inside the box.
                     enum:
                         - box
                         - host
                     type: string
                 limitBytes:
-                    description: The size of the memory that ran out, where the sandbox agent knows it - the total memory where the box runs. Never set for a container's own limit.
+                    description: The size of the memory that ran out, where the sandbox agent knows it - the total memory where the box runs, or the workload's cap. Never set for a container's own limit.
                     format: int64
                     type: integer
                 pid:

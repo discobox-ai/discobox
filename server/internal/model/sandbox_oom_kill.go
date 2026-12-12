@@ -27,9 +27,11 @@ type SandboxOOMKill struct {
 }
 
 // LastOOMKill reads the last out-of-memory kill from the sandbox's agent
-// status, with the size of the box's own limit filled from the size it was
-// made with, which a container's agent does not know. Nil when the agent reported none,
-// as an agent that predates the report does.
+// status. The size of the box's own limit is the agent's when it gave one (a
+// machine's memory, or the cap it set on the box's workload, ADR 26-12-12-200
+// §5), and otherwise the size the box was made with, which a container's
+// agent does not know. Nil when the agent reported none, as an agent that
+// predates the report does.
 func (s *Sandbox) LastOOMKill() *SandboxOOMKill {
 	if len(s.AgentStatus) == 0 {
 		return nil
@@ -60,11 +62,12 @@ func (s *Sandbox) LastOOMKill() *SandboxOOMKill {
 	}
 	switch last.Limit {
 	case SandboxOOMKillLimitBox:
-		// A container's limit is the size the box was made with, which its
-		// agent does not know; a machine's agent reports its memory.
+		// A container's own limit is the size the box was made with, which
+		// its agent does not know and so does not give; a machine's memory
+		// and the workload's cap are the agent's to say.
 		kill.Limit = SandboxOOMKillLimitBox
 		kill.LimitBytes = last.LimitBytes
-		if s.MemoryBytes > 0 {
+		if kill.LimitBytes == 0 {
 			kill.LimitBytes = s.MemoryBytes
 		}
 	case SandboxOOMKillLimitHost:

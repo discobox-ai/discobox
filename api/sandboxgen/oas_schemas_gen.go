@@ -4900,12 +4900,12 @@ type SandboxAgentOOMKill struct {
 	At time.Time `json:"at"`
 	// The killed process's command name.
 	Command OptString `json:"command"`
-	// Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory
-	// where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a
-	// limit on a group inside the box.
+	// Which memory ran out - the box's own (a container's limit, a machine's memory, or the cap the
+	// sandbox agent sets on the box's workload), or the memory where a container runs (a pool VM's, or a
+	// Docker host's), which other boxes share. Absent for a limit on any other group inside the box.
 	Limit OptSandboxAgentOOMKillLimit `json:"limit"`
 	// The size of the memory that ran out, where the sandbox agent knows it - the total memory where the
-	// box runs. Never set for a container's own limit.
+	// box runs, or the workload's cap. Never set for a container's own limit.
 	LimitBytes OptInt64 `json:"limitBytes"`
 	// The process's ID as the kernel numbers it - in a container, its ID where the container runs.
 	Pid OptInt64 `json:"pid"`
@@ -4973,9 +4973,9 @@ func (s *SandboxAgentOOMKill) SetTerminalId(val OptString) {
 	s.TerminalId = val
 }
 
-// Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory
-// where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a
-// limit on a group inside the box.
+// Which memory ran out - the box's own (a container's limit, a machine's memory, or the cap the
+// sandbox agent sets on the box's workload), or the memory where a container runs (a pool VM's, or a
+// Docker host's), which other boxes share. Absent for a limit on any other group inside the box.
 type SandboxAgentOOMKillLimit string
 
 const (
