@@ -141,20 +141,26 @@ so the cluster's 5s is what a deployment must meet.
 
 - **Lapsed**: a claim counts as held until a third of the lease before the
   lease it last wrote expires (two thirds of the lease from the renewal's
-  start). One renewal (a statement per row) covers every row in flight; an
-  attempt that fails, or has not answered in a third of the renewal
-  interval, is retried within a second (a fifth of the interval, at most
-  1s), so a hold outlasts several attempts. A claim not renewed by its lapse
-  has its run canceled; the remaining third of the lease is what the run has
-  to stop in, and the margin for the servers' clocks, before any other node
-  can claim the row. Two differences from the cluster's leases: an attempt
-  is waited on for a third of the renewal interval (a ninth of the lease,
-  about 3.3s at 30s) rather than a sixth of the TTL (2.5s at 15s), so the
-  ten seconds between a missed renewal and the lapse still hold several
-  attempts (the retry is 1s in both); and an attempt is not cut off at the
-  lapse. One that answers after the lapse fired finds the run already
-  canceled, and the lease it wrote is measured from its start, so it cannot
-  extend the hold.
+  start). One renewal (a statement per row) covers every row in flight. A
+  row's statement that fails, or has not answered in a third of the renewal
+  interval, is left out, the rest are still renewed, and the renewal is
+  tried again within a second (a fifth of the interval, at most 1s), so a
+  hold outlasts several attempts. Renewals start an interval apart, each
+  timed from the last one's start, and a whole renewal is bounded by the
+  interval less one statement's bound (two ninths of the lease), so the last
+  row of one lands a ninth of the lease before the hold the previous one
+  wrote ends: rows in flight (up to the sum of the types' concurrencies)
+  times a statement's round trip has to fit in about 6.7s, or the rows it
+  does not reach lapse. A claim not renewed by its lapse has its run
+  canceled; the remaining third of the lease is what the run has to stop in,
+  and the margin for the servers' clocks, before any other node can claim
+  the row. Two differences from the cluster's leases: a statement is waited
+  on for a third of the renewal interval (a ninth of the lease, about 3.3s
+  at 30s) rather than a sixth of the TTL (2.5s at 15s), so the ten seconds
+  between a missed renewal and the lapse still hold several attempts (the
+  retry is 1s in both); and an attempt is not cut off at the lapse. One that
+  answers after the lapse fired finds the run already canceled, and the
+  lease it wrote is measured from its start, so it cannot extend the hold.
 - **Settles are bounded** by the lease (`settleContext`), on a context of
   their own rather than `e.ctx`, so a settle written while the engine stops
   still lands. A row stays in flight until its settle is written (below), so

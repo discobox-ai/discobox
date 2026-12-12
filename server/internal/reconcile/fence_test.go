@@ -121,8 +121,9 @@ func TestRenewalAndClaimAcrossTypes(t *testing.T) {
 	})
 }
 
-// The same rows make the same SQL text, whatever order the maps holding them
-// iterate in, so the driver's statement cache prepares a renewal once.
+// The same rows make the same statement, text and arguments alike, whatever
+// order the maps holding them iterate in: the claim query's notInFlight
+// clause is built from a map of the rows in flight.
 func TestRowsOfIsStable(t *testing.T) {
 	ids := map[string][]string{"sandbox": {"b", "a", "c"}, "pool": {"y", "x"}, "provider": {"p"}}
 	want := rowsOf(ids)
@@ -327,6 +328,10 @@ func TestRenewalDoesNotDeadlockWithAMarkOfTwoRows(t *testing.T) {
 			}
 			first, second := tc.rows[1], tc.rows[0]
 			tx := db.Begin()
+			// Released whatever happens, or a failure below would leave the row
+			// locked and the schema's drop waiting on it until the package
+			// times out.
+			t.Cleanup(func() { tx.Rollback() })
 			if err := mark(tx, first); err != nil {
 				t.Fatalf("mark %s/%s: %v", first.resourceType, first.id, err)
 			}
@@ -354,5 +359,134 @@ func TestRenewalDoesNotDeadlockWithAMarkOfTwoRows(t *testing.T) {
 				t.Fatal("the renewal did not finish")
 			}
 		})
+	}
+}
+
+// A renewal that fails for some rows still applies what the others answered:
+// a row whose statement hangs is bounded on its own and costs the rest
+// nothing, the claims renewed have their lapses pushed back, and a claim found
+// lost is canceled. The rows that failed keep their lapses, and the renewal
+// reports failure so it is tried again soon.
+func TestARenewalPastAFailingRowRenewsTheRest(t *testing.T) {
+	e, db := testEngine(t)
+	e.opt.Lease = 3 * time.Second
+	e.ctx = context.Background()
+	me, other := e.WorkerID(), "other"
+	lease := time.Now().Add(time.Second)
+	owners := map[string]*string{"a_hangs": &me, "b_fails": &me, "c_renewed": &me, "d_lost": &other}
+	for id, by := range owners {
+		if err := db.Create(&dirtyRow{ResourceType: "sandbox", ResourceID: id, NotBefore: time.Now(), ClaimedBy: by, LeaseExpires: &lease}).Error; err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	// Filled before any lapse is armed: a timer reads them.
+	fired, canceled := map[string]*atomic.Bool{}, map[string]*atomic.Bool{}
+	for id := range owners {
+		fired[id], canceled[id] = &atomic.Bool{}, &atomic.Bool{}
+	}
+	e.running["sandbox"] = map[string]*claim{}
+	for id := range owners {
+		c := &claim{
+			cancel: func(error) { canceled[id].Store(true) },
+			// Due before the renewal could be retried: only a renewal that
+			// answered for the row pushes it back.
+			lapse: time.AfterFunc(700*time.Millisecond, func() { fired[id].Store(true) }),
+		}
+		t.Cleanup(func() { c.lapse.Stop() })
+		e.running["sandbox"][id] = c
+	}
+	if err := db.Callback().Update().Before("gorm:update").Register("test:rows", func(tx *gorm.DB) {
+		where := fmt.Sprint(tx.Statement.Clauses["WHERE"].Expression)
+		switch {
+		case strings.Contains(where, "a_hangs"):
+			<-tx.Statement.Context.Done()
+			_ = tx.AddError(tx.Statement.Context.Err())
+		case strings.Contains(where, "b_fails"):
+			_ = tx.AddError(errors.New("refused"))
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("test:rows") })
+
+	if e.renewLeases(300 * time.Millisecond) {
+		t.Fatal("a renewal with rows that failed reported success")
+	}
+	var renewed dirtyRow
+	if err := db.Where("resource_id = ?", "c_renewed").First(&renewed).Error; err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !renewed.LeaseExpires.After(lease) {
+		t.Fatal("the row after the hung one was not renewed")
+	}
+	if !canceled["d_lost"].Load() {
+		t.Fatal("the claim found lost was not canceled")
+	}
+	time.Sleep(time.Second)
+	for id, want := range map[string]bool{"a_hangs": true, "b_fails": true, "c_renewed": false} {
+		if fired[id].Load() != want {
+			t.Fatalf("%s's lapse fired = %v, want %v", id, fired[id].Load(), want)
+		}
+	}
+	for _, id := range []string{"a_hangs", "b_fails", "c_renewed"} {
+		if canceled[id].Load() {
+			t.Fatalf("%s's run was canceled by the renewal", id)
+		}
+	}
+}
+
+// Renewals that are slow but succeed keep every claim held: the next renewal
+// is due an interval after the last one began, not after it ended. Each lease
+// is measured from the start of the renewal that wrote it, so with renewals
+// an interval plus a pass apart, the later rows of a pass were renewed past
+// the hold the previous pass gave them, and their runs were fenced.
+func TestSlowRenewalsKeepEveryClaimHeld(t *testing.T) {
+	db := testDB(t)
+	e, err := New(db, Options{WorkerID: "me", Lease: 6 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	e.ctx = ctx
+	me := "me"
+	lease := time.Now().Add(e.opt.Lease)
+	ids := []string{"sbx_1", "sbx_2", "sbx_3"}
+	var canceled atomic.Int32
+	e.running["sandbox"] = map[string]*claim{}
+	e.mu.Lock()
+	for _, id := range ids {
+		if err := db.Create(&dirtyRow{ResourceType: "sandbox", ResourceID: id, NotBefore: time.Now(), ClaimedBy: &me, LeaseExpires: &lease}).Error; err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+		c := &claim{cancel: func(error) { canceled.Add(1) }}
+		c.lapse = time.AfterFunc(e.holdLeft(lease), func() { e.lapsed("sandbox", id, c) })
+		t.Cleanup(func() { c.lapse.Stop() })
+		e.running["sandbox"][id] = c
+	}
+	e.mu.Unlock()
+	// Each row's renewal takes 360ms: a pass of three is 1.08s, with about
+	// 250ms to spare inside its bound (two ninths of the lease, 1.33s).
+	// Passes 2s apart renew the last row 3.08s after the previous pass
+	// began, inside its 4s hold; 2s after the previous pass ended, it would
+	// be 4.16s, past it. A pass has to fall between a sixth and two ninths
+	// of the lease for the test to tell the two apart.
+	if err := db.Callback().Update().Before("gorm:update").Register("test:slow", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]any); ok && len(m) == 1 {
+			if _, renewal := m["lease_expires"]; renewal {
+				time.Sleep(360 * time.Millisecond)
+			}
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("test:slow") })
+
+	e.wg.Add(1)
+	go e.leaseLoop()
+	time.Sleep(6500 * time.Millisecond)
+	cancel()
+	e.wg.Wait()
+	if n := canceled.Load(); n != 0 {
+		t.Fatalf("%d runs fenced while every renewal succeeded", n)
 	}
 }

@@ -55,3 +55,14 @@
 - Keep a fenced run's own error beside the fence (`errors.Join(cause, err)`),
   fence first. Why: replacing it hid why the run failed, in the log and in
   `last_error`.
+- Bound each renewal statement on its own, and apply what a renewal found
+  before reporting it failed. Why: with one bound for the whole pass and
+  every result dropped on the first error, one locked or slow row left every
+  other claim on the node to lapse and its run to be fenced (#2288 merge
+  score).
+- Time the next renewal from the start of the last one, never from its end,
+  and keep a pass inside the interval less one statement's bound. Why: a
+  lease is measured from the start of the pass that wrote it, so a slow pass
+  that delayed the next one left that pass's later rows renewed past their
+  hold, and their runs were fenced though every renewal succeeded (#2288
+  review, t9).
