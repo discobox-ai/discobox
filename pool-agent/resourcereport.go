@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -24,6 +25,13 @@ const (
 	// heartbeat is bounded: an unbounded post against a wedged control plane
 	// would stall every later report.
 	resourceReportTimeout = 30 * time.Second
+	// modelUsageReadTimeout bounds all of one report's model usage reads from
+	// the pool proxy, together, inside resourceReportTimeout. The report did
+	// not wait on the proxy before it carried model tokens, and a stalled read
+	// must not cost it the pool's CPU, memory, disk and snapshot accounting:
+	// the reads stop when this passes, and the report goes without the model
+	// tokens it has not read.
+	modelUsageReadTimeout = 10 * time.Second
 	// reportedProcesses is how many processes one sandbox names in a report,
 	// per ranking. The sandbox itself offers a wider candidate list; this is
 	// what survives being ranked by rate.
@@ -269,6 +277,7 @@ func startPoolResourceReporter(
 		samples:   samples,
 		client:    client,
 		usage:     usage,
+		usageWait: modelUsageReadTimeout,
 		previous:  map[string]sandboxResourceSample{},
 	}
 	// The disk walk runs on its own adaptive schedule rather than this tick.
@@ -328,7 +337,12 @@ type poolResourceReporter struct {
 	samples   sandboxResourceSource
 	client    PoolResourceClient
 	usage     sandboxUsageSource
-	storage   *storageScanner
+	// usageWait is modelUsageReadTimeout, held here so a test can shorten it.
+	usageWait time.Duration
+	// usageAfter is the sandbox whose read the last tick's reads stopped on,
+	// out of time: the next tick starts after it. Empty when they all ran.
+	usageAfter string
+	storage    *storageScanner
 
 	// previous is the last sample this loop differenced against, per sandbox,
 	// plus the pool's own under poolCgroupKey. It is this loop's own memory and
@@ -379,12 +393,32 @@ func (r *poolResourceReporter) report(ctx context.Context) {
 
 // attachModelUsage adds each sandbox's model tokens to its entry, with the
 // task its latest send began. A sandbox the proxy could not answer for is
-// reported without them this tick; the next is the retry.
+// reported without them this tick; the next is the retry. The reads share
+// usageWait, on a context of their own, so the report's own deadline is
+// left for the rest of it once they stop, and the next tick's reads start
+// after the one they stopped on, so a slow sandbox does not starve the ones
+// sorted after it.
 func (r *poolResourceReporter) attachModelUsage(ctx context.Context, sandboxes []SandboxResourceUsage) {
 	if r.usage == nil {
 		return
 	}
-	for i := range sandboxes {
+	ctx, cancel := context.WithTimeout(ctx, r.usageWait)
+	defer cancel()
+	// The sandboxes come sorted, so a tick that started from the first each
+	// time would leave the same ones unread whenever those before them spend
+	// the time: each tick starts after the read the last one stopped on.
+	start := 0
+	if r.usageAfter != "" {
+		start = max(0, slices.IndexFunc(sandboxes, func(sb SandboxResourceUsage) bool { return sb.SandboxID > r.usageAfter }))
+	}
+	r.usageAfter = ""
+	for k := range sandboxes {
+		i := (start + k) % len(sandboxes)
+		if err := ctx.Err(); err != nil {
+			r.usageAfter = sandboxes[(i+len(sandboxes)-1)%len(sandboxes)].SandboxID
+			r.logger.Warn("model usage reads stopped; the report goes without the rest", "unread", len(sandboxes)-k, "error", err)
+			return
+		}
 		sandboxID := sandboxes[i].SandboxID
 		since, err := r.runtime.LastSend(ctx, sandboxID)
 		if err != nil {
