@@ -505,7 +505,8 @@ proxy, which authenticates with it when it terminates the sandbox's SSH (ADR
 26-12-12-398 §5). An explicitly approved raw-file binding delivers the key to
 a file, for a key the pool can't use (one with a passphrase) or a session it
 doesn't terminate. A secret's routes fit its kind (`checkSecretRouteKinds`,
-on create and update): an SSH key's are SSH routes (`ssh=auth`), and no other
+on create and update): an SSH key's are SSH routes (`ssh=auth`, at the ports
+they name, 22 when none: ADR 26-12-12-398 §5), and no other
 secret's is one, as every binding's are (`checkSecretPlaces`); a route naming
 no host, the refusal a retired blocked route became, fits either. A key stored with an HTTP route is one no binding could use.
 

@@ -184,7 +184,15 @@ func (h *Handler) ResolveSandboxSecret(ctx context.Context, req *apimodel.Resolv
 	if !principal.HasScope(poolauth.ScopeSecretResolve) {
 		return apiError(apperrors.NewStatusError(http.StatusForbidden, "secret:resolve scope required")), nil
 	}
-	resolution, err := h.services.Secrets.ResolveSandboxSecret(ctx, principal.PoolID, req.SandboxId, req.Sentinel, req.Host, req.SSH.Or(false))
+	sshPort := 0
+	if req.SSH.Or(false) {
+		port, ok := req.Port.Get()
+		if !ok {
+			return apiError(apperrors.NewStatusError(http.StatusBadRequest, "an SSH authentication names its destination port")), nil
+		}
+		sshPort = port
+	}
+	resolution, err := h.services.Secrets.ResolveSandboxSecret(ctx, principal.PoolID, req.SandboxId, req.Sentinel, req.Host, sshPort)
 	if err != nil {
 		return apiError(err), nil
 	}

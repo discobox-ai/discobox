@@ -49,6 +49,7 @@ type Request struct {
 	At      []string
 	Message *Message
 	SSH     bool
+	Port    int // the destination port of an SSH request; unread otherwise
 }
 
 // InHeaders is a credential carried in a request's headers or query, as At
@@ -156,7 +157,7 @@ func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
 		return false, "this credential has no routes"
 	}
 	if req.SSH {
-		return decideSSH(lists, req.Host)
+		return decideSSH(lists, req.Host, req.Port)
 	}
 	match := newMatcher(req)
 	uses := req.At

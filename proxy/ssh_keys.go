@@ -8,13 +8,14 @@ import (
 )
 
 // sshSwapperKeys are a client's SSH keys as the swapper holds them: each
-// identity's handle authorized against its binding's SSH routes for the host,
+// identity's handle authorized against its binding's SSH routes for the host
+// and port,
 // then its key resolved through the swap cache (ADR 26-12-12-398 §4).
 type sshSwapperKeys struct {
 	swapper *secrets.Swapper
 }
 
-func (k sshSwapperKeys) sshSigners(ctx context.Context, clientID, host string) ([]sshIdentitySigner, []sshIdentityRefusal) {
+func (k sshSwapperKeys) sshSigners(ctx context.Context, clientID, host string, port int) ([]sshIdentitySigner, []sshIdentityRefusal) {
 	if k.swapper == nil || clientID == "" {
 		return nil, nil
 	}
@@ -23,7 +24,7 @@ func (k sshSwapperKeys) sshSigners(ctx context.Context, clientID, host string) (
 	for _, handle := range k.swapper.SSHHandles(clientID) {
 		bindingID := k.swapper.SSHBinding(clientID, handle)
 		verdict, err := k.swapper.Authorize(ctx, secrets.AuthorizeRequest{
-			ClientID: clientID, Host: host, SSH: true, Sentinels: []string{handle},
+			ClientID: clientID, Host: host, Port: port, SSH: true, Sentinels: []string{handle},
 		})
 		switch {
 		case err != nil:
@@ -35,7 +36,7 @@ func (k sshSwapperKeys) sshSigners(ctx context.Context, clientID, host string) (
 			refusals = append(refusals, sshIdentityRefusal{bindingID: bindingID, reason: verdict.Reason})
 			continue
 		}
-		value, secretID, ok := k.swapper.SSHValue(ctx, clientID, handle, host)
+		value, secretID, ok := k.swapper.SSHValue(ctx, clientID, handle, host, port)
 		if !ok {
 			refusals = append(refusals, sshIdentityRefusal{bindingID: bindingID, secretID: secretID, reason: "the SSH key's binding could not be resolved"})
 			continue

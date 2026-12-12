@@ -524,3 +524,9 @@
   channel requests stayed on a refusal list after channels moved off one
   (#2158).
 - An SSH identity's handle never leaves the pool: not in the box's runtime config (keyed by binding id), not in an audit row (`ssh-auth` names `SSHHandles`' binding), and not in an error the box sees. The box reads its own rows, and a handle it holds is a sentinel an earlier release's reader may swap. Why: the handle reached the box twice, through the runtime config and then through the `ssh-auth` rows' `BindingID`, each found in review (#2158).
+- **Spend a sandbox's SSH key only after it proved its certificate.** The
+  terminator dials the remote, and so resolves and offers a key, in
+  `VerifiedPublicKeyCallback` alone. `PublicKeyCallback` runs for an
+  unsigned query too, so anything done there is done for whoever can name
+  the certificate, which is public; the mTLS identity alone is held by every
+  build step and nested container of the sandbox (ADR 26-12-12-398 §5).

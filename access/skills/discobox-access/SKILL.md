@@ -121,7 +121,7 @@ discobox-access request \
   anywhere else is refused by the egress (§6). A route is
 
   ```
-  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth]
+  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]
   ```
 
   - `METHODS`: upper-case, joined by commas (`GET`, `GET,HEAD`). Left out,
@@ -173,7 +173,10 @@ discobox-access request \
     object of at most 64 KiB; the connection is closed (1008) if the value
     appears anywhere else, and no WebSocket compression is negotiated.
   - `ssh=auth`: for an SSH key, the hosts your pool may sign in to with it
-    (`git.example.com ssh=auth`), and nothing more: no methods or paths. An
+    (`git.example.com ssh=auth`), at port 22, and nothing more: no methods
+    or paths. Another port is named after it, several joined by commas
+    (`ssh.github.com ssh=auth:443`); the key is used at no port the route
+    does not name. An
     SSH key takes only such routes, and no other credential takes one;
     `--ssh` (below) asks for them for you.
   - Routes only allow: a request is sent only where one matches it, and

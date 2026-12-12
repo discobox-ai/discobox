@@ -5,16 +5,23 @@ import (
 	"testing"
 )
 
-// An SSH use is allowed only by an ssh=auth route to the host in every list:
-// an HTTP route never allows it, and an SSH route never allows HTTP.
+// An SSH use is allowed only by an ssh=auth route to the host, open on the
+// port, in every list: an HTTP route never allows it, and an SSH route never
+// allows HTTP. A route that names no port opens 22 alone.
 func TestDecideSSH(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		lists [][]string
 		host  string
+		port  int
 		want  bool
 		why   string
 	}{
+		{name: "another port of a host the route names", lists: [][]string{{"github.com ssh=auth"}}, host: "github.com", port: 2222, why: "no SSH route to github.com:2222"},
+		{name: "a port the route names", lists: [][]string{{"github.com ssh=auth:443"}}, host: "github.com", port: 443, want: true},
+		{name: "22 beside a port the route names", lists: [][]string{{"github.com ssh=auth:443"}}, host: "github.com", port: 22, why: "no SSH route"},
+		{name: "one of several ports", lists: [][]string{{"github.com ssh=auth:22,443"}}, host: "github.com", port: 22, want: true},
+		{name: "a port only one list opens", lists: [][]string{{"github.com ssh=auth:22,443"}, {"github.com ssh=auth"}}, host: "github.com", port: 443, why: "no SSH route"},
 		{name: "an open SSH route", lists: [][]string{{"github.com ssh=auth"}}, host: "github.com", want: true},
 		{name: "a wildcard SSH route", lists: [][]string{{"*.example.com ssh=auth"}}, host: "git.example.com", want: true},
 		{name: "a host it does not name", lists: [][]string{{"github.com ssh=auth"}}, host: "gitlab.com", why: "no SSH route"},
@@ -31,7 +38,11 @@ func TestDecideSSH(t *testing.T) {
 			for _, list := range tc.lists {
 				lists = append(lists, routes(t, list...))
 			}
-			allowed, reason := Decide(lists, Request{Host: tc.host, SSH: true})
+			port := tc.port
+			if port == 0 {
+				port = 22
+			}
+			allowed, reason := Decide(lists, Request{Host: tc.host, Port: port, SSH: true})
 			if allowed != tc.want || !strings.Contains(reason, tc.why) {
 				t.Fatalf("Decide = %v, %q; want %v and a reason with %q", allowed, reason, tc.want, tc.why)
 			}
@@ -54,7 +65,7 @@ func TestSSHRouteAllowsNoHTTP(t *testing.T) {
 // ssh=auth reads and writes back as itself, and takes nothing but auth, once,
 // on hosts alone.
 func TestParseSSHRoute(t *testing.T) {
-	for _, text := range []string{"github.com ssh=auth", "*.example.com,gitlab.com ssh=auth"} {
+	for _, text := range []string{"github.com ssh=auth", "*.example.com,gitlab.com ssh=auth", "github.com ssh=auth:443", "github.com ssh=auth:22,443"} {
 		route, err := Parse(text)
 		if err != nil {
 			t.Fatalf("Parse(%q): %v", text, err)
@@ -66,7 +77,23 @@ func TestParseSSHRoute(t *testing.T) {
 			t.Fatalf("Format(Parse(%q)) = %q", text, got)
 		}
 	}
-	for _, text := range []string{"github.com ssh=sign", "github.com ssh=auth ssh=auth", "github.com/org ssh=auth", "GET github.com ssh=auth", "github.com ssh=auth=blocked"} {
+	// 22 named alone is the route that names none; several are sorted, once.
+	for text, want := range map[string]string{
+		"github.com ssh=auth:22":         "github.com ssh=auth",
+		"github.com ssh=auth:443,22,443": "github.com ssh=auth:22,443",
+	} {
+		route, err := Parse(text)
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", text, err)
+		}
+		if got := Format(route); got != want {
+			t.Fatalf("Format(Parse(%q)) = %q, want %q", text, got, want)
+		}
+	}
+	if _, err := Normalize(Route{Hosts: []string{"github.com"}, SSH: &SSH{Ports: []int{70000}}}); err == nil {
+		t.Fatal("Normalize kept a port out of range")
+	}
+	for _, text := range []string{"github.com ssh=sign", "github.com ssh=auth ssh=auth", "github.com/org ssh=auth", "GET github.com ssh=auth", "github.com ssh=auth=blocked", "github.com ssh=auth:", "github.com ssh=auth:0", "github.com ssh=auth:65536", "github.com ssh=auth:+22", "github.com ssh=auth:022", "github.com ssh=auth:22,,443", "github.com ssh=sign:22"} {
 		if route, err := Parse(text); err == nil {
 			t.Fatalf("Parse(%q) = %+v, want refused", text, route)
 		}
@@ -76,7 +103,7 @@ func TestParseSSHRoute(t *testing.T) {
 // A grant's SSH route is contained only by an SSH route of the delegation,
 // and an HTTP route only by an HTTP one.
 func TestProveContainedKeepsSSHApart(t *testing.T) {
-	secret := routes(t, "*.example.com ssh=auth", "*.example.com", "gitlab.com ssh=auth")
+	secret := routes(t, "*.example.com ssh=auth:22,443,2222", "*.example.com", "gitlab.com ssh=auth")
 	for _, tc := range []struct {
 		grant, limit string
 		ok           bool
@@ -85,6 +112,9 @@ func TestProveContainedKeepsSSHApart(t *testing.T) {
 		{grant: "git.example.com ssh=auth", limit: "*.example.com"},
 		{grant: "git.example.com", limit: "*.example.com ssh=auth"},
 		{grant: "gitlab.com ssh=auth", limit: "*.example.com ssh=auth"},
+		{grant: "git.example.com ssh=auth:443", limit: "*.example.com ssh=auth"},
+		{grant: "git.example.com ssh=auth:22,443", limit: "*.example.com ssh=auth:22,443,2222", ok: true},
+		{grant: "git.example.com ssh=auth", limit: "*.example.com ssh=auth:22,443", ok: true},
 	} {
 		err := ProveContained(secret, routes(t, tc.grant), routes(t, tc.limit))
 		if (err == nil) != tc.ok {
@@ -105,6 +135,8 @@ func TestPlacesAllowedNeedsAnSSHRouteForAnSSHGrant(t *testing.T) {
 		{grant: "github.com ssh=auth", list: []string{"*.com ssh=auth"}, ok: true},
 		{grant: "github.com ssh=auth", list: []string{"github.com"}},
 		{grant: "github.com ssh=auth", list: []string{"gitlab.com ssh=auth"}},
+		{grant: "github.com ssh=auth", list: []string{"github.com ssh=auth:443"}},
+		{grant: "github.com ssh=auth:22,443", list: []string{"github.com ssh=auth:443"}, ok: true},
 	} {
 		err := PlacesAllowed(routes(t, tc.grant), routes(t, tc.list...))
 		if (err == nil) != tc.ok {

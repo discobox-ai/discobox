@@ -1868,8 +1868,8 @@ func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 	if body, ok := in.Body.Get(); ok {
 		route.Body = &secretroute.Body{Places: body.Places}
 	}
-	if in.SSH != nil {
-		route.SSH = &secretroute.SSH{}
+	if block, ok := in.SSH.Get(); ok {
+		route.SSH = &secretroute.SSH{Ports: block.Ports}
 	}
 	if ws, ok := in.Websocket.Get(); ok {
 		route.WebSocket = &secretroute.WebSocket{Places: make([]secretroute.MessagePlace, 0, len(ws.Places))}

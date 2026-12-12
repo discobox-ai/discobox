@@ -3319,7 +3319,13 @@ flowchart LR
   keys resolve into the proxy's cache through the existing scoped
   control-plane resolver. The pool sends a capable sandbox only the public
   identities and their SSH route grants, for its hints and raw key files, and
-  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`). The policy
+  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`) and the SSH
+  user certificate the CA issued the sandbox, with its key
+  (`RuntimeProxy.SSHClientCert`/`SSHClientKey`, `proxy.EnsureSSHClientCertificate`
+  in `EnsureSandboxMaterial`, renewed as the mTLS client certificate is): the
+  sandbox's SSH proves it holds that key before the proxy spends any of the
+  sandbox's keys. An SSH key is resolved for the host and port the sandbox
+  dialed (`resolveRequestBody.Port`), which its routes must open. The policy
   file keeps SSH routes under `sshRoutes`, apart from the HTTP routes, so
   older proxies do not read them as HTTP grants. The proxy records SSH
   remotes' host keys in the pool's `ssh_known_hosts`

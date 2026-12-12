@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/proxy/bridge"
+	"golang.org/x/crypto/ssh"
 )
 
 var testOwner = Owner{ProjectID: "prj_1", SandboxID: "sbx_1", PoolID: "pool_1"}
@@ -106,6 +108,37 @@ func newTestPKI(t *testing.T) testPKI {
 		cert: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientDER})),
 		key:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})),
 	}
+}
+
+// newTestSSHCertificate is an SSH CA, a user certificate it signed, and the
+// certificate's key, as a runtime config's proxy carries them.
+func newTestSSHCertificate(t *testing.T) (ca, certificate, key string) {
+	t.Helper()
+	_, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, userKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := ssh.NewSignerFromKey(userKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &ssh.Certificate{Key: user.PublicKey(), CertType: ssh.UserCert, KeyId: "sb-1", ValidPrincipals: []string{"sb-1"}, ValidBefore: ssh.CertTimeInfinity}
+	if err := cert.SignCert(rand.Reader, authority); err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(userKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(ssh.MarshalAuthorizedKey(authority.PublicKey())), string(ssh.MarshalAuthorizedKey(cert)), string(pem.EncodeToMemory(block))
 }
 
 func testDocument(t *testing.T, revision int64) sandboxconfig.RuntimeConfig {
@@ -498,6 +531,9 @@ func TestOpenReappliesTheKeptDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := testDocument(t, 3)
+	// The SSH certificate's key, too, is kept in one copy, beside client.key,
+	// and read back from there.
+	doc.Proxy.SSHCA, doc.Proxy.SSHClientCert, doc.Proxy.SSHClientKey = newTestSSHCertificate(t)
 	if _, err := first.Apply(context.Background(), doc); err != nil {
 		t.Fatal(err)
 	}

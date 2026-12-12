@@ -688,8 +688,16 @@ components:
                 - hosts
             type: object
         SentinelRouteSSH:
-            description: Grants SSH user authentication with the key on the route's hosts, which the pool performs itself when it terminates the sandbox's SSH to one of them.
+            description: Grants SSH user authentication with the key on the route's hosts, at its ports, which the pool performs itself when it terminates the sandbox's SSH to one of them.
             additionalProperties: false
+            properties:
+                ports:
+                    description: Ports the key may be used on, each named once. None is port 22 alone.
+                    items:
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: array
             type: object
         SentinelRouteWebSocket:
             additionalProperties: false

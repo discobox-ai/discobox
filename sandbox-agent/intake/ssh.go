@@ -1,6 +1,7 @@
 package intake
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -15,12 +16,13 @@ import (
 
 // sshFiles are the box's SSH client files, every one of /run/discobox/ssh:
 // what the document decides — the pool's SSH CA, trusted for every host (ADR
-// 26-12-12-398 §§2, 5); the route hosts of the identities the pool holds for
+// 26-12-12-398 §§2, 5); the certificate the box's SSH signs in to the pool
+// with (§5), offered first from the proxy material; the route hosts of the identities the pool holds for
 // it, which discobox-ssh-proxy reads to say when there is no key for a host
 // (§8); and the raw key files its SSH offers itself (§7) — and what the
 // bootstrap's sources carry (§3): each SSH alias's Host block, and the host
 // keys the client knows for it.
-func sshFiles(dir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconfig.Source) ([]op, error) {
+func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconfig.Source) ([]op, error) {
 	identities := doc.SSHIdentities
 	var authority string
 	if doc.Proxy != nil && doc.Proxy.SSHCA != "" {
@@ -42,6 +44,11 @@ func sshFiles(dir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconf
 	}
 	var config strings.Builder
 	config.WriteString("Host *\n")
+	// The certificate the box's SSH proves itself to the pool with, which
+	// the proxy material holds (proxyFiles), is offered first.
+	if doc.Proxy != nil && doc.Proxy.SSHClientCert != "" {
+		fmt.Fprintf(&config, "    IdentityFile %s\n    CertificateFile %s\n", filepath.Join(proxyDir, sshClientKeyFile), filepath.Join(proxyDir, sshClientCertFile))
+	}
 	for _, file := range slices.Compact(files) {
 		fmt.Fprintf(&config, "    IdentityFile %s\n", file)
 	}
@@ -53,6 +60,27 @@ func sshFiles(dir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconf
 		{path: filepath.Join(dir, "identities.json"), data: hints, mode: 0o644},
 		{path: filepath.Join(dir, "identities.conf"), data: []byte(config.String()), mode: 0o644},
 	}, nil
+}
+
+// plainKnownHostsLine reports whether line is one known_hosts entry for named
+// hosts alone, as ssh-keygen -F prints one: no @cert-authority or @revoked
+// marker, which would make the client's line trust a CA or revoke a key for
+// every host it matches, and no host pattern (*, ?, !), which would make its
+// key good for hosts it never named. A hashed host is a name.
+func plainKnownHostsLine(line string) bool {
+	if strings.ContainsAny(line, "\r\n\x00") {
+		return false
+	}
+	marker, hosts, _, _, rest, err := ssh.ParseKnownHosts([]byte(line))
+	if err != nil || marker != "" || len(bytes.TrimSpace(rest)) != 0 || len(hosts) == 0 {
+		return false
+	}
+	for _, host := range hosts {
+		if !strings.HasPrefix(host, "|") && strings.ContainsAny(host, "*?!") {
+			return false
+		}
+	}
+	return true
 }
 
 // sourceSSHFiles renders the sources' SSH aliases as ssh_config Host blocks,
@@ -70,10 +98,7 @@ func sourceSSHFiles(sources []sandboxconfig.Source) (config, knownHosts string) 
 		}
 		hasKey := false
 		for _, line := range meta.KnownHosts {
-			if strings.ContainsAny(line, "\r\n\x00") {
-				continue
-			}
-			if _, _, _, _, _, err := ssh.ParseKnownHosts([]byte(line)); err == nil {
+			if plainKnownHostsLine(line) {
 				keys = append(keys, line)
 				hasKey = true
 			}

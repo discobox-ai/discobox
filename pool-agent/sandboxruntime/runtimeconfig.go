@@ -165,8 +165,8 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		change(&next)
 	}
 	next.Agent = sandboxconfig.RuntimeAgent{ControlPlanePower: r.handsOverPower(sandboxID, recorded)}
-	// The SSH part of the document, its identities and the proxy's SSH CA,
-	// goes only to an agent that said it takes it (ADR 26-12-12-398): an
+	// The SSH part of the document, its identities and the proxy's SSH CA
+	// and the sandbox's SSH certificate, goes only to an agent that said it takes it (ADR 26-12-12-398): an
 	// older one's decoder refuses a field it does not know. Until this
 	// agent's first poll says, the record's own answer stands.
 	takes, known := r.sshIdentitiesTaken.Load(sandboxID)
@@ -197,7 +197,7 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 	}
 	proxy := material.Proxy
 	if !takesSSH {
-		proxy.SSHCA = ""
+		proxy.SSHCA, proxy.SSHClientCert, proxy.SSHClientKey = "", "", ""
 	}
 	if r.poolEdge != nil {
 		// Read as it is now: a renewed credential, or an address the pool's

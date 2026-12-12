@@ -971,7 +971,7 @@ func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType s
 	}
 	if !ok || len(routes) == 0 {
 		if typed == apiclientgen.CreateSecretBodyTypeSSHKey {
-			return nil, fmt.Errorf("say which hosts the pool may use the SSH key on with --route 'HOST ssh=auth', repeated for more, or --route '* ssh=auth' for any host")
+			return nil, fmt.Errorf("say which hosts the pool may use the SSH key on with --route 'HOST ssh=auth' (port 22) or 'HOST ssh=auth:PORTS', repeated for more, or --route '* ssh=auth' for any host")
 		}
 		return nil, fmt.Errorf("say where the secret may be sent with --route ROUTE, repeated for more, or --route '*' for anywhere; see --help for a route's form")
 	}

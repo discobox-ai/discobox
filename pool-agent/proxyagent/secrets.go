@@ -810,7 +810,9 @@ func controlPlaneHTTPClient() *http.Client {
 }
 
 type resolveRequestBody struct {
-	SSH       bool   `json:"ssh,omitempty"`
+	SSH bool `json:"ssh,omitempty"`
+	// Port is an SSH key's destination port, which its routes must open.
+	Port      int    `json:"port,omitempty"`
 	SandboxID string `json:"sandboxId"`
 	Sentinel  string `json:"sentinel"`
 	Host      string `json:"host"`
@@ -867,7 +869,7 @@ func (r *secretResolver) Resolve(ctx context.Context, req proxy.SecretResolveReq
 		return proxy.SecretResolveResult{}, errors.New("resolve secret: no control plane credential yet")
 	}
 	url := fmt.Sprintf("%s/pool-agent/%s/resolve-sandbox-secret", rc.ControlPlaneURL, rc.PoolID)
-	payload, err := json.Marshal(resolveRequestBody{SandboxID: req.ClientID, Sentinel: req.Sentinel, Host: req.Host, SSH: req.SSH})
+	payload, err := json.Marshal(resolveRequestBody{SandboxID: req.ClientID, Sentinel: req.Sentinel, Host: req.Host, SSH: req.SSH, Port: req.Port})
 	if err != nil {
 		return proxy.SecretResolveResult{}, err
 	}
@@ -1124,6 +1126,7 @@ func (r *secretResolver) Authorize(_ context.Context, req proxy.SecretAuthorizeR
 			At:      uses[sentinel],
 			Message: req.Message,
 			SSH:     req.SSH,
+			Port:    req.Port,
 		}); !allowed {
 			// A message's refusal is a WebSocket close reason, cut at 123
 			// bytes: the variables would push out the route it names.

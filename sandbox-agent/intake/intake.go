@@ -134,6 +134,15 @@ type Config struct {
 	// keys the client knows for them are written with the SSH files (ADR
 	// 26-12-12-398 §3). The bootstrap is static, so they are given once.
 	Sources []sandboxconfig.Source
+	// User is the box's user, who alone reads the key of the sandbox's SSH
+	// certificate (ADR 26-12-12-398 §5). Nil leaves it the agent's, as an
+	// agent that runs as the box's user does.
+	User *FileOwner
+}
+
+// FileOwner is a file's owning user and group.
+type FileOwner struct {
+	UID, GID int
 }
 
 // Intake applies runtime-config documents and remembers the last one.
@@ -143,6 +152,7 @@ type Intake struct {
 	pool     *sandboxconfig.PoolEndpoints
 	activate Activator
 	sources  []sandboxconfig.Source
+	user     *FileOwner
 
 	// mu serializes deliveries, which hold it while they write files and start
 	// units. Readers do not take it: applied is read on every status poll, which
@@ -165,7 +175,7 @@ type Intake struct {
 // delivery repairs it. A document kept for another sandbox or pool is not
 // restored and orders nothing; the first delivery replaces it.
 func Open(ctx context.Context, cfg Config) (*Intake, error) {
-	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, sources: cfg.Sources, first: make(chan struct{})}
+	in := &Intake{layout: cfg.Layout, owner: cfg.Owner, pool: cfg.Pool, activate: cfg.Activate, sources: cfg.Sources, user: cfg.User, first: make(chan struct{})}
 	layout, owner := cfg.Layout, cfg.Owner
 	data, err := os.ReadFile(layout.StatePath)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -190,6 +200,13 @@ func Open(ctx context.Context, cfg Config) (*Intake, error) {
 			return in, fmt.Errorf("read the client key the kept runtime config names: %w", err)
 		}
 		kept.Proxy.ClientKey = string(key)
+	}
+	if kept.Proxy != nil && kept.Proxy.SSHClientCert != "" && kept.Proxy.SSHClientKey == "" {
+		key, err := os.ReadFile(filepath.Join(layout.ProxyDir, sshClientKeyFile))
+		if err != nil {
+			return in, fmt.Errorf("read the SSH certificate's key the kept runtime config names: %w", err)
+		}
+		kept.Proxy.SSHClientKey = string(key)
 	}
 	if kept.Agent.TLS != nil && kept.Agent.TLS.Key == "" {
 		key, err := os.ReadFile(filepath.Join(layout.AgentTLSDir, sandboxconfig.AgentTLSKeyName))
@@ -333,7 +350,7 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	ready := filepath.Join(in.layout.ConfigDir, sandboxconfig.SourcesReadyFileName)
 	var ops []op
 	ops = append(ops, op{path: ready, remove: true})
-	proxyOps, err := proxyFiles(in.layout.ProxyDir, in.pool, doc.Proxy)
+	proxyOps, err := proxyFiles(in.layout.ProxyDir, in.pool, doc.Proxy, in.user)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -351,7 +368,7 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	// wakes on, so a reader woken by a new sentinel finds its metadata in place.
 	ops = append(ops, metadata, secrets)
 	if in.layout.SSHDir != "" {
-		ssh, err := sshFiles(in.layout.SSHDir, doc, in.sources)
+		ssh, err := sshFiles(in.layout.SSHDir, in.layout.ProxyDir, doc, in.sources)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -360,9 +377,9 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	var tail []op
 	if keep {
 		// /var/lib/discobox is a data volume, which an export carries, so the
-		// kept document leaves the private keys out: client.key in the proxy
-		// directory and the agent's TLS key stay the one copy each, and a
-		// restore reads them from there.
+		// kept document leaves the private keys out: client.key and
+		// ssh-client.key in the proxy directory and the agent's TLS key stay
+		// the one copy each, and a restore reads them from there.
 		state, err := json.MarshalIndent(keptDocument{Owner: in.owner, Document: doc.WithoutPrivateKeys()}, "", "  ")
 		if err != nil {
 			return nil, nil, err
@@ -443,10 +460,16 @@ func secretMetadataFile(path string, metadata map[string]sandboxconfig.SecretMet
 
 // Proxy material file names, the ones the sandbox's units and readers name.
 const (
-	mtlsCAFile             = "mtls-ca.crt"
-	mitmCAFile             = "mitm-ca.crt"
-	clientCertFile         = "client.crt"
-	clientKeyFile          = "client.key"
+	mtlsCAFile     = "mtls-ca.crt"
+	mitmCAFile     = "mitm-ca.crt"
+	clientCertFile = "client.crt"
+	clientKeyFile  = "client.key"
+	// The sandbox's SSH certificate and its key, which its SSH signs in to
+	// the pool's SSH termination with (ADR 26-12-12-398 §5). Kept here
+	// rather than in /run, a tmpfs, so the key, like client.key, has one
+	// copy on disk that a restart keeps.
+	sshClientKeyFile       = "ssh-client.key"
+	sshClientCertFile      = "ssh-client-cert.pub"
 	egressBridgeFile       = "bridge.json"
 	nestedDockerBridgeFile = "bridge-docker.json"
 	buildKitBridgeFile     = "bridge-buildkit.json"
@@ -460,7 +483,7 @@ const (
 // proxyFileNames is every file the proxy directory may hold, so that what a
 // document leaves out is removed rather than left over from an older one.
 var proxyFileNames = []string{
-	mtlsCAFile, mitmCAFile, clientCertFile, clientKeyFile, bridge.EdgeFile,
+	mtlsCAFile, mitmCAFile, clientCertFile, clientKeyFile, sshClientKeyFile, sshClientCertFile, bridge.EdgeFile,
 	egressBridgeFile, nestedDockerBridgeFile, buildKitBridgeFile, registryNamespaceFile,
 }
 
@@ -470,7 +493,7 @@ var proxyFileNames = []string{
 // the document delivers, named by where this sandbox keeps it. A bridge exists
 // only where all three do; the nested-Docker one names no listener, which the
 // sandbox discovers when its dockerd makes one (ADR 26-10-08-127 §4).
-func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxconfig.RuntimeProxy) ([]op, error) {
+func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxconfig.RuntimeProxy, user *FileOwner) ([]op, error) {
 	files := map[string]op{}
 	if proxy != nil {
 		//nolint:gosec // CA certificates and the client certificate are public.
@@ -480,6 +503,14 @@ func proxyFiles(dir string, pool *sandboxconfig.PoolEndpoints, proxy *sandboxcon
 		//nolint:gosec // as above.
 		files[clientCertFile] = op{data: []byte(proxy.ClientCert), mode: 0o644}
 		files[clientKeyFile] = op{data: []byte(proxy.ClientKey), mode: 0o600}
+		// The SSH certificate's key is the box's user's alone, for its SSH
+		// to read: a build step or a nested container, which reach the pool
+		// as the box does, hold nothing to prove themselves with.
+		if proxy.SSHClientCert != "" {
+			files[sshClientKeyFile] = op{data: []byte(proxy.SSHClientKey), mode: 0o600, owner: user}
+			//nolint:gosec // a certificate is public.
+			files[sshClientCertFile] = op{data: []byte(proxy.SSHClientCert), mode: 0o644}
+		}
 		// Through an edge, every bridge's tunnel reads the edge file at each
 		// tunnel it opens: the address it dials and the credential it sends
 		// (ADR 26-11-16-619 §§2–3). An edge's renewal restarts nothing.

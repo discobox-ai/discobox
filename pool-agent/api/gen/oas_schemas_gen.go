@@ -5159,6 +5159,52 @@ func (o OptSentinelRouteMessagePlaceWhen) Or(d SentinelRouteMessagePlaceWhen) Se
 	return d
 }
 
+// NewOptSentinelRouteSSH returns new OptSentinelRouteSSH with value set to v.
+func NewOptSentinelRouteSSH(v SentinelRouteSSH) OptSentinelRouteSSH {
+	return OptSentinelRouteSSH{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSentinelRouteSSH is optional SentinelRouteSSH.
+type OptSentinelRouteSSH struct {
+	Value SentinelRouteSSH
+	Set   bool
+}
+
+// IsSet returns true if OptSentinelRouteSSH was set.
+func (o OptSentinelRouteSSH) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSentinelRouteSSH) Reset() {
+	var v SentinelRouteSSH
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSentinelRouteSSH) SetTo(v SentinelRouteSSH) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSentinelRouteSSH) Get() (v SentinelRouteSSH, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSentinelRouteSSH) Or(d SentinelRouteSSH) SentinelRouteSSH {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSentinelRouteWebSocket returns new OptSentinelRouteWebSocket with value set to v.
 func NewOptSentinelRouteWebSocket(v SentinelRouteWebSocket) OptSentinelRouteWebSocket {
 	return OptSentinelRouteWebSocket{
@@ -8949,7 +8995,7 @@ type SentinelRoute struct {
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                  `json:"paths"`
-	SSH       *SentinelRouteSSH         `json:"ssh"`
+	SSH       OptSentinelRouteSSH       `json:"ssh"`
 	Websocket OptSentinelRouteWebSocket `json:"websocket"`
 }
 
@@ -8984,7 +9030,7 @@ func (s *SentinelRoute) GetPaths() []string {
 }
 
 // GetSSH returns the value of SSH.
-func (s *SentinelRoute) GetSSH() *SentinelRouteSSH {
+func (s *SentinelRoute) GetSSH() OptSentinelRouteSSH {
 	return s.SSH
 }
 
@@ -9024,7 +9070,7 @@ func (s *SentinelRoute) SetPaths(val []string) {
 }
 
 // SetSSH sets the value of SSH.
-func (s *SentinelRoute) SetSSH(val *SentinelRouteSSH) {
+func (s *SentinelRoute) SetSSH(val OptSentinelRouteSSH) {
 	s.SSH = val
 }
 
@@ -9218,10 +9264,23 @@ func (s *SentinelRouteMessagePlaceWhen) init() SentinelRouteMessagePlaceWhen {
 	return m
 }
 
-// Grants SSH user authentication with the key on the route's hosts, which the pool performs itself
-// when it terminates the sandbox's SSH to one of them.
+// Grants SSH user authentication with the key on the route's hosts, at its ports, which the pool
+// performs itself when it terminates the sandbox's SSH to one of them.
 // Ref: #/components/schemas/SentinelRouteSSH
-type SentinelRouteSSH struct{}
+type SentinelRouteSSH struct {
+	// Ports the key may be used on, each named once. None is port 22 alone.
+	Ports []int `json:"ports"`
+}
+
+// GetPorts returns the value of Ports.
+func (s *SentinelRouteSSH) GetPorts() []int {
+	return s.Ports
+}
+
+// SetPorts sets the value of Ports.
+func (s *SentinelRouteSSH) SetPorts(val []int) {
+	s.Ports = val
+}
 
 // Narrows a route to places in the JSON text messages a client sends on the WebSocket connection the
 // route's request upgrades: the credential is carried there and swapped there, as the whole of the

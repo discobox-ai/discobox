@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,6 +199,9 @@ type sshProxyFixture struct {
 	database string
 	close    func()
 	addr     net.Addr
+	// clients is the client each connection dial opened is, whose SSH
+	// certificate the sandbox's SSH on it signs in with.
+	clients sync.Map
 }
 
 func startSSHProxy(t *testing.T, cfg Config, resolver SecretResolver) *sshProxyFixture {
@@ -256,11 +260,31 @@ func (f *sshProxyFixture) dial(t *testing.T, client, address string) net.Conn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
+	f.clients.Store(conn, client)
 	return conn
 }
 
+// sshCertificateSigner signs with material's key as its certificate, as the
+// sandbox's SSH does.
+func sshCertificateSigner(material SSHClientMaterial) (ssh.Signer, error) {
+	key, err := ssh.ParsePrivateKey([]byte(material.Key))
+	if err != nil {
+		return nil, err
+	}
+	public, _, _, _, err := ssh.ParseAuthorizedKey([]byte(material.Certificate))
+	if err != nil {
+		return nil, err
+	}
+	cert, ok := public.(*ssh.Certificate)
+	if !ok {
+		return nil, errors.New("not a certificate")
+	}
+	return ssh.NewCertSigner(cert, key)
+}
+
 // sandboxSSH is the sandbox's own client: it trusts the pool's SSH CA and
-// nothing else, and offers no key.
+// nothing else, and signs in with the certificate the pool issued the client
+// the connection is.
 func (f *sshProxyFixture) sandboxSSH(conn net.Conn, address, user string) (*ssh.Client, error) {
 	c, chans, reqs, err := f.sandboxSSHConn(conn, address, user)
 	if err != nil {
@@ -272,6 +296,20 @@ func (f *sshProxyFixture) sandboxSSH(conn net.Conn, address, user string) (*ssh.
 // sandboxSSHConn is the box's SSH connection before a client takes it: what
 // the remote opens and asks of the box is the caller's to read.
 func (f *sshProxyFixture) sandboxSSHConn(conn net.Conn, address, user string) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
+	client, _ := f.clients.Load(conn)
+	material, err := EnsureSSHClientCertificate(f.certs.Bundle, client.(string), time.Hour, 0)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	signer, err := sshCertificateSigner(material)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return f.sandboxSSHWith(conn, address, user, ssh.PublicKeys(signer))
+}
+
+// sandboxSSHWith is the sandbox's SSH signing in with auth alone.
+func (f *sshProxyFixture) sandboxSSHWith(conn net.Conn, address, user string, auth ...ssh.AuthMethod) (ssh.Conn, <-chan ssh.NewChannel, <-chan *ssh.Request, error) {
 	ca := f.certs.Bundle.SSHCA.PublicKey()
 	checker := &ssh.CertChecker{IsHostAuthority: func(auth ssh.PublicKey, _ string) bool {
 		return bytes.Equal(auth.Marshal(), ca.Marshal())
@@ -279,6 +317,7 @@ func (f *sshProxyFixture) sandboxSSHConn(conn net.Conn, address, user string) (s
 	var banner strings.Builder
 	c, chans, reqs, err := ssh.NewClientConn(conn, address, &ssh.ClientConfig{
 		User:            user,
+		Auth:            auth,
 		HostKeyCallback: checker.CheckHostKey,
 		BannerCallback:  func(message string) error { banner.WriteString(message); return nil },
 		Timeout:         10 * time.Second,
@@ -617,6 +656,127 @@ func TestSSHAuthRowsAreForKeysOffered(t *testing.T) {
 	}
 	if len(auth) != 1 || !auth[0].Allowed || auth[0].BindingID != "sbd-a" {
 		t.Fatalf("auth rows = %+v, want the accepted key's alone", auth)
+	}
+}
+
+// signOnly offers a public key, certificate included, whose private half it
+// does not hold: it answers a query and can sign nothing.
+type signOnly struct{ public ssh.PublicKey }
+
+func (k signOnly) PublicKey() ssh.PublicKey { return k.public }
+func (signOnly) Sign(io.Reader, []byte) (*ssh.Signature, error) {
+	return nil, errors.New("no private key")
+}
+
+// The pool spends a key only for the sandbox's own SSH, which proves it holds
+// the certificate the pool issued that sandbox: anything else reaching the
+// pool with the sandbox's mTLS identity (a build step, a nested container)
+// holds no such key and reaches no remote. A certificate offered without its
+// key, another sandbox's, one another CA signed and a plain key are each
+// refused before the remote is dialed or a key resolved, and the session's
+// row says why.
+func TestSSHSpendsNoKeyWithoutTheSandboxCertificate(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	_, address := sshRemoteName(t, remote)
+	var resolved atomic.Int64
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
+		stubResolver{value: keyPEM, resolved: &resolved})
+	own, err := EnsureSSHClientCertificate(f.certs.Bundle, "sandbox-1", time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownSigner, err := sshCertificateSigner(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := EnsureSSHClientCertificate(f.certs.Bundle, "sandbox-2", time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSigner, err := sshCertificateSigner(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The pool's own certificate for sandbox-1, signed by a CA of another's.
+	foreignCA := newSSHTestSigner(t)
+	foreignKey := newSSHTestSigner(t)
+	foreign := &ssh.Certificate{Key: foreignKey.PublicKey(), CertType: ssh.UserCert, KeyId: "sandbox-1", ValidPrincipals: []string{"sandbox-1"}, ValidBefore: ssh.CertTimeInfinity}
+	if err := foreign.SignCert(rand.Reader, foreignCA); err != nil {
+		t.Fatal(err)
+	}
+	foreignSigner, err := ssh.NewCertSigner(foreign, foreignKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		auth []ssh.AuthMethod
+	}{
+		{name: "no key"},
+		{name: "a plain key", auth: []ssh.AuthMethod{ssh.PublicKeys(newSSHTestSigner(t))}},
+		{name: "the certificate without its key", auth: []ssh.AuthMethod{ssh.PublicKeys(signOnly{ownSigner.PublicKey()})}},
+		{name: "another sandbox's certificate", auth: []ssh.AuthMethod{ssh.PublicKeys(otherSigner)}},
+		{name: "a certificate another CA signed", auth: []ssh.AuthMethod{ssh.PublicKeys(foreignSigner)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, _, err := f.sandboxSSHWith(f.dial(t, "sandbox-1", address), address, "git", tc.auth...); err == nil {
+				t.Fatal("signed in")
+			}
+		})
+	}
+	if n := resolved.Load(); n != 0 {
+		t.Fatalf("resolved %d keys for sessions that proved nothing", n)
+	}
+	select {
+	case user := <-remote.user:
+		t.Fatalf("the remote was signed in to as %q", user)
+	default:
+	}
+	refused := 0
+	for _, row := range f.rows(t, "sandbox-1") {
+		switch row.Operation {
+		case "ssh-session":
+			if row.Allowed || !strings.Contains(row.BlockedReason, "proved no SSH certificate") {
+				t.Fatalf("session row = %+v", row)
+			}
+			refused++
+		case "ssh-host-key", "ssh-auth":
+			t.Fatalf("row %+v for a session that proved nothing", row)
+		}
+	}
+	if refused != 5 {
+		t.Fatalf("%d sessions refused, want 5", refused)
+	}
+}
+
+// A key is authorized for the port the sandbox dialed as well as the host:
+// an SSH route opens only the ports it names, so a key for a host's port 22
+// is never spent on whatever answers at another of its ports.
+func TestSSHKeyIsAuthorizedForTheDialedPort(t *testing.T) {
+	key, keyPEM := sshTestKeyPEM(t)
+	remote := newSSHRemote(t, key.PublicKey())
+	_, address := sshRemoteName(t, remote)
+	_, portText, _ := net.SplitHostPort(address)
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked []secrets.AuthorizeRequest
+	f := startSSHProxy(t, Config{Secrets: SecretsConfig{Clients: []SecretClient{{ClientID: "sandbox-1", SSHHandles: map[string]string{"handle-1": "sbd-1"}}}}},
+		stubResolver{value: keyPEM, asked: &asked})
+	client, err := f.sandboxSSH(f.dial(t, "sandbox-1", address), address, "git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+	if len(asked) == 0 {
+		t.Fatal("the key was never authorized")
+	}
+	for _, req := range asked {
+		if !req.SSH || req.Host != "localhost" || req.Port != port {
+			t.Fatalf("authorized %+v, want SSH to localhost:%d", req, port)
+		}
 	}
 }
 

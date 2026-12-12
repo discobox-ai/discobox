@@ -25913,6 +25913,39 @@ func (s *OptSecretRouteMessagePlaceWhen) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SecretRouteSSH as json.
+func (o OptSecretRouteSSH) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SecretRouteSSH from json.
+func (o *OptSecretRouteSSH) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSecretRouteSSH to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSecretRouteSSH) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSecretRouteSSH) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SecretRouteWebSocket as json.
 func (o OptSecretRouteWebSocket) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -38934,14 +38967,21 @@ func (s *ResolveSandboxSecretBody) encodeFields(e *jx.Encoder) {
 			s.SSH.Encode(e)
 		}
 	}
+	{
+		if s.Port.Set {
+			e.FieldStart("port")
+			s.Port.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfResolveSandboxSecretBody = [5]string{
+var jsonFieldsNameOfResolveSandboxSecretBody = [6]string{
 	0: "$schema",
 	1: "sandboxId",
 	2: "sentinel",
 	3: "host",
 	4: "ssh",
+	5: "port",
 }
 
 // Decode decodes ResolveSandboxSecretBody from json.
@@ -39008,6 +39048,16 @@ func (s *ResolveSandboxSecretBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"ssh\"")
+			}
+		case "port":
+			if err := func() error {
+				s.Port.Reset()
+				if err := s.Port.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"port\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -63614,7 +63664,7 @@ func (s *SecretRoute) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
-		if s.SSH != nil {
+		if s.SSH.Set {
 			e.FieldStart("ssh")
 			s.SSH.Encode(e)
 		}
@@ -63737,12 +63787,10 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 			}
 		case "ssh":
 			if err := func() error {
-				s.SSH = nil
-				var elem SecretRouteSSH
-				if err := elem.Decode(d); err != nil {
+				s.SSH.Reset()
+				if err := s.SSH.Decode(d); err != nil {
 					return err
 				}
-				s.SSH = &elem
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"ssh\"")
@@ -64123,7 +64171,7 @@ func (s *SecretRouteInput) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
-		if s.SSH != nil {
+		if s.SSH.Set {
 			e.FieldStart("ssh")
 			s.SSH.Encode(e)
 		}
@@ -64246,12 +64294,10 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 			}
 		case "ssh":
 			if err := func() error {
-				s.SSH = nil
-				var elem SecretRouteSSH
-				if err := elem.Decode(d); err != nil {
+				s.SSH.Reset()
+				if err := s.SSH.Decode(d); err != nil {
 					return err
 				}
-				s.SSH = &elem
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"ssh\"")
@@ -64578,9 +64624,21 @@ func (s *SecretRouteSSH) Encode(e *jx.Encoder) {
 
 // encodeFields encodes fields.
 func (s *SecretRouteSSH) encodeFields(e *jx.Encoder) {
+	{
+		if s.Ports != nil {
+			e.FieldStart("ports")
+			e.ArrStart()
+			for _, elem := range s.Ports {
+				e.Int(elem)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSecretRouteSSH = [0]string{}
+var jsonFieldsNameOfSecretRouteSSH = [1]string{
+	0: "ports",
+}
 
 // Decode decodes SecretRouteSSH from json.
 func (s *SecretRouteSSH) Decode(d *jx.Decoder) error {
@@ -64590,9 +64648,29 @@ func (s *SecretRouteSSH) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "ports":
+			if err := func() error {
+				s.Ports = make([]int, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem int
+					v, err := d.Int()
+					elem = int(v)
+					if err != nil {
+						return err
+					}
+					s.Ports = append(s.Ports, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"ports\"")
+			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
 		}
+		return nil
 	}); err != nil {
 		return errors.Wrap(err, "decode SecretRouteSSH")
 	}

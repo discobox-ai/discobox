@@ -6762,6 +6762,39 @@ func (s *OptSentinelRouteMessagePlaceWhen) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SentinelRouteSSH as json.
+func (o OptSentinelRouteSSH) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SentinelRouteSSH from json.
+func (o *OptSentinelRouteSSH) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSentinelRouteSSH to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSentinelRouteSSH) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSentinelRouteSSH) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SentinelRouteWebSocket as json.
 func (o OptSentinelRouteWebSocket) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -15356,7 +15389,7 @@ func (s *SentinelRoute) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
-		if s.SSH != nil {
+		if s.SSH.Set {
 			e.FieldStart("ssh")
 			s.SSH.Encode(e)
 		}
@@ -15479,12 +15512,10 @@ func (s *SentinelRoute) Decode(d *jx.Decoder) error {
 			}
 		case "ssh":
 			if err := func() error {
-				s.SSH = nil
-				var elem SentinelRouteSSH
-				if err := elem.Decode(d); err != nil {
+				s.SSH.Reset()
+				if err := s.SSH.Decode(d); err != nil {
 					return err
 				}
-				s.SSH = &elem
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"ssh\"")
@@ -16065,9 +16096,21 @@ func (s *SentinelRouteSSH) Encode(e *jx.Encoder) {
 
 // encodeFields encodes fields.
 func (s *SentinelRouteSSH) encodeFields(e *jx.Encoder) {
+	{
+		if s.Ports != nil {
+			e.FieldStart("ports")
+			e.ArrStart()
+			for _, elem := range s.Ports {
+				e.Int(elem)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSentinelRouteSSH = [0]string{}
+var jsonFieldsNameOfSentinelRouteSSH = [1]string{
+	0: "ports",
+}
 
 // Decode decodes SentinelRouteSSH from json.
 func (s *SentinelRouteSSH) Decode(d *jx.Decoder) error {
@@ -16077,9 +16120,29 @@ func (s *SentinelRouteSSH) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "ports":
+			if err := func() error {
+				s.Ports = make([]int, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem int
+					v, err := d.Int()
+					elem = int(v)
+					if err != nil {
+						return err
+					}
+					s.Ports = append(s.Ports, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"ports\"")
+			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
 		}
+		return nil
 	}); err != nil {
 		return errors.Wrap(err, "decode SentinelRouteSSH")
 	}

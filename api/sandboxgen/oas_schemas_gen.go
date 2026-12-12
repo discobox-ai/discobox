@@ -6501,7 +6501,8 @@ type SandboxAgentStatusResponse struct {
 	SourceStates []SandboxAgentSourceState     `json:"sourceStates"`
 	Sources      []SandboxAgentGitSourceStatus `json:"sources"`
 	// Always true from a sandbox agent that takes the SSH part of a runtime-config document: its
-	// sshIdentities and its proxy's sshCa. The pool sends either only to a sandbox that says so.
+	// sshIdentities and its proxy's sshCa, sshClientCert and sshClientKey. The pool sends them only to a
+	// sandbox that says so.
 	SshIdentities OptBool `json:"sshIdentities"`
 }
 
@@ -9020,6 +9021,13 @@ type SandboxRuntimeConfigProxy struct {
 	// terminates are signed with it, and the sandbox trusts it for every host. Sent only to a sandbox
 	// agent that says it takes sshIdentities.
 	SshCa OptString `json:"sshCa"`
+	// This sandbox's SSH user certificate, one authorized_keys line, which the pool's SSH CA signed with
+	// the sandbox's ID as its one principal. The sandbox's SSH signs in to the pool with it before the
+	// pool uses any SSH key held for the sandbox. Sent with sshCa.
+	SshClientCert OptString `json:"sshClientCert"`
+	// The OpenSSH private key sshClientCert certifies, readable only by the sandbox's user. Required
+	// with sshClientCert on delivery; never returned, so a document read back omits it.
+	SshClientKey OptString `json:"sshClientKey"`
 }
 
 // GetClientCert returns the value of ClientCert.
@@ -9052,6 +9060,16 @@ func (s *SandboxRuntimeConfigProxy) GetSshCa() OptString {
 	return s.SshCa
 }
 
+// GetSshClientCert returns the value of SshClientCert.
+func (s *SandboxRuntimeConfigProxy) GetSshClientCert() OptString {
+	return s.SshClientCert
+}
+
+// GetSshClientKey returns the value of SshClientKey.
+func (s *SandboxRuntimeConfigProxy) GetSshClientKey() OptString {
+	return s.SshClientKey
+}
+
 // SetClientCert sets the value of ClientCert.
 func (s *SandboxRuntimeConfigProxy) SetClientCert(val string) {
 	s.ClientCert = val
@@ -9080,6 +9098,16 @@ func (s *SandboxRuntimeConfigProxy) SetMtlsCa(val string) {
 // SetSshCa sets the value of SshCa.
 func (s *SandboxRuntimeConfigProxy) SetSshCa(val OptString) {
 	s.SshCa = val
+}
+
+// SetSshClientCert sets the value of SshClientCert.
+func (s *SandboxRuntimeConfigProxy) SetSshClientCert(val OptString) {
+	s.SshClientCert = val
+}
+
+// SetSshClientKey sets the value of SshClientKey.
+func (s *SandboxRuntimeConfigProxy) SetSshClientKey(val OptString) {
+	s.SshClientKey = val
 }
 
 // The sandbox's raw secrets, variable to how it is delivered (ADR 26-10-27-840): env puts the value

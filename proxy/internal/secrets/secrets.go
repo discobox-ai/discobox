@@ -43,6 +43,9 @@ type ResolveRequest struct {
 	ClientID string
 	Sentinel string
 	Host     string
+	// Port is an SSH request's destination port: an SSH route opens only
+	// the ports it names. Zero for HTTP.
+	Port int
 }
 
 // ResolveResult carries a resolved value and the time its grant expires. A zero
@@ -176,7 +179,9 @@ type ReportRequest struct {
 // sent — nothing has been substituted yet — so it holds sentinels and never a
 // credential.
 type AuthorizeRequest struct {
-	SSH      bool
+	SSH bool
+	// Port is an SSH request's destination port, which its routes must open.
+	Port     int
 	ClientID string
 	// Sentinels are the client's sentinels found in this request, literally or
 	// inside a base64 token.
@@ -438,6 +443,7 @@ type cacheKey struct {
 	clientID string
 	sentinel string
 	host     string
+	port     int // an SSH key's destination port; zero for HTTP
 }
 
 type previousValue struct {
@@ -998,7 +1004,7 @@ func replaceSentinels(value string, sentinels []string, lookup lookupFunc) (stri
 
 func (s *Swapper) resolve(ctx context.Context, st *settings, clientID, sentinel string, at destination, res *Result) (string, bool) {
 	host := at.host
-	key := cacheKey{clientID: clientID, sentinel: sentinel, host: host, ssh: at.ssh}
+	key := cacheKey{clientID: clientID, sentinel: sentinel, host: host, ssh: at.ssh, port: at.port}
 	now := s.now()
 
 	s.mu.Lock()
@@ -1019,7 +1025,7 @@ func (s *Swapper) resolve(ctx context.Context, st *settings, clientID, sentinel 
 	}
 	s.mu.Unlock()
 
-	result, err := s.resolveRetrying(ctx, ResolveRequest{ClientID: clientID, Sentinel: sentinel, Host: host, SSH: at.ssh}, at.retryUntil)
+	result, err := s.resolveRetrying(ctx, ResolveRequest{ClientID: clientID, Sentinel: sentinel, Host: host, SSH: at.ssh, Port: at.port}, at.retryUntil)
 	now = s.now()
 	if err != nil {
 		if errors.Is(err, ErrDenied) {
@@ -1057,15 +1063,15 @@ func (s *Swapper) SSHBinding(clientID, handle string) string {
 }
 
 // SSHValue reads a key through the same retry, expiry and generation cache
-// as HTTP swaps, in a cache entry private to SSH resolution.
-func (s *Swapper) SSHValue(ctx context.Context, clientID, handle, host string) (value, secretID string, ok bool) {
+// as HTTP swaps, in a cache entry private to SSH resolution at host:port.
+func (s *Swapper) SSHValue(ctx context.Context, clientID, handle, host string, port int) (value, secretID string, ok bool) {
 	st := s.settings.Load()
 	if _, held := st.sshHandles[clientID][handle]; !held {
 		return "", "", false
 	}
 	var result Result
 	value, ok = s.resolve(ctx, st, clientID, handle, destination{
-		host: host, ssh: true, retryUntil: time.Now().Add(s.ResolveRetry()),
+		host: host, port: port, ssh: true, retryUntil: time.Now().Add(s.ResolveRetry()),
 	}, &result)
 	if len(result.SecretIDs) > 0 {
 		secretID = result.SecretIDs[0]
@@ -1124,6 +1130,7 @@ func RetryTransient[T any](ctx context.Context, retryUntil time.Time, ask func(c
 type destination struct {
 	ssh        bool
 	host       string
+	port       int
 	path       string
 	retryUntil time.Time
 }
@@ -1208,7 +1215,7 @@ func (s *Swapper) triggerRefresh(key cacheKey) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 		defer cancel()
-		result, err := s.resolver.Resolve(ctx, ResolveRequest{ClientID: key.clientID, Sentinel: key.sentinel, Host: key.host, SSH: key.ssh})
+		result, err := s.resolver.Resolve(ctx, ResolveRequest{ClientID: key.clientID, Sentinel: key.sentinel, Host: key.host, SSH: key.ssh, Port: key.port})
 		now := s.now()
 		st := s.settings.Load()
 		if err != nil {

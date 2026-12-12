@@ -36,7 +36,7 @@ func createSSHKeySecret(ctx context.Context, t *testing.T, svc *resourcesecrets.
 		Name:     name,
 		Type:     serverapi.CreateSecretBodyTypeSSHKey,
 		Value:    serverapi.SecretValue{Token: serverapi.NewOptString(string(pem.EncodeToMemory(block)))},
-		Routes:   serverapi.NewOptNilSecretRouteInputArray([]serverapi.SecretRouteInput{{Hosts: []string{"github.com"}, SSH: &serverapi.SecretRouteSSH{}}}),
+		Routes:   serverapi.NewOptNilSecretRouteInputArray([]serverapi.SecretRouteInput{{Hosts: []string{"github.com"}, SSH: serverapi.NewOptSecretRouteSSH(serverapi.SecretRouteSSH{})}}),
 		AllowRaw: serverapi.NewOptBool(allowRaw),
 	})
 	if err != nil {
@@ -179,7 +179,7 @@ func TestASecretsRoutesFitItsKind(t *testing.T) {
 	}
 	pemKey := string(pem.EncodeToMemory(block))
 	httpRoute := serverapi.SecretRouteInput{Hosts: []string{"github.com"}}
-	sshRoute := serverapi.SecretRouteInput{Hosts: []string{"github.com"}, SSH: &serverapi.SecretRouteSSH{}}
+	sshRoute := serverapi.SecretRouteInput{Hosts: []string{"github.com"}, SSH: serverapi.NewOptSecretRouteSSH(serverapi.SecretRouteSSH{})}
 	routes := func(r ...serverapi.SecretRouteInput) serverapi.OptNilSecretRouteInputArray {
 		return serverapi.NewOptNilSecretRouteInputArray(r)
 	}

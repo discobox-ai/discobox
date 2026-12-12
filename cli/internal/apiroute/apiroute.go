@@ -32,7 +32,7 @@ func Input(route secretroute.Route) apimodel.SecretRouteInput {
 		in.Body = apiclientgen.NewOptSecretRouteBody(apimodel.SecretRouteBody{Places: route.Body.Places})
 	}
 	if route.SSH != nil {
-		in.SSH = &apimodel.SecretRouteSSH{}
+		in.SSH = apiclientgen.NewOptSecretRouteSSH(apimodel.SecretRouteSSH{Ports: route.SSH.Ports})
 	}
 	if route.WebSocket != nil {
 		ws := apimodel.SecretRouteWebSocket{Places: make([]apimodel.SecretRouteMessagePlace, 0, len(route.WebSocket.Places))}
@@ -80,8 +80,8 @@ func Route(route apimodel.SecretRoute) secretroute.Route {
 	if body, ok := route.Body.Get(); ok {
 		out.Body = &secretroute.Body{Places: body.Places}
 	}
-	if route.SSH != nil {
-		out.SSH = &secretroute.SSH{}
+	if block, ok := route.SSH.Get(); ok {
+		out.SSH = &secretroute.SSH{Ports: block.Ports}
 	}
 	if ws, ok := route.Websocket.Get(); ok {
 		out.WebSocket = &secretroute.WebSocket{Places: make([]secretroute.MessagePlace, 0, len(ws.Places))}

@@ -106,6 +106,29 @@ func TestResolverApproved(t *testing.T) {
 	}
 }
 
+// An SSH key is resolved for the host and port the box dialed, spelled as the
+// server's resolve-sandbox-secret body spells them: its SSH routes open only
+// the ports they name.
+func TestResolverAsksForAnSSHKeyAtItsPort(t *testing.T) {
+	root := withTestRoot(t)
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"status":"approved","value":"key"}`))
+	}))
+	defer srv.Close()
+	if err := WriteResolveContext(root, testProjectID, testPoolID, srv.URL, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	resolver := newSecretResolver(root, testProjectID, testPoolID)
+	if _, err := resolver.Resolve(context.Background(), proxy.SecretResolveRequest{ClientID: "sb-1", Sentinel: "handle", Host: "git.example", SSH: true, Port: 2222}); err != nil {
+		t.Fatal(err)
+	}
+	if got["ssh"] != true || got["port"] != float64(2222) || got["host"] != "git.example" {
+		t.Fatalf("body = %v, want ssh to git.example at 2222", got)
+	}
+}
+
 func TestResolverPendingIsDenied(t *testing.T) {
 	root := withTestRoot(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

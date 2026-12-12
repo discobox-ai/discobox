@@ -4781,6 +4781,11 @@ components:
                 ssh:
                     description: Resolve the key for an authorized SSH authentication.
                     type: boolean
+                port:
+                    description: Destination port of the SSH authentication, which the key's SSH routes must open. Required with ssh.
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
             required:
                 - sandboxId
                 - sentinel
@@ -7044,8 +7049,16 @@ components:
                 - hosts
             type: object
         SecretRouteSSH:
-            description: Grants SSH user authentication with the key on the route's hosts, which the pool performs itself when it terminates the sandbox's SSH to one of them.
+            description: Grants SSH user authentication with the key on the route's hosts, at its ports, which the pool performs itself when it terminates the sandbox's SSH to one of them.
             additionalProperties: false
+            properties:
+                ports:
+                    description: Ports the key may be used on, each named once. None is port 22 alone.
+                    items:
+                        maximum: 65535
+                        minimum: 1
+                        type: integer
+                    type: array
             type: object
         SecretRouteWebSocket:
             additionalProperties: false

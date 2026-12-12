@@ -161,7 +161,8 @@ func usage(w io.Writer) {
 
       With --ssh, the grant is an SSH key the pool signs in with for you
       when your SSH reaches its hosts; the key never enters this discobox.
-      Name its hosts with --hosts or use --route 'HOST ssh=auth'.
+      Name its hosts with --hosts (port 22) or use --route 'HOST ssh=auth',
+      or 'HOST ssh=auth:PORTS' for other ports.
       --route is where you will send it, one route per flag, as narrow as
       the task needs:
 

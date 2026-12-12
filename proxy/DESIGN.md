@@ -1519,9 +1519,9 @@ sequenceDiagram
     P-->>B: SOCKS success
     B->>P: SSH identification (sniffed)
     P-->>B: host certificate for host, signed by the SSH CA
-    B->>P: userauth none, as user
+    B->>P: publickey as user: the client's SSH certificate, signed
     P->>R: key exchange, host key checked against the pool's record
-    P->>R: publickey as user, with the client's keys for host
+    P->>R: publickey as user, with the client's keys for host:port
     R-->>P: accepted
     P-->>B: userauth success
     B->>P: session channels and requests
@@ -1537,10 +1537,20 @@ sequenceDiagram
 - **To the sandbox** (`sshTerminator.serve`), the proxy is an SSH server whose
   host key is a certificate the SSH CA signs per connection: one principal,
   the dialed name lowercased, valid for ten minutes after five of skew. The
-  key it certifies is generated per process. The sandbox's `none`
-  authentication is accepted once the remote has accepted the pool's; until
-  then it waits, and when the remote refuses, it fails with a
-  `BannerError` whose banner says why and how to ask for a key.
+  key it certifies is generated per process. The sandbox signs in with the
+  SSH user certificate the CA issued its client
+  (`EnsureSSHClientCertificate`): `PublicKeyCallback` takes only a user
+  certificate of the CA whose one principal is the client its mTLS names,
+  and only `VerifiedPublicKeyCallback`, once the sandbox has signed with that
+  certificate's key, dials the remote, never a query, which proves nothing.
+  The mTLS identity alone is what a build step or nested container reaching
+  the SOCKS listener through the sandbox's bridges holds too; the
+  certificate's key is a file only the sandbox's user reads. A session
+  whose sandbox tried and proved nothing has an `ssh-session` refusal row
+  and spends no key. Up to `sshMaxAuthTries` keys may come before the
+  certificate. The authentication is accepted once the remote has accepted
+  the pool's; until then it waits, and when the remote refuses, it fails
+  with a `BannerError` whose banner says why and how to ask for a key.
 - **To the remote** (`dialUpstream`), the proxy is the client, as the user
   the sandbox named. The host key is checked against the pool's record
   (`sshKnownHosts`, `Config.SSHKnownHostsPath`): recorded on first use per
@@ -1557,9 +1567,10 @@ sequenceDiagram
   `pkg/fsdurable`, as a rewrite by one proxy would drop the other's line.
   Empty keeps it in memory.
 - **Keys** (`sshSwapperKeys`). The client's SSH handles (`SecretClient.SSHHandles`)
-  are each authorized for the host as an SSH use (`AuthorizeRequest.SSH`,
-  the binding's `ssh` routes) and resolved through the swap cache
-  (`Swapper.SSHValue`) only once the host key has been checked
+  are each authorized for the host and port as an SSH use
+  (`AuthorizeRequest.SSH`/`Port`, the binding's `ssh` routes, which open
+  only the ports they name, 22 when none) and resolved through the swap
+  cache, keyed by port too (`Swapper.SSHValue`), only once the host key has been checked
   (`ssh.PublicKeysCallback`), then offered in turn. A key the routes refuse
   is not offered. One the remote accepted is the one it asked a signature
   of.
@@ -1590,7 +1601,8 @@ sequenceDiagram
   remote's into the sandbox (`ssh -R`, `-X`).
 - **Audit.** Every row of a connection shares its `ConnectionID`, and none is
   updated: `connect`; `ssh-session`, refused, when the proxy can't take the
-  session up (its host certificate can't be made); `ssh-host-key` (fingerprint, `Detail` recorded, matched
+  session up (its host certificate can't be made, or the sandbox proved no
+  certificate); `ssh-host-key` (fingerprint, `Detail` recorded, matched
   or refused); `ssh-auth` per key offered, accepted or not (binding,
   secret, `Detail` the user), and, only when none could be offered, per key
   the routes or resolution refused; `ssh-exec` and `ssh-subsystem`

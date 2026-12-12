@@ -1684,7 +1684,7 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 				item.Body = poolclient.NewOptSentinelRouteBody(poolclient.SentinelRouteBody{Places: route.Body.Places})
 			}
 			if route.SSH != nil {
-				item.SSH = &poolclient.SentinelRouteSSH{}
+				item.SSH = poolclient.NewOptSentinelRouteSSH(poolclient.SentinelRouteSSH{Ports: route.SSH.Ports})
 			}
 			if route.WebSocket != nil {
 				item.Websocket = poolclient.NewOptSentinelRouteWebSocket(poolSentinelWebSocket(route.WebSocket))

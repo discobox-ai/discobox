@@ -150,6 +150,15 @@ type RuntimeProxy struct {
 	// which the sandbox trusts for every host (ADR 26-12-12-398 §5). Empty
 	// from a pool that terminates no SSH.
 	SSHCA string `json:"sshCa,omitempty"`
+	// SSHClientCert and SSHClientKey are this sandbox's SSH user
+	// certificate, one authorized_keys line that SSHCA signed with the
+	// sandbox's ID as its one principal, and the OpenSSH key it certifies.
+	// The sandbox's SSH signs in to the pool with them before the pool
+	// spends any key it holds for the sandbox (ADR 26-12-12-398 §5), and
+	// only the sandbox's user reads the key. Sent with SSHCA; the key, like
+	// ClientKey, is delivered and never read back.
+	SSHClientCert string `json:"sshClientCert,omitempty"`
+	SSHClientKey  string `json:"sshClientKey,omitempty"`
 	// ClientCert and ClientKey are this sandbox's PEM client keypair, its
 	// identity on every hop to the pool. The key is delivered and never read
 	// back: a document the sandbox keeps or answers with leaves it out.
@@ -239,6 +248,7 @@ func (c RuntimeConfig) WithoutPrivateKeys() RuntimeConfig {
 	if c.Proxy != nil {
 		proxy := *c.Proxy
 		proxy.ClientKey = ""
+		proxy.SSHClientKey = ""
 		c.Proxy = &proxy
 	}
 	if c.Agent.TLS != nil {
@@ -376,15 +386,52 @@ func (p RuntimeProxy) validate() error {
 	if _, err := tls.X509KeyPair([]byte(p.ClientCert), []byte(p.ClientKey)); err != nil {
 		errs = append(errs, fmt.Errorf("proxy client keypair: %w", err))
 	}
+	var authority ssh.PublicKey
 	if p.SSHCA != "" {
-		if _, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(p.SSHCA)); err != nil || len(bytes.TrimSpace(rest)) != 0 {
+		key, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(p.SSHCA))
+		if err != nil || len(bytes.TrimSpace(rest)) != 0 {
 			errs = append(errs, errors.New("proxy.sshCa: not one SSH public key"))
+		}
+		authority = key
+	}
+	if p.SSHClientCert != "" || p.SSHClientKey != "" {
+		if err := validateSSHClientCertificate(authority, p.SSHClientCert, p.SSHClientKey); err != nil {
+			errs = append(errs, fmt.Errorf("proxy SSH client certificate: %w", err))
 		}
 	}
 	if p.Edge != nil {
 		errs = append(errs, p.Edge.validate())
 	}
 	return errors.Join(errs...)
+}
+
+// validateSSHClientCertificate refuses an SSH client certificate the pool
+// would not take: one without its CA or its key, not one user certificate
+// line, not signed by authority, or for another key than key. Nothing of the
+// key is put in its error.
+func validateSSHClientCertificate(authority ssh.PublicKey, certificate, key string) error {
+	if authority == nil {
+		return errors.New("given without proxy.sshCa")
+	}
+	public, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(certificate))
+	if err != nil || len(bytes.TrimSpace(rest)) != 0 {
+		return errors.New("not one SSH certificate")
+	}
+	cert, ok := public.(*ssh.Certificate)
+	if !ok || cert.CertType != ssh.UserCert || len(cert.ValidPrincipals) != 1 {
+		return errors.New("not a user certificate for one principal")
+	}
+	if !bytes.Equal(cert.SignatureKey.Marshal(), authority.Marshal()) {
+		return errors.New("not signed by proxy.sshCa")
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(key))
+	if err != nil {
+		return errors.New("its key is not an unencrypted OpenSSH private key")
+	}
+	if !bytes.Equal(signer.PublicKey().Marshal(), cert.Key.Marshal()) {
+		return errors.New("its key is not the one it certifies")
+	}
+	return nil
 }
 
 // validate refuses an edge the bridges could not dial: an address that is

@@ -14,7 +14,8 @@ import (
 )
 
 // The swap door answers an SSH authentication only with an SSH key, by its
-// SSH identity's sentinel, for a host an SSH route of the grant allows; and an
+// SSH identity's sentinel, for a host and port an SSH route of the grant
+// allows; and an
 // HTTP request never with an SSH key. Every other pairing is denied before
 // any value is read.
 func TestResolveHoldsAnSSHKeyToSSHAndSSHToAnSSHKey(t *testing.T) {
@@ -44,25 +45,26 @@ func TestResolveHoldsAnSSHKeyToSSHAndSSHToAnSSHKey(t *testing.T) {
 		name     string
 		sentinel string
 		host     string
-		sshAuth  bool
+		port     int // an SSH authentication's; zero for HTTP
 		approved bool
 	}{
-		{name: "an SSH key over SSH to a host its route allows", sentinel: "ssh-handle", host: "github.com", sshAuth: true, approved: true},
-		{name: "an SSH key over SSH to a host as the remote wrote it", sentinel: "ssh-handle", host: "GitHub.com", sshAuth: true, approved: true},
-		{name: "an SSH key over SSH to a host no route allows", sentinel: "ssh-handle", host: "gitlab.com", sshAuth: true},
+		{name: "an SSH key over SSH to a host its route allows", sentinel: "ssh-handle", host: "github.com", port: 22, approved: true},
+		{name: "an SSH key over SSH to a host as the remote wrote it", sentinel: "ssh-handle", host: "GitHub.com", port: 22, approved: true},
+		{name: "an SSH key over SSH to a host no route allows", sentinel: "ssh-handle", host: "gitlab.com", port: 22},
+		{name: "an SSH key over SSH to a port its route does not open", sentinel: "ssh-handle", host: "github.com", port: 2222},
 		{name: "an SSH key over HTTP", sentinel: "ssh-handle", host: "github.com"},
-		{name: "a token over SSH", sentinel: "token-sentinel", host: "github.com", sshAuth: true},
+		{name: "a token over SSH", sentinel: "token-sentinel", host: "github.com", port: 22},
 		{name: "a token over HTTP", sentinel: "token-sentinel", host: "github.com", approved: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, tc.sentinel, tc.host, tc.sshAuth)
+			resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, tc.sentinel, tc.host, tc.port)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if approved := resolved.Status == model.SecretRequestStatusApproved; approved != tc.approved || approved != (resolved.Value != nil) {
 				t.Fatalf("resolved = %+v, want approved %v", resolved, tc.approved)
 			}
-			if tc.approved && tc.sshAuth && resolved.BindingID != keyBinding.ID {
+			if tc.approved && tc.port != 0 && resolved.BindingID != keyBinding.ID {
 				t.Fatalf("resolved binding = %q, want the SSH identity's %q", resolved.BindingID, keyBinding.ID)
 			}
 		})
@@ -87,7 +89,7 @@ func TestResolveRefusesAnSSHKeyHandedOverRawOnly(t *testing.T) {
 		Name:     "locked-key",
 		Type:     serverapi.CreateSecretBodyTypeSSHKey,
 		Value:    serverapi.SecretValue{Token: serverapi.NewOptString(string(pem.EncodeToMemory(block)))},
-		Routes:   serverapi.NewOptNilSecretRouteInputArray([]serverapi.SecretRouteInput{{Hosts: []string{"github.com"}, SSH: &serverapi.SecretRouteSSH{}}}),
+		Routes:   serverapi.NewOptNilSecretRouteInputArray([]serverapi.SecretRouteInput{{Hosts: []string{"github.com"}, SSH: serverapi.NewOptSecretRouteSSH(serverapi.SecretRouteSSH{})}}),
 		AllowRaw: serverapi.NewOptBool(true),
 	})
 	if err != nil {
@@ -102,7 +104,7 @@ func TestResolveRefusesAnSSHKeyHandedOverRawOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "locked-handle", "github.com", true)
+	resolved, err := svc.ResolveSandboxSecret(ctx, testPoolID, testSandboxID, "locked-handle", "github.com", 22)
 	if err != nil || resolved.Status != model.SecretRequestStatusDenied || resolved.Value != nil {
 		t.Fatalf("resolved = %+v, %v, want denied", resolved, err)
 	}

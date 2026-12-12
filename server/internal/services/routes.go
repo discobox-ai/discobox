@@ -31,8 +31,8 @@ func SecretRoutesToModel(in []serverapi.SecretRouteInput) []model.SecretRoute {
 		if block, ok := route.Body.Get(); ok {
 			next.Body = &secretroute.Body{Places: block.Places}
 		}
-		if route.SSH != nil {
-			next.SSH = &secretroute.SSH{}
+		if block, ok := route.SSH.Get(); ok {
+			next.SSH = &secretroute.SSH{Ports: block.Ports}
 		}
 		if block, ok := route.Websocket.Get(); ok {
 			next.WebSocket = webSocketToModel(block)
@@ -64,7 +64,7 @@ func SecretRoutesFromModel(in []model.SecretRoute) []serverapi.SecretRoute {
 			api.Body = serverapi.NewOptSecretRouteBody(serverapi.SecretRouteBody{Places: route.Body.Places})
 		}
 		if route.SSH != nil {
-			api.SSH = &serverapi.SecretRouteSSH{}
+			api.SSH = serverapi.NewOptSecretRouteSSH(serverapi.SecretRouteSSH{Ports: route.SSH.Ports})
 		}
 		if route.WebSocket != nil {
 			api.Websocket = serverapi.NewOptSecretRouteWebSocket(webSocketFromModel(route.WebSocket))

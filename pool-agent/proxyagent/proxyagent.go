@@ -766,6 +766,14 @@ func EnsureSandboxMaterial(root layout.Root, projectID, poolID, sandboxID string
 	if err != nil {
 		return nil, fmt.Errorf("ensure sandbox agent certificate: %w", err)
 	}
+	// The certificate the sandbox's SSH proves itself to the pool's SSH
+	// termination with, before any key held for it is spent (ADR
+	// 26-12-12-398 §5): its one principal is the sandbox, as its mTLS
+	// certificate's subject is.
+	sshClient, err := proxy.EnsureSSHClientCertificate(bundle, sandboxID, clientCertValidity, clientCertRenewBefore)
+	if err != nil {
+		return nil, fmt.Errorf("ensure sandbox SSH certificate: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Join(PoolSandboxMaterialRoot(root, projectID, poolID), sandboxID), 0o755); err != nil {
 		return nil, fmt.Errorf("create sandbox proxy material record: %w", err)
 	}
@@ -779,7 +787,7 @@ func EnsureSandboxMaterial(root layout.Root, projectID, poolID, sandboxID string
 		}
 		return string(data), nil
 	}
-	var out sandboxconfig.RuntimeProxy
+	out := sandboxconfig.RuntimeProxy{SSHClientCert: sshClient.Certificate, SSHClientKey: sshClient.Key}
 	var agentTLS sandboxconfig.AgentTLS
 	for _, piece := range []struct {
 		into *string

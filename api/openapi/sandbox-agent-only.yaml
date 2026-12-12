@@ -1198,7 +1198,7 @@ components:
                     description: "Always true from a sandbox agent that takes raw secrets (ADR 26-10-27-840). The pool sends a runtime-config document's rawSecrets only to a sandbox that says so."
                     type: boolean
                 sshIdentities:
-                    description: "Always true from a sandbox agent that takes the SSH part of a runtime-config document: its sshIdentities and its proxy's sshCa. The pool sends either only to a sandbox that says so."
+                    description: "Always true from a sandbox agent that takes the SSH part of a runtime-config document: its sshIdentities and its proxy's sshCa, sshClientCert and sshClientKey. The pool sends them only to a sandbox that says so."
                     type: boolean
                 secretMetadata:
                     description: "Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a runtime-config document's secretMetadata only to a sandbox that says so."
@@ -1533,6 +1533,12 @@ components:
                     type: string
                 sshCa:
                     description: The pool's SSH CA, one authorized_keys line. The host certificates of the SSH sessions the pool terminates are signed with it, and the sandbox trusts it for every host. Sent only to a sandbox agent that says it takes sshIdentities.
+                    type: string
+                sshClientCert:
+                    description: This sandbox's SSH user certificate, one authorized_keys line, which the pool's SSH CA signed with the sandbox's ID as its one principal. The sandbox's SSH signs in to the pool with it before the pool uses any SSH key held for the sandbox. Sent with sshCa.
+                    type: string
+                sshClientKey:
+                    description: The OpenSSH private key sshClientCert certifies, readable only by the sandbox's user. Required with sshClientCert on delivery; never returned, so a document read back omits it.
                     type: string
                 clientCert:
                     description: This sandbox's PEM client certificate.

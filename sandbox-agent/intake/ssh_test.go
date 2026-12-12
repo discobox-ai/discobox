@@ -24,7 +24,7 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 	}
 	files := func(doc sandboxconfig.RuntimeConfig) map[string]string {
 		t.Helper()
-		ops, err := sshFiles(dir, doc, nil)
+		ops, err := sshFiles(dir, t.TempDir(), doc, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,11 +52,19 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 
 // The sources' SSH aliases and the host keys the client knows for them are
 // written with the other SSH files, by the intake alone (ADR 26-12-12-398 §3).
-// What is not a plain token, or not one known_hosts line, is left out.
+// What is not a plain token, or not one known_hosts line for named hosts
+// alone (a marker or a host pattern would trust a key beyond the host the
+// client named), is left out.
 func TestSSHFilesCarryTheSourcesAliasesAndHostKeys(t *testing.T) {
 	const key = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-	ops, err := sshFiles(t.TempDir(), sandboxconfig.RuntimeConfig{}, []sandboxconfig.Source{
-		{SSH: &sandboxconfig.SourceSSH{Alias: "work-gh", Hostname: "github.com", Port: 2222, User: "git", KnownHosts: []string{key, "not a key", key + "\nHost *"}}},
+	ops, err := sshFiles(t.TempDir(), t.TempDir(), sandboxconfig.RuntimeConfig{}, []sandboxconfig.Source{
+		{SSH: &sandboxconfig.SourceSSH{Alias: "work-gh", Hostname: "github.com", Port: 2222, User: "git", KnownHosts: []string{
+			key, "not a key", key + "\nHost *",
+			"@cert-authority " + key, "@revoked " + key,
+			"* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+			"github.com,*.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+			"!github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+		}}},
 		{SSH: &sandboxconfig.SourceSSH{Alias: "bad alias"}},
 		{SSH: &sandboxconfig.SourceSSH{Alias: "WORK-GH"}},
 	})
@@ -72,5 +80,79 @@ func TestSSHFilesCarryTheSourcesAliasesAndHostKeys(t *testing.T) {
 	}
 	if got["known_hosts"] != key+"\n" {
 		t.Fatalf("known_hosts = %q", got["known_hosts"])
+	}
+}
+
+// The certificate the box's SSH signs in to the pool with is offered before
+// any other key, from the proxy material (ADR 26-12-12-398 §5); a document
+// without one offers none.
+func TestSSHFilesOfferTheSandboxCertificateFirst(t *testing.T) {
+	proxyDir := t.TempDir()
+	doc := sandboxconfig.RuntimeConfig{
+		Proxy: &sandboxconfig.RuntimeProxy{SSHCA: "ca", SSHClientCert: "cert", SSHClientKey: "key"},
+		SSHIdentities: map[string]sandboxconfig.SSHIdentity{
+			"raw": {PublicKey: "public", RawFile: "DEPLOY_KEY"},
+		},
+	}
+	conf := func() string {
+		t.Helper()
+		ops, err := sshFiles(t.TempDir(), proxyDir, doc, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, op := range ops {
+			if filepath.Base(op.path) == "identities.conf" {
+				return string(op.data)
+			}
+		}
+		t.Fatal("no identities.conf")
+		return ""
+	}
+	want := "Host *\n    IdentityFile " + filepath.Join(proxyDir, sshClientKeyFile) + "\n    CertificateFile " + filepath.Join(proxyDir, sshClientCertFile) +
+		"\n    IdentityFile " + filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY") + "\n"
+	if got := conf(); got != want {
+		t.Fatalf("identities.conf = %q, want %q", got, want)
+	}
+	doc.Proxy.SSHClientCert, doc.Proxy.SSHClientKey = "", ""
+	if got := conf(); strings.Contains(got, sshClientKeyFile) {
+		t.Fatalf("identities.conf = %q offers a certificate there is none of", got)
+	}
+}
+
+// The SSH certificate's key is written with the proxy material for the box's
+// user alone, and its certificate beside it: a build step or nested container
+// reaching the pool as the box holds nothing to prove itself with (ADR
+// 26-12-12-398 §5). A document without one removes both.
+func TestProxyFilesHoldTheSSHCertificateKeyForTheBoxUser(t *testing.T) {
+	dir := t.TempDir()
+	user := &FileOwner{UID: 1000, GID: 1000}
+	proxy := &sandboxconfig.RuntimeProxy{SSHCA: "ca", SSHClientCert: "cert", SSHClientKey: "key"}
+	byName := func() map[string]op {
+		t.Helper()
+		ops, err := proxyFiles(dir, nil, proxy, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]op{}
+		for _, op := range ops {
+			out[filepath.Base(op.path)] = op
+		}
+		return out
+	}
+	files := byName()
+	key, cert := files[sshClientKeyFile], files[sshClientCertFile]
+	if key.remove || string(key.data) != "key" || key.mode != 0o600 || key.owner != user {
+		t.Fatalf("key file = %+v, want the key, 0600, the box user's", key)
+	}
+	if cert.remove || string(cert.data) != "cert" || cert.mode != 0o644 {
+		t.Fatalf("certificate file = %+v", cert)
+	}
+	if files[clientKeyFile].owner != nil {
+		t.Fatal("the mTLS client key was handed to the box user")
+	}
+	proxy.SSHClientCert, proxy.SSHClientKey = "", ""
+	files = byName()
+	if !files[sshClientKeyFile].remove || !files[sshClientCertFile].remove {
+		t.Fatal("the SSH certificate files were kept without a certificate")
 	}
 }

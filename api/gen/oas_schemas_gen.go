@@ -18935,6 +18935,52 @@ func (o OptSecretRouteMessagePlaceWhen) Or(d SecretRouteMessagePlaceWhen) Secret
 	return d
 }
 
+// NewOptSecretRouteSSH returns new OptSecretRouteSSH with value set to v.
+func NewOptSecretRouteSSH(v SecretRouteSSH) OptSecretRouteSSH {
+	return OptSecretRouteSSH{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretRouteSSH is optional SecretRouteSSH.
+type OptSecretRouteSSH struct {
+	Value SecretRouteSSH
+	Set   bool
+}
+
+// IsSet returns true if OptSecretRouteSSH was set.
+func (o OptSecretRouteSSH) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretRouteSSH) Reset() {
+	var v SecretRouteSSH
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretRouteSSH) SetTo(v SecretRouteSSH) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretRouteSSH) Get() (v SecretRouteSSH, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretRouteSSH) Or(d SecretRouteSSH) SecretRouteSSH {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSecretRouteWebSocket returns new OptSecretRouteWebSocket with value set to v.
 func NewOptSecretRouteWebSocket(v SecretRouteWebSocket) OptSecretRouteWebSocket {
 	return OptSecretRouteWebSocket{
@@ -25604,6 +25650,9 @@ type ResolveSandboxSecretBody struct {
 	Host string `json:"host"`
 	// Resolve the key for an authorized SSH authentication.
 	SSH OptBool `json:"ssh"`
+	// Destination port of the SSH authentication, which the key's SSH routes must open. Required with
+	// ssh.
+	Port OptInt `json:"port"`
 }
 
 // GetSchema returns the value of Schema.
@@ -25631,6 +25680,11 @@ func (s *ResolveSandboxSecretBody) GetSSH() OptBool {
 	return s.SSH
 }
 
+// GetPort returns the value of Port.
+func (s *ResolveSandboxSecretBody) GetPort() OptInt {
+	return s.Port
+}
+
 // SetSchema sets the value of Schema.
 func (s *ResolveSandboxSecretBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -25654,6 +25708,11 @@ func (s *ResolveSandboxSecretBody) SetHost(val string) {
 // SetSSH sets the value of SSH.
 func (s *ResolveSandboxSecretBody) SetSSH(val OptBool) {
 	s.SSH = val
+}
+
+// SetPort sets the value of Port.
+func (s *ResolveSandboxSecretBody) SetPort(val OptInt) {
+	s.Port = val
 }
 
 // Result of resolving a sentinel. The value is present only when status is approved.
@@ -38223,7 +38282,7 @@ type SecretRoute struct {
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
-	SSH       *SecretRouteSSH         `json:"ssh"`
+	SSH       OptSecretRouteSSH       `json:"ssh"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
 
@@ -38258,7 +38317,7 @@ func (s *SecretRoute) GetPaths() []string {
 }
 
 // GetSSH returns the value of SSH.
-func (s *SecretRoute) GetSSH() *SecretRouteSSH {
+func (s *SecretRoute) GetSSH() OptSecretRouteSSH {
 	return s.SSH
 }
 
@@ -38298,7 +38357,7 @@ func (s *SecretRoute) SetPaths(val []string) {
 }
 
 // SetSSH sets the value of SSH.
-func (s *SecretRoute) SetSSH(val *SecretRouteSSH) {
+func (s *SecretRoute) SetSSH(val OptSecretRouteSSH) {
 	s.SSH = val
 }
 
@@ -38438,7 +38497,7 @@ type SecretRouteInput struct {
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
-	SSH       *SecretRouteSSH         `json:"ssh"`
+	SSH       OptSecretRouteSSH       `json:"ssh"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
 
@@ -38473,7 +38532,7 @@ func (s *SecretRouteInput) GetPaths() []string {
 }
 
 // GetSSH returns the value of SSH.
-func (s *SecretRouteInput) GetSSH() *SecretRouteSSH {
+func (s *SecretRouteInput) GetSSH() OptSecretRouteSSH {
 	return s.SSH
 }
 
@@ -38513,7 +38572,7 @@ func (s *SecretRouteInput) SetPaths(val []string) {
 }
 
 // SetSSH sets the value of SSH.
-func (s *SecretRouteInput) SetSSH(val *SecretRouteSSH) {
+func (s *SecretRouteInput) SetSSH(val OptSecretRouteSSH) {
 	s.SSH = val
 }
 
@@ -38593,10 +38652,23 @@ func (s *SecretRouteMessagePlaceWhen) init() SecretRouteMessagePlaceWhen {
 	return m
 }
 
-// Grants SSH user authentication with the key on the route's hosts, which the pool performs itself
-// when it terminates the sandbox's SSH to one of them.
+// Grants SSH user authentication with the key on the route's hosts, at its ports, which the pool
+// performs itself when it terminates the sandbox's SSH to one of them.
 // Ref: #/components/schemas/SecretRouteSSH
-type SecretRouteSSH struct{}
+type SecretRouteSSH struct {
+	// Ports the key may be used on, each named once. None is port 22 alone.
+	Ports []int `json:"ports"`
+}
+
+// GetPorts returns the value of Ports.
+func (s *SecretRouteSSH) GetPorts() []int {
+	return s.Ports
+}
+
+// SetPorts sets the value of Ports.
+func (s *SecretRouteSSH) SetPorts(val []int) {
+	s.Ports = val
+}
 
 // Narrows a route to places in the JSON text messages a client sends on the WebSocket connection the
 // route's request upgrades: the credential is carried there and swapped there, as the whole of the

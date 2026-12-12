@@ -547,7 +547,7 @@ type SecretService interface {
 	// narrowest use binding, and every delegate binding (ADR 26-10-27-880 §2).
 	ListBoundSecrets(ctx context.Context, projectID, targetKind, target string) ([]BoundSecret, error)
 
-	ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshAuth bool) (*model.SandboxSecretResolution, error)
+	ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshPort int) (*model.SandboxSecretResolution, error)
 	ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID, sentinel string) (*model.SandboxSecretResolution, error)
 	// RecordSandboxSecretRejection takes what an upstream made of a credential
 	// the pool's proxy swapped in, and decides whether it needs a person

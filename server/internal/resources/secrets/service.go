@@ -1197,8 +1197,11 @@ func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID, m
 // binding's own, or an addition's stacking on it. The pool may hold the
 // value until the latest of the grants allowing the host lapses. Anything
 // else is refused: no request is opened, since a sentinel exists only because
-// a binding does.
-func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshAuth bool) (*model.SandboxSecretResolution, error) {
+// a binding does. A non-zero sshPort asks for an SSH identity's key, for an
+// SSH authentication to host at that port, which a grant's SSH routes must
+// open (ADR 26-12-12-398 §5); zero is an HTTP request's value.
+func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshPort int) (*model.SandboxSecretResolution, error) {
+	sshAuth := sshPort != 0
 	r, err := s.resolution(ctx, poolID, sandboxID, sentinel)
 	if err != nil {
 		return nil, err
@@ -1216,7 +1219,7 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 	var allowing []secretroute.Grant
 	if sshAuth {
 		for _, grant := range grants {
-			if allowed, _ := secretroute.DecideGrants([]secretroute.Grant{grant}, now, secretroute.Request{Host: host, SSH: true}); allowed {
+			if allowed, _ := secretroute.DecideGrants([]secretroute.Grant{grant}, now, secretroute.Request{Host: host, Port: sshPort, SSH: true}); allowed {
 				allowing = append(allowing, grant)
 			}
 		}
