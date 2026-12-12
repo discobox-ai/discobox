@@ -1834,6 +1834,16 @@ type agentDriver struct {
 	// initGone has every command in a guest fail with
 	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
 	initGone atomic.Bool
+	// applyHangs has every apply in place run without ever answering, as a
+	// guest exec archil's process API never ends does.
+	applyHangs atomic.Bool
+	// copyHangs has every copy into a guest wait without answering until
+	// its caller gives up, as a guest copy that never ends does.
+	copyHangs atomic.Bool
+	// applyFirst, when set, is a shell script every apply in place runs
+	// before it applies, its output on stderr: a heartbeat, or a heartbeat
+	// and then a guest that stops answering.
+	applyFirst atomic.Pointer[string]
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
@@ -2133,13 +2143,20 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	case slices.Equal(req.Argv, applyInPlaceCommand):
 		m.driver.setPathStopped(m.inst.Name, false)
 		m.driver.record(m.inst.Name, "apply in place")
+		if m.driver.applyHangs.Load() {
+			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sleep", "60"}})
+		}
 		if m.driver.inPlaceFailures.Add(-1) >= 0 {
 			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", "echo 'wire sandbox in place: cut short' >&2; exit 1"}})
 		}
 	default:
 		return m.Machine.Exec(ctx, req)
 	}
-	process, err := m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.agentCheck()}})
+	script := m.agentCheck()
+	if first := m.driver.applyFirst.Load(); first != nil && slices.Equal(req.Argv, applyInPlaceCommand) {
+		script = "{ " + *first + "\n} >&2\n" + script
+	}
+	process, err := m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", script}})
 	if err != nil {
 		return nil, err
 	}
@@ -2149,6 +2166,10 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 // CopyTo copies tree into the guest. With oldAgentSweeps, an agent left
 // running sweeps the layers beside it as the copy lands.
 func (m *agentMachine) CopyTo(ctx context.Context, dst string, tree io.Reader) error {
+	if m.driver.copyHangs.Load() {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if !m.driver.oldAgentSweeps {
 		return m.Machine.CopyTo(ctx, dst, tree)
 	}

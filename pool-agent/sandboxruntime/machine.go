@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1597,7 +1598,10 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	for attempt := 1; ; attempt++ {
 		moved, pending, err := r.placeOnce(ctx, sandboxID, inst, record, after)
 		var lost *guestInitLostError
-		if err == nil || !errors.Is(err, machine.ErrGuestNotRunning) || errors.As(err, &lost) {
+		// A step placeStep cut short has had its whole bound: placed again,
+		// it would hold the power lock that long once more.
+		var cut *placeStepCut
+		if err == nil || !errors.Is(err, machine.ErrGuestNotRunning) || errors.As(err, &lost) || errors.As(err, &cut) {
 			return moved, pending, err
 		}
 		if attempt == guestInitPlacements {
@@ -1713,14 +1717,19 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		return false, nil, err
 	}
 	had = had && placed.Container == inst.ID
-	guest, err := r.engine.Guest(ctx, inst)
-	if err != nil {
+	var guest machine.Guest
+	if err := placeStep(ctx, sandboxID, "reach the guest", placeStepTimeout, nil, func(ctx context.Context) error {
+		guest, err = r.engine.Guest(ctx, inst)
+		return err
+	}); err != nil {
 		return false, nil, err
 	}
 	// A machine first placed on is refused when its base carries no systemd,
 	// which every unit placed below runs under (ADR 26-11-16-619 §4).
 	if !had {
-		if err := provisioner.RequireSystemd(ctx, guest); err != nil {
+		if err := placeStep(ctx, sandboxID, "check the guest for systemd", placeStepTimeout, nil, func(ctx context.Context) error {
+			return provisioner.RequireSystemd(ctx, guest)
+		}); err != nil {
 			return false, nil, fmt.Errorf("sandbox %s's machine: %w", sandboxID, err)
 		}
 	}
@@ -1730,7 +1739,9 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	// with, and its store's sweep would remove the new layer while it is
 	// copied: a placement that moved stops it first (ADR 26-11-28-686 §1).
 	if moved {
-		if err := stopPlacedAgent(ctx, guest); err != nil {
+		if err := placeStep(ctx, sandboxID, "stop the agent placed before", stopAgentTimeout, nil, func(ctx context.Context) error {
+			return stopPlacedAgent(ctx, guest)
+		}); err != nil {
 			return false, nil, fmt.Errorf("stop the agent on sandbox %s's machine before placing: %w", sandboxID, err)
 		}
 	}
@@ -1743,7 +1754,9 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 			return false, nil, err
 		}
 	}
-	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair), ""); err != nil {
+	if err := placeStep(ctx, sandboxID, "copy the bootstrap", placeStepTimeout, nil, func(ctx context.Context) error {
+		return provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair), "")
+	}); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
@@ -1759,14 +1772,19 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	var result provisioner.Result
 	switch {
 	case moved || restarted:
-		if err := provisioner.Place(ctx, guest, "/", reader, ""); err != nil {
+		if err := placeStep(ctx, sandboxID, "copy the agent layer", placeStepTimeout, nil, func(ctx context.Context) error {
+			return provisioner.Place(ctx, guest, "/", reader, "")
+		}); err != nil {
 			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
 		}
 		if restarted {
 			break
 		}
 		var inPlace bool
-		if inPlace, err = mountsInPlace(ctx, guest); err != nil {
+		if err := placeStep(ctx, sandboxID, "ask whether the agent wires in place", placeStepTimeout, nil, func(ctx context.Context) error {
+			inPlace, err = mountsInPlace(ctx, guest)
+			return err
+		}); err != nil {
 			return false, nil, fmt.Errorf("ask sandbox %s's agent whether it wires its machine in place: %w", sandboxID, err)
 		}
 		if !inPlace {
@@ -1775,12 +1793,23 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 			slog.InfoContext(ctx, "the agent placed in a sandbox machine cannot wire it in place; restarting the machine onto it", "sandboxId", sandboxID)
 			return true, nil, nil
 		}
-		result, err = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil)
+		heard := newApplyOutput()
+		err = placeStep(ctx, sandboxID, "apply in place", placeApplyTimeout, heard, func(ctx context.Context) error {
+			var runErr error
+			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, heard)
+			return runErr
+		})
 	default:
-		result, err = provisioner.Provision(ctx, guest, provisioner.Plan{
-			Dir:     "/",
-			Tree:    reader,
-			Command: machine.ExecRequest{Argv: applyCommand},
+		heard := newApplyOutput()
+		err = placeStep(ctx, sandboxID, "copy the agent's units and apply", placeApplyTimeout, heard, func(ctx context.Context) error {
+			var runErr error
+			result, runErr = provisioner.Provision(ctx, guest, provisioner.Plan{
+				Dir:     "/",
+				Tree:    reader,
+				Command: machine.ExecRequest{Argv: applyCommand},
+				Watch:   heard,
+			})
+			return runErr
 		})
 	}
 	if err != nil {
@@ -1808,6 +1837,180 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		return false, &placement, nil
 	}
 	return false, nil, r.writePlaced(sandboxID, placement)
+}
+
+// placeStepTimeout bounds each step of a placement but its apply: a copy
+// into the guest (the bootstrap, the agent layer) or a quick command there.
+// Nothing else ends a guest call that never answers, as an archil guest's
+// process API can, before the start's request does: the server gives a
+// start thirty minutes (poolruntime's defaultPoolAgentStartDeadline), and a
+// create, which restarts a machine whose bundles moved, no bound at all
+// (callbudget.Tell). The sandbox's power lock, and every exec, update,
+// status read and archive of the box queued behind it, would wait on the
+// guest that long (#2319). A variable so tests can shorten it.
+var placeStepTimeout = 5 * time.Minute
+
+// placeApplySilence is how long a placement's apply may go without writing
+// anything, once it has written the agent's heartbeat
+// (agentlayer.ApplyHeartbeat), before it is cut short. An apply that
+// heartbeats is cut for running long only at placeApplyCeiling: an apply in place on a machine
+// first wired moves the box's data onto its volume, an entry at a time,
+// which can take as long as the data is large, and an entry cut short is
+// copied again from the start. Its silence is the guest that stopped
+// answering. A variable so tests can shorten it.
+var placeApplySilence = 5 * time.Minute
+
+// placeApplyCeiling bounds an apply that heartbeats, whatever it writes. The
+// guest's binaries are the box's, which can write the heartbeat itself: on a
+// create, which has no call budget, nothing else would end an apply a box
+// keeps talking through, and it would hold its own power lock, so no secret
+// update could revoke its credentials and no archive or delete could run.
+// Long enough for a move of any one entry of a box's data a disk copies in
+// that time. A variable so tests can shorten it.
+var placeApplyCeiling = 2 * time.Hour
+
+// placeApplyTimeout bounds an apply that never writes the heartbeat: one of
+// an agent from before it, whose silence says nothing. It is well under the
+// server's start budget, or it would never fire on a start. A variable so
+// tests can shorten it.
+var placeApplyTimeout = 25 * time.Minute
+
+// placeStepLogEvery is how often a step of a placement still running is
+// logged, with how long it has run. A variable so tests can shorten it.
+var placeStepLogEvery = time.Minute
+
+// placeStepCheckEvery is how often placeStep judges whether a step has run
+// out its bound. A variable so tests can shorten it.
+var placeStepCheckEvery = time.Second
+
+// placeStepCut is why placeStep cut a step short.
+type placeStepCut struct{ reason string }
+
+func (c *placeStepCut) Error() string { return c.reason }
+
+// placeStep runs step, one call of a placement into a sandbox machine's
+// guest, and cuts it short once it has run for bound; or, for an apply
+// (heard, what it writes), once it has written the agent's heartbeat, after
+// placeApplySilence without a word, or at placeApplyCeiling, which nothing
+// it writes extends. While it runs past
+// placeStepLogEvery it is logged with how long it has run, and what an
+// apply last wrote, and once it ends, how it ended: the log says what a
+// slow start waits on. A step cut short fails with an error that says so,
+// which fails the start (startLocked's fail stops the machine, so the next
+// start places it again).
+func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration, heard *applyOutput, run func(context.Context) error) error {
+	stepCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	began := time.Now()
+	done := make(chan struct{})
+	logged := make(chan bool, 1)
+	go func() {
+		slow := false
+		defer func() { logged <- slow }()
+		check := time.NewTicker(placeStepCheckEvery)
+		defer check.Stop()
+		nextLog := began.Add(placeStepLogEvery)
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-check.C:
+				var said applyHeard
+				if heard != nil {
+					said = heard.heard()
+				}
+				switch {
+				case said.heartbeat && now.Sub(began) >= placeApplyCeiling:
+					cancel(&placeStepCut{fmt.Sprintf("%s did not finish within %s, heartbeat or not", step, placeApplyCeiling)})
+				case said.heartbeat && now.Sub(said.last) >= placeApplySilence:
+					cancel(&placeStepCut{fmt.Sprintf("%s wrote nothing for %s after its heartbeat (last: %q)", step, placeApplySilence, said.line)})
+				case !said.heartbeat && now.Sub(began) >= bound:
+					cancel(&placeStepCut{fmt.Sprintf("%s did not finish within %s", step, bound)})
+				}
+				if now.Before(nextLog) {
+					continue
+				}
+				nextLog = now.Add(placeStepLogEvery)
+				slow = true
+				attrs := []any{"sandboxId", sandboxID, "step", step, "runningFor", now.Sub(began).Round(time.Second)}
+				if said.heartbeat {
+					attrs = append(attrs, "silentFor", now.Sub(said.last).Round(time.Second), "lastSaid", said.line)
+				} else {
+					attrs = append(attrs, "bound", bound)
+				}
+				slog.WarnContext(ctx, "a step of a sandbox machine's placement is still running", attrs...)
+			}
+		}
+	}()
+	err := run(stepCtx)
+	close(done)
+	var cut *placeStepCut
+	if err != nil && ctx.Err() == nil && errors.As(context.Cause(stepCtx), &cut) {
+		err = fmt.Errorf("%w: %w", cut, err)
+	}
+	if <-logged {
+		slog.InfoContext(ctx, "a slow step of a sandbox machine's placement ended", "sandboxId", sandboxID, "step", step, "took", time.Since(began).Round(time.Second), "error", err)
+	}
+	return err
+}
+
+// applyOutputLineLimit bounds the line of an apply's output placeStep keeps
+// to log: the guest's binaries are the box's (pool-agent/REVIEW.md, "What
+// the pool reads from a guest is bounded").
+const applyOutputLineLimit = 256
+
+// applyOutput is what a placement's apply writes, as placeStep judges it:
+// when it last wrote anything, its last line, and whether it has written
+// the agent's heartbeat. Its streams write at once, so it is locked.
+type applyOutput struct {
+	mu   sync.Mutex
+	said applyHeard
+	// carry is the end of what was written last, so a heartbeat split
+	// across two writes is still seen.
+	carry []byte
+	// partial is the line being written.
+	partial []byte
+}
+
+// applyHeard is what an apply has written, as of a moment.
+type applyHeard struct {
+	heartbeat bool
+	last      time.Time
+	line      string
+}
+
+func newApplyOutput() *applyOutput {
+	return &applyOutput{said: applyHeard{last: time.Now()}}
+}
+
+func (o *applyOutput) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.said.last = time.Now()
+	if !o.said.heartbeat {
+		seen := append(slices.Clip(o.carry), p...)
+		o.said.heartbeat = bytes.Contains(seen, []byte(agentlayer.ApplyHeartbeat))
+		o.carry = bytes.Clone(seen[max(0, len(seen)-len(agentlayer.ApplyHeartbeat)+1):])
+	}
+	for _, b := range p {
+		if b == '\n' {
+			if line := strings.TrimSpace(string(o.partial)); line != "" {
+				o.said.line = line
+			}
+			o.partial = o.partial[:0]
+			continue
+		}
+		if len(o.partial) < applyOutputLineLimit {
+			o.partial = append(o.partial, b)
+		}
+	}
+	return len(p), nil
+}
+
+func (o *applyOutput) heard() applyHeard {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.said
 }
 
 // recordGuestInitFailure records that the sandbox's guest init is gone, so
@@ -1861,7 +2064,7 @@ systemctl stop "$@"; code=$?
 [ "$code" -eq 5 ] && exit 0
 exit "$code"`, "sh", agentlayer.AgentStartUnit, agentlayer.AgentServiceUnit}
 
-// stopAgentTimeout bounds stopAgentCommand: a minute for systemd's bus, and
+// stopAgentTimeout bounds stopAgentCommand (placeOnce's step): a minute for systemd's bus, and
 // more than the agent service's stop timeout, systemd's default of 90s, so
 // systemd's own kill ends a stop that hangs before the pool gives up on it.
 const stopAgentTimeout = 3 * time.Minute
@@ -1874,8 +2077,6 @@ const stopAgentStderrLimit = 4 * 1024
 // stopPlacedAgent stops the agent placed in guest before, and the path unit
 // that would start it again once a bootstrap lands.
 func stopPlacedAgent(ctx context.Context, guest machine.Guest) error {
-	ctx, cancel := context.WithTimeout(ctx, stopAgentTimeout)
-	defer cancel()
 	stderr := &tailBuffer{limit: stopAgentStderrLimit}
 	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: stopAgentCommand}, nil, io.Discard, stderr)
 	switch {
