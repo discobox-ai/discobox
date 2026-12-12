@@ -706,7 +706,11 @@ is an error rather than a lost convenience.
     well as dropped, so a read in flight that puts it back is read again. The
     per-box harness-change preview follows the same rule: only the boxes this
     beat read are asked again, and the rest keep their answer while their
-    candidate is the same (`refreshHarnessChanges`). The credential inbox and
+    candidate is the same (`refreshHarnessChanges`). The logins' plan windows
+    too (`attachLoginPlans`): a whole listing lists the secrets once, a beat
+    reads only the logins of the boxes it read, and every other login keeps
+    its last windows; usage is not on the stream, so a login spent only out
+    of focus lags until the next whole listing. The credential inbox and
     the refused credentials are still one project-wide read a beat.
   - **A whole listing is a summary listing**
     ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).

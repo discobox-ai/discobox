@@ -233,6 +233,15 @@ save silently replays a stale value.
   to detect missing runtimes and clear archived observations. Progress,
   resource accounting and the last known started-from value stay in place
   unless their owning report supplies a new value.
+- A sandbox's model tokens (`model_usage`, `sandboxModelUsageColumn`) are
+  written only by `RecordSandboxModelUsage`, summed from the
+  `sandbox_model_usages` rows it writes in the same transaction, and
+  `UpdateSandbox` omits them. They are not an observed column: a state
+  report writes those back from the row it loaded, which would put an older
+  sum back. It locks the sandbox row before it writes a usage row, as
+  `DeleteSandbox` does before it deletes them, so a report racing the delete
+  leaves no rows behind and the two take their locks in one order. A report
+  that leaves no series and no task clears `model_usage`.
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,

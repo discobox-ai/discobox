@@ -155,6 +155,28 @@ flowchart LR
   sandbox's half on that sandbox's row; the pool's snapshots ride the
   pool-wide half, stored as reported and read by nothing on the server
   ([ADR 26-11-17-316](../../../../docs/adr/26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md) §4).
+  A sandbox entry's `models` is not stored with its resources
+  ([ADR 26-12-01-953](../../../../docs/adr/26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md)
+  §5): `store.RecordSandboxModelUsage` keeps the pool's latest running
+  total per series and model (`SandboxModelUsage`) and writes the sandbox's
+  `model_usage`, every series summed with the reported task, which the API
+  serves as `Sandbox.usage`. A report is its series' whole total, so a model
+  it no longer names leaves that series. A usage or plan write that fails
+  is logged and skipped: it never discards the report's resources, the
+  sandbox's or any later one's. A plan is taken, and a login named,
+  only for a secret delivered to the reporting sandbox (its `SandboxSecret`
+  rows, the sentinels its proxy can swap), checked by the store in each
+  write's transaction: a pool may not write another secret's figures, the
+  project's or not. Each reported plan lands on its
+  secret alone, newest observation winning (`store.RecordSecretPlan`), an
+  observation dated more than a minute ahead of the server's clock skipped,
+  since a pool sends its last one again each report and it would otherwise
+  win until that time came: it is
+  the account's, never a sandbox's. The sandbox's usage only names those
+  secrets (`planSecretIds`, the delivered ones), so a reader takes the
+  account's newest windows from each. A pool
+  whose `usageRoutes` declaration flips has its sandboxes' proxy policy
+  re-delivered (`MarkPoolProxyPolicyTx`), so their usage routes reach it.
   A state observation's `startedFrom` (§5) is stored in the client-facing
   `SandboxStartedFrom` shape, and one that omits it hands on nothing, so
   the recorded value stands. `ReconcilePool` (a manual reconcile

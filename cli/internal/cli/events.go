@@ -336,7 +336,7 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 	body := &idleReader{r: resp.Body, idle: time.Duration(sandboxEventsIdle.Load())}
 	body.timer = time.AfterFunc(body.idle, func() { cancel(errSandboxEventsIdle) })
 	defer body.timer.Stop()
-	err = sse.Read(body, onField, func(id, event, data string) error {
+	err = sse.Read(body, 1<<20, onField, func(id, event, data string) error {
 		decoded := sandboxEvent{ID: id, Event: event}
 		if data != "" {
 			if err := json.Unmarshal([]byte(data), &decoded.Data); err != nil {

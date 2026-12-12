@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -826,6 +827,7 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 		out = append(out, toTUISandbox(sb, hostID))
 	}
 	d.refreshHarnessChanges(ctx, out, read)
+	d.attachLoginPlans(ctx, out, read)
 	return out, nil
 }
 
@@ -952,6 +954,124 @@ func (d *apiDataSource) readSandbox(ctx context.Context, id string) (*apimodel.S
 		return nil, err
 	}
 	return sb, nil
+}
+
+// attachLoginPlans adds to each discobox the plan windows of its logins, as
+// their secrets hold them: the account's newest, whichever discobox's response
+// reported them. Only when a row names a login.
+//
+// read is the boxes this listing read from the server, nil when it read them
+// all. A whole listing reads every secret in one listing. A followed beat
+// reads only the logins of the rows it read, a secret each, as
+// refreshHarnessChanges reads their harness changes (one deadline, a few at
+// a time), and every other login keeps the plan last read for it. Nothing
+// marks a box when its usage is reported (usage is not on the event stream),
+// so a login only boxes out of focus spend lags as their other unmarked
+// fields do, until the next whole listing (relistEvery). A read that fails
+// leaves what was kept, or, with none kept, the plans out this beat.
+func (d *apiDataSource) attachLoginPlans(ctx context.Context, sandboxes []tui.Sandbox, read map[string]bool) {
+	if !slices.ContainsFunc(sandboxes, func(sb tui.Sandbox) bool { return len(sb.Tokens.LoginIDs) > 0 }) {
+		return
+	}
+	var plans map[string]tui.SecretPlan
+	switch {
+	case read == nil || d.follow == nil:
+		listed, ok := d.listLoginPlans(ctx)
+		switch {
+		case ok && d.follow != nil:
+			d.follow.keepPlans(listed)
+		case !ok && d.follow != nil:
+			listed = d.follow.keepLoginPlans(nil)
+		case !ok:
+			return
+		}
+		plans = listed
+	default:
+		plans = d.follow.keepLoginPlans(d.readLoginPlans(ctx, sandboxes, read))
+	}
+	for i := range sandboxes {
+		for _, id := range sandboxes[i].Tokens.LoginIDs {
+			if plan, ok := plans[id]; ok {
+				sandboxes[i].Tokens.Plans = append(sandboxes[i].Tokens.Plans, plan)
+			}
+		}
+	}
+}
+
+// readLoginPlans reads the logins of the rows this beat read, each once, under
+// one 3s deadline and at most 8 at a time. A login whose read failed or did
+// not finish is nil.
+func (d *apiDataSource) readLoginPlans(ctx context.Context, sandboxes []tui.Sandbox, read map[string]bool) map[string]*tui.SecretPlan {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	slots := make(chan struct{}, 8)
+	var (
+		asked sync.WaitGroup
+		mu    sync.Mutex
+		fresh = map[string]*tui.SecretPlan{}
+	)
+	for _, sb := range sandboxes {
+		if read[sb.ID] {
+			for _, id := range sb.Tokens.LoginIDs {
+				fresh[id] = nil
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(fresh)) {
+		asked.Add(1)
+		go func() {
+			defer asked.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
+			plan := d.readLoginPlan(ctx, id)
+			mu.Lock()
+			fresh[id] = plan
+			mu.Unlock()
+		}()
+	}
+	asked.Wait()
+	return fresh
+}
+
+// listLoginPlans is every secret's plan windows, by secret ID, in one listing.
+func (d *apiDataSource) listLoginPlans(ctx context.Context) (map[string]tui.SecretPlan, bool) {
+	res, err := d.client.ListSecrets(ctx, apiclientgen.ListSecretsParams{ProjectId: d.projectID})
+	if err != nil {
+		return nil, false
+	}
+	body, err := expectResponse[apimodel.ListSecretsBody](res)
+	if err != nil {
+		return nil, false
+	}
+	plans := map[string]tui.SecretPlan{}
+	for _, secret := range body.GetSecrets() {
+		if plan, ok := tuiSecretPlan(secret); ok {
+			plans[secret.ID] = plan
+		}
+	}
+	return plans, true
+}
+
+// readLoginPlan is one secret's plan windows: nil when the read failed, and
+// an empty plan when the secret holds none (or is gone).
+func (d *apiDataSource) readLoginPlan(ctx context.Context, secretID string) *tui.SecretPlan {
+	res, err := d.client.GetSecret(ctx, apiclientgen.GetSecretParams{ProjectId: d.projectID, SecretId: secretID})
+	if err != nil {
+		return nil
+	}
+	if problem, ok := res.(*apiclientgen.ErrorModelStatusCode); ok && problem.StatusCode == http.StatusNotFound {
+		return &tui.SecretPlan{}
+	}
+	secret, err := expectResponse[apimodel.Secret](res)
+	if err != nil {
+		return nil
+	}
+	plan, _ := tuiSecretPlan(*secret)
+	return &plan
 }
 
 // Resources is what Discobox has on this machine and what it is using of it.
@@ -1089,6 +1209,21 @@ func toTUIUsage(sb apimodel.Sandbox) tui.Usage {
 	return usage
 }
 
+// toTUITokens is a discobox's model tokens for its row and banner, unknown
+// until a pool has reported a count.
+func toTUITokens(sb apimodel.Sandbox) tui.Tokens {
+	usage, ok := sandboxModelUsage(sb)
+	if !ok {
+		return tui.Tokens{}
+	}
+	tokens := tui.Tokens{Known: true, Total: tokenTotals(usage.Total), LoginIDs: usage.PlanSecretIds}
+	if task, ok := usage.Task.Get(); ok {
+		counts := tokenTotals(task.Total)
+		tokens.Task = &counts
+	}
+	return tokens
+}
+
 // percentOf rounds a share to whole percent and clamps it to 0..100. A rate
 // sampled a moment apart from its denominator can exceed it slightly, and a
 // row reading "103%" is a measurement artifact rather than a finding.
@@ -1177,6 +1312,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	}
 	row.ImageUnavailable = sb.Runtime.ErrorReason.Or("") == apiclientgen.SandboxRuntimeErrorReasonImageUnavailable
 	row.Usage = toTUIUsage(sb)
+	row.Tokens = toTUITokens(sb)
 	if source, ok := sb.Config.Source.Get(); ok {
 		// What the run options offer to cut a new discobox from, spelled the
 		// way SOURCE takes it. A remote source is the URL the discobox clones; a

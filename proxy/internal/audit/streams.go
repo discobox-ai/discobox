@@ -61,6 +61,11 @@ type StreamSession struct {
 	onClose func()
 	// onWrite counts written frames toward the recorder's spool budget.
 	onWrite func(int64)
+	// onMessage is handed each WebSocket message once it is written, with
+	// its position among the recording's records; nil hands nothing.
+	onMessage func(position int64, record wsrecord.Record)
+	// written counts the WebSocket records written.
+	written int64
 	// patterns are the client's raw secrets (Recorder.SetRedactor), and any
 	// value Redact adds, kept out of everything run writes; read through
 	// redactions.
@@ -429,6 +434,10 @@ func (s *StreamSession) runWebSocket() {
 		if s.onWrite != nil {
 			s.onWrite(int64(wsrecord.RecordHeaderSize + len(record.Payload)))
 		}
+		if s.onMessage != nil {
+			s.onMessage(s.written, record)
+		}
+		s.written++
 		return nil
 	}
 	decoders, err := websocketDecoders(s.extensions, emit)

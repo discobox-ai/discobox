@@ -10,6 +10,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 )
 
 const (
@@ -72,6 +73,11 @@ type Image struct {
 	// restricted discobox on it, and never restrict anything themselves
 	// (ADR 26-10-01-032 §3).
 	EgressHosts []string `json:"egressHosts,omitempty"`
+	// Usage is where the harness's model traffic carries a provider's usage,
+	// and in which format (ADR 26-12-01-953 §3): the routes on which the pool
+	// proxy reads what each response consumed. A harness that declares none
+	// shows no tokens.
+	Usage []modelusage.Route `json:"usage,omitempty"`
 	// Hooks is what the image's own hook wiring publishes (ADR 26-12-01-879
 	// §1). nil is undeclared — a bundle from before the field, or one
 	// Discobox did not build — and `wait --until` checks nothing against it.

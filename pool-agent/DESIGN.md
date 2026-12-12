@@ -387,6 +387,36 @@ Docker's 64 MiB, which kills Chromium and Electron renderers on the desktop's
 display. It is a cap, not a reservation, so every sandbox gets the same size. A
 container created before this keeps 64 MiB until it is recreated.
 
+### A box's model tokens
+
+Each sandbox's entry carries `models`: its model tokens as the pool proxy
+counted them, read over the proxy's control API (`GET /usage`,
+`attachModelUsage`) and copied, not differenced, onto this agent's own
+`SandboxModelUsage` (`modelUsageReport`), so the proxy's API and the report's
+contract each have one owner
+([ADR 26-12-01-953](../docs/adr/26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md)
+§§5–6). It holds the proxy's series, the running total per model, the plan
+windows the sandbox's responses reported per secret, and the task: the sums
+since the sandbox's last send.
+
+- **The reads never cost the report.** They share `modelUsageReadTimeout`
+  (10s), on a context of their own inside the report's 30s: when it passes,
+  the rest go without `models` this tick, and the report still carries the
+  pool's CPU, memory, disk and snapshots, which it did not wait on the proxy
+  for before.
+- **A send is the pool's record.** The input route types text into a
+  terminal for `discobox send`; as it relays one that types text
+  (`recordSend`) and the sandbox's agent takes (2xx), the agent writes the
+  time it relayed it to `layout.SandboxLastSend`, in the sandbox's tree beside
+  its mounted subtrees, where the sandbox cannot write it. Keys alone, what an
+  attached person types, and an input the agent refused start no task. A
+  failure to keep it costs the task figure, never the input.
+- **The routes come with the policy.** The control plane sends a sandbox's
+  usage routes (its harness's `usage`) on create and update, and only to an
+  agent that declared `usageRoutes` on its status report; the agent writes
+  them to the proxy's policy file beside the sandbox's sentinels
+  (`proxyagent.SetSandboxUsage`), and they go with its policy.
+
 ### A box's size
 
 A create's `size` is the box's CPU and memory as the control plane resolved
@@ -3436,11 +3466,15 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   lead under a delegation passing it on raw, makes a binding raw.
 - **`policyPublisher` owns the proxy's per-client policy**, merging the
   sentinels and raw sentinels, the restricted sandboxes' egress allow lists,
-  each sandbox's passthrough hosts (ADR 26-10-31-819), and each sandbox's
-  gateways from SecretsFile, and the pool's host trusts.
+  each sandbox's passthrough hosts (ADR 26-10-31-819), each sandbox's
+  gateways, and each sandbox's usage routes (ADR 26-12-01-953 §3) from
+  SecretsFile, and the pool's host trusts.
   They have to be applied together because `ApplyConfig` replaces the whole of
   it, and each publish is one read-and-apply so two that race cannot land an
-  older reading over a newer one.
+  older reading over a newer one. A usage route `modelusage.Normalize` refuses,
+  one in a format from a newer control plane, is left out rather than refusing
+  the publish: usage routes only steer token counting, never what the proxy
+  lets through, so a route this proxy cannot read costs only its count.
 - **A sandbox's egress policy is recorded from create and update**
   ([ADR 26-10-01-032](../docs/adr/26-10-01-032-a-sandboxs-egress-is-denied-when-any-of-its-levels-says-so.md) §5).
   The control plane merges it and sends it on `PoolSandboxCreateRequest.egress`,

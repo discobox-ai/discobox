@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/auditid"
+	"github.com/discobox-ai/discobox/pkg/wsrecord"
 )
 
 const tracerName = "github.com/discobox-ai/discobox/proxy"
@@ -83,6 +84,10 @@ type HTTPEvent struct {
 	// Tunnel is a passthrough CONNECT's record (ADR 26-10-31-819 §4); zero
 	// on every other row.
 	Tunnel Tunnel
+	// UsageFormat is the usage format the client's routes give the request
+	// (ADR 26-12-01-953 §3), "" when none covers it. A response row written
+	// with one is pending until the extractor has read it.
+	UsageFormat string
 }
 
 // A tunnel row's phase (Tunnel.Phase).
@@ -168,11 +173,14 @@ type HTTPExchange struct {
 	// as http_<number> (auditid.ExchangeID): the number is the write order a
 	// cursor reads along, and the prefix is what tells a reader which trail an
 	// ID names.
-	ID             auditid.ExchangeID `gorm:"primaryKey"`
-	CreatedAt      time.Time
+	ID auditid.ExchangeID `gorm:"primaryKey"`
+	// CreatedAt and ClientID together are what a task's usage sums read (taskUsage):
+	// one box's rows from a time on, without scanning the rest of what it
+	// has in retention.
+	CreatedAt      time.Time `gorm:"index:idx_http_exchanges_client_created,priority:2"`
 	EnqueuedAt     time.Time
 	WrittenAt      time.Time
-	ClientID       string `gorm:"index"`
+	ClientID       string `gorm:"index;index:idx_http_exchanges_client_created,priority:1"`
 	ClientSubject  string
 	ClientSerial   string
 	Method         string
@@ -235,6 +243,12 @@ type HTTPExchange struct {
 	// Tunnel is a passthrough tunnel's record. AutoMigrate adds its columns
 	// to a database written before it, whose rows read them as empty.
 	Tunnel Tunnel `gorm:"embedded;embeddedPrefix:tunnel_"`
+	// Usage is the model response's tokens (ADR 26-12-01-953 §2), which the
+	// extractor fills after the row is written. A WebSocket connection's row
+	// carries none of its own: each response it carried is a
+	// WebSocketResponse. AutoMigrate adds the columns to a database written
+	// before them, whose rows read as never read.
+	Usage Usage `gorm:"embedded;embeddedPrefix:usage_"`
 }
 
 // SOCKSConnect is the GORM model for audited SOCKS connections.
@@ -336,6 +350,11 @@ type Recorder struct {
 	handover atomic.Bool
 	// redactor is what each client's trail is kept clean of (SetRedactor).
 	redactor atomic.Pointer[func(clientID string) Redactor]
+	// usage is the usage extractor's state (extract.go).
+	usage *extractor
+	// retention is how long the age sweep keeps a record (ConfigureRetention),
+	// zero for no age sweep. Set before the proxy serves and only read after.
+	retention time.Duration
 	// pools owns the database handle db borrows. Close releases it: without
 	// that the connection outlives the recorder, which on Linux merely leaks
 	// and on Windows makes the database file undeletable for the life of the
@@ -433,6 +452,24 @@ func (r *Recorder) ConfigureBodySpool(dir string) {
 	r.bodyDir = dir
 }
 
+// ConfigureRetention sets how long the age sweep keeps a record, zero for no
+// age sweep. The usage extractor reads nothing older again (readRecording).
+func (r *Recorder) ConfigureRetention(retention time.Duration) {
+	if r == nil {
+		return
+	}
+	r.retention = retention
+}
+
+// retainedFrom is the oldest a record the age sweep has not taken can be;
+// zero when nothing is swept by age.
+func (r *Recorder) retainedFrom() time.Time {
+	if r.retention <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(-r.retention)
+}
+
 // ConfigureUnaudited sets the clients whose traffic is kept out of the trail
 // altogether. A client ID is the proxy's reading of the certificate the client
 // presented, never anything the request says, so no other client can claim
@@ -453,7 +490,11 @@ func (r *Recorder) records(clientID string) bool {
 }
 
 // BeginUpgradeStream starts asynchronous raw upgraded-stream spooling.
-func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions string) (*StreamRecord, *StreamSession, error) {
+//
+// usageFormat is the usage format the connection's route gives it, "" for
+// none: each message its server sends that could end a response is handed to
+// the usage extractor as it is written (ADR 26-12-01-953 §2).
+func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions, usageFormat string) (*StreamRecord, *StreamSession, error) {
 	if !r.records(clientID) || r.streamDir == "" {
 		return nil, nil, nil
 	}
@@ -466,6 +507,14 @@ func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions string) 
 	}
 	session.onClose = r.trackSpool(record.File, session)
 	session.onWrite = r.addSpoolBytes
+	if usageFormat != "" && session.websocket {
+		sessionID := record.SessionID
+		session.onMessage = func(position int64, message wsrecord.Record) {
+			if message.Direction == wsrecord.ServerToClient {
+				r.offerMessage(usageMessage{clientID: clientID, sessionID: sessionID, format: usageFormat, position: position, record: message})
+			}
+		}
+	}
 	go session.run()
 	return record, session, nil
 }
@@ -500,7 +549,8 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 	// Only adding what this schema has: a proxy draining beside this one
 	// (ADR 26-11-26-536 §3) still writes with its own, so what this one
 	// retires is dropped later (DropRetiredColumns).
-	if err := pools.Write.WithContext(ctx).AutoMigrate(&HTTPExchange{}, &SOCKSConnect{}, &DNSQuery{}, &HandoverPurge{}); err != nil {
+	if err := pools.Write.WithContext(ctx).AutoMigrate(&HTTPExchange{}, &SOCKSConnect{}, &DNSQuery{}, &HandoverPurge{},
+		&WebSocketResponse{}, &UsageRollup{}, &UsageSeries{}, &PlanObservation{}); err != nil {
 		_ = pools.Close()
 		return nil, err
 	}
@@ -512,6 +562,7 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		ch:         make(chan any, queueSize),
 		dnsCh:      make(chan any, queueSize),
 		done:       make(chan struct{}),
+		usage:      newExtractor(),
 	}
 	r.wg.Add(1)
 	go r.run()
@@ -732,6 +783,10 @@ func (r *Recorder) Close() error {
 	if r == nil || !r.enabled {
 		return nil
 	}
+	// The extractor first: its changes go through the writer, which must
+	// still be there to apply them. A record it has not read stays pending
+	// for the next proxy's pass.
+	r.StopUsage()
 	if r.closed.Swap(true) {
 		return nil
 	}
@@ -793,8 +848,11 @@ const writeBatchMax = 256
 // run is the recorder's one writer. It takes everything queued and writes the
 // rows in one transaction per batch, in queue order, so a burst costs one
 // commit, and one wait for the write lock, rather than one per row (#2263). A
-// purge or the end of a handover is a barrier: the rows queued before it are
-// committed first, and it runs before anything queued after it.
+// purge, the end of a handover, or the usage extractor's change (usageWrite)
+// is a barrier: the rows queued before it are committed first, and it runs
+// before anything queued after it. A usage change has its own transaction, so
+// one that fails rolls back no row, and it may add the responses of a
+// connection whose own row was among those committed before it.
 func (r *Recorder) run() {
 	defer r.wg.Done()
 	defer close(r.done)
@@ -818,6 +876,14 @@ func (r *Recorder) run() {
 			continue
 		}
 		if r.dropPurged(event) {
+			continue
+		}
+		// The extractor's change to records already written runs in its own
+		// transaction, after the rows gathered before it: it may add the
+		// responses of a connection whose own row is among them.
+		if write, ok := event.(usageWrite); ok {
+			rows = r.writeRows(rows)
+			r.applyUsage(write)
 			continue
 		}
 		if rows = append(rows, event); len(rows) >= writeBatchMax {
@@ -894,11 +960,13 @@ func (r *Recorder) writeRows(rows []any) []any {
 	_, span := tracer().Start(context.Background(), "proxy.audit.commit", trace.WithAttributes(attribute.Int("proxy.audit.rows", len(rows))))
 	defer span.End()
 	var err error
+	var pending []usageJob
 	refused := false
 	for attempt := 1; attempt <= writeBatchAttempts && !refused; attempt++ {
+		pending = pending[:0]
 		err = r.db.Transaction(func(tx *gorm.DB) error {
 			for _, row := range rows {
-				if err := r.insert(tx, row); err != nil {
+				if err := r.insert(tx, row, &pending); err != nil {
 					refused = true
 					return err
 				}
@@ -906,6 +974,7 @@ func (r *Recorder) writeRows(rows []any) []any {
 			return nil
 		})
 		if err == nil {
+			r.offerUsage(pending)
 			clear(rows)
 			return rows[:0]
 		}
@@ -914,11 +983,13 @@ func (r *Recorder) writeRows(rows []any) []any {
 	recordError(span, err)
 	if refused {
 		span.SetAttributes(attribute.Bool("proxy.audit.rows_one_by_one", true))
+		pending = pending[:0]
 		for _, row := range rows {
-			if r.insert(r.db, row) != nil {
+			if r.insert(r.db, row, &pending) != nil {
 				r.lost(row)
 			}
 		}
+		r.offerUsage(pending)
 	} else {
 		for _, row := range rows {
 			r.lost(row)
@@ -926,6 +997,14 @@ func (r *Recorder) writeRows(rows []any) []any {
 	}
 	clear(rows)
 	return rows[:0]
+}
+
+// offerUsage queues the usage reads of rows now committed. One that does not
+// fit stays pending for the extractor's next pass.
+func (r *Recorder) offerUsage(jobs []usageJob) {
+	for _, job := range jobs {
+		r.usage.offer(job)
+	}
 }
 
 // lost counts a row the database never took as dropped, against the pool and
@@ -945,14 +1024,16 @@ func (r *Recorder) lost(event any) {
 }
 
 // insert writes one HTTP, SOCKS or DNS row through db: the recorder's write
-// handle, or a batch's transaction on it.
-func (r *Recorder) insert(db *gorm.DB, event any) error {
+// handle, or a batch's transaction on it. An HTTP row a provider's response
+// left pending a usage read adds its read to pending, which the caller queues
+// once the row is committed.
+func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 	var err error
 	switch e := event.(type) {
 	case HTTPEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
 		writtenAt := time.Now().UTC()
-		err = db.Create(&HTTPExchange{
+		row := &HTTPExchange{
 			CreatedAt:           nonZeroTime(e.Time),
 			EnqueuedAt:          nonZeroTime(e.EnqueuedAt),
 			WrittenAt:           writtenAt,
@@ -1000,9 +1081,16 @@ func (r *Recorder) insert(db *gorm.DB, event any) error {
 			StreamDroppedChunks: e.StreamDroppedChunks,
 			StreamDroppedBytes:  e.StreamDroppedBytes,
 			Tunnel:              e.Tunnel,
-		}).Error
+			Usage:               pendingUsage(e),
+		}
+		err = db.Create(row).Error
 		recordError(span, err)
 		span.End()
+		if err == nil && row.Usage.State == UsageStatePending {
+			// Queued for reading once the row is committed: a batch
+			// that never commits never writes it.
+			*pending = append(*pending, usageJob{exchange: row.ID})
+		}
 	case SOCKSEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
 		writtenAt := time.Now().UTC()
@@ -1041,6 +1129,16 @@ func (r *Recorder) insert(db *gorm.DB, event any) error {
 		span.End()
 	}
 	return err
+}
+
+// pendingUsage is a new row's usage: pending, in the format its route gives
+// it, for a response a provider sent; nothing for any other row.
+func pendingUsage(e HTTPEvent) Usage {
+	// An upgrade an inspection ended still carried what it carried before.
+	if e.UsageFormat == "" || e.Status == 0 || (e.Blocked && !e.Upgrade) {
+		return Usage{}
+	}
+	return Usage{State: UsageStatePending, Format: e.UsageFormat}
 }
 
 func tracer() trace.Tracer {

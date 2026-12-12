@@ -87,7 +87,9 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 // SOURCE is where each was cut from, the one column telling two discoboxes of
 // a name apart in a list that crosses directories.
 //
-// DISK is what each holds on its pool's disk (sandboxDiskColumn).
+// DISK is what each holds on its pool's disk (sandboxDiskColumn), and TOKENS
+// and TASK the model tokens its pool's proxy counted, in all and since its
+// latest send (sandboxTokensColumn).
 func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, serverOf map[string]string) error {
 	sandboxes = sortedByRecency(sandboxes, func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt })
 	if a.quiet {
@@ -112,7 +114,7 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 	if serverOf != nil {
 		header = append(header, "SERVER")
 	}
-	header = append(header, "STATE", "AGENT", "ACTIVITY", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
+	header = append(header, "STATE", "AGENT", "ACTIVITY", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "TOKENS", "TASK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
 	fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, sandbox := range sandboxes {
 		git := sandboxGitStatus(sandbox)
@@ -121,7 +123,7 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 			fmt.Fprintf(tw, "%s\t", serverOf[sandbox.ID])
 		}
 		message, _ := sandboxErrorColumn(sandbox)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			sandboxDisplayState(sandbox),
 			programStatusColumn(sandbox),
 			truncateTableValue(sandboxActivityColumn(sandbox), sandboxActivityColumnWidth),
@@ -130,6 +132,8 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 			git.changes(sandboxSpawnCommit(sandbox)),
 			git.diffColumn(),
 			sandboxDiskColumn(sandbox),
+			sandboxTokensColumn(sandbox),
+			sandboxTaskColumn(sandbox),
 			sandboxUpgradeState(sandbox),
 			truncateTableValue(sandboxTagsColumn(sandbox), 40),
 			truncateTableValue(message, 80),
@@ -995,6 +999,11 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 		// is one that will expire and stay expired.
 		fmt.Fprintf(tw, "REFRESHABLE\t%t\n", oauth.Refreshable.Or(false))
 	}
+	// The account's plan windows, as the newest response that spent the
+	// secret reported them.
+	if _, ok := secret.PlanUsage.Get(); ok {
+		fmt.Fprintf(tw, "PLAN USAGE\t%s\n", secretPlanColumn(*secret, time.Now()))
+	}
 	// A token's lifetime and how it is renewed (ADR 26-09-25-122): the
 	// command is advice to whoever renews it, shown as they would type it.
 	if command, ok := secret.RefreshCommand.Get(); ok && len(command) > 0 {
@@ -1020,14 +1029,16 @@ func (a *App) writeSecrets(cmd *cobra.Command, secrets []apimodel.Secret) error 
 		return writeJSON(cmd.OutOrStdout(), map[string]any{"secrets": secrets})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tUPDATED")
+	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tPLAN USAGE\tUPDATED")
+	now := time.Now()
 	for _, secret := range secrets {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			secret.ID,
 			secret.Name,
 			secret.Type,
 			routesText(secret.Routes.Or(nil)),
 			formatBindingLimit(secret.MaxBindingTTLSeconds),
+			secretPlanColumn(secret, now),
 			formatTime(secret.UpdatedAt),
 		)
 	}

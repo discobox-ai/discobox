@@ -59,6 +59,8 @@ COPY harness ./harness
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/imagecache ./pkg/imagecache
+COPY pkg/modelusage ./pkg/modelusage
+COPY pkg/sse ./pkg/sse
 COPY internal/filelock ./internal/filelock
 COPY pkg/layout ./pkg/layout
 COPY pkg/platform ./pkg/platform

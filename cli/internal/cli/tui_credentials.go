@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/internal/hostid"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -481,6 +482,9 @@ func (d *apiDataSource) Secrets(ctx context.Context, server string) ([]tui.Secre
 		row.ValueTTL = time.Duration(s.TtlSeconds.Or(0)) * time.Second
 		if staleAt, ok := s.StaleAt.Get(); ok {
 			row.StaleAt = staleAt
+		}
+		if plan, ok := tuiSecretPlan(s); ok {
+			row.Plan = &plan
 		}
 		out = append(out, row)
 	}
@@ -1061,4 +1065,20 @@ func (d *apiDataSource) DenyAPIAccessRequest(ctx context.Context, server, reques
 		return checkDenyMessageKept(ctx, source.client, source.projectID, deniedAPIAccessRequest, requestID)
 	}
 	return nil
+}
+
+// tuiSecretPlan is a secret's plan windows for the console, false when no
+// response that spent it reported any.
+func tuiSecretPlan(secret apimodel.Secret) (tui.SecretPlan, bool) {
+	plan, ok := secret.PlanUsage.Get()
+	if !ok || len(plan.Windows) == 0 {
+		return tui.SecretPlan{}, false
+	}
+	out := tui.SecretPlan{ObservedAt: plan.ObservedAt}
+	for _, window := range plan.Windows {
+		out.Windows = append(out.Windows, modelusage.PlanWindow{
+			Name: window.Name, Utilization: window.Utilization, ResetsAt: window.ResetsAt.Or(time.Time{}), Status: window.Status.Or(""),
+		})
+	}
+	return out, true
 }

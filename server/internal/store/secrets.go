@@ -635,6 +635,9 @@ func (s *Store) DeleteSecret(ctx context.Context, projectID, secretID string) er
 		if err := txStore.clearSecretRejections(tx, projectID, secretID); err != nil {
 			return err
 		}
+		if err := tx.Where("secret_id = ?", secretID).Delete(&model.SecretPlanObservation{}).Error; err != nil {
+			return err
+		}
 		return tx.Delete(sec).Error
 	})
 }
