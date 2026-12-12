@@ -434,3 +434,80 @@ func TestRexAttachResendsAFailedWrite(t *testing.T) {
 		}
 	}
 }
+
+// Input a client holds as unacknowledged across an agent restart reaches the
+// program once, and what was acknowledged is not typed again: a restarted
+// agent continues the host its client was resuming with.
+func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
+	// The second write fails, standing for one the restart cut off.
+	rex := &fakeRex{ready: true, writeErrs: []error{nil, rexexec.ErrNotUp}}
+	before, units := newRexManager(t, rex)
+	exec := startRex(t, before)
+	after, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace", RuntimeDir: before.runtimeDir, Units: units, Rex: rex,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dials atomic.Int32
+	dial := func(context.Context) (execstream.Conn, error) {
+		manager := before
+		if dials.Add(1) > 1 {
+			manager = after
+		}
+		client, server := net.Pipe()
+		t.Cleanup(func() { _ = client.Close() })
+		attach := manager.newRexAttach(t.Context(), exec)
+		go func() {
+			defer attach.close()
+			_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
+		}()
+		return shimruntime.FrameConn(client, bufio.NewReadWriter(bufio.NewReader(client), bufio.NewWriter(client))), nil
+	}
+	physical, _ := dial(t.Context())
+	conn, err := resume.New(t.Context(), physical, resume.Options{Dial: dial})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	go func() {
+		for {
+			if _, err := conn.ReadFrame(); err != nil {
+				return
+			}
+		}
+	}()
+	// The first frame ends with half a character, held over the restart.
+	for _, payload := range []string{"one\xc3", "\xa9two"} {
+		if err := conn.WriteFrame(frame.Input, []byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"one", "étwo"}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		rex.mu.Lock()
+		written := slices.Clone(rex.written)
+		rex.mu.Unlock()
+		if slices.Equal(written, want) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("written %q, want %q", written, want)
+		}
+	}
+	// A run since replaced does not write over the current one's state.
+	current, err := os.ReadFile(after.rexRunPath(exec.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.newRexRun(exec.ID, "replaced")
+	if now, err := os.ReadFile(after.rexRunPath(exec.ID)); err != nil || string(now) != string(current) {
+		t.Errorf("attach state after a replaced run's save: %s, %v", now, err)
+	}
+	if err := after.Delete(t.Context(), exec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(after.rexRunPath(exec.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a deleted exec's attach state: %v", err)
+	}
+}

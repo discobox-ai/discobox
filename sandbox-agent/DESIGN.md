@@ -441,6 +441,14 @@ sequenceDiagram
   wins. **Signal** goes to the launcher on the run's socket, which signals
   the terminal's foreground group. One that cannot be delivered is recorded on
   the run and leaves the client attached.
+- **Across an agent restart.** The program lives on, so what a client was
+  told arrived does too: each run's resume host (its instance and each
+  session's applied position, saved before the acknowledgement) and a held
+  character are kept in the runtime directory (`<exec>.attach`). A client that
+  reconnects resumes and sends what was not acknowledged, as with a shim. Input
+  rex took just before the agent stopped, and not yet saved, is typed twice.
+  A save that fails removes the file. The next agent then starts a new host,
+  because one behind what the clients have discarded would reject them.
 - **The end.** An attach sends `Exit` once the run's record has its exit and
   its data connection has been quiet. A run that was lost, deleted, or
   relaunched closes the attach without one, as a shim that goes away does.

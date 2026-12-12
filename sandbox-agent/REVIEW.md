@@ -594,6 +594,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
 - **A write rex has been sent is not timed out short.** A timeout leaves
   unknown whether it arrived, and every resend behind a slow rex is queued too,
   so the program reads it many times.
+- **What an attach acknowledges must outlive the agent.** A rex run lives
+  through an agent restart, and the agent is its resume host: anything a
+  client was told arrived, or that resuming needs, goes in the run's kept
+  state (`rexRunState`) before the acknowledgement. State held only in memory
+  drops a client's buffered input at every restart. Kept state that has fallen
+  behind is worse than none, because the host rejects its clients for good, so
+  a failed save removes it.
 - **What rex does with a terminal's output, a client must not do again.**
   rex answers terminal queries and still sends them on. Every byte an attach
   sends a client, the rendered snapshot and its continuation included, goes

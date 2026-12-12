@@ -4,10 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,10 +60,16 @@ const (
 )
 
 // rexRun is what the attaches to one run on rex share, and outlives each of
-// them: what a client that reconnects must find as it left it.
+// them: what a client that reconnects must find as it left it. What a client
+// was told arrived outlives the agent too, kept beside the run's record
+// (rexRunState), as a shim outlives it.
 type rexRun struct {
 	// resume holds each logical session's applied input position.
 	resume *resume.Server
+	// held is partial as it is kept, under a lock of its own: a write can
+	// hold mu for as long as rex takes.
+	heldMu sync.Mutex
+	held   []byte
 
 	// mu orders the run's input.
 	mu sync.Mutex
@@ -72,6 +81,53 @@ type rexRun struct {
 	// it had been typed, so that the frame sent again does not type that twice.
 	failed []byte
 	typed  int
+}
+
+// rexRunState is a rexRun as it is kept, in the runtime directory.
+type rexRunState struct {
+	// Unit is the run's: an exec's next run starts with none of this.
+	Unit    string       `json:"unit"`
+	Resume  resume.State `json:"resume"`
+	Partial []byte       `json:"partial,omitempty"`
+}
+
+func (m *Manager) rexRunPath(id string) string {
+	// Not .json, which the exec records are read and watched by.
+	return filepath.Join(m.runtimeDir, safeName(id)+".attach")
+}
+
+// newRexRun is the run of an exec, continuing what an agent before this one
+// kept of it.
+func (m *Manager) newRexRun(id, unit string) *rexRun {
+	path := m.rexRunPath(id)
+	var kept rexRunState
+	if data, err := readRuntimeFile(path); err == nil {
+		if err := json.Unmarshal(data, &kept); err != nil || kept.Unit != unit {
+			kept = rexRunState{}
+		}
+	}
+	run := &rexRun{partial: kept.Partial, held: kept.Partial}
+	run.resume = resume.NewKeptServer(kept.Resume, func(state resume.State) {
+		// A deleted exec keeps nothing, and a run it has replaced does not
+		// write over the file of the one now running.
+		if exec, ok := m.readRuntime(id); !ok || unitBaseName(exec.Unit) != unit {
+			return
+		}
+		run.heldMu.Lock()
+		partial := run.held
+		run.heldMu.Unlock()
+		data, err := json.Marshal(rexRunState{Unit: unit, Resume: state, Partial: partial})
+		if err == nil {
+			err = writeRuntimeData(path, data)
+		}
+		if err != nil {
+			// A file left behind the clients would have the next agent reject
+			// them for good; with none, it starts a new host and they go on.
+			_ = os.Remove(path)
+			slog.Warn("keep a rex run's attach state; an agent restart would drop unacknowledged input", "execID", id, "error", err)
+		}
+	})
+	return run
 }
 
 // rexAttach is one client's attach to a run on rex.
@@ -121,7 +177,7 @@ func (m *Manager) newRexAttach(ctx context.Context, exec Exec) *rexAttach {
 	m.recordsMu.Lock()
 	run := m.rexRuns[a.unit]
 	if run == nil {
-		run = &rexRun{resume: resume.NewServer()}
+		run = m.newRexRun(a.id, a.unit)
 		m.rexRuns[a.unit] = run
 	}
 	a.run = run
@@ -549,6 +605,10 @@ func (a *rexAttach) input(payload []byte) error {
 		sent = end
 	}
 	a.run.partial, a.run.failed, a.run.typed = rest, nil, 0
+	// Kept with the position this frame is acknowledged at.
+	a.run.heldMu.Lock()
+	a.run.held = rest
+	a.run.heldMu.Unlock()
 	return nil
 }
 
