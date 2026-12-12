@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	sddbus "github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
+
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 )
 
 // unitPattern matches every generation of every exec unit, for the one call
@@ -287,6 +290,42 @@ func (r *SystemdRunner) Adopt(ctx context.Context, req AdoptRequest) error {
 		sddbus.Property{Name: "SendSIGHUP", Value: godbus.MakeVariant(true)},
 		sddbus.Property{Name: "TimeoutStopUSec", Value: godbus.MakeVariant(uint64(scopeStopGrace / time.Microsecond))},
 	)
+	job := make(chan string, 1)
+	if _, err := conn.StartTransientUnitContext(ctx, name, "fail", props, job); err != nil {
+		return fmt.Errorf("start %s: %w", name, err)
+	}
+	select {
+	case result := <-job:
+		if result != "done" {
+			return fmt.Errorf("start %s: job %s", name, result)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Contain starts a scope of its own around a process the agent started, in
+// the workload: named for what it is and its pid, bound to the agent's unit,
+// with an exec unit's out-of-memory policy (ADR 26-12-12-200 §2).
+func (r *SystemdRunner) Contain(ctx context.Context, req ContainRequest) error {
+	if req.PID <= 0 || strings.TrimSpace(req.Name) == "" {
+		return fmt.Errorf("contain: a pid and a name are required")
+	}
+	conn, err := r.connection(ctx)
+	if err != nil {
+		return err
+	}
+	pid := strconv.Itoa(req.PID)
+	name := "discobox-" + req.Name + "-" + pid + scopeType
+	props := []sddbus.Property{
+		sddbus.PropDescription("Discobox " + req.Name + " " + pid),
+		sddbus.PropSlice(UnitSlice),
+		sddbus.PropPids(uint32(req.PID)),
+		sddbus.PropBindsTo(agentlayer.AgentServiceUnit),
+		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
+		{Name: "OOMPolicy", Value: godbus.MakeVariant("continue")},
+	}
 	job := make(chan string, 1)
 	if _, err := conn.StartTransientUnitContext(ctx, name, "fail", props, job); err != nil {
 		return fmt.Errorf("start %s: %w", name, err)

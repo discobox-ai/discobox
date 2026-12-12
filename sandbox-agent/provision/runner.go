@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
 // Result is what became of one step in a run.
@@ -65,6 +66,10 @@ type Runner struct {
 	// Command runs the scripts and the system's tools (systemctl, groupadd,
 	// apt-get); nil runs them as processes.
 	Command Command
+	// Contain puts a command the runner started in the box's workload, a
+	// scope of its own (execs.UnitManager.Contain); nil leaves it where the
+	// runner is, as a runner outside the agent, or a test's, is.
+	Contain func(context.Context, int) error
 	// Fetch is how a download step reads a URL; nil is HTTP through the
 	// environment's proxy.
 	Fetch Fetch
@@ -134,6 +139,9 @@ type Options struct {
 	// — no step, no check, no restart, no placeholder — and every other
 	// feature runs as at boot. It is never part of a configuration plan.
 	Retry bool `yaml:"-"`
+	// Contain is the Runner's: what puts a command it starts in the box's
+	// workload. Nil, outside the agent, leaves it where it is.
+	Contain func(context.Context, int) error `yaml:"-"`
 }
 
 // featurePlan is what a run does with one feature.
@@ -968,16 +976,23 @@ func (r *Runner) command(ctx context.Context, out Output, dir string, env []stri
 	if r.Command != nil {
 		return r.Command(ctx, out, dir, env, name, args...)
 	}
-	return runCommand(ctx, out, dir, env, name, args...)
+	return runCommand(ctx, r.Contain, out, dir, env, name, args...)
 }
 
-func runCommand(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error {
+// runCommand runs a command, put in the workload with contain when there is
+// one (workload.Start).
+func runCommand(ctx context.Context, contain func(context.Context, int) error, out Output, dir string, env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	drain, err := commandOutput(cmd, out)
 	if err == nil {
-		err = cmd.Run()
+		// A feature's step runs the box's code: the workload's cap covers
+		// it, not the agent's reserve (ADR 26-12-12-200 §2).
+		err = workload.Start(ctx, cmd, contain, slog.Default())
+	}
+	if err == nil {
+		err = cmd.Wait()
 	}
 	drain()
 	if err != nil {

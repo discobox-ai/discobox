@@ -140,6 +140,10 @@ type Config struct {
 	// (ADR 26-11-11-560 §§1, 5). nil, as on a box with no provisioning,
 	// answers the reprovision route with a conflict.
 	Reprovision func() provisionspec.Status
+	// WorkloadCap is the cap the binary set on the box's workload when it
+	// started (workload.Apply), which an out-of-memory kill at it reports as
+	// its limit; zero is none.
+	WorkloadCap int64
 	// TLS is the keypair the agent serves its API over TLS alone with, as its
 	// pool reaches it (ADR 26-10-29-481 §3). nil serves plain HTTP alone.
 	TLS *agenttls.Keypair
@@ -460,7 +464,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		slog.Default().Warn("sandbox agent files API disabled", "error", err)
 		fileService = nil
 	}
-	oomKills := oomwatch.New(oomwatch.Config{Logger: slog.Default()})
+	oomKills := oomwatch.New(oomwatch.Config{Logger: slog.Default(), WorkloadCap: cfg.WorkloadCap})
 	handler := &handler{
 		identity:          cfg.Identity,
 		terminals:         manager,

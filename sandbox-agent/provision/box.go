@@ -76,6 +76,7 @@ func Apply(ctx context.Context, logger *slog.Logger, tracker *Tracker, trees []s
 		Tracker:      tracker,
 		Logger:       logger,
 		Booted:       booted(),
+		Contain:      options.Contain,
 	}
 	if self, err := os.Executable(); err == nil {
 		runner.Self = self

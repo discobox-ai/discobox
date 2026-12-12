@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
 // OnceRequest is one command to run to completion, outside the exec machinery:
@@ -109,7 +112,15 @@ func (m *Manager) RunOnce(ctx context.Context, req OnceRequest) ([]byte, error) 
 	stdout := &boundedBuffer{limit: req.MaxOutput}
 	stderr := &boundedBuffer{limit: oneShotMaxStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
+	// It runs the box's code, a harness's hook among it: the workload's cap
+	// covers it, not the agent's reserve (ADR 26-12-12-200 §2).
+	contain := func(ctx context.Context, pid int) error {
+		return m.units.Contain(ctx, ContainRequest{PID: pid, Name: "once"})
+	}
+	if err := workload.Start(ctx, cmd, contain, slog.Default()); err != nil {
+		return nil, &OnceFailure{Program: req.Command[0], Err: err, Stderr: oneLine(stderr.buf.String())}
+	}
+	if err := cmd.Wait(); err != nil {
 		return nil, &OnceFailure{Program: req.Command[0], Err: err, Stderr: oneLine(stderr.buf.String())}
 	}
 	if stdout.over {

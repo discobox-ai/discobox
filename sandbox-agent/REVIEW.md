@@ -1439,3 +1439,40 @@ user waits on every single start.
   does not, so a box on a laptop that has slept reads every line as older
   than itself. Read the log from where it stands (`Seek` to its end) instead
   of filtering its backlog by time.
+
+## The workload's cap
+
+- **What the agent starts that runs the box's code goes through
+  `workload.Start`.** A command a repository, a feature, a harness or the
+  person wrote, started as the agent's child, is otherwise in
+  `discobox.slice`: outside the cap, using the reserve the agent needs to
+  answer its pool (ADR 26-12-12-200 §2). An exec, which systemd starts, is
+  already in the workload. Only the agent's own short tool calls stay its
+  children.
+- **Put a process in a scope before its program runs, never after.** A
+  transient scope's `PIDs=` moves only the process named: whatever it forked
+  before the scope's job finished stays in the agent's group for good, and
+  the D-Bus round trip is slowest under the memory pressure the cap is for.
+  `workload.Start` holds the program behind a stub until the scope has it, as
+  rex's launcher is adopted before its program starts. The first version
+  contained the process after `cmd.Start`.
+- **The hold changes nothing the program is given.** Its argv (argv[0]
+  included), environment, directory, credentials and descriptors are what
+  `cmd.Start` would give it, and a failed exec is `Start`'s error. A shell
+  stub broke all of it: dash drops environment names that are not
+  identifiers, sets `PWD`, runs a file with no interpreter line as a script,
+  and turns an exec error into exit 127.
+- **Report the limit the kernel holds, not the one systemd accepted.**
+  systemd accepts `MemoryMax` on a slice whose group has no memory
+  controller, and writes nothing; and a limit set by an earlier start of the
+  agent stays until reboot. `workload.Apply` reads `memory.max` back.
+- **A unit that serves the agent names `discobox.slice`; one that serves
+  terminals, `discobox-terminals.slice`; anything else names no slice.** A
+  unit that names another slice is outside the cap, and one of a person's
+  runs (an exec unit or a run scope) never does (§6).
+- **Of the units and drop-ins discobox ships, only the agent's sets
+  `OOMScoreAdjust` below 0.** What a protected unit starts inherits its
+  score, so the global out-of-memory killer would never choose it; the agent
+  takes its score off its children (`workload.Unprotect`, `workload.Start`).
+  `dbus.service` (-900) and `systemd-journald.service` (-250) keep their
+  distribution units' own scores, and start no one's code.
