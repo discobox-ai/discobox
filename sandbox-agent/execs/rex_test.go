@@ -40,6 +40,11 @@ type fakeRex struct {
 	open func(context.Context, rexexec.RunRef) (*rexexec.RunData, error)
 	// done is closed by a test to end the run.
 	done chan struct{}
+	// launched delivers the launch's data stream to an attach made before
+	// the start; nil never does.
+	launched chan rexexec.DataBlock
+	// signalErr fails each signal.
+	signalErr error
 	// written is an attach's input, and writeErrs fail its writes in turn,
 	// before any succeeds.
 	written   []string
@@ -122,7 +127,7 @@ func (f *fakeRex) Await(context.Context, rexexec.RunRef, shimruntime.Await) (shi
 
 func (f *fakeRex) Live(rexexec.RunRef) rexexec.Live { return rexexec.Live{Title: "live title"} }
 
-func (f *fakeRex) AwaitData(string) (<-chan rexexec.DataBlock, func()) { return nil, func() {} }
+func (f *fakeRex) AwaitData(string) (<-chan rexexec.DataBlock, func()) { return f.launched, func() {} }
 
 func (f *fakeRex) OpenData(ctx context.Context, ref rexexec.RunRef) (*rexexec.RunData, error) {
 	if f.open == nil {
@@ -152,7 +157,7 @@ func (f *fakeRex) Write(_ context.Context, _ rexexec.RunRef, text string) error 
 func (f *fakeRex) Resize(context.Context, rexexec.RunRef, uint16, uint16) error { return nil }
 
 func (f *fakeRex) Signal(context.Context, rexexec.RunRef, string) (procio.Delivery, error) {
-	return procio.Delivery{}, nil
+	return procio.Delivery{}, f.signalErr
 }
 
 func (f *fakeRex) CloseBlock(unit, block string, _ time.Duration) {
