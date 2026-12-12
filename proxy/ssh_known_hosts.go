@@ -21,9 +21,9 @@ import (
 // 26-12-02-744 §5): the first key a remote shows for a host and port is
 // recorded, and a different one later is refused, as OpenSSH's accept-new.
 // It is kept in an OpenSSH known_hosts file when path is set, which two
-// proxies of the pool share across a handover: a host the memory does not
-// hold is read from the file again before it is recorded, and a line is only
-// ever appended, and synced before the key it records is trusted.
+// proxies of the pool share across a handover: a key the memory does not
+// hold is checked against the file read again, and a line is only ever
+// appended, and synced before the key it records is trusted.
 type sshKnownHosts struct {
 	path string
 	mu   sync.Mutex
@@ -74,16 +74,23 @@ func (k *sshKnownHosts) load() error {
 			keys[host] = appendKey(keys[host], key)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read SSH known hosts: %w", err)
+	}
 	k.keys = keys
 	return nil
 }
 
 // algorithms are the host key algorithms of the keys recorded for address,
 // so the remote is asked for a key of a type the record can check; nil when
-// none is recorded, which leaves the client's own preference.
+// none is recorded, which leaves the client's own preference. It reads the
+// file again first, so a line an operator removed for a remote whose key
+// changed no longer holds the remote to the old key's type; a file it cannot
+// read leaves what memory holds, and check, which reads it too, refuses.
 func (k *sshKnownHosts) algorithms(address string) []string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	_ = k.load()
 	var algorithms []string
 	for _, key := range k.keys[knownhosts.Normalize(address)] {
 		algorithms = append(algorithms, hostKeyAlgorithms(key.Type())...)
@@ -126,6 +133,11 @@ func hostKeyAlgorithms(keyType string) []string {
 // check records key for address when nothing is recorded for it, and
 // otherwise reports whether it is one of the keys recorded.
 //
+// Any answer but a match in memory reads the file again first: another proxy
+// of the pool may have recorded the host since this one read it, and an
+// operator may have removed a line for a remote whose key changed, which must
+// take effect on the next connect rather than at a restart.
+//
 // A host certificate is checked by the key it certifies, as OpenSSH's
 // accept-new records plain keys only: a remote whose certificate is reissued
 // keeps its key, and the record still matches it.
@@ -134,20 +146,16 @@ func (k *sshKnownHosts) check(address string, key ssh.PublicKey) (sshHostVerdict
 	host := knownhosts.Normalize(address)
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if len(k.keys[host]) == 0 {
-		// Another proxy of the pool may have recorded it since this one read
-		// the file.
-		if err := k.load(); err != nil {
-			return sshHostRefused, err
-		}
+	if k.holds(host, key) {
+		return sshHostMatched, nil
 	}
-	recorded := k.keys[host]
-	for _, known := range recorded {
-		if bytes.Equal(known.Marshal(), key.Marshal()) {
-			return sshHostMatched, nil
-		}
+	if err := k.load(); err != nil {
+		return sshHostRefused, err
 	}
-	if len(recorded) > 0 {
+	if k.holds(host, key) {
+		return sshHostMatched, nil
+	}
+	if recorded := k.keys[host]; len(recorded) > 0 {
 		return sshHostRefused, fmt.Errorf("the host key of %s is not the one this pool recorded for it (%s); it may have changed, or something else answered",
 			address, ssh.FingerprintSHA256(recorded[0]))
 	}
@@ -158,6 +166,16 @@ func (k *sshKnownHosts) check(address string, key ssh.PublicKey) (sshHostVerdict
 	}
 	k.keys[host] = appendKey(k.keys[host], key)
 	return sshHostRecorded, nil
+}
+
+// holds reports whether key is one recorded for host. The caller holds k.mu.
+func (k *sshKnownHosts) holds(host string, key ssh.PublicKey) bool {
+	for _, known := range k.keys[host] {
+		if bytes.Equal(known.Marshal(), key.Marshal()) {
+			return true
+		}
+	}
+	return false
 }
 
 // appendLine appends one line to the record and syncs it before the key is
