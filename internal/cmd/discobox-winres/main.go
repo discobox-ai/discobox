@@ -4,7 +4,9 @@
 // A Go binary has no VS_VERSIONINFO resource, and the -X linker flag that
 // stamps version.Version is invisible to Windows: Get-Command, Explorer's
 // Details tab, and anything else that asks the file rather than the program
-// see 0.0.0.0. The resource has to be linked in, which Go does for any
+// see 0.0.0.0, and Windows Defender Firewall's prompt says "Publisher: Unknown"
+// because it reads the publisher from the resource, not the signature. The
+// resource has to be linked in, which Go does for any
 // *_windows_<arch>.syso object in the main package's directory.
 //
 //	discobox-winres write -version v1.2.3 -arch amd64 \
@@ -37,7 +39,18 @@ import (
 	winversion "github.com/tc-hib/winres/version"
 )
 
-const productName = "Discobox"
+const (
+	productName = "Discobox"
+	// companyName is the publisher Windows names wherever it reads the file
+	// rather than its signature: Windows Defender Firewall's prompt, Explorer's
+	// Details tab, Task Manager. Without it the firewall prompt says "Publisher:
+	// Unknown" even on a signed executable. It is the publisher winget's
+	// manifest names too (scripts/winget-manifests.sh). Nothing checks it
+	// against the signing certificate's subject: a build nobody signs carries
+	// it as well.
+	companyName    = "Obot AI, Inc"
+	legalCopyright = "Copyright © Obot AI, Inc"
+)
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -118,8 +131,14 @@ func runVerify(args []string) error {
 				path, dotted(got.FileVersion), dotted(got.ProductVersion), dotted(want.numeric))
 		}
 		table := got.Table().GetMainTranslation()
-		if table[winversion.ProductName] != productName {
-			return fmt.Errorf("%s: product name is %q, not %q", path, table[winversion.ProductName], productName)
+		for key, want := range map[string]string{
+			winversion.ProductName:    productName,
+			winversion.CompanyName:    companyName,
+			winversion.LegalCopyright: legalCopyright,
+		} {
+			if table[key] != want {
+				return fmt.Errorf("%s: %s is %q, not %q", path, key, table[key], want)
+			}
 		}
 		if *tag != "" && table[winversion.ProductVersion] != *tag {
 			return fmt.Errorf("%s: product version string is %q, not %q", path, table[winversion.ProductVersion], *tag)
@@ -172,6 +191,8 @@ func versionInfo(tag, name, description string) (winversion.Info, error) {
 	}
 	for key, value := range map[string]string{
 		winversion.ProductName:      productName,
+		winversion.CompanyName:      companyName,
+		winversion.LegalCopyright:   legalCopyright,
 		winversion.ProductVersion:   display,
 		winversion.FileVersion:      display,
 		winversion.FileDescription:  description,

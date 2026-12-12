@@ -69,6 +69,8 @@ func TestVersionInfoRoundTrip(t *testing.T) {
 	table := decoded.Table().GetMainTranslation()
 	for key, value := range map[string]string{
 		winversion.ProductName:      productName,
+		winversion.CompanyName:      "Obot AI, Inc",
+		winversion.LegalCopyright:   "Copyright © Obot AI, Inc",
 		winversion.ProductVersion:   "v0.8.0-alpha.2",
 		winversion.FileDescription:  "Discobox CLI",
 		winversion.OriginalFilename: "discobox.exe",
