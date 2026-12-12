@@ -5,6 +5,7 @@ package rexexec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/x/shorttmp"
+
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
 // fakeControl is rex-server's control socket as admission reads it: a
@@ -183,5 +186,34 @@ func TestLaunchNamingNoPendingExecIsRefused(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the connection was kept")
+	}
+}
+
+// A terminal waits for a rex feature still installing, and no longer than
+// FeatureWait, so that a stalled install does not keep the box without one.
+func TestAwaitFeatureIsBounded(t *testing.T) {
+	runtime := New(Config{
+		Feature: func() (provisionspec.State, bool) { return provisionspec.StatePending, true },
+		AwaitFeature: func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		FeatureWait: 200 * time.Millisecond,
+	})
+	if err := runtime.AwaitFeature(t.Context()); err != nil {
+		t.Fatalf("after the wait: %v", err)
+	}
+	// A launch asks again: the bound is one, not one a call.
+	began := time.Now()
+	if err := runtime.AwaitFeature(t.Context()); err != nil || time.Since(began) >= 100*time.Millisecond {
+		t.Fatalf("a second wait took %v: %v", time.Since(began), err)
+	}
+	if runtime.Ready(t.Context()) {
+		t.Error("ready while the feature is pending")
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := runtime.AwaitFeature(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the caller's context ended: %v", err)
 	}
 }
