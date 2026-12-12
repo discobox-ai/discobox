@@ -75,9 +75,11 @@ with in every `Session`.
   the new process's screen.
 - A run under rex has no shim: the sandbox agent is its host, one
   `resume.Server` per run
-  ([`sandbox-agent/DESIGN.md`](../../../sandbox-agent/DESIGN.md#attach)). An
-  agent restart draws a new instance although the process is the same, so a
-  client that reconnects across one abandons its retained actions too.
+  ([`sandbox-agent/DESIGN.md`](../../../sandbox-agent/DESIGN.md#attach)). The
+  agent restarts under a program that lives on, so it keeps that server's
+  `State`, its instance and each session's applied position, and continues it
+  (`NewKeptServer`). A client resumes across the restart as it does with a
+  shim, which outlives the agent.
 - Abandoned actions count as acknowledged in `Positions`, which stays monotonic,
   and emit no acknowledgement timing or observer events.
 

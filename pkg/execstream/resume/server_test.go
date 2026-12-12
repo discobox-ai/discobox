@@ -3,6 +3,7 @@ package resume
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
@@ -228,5 +229,60 @@ func TestServerStartsClientOfReplacedHostAtItsAcceptedPosition(t *testing.T) {
 	}
 	if _, _, err := accept(server, own); !errors.Is(err, ErrRejected) {
 		t.Fatalf("unknown session of this host error = %v, want ErrRejected", err)
+	}
+}
+
+// A host restarted under its process continues what it kept: a client resumes
+// with it, and an action it applied is not applied again.
+func TestKeptServerContinuesAfterARestart(t *testing.T) {
+	var kept State
+	save := func(state State) { kept = state }
+	token := bytes.Repeat([]byte{0x77}, 32)
+	open, err := EncodeNewSession(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var applied []string
+	apply := func(next frame.Frame) error {
+		applied = append(applied, string(next.Payload))
+		return nil
+	}
+	action := func(position uint64, payload string) []byte {
+		encoded, err := EncodeAction(position, frame.Input, []byte(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return encoded
+	}
+
+	first := NewKeptServer(State{}, save)
+	if len(kept.Instance) == 0 {
+		t.Fatal("the instance was not kept before any action")
+	}
+	receiver, ok, err := first.Accept(open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receiver.Apply(action(1, "one"), apply); err != nil {
+		t.Fatal(err)
+	}
+
+	second := NewKeptServer(kept, save)
+	resumed, again, err := second.Accept(open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The client is told it is the same host, at the position it was at.
+	position, err := DecodeSessionOK(again)
+	if err != nil || position != 1 || !bytes.Equal(again[8:], ok[8:]) {
+		t.Fatalf("answered position %d, %v: %x after %x", position, err, again, ok)
+	}
+	for i, payload := range []string{"one", "two"} {
+		if _, err := resumed.Apply(action(uint64(i+1), payload), apply); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(applied, []string{"one", "two"}) {
+		t.Fatalf("applied %q", applied)
 	}
 }

@@ -965,6 +965,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 	}
 	record.deleted = true
 	_ = os.Remove(exec.RuntimePath)
+	_ = os.Remove(m.rexRunPath(id))
 	record.Unlock()
 	_ = os.Remove(exec.SocketPath)
 	if m.logs != nil {
