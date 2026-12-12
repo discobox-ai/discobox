@@ -164,24 +164,62 @@ func TestABootOutlivesTheRequestThatBeganIt(t *testing.T) {
 // the lock on a boot an earlier request began and left, waits that boot out
 // before it is proxied — with the gate and the lock released, so a stop or a
 // clear is not held up behind it.
+//
+// The look under the lock is slow here, as it can be on a loaded runner, and
+// the test waits for the lock to come free rather than for a fixed time: a
+// fixed time failed whenever the look outlasted it (#2453).
 func TestEnsureSandboxRunningWaitsForABootFoundUnderTheLock(t *testing.T) {
 	var inspects atomic.Int32
-	// Down on the first look, running from the one taken under the lock.
-	runtime := sandboxDaemon(t, "sbx_1", func() bool { return inspects.Add(1) > 1 })
+	// Down on the first look, running from the one taken under the lock,
+	// which takes a while.
+	runtime := sandboxDaemon(t, "sbx_1", func() bool {
+		if inspects.Add(1) == 1 {
+			return false
+		}
+		time.Sleep(300 * time.Millisecond)
+		return true
+	})
 	boot := runtime.beginBoot("sbx_1")
 
 	done := make(chan error, 1)
 	go func() { done <- runtime.EnsureSandboxRunning(context.Background(), "sbx_1") }()
+
+	// The second inspect is the look taken under the lock.
+	deadline := time.Now().Add(5 * time.Second)
+	for inspects.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("EnsureSandboxRunning did not look at the sandbox again under the lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Once that look finds the boot, the lock is let go while the boot is
+	// waited out.
+	for {
+		select {
+		case err := <-done:
+			t.Fatalf("EnsureSandboxRunning returned %v while the boot was still under way", err)
+		default:
+		}
+		unlock, locked, err := runtime.tryLockPower("sbx_1", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if locked {
+			unlock()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the power lock is held while a boot is waited out")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// A request that let go of the lock to return rather than to wait would
+	// return just after; give it the time to show.
 	select {
 	case err := <-done:
 		t.Fatalf("EnsureSandboxRunning returned %v while the boot was still under way", err)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond):
 	}
-	unlock, locked, _ := runtime.tryLockPower("sbx_1", "test")
-	if !locked {
-		t.Fatal("the power lock is held while a boot is waited out")
-	}
-	unlock()
 
 	runtime.endBoot("sbx_1", boot, nil)
 	select {
