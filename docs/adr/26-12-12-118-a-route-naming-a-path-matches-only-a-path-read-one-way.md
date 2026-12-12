@@ -1,6 +1,6 @@
 # 26-12-12-118 — A route naming a path matches only a path read one way
 
-- **Status**: Proposed (would supersede how [26-10-02-924](26-10-02-924-a-secret-may-carry-routes-and-every-request-it-is-sent-in-must-fall-on-one.md) §3 reads a request's path: dot segments resolved, and case ignored)
+- **Status**: Accepted (supersedes how [26-10-02-924](26-10-02-924-a-secret-may-carry-routes-and-every-request-it-is-sent-in-must-fall-on-one.md) §3 reads a request's path: dot segments resolved, and case ignored)
 - **Date**: 2026-12-12
 - Decided by the owner, 2026-12-12: "security is very important we must do
   the most secure thing", and "when in doubt, take the most restrictive
