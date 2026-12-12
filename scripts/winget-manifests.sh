@@ -106,7 +106,7 @@ cat > "$out/$identifier.locale.en-US.yaml" <<LOCALE
 PackageIdentifier: $identifier
 PackageVersion: $version
 PackageLocale: en-US
-Publisher: Discobox AI
+Publisher: Obot AI, Inc
 PublisherUrl: https://github.com/discobox-ai
 PublisherSupportUrl: https://github.com/$repo/issues
 PackageName: Discobox
