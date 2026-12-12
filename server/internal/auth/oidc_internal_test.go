@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,9 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 	}
 	var version atomic.Int32
 	var fetches atomic.Int32
+	refreshStarted := make(chan struct{})
+	releaseRefresh := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseRefresh) })
 	testServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/openid-configuration":
@@ -43,6 +47,12 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 			case 0:
 				key = jose.JSONWebKey{Key: pub1, KeyID: "old"}
 			case 1:
+				close(refreshStarted)
+				select {
+				case <-releaseRefresh:
+				case <-r.Context().Done():
+					return
+				}
 				key = jose.JSONWebKey{Key: pub2, KeyID: "new"}
 			default:
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -65,6 +75,20 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	publish()
+	t.Cleanup(func() {
+		release()
+		entry, ok := authenticator.keys.Load(issuer.ID)
+		if !ok {
+			return
+		}
+		cache := entry.(*oidcKeys)
+		cache.mu.Lock()
+		pending := cache.refreshing
+		cache.mu.Unlock()
+		if pending != nil {
+			<-pending
+		}
+	})
 	verify := func(kid string, key ed25519.PrivateKey, want bool) {
 		t.Helper()
 		opts := (&jose.SignerOptions{}).WithHeader("kid", kid)
@@ -100,7 +124,29 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 	}
 	clearRateLimit()
 	entry, _ := authenticator.keys.Load(issuer.ID)
-	entry.(*oidcKeys).expiresAt = time.Time{}
+	cache := entry.(*oidcKeys)
+	cache.expiresAt = time.Time{}
+	// A stale cached key starts discovery and must still verify before the
+	// issuer releases its blocked response.
+	verify("old", key1, true)
+	select {
+	case <-refreshStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stale cached key did not start refresh")
+	}
+	verify("old", key1, true)
+	cache.mu.Lock()
+	refreshDone := cache.refreshing
+	cache.mu.Unlock()
+	release()
+	if refreshDone == nil {
+		t.Fatal("refresh finished before release")
+	}
+	select {
+	case <-refreshDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("refresh did not complete")
+	}
 	verify("old", key1, false)
 	verify("new", key2, true)
 	version.Store(2)

@@ -266,7 +266,7 @@ func newProviderCatalogTestStore(t *testing.T) (*store.Store, string) {
 		t.Fatalf("migrate db: %v", err)
 	}
 	appStore := store.New(db.Write, db.Read)
-	svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
 	project, err := svc.InitializeDefaults(ctx, service.DefaultUserID, service.WithoutDefaultProviderInstallation())
 	if err != nil {
 		t.Fatalf("initialize defaults: %v", err)
@@ -330,7 +330,7 @@ func TestInitializeDefaultsInstallsDefaultProviderOnce(t *testing.T) {
 	ctx := context.Background()
 	appStore, projectID := newProviderCatalogTestStore(t)
 	var warnings []string
-	svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), StartupWarning: func(warning string) {
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), StartupWarning: func(warning string) {
 		warnings = append(warnings, warning)
 	}})
 
@@ -451,7 +451,7 @@ func TestInitializeDefaultsInstallsLateIntoAProjectAlreadySetUp(t *testing.T) {
 	}
 	chosenDefault := project.DefaultPoolID
 
-	svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
 	if _, err := svc.InitializeDefaults(ctx, service.DefaultUserID); err != nil {
 		t.Fatalf("initialize defaults with the install: %v", err)
 	}
@@ -491,7 +491,7 @@ func TestInitializeDefaultsLeavesEditedDefaultProviderConfigAlone(t *testing.T) 
 
 	ctx := context.Background()
 	appStore, projectID := newProviderCatalogTestStore(t)
-	svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
 
 	if _, err := svc.InitializeDefaults(ctx, service.DefaultUserID); err != nil {
 		t.Fatalf("initialize defaults: %v", err)
@@ -542,7 +542,7 @@ func TestInitializeDefaultsDoesNotPersistDefaultDockerProviderImageFromEnv(t *te
 
 	ctx := context.Background()
 	appStore, projectID := newProviderCatalogTestStore(t)
-	svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
 
 	if _, err := svc.InitializeDefaults(ctx, service.DefaultUserID); err != nil {
 		t.Fatalf("initialize defaults: %v", err)
@@ -780,7 +780,7 @@ func TestInitializeDefaultsSelectsLinuxProviderAndKeepsIt(t *testing.T) {
 			t.Setenv("DISCOBOX_TEST_LIBKRUN_HOST", tc.host)
 			appStore, projectID := newProviderCatalogTestStore(t)
 			var warnings []string
-			svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), ListenEndpoints: []string{"http://127.0.0.1:18471", "unix:///tmp/custom-server.sock"}, StartupWarning: func(w string) { warnings = append(warnings, w) }})
+			svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), ListenEndpoints: []string{"http://127.0.0.1:18471", "unix:///tmp/custom-server.sock"}, StartupWarning: func(w string) { warnings = append(warnings, w) }})
 			if _, err := svc.InitializeDefaults(t.Context(), service.DefaultUserID); err != nil {
 				t.Fatal(err)
 			}
@@ -804,7 +804,7 @@ func TestInitializeDefaultsSelectsLinuxProviderAndKeepsIt(t *testing.T) {
 			// including when the service is recreated as it is on a server restart.
 			t.Setenv("DISCOBOX_TEST_LIBKRUN_HOST", "unavailable")
 			t.Setenv("DOCKER_HOST", "unix://"+filepath.Join(shorttmp.Dir(t), "missing.sock"))
-			svc = service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), StartupWarning: func(w string) { t.Errorf("repeated warning: %s", w) }})
+			svc = service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), StartupWarning: func(w string) { t.Errorf("repeated warning: %s", w) }})
 			if _, err := svc.InitializeDefaults(t.Context(), service.DefaultUserID); err != nil {
 				t.Fatal(err)
 			}
@@ -827,7 +827,7 @@ func TestInitializeDefaultsRejectsUnusableLinuxDrivers(t *testing.T) {
 	t.Setenv("DISCOBOX_TEST_LIBKRUN_HOST", "unavailable")
 	t.Setenv("DOCKER_HOST", "unix://"+t.TempDir()+"/missing.sock")
 	appStore, projectID := newProviderCatalogTestStore(t)
-	svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
+	svc := service.New(appStore, appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir()})
 
 	_, err := svc.InitializeDefaults(t.Context(), service.DefaultUserID)
 	pools, listErr := appStore.ListPools(t.Context(), projectID)

@@ -196,34 +196,39 @@ func (cache *oidcKeys) forToken(ctx context.Context, issuer model.OIDCIssuer, ki
 			cache.mu.Unlock()
 			return keys
 		}
-		if pending := cache.refreshing; pending != nil {
-			cache.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-pending:
-				continue
-			}
+		pending := cache.refreshing
+		if pending == nil {
+			pending = make(chan struct{})
+			cache.refreshing = pending
+			// The initiating request can leave without canceling shared discovery.
+			go cache.refresh(context.WithoutCancel(ctx), issuer, pending)
 		}
-		done := make(chan struct{})
-		cache.refreshing = done
 		cache.mu.Unlock()
-
-		// An unauthenticated request can start this shared refresh. Its
-		// disconnect must not cancel discovery for the whole issuer.
-		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		set, err := loadOIDCKeys(refreshCtx, issuer)
-		cancel()
-		cache.mu.Lock()
-		if err == nil {
-			cache.set = set
-			cache.expiresAt = time.Now().Add(5 * time.Minute)
+		if len(keys) > 0 {
+			return keys
 		}
-		cache.refreshAfter = time.Now().Add(30 * time.Second)
-		cache.refreshing = nil
-		close(done)
-		cache.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-pending:
+		}
 	}
+}
+
+func (cache *oidcKeys) refresh(ctx context.Context, issuer model.OIDCIssuer, done chan struct{}) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	set, err := loadOIDCKeys(ctx, issuer)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	now := time.Now()
+	if err == nil {
+		cache.set = set
+		cache.expiresAt = now.Add(5 * time.Minute)
+	}
+	cache.refreshAfter = now.Add(30 * time.Second)
+	cache.refreshing = nil
+	close(done)
 }
 
 // PrepareIssuer validates the trust record and fetches its initial keys. The

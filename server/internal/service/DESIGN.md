@@ -8,7 +8,7 @@ in resource packages under `internal/resources`.
 
 ```mermaid
 flowchart LR
-    server[internal/server] -->|"New(store, engine, Options)"| service[internal/service.Service]
+    server[internal/server] -->|"New(store, oidcStore, engine, Options)"| service[internal/service.Service]
     handlers[internal/handlers] -->|services.Services fields| service
     service --> registry["server/providers (built-in factories)"]
     service --> pm[sandbox.ProviderManager]

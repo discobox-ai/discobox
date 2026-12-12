@@ -144,7 +144,7 @@ type Options struct {
 	ProviderEndpoints sandbox.EndpointPolicy
 }
 
-func New(store *store.Store, engine *reconcile.Engine, options Options) *Service {
+func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Options) *Service {
 	if options.Cluster == nil {
 		panic("service: a cluster member is required")
 	}
@@ -237,7 +237,6 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	// The server configuration file's gateways (ADR 26-10-17-271), which
 	// follow the default project when it moves.
 	gatewayService := gateways.NewService(store, sandboxService, options.ConfiguredGateways, DefaultUserID)
-	oidcStore := store.WithPrimaryRead()
 	oidcAuth := &auth.OIDCAuthenticator{Store: oidcStore}
 	return &Service{
 		ProjectService:                 projects.NewService(store, providerService, poolService, harnessConfigService, sandboxService, gatewayService),

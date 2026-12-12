@@ -58,7 +58,7 @@ func TestEnqueueProviderPoolsMarksEveryProviderPoolDirty(t *testing.T) {
 	createProviderWithPool(ctx, t, appStore, "provider-2", "pool-3")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
+	svc := New(appStore, appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	if err := svc.enqueueProviderPools(ctx, "project-1", "provider-1"); err != nil {
 		t.Fatalf("enqueue provider pools: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestEnsureExistingSandboxProviderInstancesSchedulesPoolReconcile(t *testing
 	createProviderWithPool(ctx, t, appStore, "provider-1", "pool-1")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
+	svc := New(appStore, appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	if err := svc.EnsureExistingSandboxProviderInstances(ctx); err != nil {
 		t.Fatalf("ensure existing providers: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestEnsureExistingSandboxProviderInstancesToleratesUnresolvableInstance(t *
 	createProviderWithPool(ctx, t, appStore, "provider-1", "pool-1")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
+	svc := New(appStore, appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	svc.SandboxProviderManager().RegisterFactory("fails-to-build", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
 		return nil, errors.New("the service refused the key")
 	})
@@ -153,7 +153,7 @@ func TestEnsureExistingSandboxProviderInstancesResolvesDisabledAndSkipsUnbuildab
 	createProviderWithPool(ctx, t, appStore, "provider-gone", "pool-gone")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
+	svc := New(appStore, appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	var built []string
 	svc.SandboxProviderManager().RegisterFactory("counted", func(_ context.Context, instance *model.SandboxProviderInstance) (sandbox.Provider, error) {
 		built = append(built, instance.ID)
@@ -210,7 +210,7 @@ func TestEnsureExistingSandboxProviderInstancesResolvesOnlyWhatIsNewOrChanged(t 
 	create("provider-1")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
+	svc := New(appStore, appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	var built []string
 	svc.SandboxProviderManager().RegisterFactory("counted", func(_ context.Context, instance *model.SandboxProviderInstance) (sandbox.Provider, error) {
 		built = append(built, instance.ID)
@@ -258,7 +258,7 @@ func TestTheProviderInstanceWatchRunsOnlyOnASharedDatabase(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		svc := New(appStore, engine, Options{Cluster: member, AssetDir: t.TempDir()})
+		svc := New(appStore, appStore, engine, Options{Cluster: member, AssetDir: t.TempDir()})
 		svc.watchProviderInstances(ctx)
 		if watching := svc.stopWatchingProviders != nil; watching == single {
 			t.Fatalf("single-node %v: watching %v", single, watching)
