@@ -237,11 +237,12 @@ public, so they ride the source spec in the clear.
   certificates of them, so it can't answer with another type to be recorded
   afresh, and a host certificate is recorded by the key it certifies. Names
   are recorded as the policy reads them, lowercase without a trailing dot.
-  This is OpenSSH's `accept-new`, held once per project's pool rather than
-  by each box: the proxy's state is the project's, so the sandboxes of one
-  project share the record, and another project's first use never fixes the
-  key one of this project's identities is spent against. A sandbox's identity is spent only on a remote whose key the pool has
-  recorded for the dialed name and port.
+  This is OpenSSH's `accept-new`, held once per pool rather than by each
+  box: the proxy's state is a project's pool's, so the sandboxes of that pool
+  share the record, another project's first use never fixes the key one of
+  this project's identities is spent against, and each of a project's pools
+  keeps a record of its own. A sandbox's identity is spent only on a remote
+  whose key the pool has recorded for the dialed name and port.
 - **The box's sessions are relayed after authentication, and nothing else.**
   A session channel the box opens is opened on the remote, and its data,
   extended data, EOF and close are carried across, with the requests each
@@ -354,11 +355,11 @@ The runtime-config document names each identity's route hosts beside its
 public key (hosts aren't secret). When `discobox-ssh-proxy` opens a
 destination that no identity's routes cover, it writes one line to stderr,
 which ssh shows, saying the box holds no SSH key for that host and naming
-`discobox-access request` as the way to ask for one. When the only key the
-box holds for that host is a raw one (§7), the line says instead that the
-pool terminates SSH to the host unless it is a passthrough host, and holds no
-key for it, so the raw key is offered only where the session is not
-terminated. When the pool can't
+`discobox-access request` as the way to ask for one. A raw key's routes are
+named only on the sandbox's passthrough hosts, the one place it reaches a
+remote (§7), so a raw key routed there raises no line. When the box holds raw
+keys and none reaches the host, the line adds that a raw key works only for a
+passthrough host it is routed to. When the pool can't
 authenticate to the remote, its banner to the box says the same, or why the
 key it offered was refused, and the reason is in the box's own audit rows
 (§6). A box no longer sees a DNS error for an SSH remote.
