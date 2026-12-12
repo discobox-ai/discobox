@@ -27,3 +27,12 @@
   host normalization consistent between route checks and proxy dialing.
 - Verify that legacy lists with only allow routes preserve their host and
   path coverage. A blocked or judged route must narrow its entire list.
+- Keep `parseAllocates` measuring the least of several runs, each after a
+  collection and an unmeasured warm-up parse. Keep the allocation tests
+  and their subtests serial, and make every test in this package stop
+  the goroutines it starts. `parseAllocates` reads the whole process's
+  `TotalAlloc`. Anything else that allocates during the measurement counts
+  toward the parse and now and then fails its budget: a parallel test, a
+  goroutine left running, a `sync.Pool` refilled after the collection
+  (#1772), or a thread the runtime starts when `ReadMemStats` restarts the
+  world (#2423).
