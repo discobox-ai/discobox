@@ -535,6 +535,11 @@ func TestCloseGivesUpWritingTheQueuePastItsBound(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "10 queued events not written") {
 			t.Fatalf("Close() error = %v, want the 10 events it gave up", err)
 		}
+		// No stream was open: the bound having passed is no reason to
+		// report one.
+		if strings.Contains(err.Error(), "upgraded-stream") {
+			t.Fatalf("Close() error = %v, reports a stream spool though none was open", err)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close() went on writing past its bound")
 	}
