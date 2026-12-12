@@ -504,7 +504,16 @@ flowchart LR
   per model, plan windows, and with `task_since` the sums of its records from
   where the task begins within retention: that time, or the retention's edge
   once it has passed it, so a record the sweep has yet to reach is not counted
-  under a start that leaves it out.
+  under a start that leaves it out. The sums read by a (client, created_at)
+  index on each table, so they cost what the task recorded, not what the
+  client has in retention: they run on the writer's one connection. The
+  index is built once, by AutoMigrate at the first open of a database written
+  before it, over every retained row (measured at about 0.7s a million rows
+  of `http_exchanges` on tmpfs; more on a slow disk). A proxy draining beside
+  it waits on that build for its writes, and those past its queue are dropped
+  and counted, as under any burst. That is accepted, once, as the dropping of
+  a retired column is, against a scan of the client's whole retention every
+  report from then on.
 - **Failures.** A usage read that fails is recorded on a span
   (`proxy.audit.usage.read`) and the row stays pending for the next pass; a
   response that cannot be parsed is marked read, `none`, with the reason.

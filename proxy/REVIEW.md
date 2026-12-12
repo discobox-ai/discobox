@@ -94,9 +94,10 @@
   finds the queue empty, which under `-race` came after most of a test's
   events and left the queue short of full (#2311).
 - Something a new row starts (its usage read) is started only once the row is
-  committed (`offerUsage` after `writeRows`' commit). Why: the extractor reads
-  on its own connection and cannot see an uncommitted row, and a batch that
-  never commits never writes it.
+  committed (`offerUsage` after `writeRows`' commit). Why: a batch that never
+  commits never writes the row, and the extractor would read for a row that is
+  not there. It reads through the same one-connection write pool as the
+  writer, so a read started earlier would only wait for the batch anyway.
 - State that an operation on the recorder's writer reads (the handover flag,
   `purged`) is changed, once the proxy serves, only on the writer, by a
   request queued like a purge, never from another goroutine. Why: a purge under way read the handover as
