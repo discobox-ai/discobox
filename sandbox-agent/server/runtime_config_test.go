@@ -343,7 +343,7 @@ func TestRuntimeConfigWireRoundTrip(t *testing.T) {
 			"raw": {PublicKey: "raw-public-key", BindingID: "raw-binding", RawFile: "PEM"},
 		},
 		RawSecrets: map[string]string{"API_KEY": sandboxconfig.RawDeliveryEnv, "PEM": sandboxconfig.RawDeliveryFile},
-		Proxy: &sandboxconfig.RuntimeProxy{
+		Proxy: &sandboxconfig.RuntimeProxy{ //nolint:gosec // G101: a test fixture, not a credential.
 			MTLSCA:          "mtls",
 			MITMCA:          "mitm",
 			SSHCA:           "ssh-ca",
@@ -409,7 +409,7 @@ func TestRuntimeConfigNeverAnswersWithAPrivateKey(t *testing.T) {
 	doc := sandboxconfig.RuntimeConfig{
 		Revision: 1,
 		Agent:    sandboxconfig.RuntimeAgent{TLS: &sandboxconfig.AgentTLS{Cert: "agent-cert", Key: "agent-key"}},
-		Proxy:    &sandboxconfig.RuntimeProxy{ClientCert: "cert", ClientKey: "key", SSHCA: "ssh-ca", SOCKSCredential: "socks-credential"},
+		Proxy:    &sandboxconfig.RuntimeProxy{ClientCert: "cert", ClientKey: "key", SSHCA: "ssh-ca", SOCKSCredential: "socks-credential"}, //nolint:gosec // G101: a test fixture, not a credential.
 	}
 	wire, err := runtimeConfigToWire(doc.WithoutPrivateKeys())
 	if err != nil {
