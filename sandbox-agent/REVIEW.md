@@ -1330,3 +1330,19 @@ user waits on every single start.
   does not, so a box on a laptop that has slept reads every line as older
   than itself. Read the log from where it stands (`Seek` to its end) instead
   of filtering its backlog by time.
+
+- **Never let the box's SSH config decide whether the pool spends a key.**
+  `-J`/`ProxyJump`, a `ProxyCommand` from the user's own config or `-o`,
+  and an alias's `HostName` each change where the stream goes, a nested
+  container included, before or around `ssh-proxy.conf`. Three rounds of
+  scoping a proof there (a `Match exec`, `%j`) each left a relay. The proof
+  is the SOCKS credential `discobox-ssh-proxy` presents on its own connect;
+  never put it, or anything else the pool trusts, in the SSH stream (ADR
+  26-12-12-398 §5).
+- **Send the SOCKS credential only over the egress bridge's SSH socket**
+  (`sandboxconfig.SSHEgressSocket`), never to `127.0.0.1:17008` or any
+  other TCP address. A nested container started with `--network host`
+  shares the box's loopback, and with Docker's default `CAP_NET_RAW` it can
+  capture a fixed credential there and replay it for as long as the box
+  lives; a Unix socket in a directory only the box's user enters is out of
+  its reach (#2158 review).

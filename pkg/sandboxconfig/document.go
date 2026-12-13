@@ -246,7 +246,8 @@ type Source struct {
 	// configures it once, so the project's real remote is known inside the
 	// sandbox: as origin when PoolRemote is set, and otherwise as a remote
 	// named upstream.
-	UpstreamURL string `json:"upstreamUrl,omitempty"`
+	UpstreamURL string     `json:"upstreamUrl,omitempty"`
+	SSH         *SourceSSH `json:"ssh,omitempty"`
 	// DefaultBranch is the branch UpstreamURL's HEAD names, as the client
 	// last knew it. A source delivered into its pool's cache gets an
 	// origin/HEAD naming origin/<DefaultBranch>, as a clone of the remote

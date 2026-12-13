@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -715,6 +716,7 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	// It takes the per-variable secret metadata too, so the pool may send it
 	// (ADR 26-12-03-730).
 	response.SecretMetadata = sandboxapi.NewOptBool(true)
+	response.SshIdentities = sandboxapi.NewOptBool(runtime.GOOS == "linux")
 	if kills, ok := sandboxAgentOOMKills(h.oomKills.Kills(), terminals); ok {
 		response.OomKills = sandboxapi.NewOptSandboxAgentOOMKills(kills)
 	}

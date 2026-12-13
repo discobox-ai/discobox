@@ -21,6 +21,8 @@ steps:
 
   - name: agent
     run: link-agent.sh
+  - name: ssh-proxy
+    file: {path: /etc/ssh/ssh_config.d/90-discobox-proxy.conf, source: ssh-proxy.conf}
   - name: dirs
     run: make-dirs.sh
   # How a feature puts a command it installed in a prefix of its own on every

@@ -39,9 +39,13 @@ var ErrDenied = errors.New("secret resolution denied")
 
 // ResolveRequest asks for the real value bound to a sentinel for a destination.
 type ResolveRequest struct {
+	SSH      bool
 	ClientID string
 	Sentinel string
 	Host     string
+	// Port is an SSH request's destination port: an SSH route opens only
+	// the ports it names. Zero for HTTP.
+	Port int
 }
 
 // ResolveResult carries a resolved value and the time its grant expires. A zero
@@ -175,6 +179,9 @@ type ReportRequest struct {
 // sent — nothing has been substituted yet — so it holds sentinels and never a
 // credential.
 type AuthorizeRequest struct {
+	SSH bool
+	// Port is an SSH request's destination port, which its routes must open.
+	Port     int
 	ClientID string
 	// Sentinels are the client's sentinels found in this request, literally or
 	// inside a base64 token.
@@ -316,6 +323,11 @@ type Config struct {
 	// 26-10-27-840): never swapped, each the handle a value the sandbox holds
 	// is resolved by, to hand it over and to watch its requests for.
 	Raw map[string][]string
+	// SSHHandles maps client (sandbox) ID to the handles of its SSH
+	// identities (ADR 26-12-12-398 §4), each to the binding it is recorded
+	// under. A handle is never written where the sandbox reads: an audit row
+	// names the binding.
+	SSHHandles map[string]map[string]string
 	// Generations maps client (sandbox) ID to the current value generation of
 	// each of its sentinels, as the control plane last delivered them
 	// (ResolveResult.Generation). A cached value, or a displaced one, of any
@@ -396,6 +408,7 @@ type settings struct {
 	refreshTTL   time.Duration
 	resolveRetry time.Duration
 	sentinels    map[string][]string
+	sshHandles   map[string]map[string]string
 	generations  map[string]map[string]string
 	exchanges    map[string]bool
 	gateHost     string
@@ -404,6 +417,14 @@ type settings struct {
 // watches reports whether sentinel is one of clientID's.
 func (st *settings) watches(clientID, sentinel string) bool {
 	return slices.Contains(st.sentinels[clientID], sentinel)
+}
+
+func (st *settings) holds(key cacheKey) bool {
+	if key.ssh {
+		_, ok := st.sshHandles[key.clientID][key.sentinel]
+		return ok
+	}
+	return st.watches(key.clientID, key.sentinel)
 }
 
 // replaced reports whether a value of generation is no longer the one
@@ -418,9 +439,11 @@ func (st *settings) replaced(clientID, sentinel, generation string) bool {
 // authorized per destination, so the same sentinel resolves separately for
 // every host it is sent to.
 type cacheKey struct {
+	ssh      bool
 	clientID string
 	sentinel string
 	host     string
+	port     int // an SSH key's destination port; zero for HTTP
 }
 
 type previousValue struct {
@@ -496,13 +519,13 @@ func (s *Swapper) Reconfigure(cfg Config) {
 		// one it displaced (Config.Generations): the next request resolves
 		// the new value rather than spending the replaced one first. A cached
 		// denial has no value to be stale.
-		if !next.watches(key.clientID, key.sentinel) || (!entry.denied && next.replaced(key.clientID, key.sentinel, entry.generation)) {
+		if !next.holds(key) || (!entry.denied && next.replaced(key.clientID, key.sentinel, entry.generation)) {
 			delete(s.cache, key)
 			delete(s.previous, key)
 		}
 	}
 	for key, prev := range s.previous {
-		if !next.watches(key.clientID, key.sentinel) || next.replaced(key.clientID, key.sentinel, prev.generation) {
+		if !next.holds(key) || next.replaced(key.clientID, key.sentinel, prev.generation) {
 			delete(s.previous, key)
 		}
 	}
@@ -552,6 +575,7 @@ func newSettings(cfg Config) *settings {
 		refreshTTL:   refreshTTL,
 		resolveRetry: resolveRetry,
 		sentinels:    sentinels,
+		sshHandles:   maps.Clone(cfg.SSHHandles),
 		generations:  generations,
 		exchanges:    maps.Clone(cfg.Exchanges),
 		gateHost:     extractHost(strings.ToLower(strings.TrimSpace(cfg.GateHost))),
@@ -980,7 +1004,7 @@ func replaceSentinels(value string, sentinels []string, lookup lookupFunc) (stri
 
 func (s *Swapper) resolve(ctx context.Context, st *settings, clientID, sentinel string, at destination, res *Result) (string, bool) {
 	host := at.host
-	key := cacheKey{clientID: clientID, sentinel: sentinel, host: host}
+	key := cacheKey{clientID: clientID, sentinel: sentinel, host: host, ssh: at.ssh, port: at.port}
 	now := s.now()
 
 	s.mu.Lock()
@@ -1001,7 +1025,7 @@ func (s *Swapper) resolve(ctx context.Context, st *settings, clientID, sentinel 
 	}
 	s.mu.Unlock()
 
-	result, err := s.resolveRetrying(ctx, ResolveRequest{ClientID: clientID, Sentinel: sentinel, Host: host}, at.retryUntil)
+	result, err := s.resolveRetrying(ctx, ResolveRequest{ClientID: clientID, Sentinel: sentinel, Host: host, SSH: at.ssh, Port: at.port}, at.retryUntil)
 	now = s.now()
 	if err != nil {
 		if errors.Is(err, ErrDenied) {
@@ -1019,6 +1043,40 @@ func (s *Swapper) resolve(ctx context.Context, st *settings, clientID, sentinel 
 	noteSwap(res, result.SecretID)
 	noteSentinel(res, sentinel, result.ReportScope, result.Generation, at)
 	return result.Value, true
+}
+
+// SSHHandles are the handles of clientID's SSH identities, in order.
+func (s *Swapper) SSHHandles(clientID string) []string {
+	if s == nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(s.settings.Load().sshHandles[clientID]))
+}
+
+// SSHBinding is the binding clientID's SSH identity of handle is recorded
+// under: what an audit row names, never the handle.
+func (s *Swapper) SSHBinding(clientID, handle string) string {
+	if s == nil {
+		return ""
+	}
+	return s.settings.Load().sshHandles[clientID][handle]
+}
+
+// SSHValue reads a key through the same retry, expiry and generation cache
+// as HTTP swaps, in a cache entry private to SSH resolution at host:port.
+func (s *Swapper) SSHValue(ctx context.Context, clientID, handle, host string, port int) (value, secretID string, ok bool) {
+	st := s.settings.Load()
+	if _, held := st.sshHandles[clientID][handle]; !held {
+		return "", "", false
+	}
+	var result Result
+	value, ok = s.resolve(ctx, st, clientID, handle, destination{
+		host: host, port: port, ssh: true, retryUntil: time.Now().Add(s.ResolveRetry()),
+	}, &result)
+	if len(result.SecretIDs) > 0 {
+		secretID = result.SecretIDs[0]
+	}
+	return value, secretID, ok
 }
 
 // resolveRetrying asks the resolver, and asks again while the answer is a
@@ -1070,7 +1128,9 @@ func RetryTransient[T any](ctx context.Context, retryUntil time.Time, ask func(c
 // destination is where a request is going, as far as a report scope reads it,
 // and how long a value for it may be waited for.
 type destination struct {
+	ssh        bool
 	host       string
+	port       int
 	path       string
 	retryUntil time.Time
 }
@@ -1155,7 +1215,7 @@ func (s *Swapper) triggerRefresh(key cacheKey) {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 		defer cancel()
-		result, err := s.resolver.Resolve(ctx, ResolveRequest{ClientID: key.clientID, Sentinel: key.sentinel, Host: key.host})
+		result, err := s.resolver.Resolve(ctx, ResolveRequest{ClientID: key.clientID, Sentinel: key.sentinel, Host: key.host, SSH: key.ssh, Port: key.port})
 		now := s.now()
 		st := s.settings.Load()
 		if err != nil {
@@ -1186,7 +1246,7 @@ func (s *Swapper) store(key cacheKey, entry cacheEntry) {
 	st := s.settings.Load()
 	// A resolve that left before a delivery replaced the value can answer
 	// with the replaced one after it: used once, never kept.
-	if !st.watches(key.clientID, key.sentinel) || (!entry.denied && st.replaced(key.clientID, key.sentinel, entry.generation)) {
+	if !st.holds(key) || (!entry.denied && st.replaced(key.clientID, key.sentinel, entry.generation)) {
 		s.mu.Unlock()
 		return
 	}

@@ -41,15 +41,17 @@ type Forwarder struct {
 	worker        *Dialer
 	localSubnets  func() []string
 
-	// connMu guards listener and conns, the closing of closed, and every
+	// connMu guards listeners and conns, the closing of closed, and every
 	// wg.Add that Close waits on: each happens under it after a check of
 	// closed, so a Close racing a starting Serve or an Accept either sees
 	// what it started, or stops it from starting at all.
-	connMu   sync.Mutex
-	listener net.Listener
-	conns    map[net.Conn]struct{}
-	wg       sync.WaitGroup
-	closed   chan struct{}
+	connMu sync.Mutex
+	// listeners are every listener Serve runs on: the egress bridge serves
+	// its loopback port and the SSH personality's socket (Socket).
+	listeners []net.Listener
+	conns     map[net.Conn]struct{}
+	wg        sync.WaitGroup
+	closed    chan struct{}
 }
 
 // Config controls a sandbox-local forwarder.
@@ -107,8 +109,9 @@ func (f *Forwarder) ListenAndServe() error {
 // Serve runs the forwarder's accept loop on an already-open listener, such as
 // one systemd passed via socket activation (see
 // github.com/coreos/go-systemd/v22/activation). ListenAndServe is Serve over a
-// listener this Forwarder dials itself. On a forwarder already closed it closes
-// listener and returns nil without serving.
+// listener this Forwarder dials itself. It may run on several listeners at
+// once, each its own call, and Close stops them all. On a forwarder already
+// closed it closes listener and returns nil without serving.
 func (f *Forwarder) Serve(listener net.Listener) error {
 	f.connMu.Lock()
 	select {
@@ -118,7 +121,7 @@ func (f *Forwarder) Serve(listener net.Listener) error {
 		return nil
 	default:
 	}
-	f.listener = listener
+	f.listeners = append(f.listeners, listener)
 	f.connMu.Unlock()
 	for {
 		conn, err := listener.Accept()
@@ -146,8 +149,8 @@ func (f *Forwarder) Close() error {
 	default:
 		close(f.closed)
 	}
-	if f.listener != nil {
-		_ = f.listener.Close()
+	for _, listener := range f.listeners {
+		_ = listener.Close()
 	}
 	for conn := range f.conns {
 		_ = conn.Close()
@@ -165,17 +168,17 @@ func (f *Forwarder) Close() error {
 	return nil
 }
 
-// Addr returns the listener address after ListenAndServe starts.
+// Addr returns the address of the first listener served, once one is.
 func (f *Forwarder) Addr() net.Addr {
 	if f == nil {
 		return nil
 	}
 	f.connMu.Lock()
 	defer f.connMu.Unlock()
-	if f.listener == nil {
+	if len(f.listeners) == 0 {
 		return nil
 	}
-	return f.listener.Addr()
+	return f.listeners[0].Addr()
 }
 
 func (f *Forwarder) forward(local net.Conn) {

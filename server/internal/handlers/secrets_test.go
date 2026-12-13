@@ -144,7 +144,7 @@ func (fakeSecretService) ListBoundSecrets(context.Context, string, string, strin
 	return []svcapi.BoundSecret{{Binding: binding, SecretName: "github", RouteLists: [][]model.SecretRoute{{{Hosts: []string{"*"}}}, binding.Routes}}}, nil
 }
 
-func (fakeSecretService) ResolveSandboxSecret(context.Context, string, string, string, string) (*model.SandboxSecretResolution, error) {
+func (fakeSecretService) ResolveSandboxSecret(context.Context, string, string, string, string, int) (*model.SandboxSecretResolution, error) {
 	return &model.SandboxSecretResolution{Status: model.SecretRequestStatusPending}, nil
 }
 
@@ -243,7 +243,7 @@ func assertResponseDoesNotContain(t *testing.T, res any, needle string) {
 // resolvingSecretService approves every resolve with one secret's value.
 type resolvingSecretService struct{ fakeSecretService }
 
-func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, string, string, string) (*model.SandboxSecretResolution, error) {
+func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, string, string, string, int) (*model.SandboxSecretResolution, error) {
 	return &model.SandboxSecretResolution{
 		Status:      model.SecretRequestStatusApproved,
 		Value:       &model.SecretValue{Token: "real-token"},
@@ -526,4 +526,106 @@ func TestAHarnessConfigsCaptureRoutesSerialize(t *testing.T) {
 
 func (fakeSecretService) CreateSandboxSecretBinding(context.Context, string, string, svcapi.CreateSandboxSecretBindingBody) (*model.SecretGrantReceipt, error) {
 	return nil, nil
+}
+
+// sshIdentityService serves an SSH identity binding wherever a binding is
+// served.
+type sshIdentityService struct{ fakeSecretService }
+
+func sshIdentityBinding() model.SecretBinding {
+	binding := fakeSecretBinding()
+	binding.EnvName, binding.SSHIdentity = "", true
+	return binding
+}
+
+func (sshIdentityService) ListSecretBindings(context.Context, string, svcapi.SecretBindingQuery) ([]model.SecretBinding, error) {
+	return []model.SecretBinding{sshIdentityBinding()}, nil
+}
+
+func (sshIdentityService) GetSecretBinding(context.Context, string, string) (*model.SecretBinding, error) {
+	binding := sshIdentityBinding()
+	return &binding, nil
+}
+
+func (sshIdentityService) ListBoundSecrets(context.Context, string, string, string) ([]svcapi.BoundSecret, error) {
+	binding := sshIdentityBinding()
+	return []svcapi.BoundSecret{{Binding: binding, SecretName: "deploy-key", RouteLists: [][]model.SecretRoute{binding.Routes}}}, nil
+}
+
+func (sshIdentityService) ListSecretBindingEvents(context.Context, string, svcapi.SecretBindingEventQuery) ([]model.SecretBindingEvent, error) {
+	binding := sshIdentityBinding()
+	return []model.SecretBindingEvent{{ID: "bev-1", ProjectID: "project-1", BindingID: binding.ID, SecretID: binding.SecretID,
+		Event: model.SecretBindingEventCreated, Actor: "user-1", Binding: binding, At: binding.CreatedAt}}, nil
+}
+
+// An SSH identity is served as one, the model's own field, and names no
+// variable anywhere a binding is served: no marker reaches the API (#2158).
+func TestAnSSHIdentityIsServedAsOneNamingNoVariable(t *testing.T) {
+	h := New(svcapi.Services{Secrets: sshIdentityService{}})
+	ctx := context.Background()
+	listRes, err := h.ListSecretBindings(ctx, serverapi.ListSecretBindingsParams{ProjectId: "project-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := listRes.(*serverapi.ListSecretBindingsBody).SecretBindings
+	getRes, err := h.GetSecretBinding(ctx, serverapi.GetSecretBindingParams{ProjectId: "project-1", BindingId: "bind-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventsRes, err := h.ListSecretBindingEvents(ctx, serverapi.ListSecretBindingEventsParams{ProjectId: "project-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := eventsRes.(*serverapi.ListSecretBindingEventsBody).SecretBindingEvents
+	if len(listed) != 1 || len(events) != 1 {
+		t.Fatalf("listed = %+v, events = %+v", listed, events)
+	}
+	for _, binding := range []serverapi.SecretBinding{listed[0], *getRes.(*serverapi.SecretBinding), events[0].Binding} {
+		if !binding.SshIdentity.Or(false) || binding.EnvVar.IsSet() {
+			t.Fatalf("binding = %+v, want sshIdentity and no envVar", binding)
+		}
+	}
+	boundRes, err := h.ListBoundSecrets(ctx, serverapi.ListBoundSecretsParams{ProjectId: "project-1", TargetKind: serverapi.ListBoundSecretsTargetKindSandbox, Target: serverapi.NewOptString("sb-1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := boundRes.(*serverapi.ListBoundSecretsBody).BoundSecrets
+	if len(bound) != 1 || !bound[0].SshIdentity.Or(false) || bound[0].EnvVar.IsSet() {
+		t.Fatalf("bound = %+v, want sshIdentity and no envVar", bound)
+	}
+}
+
+// portRecordingSecretService records the SSH port the handler resolved for.
+type portRecordingSecretService struct {
+	resolvingSecretService
+	port *int
+}
+
+func (s portRecordingSecretService) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshPort int) (*model.SandboxSecretResolution, error) {
+	*s.port = sshPort
+	return s.resolvingSecretService.ResolveSandboxSecret(ctx, poolID, sandboxID, sentinel, host, sshPort)
+}
+
+// An SSH resolution names the port the box dialed, which the key's SSH routes
+// must open: one without it is refused rather than read as any port, and an
+// HTTP one resolves with none.
+func TestResolveSandboxSecretHoldsSSHToItsPort(t *testing.T) {
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
+		Type: auth.PrincipalTypePool, PoolID: "pool-1", Scopes: []string{poolauth.ScopeSecretResolve},
+	})
+	port := -1
+	h := New(svcapi.Services{Secrets: portRecordingSecretService{port: &port}})
+	res, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "git.example", SSH: serverapi.NewOptBool(true)}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := res.(*serverapi.ResolveSandboxSecretResponse); ok || port != -1 {
+		t.Fatalf("an SSH resolution without a port = %T, resolved for %d; want refused", res, port)
+	}
+	if _, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "git.example", SSH: serverapi.NewOptBool(true), Port: serverapi.NewOptInt(2222)}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"}); err != nil || port != 2222 {
+		t.Fatalf("an SSH resolution at 2222 resolved for %d, %v", port, err)
+	}
+	if _, err := h.ResolveSandboxSecret(ctx, &serverapi.ResolveSandboxSecretBody{SandboxId: "sb-1", Sentinel: "SENT", Host: "api.example.com", Port: serverapi.NewOptInt(2222)}, serverapi.ResolveSandboxSecretParams{PoolId: "pool-1"}); err != nil || port != 0 {
+		t.Fatalf("an HTTP resolution resolved for SSH port %d, %v", port, err)
+	}
 }

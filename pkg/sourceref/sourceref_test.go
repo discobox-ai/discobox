@@ -444,3 +444,28 @@ func TestAPathIsNotARemote(t *testing.T) {
 		}
 	}
 }
+
+// SSHRemote reads every spelling git reaches over SSH, and nothing else.
+func TestSSHRemote(t *testing.T) {
+	for _, tc := range []struct {
+		remote, host, user, port string
+		ok                       bool
+	}{
+		{remote: "git@github.com:owner/repo.git", host: "github.com", user: "git", ok: true},
+		{remote: "github.com:owner/repo", host: "github.com", ok: true},
+		{remote: "ssh://git@example.com:2222/repo.git", host: "example.com", user: "git", port: "2222", ok: true},
+		{remote: "git+ssh://git@example.com/repo.git", host: "example.com", user: "git", ok: true},
+		{remote: "ssh+git://example.com/repo.git", host: "example.com", ok: true},
+		{remote: "git@[::1]:repo.git", host: "::1", user: "git", ok: true},
+		{remote: "https://github.com/owner/repo.git"},
+		{remote: "./dir:with/colon"},
+		{remote: "dir/sub:path"},
+		{remote: `C:\repo`},
+		{remote: "/abs/path"},
+	} {
+		host, user, port, ok := SSHRemote(tc.remote)
+		if host != tc.host || user != tc.user || port != tc.port || ok != tc.ok {
+			t.Errorf("SSHRemote(%q) = %q, %q, %q, %v; want %q, %q, %q, %v", tc.remote, host, user, port, ok, tc.host, tc.user, tc.port, tc.ok)
+		}
+	}
+}

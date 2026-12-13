@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -364,5 +365,40 @@ func TestASendThatCarriedAnOlderSecretEnvironmentMarksTheDeliveryAgain(t *testin
 	}
 	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 1 {
 		t.Fatalf("dirty = %v, want the delivery marked again for the changed environment", dirty)
+	}
+}
+
+// A send whose SSH identities are no longer what the bindings give marks the
+// delivery again, as one with an older secret environment does: the pool's
+// proxy would otherwise keep authenticating with a key binding that went, or
+// never with one added while a create was on its way.
+func TestASendThatCarriedOlderSSHIdentitiesMarksTheDeliveryAgain(t *testing.T) {
+	ctx, svc, st, _ := createIntentFixture(t)
+	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+		t.Fatal(err)
+	}
+	sec := bearerSecret(t, st, "github", "github.com")
+	deliver(t, st, "sb-1", sec.ID, "GH_TOKEN", "SENT-1")
+	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := readSentinelSend(ctx, st, sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sent); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 0 {
+		t.Fatalf("dirty = %v, want nothing for a send that carried the bindings as they are", dirty)
+	}
+
+	sent.SSHIdentities = map[string]sandboxconfig.SSHIdentity{"SENT-OLD": {PublicKey: "ssh-ed25519 AAAAold"}}
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sent); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 1 {
+		t.Fatalf("dirty = %v, want the delivery marked again for the changed SSH identities", dirty)
 	}
 }

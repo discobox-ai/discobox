@@ -56,6 +56,33 @@ func (b *credentialBroker) AuditHTTP(ctx context.Context, query agentcreds.Audit
 	return out, nil
 }
 
+func (b *credentialBroker) AuditSOCKS(ctx context.Context, query agentcreds.AuditQuery) ([]agentcreds.AuditSOCKSEvent, error) {
+	rows, err := b.proxy.ClientSOCKSAudit(ctx, b.sandboxID, proxy.AuditQuery{
+		Host: query.Host, Blocked: query.Blocked, Since: query.Since, Limit: query.Limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agentcreds.AuditSOCKSEvent, 0, len(rows))
+	size := 0
+	for _, row := range rows {
+		event := agentcreds.AuditSOCKSEvent{
+			CreatedAt: row.CreatedAt, Host: truncateAuditField(row.Destination), Port: row.Port, Allowed: row.Allowed,
+			Operation: row.Operation, BlockedReason: truncateAuditField(row.BlockedReason), BindingID: row.BindingID,
+			HostKeyFingerprint: row.HostKeyFingerprint, Detail: truncateAuditField(row.Detail), ConnectionID: row.ConnectionID,
+		}
+		data, err := json.Marshal(event)
+		if err != nil {
+			return nil, err
+		}
+		if size += len(data) + 1; size > auditPageBytes {
+			break
+		}
+		out = append(out, event)
+	}
+	return out, nil
+}
+
 // auditExchange is one row of the proxy's trail as the sandbox reads it.
 func auditExchange(row proxy.AuditHTTPExchange) agentcreds.AuditExchange {
 	return agentcreds.AuditExchange{

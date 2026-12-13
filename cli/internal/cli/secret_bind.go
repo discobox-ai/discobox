@@ -277,6 +277,8 @@ func writeBound(w io.Writer, binding *apimodel.SecretBinding, secret *apimodel.S
 	env := terminalSafe(binding.EnvVar.Or(""))
 	raw, isRaw := binding.Raw.Get()
 	switch {
+	case binding.SshIdentity.Or(false):
+		fmt.Fprintf(w, "%s is available in %s as an SSH key the pool authenticates with for %s; it %s.\n", name, holder, sentTo, lasts)
 	case binding.Use && isRaw && raw == apiclientgen.SecretBindingRawFile:
 		fmt.Fprintf(w, "%s's value itself is now in a file in %s, its path in %s, refused off %s; it %s.\n", name, holder, env, sentTo, lasts)
 	case binding.Use && isRaw:
@@ -296,7 +298,7 @@ func writeBound(w io.Writer, binding *apimodel.SecretBinding, secret *apimodel.S
 	switch {
 	case binding.Use && isRaw && raw == apiclientgen.SecretBindingRawEnv && t.kind == apiclientgen.CreateSecretBindingBodyTargetKindSandbox:
 		fmt.Fprintf(w, "Every process started in %[1]s from now on has it in %[2]s. One already running, a harness included, does not; it reads the value from the file eval \"$(discobox-access env)\" names in %[3]s.\n", holder, env, terminalSafe(agentcreds.RawFileVar(binding.EnvVar.Or(""))))
-	case binding.Use && t.kind == apiclientgen.CreateSecretBindingBodyTargetKindSandbox:
+	case binding.Use && !binding.SshIdentity.Or(false) && t.kind == apiclientgen.CreateSecretBindingBodyTargetKindSandbox:
 		fmt.Fprintf(w, "A shell already running in %s takes it up with: eval \"$(discobox-access env)\"\n", holder)
 	}
 	return nil
@@ -555,6 +557,12 @@ func notAppliedLine(b apimodel.BoundSecret, why string) string {
 // boundVariable is the variable a bound secret is delivered in, as the
 // listing sorts and shows it.
 func boundVariable(b apimodel.BoundSecret) string {
+	if b.SshIdentity.Or(false) {
+		if b.Delegate {
+			return "SSH key (+ delegate)"
+		}
+		return "SSH key"
+	}
 	if b.Use {
 		if b.Delegate {
 			return b.EnvVar.Or("") + " (+ delegate)"

@@ -2,6 +2,7 @@ package gitcache
 
 import (
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -247,6 +248,22 @@ func TestAuthChallengeTraceIsBoundedAndRequires403(t *testing.T) {
 	} {
 		if got := authChallenge(strings.NewReader(test.trace)); got != test.challenge {
 			t.Fatalf("challenge=%v want%v", got, test.challenge)
+		}
+	}
+}
+
+// A failed fetch's message names the remote's URL, so a 401 is a credential
+// refusal only in Git's own words, never as digits of a port or path (#2429).
+func TestNeedsCredentialReadsGitsWordsNotAPort(t *testing.T) {
+	for message, want := range map[string]bool{
+		"fatal: unable to access 'https://127.0.0.1:40107/repo.git/': Failed to connect to 127.0.0.1 port 40107 after 0 ms: Couldn't connect to server": false,
+		"fatal: unable to access 'https://h.example/team-401/repo.git/': Could not resolve host: h.example":                                             false,
+		"error: RPC failed; HTTP 401 curl 22 The requested URL returned error: 401":                                                                     true,
+		"fatal: could not read Username for 'https://h.example': terminal prompts disabled":                                                             true,
+		"remote: HTTP Basic: Access denied\nfatal: Authentication failed for 'https://h.example/repo.git/'":                                             true,
+	} {
+		if got := needsCredential(false, errors.New(message)); got != want {
+			t.Errorf("needsCredential(%q) = %v, want %v", message, got, want)
 		}
 	}
 }

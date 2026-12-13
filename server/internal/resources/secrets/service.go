@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 
@@ -113,7 +114,32 @@ func replaceRoutes(sec *model.Secret, input []apigen.SecretRouteInput) (bool, er
 	if err != nil {
 		return false, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
+	if err := checkSecretRouteKinds(sec); err != nil {
+		return false, err
+	}
 	return changed, nil
+}
+
+// checkSecretRouteKinds refuses routes a secret of its type can never be
+// used on: an SSH key is used only where a route says ssh=auth, and an SSH
+// route is no use to anything but an SSH key. Every binding is held to the
+// same rule (checkSecretPlaces), so a key stored with an HTTP route would be
+// one no binding could use, and nobody told so until a box asked for it.
+// A route naming no host allows nothing, and fits either.
+func checkSecretRouteKinds(sec *model.Secret) error {
+	sshKey := sec.Type == model.SecretTypeSSHKey
+	for _, route := range sec.Routes {
+		if len(route.Hosts) == 0 || (route.SSH != nil) == sshKey {
+			continue
+		}
+		if sshKey {
+			return apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf(
+				"an SSH key is used only on SSH routes, which end in ssh=auth (as in 'github.com ssh=auth'); %q is not one", secretroute.Format(route)))
+		}
+		return apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf(
+			"only an SSH key is used on an SSH route; %q is one, so store an SSH key (type ssh-key) for it", secretroute.Format(route)))
+	}
+	return nil
 }
 
 func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Secret, error) {
@@ -186,6 +212,7 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if !validSecretType(secretType) {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "invalid secret type")
 	}
+	input.Value = canonicalSSHKey(secretType, input.Value)
 	valueBytes, err := marshalSecretValue(input.Value)
 	if err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
@@ -228,6 +255,9 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 		MaxBindingTTL:  ttl,
 		AllowRaw:       allowRaw,
 		EncryptedValue: valueBytes,
+	}
+	if err := setSSHPublicKey(sec, input.Value.Token.Or("")); err != nil {
+		return nil, err
 	}
 	sec.ValueWritten(time.Now().UTC(), nil)
 	// A secret with no routes is sent nowhere (ADR 26-10-27-880 §1); `*` is how a person says anywhere.
@@ -326,9 +356,13 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
 				return err
 			}
+			valueVal = canonicalSSHKey(sec.Type, valueVal)
 			valueBytes, err := marshalSecretValue(valueVal)
 			if err != nil {
 				return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
+			}
+			if err := setSSHPublicKey(sec, valueVal.Token.Or("")); err != nil {
+				return err
 			}
 			sec.EncryptedValue = valueBytes
 			// A new credential is not labeled with the old one's account and
@@ -897,7 +931,10 @@ func (a *approvalWrite) binding(ctx context.Context, txStore *store.Store, secre
 		CreatedBy:  a.actor,
 	}
 	if binding.Use {
-		binding.EnvName = a.req.EnvName
+		if a.req.SSHIdentity != (secret.Type == model.SecretTypeSSHKey) {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity request needs an SSH key")
+		}
+		ShapeUse(binding, secret.Type, a.req.EnvName)
 	}
 	if a.approverID != "" {
 		if err := binding.BeforeCreate(nil); err != nil {
@@ -945,7 +982,7 @@ func (s *Service) addBinding(ctx context.Context, txStore *store.Store, txDB *go
 	if err != nil {
 		return nil, err
 	}
-	if applied, ok := effective.UseFor(want.EnvName); ok {
+	if applied, ok := effective.UseFor(want.UseSlot()); ok {
 		if applied.Binding.SecretID != want.SecretID {
 			return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 				"%s already holds another credential in this discobox, so an addition of this one would never apply there; approve with that secret, or ask for another variable", want.EnvName))
@@ -1002,7 +1039,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		// A person's approval has rebound the variable, or been refused,
 		// by now (rebind); this is a discobox's, which never rebinds (ADR
 		// 26-11-19-927 §1).
-		if want.Use && binding.Use && binding.SecretID != want.SecretID && binding.EnvName == want.EnvName {
+		if want.Use && binding.Use && binding.SecretID != want.SecretID && binding.UseSlot() == want.UseSlot() {
 			return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 				"%s already holds another credential in this discobox (binding %s), and only a person rebinds a variable to another secret; approve the request with that secret, or ask for another variable", want.EnvName, binding.ID))
 		}
@@ -1031,7 +1068,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		switch step.Fate {
 		case bindingplan.LosesUse:
 			before := *binding
-			binding.Use, binding.EnvName, binding.Raw = false, "", ""
+			binding.ClearUse()
 			if err := txStore.UpdateSecretBinding(ctx, binding, others); err != nil {
 				return nil, bindingConflict(err)
 			}
@@ -1046,7 +1083,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 	}
 	if keep := byID[plan.Keep]; keep != nil && want.Use {
 		before := *keep
-		keep.EnvName, keep.Routes, keep.ExpiresAt, keep.Raw = want.EnvName, want.Routes, want.ExpiresAt, want.Raw
+		keep.EnvName, keep.SSHIdentity, keep.Routes, keep.ExpiresAt, keep.Raw = want.EnvName, want.SSHIdentity, want.Routes, want.ExpiresAt, want.Raw
 		keep.Receipt = want.Receipt
 		if keep.Receipt != nil {
 			keep.Receipt.BindingID = keep.ID
@@ -1060,7 +1097,7 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		if before.Use {
 			// The split: the standing binding stays the delegation, and
 			// its use side becomes a binding of its own in its variable.
-			keep.Use, keep.EnvName, keep.Raw = false, "", ""
+			keep.ClearUse()
 		}
 		keep.Routes, keep.ExpiresAt = want.Routes, want.ExpiresAt
 		if err := txStore.UpdateSecretBinding(ctx, keep, change); err != nil {
@@ -1069,17 +1106,18 @@ func (s *Service) replaceBindings(ctx context.Context, txStore *store.Store, txD
 		touched = append(touched, before, *keep)
 		if before.Use {
 			split := &model.SecretBinding{
-				ProjectID:  before.ProjectID,
-				SecretID:   before.SecretID,
-				TargetKind: before.TargetKind,
-				TargetID:   before.TargetID,
-				Use:        true,
-				EnvName:    before.EnvName,
-				Routes:     before.Routes,
-				ExpiresAt:  before.ExpiresAt,
-				ParentID:   before.ParentID,
-				RequestID:  before.RequestID,
-				CreatedBy:  before.CreatedBy,
+				ProjectID:   before.ProjectID,
+				SecretID:    before.SecretID,
+				TargetKind:  before.TargetKind,
+				TargetID:    before.TargetID,
+				Use:         true,
+				EnvName:     before.EnvName,
+				SSHIdentity: before.SSHIdentity,
+				Routes:      before.Routes,
+				ExpiresAt:   before.ExpiresAt,
+				ParentID:    before.ParentID,
+				RequestID:   before.RequestID,
+				CreatedBy:   before.CreatedBy,
 			}
 			if err := txStore.CreateSecretBinding(ctx, split, change); err != nil {
 				return nil, bindingConflict(err)
@@ -1161,15 +1199,18 @@ func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID, m
 // binding's own, or an addition's stacking on it. The pool may hold the
 // value until the latest of the grants allowing the host lapses. Anything
 // else is refused: no request is opened, since a sentinel exists only because
-// a binding does.
-func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string) (*model.SandboxSecretResolution, error) {
+// a binding does. A non-zero sshPort asks for an SSH identity's key, for an
+// SSH authentication to host at that port, which a grant's SSH routes must
+// open (ADR 26-12-12-398 §5); zero is an HTTP request's value.
+func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, sentinel, host string, sshPort int) (*model.SandboxSecretResolution, error) {
+	sshAuth := sshPort != 0
 	r, err := s.resolution(ctx, poolID, sandboxID, sentinel)
 	if err != nil {
 		return nil, err
 	}
 	// A raw binding's sentinel is the pool's handle for the value, never
 	// swapped: its value is handed out only by ResolveSandboxRawSecret.
-	if !r.ok || r.assignment.Raw != "" || r.binding.Raw != "" {
+	if !r.ok || r.assignment.Raw != "" || r.binding.Raw != "" || sshAuth != r.assignment.SSHIdentity || sshAuth != (r.secret.Type == model.SecretTypeSSHKey) || (sshAuth && r.secret.SSHRawOnly) {
 		return deniedResolution(), nil
 	}
 	now := time.Now().UTC()
@@ -1177,7 +1218,16 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 	if err != nil {
 		return nil, err
 	}
-	allowing := secretroute.GrantsAllowingHost(grants, now, normalizeHost(host))
+	var allowing []secretroute.Grant
+	if sshAuth {
+		for _, grant := range grants {
+			if allowed, _ := secretroute.DecideGrants([]secretroute.Grant{grant}, now, secretroute.Request{Host: host, Port: sshPort, SSH: true}); allowed {
+				allowing = append(allowing, grant)
+			}
+		}
+	} else {
+		allowing = secretroute.GrantsAllowingHost(grants, now, normalizeHost(host))
+	}
 	if len(allowing) == 0 {
 		return deniedResolution(), nil
 	}
@@ -1185,6 +1235,10 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 	out, err := s.handOut(ctx, r)
 	if err != nil {
 		return nil, err
+	}
+	if sshAuth {
+		out.BindingID = r.binding.ID
+		return out, nil
 	}
 	if out.ReportScope, err = s.reportScope(ctx, r.sandbox, r.assignment.EnvName); err != nil {
 		return nil, err
@@ -1475,8 +1529,51 @@ func checkTokenValue(secretType string, val apigen.SecretValue) error {
 	return nil
 }
 
+// canonicalSSHKey ends an SSH key's value with the newline its PEM armor ends
+// in. A key given as "$(cat key)" has lost it, and OpenSSH refuses to load a
+// key file without it: a raw file delivery of the key is that file, which
+// the box's SSH offers itself. Every other value is kept as given.
+func canonicalSSHKey(secretType string, val apigen.SecretValue) apigen.SecretValue {
+	if token, ok := val.Token.Get(); ok && secretType == model.SecretTypeSSHKey && token != "" && !strings.HasSuffix(token, "\n") {
+		val.Token.SetTo(token + "\n")
+	}
+	return val
+}
+
+func setSSHPublicKey(secret *model.Secret, value string) error {
+	if secret.Type != model.SecretTypeSSHKey {
+		return nil
+	}
+	if len(value) > 64<<10 || !strings.HasPrefix(strings.TrimSpace(value), "-----BEGIN OPENSSH PRIVATE KEY-----") {
+		return apperrors.NewStatusError(http.StatusBadRequest, "provide an OpenSSH private key")
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(value))
+	var public ssh.PublicKey
+	secret.SSHRawOnly = false
+	if err == nil {
+		public = signer.PublicKey()
+	} else {
+		var passphrase *ssh.PassphraseMissingError
+		if !errors.As(err, &passphrase) || passphrase.PublicKey == nil {
+			return apperrors.NewStatusError(http.StatusBadRequest, "provide a valid OpenSSH private key")
+		}
+		if !secret.AllowRaw {
+			return apperrors.NewStatusError(http.StatusBadRequest, "passphrase-protected SSH keys require raw file delivery")
+		}
+		public = passphrase.PublicKey
+		secret.SSHRawOnly = true
+	}
+	switch public.Type() {
+	case ssh.KeyAlgoED25519, ssh.KeyAlgoRSA, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521:
+		secret.PublicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(public)))
+		return nil
+	default:
+		return apperrors.NewStatusError(http.StatusBadRequest, "this SSH key type is unsupported")
+	}
+}
+
 func validSecretType(t string) bool {
-	return t == model.SecretTypeToken || t == model.SecretTypeOAuth
+	return t == model.SecretTypeToken || t == model.SecretTypeOAuth || t == model.SecretTypeSSHKey
 }
 
 // isGenerationConflict reports whether err is the store's optimistic-concurrency

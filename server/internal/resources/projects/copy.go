@@ -396,6 +396,7 @@ func (s *Service) copyBindings(ctx context.Context, sourceProjectID, projectID s
 			Use:         source.Use,
 			Delegate:    source.Delegate,
 			EnvName:     source.EnvName,
+			SSHIdentity: source.SSHIdentity,
 			Routes:      source.Routes,
 			Raw:         source.Raw,
 			DelegateRaw: source.DelegateRaw,

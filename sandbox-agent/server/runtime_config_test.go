@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 )
 
@@ -331,13 +332,25 @@ func TestRuntimeConfigWireRoundTrip(t *testing.T) {
 		SecretMetadata: map[string]sandboxconfig.SecretMetadata{
 			"A": {Scopes: []string{"user:inference"}, SubscriptionType: "max"},
 		},
+		SSHIdentities: map[string]sandboxconfig.SSHIdentity{
+			"relay": {
+				PublicKey: "public-key",
+				BindingID: "binding",
+				Grants: []secretroute.Grant{{Lists: [][]secretroute.Route{
+					{{Hosts: []string{"git.example.com"}, SSH: &secretroute.SSH{}}},
+				}}},
+			},
+			"raw": {PublicKey: "raw-public-key", BindingID: "raw-binding", RawFile: "PEM"},
+		},
 		RawSecrets: map[string]string{"API_KEY": sandboxconfig.RawDeliveryEnv, "PEM": sandboxconfig.RawDeliveryFile},
-		Proxy: &sandboxconfig.RuntimeProxy{
-			MTLSCA:     "mtls",
-			MITMCA:     "mitm",
-			ClientCert: "cert",
-			ClientKey:  "key",
-			Edge:       &sandboxconfig.RuntimeEdge{Address: "192.0.2.7", Header: "X-Edge-Token", Token: "edge-token", Expires: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)},
+		Proxy: &sandboxconfig.RuntimeProxy{ //nolint:gosec // G101: a test fixture, not a credential.
+			MTLSCA:          "mtls",
+			MITMCA:          "mitm",
+			SSHCA:           "ssh-ca",
+			SOCKSCredential: "socks-credential",
+			ClientCert:      "cert",
+			ClientKey:       "key",
+			Edge:            &sandboxconfig.RuntimeEdge{Address: "192.0.2.7", Header: "X-Edge-Token", Token: "edge-token", Expires: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC)},
 		},
 		Sources: []sandboxconfig.RuntimeSource{{Slug: "primary", Target: "/workspace", OriginURL: "https://pool/o", OriginToken: "token", Commit: "abc", Delivered: true}},
 	}
@@ -396,7 +409,7 @@ func TestRuntimeConfigNeverAnswersWithAPrivateKey(t *testing.T) {
 	doc := sandboxconfig.RuntimeConfig{
 		Revision: 1,
 		Agent:    sandboxconfig.RuntimeAgent{TLS: &sandboxconfig.AgentTLS{Cert: "agent-cert", Key: "agent-key"}},
-		Proxy:    &sandboxconfig.RuntimeProxy{ClientCert: "cert", ClientKey: "key"},
+		Proxy:    &sandboxconfig.RuntimeProxy{ClientCert: "cert", ClientKey: "key", SSHCA: "ssh-ca", SOCKSCredential: "socks-credential"}, //nolint:gosec // G101: a test fixture, not a credential.
 	}
 	wire, err := runtimeConfigToWire(doc.WithoutPrivateKeys())
 	if err != nil {
@@ -406,10 +419,10 @@ func TestRuntimeConfigNeverAnswersWithAPrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(data, []byte("clientKey")) || bytes.Contains(data, []byte("agent-key")) {
+	if bytes.Contains(data, []byte("clientKey")) || bytes.Contains(data, []byte("socksCredential")) || bytes.Contains(data, []byte("socks-credential")) || bytes.Contains(data, []byte("agent-key")) {
 		t.Fatalf("answered document carries a private key: %s", data)
 	}
-	if !bytes.Contains(data, []byte("agent-cert")) {
+	if !bytes.Contains(data, []byte("agent-cert")) || !bytes.Contains(data, []byte("ssh-ca")) {
 		t.Fatalf("answered document lost the agent's certificate: %s", data)
 	}
 	if doc.Proxy.ClientKey != "key" || doc.Agent.TLS.Key != "agent-key" {

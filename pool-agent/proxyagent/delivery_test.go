@@ -185,7 +185,7 @@ func TestAGrantsMarkSurvivesSecretsFile(t *testing.T) {
 		{Hosts: []string{"api.github.com"}},
 		{Hosts: []string{"uploads.github.com"}, Body: &secretroute.Body{Places: []string{"/token"}}},
 	}}, Binding: "sbd_1", Revision: "2026-12-04T10:00:00.123456Z"}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"S-GH"}, nil, map[string][]secretroute.Grant{"S-GH": {grant}}, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"S-GH"}, nil, map[string][]secretroute.Grant{"S-GH": {grant}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -196,7 +196,33 @@ func TestAGrantsMarkSurvivesSecretsFile(t *testing.T) {
 	if len(got) != 1 || got[0].Binding != "sbd_1" || got[0].Revision != grant.Revision || len(got[0].Lists[0]) != 2 {
 		t.Fatalf("grants = %+v", got)
 	}
-	if awaiting := undelivered(doc, "sb-1", "GH_TOKEN", "", []grantMark{{binding: "sbd_1", revision: grant.Revision}}); awaiting != "" {
+	if awaiting := undelivered(doc, "sb-1", "GH_TOKEN", "", false, []grantMark{{binding: "sbd_1", revision: grant.Revision}}); awaiting != "" {
 		t.Fatalf("the grant read back is undelivered: %s", awaiting)
+	}
+}
+
+// An SSH identity is held under its handle, never as a sentinel the sandbox
+// is sent, so its grant is delivered once the proxy holds it on that handle
+// for an identity the sandbox has, and not before.
+func TestAnSSHIdentitysGrantIsDeliveredOnItsHandle(t *testing.T) {
+	root := withTestRoot(t)
+	grant := secretroute.Grant{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}}, Binding: "sbd_ssh", Revision: "2026-12-08T10:00:00.123456Z"}
+	mark := []grantMark{{binding: "sbd_ssh", revision: grant.Revision}}
+	if awaiting := undelivered(secretsDoc{}, "sb-1", "", "", true, mark); awaiting == "" {
+		t.Fatal("an SSH identity the proxy does not hold yet reads delivered")
+	}
+	ssh := map[string]sandboxconfig.SSHIdentity{"ssh-1": {PublicKey: "ssh-ed25519 AAAA", BindingID: "sbd_ssh"}}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, nil, map[string][]secretroute.Grant{"ssh-1": {grant}}, nil, ssh); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if awaiting := undelivered(doc, "sb-1", "", "", true, mark); awaiting != "" {
+		t.Fatalf("the SSH identity's grant read back is undelivered: %s", awaiting)
+	}
+	if awaiting := undelivered(doc, "sb-2", "", "", true, mark); awaiting == "" {
+		t.Fatal("another sandbox's SSH identity reads delivered")
 	}
 }

@@ -12,6 +12,7 @@ one per --route:
   HOSTS     hosts joined by commas. A host is exact: *.example.com is every
             host beneath example.com but not example.com itself, and * alone
             is any host. A :port is dropped, so a host is every port of it
+            to a request (an SSH route opens only its ssh=auth ports)
   PATHS     from the first /, several joined by ,/ (api.github.com/a/**,/b).
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
@@ -35,6 +36,10 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value
+  ssh=auth  an SSH key's route: the pool signs in with the key, for you, to
+            its hosts, then optionally :PORTS, the ports joined by commas
+            (ssh=auth:22,443). Left out, port 22 alone. It takes hosts and
+            nothing else
 
   '*'
   api.github.com
@@ -44,6 +49,8 @@ one per --route:
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
+  'github.com ssh=auth'
+  'ssh.github.com ssh=auth:443'
 
 Every credential placement and reading of the request must match a route in
 each required list. A method-scoped route requires readable method overrides.`

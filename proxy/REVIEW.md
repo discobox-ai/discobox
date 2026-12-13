@@ -14,6 +14,17 @@
   client that reads the status misreads the answer. An answer to a request
   that may have gone out (an upstream that failed) uses `proxyAnswer`, so
   its exchange row never reads 200.
+- A SOCKS row keeps the client's own text since the pool terminates SSH
+  (the user it logs in as, the command it runs, a reason that repeats
+  either), so a new text field on `SOCKSEvent` goes through `redactSOCKS`
+  with the rest. Why: a box holding a raw binding can put the value in its
+  SSH user or command, and the row is on the pool's disk; the first version
+  of termination redacted only the command (#2158).
+- An SSH audit row says what happened to a key: `ssh-auth` for a key the
+  remote was offered, never for one x/crypto never reached (it stops at the
+  first accepted) or one resolved before a host key that was then refused.
+  Why: `discobox-access audit --socks --blocked` reads a row as a key the
+  remote rejected (#2158).
 - An audit schema change stays writable by the previous release's proxy:
   add a column nullable or with a default, and drop a column only through
   `retiredColumns`, never in a migration of its own. Why: both proxies of a
@@ -494,3 +505,53 @@
   after `spliceDrain`; buffers pinned small failed that way on every Linux
   CI run, and Windows ignores them (#2373). A client that already had the
   bridge's FIN cannot see the reset in its reads.
+- A terminated SSH session's relay (`relayChannel`) closes a channel only
+  once the answers owed on it are sent (`nearAnswers`, `farAnswers`): the two
+  directions run apart, and the one carrying a remote's close can otherwise
+  close the sandbox's channel while the other still carries the remote's
+  answer to `exec`, which the sandbox reads as `EOF`, its command never
+  started. Why: a remote that answers, writes and closes at once lost about
+  one exec in 80 under `-race` before this (#2158); a single run passes, so
+  stress a relay change with `-count`.
+- A terminated SSH session carries only what it names (`sshSessionChannel`,
+  `sshSandboxGlobals`, `sshSandboxSessionRequests`, `sshRemoteGlobals`,
+  `sshRemoteSessionRequests`), in both directions and at every level
+  (channel, global request, channel request), never what a refusal list
+  leaves out: a channel type or request carried unread is a path from the
+  box to whatever the remote reaches. Why: port forwards were carried unread
+  past the pool's egress policy until a review asked; the first refusal, a
+  list of forward types, missed `ssh -w`'s `tun@openssh.com` and X11; and
+  channel requests stayed on a refusal list after channels moved off one
+  (#2158).
+- An SSH identity's handle never leaves the pool: not in the box's runtime config (keyed by binding id), not in an audit row (`ssh-auth` names `SSHHandles`' binding), and not in an error the box sees. The box reads its own rows, and a handle it holds is a sentinel an earlier release's reader may swap. Why: the handle reached the box twice, through the runtime config and then through the `ssh-auth` rows' `BindingID`, each found in review (#2158).
+- **Spend a sandbox's SSH key only on a connect that presented its SOCKS
+  credential, and only toward that connect's host and port.** The
+  terminator dials the remote, and so resolves and offers a key, only when
+  `sshSession.proven` holds, and keeps the method list to `none`. Never take a proof
+  from the SSH stream itself: whatever receives the stream can relay it on a
+  connect of its own, and the mTLS identity alone is held by every build
+  step and nested container of the sandbox. Why: an SSH user certificate,
+  scoped by the box's SSH config, was relayed three ways in review (ADR
+  26-12-12-398 §5, #2458).
+- **Check the SOCKS proof against the client the key is spent for, in
+  `connect`, never take it from the negotiated method.** `socksProxy.proven`
+  checks the password again for `event.ClientID`. The check at negotiation
+  (`socksCredentials.Valid`) and the client a connect is served as are two
+  reads of `s.ids`, keyed by remote address and deleted only after the
+  connection closes, so a later connection from the same address can find
+  its entry gone (#2415). Why: a method-only proof made the guarantee rest
+  on those two reads agreeing (#2158 review).
+- **A Unix socket the bridge serves for another user is that user's
+  (`bridge.Socket.Listen`, `os.Lchown`), not only its directory.**
+  `connect()` takes write permission on the socket file, and the bridge
+  runs as root under umask 022, so a socket left as bound refuses the very
+  user it is for. Never `chmod`/`chown` a name inside a directory that user
+  owns by a call that follows links: they can swap the name for one. Tests
+  run as the socket's owner and can't see either mistake: assert the owner.
+  Why: the SSH personality's socket shipped root-owned in review and every
+  SSH through the pool failed (#2158).
+- Watch a raw value in the spellings a shell gives it, not only as stored:
+  `rawForms` covers each form again without the value's trailing whitespace,
+  because `"$(cat file)"` strips a file-delivered value's final newline (an
+  SSH key's PEM always has one). A stored form a leak never carries is a leak
+  that is neither refused nor redacted from the audit trail (#2158).

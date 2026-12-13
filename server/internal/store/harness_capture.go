@@ -34,7 +34,7 @@ func (s *Store) CaptureBaseline(ctx context.Context, projectID, configID string)
 		return b, err
 	}
 	for _, binding := range bindings {
-		if !binding.Use {
+		if !binding.Use || binding.SSHIdentity {
 			continue
 		}
 		secret, err := s.GetSecret(ctx, projectID, binding.SecretID)

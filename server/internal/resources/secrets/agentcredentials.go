@@ -139,6 +139,7 @@ func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, pur
 	if purpose != model.SecretPurposeUse {
 		return credential
 	}
+	credential.SSHIdentity = applied.Binding.SSHIdentity
 	credential.EnvName = applied.Binding.EnvName
 	credential.Raw = applied.Binding.Raw
 	for _, grant := range append([]store.EffectiveBinding{applied}, applied.Additions...) {
@@ -219,6 +220,26 @@ func (s *Service) CreateSandboxCredentialRequest(ctx context.Context, poolID str
 				"the delegate part names where the credential may be sent: routes or policies")
 		}
 	}
+	sshIdentity := input.SshIdentity.Or(false)
+	if sshIdentity {
+		if !use.Asked {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity request must name a destination")
+		}
+		if envName != "" {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH key is used by the pool for the discobox's SSH, not delivered in a variable")
+		}
+		if len(hosts) != 0 && len(input.Routes) == 0 && len(input.Policies) == 0 {
+			for i := range use.Routes {
+				use.Routes[i].SSH = &secretroute.SSH{}
+			}
+		}
+		for _, route := range use.Routes {
+			if route.SSH == nil {
+				return nil, apperrors.NewStatusError(http.StatusBadRequest, "an SSH identity request needs SSH routes")
+			}
+		}
+	}
+
 	switch {
 	case !use.Asked && !delegate.Asked:
 		return nil, apperrors.NewStatusError(http.StatusBadRequest,
@@ -234,7 +255,7 @@ func (s *Service) CreateSandboxCredentialRequest(ctx context.Context, poolID str
 		// to send what it asks for (ADR 0031 §5).
 		return nil, apperrors.NewStatusError(http.StatusBadRequest,
 			"credential request requires a destination to use it: a host, a route or a policy")
-	case use.Asked && !services.EnvVarNamePattern.MatchString(envName):
+	case use.Asked && !sshIdentity && !services.EnvVarNamePattern.MatchString(envName):
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "credential request requires a valid environment variable name to use it")
 	}
 	if use.Asked {
@@ -263,6 +284,7 @@ func (s *Service) CreateSandboxCredentialRequest(ctx context.Context, poolID str
 		SandboxID:     sandbox.ID,
 		Name:          name,
 		EnvName:       envName,
+		SSHIdentity:   sshIdentity,
 		Justification: strings.TrimSpace(input.Justification.Or("")),
 		TTL:           grantTTL,
 		Use:           use,

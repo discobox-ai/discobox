@@ -588,3 +588,11 @@
   missing as gone and what comes back as new: the bell rang again for every
   request on a server that missed a beat until it remembered what it had
   seen.
+- **A command the console offers to paste takes only validated words from a
+  request.** A request's hosts, names and variables are the asking box's
+  words, and a route host may hold quotes and shell punctuation (`';|$()`),
+  so one goes into such a command only once checked as what it claims to be
+  (`sshKeyHowTo` takes a host only when `sandboxconfig.SSHHostToken` passes
+  it), and a placeholder stands in otherwise. Shown as text on a card it is
+  only read; in a line to paste it runs on the person's machine (#2158, a
+  second time after an import warning did the same with an archive's words).

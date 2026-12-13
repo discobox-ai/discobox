@@ -57,6 +57,7 @@ var personalities = map[string]func(args []string) int{
 	"discobox-primary-run":  primaryrun.Run,
 	"discobox-hook-publish": runHookPublish,
 	"discobox-ca-anchor":    runCAAnchor,
+	"discobox-ssh-proxy":    runSSHProxy,
 	"discobox-power":        runPower,
 	"discobox-monitor":      runMonitor,
 	// Waits for a feature, and is what a placeholder command runs.
@@ -239,6 +240,12 @@ func run(name string, args []string) int {
 	// rendered from (ADR 26-10-08-127). A restore that fails is not fatal: the
 	// pool's next delivery repairs it.
 	layout := intake.DefaultLayout()
+	// The key of the box's SSH certificate is its user's alone, as its raw
+	// secrets are (ADR 26-12-12-398 §5).
+	var sshUser *intake.FileOwner
+	if uid, gid := cfg.ExecDefaults.UID, cfg.ExecDefaults.GID; uid != nil && gid != nil {
+		sshUser = &intake.FileOwner{UID: int(*uid), GID: int(*gid)}
+	}
 	runtimeConfig, err := intake.Open(ctx, intake.Config{
 		Layout: layout,
 		Owner: intake.Owner{
@@ -248,6 +255,8 @@ func run(name string, args []string) int {
 		},
 		Pool:     cfg.Pool,
 		Activate: intake.UnitActivator(layout.ProxyDir, slog.Default()),
+		Sources:  cfg.Sources,
+		User:     sshUser,
 	})
 	if err != nil {
 		slog.Warn("restore runtime config", "error", err)
@@ -418,7 +427,19 @@ func runProxyBridge(args []string) int {
 		slog.Error("read systemd activation listeners", "error", err)
 		return 1
 	}
-	errCh := make(chan error, 1)
+	errCh := make(chan error, 2)
+	// The egress bridge also serves discobox-ssh-proxy on a socket only the
+	// box's user reaches, the one way the SOCKS credential reaches it (ADR
+	// 26-12-12-398 §5). Without it the box's SSH still reaches the pool,
+	// only unproven, so a failure is logged and the bridge serves on.
+	if cfg.SSHSocket != nil {
+		if listener, err := cfg.SSHSocket.Listen(ctx); err != nil {
+			slog.Error("listen for discobox-ssh-proxy", "socket", cfg.SSHSocket.Path, "error", err)
+		} else {
+			slog.Info("sandbox proxy bridge serving discobox-ssh-proxy", "socket", cfg.SSHSocket.Path)
+			go func() { errCh <- forwarder.Serve(listener) }()
+		}
+	}
 	go func() {
 		if len(activationListeners) > 0 {
 			slog.Info("sandbox proxy bridge serving on activation socket", "addr", activationListeners[0].Addr(), "worker", cfg.UpstreamURL)

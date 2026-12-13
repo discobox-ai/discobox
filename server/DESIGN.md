@@ -1003,6 +1003,14 @@ would think it started alone (ADR 26-12-08-417 §7). A server stopping on
 purpose drains once it stops serving, handing its pools' channels over as
 its services stop rather than after.
 
+SSH identities (ADR 26-12-12-398, Consequences) hold for a server of the
+release before as far as starting: the migration keeps the retired
+by-variable index names over their successors' condition
+(`database/ssh_identity_slots.go`), so its AutoMigrate leaves them. It does
+not read an `ssh` route, though, so an `ssh-key` secret is made only once
+every server runs the release that brought them, and deleted before a
+rollback past it.
+
 ## Why the Server Stopped
 
 A server that stops on purpose exits 0, and its teardown logs only `context

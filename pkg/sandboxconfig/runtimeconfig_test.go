@@ -183,16 +183,36 @@ func TestWithoutPrivateKeysTakesOutEveryPrivateKey(t *testing.T) {
 	doc := RuntimeConfig{
 		Revision: 1,
 		Agent:    RuntimeAgent{TLS: &AgentTLS{Cert: "agent cert", Key: "agent key"}},
-		Proxy:    &RuntimeProxy{ClientCert: "client cert", ClientKey: "client key"},
+		Proxy:    &RuntimeProxy{ClientCert: "client cert", ClientKey: "client key", SOCKSCredential: "socks credential"}, //nolint:gosec // G101: a test value, not a credential.
 	}
 	kept := doc.WithoutPrivateKeys()
-	if kept.Proxy.ClientKey != "" || kept.Agent.TLS.Key != "" {
+	if kept.Proxy.ClientKey != "" || kept.Proxy.SOCKSCredential != "" || kept.Agent.TLS.Key != "" {
 		t.Fatalf("kept = %+v / %+v, want no private key", kept.Proxy, kept.Agent.TLS)
 	}
 	if kept.Proxy.ClientCert != "client cert" || kept.Agent.TLS.Cert != "agent cert" {
 		t.Fatal("taking the keys out took a certificate with them")
 	}
-	if doc.Proxy.ClientKey != "client key" || doc.Agent.TLS.Key != "agent key" {
+	if doc.Proxy.ClientKey != "client key" || doc.Proxy.SOCKSCredential != "socks credential" || doc.Agent.TLS.Key != "agent key" {
 		t.Fatal("taking the keys out changed the document it was given")
+	}
+}
+
+// A SOCKS credential is taken only as something RFC 1929 can carry as a
+// password and a file can hold as one line.
+func TestValidSOCKSCredential(t *testing.T) {
+	for credential, want := range map[string]bool{
+		"pXo2-r_Ha7G4oTnqS1cWfEw0b6v4z3yU9kLmN2pQrS4": true,
+		"":                       false,
+		strings.Repeat("a", 256): false,
+		"two words":              false,
+		"line\n":                 false,
+		"caf\u00e9":              false,
+	} {
+		if got := ValidSOCKSCredential(credential); got != want {
+			t.Errorf("ValidSOCKSCredential(%q) = %v, want %v", credential, got, want)
+		}
+	}
+	if err := (&RuntimeProxy{SOCKSCredential: "two words"}).validate(); err == nil || !strings.Contains(err.Error(), "proxy.socksCredential") {
+		t.Fatalf("validate = %v, want the credential refused", err)
 	}
 }

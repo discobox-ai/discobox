@@ -36,6 +36,7 @@ type Service interface {
 	// (ADR 26-10-02-678). The query's limit is already settled. An
 	// implementation that keeps no egress record returns none.
 	AuditHTTP(ctx context.Context, query AuditQuery) ([]AuditExchange, error)
+	AuditSOCKS(ctx context.Context, query AuditQuery) ([]AuditSOCKSEvent, error)
 }
 
 // ErrNotFound makes a handler answer 404. It is the "this id means nothing to
@@ -172,6 +173,22 @@ func NewHandler(svc Service) http.Handler {
 			exchanges = []AuditExchange{}
 		}
 		writeJSON(w, http.StatusOK, AuditHTTPResponse{Exchanges: exchanges})
+	})
+	mux.HandleFunc("GET "+PathAuditSOCKS, func(w http.ResponseWriter, r *http.Request) {
+		query, err := parseAuditQuery(r.URL.Query())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		events, err := svc.AuditSOCKS(r.Context(), query)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		if events == nil {
+			events = []AuditSOCKSEvent{}
+		}
+		writeJSON(w, http.StatusOK, AuditSOCKSResponse{Events: events})
 	})
 	return mux
 }
