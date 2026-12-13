@@ -124,7 +124,7 @@ secret `driver.apiKey`. The catalog reads them from the driver, so
 | Type | Driver fields | Pools |
 | --- | --- | --- |
 | `boxd` | `driver.apiKey` (secret, required), `driver.region` (required), `driver.addr` and `driver.tokenUrl` (advanced endpoints) | Linux |
-| `archil` | `driver.apiKey` (secret, required), `driver.region`, `driver.baseUrl` (advanced endpoint), `driver.dataDisk` | Linux. The pool's machine never holds the key. It holds a stand-in, which the pool's proxy swaps for the key only on its calls to Archil's API. `driver.dataDisk` is off by default: a new machine keeps its data on its root, so a box made from a snapshot boots once, and a spec change rebuilds it in place. On, each new machine gets a data disk of its own, and a spec change gives it a new root and keeps the disk. A machine made with a data disk keeps it, and gets new roots, either way |
+| `archil` | `driver.apiKey` (secret, required), `driver.region`, `driver.baseUrl` (advanced endpoint) | Linux. The pool's machine never holds the key. It holds a stand-in, which the pool's proxy swaps for the key only on its calls to Archil's API. A machine keeps its data on its root, so a box made from a snapshot boots once, and a spec change rebuilds it in place. A machine made with a data disk under the former `driver.dataDisk` setting keeps it, through every start and rebuild, until the box is deleted, which deletes the disk too. A provider that still sets `driver.dataDisk` keeps working; the setting is ignored |
 | `hcs` (Windows) | none | refused until Windows pools |
 
 `boxd` and `archil` also take `controlPlaneUrl`, `base` and the pool policy.
