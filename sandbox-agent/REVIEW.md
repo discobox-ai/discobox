@@ -191,7 +191,7 @@
   on disk.
 - **The exception: a feature a box asks for is absent only once a plan says
   so** (`provision.Tracker.Feature`). Code that decides at boot whether the
-  box wants a feature it may not have (the rex runtime) reads one the plan does
+  box asked for an opt-in feature (the rex runtime) reads one the plan does
   not name as not wanted, not as the image's; and before any plan, or after a
   run that failed before it had one, the feature reads pending. Reading
   "absent" before a plan as "not wanted" gives up for the agent's whole life,
