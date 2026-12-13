@@ -20,19 +20,6 @@ import (
 )
 
 func runSSHProxy(args []string) int {
-	// --via-pool HOST JUMP answers ssh-proxy.conf's Match: exit 0 when a
-	// connection to HOST goes to the pool, the only place the box's SSH
-	// offers the certificate it signs in to the pool with (ADR 26-12-12-398
-	// §5). It decides as dialSSHProxy does, from the host, and only when no
-	// ProxyJump is set (JUMP, ssh's %j): a ProxyJump replaces the
-	// ProxyCommand that runs this personality, so the hop behind it reaches
-	// wherever the jump host forwards it, which can be a nested container.
-	if len(args) == 3 && args[0] == "--via-pool" {
-		if args[1] == "" || args[2] != "" || sshDialsDirect(args[1]) {
-			return 1
-		}
-		return 0
-	}
 	if len(args) != 2 || args[0] == "" {
 		fmt.Fprintln(os.Stderr, "usage: discobox-ssh-proxy host port")
 		return 2
@@ -107,7 +94,8 @@ func dialSSHProxy(ctx context.Context, host, port string) (net.Conn, bool, error
 		conn, err := direct.DialContext(ctx, "tcp", target)
 		return conn, false, err
 	}
-	dialer, err := proxy.SOCKS5("tcp", sandboxconfig.SandboxEgressListenAddress, nil, &direct)
+	bridge, auth := socksEgress(ctx, &direct)
+	dialer, err := proxy.SOCKS5("tcp", sandboxconfig.SandboxEgressListenAddress, auth, bridge)
 	if err != nil {
 		return nil, true, err
 	}
@@ -117,6 +105,60 @@ func dialSSHProxy(ctx context.Context, host, port string) (net.Conn, bool, error
 	}
 	conn, err := contextDialer.DialContext(ctx, "tcp", target)
 	return conn, true, err
+}
+
+// socksEgress is how this connect reaches the egress bridge, and what it
+// presents there: the sandbox's SOCKS credential, which only the box's user
+// reads and only this personality sends, on the connect it opens itself to
+// the host it was given (ADR 26-12-12-398 §5). The pool spends a key held for
+// the sandbox only on such a connect. The credential goes only over the
+// bridge's socket, which only the box's user reaches, never to its loopback
+// port, whose traffic a nested container sharing the box's network can
+// capture. Without the credential (a pool that terminates no SSH), or when
+// the socket can't be dialed (before the first delivery, a bridge that serves
+// none), the connect goes to the loopback port and presents nothing: SSH
+// still reaches the pool, and a pool that terminates it spends no key.
+func socksEgress(ctx context.Context, direct *net.Dialer) (proxy.Dialer, *proxy.Auth) {
+	auth := socksCredential()
+	if auth == nil {
+		return direct, nil
+	}
+	conn, err := direct.DialContext(ctx, "unix", sandboxconfig.SSHEgressSocket)
+	if err != nil {
+		return direct, nil
+	}
+	return &dialedBridge{conn: conn}, auth
+}
+
+// dialedBridge hands the SOCKS client the bridge connection socksEgress
+// already opened on the socket, once, whatever address the client names.
+type dialedBridge struct{ conn net.Conn }
+
+func (d *dialedBridge) Dial(network, address string) (net.Conn, error) {
+	return d.DialContext(context.Background(), network, address)
+}
+
+func (d *dialedBridge) DialContext(context.Context, string, string) (net.Conn, error) {
+	if d.conn == nil {
+		return nil, errors.New("the egress bridge's socket was dialed once already")
+	}
+	conn := d.conn
+	d.conn = nil
+	return conn, nil
+}
+
+// socksCredential reads the sandbox's SOCKS credential, or nil without a
+// valid one.
+func socksCredential() *proxy.Auth {
+	data, err := os.ReadFile(sandboxconfig.SOCKSCredentialFile)
+	if err != nil {
+		return nil
+	}
+	credential := strings.TrimSpace(string(data))
+	if !sandboxconfig.ValidSOCKSCredential(credential) {
+		return nil
+	}
+	return &proxy.Auth{User: sandboxconfig.SOCKSCredentialUser, Password: credential}
 }
 
 func warnSSHIdentity(host string, port int) {

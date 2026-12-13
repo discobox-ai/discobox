@@ -150,15 +150,14 @@ type RuntimeProxy struct {
 	// which the sandbox trusts for every host (ADR 26-12-12-398 §5). Empty
 	// from a pool that terminates no SSH.
 	SSHCA string `json:"sshCa,omitempty"`
-	// SSHClientCert and SSHClientKey are this sandbox's SSH user
-	// certificate, one authorized_keys line that SSHCA signed with the
-	// sandbox's ID as its one principal, and the OpenSSH key it certifies.
-	// The sandbox's SSH signs in to the pool with them before the pool
-	// spends any key it holds for the sandbox (ADR 26-12-12-398 §5), and
-	// only the sandbox's user reads the key. Sent with SSHCA; the key, like
-	// ClientKey, is delivered and never read back.
-	SSHClientCert string `json:"sshClientCert,omitempty"`
-	SSHClientKey  string `json:"sshClientKey,omitempty"`
+	// SOCKSCredential is this sandbox's SOCKS credential, the password
+	// discobox-ssh-proxy presents (RFC 1929, as SOCKSCredentialUser) on the
+	// SOCKS connects it opens to the pool: the pool spends an SSH key it
+	// holds for the sandbox only on a connect that presented it, toward
+	// that connect's host and port (ADR 26-12-12-398 §5). Only the
+	// sandbox's user reads it. Sent with SSHCA; like ClientKey, delivered
+	// and never read back.
+	SOCKSCredential string `json:"socksCredential,omitempty"`
 	// ClientCert and ClientKey are this sandbox's PEM client keypair, its
 	// identity on every hop to the pool. The key is delivered and never read
 	// back: a document the sandbox keeps or answers with leaves it out.
@@ -248,7 +247,7 @@ func (c RuntimeConfig) WithoutPrivateKeys() RuntimeConfig {
 	if c.Proxy != nil {
 		proxy := *c.Proxy
 		proxy.ClientKey = ""
-		proxy.SSHClientKey = ""
+		proxy.SOCKSCredential = ""
 		c.Proxy = &proxy
 	}
 	if c.Agent.TLS != nil {
@@ -386,18 +385,14 @@ func (p RuntimeProxy) validate() error {
 	if _, err := tls.X509KeyPair([]byte(p.ClientCert), []byte(p.ClientKey)); err != nil {
 		errs = append(errs, fmt.Errorf("proxy client keypair: %w", err))
 	}
-	var authority ssh.PublicKey
 	if p.SSHCA != "" {
-		key, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(p.SSHCA))
+		_, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(p.SSHCA))
 		if err != nil || len(bytes.TrimSpace(rest)) != 0 {
 			errs = append(errs, errors.New("proxy.sshCa: not one SSH public key"))
 		}
-		authority = key
 	}
-	if p.SSHClientCert != "" || p.SSHClientKey != "" {
-		if err := validateSSHClientCertificate(authority, p.SSHClientCert, p.SSHClientKey); err != nil {
-			errs = append(errs, fmt.Errorf("proxy SSH client certificate: %w", err))
-		}
+	if p.SOCKSCredential != "" && !ValidSOCKSCredential(p.SOCKSCredential) {
+		errs = append(errs, errors.New("proxy.socksCredential: not a SOCKS password"))
 	}
 	if p.Edge != nil {
 		errs = append(errs, p.Edge.validate())
@@ -405,33 +400,24 @@ func (p RuntimeProxy) validate() error {
 	return errors.Join(errs...)
 }
 
-// validateSSHClientCertificate refuses an SSH client certificate the pool
-// would not take: one without its CA or its key, not one user certificate
-// line, not signed by authority, or for another key than key. Nothing of the
-// key is put in its error.
-func validateSSHClientCertificate(authority ssh.PublicKey, certificate, key string) error {
-	if authority == nil {
-		return errors.New("given without proxy.sshCa")
+// SOCKSCredentialUser is the user name discobox-ssh-proxy presents its
+// SOCKS credential under (RFC 1929 needs one). The pool reads only the
+// password, against the sandbox the connection's mTLS names.
+const SOCKSCredentialUser = "discobox"
+
+// ValidSOCKSCredential reports whether credential can be sent as an RFC 1929
+// password and kept as one line of a file: 1 to 255 bytes of printable
+// ASCII, no space.
+func ValidSOCKSCredential(credential string) bool {
+	if len(credential) == 0 || len(credential) > 255 {
+		return false
 	}
-	public, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(certificate))
-	if err != nil || len(bytes.TrimSpace(rest)) != 0 {
-		return errors.New("not one SSH certificate")
+	for i := 0; i < len(credential); i++ {
+		if credential[i] <= ' ' || credential[i] > '~' {
+			return false
+		}
 	}
-	cert, ok := public.(*ssh.Certificate)
-	if !ok || cert.CertType != ssh.UserCert || len(cert.ValidPrincipals) != 1 {
-		return errors.New("not a user certificate for one principal")
-	}
-	if !bytes.Equal(cert.SignatureKey.Marshal(), authority.Marshal()) {
-		return errors.New("not signed by proxy.sshCa")
-	}
-	signer, err := ssh.ParsePrivateKey([]byte(key))
-	if err != nil {
-		return errors.New("its key is not an unencrypted OpenSSH private key")
-	}
-	if !bytes.Equal(signer.PublicKey().Marshal(), cert.Key.Marshal()) {
-		return errors.New("its key is not the one it certifies")
-	}
-	return nil
+	return true
 }
 
 // validate refuses an edge the bridges could not dial: an address that is

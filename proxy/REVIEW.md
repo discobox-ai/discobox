@@ -524,12 +524,32 @@
   channel requests stayed on a refusal list after channels moved off one
   (#2158).
 - An SSH identity's handle never leaves the pool: not in the box's runtime config (keyed by binding id), not in an audit row (`ssh-auth` names `SSHHandles`' binding), and not in an error the box sees. The box reads its own rows, and a handle it holds is a sentinel an earlier release's reader may swap. Why: the handle reached the box twice, through the runtime config and then through the `ssh-auth` rows' `BindingID`, each found in review (#2158).
-- **Spend a sandbox's SSH key only after it proved its certificate.** The
-  terminator dials the remote, and so resolves and offers a key, in
-  `VerifiedPublicKeyCallback` alone. `PublicKeyCallback` runs for an
-  unsigned query too, so anything done there is done for whoever can name
-  the certificate, which is public; the mTLS identity alone is held by every
-  build step and nested container of the sandbox (ADR 26-12-12-398 §5).
+- **Spend a sandbox's SSH key only on a connect that presented its SOCKS
+  credential, and only toward that connect's host and port.** The
+  terminator dials the remote, and so resolves and offers a key, only when
+  `sshSession.proven` holds, and keeps the method list to `none`. Never take a proof
+  from the SSH stream itself: whatever receives the stream can relay it on a
+  connect of its own, and the mTLS identity alone is held by every build
+  step and nested container of the sandbox. Why: an SSH user certificate,
+  scoped by the box's SSH config, was relayed three ways in review (ADR
+  26-12-12-398 §5, #2458).
+- **Check the SOCKS proof against the client the key is spent for, in
+  `connect`, never take it from the negotiated method.** `socksProxy.proven`
+  checks the password again for `event.ClientID`. The check at negotiation
+  (`socksCredentials.Valid`) and the client a connect is served as are two
+  reads of `s.ids`, keyed by remote address and deleted only after the
+  connection closes, so a later connection from the same address can find
+  its entry gone (#2415). Why: a method-only proof made the guarantee rest
+  on those two reads agreeing (#2158 review).
+- **A Unix socket the bridge serves for another user is that user's
+  (`bridge.Socket.Listen`, `os.Lchown`), not only its directory.**
+  `connect()` takes write permission on the socket file, and the bridge
+  runs as root under umask 022, so a socket left as bound refuses the very
+  user it is for. Never `chmod`/`chown` a name inside a directory that user
+  owns by a call that follows links: they can swap the name for one. Tests
+  run as the socket's owner and can't see either mistake: assert the owner.
+  Why: the SSH personality's socket shipped root-owned in review and every
+  SSH through the pool failed (#2158).
 - Watch a raw value in the spellings a shell gives it, not only as stored:
   `rawForms` covers each form again without the value's trailing whitespace,
   because `"$(cat file)"` strips a file-delivered value's final newline (an

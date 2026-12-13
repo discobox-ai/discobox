@@ -30,16 +30,25 @@ type socksProxy struct {
 	dial   func(ctx context.Context, addr string) (net.Conn, error)
 	// ssh terminates the SSH sessions SOCKS carries (ADR 26-12-12-398 §5).
 	ssh *sshTerminator
+	// credentialKey checks a client's SOCKS credential (SOCKSCredential).
+	credentialKey []byte
 }
 
-func newSOCKSProxy(flt *filter.Filter, recorder *audit.Recorder, dial func(ctx context.Context, addr string) (net.Conn, error), terminator *sshTerminator) *socksProxy {
-	s := &socksProxy{filter: flt, ids: map[string]clientIdentity{}, audit: recorder, dial: dial, ssh: terminator}
+func newSOCKSProxy(flt *filter.Filter, recorder *audit.Recorder, dial func(ctx context.Context, addr string) (net.Conn, error), terminator *sshTerminator, credentialKey []byte) *socksProxy {
+	s := &socksProxy{filter: flt, ids: map[string]clientIdentity{}, audit: recorder, dial: dial, ssh: terminator, credentialKey: credentialKey}
 	s.rule = &socksRule{audit: recorder, identities: s}
 	s.server = socks5.NewServer(
 		socks5.WithResolver(socksDestinationResolver{}),
 		socks5.WithConnectHandle(s.connect),
 		socks5.WithRule(s.rule),
-		socks5.WithAuthMethods([]socks5.Authenticator{socks5.NoAuthAuthenticator{}}),
+		// A client that offers a credential is held to it, whatever else it
+		// offers: the server takes the first of its own methods the client
+		// names. One that offers none connects as before, and proves
+		// nothing (ADR 26-12-12-398 §5).
+		socks5.WithAuthMethods([]socks5.Authenticator{
+			socks5.UserPassAuthenticator{Credentials: socksCredentials{s}},
+			socks5.NoAuthAuthenticator{},
+		}),
 		socks5.WithLogger(socksLogger{}),
 	)
 	return s
@@ -81,9 +90,47 @@ func (s *socksProxy) identity(remote net.Addr) clientIdentity {
 	if remote == nil {
 		return clientIdentity{}
 	}
+	return s.identityAt(remote.String())
+}
+
+func (s *socksProxy) identityAt(remote string) clientIdentity {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.ids[remote.String()]
+	return s.ids[remote]
+}
+
+// socksCredentials takes a SOCKS password only as the credential of the
+// client the connection's mTLS names. The user name is not read.
+type socksCredentials struct{ proxy *socksProxy }
+
+func (c socksCredentials) Valid(_, password, userAddr string) bool {
+	client := c.proxy.identityAt(userAddr)
+	if validSOCKSCredential(c.proxy.credentialKey, client.ID, password) {
+		return true
+	}
+	c.proxy.audit.RecordSOCKS(audit.SOCKSEvent{
+		Operation: "connect", Time: time.Now().UTC(), ClientID: client.ID,
+		ClientSubject: client.Subject, ClientSerial: client.Serial,
+		BlockedReason: socksCredentialRefused,
+	})
+	return false
+}
+
+// socksCredentialRefused is why a connect that presented another client's
+// credential, or none that is one, is refused.
+const socksCredentialRefused = "the SOCKS credential is not this sandbox's" //nolint:gosec // G101: a refusal reason, not a credential.
+
+// proven reports whether req's connect presented the SOCKS credential of
+// clientID, the client an SSH key on it would be spent for: only then may the
+// proxy spend one. It checks the password again, against that client, rather
+// than trusting the method negotiated: the check at negotiation found its
+// client by the connection's address, and the proof must name the very client
+// the key is spent for, not one a second lookup happens to agree with.
+func (s *socksProxy) proven(req *socks5.Request, clientID string) bool {
+	if req.AuthContext == nil || req.AuthContext.Method != statute.MethodUserPassAuth {
+		return false
+	}
+	return validSOCKSCredential(s.credentialKey, clientID, req.AuthContext.Payload["password"])
 }
 
 // Preserve the name until dialing, where direct and upstream routes each
@@ -193,7 +240,7 @@ func (s *socksProxy) connect(ctx context.Context, writer io.Writer, req *socks5.
 	}
 	s.ssh.serve(&sshSession{
 		ctx: ctx, clientID: event.ClientID, host: strings.TrimSuffix(strings.ToLower(host), "."), port: port,
-		connectionID: event.ConnectionID, event: event,
+		connectionID: event.ConnectionID, event: event, proven: s.proven(req, event.ClientID),
 	}, clientConn, targetConn)
 	return nil
 }

@@ -3323,13 +3323,16 @@ flowchart LR
   box's own key reaches a remote, since the proxy terminates SSH to any other
   and never spends a raw key (ADR 26-12-12-398 §§7, 8). `secretroute.HostsWithin`
   writes that overlap as route hosts, keeping a wider route host where an
-  egress entry (`git.*`, a CIDR) can't be one, so a hint errs silent; and
-  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`) and the SSH
-  user certificate the CA issued the sandbox, with its key
-  (`RuntimeProxy.SSHClientCert`/`SSHClientKey`, `proxy.EnsureSSHClientCertificate`
-  in `EnsureSandboxMaterial`, renewed as the mTLS client certificate is): the
-  sandbox's SSH proves it holds that key before the proxy spends any of the
-  sandbox's keys. An SSH key is resolved for the host and port the sandbox
+  egress entry (`git.*`, a CIDR) can't be one, so a hint errs silent. The box
+  reads the same hosts for both uses, its hint and the `Match host` block it
+  names the raw key in: every one is a host of the key's own routes, so a
+  widened one names the key only where its binding already reaches, and
+  where that is `*`, for every host; and
+  its runtime config the proxy's SSH CA (`RuntimeProxy.SSHCA`) and the
+  sandbox's SOCKS credential (`RuntimeProxy.SOCKSCredential`,
+  `proxy.SOCKSCredential` in `EnsureSandboxMaterial`, derived for the sandbox
+  under the bundle's key): the proxy spends a key of the sandbox's only on a
+  SOCKS connect that presented it. An SSH key is resolved for the host and port the sandbox
   dialed (`resolveRequestBody.Port`), which its routes must open. The policy
   file keeps SSH routes under `sshRoutes`, apart from the HTTP routes, so
   older proxies do not read them as HTTP grants. The proxy records SSH

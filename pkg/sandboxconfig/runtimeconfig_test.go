@@ -1,13 +1,8 @@
 package sandboxconfig
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/pem"
 	"strings"
 	"testing"
-
-	"golang.org/x/crypto/ssh"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
@@ -188,99 +183,36 @@ func TestWithoutPrivateKeysTakesOutEveryPrivateKey(t *testing.T) {
 	doc := RuntimeConfig{
 		Revision: 1,
 		Agent:    RuntimeAgent{TLS: &AgentTLS{Cert: "agent cert", Key: "agent key"}},
-		Proxy:    &RuntimeProxy{ClientCert: "client cert", ClientKey: "client key", SSHClientCert: "ssh cert", SSHClientKey: "ssh key"},
+		Proxy:    &RuntimeProxy{ClientCert: "client cert", ClientKey: "client key", SOCKSCredential: "socks credential"}, //nolint:gosec // G101: a test value, not a credential.
 	}
 	kept := doc.WithoutPrivateKeys()
-	if kept.Proxy.ClientKey != "" || kept.Proxy.SSHClientKey != "" || kept.Agent.TLS.Key != "" {
+	if kept.Proxy.ClientKey != "" || kept.Proxy.SOCKSCredential != "" || kept.Agent.TLS.Key != "" {
 		t.Fatalf("kept = %+v / %+v, want no private key", kept.Proxy, kept.Agent.TLS)
 	}
-	if kept.Proxy.ClientCert != "client cert" || kept.Proxy.SSHClientCert != "ssh cert" || kept.Agent.TLS.Cert != "agent cert" {
+	if kept.Proxy.ClientCert != "client cert" || kept.Agent.TLS.Cert != "agent cert" {
 		t.Fatal("taking the keys out took a certificate with them")
 	}
-	if doc.Proxy.ClientKey != "client key" || doc.Proxy.SSHClientKey != "ssh key" || doc.Agent.TLS.Key != "agent key" {
+	if doc.Proxy.ClientKey != "client key" || doc.Proxy.SOCKSCredential != "socks credential" || doc.Agent.TLS.Key != "agent key" {
 		t.Fatal("taking the keys out changed the document it was given")
 	}
 }
 
-// sshCertificate is a user certificate authority signed for key, as an
-// authorized_keys line, and key as OpenSSH PEM.
-func sshCertificate(t *testing.T, authority ssh.Signer, certType uint32) (certificate, key string) {
-	t.Helper()
-	_, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := &ssh.Certificate{Key: signer.PublicKey(), CertType: certType, ValidPrincipals: []string{"sb-1"}, ValidBefore: ssh.CertTimeInfinity}
-	if err := cert.SignCert(rand.Reader, authority); err != nil {
-		t.Fatal(err)
-	}
-	block, err := ssh.MarshalPrivateKey(private, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(ssh.MarshalAuthorizedKey(cert)), string(pem.EncodeToMemory(block))
-}
-
-func sshTestSigner(t *testing.T) ssh.Signer {
-	t.Helper()
-	_, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := ssh.NewSignerFromKey(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return signer
-}
-
-// The sandbox's SSH certificate is taken only as a user certificate the
-// document's SSH CA signed, with the key it certifies: anything else would
-// fail at the pool, after the files were written.
-func TestValidateSSHClientCertificate(t *testing.T) {
-	authority := sshTestSigner(t)
-	ca := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(authority.PublicKey())))
-	certificate, key := sshCertificate(t, authority, ssh.UserCert)
-	if err := validateSSHClientCertificate(mustAuthorizedKey(t, ca), certificate, key); err != nil {
-		t.Fatalf("a valid certificate: %v", err)
-	}
-	_, otherKey := sshCertificate(t, authority, ssh.UserCert)
-	hostCert, hostKey := sshCertificate(t, authority, ssh.HostCert)
-	foreignCert, foreignKey := sshCertificate(t, sshTestSigner(t), ssh.UserCert)
-	for name, tc := range map[string]struct {
-		ca               ssh.PublicKey
-		certificate, key string
-		want             string
-	}{
-		"without a CA":       {nil, certificate, key, "without proxy.sshCa"},
-		"a plain key":        {mustAuthorizedKey(t, ca), ca, key, "user certificate"},
-		"a host certificate": {mustAuthorizedKey(t, ca), hostCert, hostKey, "user certificate"},
-		"another CA's":       {mustAuthorizedKey(t, ca), foreignCert, foreignKey, "not signed by"},
-		"another key":        {mustAuthorizedKey(t, ca), certificate, otherKey, "not the one it certifies"},
-		"no key":             {mustAuthorizedKey(t, ca), certificate, "", "not an unencrypted"},
-		"two lines":          {mustAuthorizedKey(t, ca), certificate + certificate, key, "not one SSH certificate"},
+// A SOCKS credential is taken only as something RFC 1929 can carry as a
+// password and a file can hold as one line.
+func TestValidSOCKSCredential(t *testing.T) {
+	for credential, want := range map[string]bool{
+		"pXo2-r_Ha7G4oTnqS1cWfEw0b6v4z3yU9kLmN2pQrS4": true,
+		"":                       false,
+		strings.Repeat("a", 256): false,
+		"two words":              false,
+		"line\n":                 false,
+		"caf\u00e9":              false,
 	} {
-		t.Run(name, func(t *testing.T) {
-			err := validateSSHClientCertificate(tc.ca, tc.certificate, tc.key)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("err = %v, want %q", err, tc.want)
-			}
-			if tc.key != "" && strings.Contains(err.Error(), tc.key) {
-				t.Fatal("the key is in the error")
-			}
-		})
+		if got := ValidSOCKSCredential(credential); got != want {
+			t.Errorf("ValidSOCKSCredential(%q) = %v, want %v", credential, got, want)
+		}
 	}
-}
-
-func mustAuthorizedKey(t *testing.T, line string) ssh.PublicKey {
-	t.Helper()
-	key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
-	if err != nil {
-		t.Fatal(err)
+	if err := (&RuntimeProxy{SOCKSCredential: "two words"}).validate(); err == nil || !strings.Contains(err.Error(), "proxy.socksCredential") {
+		t.Fatalf("validate = %v, want the credential refused", err)
 	}
-	return key
 }

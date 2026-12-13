@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -36,13 +35,9 @@ const (
 	sshCertificateSkew     = 5 * time.Minute
 	// sshServerVersion is the identification the pool sends a sandbox.
 	sshServerVersion = "SSH-2.0-discobox"
-	// sshMaxAuthTries is how many keys a sandbox may offer the pool before
-	// its certificate: its agent's and its own come first, and each one the
-	// pool does not take counts.
-	sshMaxAuthTries = 32
-	// sshUnproven is why a session whose sandbox offered no certificate of
-	// the pool's for it is refused: no key is spent for it.
-	sshUnproven = "the sandbox's SSH proved no SSH certificate this pool issued it"
+	// sshUnproven is why a session whose SOCKS connect presented no SOCKS
+	// credential of the sandbox's is refused: no key is spent for it.
+	sshUnproven = "the connection did not present this sandbox's SOCKS credential, which only discobox-ssh-proxy in the sandbox sends"
 )
 
 // The requests a terminated session refuses rather than relays, and records.
@@ -163,6 +158,10 @@ type sshSession struct {
 	host         string
 	port         int
 	connectionID string
+	// proven is whether the SOCKS connect the session rides presented the
+	// client's SOCKS credential: only then is a key spent for it, and only
+	// toward host and port, which that connect named (ADR 26-12-12-398 §5).
+	proven bool
 	// event is the connection's SOCKS row, which every row about it copies.
 	event audit.SOCKSEvent
 }
@@ -202,18 +201,6 @@ func (t *sshTerminator) hostCertificate(host string) (ssh.Signer, error) {
 	return ssh.NewCertSigner(cert, t.hostKey)
 }
 
-// sandboxCertificate accepts key only as a user certificate the pool's SSH
-// CA signed for the session's client alone, valid now.
-func (t *sshTerminator) sandboxCertificate(s *sshSession, key ssh.PublicKey) error {
-	cert, ok := key.(*ssh.Certificate)
-	if !ok || cert.CertType != ssh.UserCert || len(cert.ValidPrincipals) != 1 || s.clientID == "" ||
-		!bytes.Equal(cert.SignatureKey.Marshal(), t.ca.PublicKey().Marshal()) {
-		return errors.New(sshUnproven)
-	}
-	checker := ssh.CertChecker{}
-	return checker.CheckCert(s.clientID, cert)
-}
-
 // serve terminates the SSH session the sandbox opened on client toward
 // remote, which the proxy has already dialed, and relays it until either end
 // closes. It closes both.
@@ -228,30 +215,30 @@ func (t *sshTerminator) serve(s *sshSession, client, remote net.Conn) {
 	var upstream *sshUpstream
 	var once sync.Once
 	var upstreamErr error
-	var attempted, proven bool
+	refused := false
 	config := &ssh.ServerConfig{
-		MaxAuthTries: sshMaxAuthTries,
-		AuthLogCallback: func(ssh.ConnMetadata, string, error) {
-			attempted = true
-		},
 		// The mTLS client certificate names the sandbox, but anything that
-		// reaches the pool with it does: a build step, a nested container.
-		// So before the pool spends a key, the sandbox's SSH proves it holds
-		// the user certificate the pool issued that very sandbox, whose key
-		// is a file only the sandbox's user reads (ADR 26-12-12-398 §5).
-		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			return nil, t.sandboxCertificate(s, key)
-		},
-		// Called only once the sandbox has signed with that certificate's
-		// key: the pool reaches the remote as the user it names then, and
-		// never on a query, which proves nothing.
-		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, _ ssh.PublicKey, permissions *ssh.Permissions, _ string) (*ssh.Permissions, error) {
-			proven = true
+		// reaches the pool with it does: a build step, a nested container, or
+		// one relaying the sandbox's own SSH stream. What proves the sandbox
+		// is the SOCKS connect this session rides, which presented the
+		// credential only the sandbox's user reads and discobox-ssh-proxy
+		// alone sends (ADR 26-12-12-398 §5). So the sandbox signs in with
+		// "none", and the pool reaches the remote as the user it names only
+		// on a proven connect, toward the host and port that connect named.
+		// No other method is offered: whatever else the sandbox's SSH would
+		// send proves nothing more.
+		NoClientAuth: true,
+		NoClientAuthCallback: func(meta ssh.ConnMetadata) (*ssh.Permissions, error) {
+			if !s.proven {
+				refused = true
+				err := errors.New(sshUnproven)
+				return nil, &ssh.BannerError{Err: err, Message: "discobox: " + sshUnproven + "\n"}
+			}
 			once.Do(func() { upstream, upstreamErr = t.dialUpstream(s, remote, meta.User()) })
 			if upstreamErr != nil {
 				return nil, &ssh.BannerError{Err: upstreamErr, Message: "discobox: " + upstreamErr.Error() + "\n"}
 			}
-			return permissions, nil
+			return nil, nil
 		},
 		ServerVersion: sshServerVersion,
 	}
@@ -262,10 +249,10 @@ func (t *sshTerminator) serve(s *sshSession, client, remote net.Conn) {
 		if upstream != nil {
 			_ = upstream.conn.Close()
 		}
-		// A sandbox that tried to sign in and never proved its certificate
-		// is what a build step or nested container reaching the pool looks
-		// like: its row says so.
-		if attempted && !proven {
+		// A session on a connect that proved nothing is what a build step,
+		// a nested container or a relay of the sandbox's stream reaching the
+		// pool looks like: its row says so.
+		if refused {
 			t.audit.RecordSOCKS(s.record("ssh-session", false, sshUnproven, "", nil))
 		}
 		return

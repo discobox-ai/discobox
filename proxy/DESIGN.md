@@ -1518,12 +1518,13 @@ sequenceDiagram
     participant B as sandbox ssh
     participant P as pool proxy
     participant R as remote
-    B->>P: SOCKS CONNECT host:port (mTLS client)
+    B->>P: SOCKS username/password: the client's SOCKS credential (mTLS client)
+    B->>P: SOCKS CONNECT host:port
     P->>R: dial (upstream egress)
     P-->>B: SOCKS success
     B->>P: SSH identification (sniffed)
     P-->>B: host certificate for host, signed by the SSH CA
-    B->>P: publickey as user: the client's SSH certificate, signed
+    B->>P: none as user (the connect is the proof)
     P->>R: key exchange, host key checked against the pool's record
     P->>R: publickey as user, with the client's keys for host:port
     R-->>P: accepted
@@ -1541,20 +1542,31 @@ sequenceDiagram
 - **To the sandbox** (`sshTerminator.serve`), the proxy is an SSH server whose
   host key is a certificate the SSH CA signs per connection: one principal,
   the dialed name lowercased, valid for ten minutes after five of skew. The
-  key it certifies is generated per process. The sandbox signs in with the
-  SSH user certificate the CA issued its client
-  (`EnsureSSHClientCertificate`): `PublicKeyCallback` takes only a user
-  certificate of the CA whose one principal is the client its mTLS names,
-  and only `VerifiedPublicKeyCallback`, once the sandbox has signed with that
-  certificate's key, dials the remote, never a query, which proves nothing.
-  The mTLS identity alone is what a build step or nested container reaching
-  the SOCKS listener through the sandbox's bridges holds too; the
-  certificate's key is a file only the sandbox's user reads. A session
-  whose sandbox tried and proved nothing has an `ssh-session` refusal row
-  and spends no key. Up to `sshMaxAuthTries` keys may come before the
-  certificate. The authentication is accepted once the remote has accepted
-  the pool's; until then it waits, and when the remote refuses, it fails
-  with a `BannerError` whose banner says why and how to ask for a key.
+  key it certifies is generated per process. The sandbox signs in with
+  `none` (`NoClientAuthCallback`), the one method offered: what proves it
+  is the SOCKS connect the session rides (`sshSession.proven`), which
+  presented the client's SOCKS credential (`SOCKSCredential`, an HMAC of
+  the client ID under the bundle's `socks-credential.key`, checked by
+  `socksCredentials` against the client the connection's mTLS names, and
+  again by `socksProxy.proven` against the client the connect is served
+  as, the one a key would be spent for). The
+  SOCKS server takes username/password before no authentication, so a
+  client that offers a credential is held to it, and refuses a wrong one at
+  the connect. The mTLS identity alone is what a build step or nested
+  container reaching the SOCKS listener through the sandbox's bridges holds
+  too, and what a relay of the sandbox's own SSH stream opens its connect
+  with; the credential is a file only the sandbox's user reads, which
+  `discobox-ssh-proxy` alone sends, and only over the egress bridge's Unix
+  socket (`bridge.Socket`, in a directory only that user enters), never
+  across the loopback a host-network nested container shares and could
+  capture it on; so nothing in the sandbox's SSH config decides whether a
+  key is spent. A session on a connect that proved
+  nothing is refused with a banner saying so and an `ssh-session` refusal
+  row, before the remote is signed in to or a key resolved. The
+  authentication is accepted once the remote has accepted the pool's,
+  toward the host and port the connect named; until then it waits, and
+  when the remote refuses, it fails with a `BannerError` whose banner says
+  why and how to ask for a key.
 - **To the remote** (`dialUpstream`), the proxy is the client, as the user
   the sandbox named. The host key is checked against the pool's record
   (`sshKnownHosts`, `Config.SSHKnownHostsPath`): recorded on first use per
@@ -1605,8 +1617,9 @@ sequenceDiagram
   remote's into the sandbox (`ssh -R`, `-X`).
 - **Audit.** Every row of a connection shares its `ConnectionID`, and none is
   updated: `connect`; `ssh-session`, refused, when the proxy can't take the
-  session up (its host certificate can't be made, or the sandbox proved no
-  certificate); `ssh-host-key` (fingerprint, `Detail` recorded, matched
+  session up (its host certificate can't be made, or its connect presented
+  no SOCKS credential); a `connect` refused for a credential that is not
+  the client's; `ssh-host-key` (fingerprint, `Detail` recorded, matched
   or refused); `ssh-auth` per key offered, accepted or not (binding,
   secret, `Detail` the user), and, only when none could be offered, per key
   the routes or resolution refused; `ssh-exec` and `ssh-subsystem`

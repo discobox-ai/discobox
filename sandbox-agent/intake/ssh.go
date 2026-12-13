@@ -16,16 +16,15 @@ import (
 
 // sshFiles are the box's SSH client files, every one of /run/discobox/ssh:
 // what the document decides — the pool's SSH CA, trusted for every host (ADR
-// 26-12-12-398 §§2, 5); the certificate the box's SSH signs in to the pool
-// with (§5), offered first from the proxy material; the route hosts of the
-// identities the pool holds for it, and apart from them each raw key's, which
-// the pool gives on passthrough hosts alone, the only ones a raw key reaches,
-// so discobox-ssh-proxy can say when there is no key for a host and that a
-// raw one works only on a passthrough host (§8); and the raw key files its SSH
-// offers itself (§7) — and what the
+// 26-12-12-398 §§2, 5); the route hosts of the identities the pool holds for
+// it, and apart from them each raw key's, which the pool gives on passthrough
+// hosts alone, the only ones a raw key reaches, so discobox-ssh-proxy can say
+// when there is no key for a host and that a raw one works only on a
+// passthrough host (§8); and the raw key files its SSH offers itself, each
+// for those hosts alone (§7) — and what the
 // bootstrap's sources carry (§3): each SSH alias's Host block, and the host
 // keys the client knows for it.
-func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconfig.Source) ([]op, error) {
+func sshFiles(dir string, doc sandboxconfig.RuntimeConfig, sources []sandboxconfig.Source) ([]op, error) {
 	identities := doc.SSHIdentities
 	var authority string
 	if doc.Proxy != nil && doc.Proxy.SSHCA != "" {
@@ -33,7 +32,12 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 	}
 	var grants []secretroute.Grant
 	rawGrants := [][]secretroute.Grant{}
-	var files []string
+	// The config names no identity for the pool: the box proves itself on
+	// the SOCKS connect, not in SSH (§5). A raw key is named in a Match host
+	// block for its own route hosts, matched after a source alias's HostName
+	// (sources.conf, read first), so a destination outside them keeps
+	// OpenSSH's default keys, which naming any IdentityFile turns off.
+	var config strings.Builder
 	for _, handle := range slices.Sorted(maps.Keys(identities)) {
 		identity := identities[handle]
 		if identity.RawFile == "" {
@@ -41,11 +45,11 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 			continue
 		}
 		rawGrants = append(rawGrants, identity.Grants)
-		if name := identity.RawFile; sandboxconfig.SSHHostToken(name) {
-			files = append(files, filepath.Join(sandboxconfig.RawSecretsDir, name))
+		patterns := sshHostPatterns(identity.Grants)
+		if name := identity.RawFile; sandboxconfig.SSHHostToken(name) && len(patterns) > 0 {
+			fmt.Fprintf(&config, "Match host %s\n    IdentityFile %s\n", strings.Join(patterns, ","), filepath.Join(sandboxconfig.RawSecretsDir, name))
 		}
 	}
-	slices.Sort(files)
 	hints, err := json.Marshal(grants)
 	if err != nil {
 		return nil, err
@@ -54,27 +58,6 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 	if err != nil {
 		return nil, err
 	}
-	// The certificate the box's SSH proves itself to the pool with, which
-	// the proxy material holds (proxyFiles), is named only in the block
-	// ssh-proxy.conf matches for a connection discobox-ssh-proxy sends to
-	// the pool, and offered first there: a server the box dials directly (a
-	// nested container) never gets a signature it could relay to the pool
-	// as the box (§5).
-	var poolIdentity strings.Builder
-	if doc.Proxy != nil && doc.Proxy.SSHClientCert != "" {
-		fmt.Fprintf(&poolIdentity, "    IdentityFile %s\n    CertificateFile %s\n", filepath.Join(proxyDir, sshClientKeyFile), filepath.Join(proxyDir, sshClientCertFile))
-	}
-	// Then the raw keys, and then OpenSSH's own default keys, named here
-	// because naming any IdentityFile turns them off: a key the box's user
-	// made keeps working to a nested container or a passthrough host (§7).
-	var config strings.Builder
-	config.WriteString("Host *\n")
-	for _, file := range slices.Compact(files) {
-		fmt.Fprintf(&config, "    IdentityFile %s\n", file)
-	}
-	for _, name := range defaultSSHIdentities {
-		fmt.Fprintf(&config, "    IdentityFile ~/.ssh/%s\n", name)
-	}
 	sourcesConf, knownHosts := sourceSSHFiles(sources)
 	return []op{
 		{path: filepath.Join(dir, "ca_known_hosts"), data: []byte(authority), mode: 0o644},
@@ -82,14 +65,32 @@ func sshFiles(dir, proxyDir string, doc sandboxconfig.RuntimeConfig, sources []s
 		{path: filepath.Join(dir, "sources.conf"), data: []byte(sourcesConf), mode: 0o644},
 		{path: filepath.Join(dir, "identities.json"), data: hints, mode: 0o644},
 		{path: filepath.Join(dir, "raw_identities.json"), data: rawHints, mode: 0o644},
-		{path: filepath.Join(dir, "pool_identity.conf"), data: []byte(poolIdentity.String()), mode: 0o644},
 		{path: filepath.Join(dir, "identities.conf"), data: []byte(config.String()), mode: 0o644},
 	}, nil
 }
 
-// defaultSSHIdentities are the key files OpenSSH offers when no IdentityFile
-// is configured, in its order (ssh_config(5), IdentityFile).
-var defaultSSHIdentities = []string{"id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk"}
+// sshHostPatterns are the hosts of grants' SSH routes as OpenSSH host
+// patterns, sorted and each once. A route host is a name, `*.suffix` or `*`,
+// each already a pattern; one that is not a plain host token is left out.
+func sshHostPatterns(grants []secretroute.Grant) []string {
+	var patterns []string
+	for _, grant := range grants {
+		for _, list := range grant.Lists {
+			for _, route := range list {
+				if route.SSH == nil {
+					continue
+				}
+				for _, host := range route.Hosts {
+					if name := strings.TrimPrefix(host, "*."); host == "*" || sandboxconfig.SSHHostToken(name) {
+						patterns = append(patterns, host)
+					}
+				}
+			}
+		}
+	}
+	slices.Sort(patterns)
+	return slices.Compact(patterns)
+}
 
 // plainKnownHostsLine reports whether line is one known_hosts entry for named
 // hosts alone, as ssh-keygen -F prints one: no @cert-authority or @revoked

@@ -9,8 +9,22 @@ const (
 	// the box's SSH offers itself, that key's grants on the passthrough hosts
 	// it reaches (the pool terminates SSH to any other and never spends a raw
 	// key): discobox-ssh-proxy reads both to say why a host has no key.
-	SSHIdentitiesFile    = SSHDir + "/identities.json"
+	SSHIdentitiesFile = SSHDir + "/identities.json"
+	// SOCKSCredentialName is the proxy material's file holding the
+	// sandbox's SOCKS credential, readable by the box's user alone, and
+	// SOCKSCredentialFile where it is: discobox-ssh-proxy presents it on the
+	// SOCKS connects it opens to the pool (ADR 26-12-12-398 §5).
+	SOCKSCredentialName  = "socks-credential" //nolint:gosec // G101: a file name, not a credential.
+	SOCKSCredentialFile  = SandboxConfigDir + "/proxy/" + SOCKSCredentialName
 	SSHRawIdentitiesFile = SSHDir + "/raw_identities.json"
+	// SSHEgressDir is the directory only the box's user may enter, and
+	// SSHEgressSocket the Unix socket in it where the egress bridge also
+	// listens for discobox-ssh-proxy alone: the only way the SOCKS credential
+	// reaches the bridge. Sent to the loopback port instead, the credential would
+	// cross a loopback that a nested container started with the host's
+	// network shares and can capture (ADR 26-12-12-398 §5).
+	SSHEgressDir    = "/run/discobox/ssh-egress"
+	SSHEgressSocket = SSHEgressDir + "/socks.sock"
 )
 
 // SourceSSH carries the public parts of the client's SSH configuration for

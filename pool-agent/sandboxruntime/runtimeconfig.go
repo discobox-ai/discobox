@@ -197,7 +197,7 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 	}
 	proxy := material.Proxy
 	if !takesSSH {
-		proxy.SSHCA, proxy.SSHClientCert, proxy.SSHClientKey = "", "", ""
+		proxy.SSHCA, proxy.SOCKSCredential = "", ""
 	}
 	if r.poolEdge != nil {
 		// Read as it is now: a renewed credential, or an address the pool's

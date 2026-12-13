@@ -1,12 +1,15 @@
 package main
 
 import (
+	"io"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"golang.org/x/net/proxy"
 )
 
 // A host of the sandbox's own is dialed directly, not through the pool, so
@@ -68,23 +71,51 @@ func TestSSHIdentityHintNamesARawKeyOnlyWhereItCannotWork(t *testing.T) {
 	}
 }
 
-// ssh-proxy.conf offers the pool certificate only where --via-pool exits 0,
-// which is where dialSSHProxy goes to the pool: never a host of the
-// sandbox's own, which could relay the signature to the pool as the box.
-func TestSSHProxyNamesThePoolOnlyForHostsItSendsThere(t *testing.T) {
-	for _, host := range []string{"localhost", "LOCALHOST.", "127.0.0.1", "::1", ""} {
-		if code := runSSHProxy([]string{"--via-pool", host, ""}); code == 0 {
-			t.Errorf("--via-pool %q = 0, want a host of the sandbox's own refused", host)
+// The SOCKS credential goes over the bridge connection the personality opened
+// on the socket, and that connection serves one connect only.
+func TestSOCKSCredentialGoesOverTheDialedBridge(t *testing.T) {
+	client, bridge := net.Pipe()
+	defer bridge.Close()
+	_ = client.SetDeadline(time.Now().Add(10 * time.Second))
+	_ = bridge.SetDeadline(time.Now().Add(10 * time.Second))
+	got := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 512)
+		// Greeting: 05, the method count, the methods; username/password
+		// among them.
+		if _, err := io.ReadFull(bridge, buf[:2]); err != nil {
+			got <- "no greeting"
+			return
 		}
+		methods := make([]byte, buf[1])
+		_, _ = io.ReadFull(bridge, methods)
+		if !strings.Contains(string(methods), "\x02") {
+			got <- "no username/password method"
+			_ = bridge.Close()
+			return
+		}
+		_, _ = bridge.Write([]byte{0x05, 0x02})
+		_, _ = io.ReadFull(bridge, buf[:2])
+		user := make([]byte, buf[1])
+		_, _ = io.ReadFull(bridge, user)
+		_, _ = io.ReadFull(bridge, buf[:1])
+		password := make([]byte, buf[0])
+		_, _ = io.ReadFull(bridge, password)
+		got <- string(user) + ":" + string(password)
+		_, _ = bridge.Write([]byte{0x01, 0x01}) // refuse; the test is what was sent
+	}()
+	auth := &proxy.Auth{User: sandboxconfig.SOCKSCredentialUser, Password: "credential"}
+	dialer, err := proxy.SOCKS5("tcp", sandboxconfig.SandboxEgressListenAddress, auth, &dialedBridge{conn: client})
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, host := range []string{"github.com", "git.example.com", "203.0.113.7"} {
-		if code := runSSHProxy([]string{"--via-pool", host, ""}); code != 0 {
-			t.Errorf("--via-pool %q = %d, want 0", host, code)
-		}
-		// Behind a ProxyJump the hop never runs discobox-ssh-proxy: the jump
-		// host, perhaps a nested container, carries it wherever it likes.
-		if code := runSSHProxy([]string{"--via-pool", host, "dev@172.17.0.2"}); code == 0 {
-			t.Errorf("--via-pool %q behind a ProxyJump = 0, want refused", host)
-		}
+	if _, err := dialer.Dial("tcp", "git.example:22"); err == nil {
+		t.Fatal("a refused credential connected")
+	}
+	if sent := <-got; sent != sandboxconfig.SOCKSCredentialUser+":credential" {
+		t.Fatalf("the bridge connection carried %q", sent)
+	}
+	if _, err := dialer.Dial("tcp", "git.example:22"); err == nil {
+		t.Fatal("the socket's one connection served a second connect")
 	}
 }

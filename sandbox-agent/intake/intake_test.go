@@ -110,35 +110,19 @@ func newTestPKI(t *testing.T) testPKI {
 	}
 }
 
-// newTestSSHCertificate is an SSH CA, a user certificate it signed, and the
-// certificate's key, as a runtime config's proxy carries them.
-func newTestSSHCertificate(t *testing.T) (ca, certificate, key string) {
+// newTestSSHCA is an SSH CA's public key, as a runtime config's proxy
+// carries it.
+func newTestSSHCA(t *testing.T) string {
 	t.Helper()
-	_, caKey, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	authority, err := ssh.NewSignerFromKey(caKey)
+	key, err := ssh.NewPublicKey(public)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, userKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := ssh.NewSignerFromKey(userKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert := &ssh.Certificate{Key: user.PublicKey(), CertType: ssh.UserCert, KeyId: "sb-1", ValidPrincipals: []string{"sb-1"}, ValidBefore: ssh.CertTimeInfinity}
-	if err := cert.SignCert(rand.Reader, authority); err != nil {
-		t.Fatal(err)
-	}
-	block, err := ssh.MarshalPrivateKey(userKey, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(ssh.MarshalAuthorizedKey(authority.PublicKey())), string(ssh.MarshalAuthorizedKey(cert)), string(pem.EncodeToMemory(block))
+	return string(ssh.MarshalAuthorizedKey(key))
 }
 
 func testDocument(t *testing.T, revision int64) sandboxconfig.RuntimeConfig {
@@ -531,9 +515,9 @@ func TestOpenReappliesTheKeptDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := testDocument(t, 3)
-	// The SSH certificate's key, too, is kept in one copy, beside client.key,
+	// The SOCKS credential, too, is kept in one copy, beside client.key,
 	// and read back from there.
-	doc.Proxy.SSHCA, doc.Proxy.SSHClientCert, doc.Proxy.SSHClientKey = newTestSSHCertificate(t)
+	doc.Proxy.SSHCA, doc.Proxy.SOCKSCredential = newTestSSHCA(t), "socks-credential-of-sb-1"
 	if _, err := first.Apply(context.Background(), doc); err != nil {
 		t.Fatal(err)
 	}

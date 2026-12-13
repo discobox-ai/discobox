@@ -201,7 +201,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	if err != nil {
 		return nil, err
 	}
-	s.socks = newSOCKSProxy(s.filter, recorder, s.http.dialPassthrough, terminator)
+	s.socks = newSOCKSProxy(s.filter, recorder, s.http.dialPassthrough, terminator, certs.SOCKSCredentialKey)
 	return s, nil
 }
 

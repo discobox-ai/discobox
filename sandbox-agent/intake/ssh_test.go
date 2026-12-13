@@ -1,12 +1,14 @@
 package intake
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/proxy/bridge"
 )
 
 // The box trusts the pool's SSH CA for every host, which is how its SSH
@@ -24,7 +26,7 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 	}
 	files := func(doc sandboxconfig.RuntimeConfig) map[string]string {
 		t.Helper()
-		ops, err := sshFiles(dir, t.TempDir(), doc, nil)
+		ops, err := sshFiles(dir, doc, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +64,7 @@ func TestSSHFilesTrustThePoolsCAForEveryHost(t *testing.T) {
 // client named), is left out.
 func TestSSHFilesCarryTheSourcesAliasesAndHostKeys(t *testing.T) {
 	const key = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
-	ops, err := sshFiles(t.TempDir(), t.TempDir(), sandboxconfig.RuntimeConfig{}, []sandboxconfig.Source{
+	ops, err := sshFiles(t.TempDir(), sandboxconfig.RuntimeConfig{}, []sandboxconfig.Source{
 		{SSH: &sandboxconfig.SourceSSH{Alias: "work-gh", Hostname: "github.com", Port: 2222, User: "git", KnownHosts: []string{
 			key, "not a key", key + "\nHost *",
 			"@cert-authority " + key, "@revoked " + key,
@@ -88,22 +90,26 @@ func TestSSHFilesCarryTheSourcesAliasesAndHostKeys(t *testing.T) {
 	}
 }
 
-// The certificate the box's SSH signs in to the pool with is named only for
-// a connection to the pool, from the proxy material, so a server the box
-// dials directly never gets a signature to relay (ADR 26-12-12-398 §5); every
-// host keeps the raw keys and OpenSSH's own defaults. A document without a
-// certificate names none.
-func TestSSHFilesOfferTheSandboxCertificateOnlyToThePool(t *testing.T) {
-	proxyDir := t.TempDir()
+// The box's SSH config names no identity for the pool, which the box proves
+// itself to on the SOCKS connect (ADR 26-12-12-398 §5), and names a raw key
+// only in a Match host block for its own SSH route hosts, so every other host keeps
+// OpenSSH's default keys. A raw key routed nowhere it reaches is named
+// nowhere, and a document with no raw key names nothing.
+func TestSSHFilesNameARawKeyOnlyForItsRouteHosts(t *testing.T) {
+	route := func(hosts ...string) []secretroute.Grant {
+		return []secretroute.Grant{{Lists: [][]secretroute.Route{{{Hosts: hosts, SSH: &secretroute.SSH{}}, {Hosts: []string{"http.example"}}}}}}
+	}
 	doc := sandboxconfig.RuntimeConfig{
-		Proxy: &sandboxconfig.RuntimeProxy{SSHCA: "ca", SSHClientCert: "cert", SSHClientKey: "key"},
+		Proxy: &sandboxconfig.RuntimeProxy{SSHCA: "ca", SOCKSCredential: "credential"},
 		SSHIdentities: map[string]sandboxconfig.SSHIdentity{
-			"raw": {PublicKey: "public", RawFile: "DEPLOY_KEY"},
+			"a": {PublicKey: "public", RawFile: "DEPLOY_KEY", Grants: route("git.example", "*.corp.example", "git.example", "bad host")},
+			"b": {PublicKey: "public", RawFile: "NOWHERE_KEY"},
+			"c": {PublicKey: "public", Grants: route("pool.example")},
 		},
 	}
 	files := func() map[string]string {
 		t.Helper()
-		ops, err := sshFiles(t.TempDir(), proxyDir, doc, nil)
+		ops, err := sshFiles(t.TempDir(), doc, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,32 +120,34 @@ func TestSSHFilesOfferTheSandboxCertificateOnlyToThePool(t *testing.T) {
 		return out
 	}
 	got := files()
-	// The certificate only where ssh-proxy.conf matches a connection to the
-	// pool, never in the block every host reads.
-	if want := "    IdentityFile " + filepath.Join(proxyDir, sshClientKeyFile) + "\n    CertificateFile " + filepath.Join(proxyDir, sshClientCertFile) + "\n"; got["pool_identity.conf"] != want {
-		t.Fatalf("pool_identity.conf = %q, want %q", got["pool_identity.conf"], want)
-	}
-	// Every host: the raw keys, then OpenSSH's own defaults, which naming
-	// any IdentityFile would otherwise turn off.
-	want := "Host *\n    IdentityFile " + filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY") + "\n" +
-		"    IdentityFile ~/.ssh/id_rsa\n    IdentityFile ~/.ssh/id_ecdsa\n    IdentityFile ~/.ssh/id_ecdsa_sk\n    IdentityFile ~/.ssh/id_ed25519\n    IdentityFile ~/.ssh/id_ed25519_sk\n"
+	want := "Match host *.corp.example,git.example\n    IdentityFile " + filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY") + "\n"
 	if got["identities.conf"] != want {
 		t.Fatalf("identities.conf = %q, want %q", got["identities.conf"], want)
 	}
-	doc.Proxy.SSHClientCert, doc.Proxy.SSHClientKey = "", ""
-	if got := files(); got["pool_identity.conf"] != "" || strings.Contains(got["identities.conf"], sshClientKeyFile) {
-		t.Fatalf("offers a certificate there is none of: %q, %q", got["pool_identity.conf"], got["identities.conf"])
+	if _, ok := got["pool_identity.conf"]; ok {
+		t.Fatal("a pool identity file is written")
+	}
+	// A route the pool kept wide, where a passthrough entry is no route
+	// host (`git.*`), is still the key's own: it is named there, `*` for
+	// every host, and nowhere wider than its binding reaches.
+	doc.SSHIdentities["a"] = sandboxconfig.SSHIdentity{PublicKey: "public", RawFile: "DEPLOY_KEY", Grants: route("*")}
+	if got := files(); got["identities.conf"] != "Match host *\n    IdentityFile "+filepath.Join(sandboxconfig.RawSecretsDir, "DEPLOY_KEY")+"\n" {
+		t.Fatalf("identities.conf for a route of every host = %q", got["identities.conf"])
+	}
+	doc.SSHIdentities = map[string]sandboxconfig.SSHIdentity{"c": doc.SSHIdentities["c"]}
+	if got := files(); got["identities.conf"] != "" {
+		t.Fatalf("identities.conf without a raw key = %q, want nothing named", got["identities.conf"])
 	}
 }
 
-// The SSH certificate's key is written with the proxy material for the box's
-// user alone, and its certificate beside it: a build step or nested container
-// reaching the pool as the box holds nothing to prove itself with (ADR
-// 26-12-12-398 §5). A document without one removes both.
-func TestProxyFilesHoldTheSSHCertificateKeyForTheBoxUser(t *testing.T) {
+// The SOCKS credential is written with the proxy material for the box's user
+// alone: a build step or nested container reaching the pool as the box holds
+// nothing to prove itself with (ADR 26-12-12-398 §5). A document without one
+// removes it.
+func TestProxyFilesHoldTheSOCKSCredentialForTheBoxUser(t *testing.T) {
 	dir := t.TempDir()
 	user := &FileOwner{UID: 1000, GID: 1000}
-	proxy := &sandboxconfig.RuntimeProxy{SSHCA: "ca", SSHClientCert: "cert", SSHClientKey: "key"}
+	proxy := &sandboxconfig.RuntimeProxy{SSHCA: "ca", SOCKSCredential: "credential"}
 	byName := func() map[string]op {
 		t.Helper()
 		ops, err := proxyFiles(dir, nil, proxy, user)
@@ -153,19 +161,60 @@ func TestProxyFilesHoldTheSSHCertificateKeyForTheBoxUser(t *testing.T) {
 		return out
 	}
 	files := byName()
-	key, cert := files[sshClientKeyFile], files[sshClientCertFile]
-	if key.remove || string(key.data) != "key" || key.mode != 0o600 || key.owner != user {
-		t.Fatalf("key file = %+v, want the key, 0600, the box user's", key)
+	credential := files[sandboxconfig.SOCKSCredentialName]
+	if credential.remove || string(credential.data) != "credential" || credential.mode != 0o600 || credential.owner != user {
+		t.Fatalf("credential file = %+v, want the credential, 0600, the box user's", credential)
 	}
-	if cert.remove || string(cert.data) != "cert" || cert.mode != 0o644 {
-		t.Fatalf("certificate file = %+v", cert)
+	if filepath.Join(dir, sandboxconfig.SOCKSCredentialName) != credential.path {
+		t.Fatalf("credential at %s", credential.path)
 	}
 	if files[clientKeyFile].owner != nil {
 		t.Fatal("the mTLS client key was handed to the box user")
 	}
-	proxy.SSHClientCert, proxy.SSHClientKey = "", ""
-	files = byName()
-	if !files[sshClientKeyFile].remove || !files[sshClientCertFile].remove {
-		t.Fatal("the SSH certificate files were kept without a certificate")
+	proxy.SOCKSCredential = ""
+	if files = byName(); !files[sandboxconfig.SOCKSCredentialName].remove {
+		t.Fatal("the SOCKS credential was kept without one")
+	}
+}
+
+// The egress bridge serves discobox-ssh-proxy a socket the box's user owns,
+// the only way the SOCKS credential reaches the bridge (ADR 26-12-12-398
+// §5); no other bridge serves one, and a box with no user has none.
+func TestEgressBridgeServesTheSSHPersonalityASocketForTheBoxUser(t *testing.T) {
+	pool := &sandboxconfig.PoolEndpoints{Proxy: "https://pool.example:8443", BuildKit: "https://pool.example:8444"}
+	bridges := func(user *FileOwner) map[string]bridge.File {
+		t.Helper()
+		ops, err := proxyFiles(t.TempDir(), pool, &sandboxconfig.RuntimeProxy{}, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bridge.File{}
+		for _, op := range ops {
+			if strings.HasSuffix(op.path, ".json") && !op.remove {
+				var file bridge.File
+				if err := json.Unmarshal(op.data, &file); err == nil && file.UpstreamURL != "" {
+					out[filepath.Base(op.path)] = file
+				}
+			}
+		}
+		return out
+	}
+	files := bridges(&FileOwner{UID: 1000, GID: 1001})
+	if len(files) < 3 {
+		t.Fatalf("bridges = %v, want the egress, nested-Docker and BuildKit ones", files)
+	}
+	for name, file := range files {
+		switch {
+		case name == egressBridgeFile:
+			want := bridge.Socket{Path: sandboxconfig.SSHEgressSocket, UID: 1000, GID: 1001}
+			if file.SSHSocket == nil || *file.SSHSocket != want {
+				t.Fatalf("egress bridge socket = %+v, want %+v", file.SSHSocket, want)
+			}
+		case file.SSHSocket != nil:
+			t.Fatalf("%s serves the SSH personality a socket", name)
+		}
+	}
+	if file := bridges(nil)[egressBridgeFile]; file.SSHSocket != nil {
+		t.Fatalf("a box with no user is served a socket: %+v", file.SSHSocket)
 	}
 }

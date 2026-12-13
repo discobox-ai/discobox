@@ -42,7 +42,7 @@ func ensureSSHCA(dir string) (ssh.Signer, error) {
 		if marshalErr != nil {
 			return nil, fmt.Errorf("encode SSH CA key: %w", marshalErr)
 		}
-		if err := createSSHCAKey(keyPath, pem.EncodeToMemory(block)); err != nil {
+		if err := createKeyFileOnce(keyPath, pem.EncodeToMemory(block)); err != nil {
 			return nil, fmt.Errorf("write SSH CA key: %w", err)
 		}
 		// Another proxy of the pool, starting beside this one in a handover,
@@ -65,8 +65,9 @@ func ensureSSHCA(dir string) (ssh.Signer, error) {
 	return signer, nil
 }
 
-// createSSHCAKey links the key at path only if nothing is there yet.
-func createSSHCAKey(path string, data []byte) error {
+// createKeyFileOnce links the key at path only if nothing is there yet:
+// another proxy of the pool starting beside this one may have made it first.
+func createKeyFileOnce(path string, data []byte) error {
 	f, err := fsdurable.Create(path, 0o600)
 	if err != nil {
 		return err

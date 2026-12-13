@@ -43,9 +43,12 @@ type CertificateBundle struct {
 	MITMCA       tls.Certificate
 	MTLSCA       tls.Certificate
 	// SSHCA signs the host certificates of terminated SSH sessions.
-	SSHCA        ssh.Signer
-	ServerCert   tls.Certificate
-	ClientCAPool *x509.CertPool
+	SSHCA ssh.Signer
+	// SOCKSCredentialKey is the key each client's SOCKS credential is
+	// derived under (SOCKSCredential).
+	SOCKSCredentialKey []byte
+	ServerCert         tls.Certificate
+	ClientCAPool       *x509.CertPool
 }
 
 // PrepareOptions controls certificate preparation.
@@ -244,6 +247,10 @@ func ensureBundle(dir string, serverHosts []string, validity, renewBefore time.D
 		return nil, err
 	}
 	sshCAKey, sshCAPublic := sshCAPaths(dir)
+	socksKey, err := ensureSOCKSCredentialKey(dir)
+	if err != nil {
+		return nil, err
+	}
 
 	mtlsPair, err := tls.LoadX509KeyPair(mtlsCert, mtlsKey)
 	if err != nil {
@@ -294,20 +301,21 @@ func ensureBundle(dir string, serverHosts []string, validity, renewBefore time.D
 	}
 
 	return &CertificateBundle{
-		Dir:            dir,
-		MITMCAPath:     mitmCert,
-		MITMKeyPath:    mitmKey,
-		MTLSCAPath:     mtlsCert,
-		MTLSKeyPath:    mtlsKey,
-		ServerCertPath: serverCert,
-		ServerKeyPath:  serverKey,
-		SSHCAPath:      sshCAPublic,
-		SSHCAKeyPath:   sshCAKey,
-		SSHCA:          sshCA,
-		MITMCA:         mitmPair,
-		MTLSCA:         mtlsPair,
-		ServerCert:     serverPair,
-		ClientCAPool:   pool,
+		Dir:                dir,
+		MITMCAPath:         mitmCert,
+		MITMKeyPath:        mitmKey,
+		MTLSCAPath:         mtlsCert,
+		MTLSKeyPath:        mtlsKey,
+		ServerCertPath:     serverCert,
+		ServerKeyPath:      serverKey,
+		SSHCAPath:          sshCAPublic,
+		SSHCAKeyPath:       sshCAKey,
+		SSHCA:              sshCA,
+		SOCKSCredentialKey: socksKey,
+		MITMCA:             mitmPair,
+		MTLSCA:             mtlsPair,
+		ServerCert:         serverPair,
+		ClientCAPool:       pool,
 	}, nil
 }
 

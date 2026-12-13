@@ -15614,34 +15614,27 @@ func (s *SandboxRuntimeConfigProxy) encodeFields(e *jx.Encoder) {
 		e.Str(s.MtlsCa)
 	}
 	{
+		if s.SocksCredential.Set {
+			e.FieldStart("socksCredential")
+			s.SocksCredential.Encode(e)
+		}
+	}
+	{
 		if s.SshCa.Set {
 			e.FieldStart("sshCa")
 			s.SshCa.Encode(e)
 		}
 	}
-	{
-		if s.SshClientCert.Set {
-			e.FieldStart("sshClientCert")
-			s.SshClientCert.Encode(e)
-		}
-	}
-	{
-		if s.SshClientKey.Set {
-			e.FieldStart("sshClientKey")
-			s.SshClientKey.Encode(e)
-		}
-	}
 }
 
-var jsonFieldsNameOfSandboxRuntimeConfigProxy = [8]string{
+var jsonFieldsNameOfSandboxRuntimeConfigProxy = [7]string{
 	0: "clientCert",
 	1: "clientKey",
 	2: "edge",
 	3: "mitmCa",
 	4: "mtlsCa",
-	5: "sshCa",
-	6: "sshClientCert",
-	7: "sshClientKey",
+	5: "socksCredential",
+	6: "sshCa",
 }
 
 // Decode decodes SandboxRuntimeConfigProxy from json.
@@ -15709,6 +15702,16 @@ func (s *SandboxRuntimeConfigProxy) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"mtlsCa\"")
 			}
+		case "socksCredential":
+			if err := func() error {
+				s.SocksCredential.Reset()
+				if err := s.SocksCredential.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"socksCredential\"")
+			}
 		case "sshCa":
 			if err := func() error {
 				s.SshCa.Reset()
@@ -15718,26 +15721,6 @@ func (s *SandboxRuntimeConfigProxy) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sshCa\"")
-			}
-		case "sshClientCert":
-			if err := func() error {
-				s.SshClientCert.Reset()
-				if err := s.SshClientCert.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"sshClientCert\"")
-			}
-		case "sshClientKey":
-			if err := func() error {
-				s.SshClientKey.Reset()
-				if err := s.SshClientKey.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"sshClientKey\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
