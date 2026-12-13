@@ -96,7 +96,8 @@ SSH reachable.
   sandbox-agent personality, `discobox-ssh-proxy %h %p`. It opens the
   destination as a SOCKS5 connect (by name, so the pool resolves it) through
   the box's bridge, presenting the box's SOCKS credential (§5) on that
-  connect, then copies stdin and stdout to that connection. It is a
+  connect over a Unix socket the bridge serves for it alone, then copies
+  stdin and stdout to that connection. It is a
   personality like `discobox-power`, so no `nc` or `socat` variant matters and
   the image needs nothing new.
 - Like the bridge, the personality connects directly to a destination in one
@@ -107,9 +108,12 @@ SSH reachable.
   trusted without a prompt. It names no identity for the pool: the box
   proves itself on the SOCKS connect, not in SSH (§5), so nothing in the
   config decides where a proof goes. A raw key of §7 is named only in a
-  `Host` block for its own route hosts, so everywhere else OpenSSH's own
-  default keys stay as they are without this config: naming any
-  `IdentityFile` would turn them off for that host. The box holds no SSH
+  `Match host` block for its own route hosts, so everywhere else OpenSSH's
+  own default keys stay as they are without this config: naming any
+  `IdentityFile` would turn them off for that host. `Match host` rather
+  than `Host`, because it matches the name an alias's `HostName` resolves
+  to, which is the host the route names; a route widened to every host
+  (`*`) names the key, and turns the defaults off, everywhere. The box holds no SSH
   agent. A user's own `~/.ssh/config` is read before the
   system file and wins where it sets something, as OpenSSH orders them.
 - For a session the pool doesn't terminate (§7), the box's SSH checks the
@@ -215,7 +219,8 @@ public, so they ride the source spec in the clear.
   no nested container or build step is given. `discobox-ssh-proxy`
   presents it on the SOCKS connect it opens (username and password, RFC
   1929), and the pool takes it only from a connection whose mTLS names the
-  sandbox it was derived for. A terminated session spends a key only when
+  sandbox it was derived for, checked again against the very client the
+  key would be spent for. A terminated session spends a key only when
   the very connect it rides presented that credential, and the pool
   authenticates only to the host and port that connect named, which it
   dialed itself. Inside SSH the box signs in with `none`; what it proves is
@@ -224,8 +229,8 @@ public, so they ride the source spec in the clear.
   nested container the box dials directly or a remote that pipes the box's
   stream onward, reaches the pool only on a connect of its own, and can't
   present a credential it never sees: the personality sends it to the
-  pool, on loopback in the box and inside the bridge's mTLS, never into the
-  stream. So an alias whose `HostName` points into the box's subnets, a
+  pool, over the bridge's Unix socket and inside the bridge's mTLS, never
+  into the stream. So an alias whose `HostName` points into the box's subnets, a
   `ProxyJump`, a passthrough host, or a `ProxyCommand` that sends the
   stream elsewhere can each carry the box's SSH to a relay, and the relay's
   own connect still proves nothing. A connect that proves nothing is
@@ -235,6 +240,18 @@ public, so they ride the source spec in the clear.
   to an allowed host already opens. What holds the credential is the box's
   user, the principal a binding is for; a command that user runs with it
   is theirs to choose, as any use of a key they hold is.
+- **The credential never crosses the box's loopback.** The egress bridge
+  serves the personality a Unix socket in a directory only the box's user
+  may enter, beside its loopback port, and the personality sends the
+  credential there alone. A nested container started with the host's
+  network (26-10-01-425) shares the box's loopback, and with Docker's
+  default `CAP_NET_RAW` can capture what crosses it; a fixed credential
+  captured there would prove its connects for as long as the box lives.
+  It can't reach a socket in the box's file system unless the box's user
+  hands it the directory, which is that user choosing, as above. Without
+  the socket (before the bridge serves it) the personality connects to
+  the loopback port and presents nothing: SSH still reaches the pool, and
+  no key is spent.
 - **To the remote, the pool is the client.** On a connect the box proved,
   the pool runs the key exchange with the remote over the
   connection it dialed, and checks the remote's host key (below). It then
@@ -338,9 +355,9 @@ A session the pool doesn't terminate authenticates with what the box holds,
 which is a raw binding of the key (26-10-27-840) that a person grants as
 today. Its file under `/run/discobox/raw-secrets/` is named in the box's SSH
 config as an `IdentityFile` when the binding says it is an SSH key, in a
-`Host` block for the route hosts the pool gives the box for it, which are
-its passthrough hosts (§8); where else it works, the person names it
-(`ssh -i`, or a `Host` block of their own). That is:
+`Match host` block (§2) for the route hosts the pool gives the box for it,
+which are its passthrough hosts (§8); where else it works, the person names
+it (`ssh -i`, or a `Host` block of their own). That is:
 
 - a session to a passthrough host (§5), spliced unread;
 - a hop behind `ProxyJump` (`-J`), whose jump host must be a passthrough
@@ -495,11 +512,20 @@ key it offered was refused, and the reason is in the box's own audit rows
   nothing to get right.
 - **Sign a challenge on the connect (a private SOCKS method), bound to the
   host and port**, rather than present a fixed credential. The connect
-  already names the host and port the pool dials, and the credential
-  travels only from the personality to the pool, over the box's loopback
-  and the bridge's mTLS: a signature would add freshness against a reader
-  of either, who is already the box's user or root. It would also need a
-  SOCKS client of the box's own, where RFC 1929 is in the one it uses.
+  already names the host and port the pool dials. A signature's freshness
+  would close the one path a fixed credential has, a reader of the
+  loopback, which a nested container on the host's network can be (§5);
+  a Unix socket only the box's user reaches closes it too, without a SOCKS
+  client and a SOCKS method of the box's own, where RFC 1929 is in the
+  client and server it already uses.
+- **Send the credential to the bridge's loopback port**, as every other
+  connect is. A nested container on the host's network shares that
+  loopback and can capture a fixed credential there (§5).
+- **Have the bridge check the peer of its loopback port** (its process's
+  credentials and mount namespace) instead of a socket. Linux gives a TCP
+  peer's process only by walking `/proc` for the socket's inode, racy and
+  root's alone; a Unix socket's directory says who may connect with the
+  file system's own permissions.
 - **Have the pool refuse a proof that came through a nested bridge.** The
   pool can't tell: the bridges carry a nested container's and a build
   step's connections with the sandbox's own mTLS identity, the same as the
@@ -528,9 +554,19 @@ key it offered was refused, and the reason is in the box's own audit rows
   pool spends a key. The config's only part is pointing SSH at the
   personality.
 - A raw key (§7) is named only for its own route hosts, the passthrough
-  hosts it reaches. Using one to a host in the box's own subnets, which the
-  pool never sees, takes naming its file (`ssh -i`) or a `Host` block of
-  the user's own.
+  hosts it reaches, in a `Match host` block. Using one to a host in the
+  box's own subnets, which the pool never sees, takes naming its file
+  (`ssh -i`) or a `Host` block of the user's own. A route widened to every
+  host names the key for every host, and OpenSSH's default keys are then
+  offered nowhere.
+- The pool keeps one more key beside its CAs, `socks-credential.key`, which
+  every sandbox's SOCKS credential is derived under; like the SSH CA it is
+  never reissued, so a credential a box holds stays valid across a pool's
+  restarts.
+- The box's egress bridge serves a Unix socket for the personality as well
+  as its loopback port. A nested container the box's user gives that
+  socket's directory, or the credential's file, can prove its connects as
+  the box does.
 - A pool nested in a box, as a development pool is, reaches an SSH remote
   only when the outer box makes that host passthrough (§2).
 - SOCKS connects now follow the pool's upstream egress, which changes them for
