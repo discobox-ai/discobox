@@ -76,8 +76,9 @@ func workingRootRecordPath(root string) string {
 // is lost and the box still boots.
 //
 // It reports whether the working root is durable once it returns: what a
-// machine's agent says on its data volume, so the pool gives the machine a
-// new root only once its working root is kept there (§4). At an agent's start
+// machine's agent says on its data volume, so a pool that gives new roots
+// (one from before disco-vm dropped data volumes) gives one only once its
+// working root is kept there (§4). At an agent's start
 // on a machine (wireMachineStarted) nothing is moved under running services,
 // as moveIn is never run there: a working root with entries stays where it
 // is, unreported, for the next boot to move in, and an empty one is recorded
