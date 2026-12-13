@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -446,12 +447,27 @@ type installResult struct {
 	version string
 }
 
+// terminalVars are what the installers read to decide how their output looks:
+// whether to color it, how many colors, whether to draw block characters and
+// arrows, and whether the mark fits. clean drops them, so a test names its
+// whole terminal and a discobox's COLORTERM=truecolor, a developer's LC_ALL, or
+// a narrow pane's COLUMNS cannot change it.
+// PowerShell also turns its own ANSI rendering off when NO_COLOR merely exists,
+// even empty.
+var terminalVars = []string{
+	"NO_COLOR", "CLICOLOR_FORCE", "FORCE_COLOR",
+	"TERM", "COLORTERM", "WT_SESSION",
+	"LANG", "LC_ALL", "LC_CTYPE",
+	"COLUMNS",
+}
+
 // clean is the environment with nothing an installer reads, so a developer's
-// own DISCOBOX_CHANNEL cannot decide a test.
+// own DISCOBOX_CHANNEL or terminal cannot decide a test.
 func clean() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "DISCOBOX_") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "DISCOBOX_") && !slices.Contains(terminalVars, name) {
 			env = append(env, kv)
 		}
 	}
@@ -906,7 +922,6 @@ const (
 
 func TestShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
 	requireShell(t)
-	t.Setenv("NO_COLOR", "")
 	s := newServer(t, ladder)
 	script := s.script(t, "v1.1.0", ShellName)
 
@@ -953,13 +968,30 @@ func TestShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
 	}
 }
 
-func TestPowerShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
-	// PowerShell disables ANSI rendering when NO_COLOR exists, even empty.
-	// Setenv registers restoration before removing it for the styled run.
+func TestShellStyleCasesIgnoreTheCallersTerminal(t *testing.T) {
+	requireShell(t)
 	t.Setenv("NO_COLOR", "")
-	if err := os.Unsetenv("NO_COLOR"); err != nil {
-		t.Fatal(err)
+	// What a discobox's own shell, or a developer's, hands the test process.
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("COLUMNS", "20")
+	s := newServer(t, ladder)
+	script := s.script(t, "v1.1.0", ShellName)
+
+	styled := runShell(t, s, script, styleEnv)
+	if !strings.Contains(styled.output, "→") {
+		t.Errorf("a UTF-8 terminal got no arrows; the caller's LC_ALL leaked in:\n%q", styled.output)
 	}
+	if !strings.Contains(styled.output, shadowPurple) {
+		t.Errorf("a terminal that shows everything got no mark; the caller's COLUMNS leaked in:\n%q", styled.output)
+	}
+	sixteen := runShell(t, s, script, []string{"CLICOLOR_FORCE=1", "TERM=xterm", "LANG=C.UTF-8"})
+	if strings.Contains(sixteen.output, markPurple) {
+		t.Errorf("a 16-color terminal was sent the mark; the caller's COLORTERM leaked in:\n%q", sixteen.output)
+	}
+}
+
+func TestPowerShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
 	for _, shell := range powerShells(t) {
 		t.Run(filepath.Base(shell), func(t *testing.T) {
 			s := newServer(t, ladder)
