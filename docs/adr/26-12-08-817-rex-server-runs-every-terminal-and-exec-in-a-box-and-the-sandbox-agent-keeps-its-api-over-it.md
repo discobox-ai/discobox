@@ -11,7 +11,9 @@
   §4's "every feature is on unless opted out" until §11's phase 3: before it,
   the `rex` feature was off until a box's settings turned it on (§8). That ADR
   rejected opt-in features because they would take away what every box had; a
-  new one takes nothing away.
+  new one takes nothing away. Its default after phase 3 is superseded by
+  [26-12-13-257](26-12-13-257-the-rex-feature-is-off-until-a-box-turns-it-on.md):
+  the feature stays off until a box turns it on.
 - **Date**: 2026-12-08
 
   Accepted by the owner by merging #2227, 2026-12-08
