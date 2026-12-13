@@ -1750,27 +1750,13 @@ a small fake on loopback and watch what the server asks of it.
   shows the old agent's units stopped before `/etc/discobox/sandbox.json`'s
   ctime only on the first repair onto a layer: once the pool has the
   bundle cached, the copy lands before boot starts the agent at all.
-- A machine's data volume (the sandbox agent wiring onto it, and a new root
-  keeping it, ADR 26-11-03-782) runs here on disco-vm's docker driver, which
-  the box's own Docker daemon carries: build `disco-vm` from the module
-  cache's copy (`cp -r $(go env GOMODCACHE)/github.com/discobox-ai/vm@<ver>/.
-  <scratch>/vmsrc`, `chmod -R u+w`, `GOWORK=off CGO_ENABLED=0 go build
-  ./cmd/disco-vm`), pull `debian:sid`, and set `DISCO_VM_DRIVER=docker
-  DISCO_VM_BASE=debian:sid DISCO_VM_AGENT=<that binary>
-  DISCO_VM_DOCKER_ROOT=<scratch dir> DISCO_VM_POOL=<yours>`. `disco-vm run
-  NAME --data 0 --cache NAME` makes one; `disco-vm cp SRC NAME:DIR` copies
-  *into* DIR (a file path names a directory to make), so stage files in a
-  directory and copy `dir/.`. Copy a linux `discobox-sandbox-agent` and a
-  `sandbox.json` (user, `volumes: [{"path":"%HOME%","volume":"data"}]`, a
-  source) to `/etc/discobox`, make the account and
-  `/opt/discobox/provision/sandbox` by hand (what a first provisioning
-  leaves), then `discobox-sandbox-agent wire` mounts home and the source from
-  `/.discobox/data` and writes the start's token. `disco-vm stop/upgrade/start
-  NAME` gives a new root: `/run` comes back without the token and the root's
-  files are gone; place and wire again and the home and checkout are back.
-  `disco-vm rm --force` cleans up (the scratch root keeps root-owned
-  directories). The pool runtime's side is `TestMachineNewRootOnDocker`, run
-  with `DISCO_VM_DOCKER_IMAGE=debian:sid` and `DISCO_VM_AGENT` set.
+- A rebuild of a machine box is always in place, on the root it has: the
+  pool never asks disco-vm for a new root. On an archil pool, drive one with
+  `stop`, `admin box update --harness <other>`, `start`, after leaving a
+  marker in `/opt` (the root) and one in `~`: both are there after it. The
+  pool runtime's side is `TestMachineSpecChangeRebuildsInPlace` and
+  `TestMachineRecordAskingANewRootIsRebuiltInPlace` (a `machine.json` an
+  older pool left asking for a new root).
 
 # Verifying a pool's handover (`poolunits`, `handover`, ADR 26-11-26-536)
 
@@ -1811,21 +1797,26 @@ says `standby`, `active` or `draining`.
   places the pool again and hands over. Every exec there reaches Archil
   through the pool proxy, whose credential resolves over the control-plane
   channel: a channel gap shows as `could not be resolved` on new execs.
-- **A driver field fixed while the provider has pools** (archil's
-  `driver.dataDisk`, as an upgrade leaves a provider made before it): stop
-  the isolated server, `UPDATE sandbox_provider_instances SET
-  config=json_remove(config,'$.driver.dataDisk')`, start it, and `admin
-  provider update` some other field (`sandboxIdleTimeout`) to place the pool
-  again. Right after a handover (a server restart makes one) the move waits
-  on the old slot's drain, `pool waits for its last handover to drain` (#1855):
-  on a throwaway pool, stopping the slot whose `systemctl show -P
-  StatusText discobox-pool-agent@{a,b} discobox-proxy@{a,b}` says
-  `draining` (slots alternate with each handover: never assume `a`) on the
-  pool machine (`disco-vm --driver archil --pool prov-<provider> exec
-  pool-<pool> sh -c …`) lets it move at once. A spec
-  change to drive a rebuild: `stop`, `admin box update --harness <other>`,
-  `start`; a marker in `/opt` (the root) and one in `~` (the data volume)
-  show a new root from a rebuild in place.
+- **An archil box with a data disk** (made while the provider had
+  `driver.dataDisk` on, under a pool agent pinned to a disco-vm from before
+  vm#293): disco-vm keeps it working and the pool knows nothing of the disk.
+  Make one on an isolated server built from a commit with the old pin, the
+  provider created with `driver.dataDisk: true`; then rebuild the server and
+  pool agent from the change and `admin box repair`/restart so the pool
+  agent moves. Check on Archil (`disco-vm --driver archil --pool
+  prov-<provider> inspect <box machine>` and `GET /api/disks`) that it
+  starts, stops and runs `exec` with `~` still on `/.discobox/data`, that a
+  spec change rebuilds it in place (a marker in `/opt` and one in `~` both
+  kept), and that `discobox rm` plus a purge deletes its disk
+  (`…--sbx-…--data`) with it. A provider whose stored config still has
+  `driver.dataDisk` opens as one without it (disco-vm logs a warning); the
+  field is no longer shown. Right after a handover (a server restart makes
+  one) a pool move waits on the old slot's drain, `pool waits for its last
+  handover to drain` (#1855): on a throwaway pool, stopping the slot whose
+  `systemctl show -P StatusText discobox-pool-agent@{a,b}
+  discobox-proxy@{a,b}` says `draining` (slots alternate with each
+  handover: never assume `a`) on the pool machine (`disco-vm --driver archil
+  --pool prov-<provider> exec pool-<pool> sh -c …`) lets it move at once.
 - **Clean up**: `discobox rm` only archives, and an archived box still holds
   its pool: purge with `POST /projects/default/sandboxes/<id>/purge` on
   `http://127.0.0.1:8080` (no `/api` prefix), then `admin pool rm` and
