@@ -311,12 +311,11 @@ func TestAnImportedSourceUnderALinkInTheTreesDataIsRefused(t *testing.T) {
 // The machine holds an imported tree from the moment its copy is on the
 // guest's disk, whatever comes after: a start whose agent never answers
 // records it, the next start, finding the machine running and placed,
-// removes the staged copy, and a new root that keeps the machine's volume
-// places nothing of the tree again, even where a copy is still staged (a
-// removal cut short) and the machine has had another instance ID since (a
-// driver may give one across a new root), so an edit the box made after the
-// import is never put back to the tree's.
-func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) {
+// removes the staged copy, and a rebuild in place places nothing of the tree
+// again, even where a copy is still staged (a removal cut short) and the
+// machine has had another instance ID since (a driver may give one), so an
+// edit the box made after the import is never put back to the tree's.
+func TestAnImportedTreeIsNotPlacedAgainByARebuild(t *testing.T) {
 	requirePOSIXHost(t)
 	f := newMachineFixture(t, nil)
 	r := f.runtime
@@ -354,15 +353,6 @@ func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) 
 	if staged, err := r.importedTreeStaged(sandboxID); err != nil || staged {
 		t.Fatalf("staged after a start = %v, %v; want it removed", staged, err)
 	}
-	// A boot whose agent answers reads that the box keeps its data on the
-	// volume, which a new root keeps.
-	if err := r.StopSandbox(ctx, sandboxID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.StartSandbox(ctx, sandboxID, nil); err != nil {
-		t.Fatal(err)
-	}
-
 	// The box edits its work.
 	guest, err := r.engine.Guest(ctx, inst)
 	if err != nil {
@@ -371,10 +361,9 @@ func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) 
 	if err := guest.CopyTo(ctx, "/", fileTree(t, ".discobox/data/.working-root/notes.txt", "edited")); err != nil {
 		t.Fatal(err)
 	}
-	// A removal cut short left part of the staged copy, and the machine is
-	// part way through a new root it asked for, under which its driver gave
-	// it another instance ID: the record names one the machine no longer
-	// has.
+	// A removal cut short left part of the staged copy, and the driver gave
+	// the machine another instance ID: the record names one the machine no
+	// longer has.
 	if err := os.MkdirAll(filepath.Join(r.sandboxDataRootPath(sandboxID), ".working-root"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -386,20 +375,19 @@ func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) 
 		t.Fatal(err)
 	}
 	record.Instance, record.TreePlaced = "an-earlier-instance", "an-earlier-instance"
-	record.NewRoot, record.NewRootAsked = true, true
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		t.Fatal(err)
 	}
 
-	// A spec change's create finds the machine under its new ID and
-	// finishes the new root, keeping its volume.
+	// A spec change's create finds the machine under its new ID and makes it
+	// again in place.
 	req := machineImportCreate(sandboxID)
 	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
 	if _, err := r.CreateSandbox(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if f.driver.upgrades != 1 {
-		t.Fatalf("upgrades = %d, want the new root asked for given", f.driver.upgrades)
+	if f.driver.upgrades != 0 {
+		t.Fatalf("upgrades = %d, want the machine rebuilt on its own root", f.driver.upgrades)
 	}
 	if inst, err = f.owner.Instance(ctx, "sbx-importcut"); err != nil {
 		t.Fatal(err)
@@ -408,10 +396,10 @@ func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) 
 		t.Fatal(err)
 	}
 	if got := readMachineFile(t, guest, "/.discobox/data/.working-root/notes.txt"); got != "edited" {
-		t.Fatalf("notes after a new root = %q, want the box's own edit", got)
+		t.Fatalf("notes after the rebuild = %q, want the box's own edit", got)
 	}
 	if staged, err := r.importedTreeStaged(sandboxID); err != nil || staged {
-		t.Fatalf("staged after the new root's start = %v, %v; want what was left removed", staged, err)
+		t.Fatalf("staged after the rebuild's start = %v, %v; want what was left removed", staged, err)
 	}
 }
 

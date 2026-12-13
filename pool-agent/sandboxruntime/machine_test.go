@@ -147,9 +147,6 @@ func TestMachineSandboxLifecycle(t *testing.T) {
 	if inst.From != "" {
 		t.Fatalf("machine %+v, want one made fresh from the driver's base", inst)
 	}
-	if inst.Data == nil || inst.Cache == nil || inst.Cache.Key != "sbx-1" {
-		t.Fatalf("machine volumes = %+v, %+v; want a data volume and a cache of its own", inst.Data, inst.Cache)
-	}
 	// The credentials broker is told the sandbox's variables from the pool's
 	// own record of its file secrets, as for a container.
 	if _, ok, err := r.readFileSecretsRecord("sbx_1"); err != nil || !ok {
@@ -966,7 +963,6 @@ func TestAStaleCreateMarkKeepsTheMachineTheRecordNames(t *testing.T) {
 // same machine, its disk kept, a new bootstrap, and a restart onto it.
 func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	f := newMachineFixture(t, nil)
-	f.driver.noVolumes = true
 	ctx := context.Background()
 	r := f.runtime
 	first, err := r.CreateSandbox(ctx, machineCreate("sbx_3"))
@@ -992,8 +988,8 @@ func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.ID != first.ID || second.Status != StatusRunning {
-		t.Fatalf("rebuilt sandbox = %+v, want the same machine running", second)
+	if second.ID != first.ID || second.Status != StatusRunning || f.driver.upgrades != 0 {
+		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want the same machine running on its own root", second, f.driver.upgrades)
 	}
 	guest, err = r.engine.Guest(ctx, inst)
 	if err != nil {
@@ -1011,9 +1007,8 @@ func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	}
 }
 
-// writeMachineFiles writes a file to the sandbox's data volume, its cache
-// volume, and its root outside every declared volume and source, which the
-// data contract does not keep (pool-agent/DESIGN.md).
+// writeMachineFiles writes a file to the sandbox's data root, its cache root,
+// and its root outside every declared volume and source.
 func writeMachineFiles(t *testing.T, r *MachineSandboxRuntime, inst machine.Instance) {
 	t.Helper()
 	ctx := context.Background()
@@ -1042,156 +1037,6 @@ func machineHasFile(t *testing.T, r *MachineSandboxRuntime, inst machine.Instanc
 	defer rc.Close()
 	_, err = tar.NewReader(rc).Next()
 	return err == nil
-}
-
-// assertNewRootKeptVolumes checks the running machine was given a new root
-// with its volumes kept, and placed again on it.
-func assertNewRootKeptVolumes(t *testing.T, r *MachineSandboxRuntime, inst machine.Instance) {
-	t.Helper()
-	guest, err := r.engine.Guest(context.Background(), inst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := readMachineFile(t, guest, "/.discobox/data/kept.txt"); got != "the sandbox's data" {
-		t.Fatalf("data volume file = %q, want it kept", got)
-	}
-	if got := readMachineFile(t, guest, "/.discobox/cache/kept.txt"); got != "a warm cache" {
-		t.Fatalf("cache volume file = %q, want it kept", got)
-	}
-	if machineHasFile(t, r, inst, "/opt/kept.txt") {
-		t.Fatal("the old root's file is in the machine, want a new root")
-	}
-	if got := readMachineFile(t, guest, agentlayer.AgentPath); got != "agent-v1" {
-		t.Fatalf("agent on the new root = %q, want the layer placed again", got)
-	}
-	if record, _, err := r.readMachineRecord(strings.ReplaceAll(inst.Name, "-", "_")); err != nil || record.NewRoot || !record.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want no upgrade left to do, and its data on its volume", record, err)
-	}
-}
-
-// A spec that moves under a running machine that keeps its data on a volume
-// gives it a new root from the driver's base (disco-vm ADR 26-11-03-782):
-// the same machine, its data and cache volumes kept, what was on its old root
-// gone, and everything placed again on the new one.
-func TestMachineSpecChangeGivesANewRootAndKeepsItsVolumes(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7")); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeMachineFiles(t, r, inst)
-
-	req := machineCreate("sbx_7")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	req.Config.Description = workerclient.NewOptString("moved")
-	sb, err := r.CreateSandbox(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sb.Status != StatusRunning || f.driver.upgrades != 1 {
-		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want it running on one", sb, f.driver.upgrades)
-	}
-	if inst, err = f.owner.Instance(ctx, "sbx-7"); err != nil {
-		t.Fatal(err)
-	}
-	assertNewRootKeptVolumes(t, r, inst)
-	guest, err := r.engine.Guest(ctx, inst)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var bootstrap sandboxconfig.Config
-	if err := json.Unmarshal([]byte(readMachineFile(t, guest, "/etc/discobox/sandbox.json")), &bootstrap); err != nil {
-		t.Fatal(err)
-	}
-	if bootstrap.Description != "moved" {
-		t.Fatalf("bootstrap description = %q, want the new spec's", bootstrap.Description)
-	}
-	if _, err := sandboxAgentHealth(ctx, mustDialer(t, r, "sbx_7")); err != nil {
-		t.Fatalf("the agent on the new root: %v", err)
-	}
-
-	// The same spec again is no rebuild.
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 1 {
-		t.Fatalf("upgrades = %d after a create of the same spec, want still one", f.driver.upgrades)
-	}
-}
-
-// A machine made with a data volume is still given a new root, its volumes
-// kept, once its driver stops giving new machines one (archil's data disk
-// setting off, disco-vm ADR 26-11-28-860 §3): that it keeps its data on a
-// volume is the machine's own, and disco-vm upgrades a VM with a data volume
-// whatever its driver lists.
-func TestMachineWithADataVolumeGetsANewRootWhenItsDriverNoLongerGivesOne(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7")); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-7")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeMachineFiles(t, r, inst)
-
-	f.driver.noVolumes = true
-	req := machineCreate("sbx_7")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	sb, err := r.CreateSandbox(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sb.Status != StatusRunning || f.driver.upgrades != 1 {
-		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want it running on one", sb, f.driver.upgrades)
-	}
-	if inst, err = f.owner.Instance(ctx, "sbx-7"); err != nil {
-		t.Fatal(err)
-	}
-	assertNewRootKeptVolumes(t, r, inst)
-}
-
-// A stopped machine whose spec moves stays stopped, and is given its new
-// root at its next start.
-func TestMachineStoppedSpecChangeGivesANewRootAtItsStart(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_8")); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-8")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeMachineFiles(t, r, inst)
-	if err := r.StopSandbox(ctx, "sbx_8", nil); err != nil {
-		t.Fatal(err)
-	}
-	req := machineCreate("sbx_8")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	req.Config.Start = workerclient.NewOptBool(false)
-	sb, err := r.CreateSandbox(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sb.Status != StatusStopped || f.driver.upgrades != 0 {
-		t.Fatalf("sandbox = %+v after %d upgrades, want it stopped on none", sb, f.driver.upgrades)
-	}
-	if err := r.StartSandbox(ctx, "sbx_8", nil); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 1 {
-		t.Fatalf("upgrades = %d after the start, want one", f.driver.upgrades)
-	}
-	assertNewRootKeptVolumes(t, r, inst)
 }
 
 // A create not asked to start makes its machine stopped, as it was, and the
@@ -1308,41 +1153,6 @@ func TestAMachineMadeRunningWhoseCallerGoesMidBootKeepsBooting(t *testing.T) {
 	}
 }
 
-// An upgrade cut short fails its start, and the next start finishes it: the
-// pool's record asks for it until the driver has given the root.
-func TestMachineUpgradeCutShortIsFinishedByTheNextStart(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-9")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeMachineFiles(t, r, inst)
-	f.driver.upgradeFailures = 1
-	req := machineCreate("sbx_9")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err == nil || !strings.Contains(err.Error(), "cut short") {
-		t.Fatalf("create on an upgrade cut short = %v, want it failed", err)
-	}
-	if record, _, err := r.readMachineRecord("sbx_9"); err != nil || !record.NewRoot {
-		t.Fatalf("machine record = %+v, %v; want the upgrade still asked for", record, err)
-	}
-	if sb, err := r.GetSandbox(ctx, "sbx_9"); err != nil || sb.Status != StatusStopped {
-		t.Fatalf("sandbox after the failed upgrade = %+v, %v; want it stopped", sb, err)
-	}
-	if err := r.StartSandbox(ctx, "sbx_9", nil); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 2 {
-		t.Fatalf("upgrades = %d, want the one cut short and the one that finished it", f.driver.upgrades)
-	}
-	assertNewRootKeptVolumes(t, r, inst)
-}
-
 // A machine made before its driver attached a data volume keeps its data on
 // its root, so it is made again in place, never given a new root.
 func TestMachineWithoutADataVolumeIsRebuiltInPlace(t *testing.T) {
@@ -1383,122 +1193,14 @@ func TestMachineWithoutADataVolumeIsRebuiltInPlace(t *testing.T) {
 	}
 }
 
-// A machine whose agent keeps the sandbox's data on its root, as one pinned
-// to an agent that predates wiring a data volume does, is made again in
-// place, though it has a data volume: the pool gives a new root only to a
-// machine whose volume says its data is there.
-func TestMachineWhoseAgentKeepsItsDataOnItsRootIsRebuiltInPlace(t *testing.T) {
+// A machine.json an older pool wrote may still ask for a new root that keeps
+// a data volume (newRoot, newRootAsked, dataAndWorkingRootOnVolume), as one
+// left mid-rebuild by a pool from before disco-vm dropped data volumes. The
+// pool reads none of it: the machine is made again in place on the root it
+// has, and the driver is never asked for a new root. An Archil machine with
+// a data disk keeps it, mounted by the driver at its every start.
+func TestMachineRecordAskingANewRootIsRebuiltInPlace(t *testing.T) {
 	f := newMachineFixture(t, nil)
-	f.driver.rootData = true
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_11")); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-11")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if record, _, err := r.readMachineRecord("sbx_11"); err != nil || record.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want no data on its volume recorded", record, err)
-	}
-	writeMachineFiles(t, r, inst)
-	req := machineCreate("sbx_11")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want none of a machine whose data is on its root", f.driver.upgrades)
-	}
-	if !machineHasFile(t, r, inst, "/opt/kept.txt") {
-		t.Fatal("the root's file is gone, want the root kept")
-	}
-}
-
-// A machine whose agent wired its data volume once, then is placed an agent
-// that does not (a pin moved back), is rebuilt in place: the volume's line
-// names a start that is over, and the pool reads it again at every start.
-func TestMachineAgentThatStopsWiringIsRebuiltInPlace(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_12")); err != nil {
-		t.Fatal(err)
-	}
-	if record, _, err := r.readMachineRecord("sbx_12"); err != nil || !record.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want its data on its volume", record, err)
-	}
-	f.driver.rootData = true
-	if err := r.RestartSandbox(ctx, "sbx_12", nil); err != nil {
-		t.Fatal(err)
-	}
-	if record, _, err := r.readMachineRecord("sbx_12"); err != nil || record.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want its data on its volume no longer recorded", record, err)
-	}
-	req := machineCreate("sbx_12")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want none once the agent stopped wiring", f.driver.upgrades)
-	}
-}
-
-// #1156: a machine whose agent wired its data volume but left the working
-// root on the machine's root, as an agent from before ADR 26-11-14-302 did,
-// is rebuilt on the root it has: a new root would take the work of a box with
-// no source with it. The boot on the new agent moves the working root onto the
-// volume and says so, and only then is a rebuild given a new root (§4).
-func TestMachineWhoseWorkingRootIsOnItsRootIsRebuiltInPlace(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	f.driver.workingRootOnRoot = true
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_13")); err != nil {
-		t.Fatal(err)
-	}
-	if record, _, err := r.readMachineRecord("sbx_13"); err != nil || record.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want its data not all on its volume", record, err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-13")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeMachineFiles(t, r, inst)
-	// The rebuild runs the agent that keeps the working root on the volume.
-	f.driver.workingRootOnRoot = false
-	req := machineCreate("sbx_13")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want none while the working root was on the root", f.driver.upgrades)
-	}
-	if !machineHasFile(t, r, inst, "/opt/kept.txt") {
-		t.Fatal("the root's file is gone, want the root kept")
-	}
-	if record, _, err := r.readMachineRecord("sbx_13"); err != nil || !record.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want its data on its volume once its agent moved the working root there", record, err)
-	}
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-3")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
-		t.Fatal(err)
-	}
-	if f.driver.upgrades != 1 {
-		t.Fatalf("upgrades = %d, want the next rebuild given a new root", f.driver.upgrades)
-	}
-}
-
-// A machine.json an older pool wrote says "dataOnVolume" from a line that did
-// not ask about the working root. It is not taken for the answer this pool
-// gives: a rebuild before the machine's next start on this pool keeps the
-// root, and the box's working root on it (ADR 26-11-14-302 §4).
-func TestMachineRecordFromAnOlderPoolIsRebuiltInPlace(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	f.driver.workingRootOnRoot = true
 	ctx := context.Background()
 	r := f.runtime
 	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_14")); err != nil {
@@ -1513,33 +1215,36 @@ func TestMachineRecordFromAnOlderPoolIsRebuiltInPlace(t *testing.T) {
 	if err := json.Unmarshal(raw, &record); err != nil {
 		t.Fatal(err)
 	}
-	// As the older pool left it, from the two-field line.
-	record["dataOnVolume"] = true
-	raw, err = json.Marshal(record)
-	if err != nil {
+	// As the older pool left it, part way through a new root.
+	record["newRoot"], record["newRootAsked"], record["dataAndWorkingRootOnVolume"] = true, true, true
+	if raw, err = json.Marshal(record); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if saved, _, err := r.readMachineRecord("sbx_14"); err != nil || saved.DataOnVolume {
-		t.Fatalf("machine record = %+v, %v; want an older pool's dataOnVolume not read as this one", saved, err)
-	}
 	inst, err := f.owner.Instance(ctx, "sbx-14")
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeMachineFiles(t, r, inst)
-	// The rebuild runs the agent that keeps the working root on the volume,
-	// which only its own start can say.
-	f.driver.workingRootOnRoot = false
-	req := machineCreate("sbx_14")
-	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	guest, err := r.engine.Guest(ctx, inst)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want none from an older pool's record", f.driver.upgrades)
+	if err := guest.CopyTo(ctx, "/opt", fileTree(t, "kept.txt", "the root's own")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RestartSandbox(ctx, "sbx_14", nil); err != nil {
+		t.Fatal(err)
+	}
+	req := machineCreate("sbx_14")
+	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
+	sb, err := r.CreateSandbox(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning || f.driver.upgrades != 0 {
+		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want it running on its own root", sb, f.driver.upgrades)
 	}
 	if !machineHasFile(t, r, inst, "/opt/kept.txt") {
 		t.Fatal("the root's file is gone, want the root kept")
@@ -1776,10 +1481,6 @@ func fileTree(t *testing.T, name, content string) io.Reader {
 type agentDriver struct {
 	machine.Driver
 	agents *fakeMachineAgents
-	// noVolumes is a driver that gives a new machine no volume, as boxd, or
-	// archil with its data disk setting off, is: a machine made without one
-	// is rebuilt in place, and one made with one keeps it.
-	noVolumes bool
 	// noSystemd is a driver whose base carries no systemd.
 	noSystemd bool
 	// cannotMountInPlace is an agent from before ADR 26-11-23-458, which
@@ -1799,19 +1500,9 @@ type agentDriver struct {
 	// inPlaceFailures is how many applies in place to fail, as one cut short
 	// part way through its mounts fails.
 	inPlaceFailures atomic.Int32
-	// rootData is an agent that keeps the sandbox's data on the machine's
-	// root, as one that predates wiring a data volume does: it records
-	// nothing on the volume (sandboxconfig.MachineDataWiredFile).
-	rootData bool
-	// workingRootOnRoot is an agent that wires the data volume but leaves the
-	// working root of a box with no source on the machine's root, as one from
-	// before ADR 26-11-14-302 does: its line on the volume does not name the
-	// working root.
-	workingRootOnRoot bool
-	// upgradeFailures is how many upgrades to fail, as one cut short by the
-	// pool agent going away, or by the provider, fails.
-	upgradeFailures int
-	upgrades        int
+	// upgrades counts the driver's Upgrade calls: the pool asks for none,
+	// and makes a machine again in place on the root it has.
+	upgrades int
 	// shutdownRefused has a machine refuse to power off in order, so its
 	// stop is forced.
 	shutdownRefused atomic.Bool
@@ -1984,20 +1675,8 @@ func (d *agentDriver) Listen(ctx context.Context, inst machine.Instance) (string
 	return "tcp:" + strings.TrimPrefix(service.PoolURL, "http://"), err
 }
 
-func (d *agentDriver) Capabilities() machine.Capabilities {
-	caps := d.Driver.Capabilities()
-	if d.noVolumes {
-		caps.Volumes = nil
-	}
-	return caps
-}
-
 func (d *agentDriver) Upgrade(ctx context.Context, inst machine.Instance, from *machine.Instance) (machine.Instance, error) {
 	d.upgrades++
-	if d.upgradeFailures > 0 {
-		d.upgradeFailures--
-		return machine.Instance{}, errors.New("the upgrade was cut short")
-	}
 	return d.Driver.Upgrade(ctx, inst, from)
 }
 
@@ -2307,19 +1986,6 @@ func (m *agentMachine) startAgent(bootstrap string) error {
 	var cfg sandboxconfig.Config
 	if err := json.Unmarshal([]byte(bootstrap), &cfg); err != nil {
 		return err
-	}
-	// The agent's provisioning wires a data volume and says so on it.
-	if !m.driver.rootData && m.inst.Data != nil {
-		// As the agent does: a token of this start in /run, and the line
-		// naming it on the volume.
-		token := fmt.Sprintf("start-%d", time.Now().UnixNano())
-		if err := m.Machine.CopyTo(context.Background(), "/run/discobox", fileTree(nil, "machine-wired", token+"\n")); err != nil {
-			return err
-		}
-		line := sandboxconfig.MachineDataWiredLine(cfg.SandboxID, token, !m.driver.workingRootOnRoot) + "\n"
-		if err := m.Machine.CopyTo(context.Background(), "/.discobox/data", fileTree(nil, ".discobox-wired", line)); err != nil {
-			return err
-		}
 	}
 	layer, err := m.agentLayer()
 	if err != nil {
@@ -3016,7 +2682,7 @@ func TestCanceledCallerLeavesMachineEndpointRefreshRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := &machineEndpointCache{}
-	cache.endpoint.Store(&machine.Endpoint{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
+	cache.endpoint.Store(&machine.Reach{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -3148,50 +2814,6 @@ func TestTheStatePollDoesNotStartAStoppedMachine(t *testing.T) {
 	if sb.Status != StatusStopped {
 		t.Fatalf("a stopped sandbox after the poll's resume is %s, want stopped", sb.Status)
 	}
-}
-
-// A paused machine owed a new root is stopped for it, as a running one is,
-// rather than handed to an upgrade that refuses a machine not stopped.
-func TestAPausedMachineOwedANewRootIsStoppedForIt(t *testing.T) {
-	f := newMachineFixture(t, nil)
-	ctx := context.Background()
-	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_11")); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := f.owner.Instance(ctx, "sbx-11")
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeMachineFiles(t, r, inst)
-	record, _, err := r.readMachineRecord("sbx_11")
-	if err != nil {
-		t.Fatal(err)
-	}
-	record.NewRoot = true
-	if err := r.writeMachineRecord("sbx_11", record); err != nil {
-		t.Fatal(err)
-	}
-	if err := fake.Pause(ctx, f.owner, inst); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.GetSandbox(ctx, "sbx_11"); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.resumePaused(ctx, "sbx_11"); err != nil {
-		t.Fatalf("resume a paused machine owed a new root: %v", err)
-	}
-	if f.driver.upgrades != 1 {
-		t.Fatalf("upgrades = %d, want one", f.driver.upgrades)
-	}
-	sb, err := r.GetSandbox(ctx, "sbx_11")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sb.Status != StatusRunning {
-		t.Fatalf("sandbox = %s, want running on its new root", sb.Status)
-	}
-	assertNewRootKeptVolumes(t, r, inst)
 }
 
 // A resume its provider refuses leaves the machine paused, and so reports it

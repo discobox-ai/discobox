@@ -142,13 +142,15 @@
   operation's, which `engine.Start` retries itself and this package keeps
   out of the mapping (above). Why: a branch no caller reaches reads as
   handling a case it does not.
-- A linked driver has no `Retired` field. disco-vm decodes one into its
-  `ReplacedBy`, and the catalog lists it nowhere, so the providers service's
+- A linked driver has no `Retired` field with a `ReplacedBy`. disco-vm
+  decodes one into its `ReplacedBy`, and the catalog lists it nowhere, so the providers service's
   per-key checks of a `Privileged` or `Immutable` field never see a write of
   the old name: `grpcAddr` retired onto `addr` would send the sealed key to
   any host, with no key demanded and pools standing. Why: the checks compare
   catalog keys, not the configuration disco-vm makes of them;
   `TestPrivilegedFieldsAreTheCheckedEndpoints` fails on one until they do.
+  A `Retired` field with none (archil's `dataDisk`) is dropped with a
+  warning, decoded into nothing, so it reaches no check and does nothing.
 - Nothing that carries the driver's configuration carries its secret: the
   bootstrap, the placement fingerprint, a shim's arguments, a log or an
   error. `decode` takes the secret out of `driver` before anything else sees

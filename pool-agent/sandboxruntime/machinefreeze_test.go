@@ -386,36 +386,6 @@ func TestARefusedThawStaysSuspended(t *testing.T) {
 	requireFrozenRecord(t, r, "sbx_26", true, "after a refused thaw")
 }
 
-// A frozen machine owed a new root is stopped for it and boots on the new
-// root, and its record no longer says the pool froze it: a pause its provider
-// makes later is the provider's.
-func TestAFrozenMachineOwedANewRootIsStoppedForIt(t *testing.T) {
-	f, inst := freezeFixture(t, nil, "sbx_27")
-	ctx := context.Background()
-	r := f.runtime
-	writeMachineFiles(t, r, inst)
-	if err := r.SuspendSandbox(ctx, "sbx_27", nil); err != nil {
-		t.Fatal(err)
-	}
-	record, _, err := r.readMachineRecord("sbx_27")
-	if err != nil {
-		t.Fatal(err)
-	}
-	record.NewRoot = true
-	if err := r.writeMachineRecord("sbx_27", record); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.EnsureSandboxRunning(ctx, "sbx_27"); err != nil {
-		t.Fatalf("start a frozen machine owed a new root: %v", err)
-	}
-	if f.driver.upgrades != 1 {
-		t.Fatalf("upgrades = %d, want one", f.driver.upgrades)
-	}
-	requireStatus(t, r, "sbx_27", StatusRunning, "on its new root")
-	requireFrozenRecord(t, r, "sbx_27", false, "on its new root")
-	assertNewRootKeptVolumes(t, r, inst)
-}
-
 // A resume that finds the machine already resumed by something else in
 // between (Archil, for a request with its port token) is a resume, not a
 // failed start; the start then runs the freeze's after-thaw steps.

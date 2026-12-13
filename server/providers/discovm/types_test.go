@@ -183,8 +183,10 @@ func TestPrivilegedFieldsAreTheCheckedEndpoints(t *testing.T) {
 			}
 			// disco-vm still decodes a Retired field into its ReplacedBy, and
 			// the catalog lists it nowhere, so the providers service's
-			// per-key checks (§§3–5) never see a write of it.
-			if f.Retired {
+			// per-key checks (§§3–5) never see a write of it. One with no
+			// ReplacedBy (archil's dataDisk) is decoded into nothing, and
+			// does nothing.
+			if f.Retired && f.ReplacedBy != "" {
 				t.Errorf("%s has the retired field %s (into %q): compare the driver config as disco-vm normalizes it before linking it", name, f.Key, f.ReplacedBy)
 			}
 		}
