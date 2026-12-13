@@ -10,8 +10,9 @@
 ## Context
 
 26-12-08-817 had the `rex` feature off until phase 3, which serves attach from
-rex, and then on for every Linux box. Asked to review that phase, the owner
-wrote on #2428: "Is it possible to not be on by default? Do we still have the
+rex, and then on for every Linux box. On 2026-12-13, with that phase up for
+review as #2428, the owner asked (relayed to the discobox delivering it, which
+answered on #2428): "Is it possible to not be on by default? Do we still have the
 old approach available as an option? I'd prefer it not be on by default."
 
 The `exec-shim` path for terminals is complete and stays in the tree. A
