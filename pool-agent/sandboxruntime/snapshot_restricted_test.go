@@ -262,9 +262,10 @@ func TestUnarchivingARestrictedBoxDoesNotWaitForItsSnapshot(t *testing.T) {
 	}
 }
 
-// A restricted box's machine that gets a new root waits for its plan's
-// snapshot before anything is staged: the create changes nothing on the pool.
-func TestAWaitingCreateOnAnExistingMachineWritesNothing(t *testing.T) {
+// A restricted box whose machine is lost (its provider removed it) is made a
+// new one from its plan's snapshot, so its create waits for that snapshot
+// before anything is staged: the create changes nothing on the pool.
+func TestAWaitingCreateOfALostMachineWritesNothing(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
@@ -273,6 +274,13 @@ func TestAWaitingCreateOnAnExistingMachineWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.dropSnapshot(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.Destroy(ctx, inst); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(r.machineRecordPath("sbx_1"))
@@ -296,7 +304,7 @@ func TestAWaitingCreateOnAnExistingMachineWritesNothing(t *testing.T) {
 		t.Fatalf("AwaitSnapshot = %v, want a pending answer", err)
 	}
 	if _, err := r.CreateSandbox(ctx, req); !errors.Is(err, ErrSnapshotPending) {
-		t.Fatalf("a spec change on a restricted machine with no snapshot = %v, want a pending answer", err)
+		t.Fatalf("a create of a restricted box whose machine is lost, with no snapshot = %v, want a pending answer", err)
 	}
 	// Every start reads its pins from the asset record, so a waiting create
 	// that rewrote it would place the new bundles on the old root.
@@ -411,9 +419,9 @@ func TestAClearDuringAWaitGivesTheNextBuildTheFullCeiling(t *testing.T) {
 	}
 }
 
-// A create of the spec an existing machine was made from resumes it, so it
-// does not wait for a snapshot nothing would use: only a spec change remakes
-// the machine from one.
+// A create of an existing machine, of the spec it was made from or of a new
+// one, does not wait for a snapshot nothing would use: it resumes the machine
+// or makes it again in place, on the root it has.
 func TestAResumeOfARestrictedMachineDoesNotWaitForItsSnapshot(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
@@ -436,6 +444,20 @@ func TestAResumeOfARestrictedMachineDoesNotWaitForItsSnapshot(t *testing.T) {
 	}
 	if _, err := r.CreateSandbox(ctx, req); errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("a resume of a restricted machine waited for a snapshot: %v", err)
+	}
+	waitForSnapshotBuilds(t, r)
+	if err := r.dropSnapshot(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
+	if err := r.AwaitSnapshot(ctx, req); err != nil {
+		t.Fatalf("AwaitSnapshot of a spec change on an existing machine = %v, want none", err)
+	}
+	if _, err := r.CreateSandbox(ctx, req); err != nil {
+		t.Fatalf("a spec change on a restricted machine with no snapshot = %v, want it rebuilt in place", err)
+	}
+	if f.driver.upgrades != 0 {
+		t.Fatalf("upgrades = %d, want the machine rebuilt on its own root", f.driver.upgrades)
 	}
 	waitForSnapshotBuilds(t, r)
 }

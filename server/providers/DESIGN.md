@@ -1607,7 +1607,7 @@ power-down. "pool P did not answer the update of sandbox S within 5m0s"
 A call that can start the sandbox (start, restart, ensure-running) has
 `poolAgentStartDeadline` (30 minutes): a machine pool boots under the request
 and stops the machine when it ends, with up to 10 minutes of its own for each
-boot, after a stop and a new root, and boots twice when the placement moved, so
+boot, after a stop, and boots twice when the placement moved, so
 a shorter bound would fail a slow healthy start on every retry. Every other one has `poolAgentCallDeadline` (5
 minutes). The create (its own budgets) and the tree import (streamed under its
 importing request's context, which holds no slot) are not under either. Each

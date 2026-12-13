@@ -1364,10 +1364,7 @@ pool's proxy (`proxyagent.EngineSentinel`, ADR 26-11-11-080 §9):
 ```mermaid
 flowchart LR
     create["CreateSandbox"] --> inst["machine named by the sandbox ID\nfrom its plan's snapshot, or the driver's base\n(isolated, on the pool's network\nor at its edge on none,\nfenced to the pool,\npool URL on, no ingress URL;\nmade running when the create starts it)"]
-    inst --> newroot{"machine.json asks\na new root?"}
-    newroot -->|yes| upgrade["upgradeMachine:\nengine.Upgrade, keeping\nits data and cache volumes"]
-    newroot -->|no| start["startLocked: engine.Start,\nnone for one made running"]
-    upgrade --> start
+    inst --> start["startLocked: engine.Start,\nnone for one made running"]
     start --> place{"place: sandbox.json,\nagentlayer.Archive"}
     place -->|"placed as before"| apply["discobox-provision apply:\nnothing to mount"]
     place -->|"never placed in this instance,\nor placed before with something else"| stop["stop the agent's units\nbefore the first copy"]
@@ -1392,7 +1389,7 @@ flowchart LR
   later start refuses the sandbox with the repair it needs
   ([ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)).
   A caller gone during the wait records nothing. A start logs what it finds
-  (status, frozen, new root) before it acts, and a start that fails logs
+  (status, frozen) before it acts, and a start that fails logs
   why.
 - **One machine per sandbox**, named by its ID in disco-vm's spelling
   (`sbx_1` → `sbx-1`), so a create that was lost is found by name. Not one
@@ -1438,13 +1435,9 @@ flowchart LR
   started, as `Start` would leave it, in the one create. The start that
   follows finds it running with nothing placed, and places it without
   starting it again. How many boots that saves is the driver's: an archil
-  machine is started once, fresh or forked from a snapshot, unless its
-  driver gives it a data disk (its `dataDisk` setting): then a fresh one is
-  started once, its disk mounted by its create, and one forked from a
-  snapshot is still stopped and started once by its driver to mount its
-  disk (disco-vm ADR 26-11-28-860); a fresh boxd machine skips its
-  power-off. A create not asked to start, a machine made again
-  (`remakeMachine`), and one still to be given a new root are made stopped. A started create that fails
+  machine is started once, fresh or forked from a snapshot; a fresh boxd
+  machine skips its power-off. A create not asked to start and a machine
+  made again (`remakeMachine`) are made stopped. A started create that fails
   leaves no machine. From the create until its start takes over, the
   sandbox is marked booting, and a create that fails in between stops the
   machine, as a failed start does.
@@ -1465,7 +1458,7 @@ flowchart LR
   placement) or where the bootstrap declares what this start's mounts lack,
   and mounts nothing where they are unchanged
   ([sandbox-agent/DESIGN.md](../sandbox-agent/DESIGN.md)). When what is placed
-  moved — the first placement in an instance (a new root's included), or its
+  moved — the first placement in an instance, or its
   agent, pins or bootstrap — apply runs with `--restart-agent`: an agent
   running on the placement before is restarted onto this one, ending its
   terminals, as the machine's restart did. **A placement that moved stops
@@ -1590,8 +1583,7 @@ flowchart LR
   agent is not told it resumed, since that would set aside a wake that fell
   due across a pause that was no sleep; one whose placement moved while it was
   paused is placed as a running machine, its agent restarted onto it in
-  place (§6's older agent restarts the machine); one still to
-  be given a new root is stopped for it. Stop, archive and delete act on it as
+  place (§6's older agent restarts the machine). Stop, archive and delete act on it as
   on a running one, the engine resuming it before its orderly shutdown.
 - **A stop or removal whose driver outlives its caller is abandoned**
   ([ADR 26-12-02-430](../docs/adr/26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)).
@@ -1646,75 +1638,45 @@ flowchart LR
     `suspended` on the wire already, so the freeze is recorded (`engine.Pause`
     leaves a paused machine as it is), and the state poll no longer resumes
     it.
-- **Volumes.** A sandbox's machine, made from its plan's snapshot or fresh
-  from the driver's base, has a data volume at `/.discobox/data` and a cache
-  volume at `/.discobox/cache` where the driver attaches them (a snapshot's
-  own VM has neither: a committed VM holds no volume)
-  (`Capabilities.Volumes`); where it attaches neither, the sandbox agent
-  makes both as directories of the machine's disk, so every machine has the
-  one layout (ADR 26-11-02-023 §1). Of the drivers linked here, boxd
-  attaches neither, so every machine of a boxd pool has its data on its disk
-  and is rebuilt in place; archil attaches a data volume only with its
-  `dataDisk` setting on, off by default, so a new archil machine keeps its
-  data on its root and is rebuilt in place as boxd's, while one made with a
-  data disk keeps it, and is given new roots, whatever the setting says now
-  (disco-vm ADR 26-11-28-860 §3); disco-vm's fake and docker drivers attach
-  both. Which volumes a new machine is made with is the driver's
-  (`ensureInstance`); whether a machine keeps its data on one is the
-  machine's own (`keepsDataOnVolume`, below). The cache
-  is the machine's own, under a key of its name that nothing saves, since no
-  machine shares a cache.
-- **The data contract.** What a machine keeps across a new root, or on its
-  disk across a restart, is what a container keeps across a rebuild: its
-  declared volumes (the platform's home, a harness's paths), mounted from its
-  data and cache roots as `volumeDir` lays them out, its sources, each
-  kept at its target's own path on the data root, and its working root where
-  neither backs it, kept at the data root's `.working-root` ([ADR
+- **Volumes.** A sandbox's machine has its data root at `/.discobox/data`
+  and its cache root at `/.discobox/cache`, which the sandbox agent makes as
+  directories of the machine's disk, so every machine has the one layout
+  (ADR 26-11-02-023 §1). The pool asks disco-vm for no volume: disco-vm
+  makes every VM with its workspace on its root (disco-vm ADR 26-12-09-169).
+  An archil machine made with a data disk by an older disco-vm keeps it: the
+  driver mounts it at `/.discobox/data` at every start, deletes it with the
+  machine, and nothing of it reaches the pool (disco-vm ADRs 26-12-09-454,
+  26-12-10-516). The sandbox agent reads the mount table, so it wires that
+  machine's data from the disk as before ([sandbox-agent
+  `boot`](../sandbox-agent/DESIGN.md)).
+- **The data contract.** What a machine keeps on its disk across a restart
+  or a rebuild is what a container keeps across a rebuild: its declared
+  volumes (the platform's home, a harness's paths), mounted from its data and
+  cache roots as `volumeDir` lays them out, its sources, each kept at its
+  target's own path on the data root, and its working root where neither
+  backs it, kept at the data root's `.working-root` ([ADR
   26-11-14-302](../docs/adr/26-11-14-302-a-boxs-working-root-is-durable-when-no-source-backs-it.md)). The sandbox agent makes
   those mounts at every boot (`discobox-wire.service`, and its own start
-  where that did not run; [sandbox-agent `boot`](../sandbox-agent/DESIGN.md)),
-  and, where the data root is a data volume, says so on the volume (`sandboxconfig.MachineDataWiredFile`: the sandbox's ID
-  and a random token of this start, kept in the start's own `/run`,
-  `sandboxconfig.MachineWiredFile`). The pool reads both, as bounded file
-  copies, after every start into `machine.json` (`dataAndWorkingRootOnVolume`,
-  `recordDataOnVolume`), true only when the line names this start's token
-  and says the working root is durable too (`sandboxconfig.MachineDataWiredLine`;
-  an agent from before ADR 26-11-14-302 left a no-source box's working root
-  on the root, so that machine is rebuilt in place once, and the boot on the
-  new agent moves it onto the volume):
-  the agent is the sandbox's pin, which any start may move, and one that
-  predates the wiring, or a guest that wires nothing, keeps its data on its
-  root and leaves `/run` without a token. A boot ID would not do: a
-  container's guest has its host's. Anything
-  else on the root — a package installed by hand, a file outside every
-  declared path — is the root's, and goes with it, as a container's layer
-  does. It is a convention: nothing stops a sandbox writing elsewhere.
+  where that did not run; [sandbox-agent `boot`](../sandbox-agent/DESIGN.md)).
+  Anything else on the root — a package installed by hand, a file outside
+  every declared path — is the root's too, and is kept with it. It is a
+  convention: nothing stops a sandbox writing elsewhere.
 - **Rebuilding** — a spec that moved, or a project layer settling reads that
-  the bootstrap was not made with — is one of two modes, by whether the
-  machine keeps its data on a data volume of its own: it has one, and
-  `machine.json` says its agent keeps the data there (`keepsDataOnVolume`; ADR 26-10-27-345
-  §1, its volume mode as disco-vm ADR 26-11-03-782 gives it):
-
-  | the machine | a rebuild |
-  | --- | --- |
-  | keeps its data on its data volume | a new root: stopped, `Engine.Upgrade` to a copy of its plan's snapshot where the rebuild found one (`snapshotFor`) and it is still published at the start that gives it, and to a fresh root from the base otherwise, started, and everything placed again; its data and cache volumes, name and settings kept |
-  | does not (boxd; archil without its data disk setting; one made before its driver attached a volume; an agent that does not wire it) | in place: a new bootstrap, the same disk, a restart if it ran, since the disk is all the sandbox has |
-
-  The new root is asked for in `machine.json` (`newRoot`, and the plan's
-  snapshot key, `newRootSnapshot`, which only a rebuild with its create in
-  hand looks up: a project layer's rebuild by the status poll is fresh)
-  before the driver is called, and done by the next start, so a stopped
-  machine gets it when it starts and an upgrade cut short is finished by the
-  start after (disco-vm ADR 26-11-03-782 §3), from the same root: the driver
-  finishes one only with the `From` it began with, so once asked
-  (`newRootAsked`) it is asked again from it, and only the driver's not-found
-  turns it into a fresh root; a VM of that name no done record names fails
-  the start instead. A snapshot root whose agent never answers is replaced
-  by a fresh root in the same start, its volumes kept, never destroyed
-  ([Snapshots](#snapshots)). A new root drops the placement record, so the agent
-  layer is placed again, and re-reads the service's listen address into the
-  bootstrap. The pool keeps the bootstrap whole in `machine.json`, so the
-  status poll's convergence rebuilds with no create request.
+  the bootstrap was not made with — is always in place: a new bootstrap, the
+  same disk, a restart if it ran, since the disk is all the sandbox has
+  (ADR 26-10-27-345 §1's in-place mode; its volume mode went with disco-vm's
+  data volumes). The pool never asks the driver for a new root
+  (`engine.Upgrade`). A `machine.json` from an older pool that still asks for
+  one (`newRoot`, `newRootSnapshot`, `newRootAsked`,
+  `dataAndWorkingRootOnVolume`) is read without those keys, and that machine
+  is rebuilt in place as any other. An archil upgrade that older pool began
+  and did not finish is left to disco-vm: the machine starts on whichever
+  root its driver names the VM, a replacement root left stopped beside it
+  is removed with the machine, and until the next create rewrites the
+  record under the ID the driver gives now, a start does not answer from the
+  record alone (`answersRunning`) and boots as any start does. The pool keeps the bootstrap whole in
+  `machine.json`, so the status poll's convergence rebuilds with no create
+  request.
 - **Archive** stops the machine and keeps it: its disk is the tree. The
   machine is found by its name, as delete finds it, so a sandbox whose
   pool-side tree is gone (a pool machine made again keeps none of its
@@ -1739,9 +1701,8 @@ flowchart LR
   directory there (`sandboxconfig.MachineSourceDir`) with the record that says
   it was moved in (`sandboxconfig.MachineSourceRecord`), so the wiring binds
   it rather than moving the machine's target over it. One layout for every
-  driver: archil's `dataDisk` changes only what backs the data root. The tree
-  wins: a source, and a path its tree records as a bind, hides what the
-  machine had there, as a new root's does; one recorded as an overlay keeps
+  driver. The tree wins: a source, and a path its tree records as a bind,
+  hides what the machine had there; one recorded as an overlay keeps
   the container's upper over the machine's files. The guest's copy owns what
   it unpacks by root, so each entry is given back its own uid:gid; the copy is
   then synced to the guest's disk before apply can restart it. The restore
@@ -1753,7 +1714,7 @@ flowchart LR
   records none runs as the agent's own user, root, on both. The placement is
   recorded in `machine.json` (`treePlaced`) once the copy is synced, and
   from then on nothing places the tree in that machine again, across every
-  start and new root; only a machine made again with nothing of the old
+  start and rebuild; only a machine made again with nothing of the old
   one's is recorded without it, and gets the staged tree. The staged copy
   goes once a start finds the machine's agent answering, or the machine
   running on its placement. A tree whose `data` and `sources` state more
@@ -2840,10 +2801,9 @@ flowchart LR
   `ErrPoolAgentUnsupported`; an older server settles it as a failed create.
   On a machine pool the wait is decided first, before the create writes
   anything, its bundle record and archive marker included
-  (`awaitRestrictedSnapshot`), where it will make a machine or give the machine
-  it found a new root; a machine kept as it is, an unarchived sandbox's, waits
-  for nothing, and neither does a create of the spec the machine was made from
-  until it must remake the machine (buildMachine asks again). A Docker pool decides it, for a new container or one whose spec changed, under the sandbox's lock before the
+  (`awaitRestrictedSnapshot`), where it will make a machine: a new sandbox's,
+  or one whose machine is lost. A machine it finds is resumed or rebuilt in
+  place on the root it has, so a create that finds one waits for nothing. A Docker pool decides it, for a new container or one whose spec changed, under the sandbox's lock before the
   record is written, and puts the record back if the decision made where the
   container is built is a wait after all. Both runtimes answer the wait
   ahead of the create (`Runtime.AwaitSnapshot`) so the handler pulls no source
@@ -2932,8 +2892,7 @@ provisions from scratch, and nothing below exists. `machinesnapshot.go`.
 - **A snapshot is dropped record first**, then its VM: by a cache clear
   (every one), by the reclaim (unused for `snapshotRetention`, by
   `lastUsed`), or because a sandbox made from it never came up. A create
-  holds the snapshot for its `Create` call, and a new root for its
-  `Upgrade` (`newRootFrom`): a VM a create holds is left for
+  holds the snapshot for its `Create` call: a VM a create holds is left for
   the sweep, and a build of that plan waits for the next create to ask. A
   clear waits out the build it ended before it drops anything, and a create
   writes `lastUsed` at most hourly. A sweep, like a build, holds the build
@@ -2953,12 +2912,7 @@ provisions from scratch, and nothing below exists. `machinesnapshot.go`.
   (`errAgentNeverUp`: its machine stopped first, or the wait ran out) on the
   machine's first start, before it has answered once, drops the snapshot, whose plan then waits as a failed
   build's does, is destroyed, and is made again fresh in the same start
-  (`remakeFresh`). A machine that keeps its data on its volume, given a
-  new root from the snapshot by a rebuild, whose agent never answers on
-  that root blames nothing: it is given a fresh root in the same start, its
-  volumes kept (`remakeOnFreshRoot`), and the snapshot stands, since a box
-  that has run can break its own volume, which its agent reads at boot.
-  Nothing else of a start blames the snapshot, a failed
+  (`remakeFresh`). Nothing else of a start blames the snapshot, a failed
   placement included. `machine.json` records the snapshot a machine was made
   from (`snapshot`); the sandbox's tree marks that its agent has answered
   (`snapshot-proven`, written by the wait that sees the answer).

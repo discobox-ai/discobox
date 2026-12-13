@@ -603,11 +603,9 @@ Docker then shows.
 - **Only what the sandbox never controlled blames a shared snapshot.** A
   snapshot is every box of its plan's, so only a machine's first start,
   before its box has run anything, drops it or holds its plan back
-  (`remakeFresh`). A box that has run owns its data volume, which its agent
-  reads at boot, and can make its own agent never answer: its failure costs
-  that box alone (`remakeOnFreshRoot`). Why: the first version of the
-  snapshot root on a rebuild dropped the snapshot from there, so a box could
-  force every rebuild of its plan's other boxes off it.
+  (`remakeFresh`). A box that has run can make its own agent never answer:
+  its failure costs that box alone. Why: a box could otherwise force every
+  other box of its plan off the snapshot.
 
 ## Records the pool keeps
 
@@ -648,7 +646,7 @@ Docker then shows.
   a layer. An imported tree has no agent to name it: `placeImportedTree`
   syncs the guest after the copy, before apply can restart it, and only
   then records it placed (`treePlaced`), which nothing but a machine made
-  again clears, so no later start or new root copies the import-time tree
+  again clears, so no later start or rebuild copies the import-time tree
   over the box's own edits. A running machine's placement left unrecorded
   reads as a start that did not finish (`answersRunning`) and restarts the
   machine on its next request, so leave one unrecorded only where the
@@ -656,10 +654,9 @@ Docker then shows.
   failed — never as a shortcut.
 - **A machine record field that outlives the root is carried where the
   record is rebuilt.** `buildMachine` makes a new `machineRecord` when the
-  instance ID it finds is not the record's, which a driver may hand out part
-  way through an upgrade that keeps the volume. An upgrade still asked for
-  (`newRoot*`) is always carried there; a field about what the volume holds
-  (`treePlaced`) is carried unless the create made the machine just now (its
+  instance ID it finds is not the record's, which a driver may hand out for
+  the same machine. A field about what the machine holds (`treePlaced`) is
+  carried unless the create made the machine just now (its
   create still marked begun), since a machine just made holds none of it.
   One dropped there is lost without a trace. And write a field onto the
   record as it is on disk, not a caller's copy: a placement earlier in the
@@ -859,9 +856,8 @@ was meant to show (#1523).
   score).
 - Every "is it running" branch in `machinepower.go` has two more states: a
   paused or frozen machine is not running and not stopped. A branch that stops
-  a running machine before something only a stopped one gets (a new root,
-  `engine.Upgrade`, a rebuild in place) stops a paused or frozen one too; the
-  stop resumes it first.
+  a running machine before something only a stopped one gets (a rebuild in
+  place) stops a paused or frozen one too; the stop resumes it first.
 - Bound every `engine.State` read made under a sandbox's power lock to judge
   a failed pause or resume, or to settle a freeze, with
   `machineStateReadTimeout`, and treat a timed-out read as the state unknown.
@@ -881,56 +877,26 @@ was meant to show (#1523).
   suspend refused as not running for a box its provider paused was then
   resumed by the state poll, the opposite of what was asked (#1274).
 
-## A machine's new root
+## A machine's root
 
-- **What the pool placed is the old root's.** A new root (`upgradeMachine`)
-  removes the placement record, since a driver may keep the instance's ID
-  across it and the record would then say the agent layer is still there,
-  and reads the service's listen address again, since a driver keeps a
-  service across a stop and start but need not across a new root. Anything
-  else the pool records about what is in a machine's root goes with it too.
-- **Whether a rebuild gives a new root is the machine's, not the driver's.**
-  A machine made before its driver attached a data volume has its data on
-  its root; giving it a new root would delete the sandbox. The per-machine
-  gates (`keepsDataOnVolume`, and `remakeOnNewRoot` and `rootFromSnapshot`
-  through it) read the machine alone, `inst.Data` and
-  `record.DataOnVolume`, never `Driver.Capabilities()`: capabilities decide
-  only what a new machine is made with (`ensureInstance`). A capability
-  term there was a bug once already: archil's data disk setting stops
-  listing `VolumeData` under VMs that still have one (disco-vm ADR
-  26-11-28-860 §3), and they were rebuilt in place.
-- **A volume attached is not the sandbox's data on it.** A new root keeps
-  only what the data contract puts on the data volume (pool-agent/DESIGN.md,
-  Machine Sandboxes): the declared volumes and the sources, which the
-  sandbox agent wires there at every boot. The pool gives one only to a
-  machine whose volume says so for the start it is on (`dataAndWorkingRootOnVolume`, read
-  from `sandboxconfig.MachineDataWiredFile` and this start's token after
-  every start, never kept from an earlier one), never on the driver's
-  volume alone:
-  the agent is the sandbox's pin, and may predate the wiring or run on a
-  guest that wires nothing. Something new a machine sandbox keeps goes on a
-  declared path or is wired onto the volume in the same change. Why: the
-  first version of the new root gave one to machines whose home and
-  checkouts were on their root.
+- **The pool never gives a machine a new root.** A rebuild is always in
+  place, on the root the machine has (`rebuildInPlace`), and nothing calls
+  `engine.Upgrade`. Why: disco-vm makes every VM with its workspace on its
+  root (disco-vm ADR 26-12-09-169), so a new root would take the sandbox
+  with it; archil refuses one for a VM without a data disk, and keeps an
+  older VM's data disk without the pool knowing of it (disco-vm ADR
+  26-12-09-454). Nothing in the pool reads whether a machine has a data
+  disk: a branch on one is disco-vm's to make.
 
 - **What the pool reads from a guest is bounded, and it runs nothing there
   to learn it.** A record the agent leaves in a machine is read with the
-  guest's copy, its size and time capped (`readGuestFile`), never by a
-  command: the guest's binaries are the box's, and an unbounded read is the
+  guest's copy, its size and time capped, never by a command: the guest's binaries are the box's, and an unbounded read is the
   pool's memory. Why: the first per-start check ran the guest's `cat` and
   buffered its output whole, so a box could swap `cat` and take down the pool
   agent every sandbox of the pool shares. A command the pool must run there
   (a `systemctl`, a check) keeps only a bounded tail of its stdout and
   stderr (`tailBuffer`), never a `bytes.Buffer`: the first version of the
   placement's agent stop buffered the guest's stderr whole.
-- **A new root is finished from the root it was begun from.** disco-vm's
-  drivers finish an upgrade cut short only with the `From` it began with, so
-  the pool records which before it asks (`newRootSnapshot`, `newRootAsked`),
-  never re-chooses it, and still copies only a VM the done record names, never
-  one of a plan whose build is under way.
-  Why: a record a pool from before `newRootSnapshot` left (fresh, maybe
-  begun) re-chosen from the plan's snapshot left the box unable to start.
-
 ## Removing a machine
 
 A machine's disk is its sandbox's only copy, so nothing removes one on a single
@@ -948,11 +914,7 @@ pass keeps to its own exact shape: a sweep that matched a bare prefix would
 take an operator's `snap-foo`, and one that grew a third shape needs its own
 reason here. A sandbox's machine made from a snapshot is made again fresh
 only before its agent has ever answered (`snapshot-proven`, written where the
-answer is seen): after that its disk is the sandbox's work. A machine that
-keeps its data on its volume is never destroyed for its snapshot: a root
-from the snapshot that never answers is replaced by a fresh root
-(`remakeOnFreshRoot`), since its volume holds the sandbox's work whether or
-not the root ever answered.
+answer is seen): after that its disk is the sandbox's work.
 
 A sandbox's machine is removed for a cut-short create only while its
 `machine-create-begun` mark stands (ADR 26-12-09-772), and the mark is cleared

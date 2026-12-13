@@ -257,42 +257,15 @@ type machineRecord struct {
 	// Started reports a machine started since it was made: one that was not
 	// is created, not stopped.
 	Started bool `json:"started,omitempty"`
-	// Snapshot is the key of the snapshot the machine's root was made from,
-	// at its create or by its last new root; empty is a root made fresh. A
-	// machine made from one whose agent never answers on its first start
-	// drops the snapshot and is made again fresh (ADR 26-11-03-986 §6,
-	// remakeFresh); a new root from one whose agent never answers is given a
-	// fresh root in its place, and the snapshot stands (remakeOnFreshRoot).
+	// Snapshot is the key of the snapshot the machine's root was made from at
+	// its create; empty is a root made fresh. A machine made from one whose
+	// agent never answers on its first start drops the snapshot and is made
+	// again fresh (ADR 26-11-03-986 §6, remakeFresh).
 	Snapshot string `json:"snapshot,omitempty"`
 	// StartedReason is, of a root made fresh, why a machine its own egress
 	// restricts was not made from its plan's snapshot (awaitSnapshot); empty
 	// for any other.
 	StartedReason string `json:"startedReason,omitempty"`
-	// NewRoot asks that the machine be given a new root before it next
-	// boots, by a rebuild of a machine that keeps its data on a volume
-	// (remakeOnNewRoot). It is recorded before the driver is asked and
-	// dropped once the driver has given the root, so an upgrade cut short is
-	// finished by the next start (disco-vm ADR 26-11-03-782 §3).
-	NewRoot bool `json:"newRoot,omitempty"`
-	// NewRootSnapshot is the key of the plan's snapshot the new root is a
-	// copy of, as the rebuild that asked for it found it (snapshotFor);
-	// empty is a fresh root from the driver's base.
-	NewRootSnapshot string `json:"newRootSnapshot,omitempty"`
-	// NewRootReason is StartedReason of the new root asked for.
-	NewRootReason string `json:"newRootReason,omitempty"`
-	// NewRootAsked records that the driver was asked for the new root with
-	// NewRootSnapshot as it stands: an upgrade cut short is finished only
-	// with the From it was begun with, so the next start asks again with
-	// the same one rather than looking the snapshot up again.
-	NewRootAsked bool `json:"newRootAsked,omitempty"`
-	// DataOnVolume is that the machine's sandbox agent keeps the sandbox's
-	// data on the machine's data volume, its working root included, as the
-	// pool read from the volume (recordDataOnVolume): only then is it given a
-	// new root. Its key is not the "dataOnVolume" a pool from before ADR
-	// 26-11-14-302 wrote, which did not ask about the working root: a record
-	// with only that key reads as false, so a machine is rebuilt on the root
-	// it has until a start on this pool reads its volume again (§4).
-	DataOnVolume bool `json:"dataAndWorkingRootOnVolume,omitempty"`
 	// Frozen is that the pool froze the machine (freezeLocked): written,
 	// under the power lock, before the driver is asked, and cleared if the
 	// freeze fails, once a thaw's after-thaw steps have run (thawedLocked),
@@ -305,15 +278,14 @@ type machineRecord struct {
 	// TreePlaced is the instance an imported tree's staged `data` and
 	// `sources` were placed in (placeImportedTree), written once the copy
 	// is synced to its disk. While it is set the machine holds the tree,
-	// across every start and new root, and nothing places it again; the
+	// across every start and rebuild, and nothing places it again; the
 	// pool's staged copy is removed once a start finds the machine's agent
 	// answering or the machine running on its placement
 	// (settleImportedTree). It is cleared only with what holds the tree: a
 	// machine made again with nothing of the old one's (remakeMachine, or a
 	// create that makes one), which a copy still staged is placed into. A
-	// machine found under another instance ID keeps it: a driver may give one
-	// part way through an upgrade, which keeps the volume (ADR 26-12-08-382
-	// §2).
+	// machine found under another instance ID keeps it: it is the same
+	// machine, which a driver may give another ID (ADR 26-12-08-382 §2).
 	TreePlaced string `json:"treePlaced,omitempty"`
 }
 
@@ -702,7 +674,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	// stay as they were, and each retry costs nothing.
 	if ownRestricted(req) {
 		normalizeSandboxConfig(r.paths, &req.Config)
-		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true); err != nil {
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req); err != nil {
 			return nil, err
 		}
 	}
@@ -810,44 +782,21 @@ func (r *MachineSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerap
 	if req == nil || !ownRestricted(req) {
 		return nil
 	}
-	sandboxID := strings.TrimSpace(req.SandboxId)
-	var existing *Sandbox
-	if !r.isArchived(sandboxID) {
-		var err error
-		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
-			return nil //nolint:nilerr // the create reports what it cannot read
-		}
-	}
-	return r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true)
+	return r.awaitRestrictedSnapshot(ctx, strings.TrimSpace(req.SandboxId), req)
 }
 
 // awaitRestrictedSnapshot answers a SnapshotPendingError when this create of
-// a box its own egress restricts will give its machine a root from the plan's
-// snapshot and that snapshot is not built: where it makes a machine, or where
-// it gives the machine it found a new root (remakeOnNewRoot). A machine kept
-// as it is, such as an archived sandbox's, is made from nothing, so nothing
-// waits.
-func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox, early bool) error {
-	inst, err := r.instance(ctx, sandboxID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		// No machine, whether the sandbox is new or its machine was lost:
-		// ensureInstance makes one from the snapshot.
-	case err != nil || existing == nil:
-		return nil //nolint:nilerr // an unreadable machine, or a kept one, is not a wait; the create reports it
-	default:
-		record, _, err := r.readMachineRecord(sandboxID)
-		if err != nil || record.NewRoot || !r.keepsDataOnVolume(inst, record) {
-			return err
-		}
-		// A create of the spec the machine was made from resumes it (settles
-		// sources, restarts into moved pins, finishes a lost create) and
-		// remakes it only when that finds it must: that is decided in
-		// buildMachine, which asks again (early is false there).
-		if early && record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
-			return nil
-		}
+// a box its own egress restricts will make its machine from the plan's
+// snapshot and that snapshot is not built. A machine it finds is made again
+// in place on the root it has (rebuildInPlace), so nothing waits for it.
+func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if _, err := r.instance(ctx, sandboxID); !errors.Is(err, ErrNotFound) {
+		// A machine to make again in place, or an unreadable one the create
+		// reports.
+		return nil //nolint:nilerr // see above
 	}
+	// No machine, whether the sandbox is new or its machine was lost:
+	// ensureInstance makes one from the snapshot.
 	_, _, _, release, err := r.snapshotFor(ctx, req)
 	release()
 	return err
@@ -861,14 +810,6 @@ func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, san
 // bootstrap was made with.
 func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
-	if ownRestricted(req) && existing != nil {
-		// A create of the machine's own spec was let through CreateSandbox's
-		// early decision; one that must remake the machine in place waits here,
-		// before anything is staged.
-		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, false); err != nil {
-			return nil, false, err
-		}
-	}
 	project, err := r.readProjectLayerRecord(sandboxID)
 	if err != nil {
 		return nil, false, err
@@ -893,13 +834,10 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		return nil, false, err
 	}
 	r.publishSandboxPhase(ctx, sandboxID, PhaseCreatingContainer)
-	// startsNew is a create of a new sandbox that starts it, decided once:
+	// madeRunning is a create of a new sandbox that starts it, decided once:
 	// its machine is made running, and started below. Its start finds it up
-	// with nothing placed, and places it without starting it again. One still
-	// to be given a new root is made stopped, as only a stopped machine is
-	// given one.
-	startsNew := existing == nil && req.Config.Start.Or(true)
-	madeRunning := startsNew && !record.NewRoot
+	// with nothing placed, and places it without starting it again.
+	madeRunning := existing == nil && req.Config.Start.Or(true)
 	// A machine made running is booting from its create until its start
 	// takes it over, as a start's is from before engine.Start ("Running is
 	// not ready", REVIEW.md): nothing reads it as ready while it runs with
@@ -935,26 +873,19 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	stopMade = madeRunning
 	if record.Instance != inst.ID {
 		// Made just now, or found by name after a create that was lost: this
-		// machine has not been started by this record. An upgrade it asked
-		// for stays asked for: a driver may give the machine a new ID part
-		// way through one.
+		// machine has not been started by this record.
 		made, err := r.createBegun(sandboxID)
 		if err != nil {
 			return nil, false, err
 		}
-		kept := machineRecord{Instance: inst.ID, Snapshot: snapshot, StartedReason: startedReason, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootReason: record.NewRootReason, NewRootAsked: record.NewRootAsked}
+		kept := machineRecord{Instance: inst.ID, Snapshot: snapshot, StartedReason: startedReason}
 		// A machine found under another ID is the same machine, which keeps
-		// its volume and the imported tree on it; one made just now (its
-		// create still marked begun) has nothing of the old one's.
+		// the imported tree on it; one made just now (its create still marked
+		// begun) has nothing of the old one's.
 		if !made {
 			kept.TreePlaced = record.TreePlaced
 		}
 		record = kept
-	}
-	if existing != nil {
-		if err := r.remakeOnNewRoot(ctx, inst, &record, req); err != nil {
-			return nil, false, err
-		}
 	}
 	listen, err := r.agentListenAddress(ctx, inst)
 	if err != nil {
@@ -993,7 +924,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		if err := r.rebuildInPlace(ctx, sandboxID); err != nil {
 			return nil, false, err
 		}
-	} else if !startsNew {
+	} else if !madeRunning {
 		// A machine that was down stays down and boots on its new bootstrap
 		// at its next start; a create not asked to start leaves it made.
 		if !createStarts(req) {
@@ -1026,247 +957,15 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	return sb, false, err
 }
 
-// keepsDataOnVolume reports whether a sandbox's machine keeps its data on a
-// volume of its own, apart from its root, so that making it again gives it a
-// new root and keeps the volume (disco-vm ADR 26-11-03-782): the machine has
-// a data volume, and the pool read from it, at the machine's last start,
-// that its sandbox agent wired the sandbox's declared volumes and sources onto
-// it (record.DataOnVolume, read at every start by recordDataOnVolume; the
-// data contract, pool-agent/DESIGN.md). It is the machine's, not the driver's: a machine
-// made before its driver attached a data volume, or whose pinned agent
-// predates the wiring, has its data on its root, and is made again in place;
-// one made with a data volume keeps it, and is given new roots, after its
-// driver stops giving new machines one (archil's data disk setting turned
-// off; disco-vm ADR 26-11-28-860 §3, whose Upgrade gates on the VM's own
-// volume too).
-func (r *MachineSandboxRuntime) keepsDataOnVolume(inst machine.Instance, record machineRecord) bool {
-	return record.DataOnVolume && inst.Data != nil
-}
-
-// recordDataOnVolume reads, from the running machine, whether its sandbox
-// agent keeps the sandbox's data on its data volume this start
-// (sandboxconfig.MachineDataWiredFile, naming this sandbox and the token of
-// the start the machine is on, sandboxconfig.MachineWiredFile), and records
-// the answer in machine.json at every start, either way: the agent is the
-// sandbox's pin, and the start that placed it may have moved it to one that
-// wires nothing, which leaves the last start's line on the volume. Only a
-// sandbox's own agent writes them, and saying so falsely costs that sandbox
-// alone: what it keeps off the volume goes with its next root.
-func (r *MachineSandboxRuntime) recordDataOnVolume(ctx context.Context, sandboxID string, inst machine.Instance) error {
-	record, ok, err := r.readMachineRecord(sandboxID)
-	if err != nil || !ok {
-		return err
-	}
-	onVolume := false
-	if inst.Data != nil {
-		if onVolume, err = r.wiredThisStart(ctx, sandboxID, inst); err != nil {
-			return err
-		}
-	}
-	if onVolume == record.DataOnVolume {
-		return nil
-	}
-	record.DataOnVolume = onVolume
-	return r.writeMachineRecord(sandboxID, record)
-}
-
-// wiredThisStart reports whether the running machine's data volume says its
-// agent wired it for sandboxID on the start the machine is on: the volume's
-// line names the token this start's /run holds. Both are read as files,
-// bounded, and nothing is run in the guest, whose commands are the box's.
-func (r *MachineSandboxRuntime) wiredThisStart(ctx context.Context, sandboxID string, inst machine.Instance) (bool, error) {
-	guest, err := r.engine.Guest(ctx, inst)
-	if err != nil {
-		return false, err
-	}
-	token, ok := readGuestFile(ctx, guest, sandboxconfig.MachineWiredFile)
-	if !ok || token == "" {
-		// None this start: an agent that wires nothing.
-		return false, nil
-	}
-	wired, ok := readGuestFile(ctx, guest, sandboxconfig.MachineDataWiredFile)
-	// Its working root too: a line from an agent that left it on the root
-	// keeps the machine on the root it has (ADR 26-11-14-302 §4).
-	return ok && wired == sandboxconfig.MachineDataWiredLine(sandboxID, token, true), nil
-}
-
-// guestRecordReadTimeout bounds a read of one of the agent's records from
-// its guest, which the box could hold open.
-const guestRecordReadTimeout = 30 * time.Second
-
-// readGuestFile is a small record file of the guest at path, trimmed, read
-// through the guest's copy with its size and time bounded: the box writes it
-// and can make it anything. Not there, or not a small regular file, is not
-// ok.
-func readGuestFile(ctx context.Context, guest machine.Guest, path string) (string, bool) {
-	ctx, cancel := context.WithTimeout(ctx, guestRecordReadTimeout)
-	defer cancel()
-	rc, err := guest.CopyFrom(ctx, path)
-	if err != nil {
-		return "", false
-	}
-	defer rc.Close()
-	tr := tar.NewReader(rc)
-	header, err := tr.Next()
-	if err != nil || header.Typeflag != tar.TypeReg || header.Size > 256 {
-		return "", false
-	}
-	data, err := io.ReadAll(io.LimitReader(tr, 256))
-	if err != nil {
-		return "", false
-	}
-	return strings.TrimSpace(string(data)), true
-}
-
-// remakeOnNewRoot records that a sandbox's machine being made again is given
-// a new root at its next start (upgradeMachine) when it keeps its data on a
-// volume, as a container is built again from its image: a copy of its plan's
-// snapshot where req has one (snapshotFor), and otherwise a fresh one from
-// the driver's base, which a nil req, a rebuild with no create in hand,
-// always is. One that does not keep its data on a volume keeps its root,
-// which is all the sandbox has, and is placed again on it. A new root already
-// asked for keeps the root it was asked from: the driver may have begun it,
-// and finishes it only from that one (a pool from before newRootSnapshot
-// asked every new root fresh).
-func (r *MachineSandboxRuntime) remakeOnNewRoot(ctx context.Context, inst machine.Instance, record *machineRecord, req *workerapimodel.PoolSandboxCreateRequest) error {
-	if record.NewRoot || !r.keepsDataOnVolume(inst, *record) {
-		return nil
-	}
-	slog.InfoContext(ctx, "giving a sandbox machine a new root at its next start, keeping its volumes", "machine", inst.Name)
-	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = true, "", "", false
-	if req == nil {
-		return nil
-	}
-	// Only looked up here: the start that gives the root holds it and reads
-	// it again (newRootFrom), since it may be gone by then. A box its own
-	// egress restricts waits for its plan's snapshot, as a new machine does,
-	// and nothing is recorded for it until the create is asked again.
-	_, key, reason, release, err := r.snapshotFor(ctx, req)
-	release()
-	if err != nil {
-		return err
-	}
-	record.NewRootSnapshot, record.NewRootReason = key, reason
-	return nil
-}
-
 // rebuildInPlace makes a running sandbox's machine again on the bootstrap
-// now recorded for it: it is stopped and started, and its start gives it the
-// new root its record asks for (remakeOnNewRoot), or places again on the
-// root it has — sandbox.json, the agent, its units and pins — so its agent
-// boots on what was placed. The caller holds the sandbox's power lock.
+// now recorded for it: it is stopped and started, and its start places again
+// on the root it has — sandbox.json, the agent, its units and pins — so its
+// agent boots on what was placed. The caller holds the sandbox's power lock.
 func (r *MachineSandboxRuntime) rebuildInPlace(ctx context.Context, sandboxID string) error {
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
 	return r.startLocked(ctx, sandboxID, time.Time{})
-}
-
-// upgradeMachine gives the stopped machine the new root its record asks for
-// (disco-vm ADR 26-11-03-782): a copy of its plan's snapshot where the record
-// names one that is still published (newRootFrom), and otherwise a fresh one
-// from the driver's base. It keeps its name, its settings and its data and
-// cache volumes, and its old root is gone. The pool's record of what it
-// placed goes with that root, so the start that follows places everything
-// again, the agent layer with it. Which root it is asked for is recorded
-// before the driver is asked, so an upgrade that fails part way fails the
-// start and is finished by the next with the same one. A snapshot gone
-// before the driver copied it is a fresh root instead. One the driver
-// refuses outright (ErrUnsupported: a machine with no data volume on a
-// driver that attaches none, or a driver with no base) is dropped, and the machine is placed again on the
-// root it has, as a machine without a volume is.
-func (r *MachineSandboxRuntime) upgradeMachine(ctx context.Context, sandboxID string, inst machine.Instance, record *machineRecord) (machine.Instance, error) {
-	from, release, err := r.newRootFrom(ctx, sandboxID, record)
-	if err != nil {
-		return inst, err
-	}
-	defer release()
-	if !record.NewRootAsked {
-		record.NewRootAsked = true
-		if err := r.writeMachineRecord(sandboxID, *record); err != nil {
-			return inst, err
-		}
-	}
-	upgraded, err := r.engine.Upgrade(ctx, inst.Name, engine.UpgradeOptions{From: from})
-	if from != "" && (errors.Is(err, engine.ErrNotFound) || errors.Is(err, machine.ErrNotFound)) {
-		// The snapshot went before the driver copied it, which leaves the
-		// machine as it was: a fresh root, recorded before it is asked for.
-		slog.WarnContext(ctx, "a snapshot is gone; giving the sandbox's machine a fresh root", "snapshot", from, "sandboxId", sandboxID, "error", err)
-		record.NewRootSnapshot = ""
-		if err := r.writeMachineRecord(sandboxID, *record); err != nil {
-			return inst, err
-		}
-		upgraded, err = r.engine.Upgrade(ctx, inst.Name, engine.UpgradeOptions{})
-	}
-	switch {
-	case errors.Is(err, machine.ErrUnsupported):
-		slog.WarnContext(ctx, "the driver gives a sandbox machine no new root; placing it again on the one it has", "sandboxId", sandboxID, "error", err)
-		upgraded = inst
-	case err != nil:
-		return inst, fmt.Errorf("give sandbox %s's machine a new root: %w", sandboxID, err)
-	default:
-		slog.InfoContext(ctx, "gave a sandbox machine a new root, keeping its volumes", "sandboxId", sandboxID, "snapshot", record.NewRootSnapshot)
-		if err := fsdurable.Remove(r.placedRecordPath(sandboxID)); err != nil {
-			return inst, err
-		}
-		// The driver keeps a machine's service across a stop and start, and
-		// need not across a new root: the bootstrap placed on it names the
-		// one the machine has now.
-		listen, err := r.agentListenAddress(ctx, upgraded)
-		if err != nil {
-			return inst, err
-		}
-		record.Bootstrap.Runtime.AgentRuntime.ListenAddress = listen
-		// A new root is unproven: one from a snapshot whose agent never
-		// answers blames the snapshot (startLocked), and a fresh one has
-		// nothing of a snapshot left to blame.
-		if err := os.Remove(r.snapshotProvenPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return inst, err
-		}
-		record.Snapshot, record.StartedReason = record.NewRootSnapshot, record.NewRootReason
-	}
-	record.Instance, record.NewRoot = upgraded.ID, false
-	record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = "", "", false
-	return upgraded, r.writeMachineRecord(sandboxID, *record)
-}
-
-// newRootFrom is the snapshot VM the machine's new root is a copy of, held
-// until release is called so nothing destroys it while the driver copies it,
-// and empty for a fresh root. Only the VM the plan's done record names is
-// copied (snapshotState; ADR 26-11-03-986 §§4-5). Not yet asked of the
-// driver, a snapshot not published now is a fresh root, recorded in record.
-// Asked already, the driver may have begun the root and finishes it only
-// from the same VM: it is asked again from it while it is published, and
-// while no VM has its name and no build of the plan is under way, when the
-// driver either finishes without it or says it is not found
-// (upgradeMachine); a VM of the name no record names, or a build under way
-// that may make one, fails the start, and the next start asks again.
-func (r *MachineSandboxRuntime) newRootFrom(ctx context.Context, sandboxID string, record *machineRecord) (string, func(), error) {
-	key := record.NewRootSnapshot
-	if key == "" {
-		return "", func() {}, nil
-	}
-	name := snapshotMachineName(key)
-	held := r.holdSnapshot(key)
-	state, _, err := r.snapshotState(ctx, key)
-	switch {
-	case err != nil:
-		held()
-		return "", nil, fmt.Errorf("look up snapshot %s for sandbox %s's new root: %w", name, sandboxID, err)
-	case state == snapshotPublished:
-		return name, held, nil
-	case record.NewRootAsked && state == snapshotAbsent && !r.buildingSnapshots()[key]:
-		// A build already past its hold check makes a VM of this name next:
-		// no VM now is no snapshot only while none is under way.
-		return name, held, nil
-	case record.NewRootAsked:
-		held()
-		return "", nil, fmt.Errorf("sandbox %s's new root was begun from snapshot %s, which is being built again; it is finished at a later start", sandboxID, name)
-	}
-	held()
-	slog.WarnContext(ctx, "the snapshot a sandbox machine's new root was to be copied from is gone; giving it a fresh root", "snapshot", name, "sandboxId", sandboxID)
-	record.NewRootSnapshot = ""
-	return "", func() {}, nil
 }
 
 // remakeMachine destroys the sandbox's machine and makes a new one, fresh
@@ -1296,9 +995,9 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 		return err
 	}
 	record.Instance, record.Started, record.Snapshot, record.StartedReason = inst.ID, false, "", ""
-	// A new machine: nothing of the old one's root or volume is left, an
-	// imported tree it held included, which a copy still staged places again.
-	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked, record.DataOnVolume, record.TreePlaced = false, "", "", false, false, ""
+	// A new machine: nothing of the old one's root is left, an imported
+	// tree it held included, which a copy still staged places again.
+	record.TreePlaced = ""
 	record.Bootstrap.Runtime.AgentRuntime.ListenAddress = listen
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return err
@@ -1322,13 +1021,6 @@ func (r *MachineSandboxRuntime) rebuildForProjectLayer(ctx context.Context, sb *
 		return err
 	}
 	record.Bootstrap.Project = layer.Project
-	inst, err := r.instance(ctx, sb.SandboxID)
-	if err != nil {
-		return err
-	}
-	if err := r.remakeOnNewRoot(ctx, inst, &record, nil); err != nil {
-		return err
-	}
 	if err := r.writeMachineRecord(sb.SandboxID, record); err != nil {
 		return err
 	}
@@ -1415,18 +1107,6 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 	opts := r.createOptions(name, size.machine())
 	if start {
 		opts.Start = &engine.StartOptions{Timeout: machineStartTimeout}
-	}
-	// Where the driver attaches them, the sandbox's data and its cache are
-	// on volumes of the machine's own, which a new root keeps
-	// (keepsDataOnVolume). The cache is the machine's alone, under a key of
-	// its name that nothing saves: no machine shares a cache. A snapshot
-	// build is made with neither: a committed VM holds no volume.
-	caps := r.engine.Driver.Capabilities()
-	if caps.Attaches(machine.VolumeData) {
-		opts.Data = &machine.DataVolume{}
-	}
-	if caps.Attaches(machine.VolumeCache) {
-		opts.Cache = &machine.CacheVolume{Key: name}
 	}
 	from, snapshot, reason, release, err := r.snapshotFor(ctx, req)
 	if err != nil {
@@ -2318,13 +1998,13 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 // A lifecycle change drops this cache entry. Lookups still in flight may
 // finish against it without publishing an endpoint for the next boot.
 type machineEndpointCache struct {
-	endpoint atomic.Pointer[machine.Endpoint]
+	endpoint atomic.Pointer[machine.Reach]
 	lookup   singleflight.Group
 }
 
 // agentEndpoint returns the pool URL of a running sandbox machine and any
 // edge credential, refreshing it in the 30 seconds before it expires.
-func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Endpoint, error) {
+func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Reach, error) {
 	if endpoint := cache.endpoint.Load(); endpoint != nil &&
 		(endpoint.Credential == nil || time.Until(endpoint.Credential.Expires) > 30*time.Second) {
 		return endpoint, nil
@@ -2363,14 +2043,14 @@ func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID str
 		if result.Err != nil {
 			return nil, result.Err
 		}
-		endpoint, _ := result.Val.(*machine.Endpoint)
+		endpoint, _ := result.Val.(*machine.Reach)
 		return endpoint, nil
 	}
 }
 
 // urlDialer opens a connection to a machine's pool URL. The dial negotiates
 // TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it.
-func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
+func urlDialer(endpoint machine.Reach) (*Dialer, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil {
 		return nil, err

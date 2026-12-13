@@ -60,7 +60,7 @@ func (r *MachineSandboxRuntime) importedTreeStaged(sandboxID string) (bool, erro
 // moving what the machine had at the target over it. A source the create does
 // not name is not placed; one the tree lacks is delivered as any create's is.
 // The tree wins, wired as §3 says: a source, and a path the tree records as a
-// bind, hides what the machine has there, as a new root's does; a path it
+// bind, hides what the machine has there; a path it
 // records as an overlay keeps the container's upper over the machine's
 // files; and the working root sets the machine's own entries aside.
 //
@@ -68,8 +68,8 @@ func (r *MachineSandboxRuntime) importedTreeStaged(sandboxID string) (bool, erro
 // back after the guest's copy: the box's account is the one its spec names on
 // either kind of box, so those ids are already the account's, and nothing is
 // re-owned to another. It places nothing where the pool has nothing staged,
-// or where the machine has had the tree already, in this instance or one
-// its new root replaced (the record says which); a machine made again with
+// or where the machine has had the tree already, in this instance or under
+// an ID it had before (the record says which); a machine made again with
 // nothing of the old one's is recorded without it (remakeMachine).
 //
 // Once the copy is synced to the guest's disk, it is recorded: the machine

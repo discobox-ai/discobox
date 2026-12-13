@@ -447,7 +447,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
 	// Logged before any of it, so a start that then fails says what it did.
-	slog.InfoContext(ctx, "starting sandbox machine", "sandboxId", sandboxID, "status", sb.Status, "frozen", record.Frozen, "newRoot", record.NewRoot)
+	slog.InfoContext(ctx, "starting sandbox machine", "sandboxId", sandboxID, "status", sb.Status, "frozen", record.Frozen)
 	// One the pool froze that runs again was thawed outside it, and is owed
 	// its after-thaw steps; one stopped since is no longer frozen. One still
 	// frozen is resumed below, as one its provider paused is.
@@ -466,20 +466,16 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// placed in it: one its create made running (ensureInstance), or one
 	// whose start stopped short of that — the pool agent gone mid-start, or
 	// the stop after a failed placement failing too — runs with no agent,
-	// and is placed now. One still to be given a new root
-	// (upgradeMachine) is stopped for it: a root is given only to a stopped
-	// machine. A paused machine, one its provider paused (StatusPaused) or
+	// and is placed now. A paused machine, one its provider paused (StatusPaused) or
 	// one the pool froze (StatusSuspended, ADR 26-11-21-395 §5), is resumed
-	// (resumeLocked), and is then a running one; one still to be given a new
-	// root is stopped for it instead, the engine's Stop resuming it first so
-	// its guest writes out what it holds.
+	// (resumeLocked), and is then a running one.
 	running := sb.Status == StatusRunning
 	resumed := false
 	// thawed is a machine the pool froze, resumed here onto a placement
 	// that moved while it was frozen: its agent is told it resumed once it
 	// answers on what was placed (below).
 	thawed := false
-	if (sb.Status == StatusPaused || sb.Status == StatusSuspended) && !record.NewRoot {
+	if sb.Status == StatusPaused || sb.Status == StatusSuspended {
 		if err := r.resumeLocked(ctx, sandboxID, record); err != nil {
 			// A resume that left the machine stopped (its host restarted,
 			// its provider expired the pause, or the engine stopped what it
@@ -509,7 +505,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			running, resumed = true, true
 		}
 	}
-	if running && !record.NewRoot {
+	if running {
 		current, err := r.placementCurrent(context.WithoutCancel(ctx), sandboxID, sb.ID)
 		if err != nil || current {
 			// Running on its placement, the machine holds any imported tree
@@ -548,18 +544,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			slog.DebugContext(ctx, "placing what a sandbox machine made running boots on", "sandboxId", sandboxID)
 		}
 	}
-	// A paused or frozen one too: it is not stopped, and only a stopped
-	// machine is given a root (engine.Upgrade). The stop resumes it to shut
-	// it down.
-	if record.NewRoot && (running || sb.Status == StatusPaused || sb.Status == StatusSuspended) {
-		if err := r.stopLocked(ctx, sandboxID); err != nil {
-			return err
-		}
-		running = false
-		// The stop cleared the freeze on disk (stopMachine); this copy is
-		// written again below (upgradeMachine), and must not put it back.
-		record.Frozen = false
-	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err != nil {
 		return err
@@ -593,24 +577,14 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		r.endBoot(sandboxID, boot, err)
 		return err
 	}
-	if record.NewRoot {
-		r.publishSandboxPhase(ctx, sandboxID, PhaseCreatingContainer)
-		if inst, err = r.upgradeMachine(ctx, sandboxID, inst, &record); err != nil {
-			return fail(err)
-		}
-	}
 	// A machine made from a snapshot whose agent does not come up on its
 	// first start blames the snapshot (ADR 26-11-03-986 §6): one never
 	// started before this start, whose agent has never answered. A machine
 	// started before may have answered unseen (its start cut short after the
 	// boot, the pool agent gone), and then holds the sandbox's work on its
-	// root — unless it keeps that work on its volume: then a root from the
-	// snapshot that never answers (a rebuild's, upgradeMachine) is replaced
-	// by a fresh one, and blames nothing, since the box has run and its
-	// volume, which its agent reads at boot, is its own to break.
+	// root.
 	fromSnapshot := record.Snapshot != "" && !r.snapshotProven(sandboxID)
 	firstFromSnapshot := fromSnapshot && !record.Started
-	rootFromSnapshot := fromSnapshot && record.Started && r.keepsDataOnVolume(inst, record)
 	r.publishSandboxPhase(ctx, sandboxID, PhaseStartingContainer)
 	if !running {
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
@@ -670,11 +644,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	}
 	if err := r.finishBoot(ctx, sandboxID, boot, bootWake); err != nil {
 		if ctx.Err() == nil && errors.Is(err, errAgentNeverUp) {
-			switch {
-			case firstFromSnapshot:
+			if firstFromSnapshot {
 				return r.remakeFresh(ctx, sandboxID, record.Snapshot, err, wake)
-			case rootFromSnapshot:
-				return r.remakeOnFreshRoot(ctx, sandboxID, record.Snapshot, err, wake)
 			}
 		}
 		return err
@@ -697,11 +668,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		if err := r.tellResumed(context.WithoutCancel(ctx), sandboxID, wake); err != nil {
 			slog.WarnContext(ctx, "tell a thawed sandbox placed in place that it resumed", "sandboxId", sandboxID, "error", err)
 		}
-	}
-	// The agent is up, so its provisioning has wired what it wires this
-	// start.
-	if err := r.recordDataOnVolume(ctx, sandboxID, inst); err != nil {
-		slog.WarnContext(ctx, "read whether a sandbox machine keeps its data on its volume", "sandboxId", sandboxID, "error", err)
 	}
 	return nil
 }
@@ -837,33 +803,6 @@ func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key 
 		slog.WarnContext(ctx, "record a snapshot whose sandbox did not come up", "snapshot", snapshotMachineName(key), "error", err)
 	}
 	if err := r.remakeMachine(ctx, sandboxID); err != nil {
-		return errors.Join(cause, err)
-	}
-	return r.startLocked(ctx, sandboxID, wake)
-}
-
-// remakeOnFreshRoot gives a sandbox's machine that keeps its data on its
-// volume a fresh root from the driver's base in place of the root from the
-// snapshot keyed key whose agent never came up, its volumes kept, and starts
-// it. The snapshot stands: the box has run, and its volume, which its agent
-// reads at boot, is the box's own to break, so its agent never answering
-// says nothing of a snapshot every box of its plan shares. A fresh root that
-// does not come up either fails the start. The caller holds the sandbox's
-// power lock.
-func (r *MachineSandboxRuntime) remakeOnFreshRoot(ctx context.Context, sandboxID, key string, cause error, wake time.Time) error {
-	slog.WarnContext(ctx, "a sandbox machine's new root from a snapshot did not come up; giving it a fresh root, keeping its volumes",
-		"sandboxId", sandboxID, "snapshot", snapshotMachineName(key), "error", cause)
-	record, ok, err := r.readMachineRecord(sandboxID)
-	if err != nil {
-		return errors.Join(cause, err)
-	}
-	if !ok {
-		return errors.Join(cause, ErrNoContainer)
-	}
-	// No snapshot's from here, whatever the driver does with the root.
-	record.Snapshot, record.StartedReason = "", ""
-	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = true, "", "", false
-	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return errors.Join(cause, err)
 	}
 	return r.startLocked(ctx, sandboxID, wake)
