@@ -11,11 +11,11 @@ import (
 // start: its declared volumes and its sources, wired from the volume. It holds
 // one line, the sandbox's ID and the token of this start (MachineWiredFile),
 // and whether the working root is durable too (MachineDataWiredLine).
-// The pool gives a machine a new root, which keeps the volume and nothing
-// else, only when it read this naming the start the machine is on: whether
-// the data is on the volume is the agent's doing, and the agent is the
-// sandbox's pin, which any rebuild may move to one that predates the wiring.
-// A Linux guest's path.
+// The agent reads it at a later boot (it says an older agent's unrecorded
+// layouts may be there). A pool from before disco-vm dropped data volumes
+// gave a machine a new root, which keeps the volume and nothing else, only
+// when it read this naming the start the machine is on; a pool since gives
+// none, and reads nothing of it. A Linux guest's path.
 const MachineDataWiredFile = "/.discobox/data/.discobox-wired"
 
 // MachineWorkingRootWired is the line's third field when the start also kept
@@ -28,8 +28,9 @@ const MachineWorkingRootWired = "working-root"
 
 // MachineDataWiredLine is MachineDataWiredFile's line for sandboxID and the
 // token of a start, without its newline; workingRoot adds
-// MachineWorkingRootWired. The pool keeps the machine's data on its volume
-// only when the line it reads is exactly this with workingRoot set.
+// MachineWorkingRootWired. An older pool took the machine's data as kept on
+// its volume only when the line it read was exactly this with workingRoot
+// set.
 func MachineDataWiredLine(sandboxID, token string, workingRoot bool) string {
 	line := sandboxID + " " + token
 	if workingRoot {

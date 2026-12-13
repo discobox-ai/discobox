@@ -537,19 +537,20 @@ var machineDataVolume = func() bool {
 // wiring in the same start reads as done -- written by wireMachineStarted
 // too, where roots on the disk mounted nothing -- and, where the data root is a data
 // volume, on the volume that the sandbox's data is kept there, naming the
-// token (sandboxconfig.MachineDataWiredFile), which the pool reads before it
-// gives the machine a new root. Roots on the machine's own disk say nothing
-// on it: that machine's disk is all it has, and the pool rebuilds it in place
-// (ADR 26-11-02-023 §1). A boot's wiring (wireMachine) on a data volume also
+// token (sandboxconfig.MachineDataWiredFile), which this agent's later boots
+// read (dataWiredFor), and which a pool from before disco-vm dropped data
+// volumes reads before it gives the machine a new root; a pool since gives
+// none. Roots on the machine's own disk say nothing on it: that machine's
+// disk is all it has (ADR 26-11-02-023 §1). A boot's wiring (wireMachine) on a data volume also
 // marks its layouts this agent's (adoptedFile): every path it mounted has
 // its record now. The agent's start, which records nothing for a cache path
 // or a source (decideLayout), does not.
 //
 // workingRoot is that the working root is durable this start
 // (wireWorkingRoot): the line then says so as well
-// (sandboxconfig.MachineWorkingRootWired), and only such a line lets the pool
-// give the machine a new root, which would otherwise take a working root still
-// on it (ADR 26-11-14-302 §4).
+// (sandboxconfig.MachineWorkingRootWired), and only such a line lets an older
+// pool give the machine a new root, which would otherwise take a working root
+// still on it (ADR 26-11-14-302 §4).
 //
 // mounts is what this start mounted, as the mounts were made
 // (booter.mounted), which a wiring in place reads to mount only what they
@@ -578,7 +579,7 @@ func markMachineWired(sandboxID string, mode wireMode, workingRoot bool, mounts 
 			return err
 		}
 	}
-	return os.WriteFile(machineWiredPath, []byte(token+"\n"), 0o644) //nolint:gosec // G306: the pool reads it; a token of this start
+	return os.WriteFile(machineWiredPath, []byte(token+"\n"), 0o644) //nolint:gosec // G306: an older pool reads it; a token of this start
 }
 
 // writeDataWiredLine writes, where the data root is a data volume, the line
@@ -588,7 +589,7 @@ func writeDataWiredLine(sandboxID, token string, workingRoot bool) error {
 	if !machineDataVolume() {
 		return nil
 	}
-	return os.WriteFile(machineDataWiredFile, []byte(sandboxconfig.MachineDataWiredLine(sandboxID, token, workingRoot)+"\n"), 0o644) //nolint:gosec // G306: the pool reads it; it holds only the sandbox's ID and a token
+	return os.WriteFile(machineDataWiredFile, []byte(sandboxconfig.MachineDataWiredLine(sandboxID, token, workingRoot)+"\n"), 0o644) //nolint:gosec // G306: a later boot and an older pool read it; it holds only the sandbox's ID and a token
 }
 
 // machineMountsPath is where a machine's wiring records what this start

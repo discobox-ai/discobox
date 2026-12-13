@@ -264,8 +264,8 @@ func (b *booter) wireSources(sources []sandboxconfig.Source, id identity) error 
 // wireMachineSources bind-mounts each source's target from the machine's own
 // data root, where its tree is kept as the root keeps a declared path's
 // (machineSourceDir), owned as wireSources owns a container's. The sandbox
-// clones into it through the intake, and a new root keeps it where the data
-// root is a data volume. At the agent's start (wireMachineStarted) nothing
+// clones into it through the intake, and a data volume keeps it apart from
+// the root where the data root is one. At the agent's start (wireMachineStarted) nothing
 // the target holds is moved, and roots on the machine's disk bind nothing:
 // the target is made where it is, for the intake to clone into.
 func (b *booter) wireMachineSources(sources []sandboxconfig.Source, id identity, mode wireMode) error {
