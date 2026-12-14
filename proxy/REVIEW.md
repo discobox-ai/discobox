@@ -229,8 +229,10 @@
   where nothing can be dialed by it. It drops any final dot, where
   `Normalize` drops only one that follows a label character, so they differ
   on `h..`, `.`, `*.` and `a*.`, names Go's resolver refuses (an upstream
-  proxy is handed them as written). It compares the gate's host, a name, as
-  written, and a pool host through `Normalize`.
+  proxy is handed them as written). It compares the gate's host and a pool
+  host through `Normalize`, as `IsGate` and the pool hosts' own check do: a
+  gate check that only lowercased let `*` admit a fullwidth spelling of the
+  gate host, which the transport maps and dials out (#2491).
 - Egress `Match` uses `netip.ParseAddr` after normalization so a zoned
   literal still matches only IP and CIDR entries. Egress entries cover an
   address on every link, so the matcher compares its address bytes (#2022).

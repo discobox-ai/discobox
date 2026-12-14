@@ -153,16 +153,18 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 }
 
 // internalHost reports whether authority names the gate or a pool host
-// with or without a trailing dot, which the gate's check before the filter
-// misses (IsGate lowercases but keeps the dot; a pool host's reads the
-// host through hostscope.Normalize, which drops the dot itself). Passthrough never splices to one:
+// with or without any trailing dot. Both checks read the host through
+// hostscope.Normalize, which drops only a dot that follows a label
+// character; this drops any. Passthrough never splices to one:
 // what reaches them is the gate's, or the pool listener's, to decide.
 func (h *httpProxy) internalHost(authority string) bool {
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		host, port = authority, ""
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	// Not lowercased here: Normalize maps a host as written, and lowercasing
+	// first changes what it maps to (`İ`).
+	host = strings.TrimSuffix(host, ".")
 	canonical := host
 	if port != "" {
 		canonical = net.JoinHostPort(host, port)
