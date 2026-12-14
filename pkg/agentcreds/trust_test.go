@@ -107,6 +107,11 @@ func TestTrustHost(t *testing.T) {
 		"[::1]:6443":                 "[::1]:6443",
 		"":                           "",
 		"example.internal:":          "",
+		"example.internal:0443":      "example.internal:443",
+		"[::1]:006443":               "[::1]:6443",
+		"example.internal:+443":      "",
+		"example.internal:65536":     "",
+		"example.internal:https":     "",
 		"example.internal/path":      "",
 		"user@example.internal":      "",
 	} {

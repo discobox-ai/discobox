@@ -268,6 +268,7 @@ func TestConfigRefusesAMalformedTrust(t *testing.T) {
 	base := Config{ListenAddress: "127.0.0.1:0", CertDir: t.TempDir()}
 	for name, trust := range map[string]HostTrust{
 		"no port":        {ClientID: good.ClientID, Host: "10.0.0.1", Pin: good.Pin},
+		"padded port":    {ClientID: good.ClientID, Host: "10.0.0.1:0443", Pin: good.Pin},
 		"no client":      {Host: good.Host, Pin: good.Pin},
 		"short pin":      {ClientID: good.ClientID, Host: good.Host, Pin: TrustPin{Kind: TrustPinLeafSPKI, SHA256: "ab"}},
 		"unknown kind":   {ClientID: good.ClientID, Host: good.Host, Pin: TrustPin{Kind: "off", SHA256: good.Pin.SHA256}},
@@ -283,6 +284,29 @@ func TestConfigRefusesAMalformedTrust(t *testing.T) {
 	cfg.Trusts = []HostTrust{good}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() refused a good trust: %v", err)
+	}
+}
+
+// A pin is held for the port a request is dialed on, however the port is
+// written: a request for h:0443 goes to h:443, and is held to h:443's pin.
+func TestTrustEndpointReadsAPortAsItsNumber(t *testing.T) {
+	for in, want := range map[string]string{
+		"h":          "h:443",
+		"h:443":      "h:443",
+		"H:0443":     "h:443",
+		"h:000443":   "h:443",
+		"[::1]:0443": "[::1]:443",
+		"h:":         "",
+		"h:+443":     "",
+		"h:https":    "",
+	} {
+		if got := trustEndpoint(in); got != want {
+			t.Errorf("trustEndpoint(%q) = %q, want %q", in, got, want)
+		}
+	}
+	req := &http.Request{URL: &url.URL{Scheme: "https", Host: "h:0443", Path: "/"}}
+	if got := requestEndpoint(req); got != "h:443" {
+		t.Errorf("requestEndpoint(https://h:0443/) = %q, want h:443", got)
 	}
 }
 

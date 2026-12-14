@@ -448,3 +448,22 @@ func TestGatewayRefusesAnAmbiguousPath(t *testing.T) {
 		t.Fatalf("sent: gateway %d, provider %d", len(seen), provided)
 	}
 }
+
+// A padded port dials the same port, so it is refused rather than read as
+// an origin no gateway matches: neither the gateway nor the provider is sent
+// it, and its audit row says why.
+func TestGatewayRefusesAPaddedPort(t *testing.T) {
+	resolver := &gatewayResolver{env: map[string]string{"DISCOBOX_GATEWAY_KEY": gatewayKey}}
+	f := newGatewayFixture(t, resolver, nil)
+	f.provider.Host = f.provider.Hostname() + ":0" + f.provider.Port()
+
+	status, body := f.send(t, "/v1/messages")
+	seen, provided := f.requests()
+	if status != http.StatusBadRequest || provided != 0 || len(seen) != 0 {
+		t.Fatalf("status %d, body %q, provider saw %d, gateway saw %d", status, body, provided, len(seen))
+	}
+	rows := readExchanges(t, f.dsn, 1)
+	if len(rows) != 1 || !rows[0].Blocked || rows[0].BlockedReason != paddedPortReason {
+		t.Fatalf("rows = %+v, want one blocked for its port", rows)
+	}
+}

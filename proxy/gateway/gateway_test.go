@@ -338,3 +338,28 @@ func TestTargetIsSentAsWritten(t *testing.T) {
 		t.Fatalf("forwarded to %q, want [64:ff9b::a00:1]:8443", out.Host)
 	}
 }
+
+// A port is a number: every spelling of it dials the same port, so every one
+// is the same origin.
+func TestMatchReadsAPortAsItsNumber(t *testing.T) {
+	table := NewTable([]Route{
+		anthropic(),
+		Normalize(Route{Name: "other-port", Match: "https://api.openai.com:08443/v1", Target: "https://gw.example.com/openai"}),
+		Normalize(Route{Name: "padded-default", Match: "https://api.example.com:0443/v1", Target: "https://gw.example.com/example"}),
+	})
+	for _, raw := range []string{
+		"https://api.anthropic.com:0443/v1/messages",
+		"https://api.anthropic.com:00443/v1/messages",
+		"https://api.openai.com:8443/v1/chat",
+		"https://api.openai.com:008443/v1/chat",
+		"https://api.example.com/v1/x",
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok, err := table.Match(u); !ok || err != nil {
+			t.Errorf("%s matched no gateway (err %v)", raw, err)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/elazarl/goproxy"
@@ -118,14 +119,17 @@ func parsePEMCertificate(value string) (*x509.Certificate, error) {
 }
 
 // trustEndpoint is the key a trust is held and looked up under: lowercase
-// host:port, with 443 filled in. It returns "" for a value that is not one.
+// host:port, with 443 filled in and the port written as its number. It
+// returns "" for a value that is not one.
 func trustEndpoint(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	host, port, err := net.SplitHostPort(value)
 	if err != nil {
 		host, port = strings.Trim(value, "[]"), "443"
 	}
-	if host == "" || port == "" {
+	// A port as its number, so a pin written h:0443 holds h:443's connections.
+	port, ok := hostscope.Port(port)
+	if host == "" || !ok {
 		return ""
 	}
 	return net.JoinHostPort(host, port)
