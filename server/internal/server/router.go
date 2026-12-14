@@ -184,7 +184,6 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 	registerSandboxEventRoutes(router, svc.Sandboxes)
 	registerSandboxTunnelRoutes(router, svc.Sandboxes)
 	registerSandboxRexRoutes(router, svc.Sandboxes)
-	rexproject.New(context.Background(), rexproject.SandboxBoxes{Sandboxes: svc.Sandboxes}).RegisterRoutes(router)
 	registerPoolConsoleRoutes(router, svc.Pools)
 	registerPoolLogsRoutes(router, svc.Pools)
 	registerPoolHTTPAuditRoutes(router, svc.Pools)
@@ -430,7 +429,10 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	registerSandboxEventRoutes(router, appServices)
 	registerSandboxTunnelRoutes(router, appServices)
 	registerSandboxRexRoutes(router, appServices)
-	rexproject.New(ctx, rexproject.SandboxBoxes{Sandboxes: appServices}).RegisterRoutes(router)
+	// A project's Rex endpoint asks the project authorization again for
+	// every client, which outlives its request, on currentReadDB, so it
+	// sees a membership removed at once.
+	rexproject.New(ctx, rexproject.SandboxBoxes{Sandboxes: appServices}, auth.ProjectAuthorizer{Store: store.New(writeDB, currentReadDB)}).RegisterRoutes(router)
 	registerPoolConsoleRoutes(router, appServices)
 	registerPoolLogsRoutes(router, appServices)
 	registerPoolHTTPAuditRoutes(router, appServices)

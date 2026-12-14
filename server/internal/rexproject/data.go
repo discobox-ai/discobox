@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/discobox-ai/discobox/pkg/rexrelay"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 )
 
 // A data connection carries no session ID, only the ticket a control call
@@ -219,6 +220,14 @@ func (e *Endpoint) serveData(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.CloseNow() }()
 	ctx := r.Context()
+	if principal, _ := auth.PrincipalFromContext(ctx); !principal.Expires.IsZero() {
+		// A stream lasts no longer than the credential it was opened with,
+		// as a control connection does; it is kept to resume, with a new
+		// one.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, principal.Expires)
+		defer cancel()
+	}
 	helloCtx, cancel := context.WithTimeout(ctx, handshakeWait)
 	kind, hello, err := conn.Read(helloCtx)
 	cancel()

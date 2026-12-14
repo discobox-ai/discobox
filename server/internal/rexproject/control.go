@@ -67,8 +67,12 @@ type client struct {
 	// principal is who the client's newest connection authenticated as.
 	// What the endpoint does in the project for the client (listing its
 	// boxes, dialing them) it does as that principal, as each box's own
-	// route would for the same caller.
+	// route would for the same caller, and only while the server's project
+	// authorization still admits it (actAs).
 	principal auth.Principal
+	// checked is when the server's project authorization last admitted
+	// principal: its connection's request, actAs, or the re-check.
+	checked time.Time
 	// token is the reconnect token of the client's newest welcome.
 	token string
 	// scope is the event scope of the client's session.attach_all or
@@ -77,13 +81,108 @@ type client struct {
 	upstreams map[string]*upstream
 }
 
-// callerCtx is the client's life, carrying the principal of its newest
-// connection.
-func (c *client) callerCtx() context.Context {
+var (
+	errExpired = errors.New("the credential the client connected with has expired")
+	errRevoked = failure("forbidden", http.StatusForbidden, "project access ended")
+)
+
+// actAs is the context the endpoint acts in the project for the client
+// with, its every box list and dial: the client's life, carrying the
+// principal of its newest connection, once the server's project
+// authorization admits that principal again. A client outlives the request
+// that admitted it, so membership is asked for each act, not taken from the
+// connection: a user who left the project reaches none of its boxes after,
+// the ones made since included. A client so refused is ended (revoke); one
+// whose credential expired acts no more until it reconnects with a new one.
+func (c *client) actAs() (context.Context, error) {
 	c.mu.Lock()
 	principal := c.principal
 	c.mu.Unlock()
-	return auth.WithPrincipal(c.ctx, principal)
+	if expired(principal) {
+		return nil, errExpired
+	}
+	ctx := auth.WithPrincipal(c.ctx, principal)
+	if err := c.e.access.Member(ctx, c.caller.projectID, principal); err != nil {
+		if refusal(err) {
+			c.revoke()
+		}
+		return nil, err
+	}
+	c.verified(time.Now())
+	return ctx, nil
+}
+
+func expired(principal auth.Principal) bool {
+	return !principal.Expires.IsZero() && !time.Now().Before(principal.Expires)
+}
+
+// verified records that the project authorization admitted the client's
+// caller at.
+func (c *client) verified(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if at.After(c.checked) {
+		c.checked = at
+	}
+}
+
+// verify is whether the client may send a request on to a box it already
+// reached, which lists and dials nothing: its credential has not expired,
+// and its caller was admitted within staleAfter, else is admitted again
+// now (actAs). A caller removed from the project is ended by the re-check
+// within recheckEvery; one whose check cannot answer for longer than
+// staleAfter is refused here until it can.
+func (c *client) verify() *rpcError {
+	c.mu.Lock()
+	principal, checked := c.principal, c.checked
+	c.mu.Unlock()
+	if expired(principal) {
+		return accessFailure(errExpired)
+	}
+	if time.Since(checked) <= staleAfter {
+		return nil
+	}
+	if _, err := c.actAs(); err != nil {
+		return accessFailure(err)
+	}
+	return nil
+}
+
+// listBoxes is the project's boxes, listed as the client's caller.
+func (c *client) listBoxes() ([]Box, *rpcError) {
+	ctx, err := c.actAs()
+	if err != nil {
+		return nil, accessFailure(err)
+	}
+	boxes, err := c.e.boxes.List(ctx, c.caller.projectID)
+	if err != nil {
+		return nil, failure("internal", http.StatusInternalServerError, "could not list the project's discoboxes")
+	}
+	return boxes, nil
+}
+
+// accessFailure is how a client is answered when actAs refused it.
+func accessFailure(err error) *rpcError {
+	if refusal(err) || errors.Is(err, errExpired) {
+		return errRevoked
+	}
+	return failure("internal", http.StatusInternalServerError, "could not check access to the project")
+}
+
+// revoke ends a client whose caller the project no longer admits: its
+// connection, with a close frame saying so, which a client does not resume
+// from, and the client, with every box connection it holds. The close
+// handshake is not waited for: a peer that never answers it holds up
+// neither the re-check nor the request that found the refusal.
+func (c *client) revoke() {
+	c.out.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.out.Unlock()
+	c.end()
+	if conn != nil {
+		go func() { _ = conn.Close(websocket.StatusPolicyViolation, "project access ended") }()
+	}
 }
 
 // serveControl serves one control connection.
@@ -119,16 +218,18 @@ func (e *Endpoint) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	who := callerOf(r)
-	c, resumed := e.takeDropped(hello.ReconnectToken, who)
+	c, resumed := e.takeClient(hello.ReconnectToken, who)
 	if c == nil {
 		// The client outlives this connection, for a reconnect, but not the
 		// server.
 		ctx, cancel := context.WithCancel(e.ctx)
 		c = &client{e: e, caller: who, id: "client:" + newID(), ctx: ctx, cancel: cancel, work: make(chan struct{}, maxWork), upstreams: map[string]*upstream{}}
+		e.hold(c)
 	}
 	principal, _ := auth.PrincipalFromContext(r.Context())
 	c.mu.Lock()
-	c.principal = principal
+	// The server's project authorization admitted this request.
+	c.principal, c.checked = principal, time.Now()
 	c.token = newToken()
 	token := c.token
 	c.mu.Unlock()
@@ -138,14 +239,37 @@ func (e *Endpoint) serveControl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.out.Lock()
+	// A client that reconnected before its old connection was found gone
+	// is taken over from it: the old one is closed, and its end leaves the
+	// client to this one (drop).
+	old := c.conn
 	c.conn, c.seq = conn, 0
 	err = conn.Write(r.Context(), websocket.MessageText, welcome)
 	c.out.Unlock()
+	if old != nil {
+		_ = old.CloseNow()
+	}
+	if resumed {
+		e.unkeep(c)
+	}
+	if c.ctx.Err() != nil {
+		// The client ended while this reconnect took it over; end closes a
+		// connection it finds, and this one it may not have.
+		_ = conn.Close(websocket.StatusGoingAway, "the client ended")
+		return
+	}
 	if err != nil {
 		c.drop(conn, err)
 		return
 	}
 	ctx, cancelConn := context.WithCancel(r.Context())
+	if !principal.Expires.IsZero() {
+		// The connection lasts no longer than the credential it was made
+		// with. It drops then, as one that lost its network does, so the
+		// client reconnects with a credential its issuer vouches for again,
+		// and resumes.
+		ctx, cancelConn = context.WithDeadline(r.Context(), principal.Expires)
+	}
 	defer cancelConn()
 	go conn.Keepalive(ctx)
 	err = c.read(ctx, conn)
@@ -186,10 +310,15 @@ var (
 // boxes' connections, for a reconnect.
 func (c *client) drop(conn *rexrelay.Client, err error) {
 	c.out.Lock()
-	if c.conn == conn {
+	current := c.conn == conn
+	if current {
 		c.conn = nil
 	}
 	c.out.Unlock()
+	if !current {
+		// A reconnect took the client over, or revoke ended it.
+		return
+	}
 	var closed websocket.CloseError
 	if errors.As(err, &closed) || errors.Is(err, errProtocol) || errors.Is(err, errEnded) {
 		c.end()
@@ -202,6 +331,18 @@ func (c *client) drop(conn *rexrelay.Client, err error) {
 // frame, so each box's rex ends its client and the data streams it opened.
 func (c *client) end() {
 	c.cancel()
+	c.e.mu.Lock()
+	delete(c.e.clients, c)
+	c.e.mu.Unlock()
+	// A reconnect that took the client over may have given it a connection
+	// since it was dropped or revoked.
+	c.out.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.out.Unlock()
+	if conn != nil {
+		go func() { _ = conn.Close(websocket.StatusGoingAway, "the client ended") }()
+	}
 	c.mu.Lock()
 	upstreams := c.upstreams
 	c.upstreams = map[string]*upstream{}
@@ -212,12 +353,25 @@ func (c *client) end() {
 }
 
 // keepDropped keeps a client whose connection dropped for reconnectGrace.
+// An ended client is not kept.
 func (e *Endpoint) keepDropped(c *client) {
+	if c.ctx.Err() != nil {
+		return
+	}
 	c.mu.Lock()
 	token := c.token
 	c.mu.Unlock()
 	projectID := c.caller.projectID
 	e.mu.Lock()
+	// A reconnect that took the client over before its old connection was
+	// found gone has given it a connection: it is not kept as dropped.
+	c.out.Lock()
+	connected := c.conn != nil
+	c.out.Unlock()
+	if connected {
+		e.mu.Unlock()
+		return
+	}
 	dropped := e.pendingLocked(projectID).dropped
 	if len(dropped) >= maxPending {
 		e.mu.Unlock()
@@ -243,25 +397,49 @@ func (e *Endpoint) keepDropped(c *client) {
 	})
 }
 
-// takeDropped is the dropped client a hello's reconnect token continues, if
-// the same caller is reconnecting.
-func (e *Endpoint) takeDropped(token string, who caller) (*client, bool) {
+// unkeep forgets a client a reconnect took over as dropped, should its old
+// connection's end have kept it before the reconnect gave it its new one.
+func (e *Endpoint) unkeep(c *client) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p, ok := e.projects[c.caller.projectID]
+	if !ok {
+		return
+	}
+	for token, kept := range p.dropped {
+		if kept == c {
+			delete(p.dropped, token)
+		}
+	}
+	e.forgetLocked(c.caller.projectID)
+}
+
+// takeClient is the client a hello's reconnect token continues, if the same
+// caller is reconnecting: one kept since its connection dropped, or one
+// whose connection has not been found gone yet, which a client reconnecting
+// after its network dropped most often is.
+func (e *Endpoint) takeClient(token string, who caller) (*client, bool) {
 	if token == "" {
 		return nil, false
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	p, ok := e.projects[who.projectID]
-	if !ok {
-		return nil, false
+	if p, ok := e.projects[who.projectID]; ok {
+		if c, ok := p.dropped[token]; ok && c.caller == who && c.ctx.Err() == nil {
+			delete(p.dropped, token)
+			e.forgetLocked(who.projectID)
+			return c, true
+		}
 	}
-	c, ok := p.dropped[token]
-	if !ok || c.caller != who {
-		return nil, false
+	for c := range e.clients {
+		c.mu.Lock()
+		current := c.token
+		c.mu.Unlock()
+		if current == token && c.caller == who && c.ctx.Err() == nil {
+			return c, true
+		}
 	}
-	delete(p.dropped, token)
-	e.forgetLocked(who.projectID)
-	return c, true
+	return nil, false
 }
 
 // respond answers a request, with a payload or an error.
@@ -330,9 +508,9 @@ func (c *client) handle(req rexrelay.Request, at int64) {
 		c.respond(req.ID, at, map[string]any{"principal": map[string]any{"kind": "discobox", "display": c.caller.userID}}, nil)
 		return
 	case "server.status":
-		boxes, err := c.e.boxes.List(c.callerCtx(), c.caller.projectID)
-		if err != nil {
-			c.respond(req.ID, at, nil, failure("internal", http.StatusInternalServerError, "could not list the project's discoboxes"))
+		boxes, failed := c.listBoxes()
+		if failed != nil {
+			c.respond(req.ID, at, nil, failed)
 			return
 		}
 		c.respond(req.ID, at, c.e.status(c.caller.projectID, len(boxes)), nil)
@@ -378,6 +556,12 @@ func (c *client) handle(req rexrelay.Request, at int64) {
 		c.respond(req.ID, at, nil, notSupported(reason))
 		return
 	}
+	// What is left goes on to a box, perhaps one already reached, which
+	// lists and dials nothing.
+	if failed := c.verify(); failed != nil {
+		c.respond(req.ID, at, nil, failed)
+		return
+	}
 	if req.Method == "block_creator.list" || req.Method == "help.all" {
 		// About rex itself, not a session: any box the client reached answers.
 		if up := c.anyUpstream(); up != nil {
@@ -416,9 +600,9 @@ func (c *client) beside(answer func()) {
 // listSessions answers session.list, and session.attach_all when scope is
 // set: each of the project's boxes is a session.
 func (c *client) listSessions(id string, at int64, scope string) {
-	boxes, err := c.e.boxes.List(c.callerCtx(), c.caller.projectID)
-	if err != nil {
-		c.respond(id, at, nil, failure("internal", http.StatusInternalServerError, "could not list the project's discoboxes"))
+	boxes, failed := c.listBoxes()
+	if failed != nil {
+		c.respond(id, at, nil, failed)
 		return
 	}
 	if scope != "" {
@@ -454,9 +638,9 @@ func (e *Endpoint) status(projectID string, sessions int) map[string]any {
 
 // boxOf is the box a project session ID names.
 func (c *client) boxOf(sessionID string) (Box, *rpcError) {
-	boxes, err := c.e.boxes.List(c.callerCtx(), c.caller.projectID)
-	if err != nil {
-		return Box{}, failure("internal", http.StatusInternalServerError, "could not list the project's discoboxes")
+	boxes, failed := c.listBoxes()
+	if failed != nil {
+		return Box{}, failed
 	}
 	for _, box := range boxes {
 		if c.e.namedID("session", box.ID) == sessionID {
@@ -518,9 +702,9 @@ func (c *client) bootstrap(req rexrelay.Request, at int64) {
 		c.respond(req.ID, at, nil, errBadRequest)
 		return
 	}
-	boxes, err := c.e.boxes.List(c.callerCtx(), c.caller.projectID)
-	if err != nil {
-		c.respond(req.ID, at, nil, failure("internal", http.StatusInternalServerError, "could not list the project's discoboxes"))
+	boxes, failed := c.listBoxes()
+	if failed != nil {
+		c.respond(req.ID, at, nil, failed)
 		return
 	}
 	c.mu.Lock()
@@ -604,9 +788,9 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 		c.respond(req.ID, at, nil, errBadRequest)
 		return
 	}
-	boxes, err := c.e.boxes.List(c.callerCtx(), c.caller.projectID)
-	if err != nil {
-		c.respond(req.ID, at, nil, failure("internal", http.StatusInternalServerError, "could not list the project's discoboxes"))
+	boxes, failed := c.listBoxes()
+	if failed != nil {
+		c.respond(req.ID, at, nil, failed)
 		return
 	}
 	matches := make([][]json.RawMessage, len(args.Queries))

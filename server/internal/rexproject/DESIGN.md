@@ -26,13 +26,40 @@ flowchart LR
   rest with `not_supported`. A request is read by exact keys, from the
   canonical form it is forwarded in (`rexrelay.ReadRequest`).
 - **As the caller.** The endpoint lists and dials a project's boxes as the
-  principal of the client's newest connection (`client.callerCtx`), so the
+  principal of the client's newest connection (`client.actAs`), so the
   sandbox service grants the lease as it would the caller's own attach. A
   client outlives its connection, so its context is the server's, never a
   request's, and carries the principal on its own. A client resumes, and a
   ticket or stream token works, only for the caller it was made for, scopes
   included (`caller`): a credential holding less starts a client of its own
   and never inherits the box connections one with more opened.
+- **Only while a member.** The sandbox service checks a user's scopes, not
+  their membership, and a client outlives the request the project
+  authorization admitted. So the endpoint asks that authorization again
+  (`Access`: `auth.ProjectAuthorizer.Member`, on the current-read store):
+  - Before every box list and dial it makes for the client (`actAs`), so a
+    user who left reaches no box after, the ones made since included.
+  - Before a request goes on to a box the client already reached, once the
+    client's last answer is older than 30 seconds (`staleAfter`).
+  - For every caller holding clients, every 15 seconds (`enforce`, the recipe
+    of `sshd.Grants`). A check that cannot answer ends nothing there, as an
+    SSH grant's does; the client's lists, dials and stale requests fail
+    closed until one answers.
+  - A refusal ends the client and its box connections, and closes its
+    connection with a policy violation, which a client does not resume from.
+    So a removed user's open client reaches the boxes it already reached for
+    at most 15 seconds.
+- **Until its credential expires.** A discobot assertion's expiry
+  (`Principal.Expires`) is the only way discobot's word on membership
+  reaches a connection already open, since membership is discobot's to
+  know. So the control connection, and each data connection, ends at its
+  credential's expiry, without a close frame, as one that lost its network
+  does. The client reconnects through discobot, which vouches for it again,
+  and resumes, its box connections and streams with it. Lists and dials are
+  refused for an expired credential in the meantime. The alternative, keeping
+  the connection and refusing only new lists and dials after expiry, would
+  leave a person discobot no longer vouches for typing into the boxes they
+  already reached for as long as the connection lasts.
 - **IDs.** A box's session ID is its own to that box. The project's is
   derived from the box's ID, keyed by a secret of the endpoint's
   (`namedID`), and so is the client's own ID each box knows it by. Both are
@@ -49,7 +76,11 @@ flowchart LR
   client is attached to that goes away is its `session_destroyed`, followed
   by `session_created` only if the box is back within `recoverFor` (30
   seconds). A box back later is heard from again only once the client sends
-  it a request. A box the client has not reached sends it nothing, and the
+  it a request. One recovery runs per box connection at a time. A connection
+  `connect` fails to finish making (a box whose rex answers its hello and then
+  has no session, as while it restarts) is discarded, not lost, and its caller
+  retries it: recovery's retry runs every 2 seconds, and a client's request
+  is answered with the failure. A box the client has not reached sends it nothing, and the
   project's boxes are not watched, so a client following every session hears
   of no box it has not reached (#2493).
 - **Starting boxes.** A client's request starts a stopped box, as an attach
@@ -62,7 +93,8 @@ flowchart LR
   presents the box's to the box's Rex route, and passes the stream through.
 - **Reconnection.** A client dropped without a close frame is kept for 60
   seconds, with its upstreams, and resumes by its reconnect token, as rex
-  keeps one. A client whose request the server ended (its shutdown, a peer
+  keeps one. A reconnect that comes before the old connection is found gone,
+  as one after a network drop does, takes the client over from it. A client whose request the server ended (its shutdown, a peer
   revoked) is not kept, and every client ends with the server.
 - **Bounded.**
   - A client's requests to one box queue eight deep, then hold the client's

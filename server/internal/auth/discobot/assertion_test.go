@@ -32,6 +32,12 @@ func TestAnAssertionSaysWhoAndWhere(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
+	// It says until when, too: what acts for the person after their request
+	// stops then.
+	if claims.Expires.Before(time.Now()) || claims.Expires.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("expires = %s, want within the minute it was signed for", claims.Expires)
+	}
+	claims.Expires = time.Time{}
 	if claims != (discobot.Claims{UserID: "usr_priya", Name: "Priya Raman", ProjectID: "proj_acme", ID: "a1"}) {
 		t.Fatalf("claims = %#v", claims)
 	}

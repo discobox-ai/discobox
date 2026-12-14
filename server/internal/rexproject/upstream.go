@@ -55,6 +55,14 @@ type upstream struct {
 	waiting map[string]waiter
 	// attached is whether the client attached to the box's session.
 	attached bool
+	// recovering is whether recover runs: one at a time per upstream, so a
+	// box failing over and over is dialed again on recover's schedule,
+	// never more often. lostAgain is a connection recover made that was
+	// lost while it still ran, which it then recovers too.
+	recovering, lostAgain bool
+	// established is whether connect finished making conn. One lost before
+	// it did is connect's failure, which its caller retries.
+	established bool
 }
 
 type queued struct {
@@ -114,8 +122,7 @@ func (u *upstream) forward(req rexrelay.Request, at int64) {
 
 func (u *upstream) send(q queued) {
 	if err := u.connect(true); err != nil {
-		logged(u.box, err)
-		u.c.respond(q.req.ID, q.at, nil, failure("conflict", http.StatusConflict, "the discobox's Rex server could not be reached"))
+		u.c.respond(q.req.ID, q.at, nil, unreached(u.box, err))
 		return
 	}
 	if err := u.write(q.req.Method, q.req.Payload, waiter{clientID: q.req.ID, at: q.at, method: q.req.Method}); err != nil {
@@ -127,8 +134,7 @@ func (u *upstream) send(q queued) {
 // its answer as the box gave it.
 func (u *upstream) call(method string, payload any) (json.RawMessage, *rpcError) {
 	if err := u.connect(true); err != nil {
-		logged(u.box, err)
-		return nil, failure("conflict", http.StatusConflict, "the discobox's Rex server could not be reached")
+		return nil, unreached(u.box, err)
 	}
 	return u.callRaw(method, payload)
 }
@@ -179,7 +185,10 @@ func (u *upstream) connect(start bool) error {
 	if up {
 		return nil
 	}
-	ctx := u.c.callerCtx()
+	ctx, err := u.c.actAs()
+	if err != nil {
+		return accessError{err}
+	}
 	conn, release, err := u.c.e.boxes.Dial(ctx, u.c.caller.projectID, u.box.ID, rexrelay.ControlPath, []string{rexrelay.ControlProtocol}, start)
 	if err != nil {
 		return err
@@ -196,10 +205,13 @@ func (u *upstream) connect(start bool) error {
 	u.mu.Unlock()
 	go u.read(conn)
 
+	// A connection this fails to make is discarded, not lost: whoever
+	// called connect retries it, recover on its own schedule, so a box whose
+	// rex answers its hello and then fails starts no recovery of its own.
 	listed, failed := u.callRaw("session.list", nil)
 	if failed != nil {
-		u.lost(conn, fmt.Errorf("list the box's sessions: %s", failed.Message))
-		return errors.New(failed.Message)
+		u.discard(conn)
+		return fmt.Errorf("list the box's sessions: %s", failed.Message)
 	}
 	var list struct {
 		Sessions []struct {
@@ -207,7 +219,7 @@ func (u *upstream) connect(start bool) error {
 		} `json:"sessions"`
 	}
 	if json.Unmarshal(listed, &list) != nil || len(list.Sessions) == 0 {
-		u.lost(conn, errors.New("the box's rex has no session"))
+		u.discard(conn)
 		return errors.New("the discobox's Rex server has no session yet")
 	}
 	u.mu.Lock()
@@ -219,11 +231,33 @@ func (u *upstream) connect(start bool) error {
 	if scope != "" {
 		// The client may call any of its sessions, as attach_all lets it.
 		if _, failed := u.callRaw("session.attach_all", map[string]any{"event_scope": scope}); failed != nil {
-			u.lost(conn, errors.New(failed.Message))
+			u.discard(conn)
 			return errors.New(failed.Message)
 		}
 	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.conn != conn {
+		return errors.New("the discobox's Rex connection dropped")
+	}
+	u.established = true
 	return nil
+}
+
+// accessError is connect refused for want of access to the project, not
+// for the box: actAs's error.
+type accessError struct{ error }
+
+func (e accessError) Unwrap() error { return e.error }
+
+// unreached is how a client is answered when connect failed.
+func unreached(box Box, err error) *rpcError {
+	var denied accessError
+	if errors.As(err, &denied) {
+		return accessFailure(denied.error)
+	}
+	logged(box, err)
+	return failure("conflict", http.StatusConflict, "the discobox's Rex server could not be reached")
 }
 
 // callRaw is call on the connection as it is, which connect uses while it
@@ -368,20 +402,50 @@ func (u *upstream) answer(id string, payload json.RawMessage, failed *rpcError) 
 
 // lost ends a connection to the box that ended: every request waiting on it
 // is answered as gone, and the box is dialed again, to continue the client
-// there.
+// there, unless recover already runs, which then dials it again itself.
 func (u *upstream) lost(conn *websocket.Conn, cause error) {
+	attached, established, ok := u.discard(conn)
+	if !ok || !established {
+		return
+	}
+	select {
+	case <-u.stop:
+		return
+	case <-u.c.ctx.Done():
+		return
+	default:
+	}
+	logged(u.box, cause)
 	u.mu.Lock()
-	if u.conn != conn {
+	if u.recovering {
+		u.lostAgain = true
 		u.mu.Unlock()
 		return
 	}
+	u.recovering = true
+	u.mu.Unlock()
+	go u.recover(attached)
+}
+
+// discard ends a connection to the box: every request waiting on it is
+// answered as gone. It reports whether the client was attached to the
+// box's session on it, whether connect had finished making it, and false
+// when conn is no longer the upstream's.
+func (u *upstream) discard(conn *websocket.Conn) (attached, established, ok bool) {
+	u.mu.Lock()
+	if u.conn != conn {
+		u.mu.Unlock()
+		return false, false, false
+	}
 	_ = conn.CloseNow()
 	u.conn = nil
+	established = u.established
+	u.established = false
 	release := u.release
 	u.release = nil
 	waiting := u.waiting
 	u.waiting = map[string]waiter{}
-	attached := u.attached
+	attached = u.attached
 	u.mu.Unlock()
 	if release != nil {
 		release()
@@ -393,23 +457,31 @@ func (u *upstream) lost(conn *websocket.Conn, cause error) {
 			u.c.respond(w.clientID, w.at, nil, errBoxGone)
 		}
 	}
-	select {
-	case <-u.stop:
-		return
-	case <-u.c.ctx.Done():
-		return
-	default:
-	}
-	logged(u.box, cause)
-	go u.recover(attached)
+	return attached, established, true
 }
 
 // recover dials the box again after its connection dropped. A box whose rex
 // still holds the client continues it, with what happened meanwhile lost, as
 // rex loses it for a client of its own. One whose rex does not, as after it
 // restarted, has a new session the client must attach to again, so the
-// client is told its session went and came back.
+// client is told its session went and came back. A connection it made that
+// is lost before it returns it recovers again.
 func (u *upstream) recover(attached bool) {
+	for {
+		u.recoverOnce(attached)
+		u.mu.Lock()
+		again := u.lostAgain && u.c.ctx.Err() == nil && !u.isStopped()
+		u.lostAgain = false
+		u.recovering = again
+		attached = u.attached
+		u.mu.Unlock()
+		if !again {
+			return
+		}
+	}
+}
+
+func (u *upstream) recoverOnce(attached bool) {
 	by := time.Now().Add(recoverFor)
 	for {
 		// A box whose connection dropped most often stopped: it is not
@@ -493,6 +565,16 @@ func (u *upstream) gone(attached, back bool) {
 	}
 }
 
+// isStopped is whether close ended the upstream.
+func (u *upstream) isStopped() bool {
+	select {
+	case <-u.stop:
+		return true
+	default:
+		return false
+	}
+}
+
 // close ends the connection to the box with a close frame: the box's rex
 // ends the client, and the data streams it opened.
 func (u *upstream) close() {
@@ -513,8 +595,7 @@ func (u *upstream) close() {
 // the data tickets filters ask for in it, as the client is shown them.
 func (u *upstream) bootstrap(scope string, filters []json.RawMessage) (json.RawMessage, []json.RawMessage, *rpcError) {
 	if err := u.connect(true); err != nil {
-		logged(u.box, err)
-		return nil, nil, failure("conflict", http.StatusConflict, "the discobox's Rex server could not be reached")
+		return nil, nil, unreached(u.box, err)
 	}
 	u.mu.Lock()
 	boxSession := u.boxSession

@@ -184,6 +184,7 @@ func (a DiscobotAuthenticator) Authenticate(r *http.Request) (Principal, bool, e
 		ProjectID: claims.ProjectID,
 		Issuer:    discobot.Issuer,
 		Scopes:    []string{ScopeAll},
+		Expires:   claims.Expires,
 	}, true, nil
 }
 

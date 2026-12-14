@@ -66,6 +66,10 @@ func TestADiscobotAssertionActsAsThePersonInTheirProject(t *testing.T) {
 	if principal.Type != PrincipalTypeUser || principal.UserID != "usr_priya" || principal.ProjectID != "proj_acme" || !principal.Asserted() {
 		t.Fatalf("principal = %#v", principal)
 	}
+	// The principal lasts as long as the assertion vouches for it.
+	if principal.Expires.Before(time.Now()) || principal.Expires.After(time.Now().Add(time.Minute)) {
+		t.Fatalf("expires = %s, want the assertion's", principal.Expires)
+	}
 }
 
 func TestADiscobotAssertionResolvesDefaultToItsProject(t *testing.T) {

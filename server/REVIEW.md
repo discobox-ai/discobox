@@ -152,7 +152,19 @@
   scopes. Why: a context detached from the request has no principal, and the
   sandbox service refuses it a lease ("user access required"); and a resume
   that took a narrower credential's word would hand it the box connections
-  the wider one opened.
+  the wider one opened. It also asks the project authorization again
+  (`auth.ProjectAuthorizer.Member`) before each box list and dial, before a
+  request on a connection it already holds once its last answer is stale,
+  and on an interval, and stops at the credential's `Principal.Expires`.
+  Why: the sandbox service checks a user principal's scopes, never their
+  membership, so a caller removed from the project would otherwise keep
+  reaching it, including boxes made after the removal.
+- Something that hands a held object to a new connection (a Rex endpoint
+  client a reconnect takes over) checks the object did not end once the
+  connection is installed, and its end closes whatever connection it holds
+  then. Why: the object can end (revoked, its grace run out) between being
+  found and being given the connection, and a connection given to an ended
+  object answers nothing and is never closed by the re-check.
 - A path that deletes one of a project's SSH keys by itself calls the
   `SSHKeyRevoked` hook (`sshd.Grants.Recheck`) after the delete commits, as
   the SSH keys service's `DeleteSSHKey` does. Deleting a whole project does
@@ -164,8 +176,10 @@
   open, an enforcer started on the first hold and stopped when nothing is
   held, a one-slot re-check channel, a 15-second interval, a 10-second check
   timeout, a check that cannot answer ending nothing, and the managed layer
-  read through the current-read store. Check a change to either's loop or
-  store against the other. Why: ADRs 26-12-10-585 and 26-12-10-628 decided
+  read through the current-read store. A project's Rex endpoint
+  (`rexproject.Endpoint.enforce`) runs it too, without the channel, as
+  nothing in the server removes a member alone. Check a change to one's loop
+  or store against the others. Why: ADRs 26-12-10-585 and 26-12-10-628 decided
   them alike, and the peer re-check once moved to the current-read store
   after the fact (e622cc89f).
 - A document the server stores whole and serves under a typed schema

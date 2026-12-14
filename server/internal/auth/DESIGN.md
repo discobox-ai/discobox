@@ -258,7 +258,12 @@ Current authorizers:
   refused there. A person discobot asserted is authorized by the signed project
   instead: that project and no other, `default` meaning it, and no member row
   read (membership is discobot's). An assertion naming no project reaches no
-  project route.
+  project route. `Member` is the same decision for a project already
+  resolved, which what acts for a caller after its request (a project's Rex
+  endpoint client) asks again. An asserted principal carries the
+  assertion's expiry (`Principal.Expires`). Only a project's Rex endpoint
+  reads it, ending its connections then; every other connection that stays
+  open (attach, a box's own Rex route, events, tunnels) lasts past it.
 - `PoolRouteAuthorizer` authorizes pool principals on the same allow-listed
   pool runtime routes `PoolAuthenticator` applies to. Services still verify
   resource-specific authorization, such as matching the authenticated
@@ -319,7 +324,8 @@ its agent starts
 ## Principal Context
 
 `Principal` (`Type`, `UserID`, `PoolID`, `SandboxID`, `ProjectID`, `Issuer`,
-`Scopes`) is the only request identity stored in context. `Issuer` records
+`IrohPeer`, `Scopes`, `Expires`) is the only request identity stored in
+context. `Issuer` records
 discobot for an asserted person or the configured OIDC issuer URL for a
 workload. `Asserted()` identifies the discobot user case. Use `WithPrincipal`,
 `PrincipalFromContext`, and `UserID` to read or write it. `WithPrincipal` trims fields and de-duplicates scopes.

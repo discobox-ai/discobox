@@ -60,7 +60,7 @@ func TestTheEndpointActsAsItsCaller(t *testing.T) {
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), principal)))
 		})
 	})
-	New(t.Context(), boxes).RegisterRoutes(router)
+	New(t.Context(), boxes, newMembers("proj_a", "usr_a")).RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	endpoint := server.URL + "/rex/proj_a"
