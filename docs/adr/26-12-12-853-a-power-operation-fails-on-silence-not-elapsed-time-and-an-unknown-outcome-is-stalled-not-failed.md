@@ -27,9 +27,9 @@
   [26-11-07-306](26-11-07-306-initial-pool-bootstrap-waits-on-work-evidence.md)
   §2, a pool's bootstrap judged by a silence budget renewed by work
   evidence, with a fixed deadline for an operation that cannot report
-  movement, whose shape this takes. PR #2420, the bounds on a start's
-  placement, whose heartbeat and progress-counted copy are this rule's first
-  silence windows (§2).
+  movement, whose shape this takes. PR #2420, merged as `3dd31b2bd`, the
+  bounds on a start's placement, whose apply and imported-tree copy are this
+  rule's first silence windows, with its 2-hour ceiling (§2).
 
 ## Context
 
@@ -107,7 +107,7 @@ wake, an ensure-running or a stop outside those writes no lifecycle state
     `ErrNoContainer`, `ErrArchived`, an image that is not available, a
     harness fence, a recorded `GuestRepairNeeded`.
 - **Stalled.** The outcome is not known. The pool agent answers it for:
-  - a step whose window ran out (§2), or the operation's ceiling, other
+  - a step whose window or ceiling ran out (§2), other
     than the sandbox agent's wait above;
   - a call to the provider's API that timed out or failed in transport,
     such as #2319's `archil: GET /api/sandboxes … context deadline exceeded`,
@@ -117,15 +117,24 @@ wake, an ensure-running or a stop outside those writes no lifecycle state
     `machine.ErrUnreachable` for a guest operation, read through the
     sentinels as the server already reads them
     (`server/providers/discovm/poolmachine.go:1158-1183`);
-  - a stop whose machine then reads anything other than stopped. The agent
-    reads the state and doesn't match disco-vm's "may still be running"
-    string;
+  - a stop whose driver call failed, unless the error is one of the
+    refusals above, whatever a state read then says. Archil folds a sandbox
+    stuck in `stopping`, and every status but running and paused, into
+    stopped (vm `archil.go:801-816`), so on archil a read
+    of stopped proves nothing. boxd and hcs are treated the same until #2476
+    names a driver whose read reports stopped only for a stopped machine. On
+    such a driver, and for a Docker container, whose state is the daemon's,
+    a failed stop whose machine then reads stopped succeeded. The agent
+    doesn't match disco-vm's "may still be running" string;
   - a guest that stopped answering;
   - `machine.ErrExists`, which ADR 26-12-09-772 §2 answers by removing the
     machine for the next create to make;
   - an operation its request's end actually cut: a stop or removal
     abandoned under 430 §1, and, until ADR 825 is implemented, any other
-    operation but the resume, which already runs on past its request. Its
+    operation, but not the parts that already run on past their request:
+    the resume, and a start's wait for its sandbox agent and the delivery of
+    its config after the boot (`finishBoot`, `pool-agent/sandboxruntime/power.go:873-906`).
+    A request that ends during those cuts nothing. Its
     caller has gone and reads no answer. Under 825 an operation that
     outlives its caller's wait is not cut, and has no outcome until it
     ends.
@@ -149,14 +158,14 @@ exits mean the init is lost is #2443's decision.
 
 Each step of a power operation has a window. A step with a signal that moves
 while it works has a **silence window**, which every movement renews. A step
-with no such signal has a **fixed window**, which nothing renews. The whole
-operation has a **ceiling**.
+with no such signal has a **fixed window**, which nothing renews. A step
+with a silence window also has a **ceiling**.
 
 | Bound | Default | Applies to |
 | --- | --- | --- |
 | Silence window | 5 minutes | A step with a signal that moves. |
 | Fixed window | the step's bound today | Every other step. |
-| Operation ceiling | 2 hours | The whole operation, however its signals move. It catches a signal that keeps moving without real progress, such as a heartbeat a box can echo. |
+| Ceiling | 2 hours | A step with a silence window, however its signal moves. It catches a signal that keeps moving without real progress, such as a heartbeat a box can echo. A step with a fixed window needs none, and no operation gets an overall cut it doesn't have today: a create and a Docker pull keep no bound of their own until #2476 gives their steps one, as ADR 825 §4 also has it. |
 
 Each window, and the ceiling, can be overridden per pool, since how slow is
 normal depends on the provider. The pool agent alone sees the signals, the
@@ -170,10 +179,13 @@ movement.
 
 **Which step watches which signal, on which driver, is #2476's.** Until that
 ADR is accepted, every step keeps the bound it has today as its fixed
-window, and the only silence windows are the ones PR #2420 already has: the
-apply's heartbeat, which counts each time it arrives, and the imported tree's
-copy, counted in bytes. So this ADR changes what an expiry means (stalled,
-§1), not when one happens, and adds the ceiling to those two steps.
+window, and the only silence windows are the ones PR #2420 (merged as
+`3dd31b2bd`) already has, with its 2-hour ceiling (`placeApplyCeiling`): the
+apply, and the imported tree's copy, counted in bytes. The apply's window is
+renewed by any output, which the rule above wouldn't count. That is the
+interim exception, until #2476 decides the apply's signal. So this ADR
+changes what an expiry means (stalled, §1), not when one happens, and adds
+no bound.
 
 **What a stalled step does with the power lock is #2477's.** Until that ADR
 is accepted, a stalled step returns as a failed one does today, and lets go
@@ -187,18 +199,18 @@ today, and are not under this ADR.
 The provider maps `operation-stalled` to a new sentinel,
 `sandbox.ErrPoolOperationStalled`, before it maps any other 503 to
 `ErrPoolNotReachable` (`server/providers/poolruntime/agent_client.go:1425`).
-It doesn't wrap `ErrPoolNotReachable`: the pool answered, and the
-pool-host ceiling must not start. Each site that handles
+It doesn't wrap `ErrPoolNotReachable`: the pool answered, so nothing that
+waits for a pool to come back online runs. Each site that handles
 `ErrPoolNotReachable` handles it as stated:
 
 | Site | On `ErrPoolOperationStalled` |
 | --- | --- |
 | A create (`reconciler.go:341-346`) | §4: unsettled, recorded, retried with backoff |
 | A teardown (`teardownNotAnswered`, `archive.go:165`) | not answered, as for a pool that didn't answer, and recorded (§4) |
-| A wake (`power_reconcile.go:308`) | keeps its wake, with backoff |
+| A wake (`power_reconcile.go:281-310`) | spends its wake, as ADR 26-11-15-829 §1 spends it on any start the pool answered. The stall is on `powerOperation` (§5), and the box's next use starts it. Keeping the wake would retry a start that stalls every time, for ever |
 | Start on use (`use.go:64`) and an explicit start or restart (`runtimeRefusal`, `service.go:1322`) | "try again shortly", with the stall's message |
 | A request-run repair or harness change (`waitingOnPool`, `service.go:1161-1180`) | 409, saying it goes on in the background, with the stall's message |
-| The attach wait (`attach_wait.go:261`, `:271`), and the gate that decides whether an action's wait goes on (`sandboxCanBecomeReachable`, `attach_wait.go:422-438`) | the gate accepts it, as it accepts `ErrPoolNotReachable`, so an action's wait goes on. The wait reports the stall's message, not "waiting for the pool to come online", and asks again no sooner than every 10 seconds. The pool's answer isn't progress, so the wait's own stall budget runs |
+| The attach wait (`attach_wait.go:261`, `:271`), and the gate that decides whether an action's wait goes on (`sandboxCanBecomeReachable`, `attach_wait.go:422-438`) | the gate accepts it, as it accepts `ErrPoolNotReachable`, so an action's wait goes on, for at most `sandboxPoolHostWaitCeiling` (5 minutes) from its first stalled answer, a clock of its own that no answer or progress renews, then ends with the stall's message. Each pass's start publishes a phase (`publishSandboxPhase`, `pool-agent/sandboxruntime/machinepower.go:614`) that moves the progress the stall budget reads, so the budget can't bound this wait, for the reason `sandboxPoolHostWaitCeiling` gives (`attach_wait.go:52-62`). The wait reports the stall's message, not "waiting for the pool to come online", and asks again no sooner than every 10 seconds |
 
 A server from before this ADR maps `operation-stalled` to
 `ErrPoolNotReachable`. It then treats a stalled teardown as not answered,
@@ -252,7 +264,7 @@ answered and records the stall the same way. The box stays `repairing` or
 and records the stall's message as its `DeleteError`.
 
 **The 2-hour settle.** A create or teardown whose generation still stalls 2
-hours after `stalled_since`, the pool's operation ceiling (§2), is settled
+hours after `stalled_since`, the length of the pool's ceiling (§2), is settled
 as an answered error would be: a create or repair `failed`, an archive
 `failed`, with the last stall's message. That is the box that never came to
 life, and the teardown that never took. "Came up" means the generation's
@@ -264,9 +276,11 @@ whichever runs out first settles the generation.
 
 ### 5. Where the pool reports a power operation
 
-A power operation in flight or stalled, create included, is reported on the
-state report as `powerOperation`: its kind, its step, when it began, when its
-signals last moved, its outcome (`running` or `stalled`) and its message. An
+A power operation in flight or stalled is reported on the state report as
+`powerOperation`: its kind, its step, when it began, when its signals last
+moved, its outcome (`running` or `stalled`) and its message. A create is
+reported while it is in flight. Its record clears when it ends, stalled or
+not, since a create's stall is the reconciler's (§4). An
 operation its request's end cut (§1) is reported `stalled`, with a message
 naming the step it was cut at. Under 825, one that outlives its caller's wait
 stays `running` until it ends. It is stored in a new column,
@@ -275,31 +289,43 @@ is `runtime_state`'s (0034 §2).
 
 - **Sending.** The agent sends a change of step or outcome at once, and the
   time of the last movement at most every 30 seconds.
-- **Clearing.** An operation's end clears its in-flight record in the next
-  report, delta or complete: a succeeded or failed operation leaves none. A
-  stall stays until the next power operation on the box begins, or until a
-  report after the stall shows the box reaching what the stalled operation
-  was for. For a start, restart, ensure-running or resume, that is the
-  sandbox agent answering, not `running`, which a machine reads before its
-  placement is done. For a stop, it is `stopped`. A create's stall is the
-  reconciler's (§4), and clears with its columns. A complete sync that
-  carries no `powerOperation`, which is what follows an agent restart or
-  handover, clears an in-flight one and keeps a stall.
+- **Clearing.** The pool agent clears a record, and the report carries it:
+  `ApplySandboxStateReports` only applies what it is sent. An operation's
+  end clears its in-flight record in the next report, delta or complete: a
+  succeeded or failed operation leaves none. A stall stays until the next
+  power operation on the box begins, or until the agent, which keeps
+  watching the box, sees what the stalled operation was for and sends
+  `powerOperation` with outcome `resolved`, which the store applies as
+  clearing the column. For a start, restart, ensure-running or resume, that
+  is the sandbox agent answering the pool's status poll, not `running`, which
+  a machine reads before its placement is done. For a stop, it is the
+  machine read stopped, on a driver whose read can say so (§1). A complete
+  sync that carries no `powerOperation`, which is what follows an agent
+  restart or handover, clears an in-flight one and keeps a stall.
 - **Reading.** `RuntimeMessage` serves a stall's message after every other
   message, so the box shows it with its display state unchanged. It isn't
   served, nor carried in an event, once the box is archived or deleted, as
   no other observation is past that point (`store/REVIEW.md`).
-- **Events.** A change of step or outcome is projected into the sandbox event
-  stream. The last-movement time is not, and is left out of the comparison
-  that decides whether a report makes an event.
+- **Events.** `power_operation` joins `sandboxEventColumns` and
+  `sandboxOmittedColumns`, as §4's columns do. The event gains
+  `powerOperation` with its kind, outcome and message only. A change of
+  outcome makes a `sandbox.updated` event. A change of step or of the
+  last-movement time doesn't, as a provisioning phase makes none today, so
+  the stream doesn't carry every step of every box. The field is dropped
+  past the archive intent, as `store/REVIEW.md` requires of every
+  observation.
 - **The box's words.** A step's detail that comes from the box, such as the
   apply's heartbeat naming its step, is bounded to 256 bytes and escaped, and
   shown as the box's word, as ADR 26-11-24-336 §6 has it for `progress`.
 - **Compatibility.** `PoolSandboxState` admits no unknown field
   (`api/openapi/server.yaml:8132-8133`), so a server from before this ADR
-  refuses a report that carries one. The server accepts `powerOperation` one
-  release before pool agents send it. The two land as separate changes, the
-  agent's in the release after the server's.
+  refuses a report that carries one, and the agent drops a refused batch.
+  The server accepts `powerOperation` one release before pool agents send
+  it, the agent's change landing in the release after the server's. A
+  rolling upgrade across the two must pass through the accepting release:
+  `server/DESIGN.md` "Several Servers on One Database", which allows one
+  between any two releases that both lease, says so in the implementing
+  change.
 
 This amends 0034 §7, which removed `PoolSandboxState.error` and decided that
 a reported error is not recorded. That error claimed to say why a sandbox
@@ -321,7 +347,7 @@ wait's deadline, and the budget sent (248 §3) are not changed. Under ADR
 26-12-12-825 they bound how long a call waits, not how long a start,
 restart, ensure-running or create runs. A call whose wait ends while the
 operation runs is answered `operation-running` (825 §3), and its retry joins
-the operation. That operation is bounded by this ADR's windows and ceiling.
+the operation. That operation is bounded by its steps' windows (§2).
 A call queued on the power lock ends with its request, as today, so nothing
 it would have done runs later and lands out of order.
 
@@ -332,12 +358,12 @@ so that its stall is answered as a stall and not as `call-budget-spent`, is
 and records no stall.
 
 Until 825 is implemented, the request's end ends every operation but the
-resume. An explicit start and an action's ensure-running are then cut at the
+parts §1 names that run on past it. An explicit start and an action's ensure-running are then cut at the
 attach wait's deadline, a wake's start and a restart at 30 minutes. From the
 release whose agents send `powerOperation` (§5), such a cut is reported there
-as stalled, and the row records nothing else. Before that release a cut is
-recorded nowhere, as today. The create carries no budget, so its bound is
-this ADR's windows and ceiling.
+as stalled, and the row records nothing else, except while a start's
+detached parts run on (§1). Before that release a cut is recorded nowhere, as
+today. The create carries no budget, so its bound is its steps' windows.
 
 ### 7. Repair on use still keys on `failed`
 
@@ -413,11 +439,12 @@ box settled `failed` is repaired on use: a failed outcome (§1), or the
   (772), for up to 2 hours. Today it settles `failed` after one attempt. A
   pool whose provider is down for longer than its creates can wait lowers
   the ceiling, and with it the settle, through §2's override.
-- A create's reconcile slot is held for as long as its create keeps moving,
-  up to 2 hours per attempt, since the create has no server bound. With
+- A create's reconcile slot is held for as long as its create runs, as
+  today, since the create has no server bound and this ADR adds none. With
   825 a retry joins it rather than running it again. One slow pool can fill
   the `sandbox` slots for that long (248's Deferred per-pool cap).
-- An operation whose apply keeps heartbeating can run for up to 2 hours.
+- An apply that keeps writing output can run for up to 2 hours, as it can
+  since #2420.
   Credential and policy updates that still take the power lock wait behind
   it for that long, and a box that echoes the heartbeat can cause that.
 
