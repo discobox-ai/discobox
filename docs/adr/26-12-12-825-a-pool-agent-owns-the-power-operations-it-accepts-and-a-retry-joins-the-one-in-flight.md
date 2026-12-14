@@ -1,8 +1,8 @@
 # 26-12-12-825 — A pool agent owns the power operations it accepts, and a retry joins the one in flight
 
-- **Status**: Proposed, to be accepted together with 26-12-12-853 (#2444,
-  Proposed in [PR #2447](https://github.com/discobox-ai/discobox/pull/2447))
-  and implemented with it or after it. 853 decides a power operation's
+- **Status**: Proposed. To be implemented with 26-12-12-853 (#2444,
+  [PR #2447](https://github.com/discobox-ai/discobox/pull/2447)) or after
+  it, never before (§4). 853 decides a power operation's
   outcomes, succeeded, failed or stalled, and bounds each of its steps. This
   ADR lets an operation outlive the server's wait, and answers that wait
   `operation-running`, as 853 §6 relies on (§3). Narrows
