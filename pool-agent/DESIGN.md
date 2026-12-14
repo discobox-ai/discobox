@@ -2902,8 +2902,12 @@ provider credential
   command the caller names; followed, it ends with the build. A key with no
   build under way reads what its failure kept.
 - **Exec** (`GET .../snapshot-builds/{key}/exec`, scope
-  `snapshot-build:exec`): a WebSocket of execstream frames to a command, or a
-  login shell on a terminal, started through the guest. The first marks the
+  `snapshot-build:exec`): a WebSocket of execstream frames to a command over
+  pipes, or, for a login shell or `tty=true`, to the box's own agent run as
+  the console helper (`agentlayer.ConsolePTYCommand`, which makes the pty):
+  the guest's exec has no terminal, so a terminal's frames are relayed
+  unread both ways and the route writes an `Exit` only when the helper wrote
+  none (it never ran, or the build ended under it). The first marks the
   build opened, under the lock its end takes, and an opened build ends with
   `errSnapshotOpened`: not committed, no failure record and no kept logs,
   whatever its command's outcome, and the next create asks again. Whatever

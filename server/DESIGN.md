@@ -264,7 +264,9 @@ which alone holds a build's box on every runtime
   flushed, closing it when the client leaves.
 - `exec` accepts the client's WebSocket, then dials the pool agent's with a
   `snapshot-build:exec` token (`DialSnapshotBuildExec`) and copies frame bytes
-  both ways unread. Its query is the console's. A refusal is an error frame.
+  both ways unread. Its query is the console's: no command, or `tty=true`, is a
+  terminal (`Terminal` in `ConsoleOptions`), which the pool agent makes with the
+  box's own agent. A refusal is an error frame.
 - An agent too old for the routes answers the router's text/plain 404, which
   becomes a 409 about the pool, not a missing build.
 - Authorization is `ProjectAuthorizer`, as the console's. Neither has a

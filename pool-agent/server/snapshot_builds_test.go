@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/vm/pkg/machine"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
@@ -54,7 +56,6 @@ type echoProcess struct {
 
 func (p *echoProcess) Write(b []byte) (int, error) { return p.in.Write(b) }
 func (p *echoProcess) CloseStdin() error           { return p.in.Close() }
-func (p *echoProcess) Resize(uint16, uint16) error { return nil }
 func (p *echoProcess) Close() error {
 	_ = p.in.CloseWithError(io.ErrClosedPipe)
 	return p.out.Close()
@@ -173,7 +174,7 @@ func TestAnExecIntoASnapshotBuildCarriesFramesWithItsScope(t *testing.T) {
 	if out.String() != "hello" || exit.Status != "exited" || exit.ExitCode == nil || *exit.ExitCode != 3 {
 		t.Fatalf("output %q, exit %+v", out.String(), exit)
 	}
-	if strings.Join(runtime.exec.Argv, " ") != "cat -u" || runtime.exec.TTY {
+	if strings.Join(runtime.exec.Argv, " ") != "cat -u" {
 		t.Fatalf("the runtime ran %+v", runtime.exec)
 	}
 
@@ -206,11 +207,14 @@ func TestAnExecIntoASnapshotBuildEndsWithTheBuild(t *testing.T) {
 	if err := frame.Write(conn, frame.Input, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if next, err := frame.Read(conn); err != nil || next.Type != frame.Stdout {
-		t.Fatalf("first frame %d %v", next.Type, err)
+	// The box's console helper is what runs, and its frames and the
+	// caller's are relayed unread: the echo hands the Input frame back as it
+	// was written.
+	if next, err := frame.Read(conn); err != nil || next.Type != frame.Input || string(next.Payload) != "x" {
+		t.Fatalf("first frame %d %q %v", next.Type, next.Payload, err)
 	}
-	if !runtime.exec.TTY || runtime.exec.Rows != 24 || runtime.exec.Cols != 80 || len(runtime.exec.Argv) == 0 {
-		t.Fatalf("the runtime ran %+v, want a shell on a 24x80 terminal", runtime.exec)
+	if want := agentlayer.ConsolePTYArgs(agentlayer.AgentPath, 24, 80, nil); !slices.Equal(runtime.exec.Argv, want) {
+		t.Fatalf("the runtime ran %q, want the console helper %q on a 24x80 terminal", runtime.exec.Argv, want)
 	}
 	runtime.end()
 	for {

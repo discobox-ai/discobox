@@ -1,17 +1,22 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
@@ -22,10 +27,6 @@ import (
 // which keeps its result from being committed (§5). The server forwards both
 // from its admin routes; neither is in the generated API, since each is an
 // unbounded stream.
-
-// snapshotBuildShell is what an exec with no command runs: the box's login
-// shell, bash where the base has it.
-var snapshotBuildShell = []string{"/bin/sh", "-c", `if command -v bash >/dev/null 2>&1; then exec bash -l; fi; exec sh -l`}
 
 func registerSnapshotBuildRoutes(router chi.Router, service *sandboxService) {
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/snapshot-builds/{key}/logs", service.snapshotBuildLogsHandler())
@@ -82,8 +83,12 @@ func (s *startedWriter) Write(p []byte) (int, error) {
 // snapshotBuildExecHandler runs a command, or a shell, in a build's box over
 // a WebSocket carrying execstream frames, as `admin pool console` does:
 // `command` (repeated) is its argv, none a login shell on a terminal, and
-// `tty` asks for a terminal of `rows` by `cols`. The session ends when the command exits, the caller leaves, or the
-// build ends.
+// `tty` asks for the command on a terminal of `rows` by `cols`. A command
+// runs over pipes, stdout and stderr apart. A terminal is the box's own agent
+// run as the console helper (`agentlayer.ConsolePTYCommand`), which makes the
+// pty and speaks frames over its pipes: they are relayed unread both ways,
+// since the guest's exec has no terminal of its own. The session ends when the
+// command exits, the caller leaves, or the build ends.
 func (s *sandboxService) snapshotBuildExecHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if err := s.authorizeTree(r, ScopeSnapshotBuildExec); err != nil {
@@ -91,11 +96,11 @@ func (s *sandboxService) snapshotBuildExecHandler() http.Handler {
 			return
 		}
 		query := r.URL.Query()
-		req := machine.ExecRequest{Argv: query["command"], TTY: query.Get("tty") == "true", Rows: dimension(query.Get("rows")), Cols: dimension(query.Get("cols"))}
-		command := len(req.Argv) > 0
-		if !command {
-			// A shell is a terminal, as a console's is.
-			req.Argv, req.TTY = snapshotBuildShell, true
+		argv := query["command"]
+		terminal := query.Get("tty") == "true" || len(argv) == 0
+		req := machine.ExecRequest{Argv: argv}
+		if terminal {
+			req.Argv = agentlayer.ConsolePTYArgs(agentlayer.AgentPath, int(dimension(query.Get("rows"))), int(dimension(query.Get("cols"))), argv)
 		}
 		socket, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -110,17 +115,20 @@ func (s *sandboxService) snapshotBuildExecHandler() http.Handler {
 			return
 		}
 		defer process.Close()
-		pumpSnapshotBuildExec(ended, process, conn, req.TTY)
+		pumpSnapshotBuildExec(ended, process, conn, terminal)
 	})
 }
 
 // pumpSnapshotBuildExec moves frames between conn and process until the
 // process exits, the caller leaves, or ended does, then reports how the
-// session ended.
-func pumpSnapshotBuildExec(ended context.Context, process machine.Process, conn net.Conn, tty bool) {
+// session ended. A terminal's process is the console helper: its frames and
+// the caller's are relayed unread, and the session's own Exit is written only
+// when the helper wrote none (it never ran, or the build ended under it).
+func pumpSnapshotBuildExec(ended context.Context, process machine.Process, conn net.Conn, terminal bool) {
 	stop := context.AfterFunc(ended, func() { _ = process.Close() })
 	defer stop()
 	var writeMu sync.Mutex
+	var written int
 	writeFrame := func(kind byte, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
@@ -136,31 +144,54 @@ func pumpSnapshotBuildExec(ended context.Context, process machine.Process, conn 
 				_ = process.Close()
 				return
 			}
+			if terminal {
+				// The helper reads the caller's frames itself.
+				if err := frame.Write(process, next.Type, next.Payload); err != nil {
+					return
+				}
+				continue
+			}
 			switch next.Type {
 			case frame.Input:
 				if _, err := process.Write(next.Payload); err != nil {
 					return
 				}
-			case frame.Resize:
-				if size, err := frame.DecodeResize(next.Payload); err == nil {
-					_ = process.Resize(size.Rows, size.Cols)
-				}
 			case frame.CloseInput:
-				// A terminal has no end of input: its session ends when its
-				// process does.
-				if !tty {
-					_ = process.CloseStdin()
-				}
+				_ = process.CloseStdin()
+			case frame.Signal:
+				_ = process.Close()
 			}
 		}
 	}()
-	code, err := process.Wait(&frameWriter{kind: frame.Stdout, write: writeFrame}, &frameWriter{kind: frame.Stderr, write: writeFrame})
+	var stdout, stderr io.Writer = &frameWriter{kind: frame.Stdout, write: writeFrame}, &frameWriter{kind: frame.Stderr, write: writeFrame}
+	var helperErr bytes.Buffer
+	if terminal {
+		// The helper's stdout is already frames; its stderr is its own account of why
+		// it could not start.
+		stdout = &relayWriter{write: func(p []byte) (int, error) {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			written += len(p)
+			return conn.Write(p)
+		}}
+		stderr = &helperErr
+	}
+	code, err := process.Wait(stdout, stderr)
 	var payload []byte
 	switch {
 	case ended.Err() != nil:
 		payload, _ = frame.EncodeExit("failed", nil, "the snapshot build ended, and its box with it")
 	case err != nil:
 		payload, _ = frame.EncodeExit("failed", nil, err.Error())
+	case terminal && written == 0:
+		// A helper that wrote nothing never ran: say why.
+		reason := strings.TrimSpace(helperErr.String())
+		if reason == "" {
+			reason = fmt.Sprintf("the box's agent could not open a terminal (exit status %d)", code)
+		}
+		payload, _ = frame.EncodeExit("failed", nil, reason)
+	case terminal:
+		// The helper's own Exit frame ended the session.
 	default:
 		exitCode := int64(code)
 		payload, _ = frame.EncodeExit("exited", &exitCode, "")
@@ -171,6 +202,11 @@ func pumpSnapshotBuildExec(ended context.Context, process machine.Process, conn 
 	_ = conn.Close()
 	<-done
 }
+
+// relayWriter passes each write to write.
+type relayWriter struct{ write func([]byte) (int, error) }
+
+func (r *relayWriter) Write(p []byte) (int, error) { return r.write(p) }
 
 // frameWriter writes each write as one frame of kind.
 type frameWriter struct {
