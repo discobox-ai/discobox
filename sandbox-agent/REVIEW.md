@@ -906,6 +906,14 @@ user waits on every single start.
   boot must not assert it again. Both sides asserting produced two full walks of
   the same inodes, in opposite directions, on every start.
 
+- **A scan the store runs at open over a table with no retention is stamped
+  in `agent_state`.** The agent opens its store on every boot and wake, and
+  `harness_hook_logs` only grows. `backfillCanonicalHookEvents`,
+  `purgeDeletedExecRecords` and `rewriteTimesUTC` each run until their stamp is
+  written, then cost one indexed read. A stamp means a row an older agent
+  writes after it, on a rollback, is not reached; say so where the stamp is
+  set, as `rewriteTimesUTC` does.
+
 ## Personalities
 
 - **Every package init the agent links is paid by every `runc` and `docker`

@@ -84,6 +84,9 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	if err := s.write.WithContext(ctx).AutoMigrate(&AgentState{}, &ResourceSnapshot{}, &HarnessHookLog{}, &ExecState{}, &ExecEvent{}, &ExecRecord{}, &ExecLogChunk{}); err != nil {
 		return nil, fmt.Errorf("migrate sandbox-agent store: %w", err)
 	}
+	if err := s.rewriteTimesUTC(ctx); err != nil {
+		return nil, fmt.Errorf("migrate sandbox-agent store: %w", err)
+	}
 	if err := s.purgeDeletedExecRecords(ctx); err != nil {
 		return nil, fmt.Errorf("migrate sandbox-agent store: %w", err)
 	}
@@ -144,6 +147,37 @@ func (s *Store) backfillCanonicalHookEvents(ctx context.Context) error {
 	// Stamped after the fill, so an interrupted run is simply run again.
 	return s.write.WithContext(ctx).Save(&AgentState{
 		Key: canonicalHookEventsBackfilledKey, Value: version, UpdatedAt: time.Now().UTC(),
+	}).Error
+}
+
+const timesRewrittenUTCKey = "times_rewritten_utc"
+
+// rewriteTimesUTC rewrites the times an agent stored before its pools bound
+// times in UTC (discobox-ai/discobox#2440), before anything compares one.
+// An update sets UpdatedAt from GORM's NowFunc, the local clock, over the
+// UTC time the store passed, so an agent in a zone other than UTC stored it
+// with its own offset, and SQLite compares times as text. This agent's pools
+// bind every time as UTC text, so it never writes one.
+//
+// It is stamped, as backfillCanonicalHookEvents is: the rewrite scans every
+// time column, and harness_hook_logs has no retention. The stamp accepts one
+// gap: an older agent run against this store after the stamp, on a rollback,
+// writes local offsets again, and they stay: for good in a table with no
+// retention, such as agent_state or harness_hook_logs.
+func (s *Store) rewriteTimesUTC(ctx context.Context) error {
+	err := s.write.WithContext(ctx).Where("key = ?", timesRewrittenUTCKey).Take(&AgentState{}).Error
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, gorm.ErrRecordNotFound):
+		return err
+	}
+	if _, err := s.pools.RewriteTimesUTC(ctx); err != nil {
+		return err
+	}
+	// Stamped after the rewrite, so an interrupted run is simply run again.
+	return s.write.WithContext(ctx).Save(&AgentState{
+		Key: timesRewrittenUTCKey, Value: "1", UpdatedAt: time.Now().UTC(),
 	}).Error
 }
 
