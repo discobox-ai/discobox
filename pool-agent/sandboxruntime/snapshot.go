@@ -743,7 +743,7 @@ func (r *sandboxCore) runSnapshotCommand(ctx context.Context, build *snapshotBui
 	}
 	// A failure's logs are kept while its box is still up to copy them from.
 	// A build that ran out its time is the failure they are kept for; only a
-	// cancelled one (the pool stopping) has nothing to copy them with.
+	// canceled one (the pool stopping) has nothing to copy them with.
 	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 		if keepErr := r.keepSnapshotLogs(context.WithoutCancel(ctx), key, guest); keepErr != nil {
 			slog.Warn("keep a failed snapshot build's logs", "snapshot", key, "error", keepErr)
