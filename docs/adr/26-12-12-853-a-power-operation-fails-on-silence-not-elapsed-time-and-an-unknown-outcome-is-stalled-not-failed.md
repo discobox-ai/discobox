@@ -324,18 +324,34 @@ is `runtime_state`'s (0034 §2).
   A delta carries the records that changed, a dropped one as an entry with
   no operation.
 - **A lost delta.** A state delta is best-effort and a failed post is
-  dropped (`statereport.go:103-105`). A record is not: the agent keeps the
-  set of sandboxes whose record changed since its last accepted post, and
-  every tick sends their current records again, as a delta, until one is
-  accepted. It doesn't wait for the complete sync, which neither runtime
-  sends while its listing fails (`machine.go:2623-2627`,
-  `statereport.go:298-305`), and a provider outage is when stalls come.
-- **Ordering.** `power_operation` has a watermark of its own, the boot,
-  sequence and time of the batch that last wrote it, compared by
-  `acceptSandboxStateReport`'s rule: sequence within one boot, time across
-  boots. A batch that clears the record keeps its watermark, so a delayed
-  delta can't bring back a record a later batch dropped. It is apart from
-  `runtime_state`'s, since a delta can carry either list alone.
+  dropped (`statereport.go:103-105`). A record is not. Each sandbox's
+  record has a change count, which every change to it raises. The agent
+  keeps a re-send set of sandboxes, each with the count it must see
+  accepted. A sandbox leaves the set only when a post that carried its
+  record at that count or a later one is accepted. A post built before the
+  change, a progress post, or a delta of `states` alone takes nothing out
+  of it, as `pool-agent/REVIEW.md` "A tick's list does not undo a newer
+  start or stop" has it for the state list. Every 10 seconds, on a ticker
+  of its own that reads nothing from the provider, the agent sends the
+  set's current records again, as a delta, until each is accepted. The
+  machine runtime's state poll (`machineStatePollInterval`) would do. The
+  Docker runtime has no such tick, only its 60-second sync and its event
+  stream (`statereport.go:291`), so it gains one. Neither waits for the
+  complete sync, which neither runtime sends while its listing fails
+  (`machine.go:2623-2627`, `statereport.go:298-305`), and a provider
+  outage is when stalls come.
+- **Ordering.** `power_operation` has a watermark of its own, in three new
+  columns, `power_operation_report_boot`, `power_operation_report_seq` and
+  `power_operation_reported_at`, compared by `acceptSandboxStateReport`'s
+  rule: sequence within one boot, time across boots. Every accepted batch
+  that covers the sandbox stamps it, whether or not the record changed, as
+  every accepted report stamps `runtime_state`'s
+  (`sandbox_state_reports.go:167-171`). A complete sync covers every
+  sandbox of the pool, and a delta covers the sandboxes in its
+  `powerOperations`. A batch that clears the record stamps it too, so a
+  delayed delta can't bring back a record a later batch dropped or left
+  unchanged. It is apart from `runtime_state`'s, since a delta can carry
+  either list alone.
 - **The store's pass.** A delta's rows are the union of the sandboxes in
   `states` and in `powerOperations`, read and locked together in one ID
   order (`listSandboxesForStateReport`). The list's pass skips a box whose
@@ -359,8 +375,12 @@ is `runtime_state`'s (0034 §2).
   beside its other per-sandbox records, and a restarted agent reads it back
   and reports it, so a stall outlives the restart that every server upgrade
   makes. An in-flight record isn't kept: on a restart the operation ended
-  with the agent, and the restarted agent's first complete sync carries
-  none.
+  with the agent. The re-send set is in memory and a restart loses it, so
+  a restarted agent seeds it with every sandbox whose tree is on the host,
+  each with its read-back stall or with no operation. That is a local
+  read, with no provider call, so a restart during a provider outage
+  reports the read-back stalls, and clears the dead process's `running`
+  records, without waiting for a complete sync.
 - **Across a handover.** Only the active agent reports (`pool-agent/DESIGN.md`
   "Handing Over"). A draining agent's state loop ends with `untilDrained`
   (`pool-agent/agent.go:723`), but it finishes the operations it accepted,
@@ -369,7 +389,8 @@ is `runtime_state`'s (0034 §2).
   cleared while one may still run. A stall the draining agent hits is
   written to the host and reported by the next agent that starts and reads
   it back. Reporting them is deferred (Deferred, "An operation's outcome
-  across a handover"); it hits every archil agent upgrade.
+  across a handover"); it hits every archil agent upgrade made while an
+  operation is in flight.
 - **Reading.** `RuntimeMessage` serves a stall's message after every other
   message, so the box shows it with its display state unchanged. Past the
   archive intent it isn't served, and the event's `errorMessage`, which is
@@ -379,8 +400,11 @@ is `runtime_state`'s (0034 §2).
   clears `power_operation` with `runtime_state`, and its gate, today
   `sandbox.RuntimeState != ""` (`:121`), widens to a box that holds only a
   record, so an unarchive doesn't bring an old stall back.
-- **Events.** `power_operation` joins `sandboxEventColumns` and
-  `sandboxOmittedColumns`, as §4's columns do. The event gains
+- **Events.** `power_operation` joins `sandboxEventColumns`. It and its
+  three watermark columns join `observedSandboxColumns`
+  (`server/internal/store/sandboxes.go:485-490`), and with them
+  `sandboxOmittedColumns`, so a slow load-modify-save never writes an
+  older record or watermark back. The event gains
   `powerOperation` with its kind, outcome and message only, so a change of
   step or of the last-movement time changes nothing the event compares and
   makes no event, as a provisioning phase makes none today. A change of
@@ -404,8 +428,21 @@ is `runtime_state`'s (0034 §2).
   (`api/openapi/server.yaml:7750-7751`), so a server from before this ADR
   refuses a batch that carries the list, and the agent drops a refused batch.
   Since the list is left out when the agent holds no record, only a batch
-  that carries one is refused, and only while a box has a power operation
-  in flight or stalled.
+  that carries one is refused. That is not brief: a stall record lasts
+  until the box's next operation ends and outlives restarts, and every
+  complete sync carries it, so one refused record refuses the pool's
+  complete syncs, and its runtime state stops healing, for as long as the
+  record is held. The owner kept records on the complete sync (2026-12-14,
+  on #2447), so a record must not be refused for its values:
+  - `kind` and `step` are plain strings, not enums. The server stores and
+    shows them and never branches on them, so #2476's new steps and a new
+    kind need no staging.
+  - `outcome` is a closed enum, `running` or `stalled`. A new value, such
+    as one #2477 may add, goes through the same staging as the field: the
+    server accepts it one release before agents send it.
+  - `kind`, `step` and `message` each have a `maxLength` in the schema,
+    and the agent truncates each to it before it sends, as it bounds the
+    box's words above.
   The server accepts `powerOperations` one release before pool agents send
   it, the agent's change landing in the release after the server's. A
   rolling upgrade or rollback across the two must pass through the accepting
@@ -508,6 +545,12 @@ box settled `failed` is repaired on use: a failed outcome (§1), or the
 - **Retry a stalled teardown for ever**, as an unreachable pool's is. Today
   an archil stop that fails settles a repair or archive `failed`. Without
   the 2-hour settle, the same box would read `archiving` for ever.
+- **Records in a post of their own, with their own `complete` flag**, as
+  progress is (`pool-agent/agent.go:796-810`). A refused list would then
+  lose only records, never states. But it is a second sync with its own
+  ordering against the states batch, and §5's Compatibility keeps a record
+  from being refused for its values. The owner kept records on the
+  complete sync (2026-12-14, on #2447).
 - **Classify every unclassified error as stalled.** A new error shape would
   be retried for 2 hours before anyone saw it fail. Classifying at the
   source keeps today's behaviour for errors nobody has looked at.
