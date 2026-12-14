@@ -10,7 +10,7 @@ require (
 	github.com/containerd/errdefs v1.0.0
 	github.com/discobox-ai/discobox v0.0.0-00010101000000-000000000000
 	github.com/discobox-ai/vm v0.0.0-20261215203129-e649c547a40f
-	github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c
+	github.com/discobox-ai/x v0.0.0-20261214155242-a69ca81bd522
 	github.com/distribution/reference v0.6.0
 	github.com/dustin/go-humanize v1.0.1
 	github.com/fsnotify/fsnotify v1.10.1
