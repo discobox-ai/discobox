@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -188,7 +189,8 @@ func TestAnExecIntoASnapshotBuildCarriesFramesWithItsScope(t *testing.T) {
 	}
 }
 
-// A shell in a build ends when the build does, saying so.
+// A shell in a build ends when the build does; its stream is the helper's, so
+// the route adds no frame to it.
 func TestAnExecIntoASnapshotBuildEndsWithTheBuild(t *testing.T) {
 	runtime, router, sign := newSnapshotBuildRouter(t)
 	server := httptest.NewServer(router)
@@ -217,17 +219,40 @@ func TestAnExecIntoASnapshotBuildEndsWithTheBuild(t *testing.T) {
 		t.Fatalf("the runtime ran %q, want the console helper %q on a 24x80 terminal", runtime.exec.Argv, want)
 	}
 	runtime.end()
+	// The helper has written, so the route writes nothing of its own into its
+	// stream: the caller reads a stream that ended.
 	for {
 		next, err := frame.Read(conn)
 		if err != nil {
-			t.Fatal(err)
-		}
-		if next.Type == frame.Exit {
-			exit, _ := frame.DecodeExit(next.Payload)
-			if exit.Status != "failed" || !strings.Contains(exit.Error, "build ended") {
-				t.Fatalf("exit = %+v", exit)
-			}
 			return
 		}
+		if next.Type == frame.Exit || next.Type == frame.Error {
+			t.Fatalf("the route wrote %d %q into a helper's stream", next.Type, next.Payload)
+		}
+	}
+}
+
+// silentProcess is a console helper that exits 127 having written nothing: no
+// agent in the box.
+type silentProcess struct{ echoProcess }
+
+func (p *silentProcess) Wait(_, stderr io.Writer) (int, error) {
+	_, _ = io.WriteString(stderr, "sh: agent: not found\n\x1b[31mred\nsecond line")
+	return 127, nil
+}
+
+// A terminal whose helper never ran is answered with one Error frame saying
+// why, from the first line of its stderr, and nothing of the box's own
+// terminal text beyond it.
+func TestATerminalWhoseHelperNeverRanIsAnsweredWithTheReason(t *testing.T) {
+	ended, end := context.WithCancel(context.Background())
+	defer end()
+	server, client := net.Pipe()
+	defer client.Close()
+	reader, writer := io.Pipe()
+	go pumpSnapshotBuildExec(ended, &silentProcess{echoProcess{in: writer, out: reader}}, server, true)
+	next, err := frame.Read(client)
+	if err != nil || next.Type != frame.Error || !strings.Contains(string(next.Payload), "no agent") || strings.ContainsAny(string(next.Payload), "\x1b\n") {
+		t.Fatalf("frame %d %q %v", next.Type, next.Payload, err)
 	}
 }
