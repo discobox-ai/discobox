@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/discobox-ai/discobox/pkg/rexrelay"
 )
 
 // The terminal block calls behind execs.Manager's terminal methods (ADR
@@ -109,7 +111,7 @@ func (c *control) terminalMethod(ctx context.Context, session, block, name strin
 	if args == nil {
 		args = map[string]any{}
 	}
-	return c.call(ctx, TerminalCreator+"."+name, map[string]any{"session_id": session, "block_id": block, "args": args}, result)
+	return c.call(ctx, rexrelay.TerminalCreator+"."+name, map[string]any{"session_id": session, "block_id": block, "args": args}, result)
 }
 
 // childPID is the pid of the block's program, while it runs.

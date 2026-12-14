@@ -312,6 +312,14 @@ func reprovisionRoute(path string) bool {
 	return len(segments) == 6 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "reprovision"
 }
 
+// rexRoute is the box's Rex route, its control or data connection (ADR
+// 26-12-08-817 §9), told by its whole route.
+func rexRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 8 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" &&
+		segments[5] == "rex" && segments[6] == "api" && (segments[7] == "control" || segments[7] == "data")
+}
+
 // provisionLogsRoute is the provisioning log route, told by its whole route
 // like the reprovision route. Its scope is exec:read: reading the log is
 // reading a process's output (ADR 26-11-25-752 §5).
@@ -394,6 +402,11 @@ func requiredRequestScope(r *http.Request) string {
 	}
 	if r.Method == http.MethodPost && cacheClearRoute(routedPath(r)) {
 		return ScopeCacheClear
+	}
+	// The box's Rex route reads and types into the box's terminals, and is
+	// gated as attaching to one is (ADR 26-12-08-817 §9).
+	if r.Method == http.MethodGet && rexRoute(routedPath(r)) {
+		return ScopeExecWrite
 	}
 	// Running the box's provisioning again acts in it as starting an exec
 	// does, and is gated the same way (ADR 26-11-11-560 §5).

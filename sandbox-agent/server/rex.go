@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"runtime"
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
@@ -47,5 +48,20 @@ func newRexRuntime(cfg Config, manager func() *execs.Manager) *rexexec.Runtime {
 			return manager().AdoptRun(ctx, unit, pid)
 		},
 		Claimed: func(unit string) bool { return manager().RexClaims(unit) },
+		RecordInput: func(ctx context.Context, unit string, data []byte) {
+			manager().RecordRexInput(ctx, unit, data)
+		},
 	})
+}
+
+// serveRex serves one of the box's Rex routes from rex, or refuses it in a
+// box with none.
+func serveRex(rex *rexexec.Runtime, serve func(*rexexec.Runtime, http.ResponseWriter, *http.Request)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if rex == nil {
+			http.Error(w, "Rex is not running in this discobox", http.StatusServiceUnavailable)
+			return
+		}
+		serve(rex, w, r)
+	}
 }

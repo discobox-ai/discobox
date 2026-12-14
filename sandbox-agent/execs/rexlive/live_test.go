@@ -43,6 +43,7 @@ func TestMain(m *testing.M) {
 
 type box struct {
 	manager *execs.Manager
+	rex     *rexexec.Runtime
 	store   *agentstore.Store
 	// stop ends this agent: its rex connection and its store.
 	stop func()
@@ -109,6 +110,9 @@ func reopenBox(t *testing.T, dir string, feature provisionspec.State) box {
 		// No sweep: the session may be a box agent's, whose blocks are not
 		// this test's to close.
 		Claimed: func(string) bool { return true },
+		RecordInput: func(ctx context.Context, unit string, data []byte) {
+			manager.RecordRexInput(ctx, unit, data)
+		},
 	})
 	go rex.Run(ctx)
 	manager, err = execs.NewManagerWithConfig(execs.ManagerConfig{
@@ -123,7 +127,7 @@ func reopenBox(t *testing.T, dir string, feature provisionspec.State) box {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return box{manager: manager, store: store, stop: stop}
+	return box{manager: manager, rex: rex, store: store, stop: stop}
 }
 
 // start creates and starts a terminal, which goes to rex: a bash, or with a

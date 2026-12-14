@@ -58,6 +58,10 @@ type Config struct {
 	// InRexGroup reports whether a pid is in rex-server's control group.
 	// Nil reads /proc.
 	InRexGroup func(pid int) bool
+	// RecordInput records what a Rex client typed through the box's Rex
+	// route into a run, by the run's unit, as its exec's input (ADR
+	// 26-12-08-817 §4). Nil records nothing.
+	RecordInput func(ctx context.Context, unit string, data []byte)
 }
 
 // Runtime is the agent's side of the box's rex-server: its one control

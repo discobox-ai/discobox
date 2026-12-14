@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
+	"github.com/discobox-ai/discobox/pkg/rexrelay"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxservices"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
@@ -521,6 +522,10 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		protected.Post("/api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/start", func(w http.ResponseWriter, r *http.Request) {
 			handler.startExecHTTP(w, r, chi.URLParam(r, "execId"))
 		})
+		// The box's Rex route (ADR 26-12-08-817 §9), gated as attach is. A
+		// box with no rex answers it as one whose rex is not up.
+		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.ControlPath, serveRex(rex, (*rexexec.Runtime).ServeControl))
+		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.DataPath, serveRex(rex, (*rexexec.Runtime).ServeData))
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/tcp/attach", handler.attachTCPTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/unix/attach", handler.attachUnixTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/udp/attach", handler.attachUDPTunnelHTTP)
