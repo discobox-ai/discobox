@@ -2048,6 +2048,12 @@ the user meant. `.../udp/attach` (scope `udp:connect`) is registered the same
 way for the datagram tunnel
 ([ADR 0109](../docs/adr/0109-a-bound-udp-port-is-listed-and-forwarded-as-datagrams.md)).
 
+`.../sandboxes/{sandbox_id}/rex/api/control` and `.../rex/api/data` (scope
+`exec:write`, as an attach) forward a Rex client's websocket to the box's
+Rex route in the sandbox agent, the same way
+([ADR 26-12-08-817](../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §9).
+The sandbox agent reads the control connection; this agent carries both.
+
 ### The worktree route
 
 `.../sandboxes/{sandbox_id}/git-repositories/{slug}.git` is the sandbox's own

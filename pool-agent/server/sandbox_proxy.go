@@ -16,6 +16,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/rexrelay"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
@@ -81,6 +82,12 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	// a start begins a run that writes the log being read. The control plane
 	// marks it so.
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/provision/logs", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+
+	// The box's Rex route (ADR 26-12-08-817 §9): a Rex client's control and
+	// data connections onto the box's rex-server, reached and gated as
+	// attach is. The control plane marks them with attach's use.
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"+rexrelay.ControlPath, service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}"+rexrelay.DataPath, service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 
 	// The files API (ADR 26-10-22-499). The control plane marks a stat, a
 	// listing or a read with the read use, which starts a stopped sandbox and
@@ -347,6 +354,14 @@ func sandboxAgentRequiredScope(r *http.Request) string {
 		}
 		return ""
 	}
+	// The box's Rex route reads and types into the box's terminals, as an
+	// attach does, and is told by its whole route.
+	if rexRoute(r.URL.EscapedPath()) {
+		if r.Method == http.MethodGet {
+			return ScopeExecWrite
+		}
+		return ""
+	}
 	if reprovisionRoute(r.URL.EscapedPath()) {
 		if r.Method == http.MethodPost {
 			return ScopeExecWrite
@@ -403,6 +418,14 @@ func filesRoute(path string) (string, bool) {
 func reprovisionRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	return len(segments) == 8 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "reprovision"
+}
+
+// rexRoute reports whether path is the box's Rex route, its control or data
+// connection, by its whole route.
+func rexRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 10 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" &&
+		segments[7] == "rex" && segments[8] == "api" && (segments[9] == "control" || segments[9] == "data")
 }
 
 // provisionLogsRoute reports whether path is the provisioning log route, by
