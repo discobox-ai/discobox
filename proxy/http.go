@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/hostport"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
@@ -346,27 +347,52 @@ func deniedHostResponse(req *http.Request, authority string) *http.Response {
 // written as its number.
 const paddedPortReason = "port not written as its number"
 
-// portWrittenAsNumber reports whether authority names no port, or one written
-// the one way hostport.Port writes it: decimal, without a sign or a leading
-// zero. Go dials `h:0443`, `h:+443` and `h:` as port 443 (the last by the
-// scheme's default), while every rule keyed by a port reads the string, so a
-// gateway, a trust pin or the tunnel's TLS upgrade would read another port
-// and be stepped around (#2470). Such an authority is refused before any
-// policy reads it, rather than read one way by policy and another by the
-// dialer.
-func portWrittenAsNumber(authority string) bool {
+// nonASCIIHostReason is the audit reason for an authority whose host is not
+// written in ASCII.
+const nonASCIIHostReason = "host not written in ASCII"
+
+// authorityRefusal is why authority is refused before any policy reads it,
+// and the message the client is answered with; "" when it is written the one
+// way every reader of it agrees on.
+//
+// A port is written as its number, the one way hostport.Port writes it:
+// decimal, without a sign or a leading zero. Go dials `h:0443`, `h:+443` and
+// `h:` as port 443 (the last by the scheme's default), while every rule keyed
+// by a port reads the string, so a gateway, a trust pin or the tunnel's TLS
+// upgrade would read another port and be stepped around (#2470).
+//
+// A host is written in ASCII. Policy reads a host that is not as Go's
+// transport maps it before a direct dial (hostscope.Normalize: `ｅxample.com`
+// is example.com), but what is sent on is not mapped so: net/http hands an
+// upstream proxy the host's plain punycode (`xn--xample-hy68a.com`, a name
+// anyone can register), and a CONNECT or SOCKS destination is dialed or
+// handed on as written. An entry for example.com would admit a request that
+// reaches another host. A client names an internationalized host in its
+// punycode form, as curl, browsers and Go's own client do (#2491).
+func authorityRefusal(authority string) (reason, message string) {
+	if !hostInASCII(authority) {
+		return nonASCIIHostReason, "bad request: the host in " + strconv.QuoteToASCII(authority) +
+			" is not written in ASCII; write an internationalized name in its punycode (xn--) form"
+	}
 	i := strings.LastIndexByte(authority, ':')
 	if i < 0 || i < strings.LastIndexByte(authority, ']') {
-		return true
+		return "", ""
 	}
 	port := authority[i+1:]
-	canonical, ok := hostport.Port(port)
-	return ok && canonical == port
+	if canonical, ok := hostport.Port(port); ok && canonical == port {
+		return "", ""
+	}
+	return paddedPortReason, "bad request: the port in " + authority + " is not written as a plain number; write it without a sign or leading zeros"
 }
 
-func paddedPortResponse(req *http.Request, authority string) *http.Response {
-	return refusalResponse(req, http.StatusBadRequest,
-		"bad request: the port in "+authority+" is not written as a plain number; write it without a sign or leading zeros")
+// hostInASCII reports whether every byte of host is ASCII.
+func hostInASCII(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *httpProxy) setupHandlers() {
@@ -409,7 +435,7 @@ func (h *httpProxy) setupHandlers() {
 			}
 			return h.rejectConnect, host
 		}
-		if !portWrittenAsNumber(host) {
+		if reason, message := authorityRefusal(host); reason != "" {
 			span.SetAttributes(append(clientAttrs(client), attribute.Bool("proxy.blocked", true))...)
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:       ctx,
@@ -422,11 +448,11 @@ func (h *httpProxy) setupHandlers() {
 				URL:           host,
 				Status:        http.StatusBadRequest,
 				Blocked:       true,
-				BlockedReason: paddedPortReason,
+				BlockedReason: reason,
 			})
 			if proxyCtx != nil && proxyCtx.Req != nil {
 				//nolint:bodyclose // Handed to goproxy, which writes it to the client and closes it.
-				proxyCtx.Resp = paddedPortResponse(proxyCtx.Req, host)
+				proxyCtx.Resp = refusalResponse(proxyCtx.Req, http.StatusBadRequest, message)
 				proxyCtx.Resp.Close = true
 			}
 			return h.rejectConnect, host
@@ -524,13 +550,15 @@ func (h *httpProxy) setupHandlers() {
 		}
 
 		// Before anything reads the host: where the request goes (its URL)
-		// and what policy judges (its Host) are each one port.
+		// and what policy judges (its Host) are each one host in ASCII and
+		// one port.
 		for _, authority := range []string{req.URL.Host, req.Host} {
-			if portWrittenAsNumber(authority) {
+			reason, message := authorityRefusal(authority)
+			if reason == "" {
 				continue
 			}
 			meta.answered = true
-			resp := paddedPortResponse(req, authority)
+			resp := refusalResponse(req, http.StatusBadRequest, message)
 			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:        traceCtx,
@@ -543,7 +571,7 @@ func (h *httpProxy) setupHandlers() {
 				Host:           req.Host,
 				Status:         resp.StatusCode,
 				Blocked:        true,
-				BlockedReason:  paddedPortReason,
+				BlockedReason:  reason,
 				RequestHeaders: req.Header,
 			})
 			span.End()

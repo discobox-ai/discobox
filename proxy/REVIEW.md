@@ -217,7 +217,14 @@
   (#2470). The request and CONNECT handlers refuse an authority whose port
   is not written so before any policy reads it, and each rule still reads
   its own port through `hostport.Port`; a test of a port-keyed rule sends
-  `:0443`. A zone is part of the host only on a link-scoped address
+  `:0443`. They refuse one whose host is not written in ASCII the same way
+  (`authorityRefusal`), and the SOCKS rule refuses such a destination:
+  `net/http` dials a mapped host directly but hands an upstream proxy the
+  unmapped host's punycode, so mapping in `Normalize` alone let an entry for
+  `example.com` admit `ｅxample.com` and send it on as
+  `xn--xample-hy68a.com`, a name anyone can register (#2491). Test a
+  host-keyed change with an upstream proxy configured, not only a direct
+  dial. A zone is part of the host only on a link-scoped address
   (`fe80::/10`, link- or interface-local multicast), where it picks the link
   and so the machine; anywhere else the kernel ignores it, so `Normalize`
   drops it and a test of a rule on such an address sends it zoned too. The
