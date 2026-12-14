@@ -554,7 +554,7 @@ func newSettings(cfg Config) *settings {
 		sentinels:    sentinels,
 		generations:  generations,
 		exchanges:    maps.Clone(cfg.Exchanges),
-		gateHost:     extractHost(strings.ToLower(strings.TrimSpace(cfg.GateHost))),
+		gateHost:     hostscope.Normalize(cfg.GateHost),
 	}
 }
 
@@ -1300,13 +1300,16 @@ func (s *Swapper) ResolveRetry() time.Duration {
 }
 
 // IsGate reports whether host is the gate host, which is answered by the
-// resolver's Gate and never sent to the internet.
+// resolver's Gate and never sent to the internet. Both are read as policy
+// reads a host (hostscope.Normalize), so every spelling the transport would
+// dial as the gate host is the gate host: `gate.`, or one with a fullwidth
+// letter, which `*` would otherwise admit and send out (#2491).
 func (s *Swapper) IsGate(host string) bool {
 	if s == nil {
 		return false
 	}
 	gateHost := s.settings.Load().gateHost
-	return gateHost != "" && extractHost(strings.ToLower(host)) == gateHost
+	return gateHost != "" && hostscope.Normalize(host) == gateHost
 }
 
 // Gate hands a request for the gate host to the resolver. A Swapper without a
