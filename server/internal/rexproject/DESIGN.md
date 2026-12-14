@@ -43,10 +43,15 @@ flowchart LR
   replace, hands the endpoint what the client reads. A box's message naming
   any session but its own is dropped (`errForeign`), and the key keeps a box
   from computing a sibling's ID: no box can speak for another.
-- **Events.** Every box's events reach the client as one stream, with the
-  endpoint's sequence. A response's `seq` is the endpoint's at the request.
-  A box that goes away is the client's `session_destroyed`, and
-  `session_created` when it is back.
+- **Events.** The events of every box the client has reached (attached to,
+  or sent a session's request) reach it as one stream, with the endpoint's
+  sequence. A response's `seq` is the endpoint's at the request. A box the
+  client is attached to that goes away is its `session_destroyed`, followed
+  by `session_created` only if the box is back within `recoverFor` (30
+  seconds). A box back later is heard from again only once the client sends
+  it a request. A box the client has not reached sends it nothing, and the
+  project's boxes are not watched, so a client following every session hears
+  of no box it has not reached (#2493).
 - **Starting boxes.** A client's request starts a stopped box, as an attach
   does. The endpoint's own reconnect to a box whose connection dropped, and
   a data connection, start none: a box that stopped under a client that left
