@@ -388,8 +388,8 @@ rex (`execs/rexattach.go`) gives each client its own `host.Stream`, fed by
 its own data connection to the block. rex sends a terminal's state only as
 the start of a data connection, so a repaint is a new connection, and only
 the client that asked is repainted. The attaches of one run share one
-`resume.Server`, so a client resumes on whichever attach takes it, and an
-agent restart starts a new one.
+`resume.Server`, so a client resumes on whichever attach takes it, after an
+agent restart too (**Across an agent restart**, below).
 
 ```mermaid
 sequenceDiagram
