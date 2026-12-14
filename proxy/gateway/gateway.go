@@ -243,7 +243,7 @@ func parseOrigin(raw string, readHost func(string) string) (origin, error) {
 	}
 	// Cleaned as a request's path is (cleanPath), so a match and the requests
 	// it names are compared in one spelling.
-	path, err := cleanPath(parsed.EscapedPath(), paramsKept)
+	path, err := cleanPath(parsed.EscapedPath(), readings[0])
 	if err != nil {
 		return origin{}, fmt.Errorf("%q: %w", raw, err)
 	}
@@ -290,15 +290,16 @@ func originHost(scheme, hostport string, readHost func(string) string) string {
 // ErrAmbiguousPath is a request under a gateway's origin whose path a server
 // could read as another path: an encoded slash or a backslash, which some
 // servers turn into a separator after the gateway has matched, or ;parameters
-// that, stripped as some servers strip them, route it elsewhere (params). It
-// is refused rather than matched one way and read another.
-var ErrAmbiguousPath = errors.New("path has an encoded slash, a backslash, or ;parameters that move it")
+// or an empty segment before "..", which read as some servers read them route
+// it elsewhere (params, emptySegments). It is refused rather than matched one
+// way and read another.
+var ErrAmbiguousPath = errors.New(`path has an encoded slash, a backslash, or ;parameters or an empty segment before ".." that move it`)
 
 // params is how a server reads a segment's ;parameters (RFC 3986 §3.3). Most
 // keep them as part of the segment; a servlet container strips them before it
 // resolves dot segments, so /v1/..;/x is /x to it; and a server that decodes
 // the path first strips them from "%3B" as well. The proxy cannot tell which
-// the upstream is, so a gateway is matched under every reading.
+// the upstream is, so a gateway is matched under every reading (readings).
 type params int
 
 const (
@@ -307,7 +308,46 @@ const (
 	paramsStrippedDecoded
 )
 
-var readings = []params{paramsKept, paramsStripped, paramsStrippedDecoded}
+var paramReadings = []params{paramsKept, paramsStripped, paramsStrippedDecoded}
+
+// emptySegments is which empty segments a server still has while it resolves
+// dot segments. One that merges slashes just before it resolves, after any
+// stripping of ;parameters, has none, so /v1//../x is /x to it. One that
+// resolves dot segments first, as RFC 3986 §5.2.4 is written, has the ".."
+// remove the empty segment and nothing else, so it is /v1/x. One that merges
+// slashes, then strips ;parameters, then resolves, has only the segments
+// stripping emptied (the ;x of /v1/;x/..).
+type emptySegments int
+
+const (
+	emptyMergedFirst emptySegments = iota
+	emptyResolvedFirst
+	emptyMergedAsSent
+)
+
+// keeps reports whether a ".." can remove a segment p read as empty, from the
+// segment as it was sent.
+func (e emptySegments) keeps(sent string) bool {
+	return e == emptyResolvedFirst || e == emptyMergedAsSent && sent != ""
+}
+
+// reading is one way a server may read a path.
+type reading struct {
+	params params
+	empty  emptySegments
+}
+
+// readings is every pairing of the two, since one server may do both. The
+// first is the one a matched request is forwarded as.
+var readings = func() []reading {
+	var all []reading
+	for _, empty := range []emptySegments{emptyMergedFirst, emptyResolvedFirst, emptyMergedAsSent} {
+		for _, p := range paramReadings {
+			all = append(all, reading{params: p, empty: empty})
+		}
+	}
+	return all
+}()
 
 // segment is an escaped segment as p reads it.
 func (p params) segment(segment string) string {
@@ -353,26 +393,34 @@ func unreserved(c byte) bool {
 // matches the path the request will be read as: /./v1 and //v1 are /v1, and
 // /v1/../x is /x, which no /v1 gateway can be stepped out of. An unreserved
 // character spelled with percent-encoding is decoded first (decodeUnreserved),
-// so %2e%2e is a dot segment and /%761 is /v1. Each segment is read as p
-// reads its parameters before dot segments resolve. A trailing slash is kept.
-func cleanPath(escaped string, p params) (string, error) {
+// so %2e%2e is a dot segment and /%761 is /v1. Each segment is read as r
+// reads its parameters before dot segments resolve, and r says which empty
+// ones are still there then (emptySegments); the rest are merged. A trailing
+// slash is kept.
+func cleanPath(escaped string, r reading) (string, error) {
 	lower := strings.ToLower(escaped)
 	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(escaped, `\`) {
 		return "", ErrAmbiguousPath
 	}
 	escaped = decodeUnreserved(escaped)
 	var out []string
-	for _, segment := range strings.Split(escaped, "/") {
-		switch segment = p.segment(segment); segment {
-		case "", ".":
+	for _, sent := range strings.Split(escaped, "/") {
+		switch segment := r.params.segment(sent); segment {
+		case ".":
 		case "..":
 			if len(out) > 0 {
 				out = out[:len(out)-1]
+			}
+		case "":
+			// Kept only for a ".." to remove; merged away below.
+			if r.empty.keeps(sent) {
+				out = append(out, segment)
 			}
 		default:
 			out = append(out, segment)
 		}
 	}
+	out = slices.DeleteFunc(out, func(segment string) bool { return segment == "" })
 	cleaned := "/" + strings.Join(out, "/")
 	if len(out) > 0 && strings.HasSuffix(escaped, "/") {
 		cleaned += "/"
@@ -437,11 +485,11 @@ func (t *Table) Lookup(name string) (Route, bool) {
 // Match is the route a request URL falls under and the URL it is forwarded
 // to, or false when no route matches. The host is matched as policy reads it
 // and the path as a server reads it (cleanPath), under every reading of its
-// parameters (params), and the path cleaned with them kept is what is
-// forwarded. A request to a gateway's origin whose path is ambiguous is
-// ErrAmbiguousPath, with the route it names: one with an encoded slash or a
-// backslash; one whose readings fall under different routes, or one under
-// none, since a request sent as is to the gateway's origin is read there as
+// parameters and empty segments (readings), and the path cleaned with the
+// parameters kept and the slashes merged first is what is forwarded. A
+// request to a gateway's origin whose path is ambiguous is ErrAmbiguousPath,
+// with the route it names: one with an encoded slash or a backslash; one whose
+// readings fall under different routes, or one under none, since a request sent as is to the gateway's origin is read there as
 // the upstream reads it; and one whose forwarded path still has a segment a
 // reading resolves as a dot segment, since the target would resolve it out of
 // the prefix the match was made on (/v1/..;/v1/x is /v1/x to every reading,
@@ -462,17 +510,17 @@ func (t *Table) Match(u *url.URL) (Route, *url.URL, bool, error) {
 		return Route{}, nil, false, nil
 	}
 	matched, rest := -1, ""
-	for i, p := range readings {
-		path, err := cleanPath(u.EscapedPath(), p)
+	for i, r := range readings {
+		path, err := cleanPath(u.EscapedPath(), r)
 		if err != nil {
 			return routes[0].Route, nil, false, err
 		}
 		under := -1
 		for j, route := range routes {
-			if r, ok := underPrefix(path, route.match.path); ok {
+			if below, ok := underPrefix(path, route.match.path); ok {
 				under = j
 				if i == 0 {
-					rest = r
+					rest = below
 				}
 				break
 			}
@@ -497,7 +545,7 @@ func (t *Table) Match(u *url.URL) (Route, *url.URL, bool, error) {
 // reading which strips parameters resolves as a dot segment: ..;x or .%3B.
 func hasParamDotSegment(path string) bool {
 	for _, segment := range strings.Split(path, "/") {
-		for _, p := range readings {
+		for _, p := range paramReadings {
 			if s := p.segment(segment); s != segment && (s == "." || s == "..") {
 				return true
 			}

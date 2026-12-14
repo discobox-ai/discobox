@@ -187,7 +187,11 @@
   them: no trailing dot, unreserved escapes decoded (`/%761` is `/v1`), dot
   and empty segments resolved, the cleaned path forwarded, an encoded slash
   refused, and every reading of `;` parameters (kept, stripped, stripped from
-  `%3B`) agreeing on the route. A route's own match and target hold no `;`
+  `%3B`) agreeing on the route. So must every reading of an empty segment,
+  under each of those: merged before dot segments resolve, removed by a `..`
+  as any segment is, and emptied by stripping parameters after the slashes
+  were merged (`/v1//../x` is `/x` to the first and `/v1/x` to the second).
+  Merging them alone sends that request around a `/v1` gateway (#2472). A route's own match and target hold no `;`
   or `%3B` at all: a match with one is under no route once they are
   stripped, and a target's `..;` steps out of its own prefix, which no check
   on the request's path can see. Matching the raw URL lets a sandbox

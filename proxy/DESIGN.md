@@ -1438,8 +1438,11 @@ flowchart LR
   whose `;` parameters (or `%3B`), stripped before dot segments resolve as a
   servlet container strips them, put it under another route or none
   (`/v1/..;/x`, `/v1;/x`), or leave a segment in the forwarded path that
-  such a server reads as a dot segment (`/v1/..;/v1/x`). A match or target
-  with `;` parameters is refused when written.
+  such a server reads as a dot segment (`/v1/..;/v1/x`). Refused too is a
+  path whose route depends on when the upstream merges slashes, since a `..`
+  removes an empty segment it has not merged yet (`/v1//../x` is `/v1/x` to
+  an upstream that resolves dot segments first). A match or target with `;`
+  parameters is refused when written.
 - **A credential the gateway withholds is not judged by the answer.** When
   the gateway removes or sets a header a credential was swapped into, the
   upstream never saw the credential: a 401 is not retried and nothing is
