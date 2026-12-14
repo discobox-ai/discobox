@@ -90,7 +90,22 @@ Global review expectations:
   through them all. Give every read the whole grace: the quiet follows the
   first bytes drained. Never hold the ping itself back for the grace: only an
   answer resets the sum, and a busy stream's sum outgrows the wait between
-  its reads, so held-back pings would stop for good.
+  its reads, so held-back pings would stop for good. A relay's end toward a
+  client is such an end too, though it only passes on what another
+  connection sends: the Rex hops (`pkg/rexrelay.Client`) were written with a
+  keepalive of their own that dropped a client backed up behind the relay's
+  writes, the third hand-kept copy.
+- A hop that carries a Rex client's requests to a box's rex passes on only
+  what `pkg/rexrelay.Refused` lets through: the methods `Forwarded` lists,
+  each terminal method by its own name, and a `block.method` only for a
+  block method on the same list. Never all but a refused few, nor a whole
+  namespace or a method that names another: rex is not pinned, and a method
+  a later rex adds, or one that reopens a block (`client.undo_close`), would
+  start a program outside any exec. It
+  reads a request's payload as rex does, by exact keys, from the canonical
+  form it passes on (`rexrelay.ReadRequest`, `Lookup`): a struct decode
+  matches keys in any case and keeps the last of a key given twice, so a
+  payload carrying `args` and `Args` typed into a terminal unrecorded.
 - A file or tree something trusts after a hard stop (a record, a marker, a
   key, a cache entry, a harness's settings) is staged and renamed through
   `pkg/fsdurable`, in every module, and so is any staged write that syncs at
