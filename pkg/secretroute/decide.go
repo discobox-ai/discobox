@@ -308,8 +308,12 @@ var pathSteps = []func(string) string{
 }
 
 // percentUDecoded decodes each IIS %uXXXX escape, four hex digits naming a
-// UTF-16 code unit, as IIS does: /%u002e%u002e is /.. there. A surrogate is
-// left as it is.
+// UTF-16 code unit, as IIS does: /%u002e%u002e is /.. there. A high
+// surrogate escape followed by a low one decodes to the character the pair
+// names, as IIS and .NET's HttpUtility.UrlDecode decode it, and any other
+// surrogate escape to U+FFFD. Either is outside ASCII, so pathAmbiguity
+// refuses it: a pair names a character an upstream may fold to ASCII
+// (U+1D41F to "f"), and leaving it as text would hide that folding.
 func percentUDecoded(p string) string {
 	if !strings.Contains(p, "%u") && !strings.Contains(p, "%U") {
 		return p
@@ -317,18 +321,37 @@ func percentUDecoded(p string) string {
 	var b strings.Builder
 	b.Grow(len(p))
 	for i := 0; i < len(p); i++ {
-		if p[i] == '%' && i+5 < len(p) && (p[i+1] == 'u' || p[i+1] == 'U') &&
-			isHex(p[i+2]) && isHex(p[i+3]) && isHex(p[i+4]) && isHex(p[i+5]) {
-			r := rune(unhex(p[i+2]))<<12 | rune(unhex(p[i+3]))<<8 | rune(unhex(p[i+4]))<<4 | rune(unhex(p[i+5]))
-			if !utf16.IsSurrogate(r) {
-				b.WriteRune(r)
-				i += 5
+		r, ok := percentUUnit(p, i)
+		if !ok {
+			b.WriteByte(p[i])
+			continue
+		}
+		i += 5
+		switch {
+		case !utf16.IsSurrogate(r):
+			b.WriteRune(r)
+		case r < 0xDC00:
+			if low, ok := percentUUnit(p, i+1); ok && low >= 0xDC00 && low <= 0xDFFF {
+				b.WriteRune(utf16.DecodeRune(r, low))
+				i += 6
 				continue
 			}
+			b.WriteRune(utf8.RuneError)
+		default:
+			b.WriteRune(utf8.RuneError)
 		}
-		b.WriteByte(p[i])
 	}
 	return b.String()
+}
+
+// percentUUnit reads the %uXXXX escape at p[i], if one starts there, as the
+// UTF-16 code unit it names.
+func percentUUnit(p string, i int) (rune, bool) {
+	if i+5 >= len(p) || p[i] != '%' || (p[i+1] != 'u' && p[i+1] != 'U') ||
+		!isHex(p[i+2]) || !isHex(p[i+3]) || !isHex(p[i+4]) || !isHex(p[i+5]) {
+		return 0, false
+	}
+	return rune(unhex(p[i+2]))<<12 | rune(unhex(p[i+3]))<<8 | rune(unhex(p[i+4]))<<4 | rune(unhex(p[i+5])), true
 }
 
 // decodedAgain decodes every valid escape in an already decoded path, and

@@ -401,7 +401,7 @@ func TestABrokerWithNoCredentialYetIsUnavailable(t *testing.T) {
 // stands at path.
 func appliedPolicy(t *testing.T, path string) *policyPublisher {
 	t.Helper()
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69,6 +69,11 @@
 - Check ambiguity on every reading, before dot segments are resolved: a
   dot segment or a byte outside ASCII a second decoding makes
   (`%252e%252e`, `%25C0`) is as ambiguous as one sent.
+- A decoding step writes what an upstream decodes an escape to; it never
+  leaves an escape it reads as text. `percentUDecoded` left a `%u`
+  surrogate as ASCII, so a pair IIS decodes to U+1D41F, which NFKC folds to
+  the `f` ending a `%2f`, escaped the outside-ASCII refusal. A pair
+  decodes to its character, any other surrogate to U+FFFD.
 - Match a segment's other trailing dots and spaces exactly; never read
   them away. A reading that dropped them held every route to it, so a
   route naming `zones/example.org./**` refused every request under it.

@@ -136,10 +136,13 @@ discobox-access request \
     and `/repos/acme/**` everything beneath it too. Ask in the case the API
     uses: `/repos/acme/**` does not allow `/Repos/ACME/...`. A trailing `/`
     counts: `/a` does not allow `/a/`, which `/a/**` does. Under a path
-    other than `/**`, a request whose path holds a character outside ASCII,
-    a `\`, `?`, `#` or space once decoded, `//`, or a `.` or `..` segment
-    gets no credential; ask for `/**`, or no path, for an API whose paths
-    hold those (an object key with an accent, say). Left out, any path. A
+    other than `/**`, a request whose path, sent or decoded, holds a
+    character outside ASCII, a control character, a `\`, `?`, `#`, space or
+    other character a path carries only escaped, a `(`, a letter and a `(`
+    (such as `(S(x))`), `//`, or a segment of dots, spaces and `+` alone
+    (`.`, `..`, `...`, `.+`), or whose URL does not parse, gets no
+    credential; ask for `/**`, or no path, for an API whose paths hold
+    those (an object key with an accent, say). Left out, any path. A
     `:port` on a host is dropped.
   - `graphql=OPS[:FIELDS]`: the GraphQL operations allowed (`query`,
     `mutation`, `subscription`, or `*`), and optionally the root fields they
