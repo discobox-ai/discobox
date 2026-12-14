@@ -57,7 +57,7 @@ An authority whose port is not written as its number (`h:0443`, `h:`) is
 answered `400` and audited as blocked, in a `CONNECT` and in a request's URL
 or `Host`, before any policy reads it: Go dials each as a port the string
 does not say, and every rule keyed by a port reads it once, as
-`hostscope.Port` writes it. A port with a sign (`h:+443`) in a `CONNECT` or
+`hostport.Port` writes it. A port with a sign (`h:+443`) in a `CONNECT` or
 an absolute URL never reaches the handler: `net/http` refuses the request
 line with its own `400`, and no row is written; in a `Host` header it is
 refused and audited like the rest.

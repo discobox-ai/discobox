@@ -57,6 +57,7 @@ COPY pkg/gitbackend ./pkg/gitbackend
 COPY pkg/gitprogress ./pkg/gitprogress
 COPY harness ./harness
 COPY pkg/harnesscapture ./pkg/harnesscapture
+COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/imagecache ./pkg/imagecache
 COPY pkg/modelusage ./pkg/modelusage

@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/hostport"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy/gateway"
@@ -262,7 +263,7 @@ func (t *connectTunnel) upgrade(req *http.Request) bool {
 	if port == "" {
 		_, port, _ = net.SplitHostPort(t.authority)
 	}
-	if port, _ = hostscope.Port(port); port != "443" {
+	if port, _ = hostport.Port(port); port != "443" {
 		return false
 	}
 	req.URL.Scheme = "https"
@@ -346,7 +347,7 @@ func deniedHostResponse(req *http.Request, authority string) *http.Response {
 const paddedPortReason = "port not written as its number"
 
 // portWrittenAsNumber reports whether authority names no port, or one written
-// the one way hostscope.Port writes it: decimal, without a sign or a leading
+// the one way hostport.Port writes it: decimal, without a sign or a leading
 // zero. Go dials `h:0443`, `h:+443` and `h:` as port 443 (the last by the
 // scheme's default), while every rule keyed by a port reads the string, so a
 // gateway, a trust pin or the tunnel's TLS upgrade would read another port
@@ -359,7 +360,7 @@ func portWrittenAsNumber(authority string) bool {
 		return true
 	}
 	port := authority[i+1:]
-	canonical, ok := hostscope.Port(port)
+	canonical, ok := hostport.Port(port)
 	return ok && canonical == port
 }
 

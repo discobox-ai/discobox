@@ -58,6 +58,7 @@ COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/gitbackend ./pkg/gitbackend
 COPY pkg/gitprogress ./pkg/gitprogress
 COPY harness ./harness
+COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
@@ -161,6 +162,7 @@ COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/genfile ./pkg/genfile
 COPY harness ./harness
 COPY pkg/health ./pkg/health
+COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
