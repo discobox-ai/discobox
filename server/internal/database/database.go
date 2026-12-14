@@ -204,6 +204,15 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := cluster.Migrate(write); err != nil {
 		return err
 	}
+	// Once every table exists and before any step below compares a time:
+	// SQLite compares times as text, and a time a server stored before its
+	// pools bound times in UTC holds its own offset, which compares by wall
+	// clock against a UTC now (#2440). Nothing on Postgres.
+	if n, err := db.pools.RewriteTimesUTC(ctx); err != nil {
+		return err
+	} else if n > 0 {
+		log.Printf("database: rewrote %d stored times to UTC", n)
+	}
 	if backfillPoolKinds {
 		if err := backfillPoolImageKinds(write); err != nil {
 			return err

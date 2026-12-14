@@ -91,7 +91,10 @@ func MoveToPostgres(ctx context.Context, cfg MoveConfig) ([]TableCount, error) {
 		if err := prepareTarget(tx, cfg.Replace); err != nil {
 			return err
 		}
-		if err := (&DB{Write: tx, Read: tx}).Migrate(ctx); err != nil {
+		// The target's pools, for the steps that ask them rather than
+		// the transaction: RewriteTimesUTC, which has nothing to do on
+		// Postgres.
+		if err := (&DB{Write: tx, Read: tx, pools: target.pools}).Migrate(ctx); err != nil {
 			return fmt.Errorf("make the schema on the target: %w", err)
 		}
 		var err error
