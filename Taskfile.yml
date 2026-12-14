@@ -1660,6 +1660,9 @@ tasks:
         (cd test/rexconformance && $sudo env DISCOBOX_TEST_REX=/usr/bin/rex ../../build/rexconformance.test -test.v)
         # The snapshot decoder against this rex: draw, decode, render, replay.
         $sudo env DISCOBOX_TEST_REX=/usr/bin/rex build/rexexec.test -test.run Live -test.v
+        # A project's Rex endpoint before two rex servers, each standing in
+        # for a box, driven by the rex CLI. Not root: nothing it runs needs it.
+        DISCOBOX_TEST_REX=/usr/bin/rex go test -count=1 -v ./server/internal/rexproject
         # Terminal execs under the box's own rex-server, as the agent runs
         # them: its unit, systemd scopes, and the launcher.
         $sudo systemctl start discobox-rex.service

@@ -442,10 +442,11 @@ func (a SandboxRoleAuthorizer) authorizeOwnedRequest(r *http.Request, principal 
 	return true, nil
 }
 
-// projectRoute splits a project-scoped path into its project and the rest.
+// projectRoute splits a path under /projects/ into its project and the rest.
+// A project's Rex endpoint is no role route.
 func projectRoute(path string) (string, string, bool) {
 	projectID, ok := projectIDFromPath(path)
-	if !ok {
+	if !ok || !strings.HasPrefix(path, "/projects/") {
 		return "", "", false
 	}
 	rest := strings.TrimPrefix(path, "/projects/"+projectID)
