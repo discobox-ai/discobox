@@ -219,6 +219,7 @@ vars:
   # choice instead, which prefers the daemon's own builder.
   BUILDX_BUILDER: discobox
   LINT_BIN: golangci-lint{{.EXE}}
+  VET_BIN: repovet{{.EXE}}
   DEADCODE_BIN: deadcode{{.EXE}}
 
 tasks:
@@ -1057,7 +1058,7 @@ tasks:
   test:e2e:docker:
     desc: "Run the pool runtime e2e tests against a local Docker daemon. Requires: dockerd"
     cmds:
-      - cd server && DISCOBOX_E2E=1 go test ./providers/poolruntime -count=1 -v
+      - cd server && DISCOBOX_DOCKER_INTEGRATION=1 go test ./providers/poolruntime -count=1 -v
 
   test:e2e:archil-systemd:
     desc: "Run the archil guest's systemd test: a pool's box and a sandbox's machine in containers whose PID 1 is not systemd, from the pool and agent bundles it builds. Requires: dockerd"
@@ -1141,6 +1142,16 @@ tasks:
       - mkdir -p build/tools
       - go build -o build/tools/{{.LINT_BIN}} github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 
+  build:vet-tool:
+    desc: Build the repovet binary check:vet runs
+    # Not `go tool -n repovet`: with GOCACHEPROG set (Depot's CI runners),
+    # go does not cache the executable and prints a path in its temporary
+    # work directory, which is gone before go vet runs.
+    run: once
+    cmds:
+      - mkdir -p build/tools
+      - go build -o build/tools/{{.VET_BIN}} github.com/discobox-ai/repostd/cmd/repovet
+
   check:
     desc: Run static checks
     deps:
@@ -1153,7 +1164,27 @@ tasks:
       - cd pool-agent && ../build/tools/{{.LINT_BIN}} run
       - cd sandbox-agent && ../build/tools/{{.LINT_BIN}} run
       - cd access && ../build/tools/{{.LINT_BIN}} run
+      - task: check:vet
+      - task: check:repo
+      - task: check:actions
       - task: adr:check
+
+  check:vet:
+    desc: Run the analyzers gopls flags and golangci-lint cannot run
+    deps:
+      - build:vet-tool
+    cmds:
+      - go vet -vettool=build/tools/{{.VET_BIN}} {{.WORKSPACE_PACKAGES}}
+
+  check:repo:
+    desc: Check the repository against the discobox-ai standard
+    cmds:
+      - go tool repocheck
+
+  check:actions:
+    desc: Run actionlint on the workflows
+    cmds:
+      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   check:deadcode:
     desc: Fail on functions no main or test program reaches on linux, darwin, or windows
@@ -1490,13 +1521,27 @@ tasks:
           exit 1
         fi
 
+  sync:
+    desc: Rewrite repostd-managed files and the ADR index
+    cmds:
+      - go tool repocheck sync
+
   verify:
-    desc: Fail when formatting, module files, generated files, or diagrams are stale
+    desc: Fail when formatting, module files, generated files, managed files, or diagrams are stale
     cmds:
       - task: fmt:verify
       - task: tidy:verify
       - task: generate:verify
+      - task: verify:unchanged
+        vars: { VERIFY_WHAT: "repostd-managed files", VERIFY_TASK: sync }
       - task: check:mermaid
+
+  ci:
+    desc: Everything CI runs locally
+    cmds:
+      - task: verify
+      - task: ci:check
+      - task: ci:test
 
   buildx:builder:
     desc: Create the docker-container buildx builder multi-arch and multi-output builds need

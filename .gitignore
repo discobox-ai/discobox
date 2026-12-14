@@ -100,3 +100,6 @@ wnb-*-failed.txt
 *.test
 # The live run's evidence (scripts/live-run.sh).
 /live-run-*/
+
+# Per-user Claude settings.
+.claude/settings.local.json

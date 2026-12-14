@@ -83,6 +83,12 @@
 - `test`: Bats integration tests, the test-only harness stub image, and terminal performance tests.
 - `DESIGN.md` / `REVIEW.md`: package-local design and review notes. Read the closest files in the current package and its parents before making design-sensitive changes.
 
+## Shared Libraries
+
+Reuse `github.com/discobox-ai/x` packages when applicable instead of writing
+local equivalents (`go get github.com/discobox-ai/x@main`). If a generic
+helper would be useful beyond discobox, it belongs in `x`, not here.
+
 ## Git Workflow
 
 Work directly on whatever branch is already checked out. If the session starts
