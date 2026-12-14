@@ -131,9 +131,15 @@ discobox-access request \
     not `github.com` itself), and `*` alone is any host.
   - `PATHS`: from the first `/`, several joined by `,/`
     (`github.com/acme/web.git/**,/acme/web/**`). A path is matched whole, a
-    segment at a time and ignoring case: `*` is exactly one segment, `**`
-    (only last) any number, so `/repos/acme` is that one path and
-    `/repos/acme/**` everything beneath it too. Left out, any path. A
+    segment at a time and exactly, case included: `*` is exactly one
+    segment, `**` (only last) any number, so `/repos/acme` is that one path
+    and `/repos/acme/**` everything beneath it too. Ask in the case the API
+    uses: `/repos/acme/**` does not allow `/Repos/ACME/...`. A trailing `/`
+    counts: `/a` does not allow `/a/`, which `/a/**` does. Under a path
+    other than `/**`, a request whose path holds a character outside ASCII,
+    a `\`, `?`, `#` or space once decoded, `//`, or a `.` or `..` segment
+    gets no credential; ask for `/**`, or no path, for an API whose paths
+    hold those (an object key with an accent, say). Left out, any path. A
     `:port` on a host is dropped.
   - `graphql=OPS[:FIELDS]`: the GraphQL operations allowed (`query`,
     `mutation`, `subscription`, or `*`), and optionally the root fields they

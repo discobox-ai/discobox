@@ -19,8 +19,10 @@ that names no path, or only `/**`, allows every reading, so it matches them
 dots and spaces included, and a trailing `/` is kept: only `**`, or a
 pattern that ends in `/`, matches it. `normalizePath` keeps a pattern's
 trailing `/` and refuses a literal segment `pathAmbiguity` would find
-ambiguous, or one holding an escape (`%` then a hex digit or `u`), so the parser accepts no route the matcher
-could never match.
+ambiguous, or one holding an escape (`%` then a hex digit or `u`; `escapeLike`), so the parser accepts no route
+the matcher could never match. An encoded `/` is the exception the parser gives up: one reading keeps `%2F`, so a
+literal `%2F` beside a route naming the decoded path could grant one GitLab-style project; it is refused, and such a
+path is named with `**`.
 So a route never reaches a path its writer did not name, and one naming
 `example.org.` still matches it. A path whose escaped form is longer than
 `pathLimit` (16 KiB), or whose readings come to more than `readingBytes`

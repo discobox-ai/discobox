@@ -256,8 +256,7 @@ func normalizeMethod(method string) (string, error) {
 // any number of segments and only last. It holds no query, fragment, space,
 // "=" or ",/" (the separator between paths). A literal segment holds only
 // what a request path read one way can hold (pathAmbiguity), and no escape
-// (escapeLike): a route compares against the decoded path, so a pattern no
-// request can match is refused rather than stored.
+// (escapeLike), which a route naming the decoded path never names alone.
 func normalizePath(routePath string) (string, error) {
 	routePath = strings.TrimSpace(routePath)
 	if !strings.HasPrefix(routePath, "/") {
@@ -281,8 +280,10 @@ func normalizePath(routePath string) (string, error) {
 		case segment == "*" || segment == "**":
 		case strings.Contains(segment, "*"):
 			return "", fmt.Errorf("route path %q has * inside a segment: * is a whole segment, ** the rest", routePath)
+		case strings.Contains(strings.ToUpper(segment), "%2F"):
+			return "", fmt.Errorf("route path %q has an encoded /: a request holding one is read both with it kept and decoded into a separator, and a route names one path, so name the part of the path that holds it with ** (/projects/** for /projects/g%%2Fp/issues)", routePath)
 		case escapeLike(segment):
-			return "", fmt.Errorf("route path %q has a %% escape: a route names the decoded path, so write the character itself", routePath)
+			return "", fmt.Errorf("route path %q has a %% escape: every reading of a request decodes it, so write the character itself", routePath)
 		default:
 			if why := pathAmbiguity("/" + segment); why != "" {
 				return "", fmt.Errorf("route path %q names a segment no request matches: a request path that %s carries no credential", routePath, strings.TrimPrefix(why, "holds "))
@@ -293,10 +294,16 @@ func normalizePath(routePath string) (string, error) {
 }
 
 // escapeLike reports whether a segment holds a "%" followed by a hex digit
-// or "u": the start of an escape (%2F, %u002F), which every reading of a
-// request decodes away, so a route literal holding one matches no request. A
-// "%" followed by anything else ("100%") stays in a decoded path, and a route
-// may name it.
+// or "u": the start of an escape (%41, %u0041), which every reading of a
+// request decodes, so a route literal holding one matches no request. An
+// encoded "/" (%2F) is the exception: one reading keeps it (an upstream that
+// routes on the escaped path), so a literal %2F matches that reading, but the
+// decoded reading splits the segment there, and a request matches only when
+// every reading does. Only a second route naming the decoded path could
+// complete it (projects/g%2Fp/** beside projects/g/p/**); normalizePath
+// refuses the literal anyway, with its own reason, so such a path is named
+// with **. A "%" followed by anything else ("100%") stays in a decoded path,
+// and a route may name it.
 func escapeLike(segment string) bool {
 	for i := 0; i+1 < len(segment); i++ {
 		if c := segment[i+1]; segment[i] == '%' && (c == 'u' || c == 'U' || strings.IndexByte("0123456789abcdefABCDEF", c) >= 0) {

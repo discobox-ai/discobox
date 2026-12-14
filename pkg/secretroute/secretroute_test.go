@@ -65,8 +65,12 @@ func TestNormalize(t *testing.T) {
 		{name: "dot segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a/../b"}}, wantErr: `".." segment`},
 		{name: "** not last", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a/**/b"}}, wantErr: "** before"},
 		{name: "** before a trailing /", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a/**/"}}, wantErr: "** before"},
-		{name: "escape in a segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a%2Fb"}}, wantErr: "decoded path"},
-		{name: "escape in a segment, IIS form", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a%u0062"}}, wantErr: "decoded path"},
+		// An encoded "/" is kept by one reading, so its reason says so and
+		// points at **; any other escape every reading decodes.
+		{name: "encoded slash in a segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a%2Fb"}}, wantErr: "read both with it kept and decoded"},
+		{name: "lower-case encoded slash", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/projects/g%2fp/**"}}, wantErr: "encoded /"},
+		{name: "escape in a segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a%41"}}, wantErr: "every reading of a request decodes it"},
+		{name: "escape in a segment, IIS form", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a%u0062"}}, wantErr: "every reading of a request decodes it"},
 		{name: "non-ASCII segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/docs/café"}}, wantErr: "outside ASCII"},
 		{name: "backslash segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{`/a\b`}}, wantErr: "no request matches"},
 		{name: "dots and + segment", in: Route{Hosts: []string{"x.test"}, Paths: []string{"/a/.+/b"}}, wantErr: "dots"},
