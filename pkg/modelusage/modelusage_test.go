@@ -1,6 +1,9 @@
 package modelusage
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestMatch(t *testing.T) {
 	routes := []Route{
@@ -17,6 +20,19 @@ func TestMatch(t *testing.T) {
 		{"GET", "api.anthropic.com", "https://api.anthropic.com/v1/messages", false, ""},
 		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/messages/count_tokens", false, ""},
 		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/../v1/messages", false, FormatAnthropicMessages},
+		// Any path an upstream might read as the route's counts, so a box
+		// cannot hide its tokens behind one: case, a trailing "/", ";"
+		// parameters, trailing dots, a path read more than one way, and one
+		// too long to read.
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/V1/Messages", false, FormatAnthropicMessages},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/messages/", false, FormatAnthropicMessages},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/messages;x", false, FormatAnthropicMessages},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/messages.", false, FormatAnthropicMessages},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1//messages", false, FormatAnthropicMessages},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1%5Cmessages", false, FormatAnthropicMessages},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/messages/" + strings.Repeat("a", 17<<10), false, FormatAnthropicMessages},
+		{"POST", "evil.example", "https://evil.example/v1/../v1/messages", false, ""},
+		{"POST", "api.anthropic.com", "https://api.anthropic.com/v1/models", false, ""},
 		{"POST", "evil.example", "https://evil.example/v1/messages", false, ""},
 		{"GET", "chatgpt.com", "https://chatgpt.com/backend-api/codex/responses", true, FormatOpenAIResponses},
 		{"POST", "chatgpt.com", "https://chatgpt.com/backend-api/codex/responses", false, FormatOpenAIResponses},
