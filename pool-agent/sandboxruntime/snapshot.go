@@ -146,6 +146,9 @@ type snapshotBuild struct {
 	opened bool
 }
 
+// snapshotRunTimeout is the time a build's command is given; a test shortens it.
+var snapshotRunTimeout = snapshotBuildTimeout
+
 // errSnapshotHeld ends a build that would replace a snapshot a create is
 // still making a box from. It is not the plan's failure.
 var errSnapshotHeld = errors.New("a create is still making a box from the snapshot it would replace")
@@ -286,7 +289,7 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 			active.started = started.UTC()
 			b.mu.Unlock()
 			slog.Info("building a snapshot", "snapshot", key)
-			buildCtx, stop := context.WithTimeout(ctx, snapshotBuildTimeout)
+			buildCtx, stop := context.WithTimeout(ctx, snapshotRunTimeout)
 			defer stop()
 			return build(buildCtx, plan, active)
 		}()
@@ -739,7 +742,9 @@ func (r *sandboxCore) runSnapshotCommand(ctx context.Context, build *snapshotBui
 		return errSnapshotOpened
 	}
 	// A failure's logs are kept while its box is still up to copy them from.
-	if err != nil && ctx.Err() == nil {
+	// A build that ran out its time is the failure they are kept for; only a
+	// cancelled one (the pool stopping) has nothing to copy them with.
+	if err != nil && !errors.Is(ctx.Err(), context.Canceled) {
 		if keepErr := r.keepSnapshotLogs(context.WithoutCancel(ctx), key, guest); keepErr != nil {
 			slog.Warn("keep a failed snapshot build's logs", "snapshot", key, "error", keepErr)
 		}

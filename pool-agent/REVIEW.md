@@ -436,6 +436,14 @@ a read that failed on such a container. A read can fail every time on a
 container whose layer did go (a daemon restart registers it again with none;
 #1886): something that must succeed before a removal can then never succeed.
 
+## A closed process is ended
+
+A `machine.Process.Close` ends its process: `containerProcess.Close` kills a
+still-running exec by the tag in its environment, because Docker leaves an exec
+running when its client disconnects. Code that closes a session to end a
+command (a snapshot build's exec or followed log) relies on it; a guest whose
+`Close` only drops the connection leaves the command in the box until it stops.
+
 ## A container is stopped through `stopWaitingOutExit`
 
 In `sandboxruntime`, stop a sandbox's container only through `stopContainer`,

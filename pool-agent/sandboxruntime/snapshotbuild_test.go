@@ -163,6 +163,32 @@ func TestARunningBuildReportsItsBoxAndProgressAndAFailureKeepsItsLogs(t *testing
 	}
 }
 
+// A build that outlives its time is the failure whose logs are kept: they
+// are copied from the box, which is still up, before it is stopped.
+func TestATimedOutBuildKeepsItsLogs(t *testing.T) {
+	old := snapshotRunTimeout
+	snapshotRunTimeout = 5 * time.Second
+	t.Cleanup(func() { snapshotRunTimeout = old })
+	f := newMachineFixture(t, nil)
+	f.agents.snapshotRun = heldSnapshotScript(t, filepath.Join(t.TempDir(), "never"), 0)
+	ctx := context.Background()
+	r := f.runtime
+	req := machineSnapshotCreate("sbx_1")
+	key := machineSnapshotKey(t, f, req)
+	if _, err := r.CreateSandbox(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	awaitSnapshotProgress(t, r)
+	waitForSnapshotBuilds(t, r)
+	var logs bytes.Buffer
+	if err := r.SnapshotBuildLogs(ctx, key, SnapshotLogsRequest{}, &logs); err != nil {
+		t.Fatalf("a timed-out build's logs: %v", err)
+	}
+	if want := "==> " + provisionspec.LogDir + "/docker.log <==\nfetching docker\ninstalling docker\n"; logs.String() != want {
+		t.Fatalf("the timed-out build's kept logs read %q, want %q", logs.String(), want)
+	}
+}
+
 // A build an admin ran a command in is never committed, nor recorded as
 // failed, though its provisioning succeeds: the next create asks again (ADR
 // 26-11-23-004 §5).
