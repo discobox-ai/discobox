@@ -146,6 +146,13 @@
   what it holds open by canceling its requests' contexts
   (`auth.HoldIrohPeerRequests`), and a hijacked connection that ignores that
   stays open to a peer that is no longer authorized.
+- Something that outlives its connection and acts for a caller (a Rex
+  endpoint client, which a reconnect resumes) carries the caller's principal
+  into its own context, and is resumed only by a credential with the same
+  scopes. Why: a context detached from the request has no principal, and the
+  sandbox service refuses it a lease ("user access required"); and a resume
+  that took a narrower credential's word would hand it the box connections
+  the wider one opened.
 - A path that deletes one of a project's SSH keys by itself calls the
   `SSHKeyRevoked` hook (`sshd.Grants.Recheck`) after the delete commits, as
   the SSH keys service's `DeleteSSHKey` does. Deleting a whole project does

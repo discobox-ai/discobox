@@ -29,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
+	"github.com/discobox-ai/discobox/server/internal/rexproject"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -182,6 +183,8 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 	registerSandboxAgentTerminalRoutes(router, svc.Sandboxes)
 	registerSandboxEventRoutes(router, svc.Sandboxes)
 	registerSandboxTunnelRoutes(router, svc.Sandboxes)
+	registerSandboxRexRoutes(router, svc.Sandboxes)
+	rexproject.New(context.Background(), rexproject.SandboxBoxes{Sandboxes: svc.Sandboxes}).RegisterRoutes(router)
 	registerPoolConsoleRoutes(router, svc.Pools)
 	registerPoolLogsRoutes(router, svc.Pools)
 	registerPoolHTTPAuditRoutes(router, svc.Pools)
@@ -426,6 +429,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	registerSandboxAgentTerminalRoutes(router, appServices)
 	registerSandboxEventRoutes(router, appServices)
 	registerSandboxTunnelRoutes(router, appServices)
+	registerSandboxRexRoutes(router, appServices)
+	rexproject.New(ctx, rexproject.SandboxBoxes{Sandboxes: appServices}).RegisterRoutes(router)
 	registerPoolConsoleRoutes(router, appServices)
 	registerPoolLogsRoutes(router, appServices)
 	registerPoolHTTPAuditRoutes(router, appServices)

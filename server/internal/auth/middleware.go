@@ -112,19 +112,32 @@ func IsPublicPath(path string) bool {
 
 type defaultProjectIDContextKey struct{}
 
+// projectPrefixes lead the routes a project's ID comes next in: the API's,
+// and the project's Rex endpoint (ADR 26-12-08-817 §9).
+var projectPrefixes = []string{"/projects/", "/rex/"}
+
+// projectPrefix is the project route prefix path starts with, if any.
+func projectPrefix(path string) (string, bool) {
+	for _, prefix := range projectPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return prefix, true
+		}
+	}
+	return "", false
+}
+
 func projectIDFromPath(path string) (string, bool) {
-	prefix := "/projects/"
-	rest := strings.TrimPrefix(path, prefix)
-	if rest == path || rest == "" {
+	prefix, ok := projectPrefix(path)
+	if !ok {
 		return "", false
 	}
-	projectID, _, _ := strings.Cut(rest, "/")
+	projectID, _, _ := strings.Cut(strings.TrimPrefix(path, prefix), "/")
 	return projectID, projectID != ""
 }
 
 func replaceDefaultProjectInPath(r *http.Request, projectID string) bool {
-	const prefix = "/projects/"
-	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), prefix)
+	prefix, ok := projectPrefix(r.URL.EscapedPath())
+	rest := strings.TrimPrefix(r.URL.EscapedPath(), prefix)
 	segment, suffix, hasSuffix := strings.Cut(rest, "/")
 	project, err := url.PathUnescape(segment)
 	// Replace the same project segment the authorizer checked. A separator

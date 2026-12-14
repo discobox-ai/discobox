@@ -158,6 +158,14 @@ Current proxy routes:
   the same handler for the sandbox-agent's datagram tunnel (ADR 0109): one
   datagram per frame, under `udp:connect`. SSH has no counterpart, so nothing
   in-process reaches it.
+- `/projects/{projectId}/sandboxes/{sandboxId}/agent/rex/api/control` and
+  `.../rex/api/data` forward the websocket upgrade to the box's Rex route
+  (`registerSandboxRexRoutes`), a Rex client's connections onto the box's
+  rex-server, which the sandbox agent reads
+  ([ADR 26-12-08-817](../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §9).
+  A Rex client takes `…/agent/rex` as its server. They are an attach's use
+  and wait out a pool outage as an attach does. Like the tunnels, they are
+  not in the OpenAPI document: past the handshake they are rex's protocol.
 - Every one of them shares `sandboxPoolReverseProxy`: a pool it cannot reach
   is answered 502 in the route's own contract, never a bare status a generated
   client cannot decode. The sandbox-agent routes and the tunnels answer in the
@@ -356,6 +364,17 @@ because attach streams carry input, resize, and signal frames. The files API
 route chi matched, so an exec named `files` is still an exec. The TCP tunnel proxy
 requests only `tcp:connect`, the scope ADR 0024 §3 defines for it, and the UDP
 tunnel proxy only `udp:connect` (ADR 0109).
+The box's Rex route and the project's Rex endpoint request what attach does,
+`exec:read` and `exec:write`: a Rex client reads and types into the box's
+terminals.
+
+### A Project's Rex Endpoint
+
+`/rex/{projectId}` (`internal/rexproject`) is one Rex server to a Rex client,
+whose sessions are the project's boxes: it answers what is about the project
+and routes the rest to each box's Rex route
+([ADR 26-12-08-817](../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §9).
+See [`internal/rexproject/DESIGN.md`](internal/rexproject/DESIGN.md).
 
 ### Reads of a Sandbox That Is Not Running
 
@@ -989,7 +1008,8 @@ may do is coordinated in the database
 | Pool health and the upgrade watch | Reset and watched only by a server that starts with no other member live (`service.Start`). |
 
 Not shared yet, and so outside what several servers support: iroh (one
-identity, #2232), local-VM providers (#2237). A peer revoked through a server
+identity, #2232), local-VM providers (#2237), and a project's Rex endpoint,
+whose clients and tickets are one server's (#2487). A peer revoked through a server
 that does not run iroh is re-checked only on the iroh server's 15-second
 pass, not at once (ADR 26-12-10-585 §2: `PeerRevoked` reaches this process's
 gate only). `go tool task dev:ha` runs the
@@ -1308,6 +1328,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/sandbox` | Go-level sandbox provider interfaces, provider manager, and shared provider contract types. |
 | `internal/sandboxexport` | What a `.dbox` is: the export manifest, and composing and splitting the archive around a pool agent's durable tree (ADR 0123). Server-owned, because the server is the only thing that reads or writes the format. |
 | `internal/sshd` | SSH control-plane ingress (ADR 0024, ADR 0057): the `GET /ssh/connect` route, session-channel↔exec mapping, direct-tcpip tunnel, host key and authorized-keys handling. |
+| `internal/rexproject` | A project's Rex endpoint (`/rex/{projectId}`, ADR 26-12-08-817 §9): the project's boxes as one Rex server's sessions, routed to each box's Rex route. |
 | `internal/sandboxagentclient` | Pool-agent target-URL builder and lease auth transport shared by the hand-wired HTTP proxies and `internal/sshd`. |
 | `providers` | Docker, VM, cloud, and pool-backed sandbox provider implementations. |
 
@@ -1344,6 +1365,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/resources/projects` | [`internal/resources/projects/DESIGN.md`](internal/resources/projects/DESIGN.md) |
 | `internal/resources/sandboxes` | [`internal/resources/sandboxes/DESIGN.md`](internal/resources/sandboxes/DESIGN.md) |
 | `internal/resources/secrets` | [`internal/resources/secrets/DESIGN.md`](internal/resources/secrets/DESIGN.md) |
+| `internal/rexproject` | [`internal/rexproject/DESIGN.md`](internal/rexproject/DESIGN.md) |
 | `internal/service` | [`internal/service/DESIGN.md`](internal/service/DESIGN.md) |
 | `internal/store` | [`internal/store/DESIGN.md`](internal/store/DESIGN.md) |
 | `internal/sshd` | [`internal/sshd/DESIGN.md`](internal/sshd/DESIGN.md) |

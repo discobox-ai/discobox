@@ -250,10 +250,12 @@ Current authorizers:
   ([ADR 26-09-30-782](../../../docs/adr/26-09-30-782-a-discobox-answers-its-own-discoboxes-requests-within-what-it-may-delegate.md)
   §2 and §3 respectively). `ActingUserID` is the user such a call acts as: the sandbox's
   creator.
-- `ProjectAuthorizer` authorizes `/projects/{projectId}/...` routes by user principal and project
-  membership. It resolves `/projects/default` to the
+- `ProjectAuthorizer` authorizes `/projects/{projectId}/...` routes, and a
+  project's Rex endpoint `/rex/{projectId}/...` (ADR 26-12-08-817 §9), by user
+  principal and project membership. It resolves `default` in either to the
   user's default project and rewrites the path before the handler sees the
-  request. A person discobot asserted is authorized by the signed project
+  request. No role route is under `/rex/`, so a sandbox or a workload is
+  refused there. A person discobot asserted is authorized by the signed project
   instead: that project and no other, `default` meaning it, and no member row
   read (membership is discobot's). An assertion naming no project reaches no
   project route.
