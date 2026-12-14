@@ -78,19 +78,31 @@ Where things are declared and used today:
   (`sandbox-agent/terminal/secretfiles.go:116`). Every other file is literal
   (ADR 26-10-30-457). An older agent receives it only inside `saveBack`, and
   refuses a `saveBack` without its export and handoff commands
-  (`Definition.Validate`).
+  (`Definition.Validate`). With a `saveBack`, an older pool refuses a create
+  that carries no capture baseline
+  (`pool-agent/sandboxruntime/runtime.go:1783`), an older agent refuses to
+  start capture without one (`sandbox-agent/terminal/capture.go:86`), and a
+  failing export command stops the restore loop for every credential file
+  (`capture.go:340-360`).
+- A file-delivered variable is kept out of the environment by its exact name
+  (`sandbox-agent/config/config.go:261`), so omp's numbered names would be
+  exported even if `OMP_*_CREDENTIAL` were declared `delivery: file`.
+- A login saved over a secret the config owns updates that secret in place,
+  keeping its sentinel in every box (`harnessconfigs/capture.go:513`, #1022).
+  A new secret would mean a new sentinel, and every running harness holding
+  the old one would be refused.
 - `ConfiguredSecretIDs` is more than reset's list. It is the owner set that
   shows a refused login on every box of the owning config
   (`store.harnessSecretOwners`, `server/internal/store/sandbox_attention.go`),
   and the set ADR 26-11-04-772's route narrowing rewrites on a bundle upgrade
   (`syncConfiguredSecretRoutes`, `harnessconfigs/secrets.go`).
 - The capture manager also keeps each variable's earlier sentinels
-  (`KnownSentinels`, `capture.go:45`) and publishes them, with ADR
+  (`KnownSentinels`, `sandbox-agent/terminal/capture.go:45`) and publishes them, with ADR
   26-12-03-730's metadata, in `harness-sentinels.json`, which Claude Code's
   `init` reads.
 - `signIn` is published on every config in `saveBack` (`HarnessCaptureSignIn`
   in `api/openapi/server.yaml`) and stripped before a pool sees it
-  (`server/providers/poolruntime/agent_client.go:125`). No client reads it.
+  (`server/providers/poolruntime/agent_client.go:131`). No client reads it.
   ADR 26-11-19-219 §2's `logins` route was never built. No client runs a
   harness login: `cli/internal` has no sign-in command.
 - `HarnessConfig.Env` is the bundle's, replaced on every snapshot. No layer
@@ -115,11 +127,11 @@ in their `oauth` blocks.
 ## Decision
 
 **A person signs in to a harness from a client, outside any box. The client
-runs the login and hands the tokens to the server, which stores them as a
+runs the login and hands the tokens to the server, which stores them in a
 secret the config owns and binds it. Each launcher writes its harness's
 credential storage from the bound sentinel. A person sets default files and
 environment variables on the config. Nothing reads configuration out of a
-box, and save-back is deleted over two releases.**
+box, and save-back is removed over three releases.**
 
 ### 1. A harness declares its credentials once, in `harness.secrets`
 
@@ -133,9 +145,11 @@ the provider unchanged unless said:
   subscription". New. Bounded plain text.
 - `types`: `token`, `oauth` or both.
 - `oauth`: the token URL, client ID and request encoding the server renews
-  with and checks a login against (§2).
+  with (§2).
 - `login`: the grants that produce this credential, by name (`["anthropic"]`).
   New. Absent means the variable takes a key only.
+- `providerClaims`: the names of the non-secret claims a login records for
+  this variable (§3). New. Absent means none.
 - `typeRoutes`, `manualRoutes` and `multipleAccounts`. `multipleAccounts`
   keeps its rule: `NAME_<n>` is declared with `NAME`.
 
@@ -144,13 +158,18 @@ capture to name what it read, and for a client to start a login from bundle
 data.
 
 omp, opencode and pi declare their provider variables here with `delivery:
-file` and `required: false`. A bound variable stops being exported into their
-environment, which nothing read, and their signed-out status does not change.
+file` and `required: false`. The server sends the pool one `HarnessSecret`
+entry per bound numbered name (`OMP_ANTHROPIC_CREDENTIAL_2`), each with the
+base entry's delivery, so the agent's exact-name match keeps numbered names
+out of the environment too, with no change to the pool wire. Their
+signed-out status does not change.
 
 A harness also declares `credentialFiles`, moved out of `saveBack`: each a
-home-relative path and the JSON paths of the credential values in it. These
-are the only files whose `$secret` objects resolve (ADR 26-10-30-457 is
-unchanged), and §5's rules read the credential values from them.
+home-relative path and the JSON paths of the credential values in it, at
+least one. Copilot's `.copilot/config.json` names `authTokens`. Registration
+refuses a credential file that names none. These are the only files whose
+`$secret` objects resolve (ADR 26-10-30-457 is unchanged), and §5's rule reads
+the credential values from them.
 
 Registration validates the shape. A `login` names grants by a bounded
 identifier, never a URL. A name a client does not know is not an error: that
@@ -168,40 +187,56 @@ A client offers, for a harness config, every variable in its `secrets`: a
 sign-in for each `login` grant it knows, and a key prompt for each variable
 that takes `token`. A harness with both kinds offers both.
 
-The client sends the result to one server route on the config,
-`POST .../harness-configs/{id}/credentials`, which takes the variable's name,
-the type, the tokens, the access token's expiry, and the grant's non-secret
-metadata (§3), and nothing else. The server:
+The client sends the result to one route on the config,
+`POST .../harness-configs/{id}/credentials`. The request carries the config
+revision the client read, the variable's name, the type, the tokens, the
+access token's expiry, the `providerClaims` the variable declares, and the
+display `account` and `plan` of ADR 26-11-19-219 §3. For a `multipleAccounts`
+variable it may ask for another account instead of a name, and the server
+gives it the lowest `NAME_<n>` the config has not bound.
 
-- Checks that the config declares the variable and the type. An `oauth`
+Who may call it is 219 §2's rule: a directly authenticated user with
+authority to edit the config. A sandbox, a pool and an issuer-asserted user
+are refused, so no box can write a login every box on the config receives.
+
+The server, in one transaction:
+
+- Locks the config, then the secrets it touches in ID order, as every writer
+  of more than one secret does, and refuses the request with a conflict when
+  the config's revision has moved. A client that cannot tell whether its
+  request landed reads the config again and signs in again rather than
+  resending a refresh token the server may already have rotated.
+- Checks that the config declares the variable and the type, that each claim
+  is declared, and that no value is a sentinel Discobox issued. An `oauth`
   value takes its token URL, client ID and encoding from the declaration's
-  `oauth`, never from the request, as ADR 26-11-19-219 §2 required.
-- Creates a secret the config owns, with the declaration's routes for its
-  type (`typeRoutes`, else `routes`). A `manualRoutes` variable is refused
-  here and stays on the ordinary secret and binding API.
-- Moves the config's binding of that variable to the new secret, in one
-  transaction with the create, and marks the config's boxes for delivery.
+  `oauth`, never from the request, as 219 §2 required. A `manualRoutes`
+  variable is refused here and stays on the ordinary secret and binding API.
+- Updates in place a secret the config owns and binds at that variable, with
+  the new value, claims and display fields. Its ID, binding and sentinel stay,
+  and its holders are marked for the new value generation, as save-back does
+  today (#1022). Otherwise it creates a secret the config owns, with the
+  declaration's routes for its type (`typeRoutes`, else `routes`), and moves
+  the binding to it. A secret the binding moves off is not deleted, since the
+  config did not own it, and the client says it is still there.
+- Unbinds the config's other variables in the same `oneOfGroup`, so Claude
+  Code never holds a key and a subscription at once. An owned secret that
+  loses its last binding this way is deleted.
 - Removes from `FileOverrides` a file at a declared credential path that
   references the variable, so a credential document moved in §6 does not
-  shadow the new login (§3).
-- Fills ADR 26-11-19-219 §3's `account` and `plan` display fields from the
-  metadata.
-
-The previous secret is deleted when the config owned it and nothing else
-binds it. One the config does not own stays, and the client says so. A
-sign-in on a variant binds to the variant, which keeps its own account (ADR
-26-11-04-426). A key goes through the same route as a `token`.
-
-The server never runs the login, receives no authorization code and calls no
-grant endpoint until it first renews. The route adds what 219 §2 refused to
-leave to a client: the renewal endpoint is the bundle's. The ordinary secret
-API, which takes a person's own token URL, is unchanged.
+  shadow the new login in new boxes. §3 covers running ones.
+- Writes the config through its revision-checked update, owned set included,
+  and marks its boxes for delivery.
 
 The owned set is `ConfiguredSecretIDs`, kept and read as "secrets this config
-owns". The route adds to it. Reset no longer deletes from it (§4). The refusal
-owner and ADR 26-11-04-772's route narrowing read it as they do today, so a
-secret a sign-in made is narrowed on a bundle upgrade, and a refusal of it
-shows on every box of the config.
+owns". The route adds to it. A secret leaves it when the config's binding
+moves off it or is removed, and when it is deleted. Reset does not touch it
+(§4). The refusal owner and ADR 26-11-04-772's route narrowing read it as they
+do today, so a secret a sign-in made is narrowed on a bundle upgrade, and a
+refusal of it shows on every box of the config and no other.
+
+The server never runs the login, receives no authorization code and calls no
+grant endpoint until it first renews. The ordinary secret API, which takes a
+person's own token URL, is unchanged.
 
 The CLI and the console share one Go implementation of the grant table and
 its protocols, in the `cli` module. Disco implements the same table, or runs
@@ -221,14 +256,19 @@ The context carries, per bound variable, its sentinel, its earlier sentinels,
 and ADR 26-12-03-730's metadata, which gains:
 
 - `type`: `token` or `oauth`, so a launcher builds the right entry.
-- `providerClaims`: a bounded string map of the claims a harness needs to
-  reach its backend, recorded on the secret's value at sign-in and carried
-  forward on renewal. For Codex these are `chatgpt_account_id`,
-  `chatgpt_user_id`, `chatgpt_plan_type` and the FedRAMP flag. It is named
-  apart from ADR 26-11-19-219 §3's display `account`, and holds no email or
-  other display identifier: §3 of that ADR keeps those out of delivery, and
-  this does not change it. If Codex refuses to start without an email, the
-  implementation comes back to this ADR.
+- `generation`: the secret's value generation, which moves when a sign-in
+  replaces the value in place.
+- `providerClaims`: the claims a harness needs to reach its backend, as the
+  declaration names them, recorded on the secret's value at sign-in and
+  carried forward on renewal. For Codex these are `chatgpt_account_id`,
+  `chatgpt_user_id`, `chatgpt_plan_type` and the FedRAMP flag. The client
+  reads them from the grant's response and the server checks them against the
+  declaration. Neither verifies a signature, and nothing in Discobox makes a
+  decision on them: they say which account the token is for, and the token is
+  what the vendor checks. The map is named apart from ADR 26-11-19-219 §3's
+  display `account` and holds no email or other display identifier, which
+  that section keeps out of delivery. If Codex refuses to start without an
+  email, the implementation comes back to this ADR.
 
 The pool sends the new fields only to an agent that advertises them, as ADR
 26-12-03-730 §2 gates `secretMetadata`, because an older agent refuses a
@@ -248,13 +288,18 @@ sentinels, bounded as the capture state bounds them today, across restarts.
 | pi | `.pi/agent/auth.json` entries for each bound provider variable |
 
 A delivered credential document at one of the harness's `credentialFiles`
-wins over the launcher's own, as ADR 26-12-03-730 §4 already rules. That is
-how a config migrated in §6 keeps working before anyone signs in again, and
-why a sign-in removes the document that references its variable (§2). A
-moved document that covers several providers goes as a whole. A provider
+wins over the launcher's own, as ADR 26-12-03-730 §4 already rules, while
+every variable it references keeps the generation it was delivered with. That
+is how a config migrated in §6 keeps working before anyone signs in again.
+Once a sign-in moves one of those generations, the document is stale: in a
+running box, which keeps the files it started with, the agent stops
+installing and restoring it, and the launcher's rule in §5 replaces it. In a
+new box it is gone, since the sign-in removed it (§2).
+
+A moved document that covers several providers goes as a whole. A provider
 whose secret was saved before `providerClaims` existed, and whose launcher
-needs them, then needs a fresh sign-in. The client names these when it
-removes the document.
+needs them, then needs a fresh sign-in. The client names these when the
+sign-in removes the document.
 
 ### 4. A person sets files and environment variables on the config
 
@@ -268,9 +313,10 @@ declared, and it appears only at a declared credential path. Anywhere else the
 object is literal text, as ADR 26-10-30-457 has it. A reference gives the box
 the sentinel only, the same sentinel every box already gets for that binding.
 
-A reference to a declared variable that has no binding is not an error. The
-agent skips that file and logs it, and the harness starts signed out for that
-credential, where today the install fails and every new terminal with it.
+A reference to a declared variable that has no binding is not an error. A
+current agent skips that file and logs it, and the harness starts signed out
+for that credential, where today the install fails and every new terminal
+with it. §7 says what an older agent is sent.
 
 Environment variables get a person's layer, `HarnessConfig.EnvOverrides`, a
 column of its own beside `Env` as `Egress` sits beside `ImageEgressHosts`:
@@ -288,19 +334,34 @@ column of its own beside `Env` as `Egress` sits beside `ImageEgressHosts`:
 Hiding a variable the bundle sets is deferred, as hiding a bundle file is
 (ADR 26-11-04-028 §7), with the same condition: someone needs it.
 
-Reset (`POST .../reset`) clears `EnvOverrides` and every `FileOverrides` file
-except those at the harness's declared credential paths. It leaves bindings
-and owned secrets alone. A login is undone by signing in again or unbinding,
-so a reset never signs a config out. `includeOverrides` goes.
+Reset (`POST .../reset`) clears `EnvOverrides`, and every `FileOverrides`
+file except one that holds a `$secret` reference. It leaves bindings and owned
+secrets alone. A login is undone by signing in again or unbinding, so a reset
+never signs a config out. A settings-only file at a credential path, such as a
+person's `.claude.json` with no key in it, is cleared like any other.
+
+This reverses ADR 26-11-04-711 §1, which kept a person's files on a plain
+reset and cleared them only when asked. That rule needed two sets, a box's
+saved files and a person's. §6 merges them into one, so a reset can no longer
+tell which files a box saved, and keeping them all would leave reset with
+nothing to do but the environment. `includeOverrides` goes, with the console's
+choice between "keep your files" and "reset your files too".
 
 ### 5. A login made inside a box stays in that box
 
 A person may still sign in through the vendor CLI inside a box. Nothing reads
 it, saves it or replaces it. Every Discobox writer of a credential file
-follows one rule: it writes the file when the file is absent, when every
-declared credential value in it is empty, absent or one of the box's earlier
-sentinels, or when it is unchanged since that writer last wrote it. A file
-holding any other value is an in-box login, and every writer leaves it.
+follows one rule. It writes the file when:
+
+- the file is absent;
+- every declared credential value in it is empty, absent or one of the box's
+  earlier sentinels;
+- every declared credential value is the variable's current sentinel and the
+  variable's generation has moved since the file was written (§3); or
+- the file is unchanged since that writer last wrote it.
+
+A file holding any other value is an in-box login, and every writer leaves
+it.
 
 - The restore loop keeps ADR 0059's repair of a delivered document under this
   rule, which narrows 0059: a document with an in-box login in it is not
@@ -324,10 +385,10 @@ made outside a box: no box ever holds its refresh token. ADR 26-10-26-573 §5's
 accepted race ends with it. An in-box login is the vendor CLI's own grant and
 renews itself.
 
-### 6. Saved data moves once, and keeps reaching boxes
+### 6. Saved data moves into the person's files
 
-The release that removes capture moves the data at startup, in place, and
-again on every later startup until §7's second release:
+The first release (§7) moves the data at startup, in place, and again on
+every startup of the first and second releases:
 
 - For each config whose `FileOverrides` is set, each `ConfiguredFiles` entry
   is added to `FileOverrides` unless that set already holds the path. Then
@@ -336,65 +397,85 @@ again on every later startup until §7's second release:
   files never shadow a variant's.
 - A config whose `FileOverrides` is still NULL has not been split
   (ADR 26-11-04-028 §6), and setting the set would end that split and lose the
-  person's files still in `Files`. Its `ConfiguredFiles` stay, and
+  person's files still in `Files`. In the first release its `ConfiguredFiles`
+  stay, reach the pool beneath the person's files as they do today, and
   `splitFileOverrides` adds them beneath the person's files when it runs.
-  Until then they reach the pool beneath the person's files, as they do
-  today.
-- Each secret in `ConfiguredSecretIDs` stays bound and owned (§2). Reset no
-  longer deletes it.
+- Each secret in `ConfiguredSecretIDs` stays bound and owned (§2).
+
+The second release ends the split's wait. It refreshes each config still
+unsplit, which splits it. A config whose refresh fails, for want of a bundle
+or a reachable registry, is split without its bundle: every `Files` entry and
+every `ConfiguredFiles` entry moves into `FileOverrides`, the configured ones
+winning a shared path, and startup logs the config. Nothing is lost. Its
+bundle's files are then held as overrides, so a later bundle change to them
+does not reach it until a person removes them (`--remove-file`). A config
+with no bundle has no later change to miss.
 
 Repeating the move on startup takes in anything an older server wrote during
 a rolling restart.
 
 The move is tested on a database from the last release that shipped
-save-back, with a saved login and settings on a built-in, a variant, and a
-config that was never split.
+save-back, with a saved login and settings on a built-in, a variant, a config
+that was never split, and one that cannot be refreshed.
 
-### 7. Capture is removed over two releases
+### 7. Capture is removed over three releases
 
 ADR 26-12-08-417 §7 keeps a migration additive for one release, because an
-older server runs against the newer schema during a rolling restart.
+older server runs against the newer schema during a rolling restart. A column
+goes only once no server that can still be running beside a newer one reads or
+writes it. `UpdateHarnessConfig` writes every column its model knows, so a
+server writes a column for as long as its model has it.
 
-**The first release stops using save-back.** It deletes the capture code,
-the harness-changes routes, the pool agent's relay and the clients' review.
-Its schema change is additive: `env_overrides` and the secret's
-`providerClaims`. It keeps every column an older server reads or writes:
-`save_back`, `configured_files`, `configured_secret_ids`, the capture tables
-and `harness_changes_explained`, with their defaults. A new snapshot leaves
+**The first release stops capturing.** It deletes the capture routes, the
+pool agent's relay, the clients' review and save band, and the capture code
+in the server and agent. Its schema change is additive: `env_overrides`, and
+the secret value's `providerClaims`. Its model keeps `save_back`,
+`configured_files`, `configured_secret_ids`, the capture tables and
+`harness_changes_explained`, with their defaults. A new snapshot leaves
 `save_back` as it stood.
 
-`save_back` stays for one reader, an agent from before this release. Such an
-agent receives `credentialFiles` only inside `saveBack` and refuses one without
-its commands, so the pool sends it the config's stored `saveBack` unchanged.
-Its capture then reports to a relay that is gone, and nothing is saved, which
-is what an unsaved change does today. A new agent advertises
-`credentialFiles` and receives the harness's declaration in a field of its
-own. A config created after the upgrade has no stored `saveBack`, and holds no
-moved credential documents for an older agent to resolve.
+It keeps one piece of capture, for agents and pools from before it. An older
+agent receives `credentialFiles` only inside `saveBack`, and with a
+`saveBack` an older pool and agent each need a capture baseline (Context). So
+for a box whose agent does not advertise `credentialFiles`, the server sends
+the config's stored `saveBack` and the baseline it builds today
+(`store.CaptureBaseline`), and the pool keeps a file holding `$secret` objects
+back from that agent unless the stored `saveBack` declares its path and every
+variable it references is bound. That agent's capture reports to a relay that
+is gone, and nothing is saved, which is what an unsaved change does today.
+Every first-release bundle keeps a `<harness>-capture` command whose `export`
+returns a clean export with no changes, whose `guard` succeeds and whose
+`handoff` is never called, so an older agent's capture never fails and its
+restore loop keeps running. A new agent advertises `credentialFiles` and
+receives the harness's declaration in a field of its own, and no baseline.
 
-**The second release drops what the first stopped using:** `save_back`, the
-capture tables and `harness_changes_explained`. It runs the move in §6 one
-last time, then drops `configured_files` when no row holds one. A config that
-was never split keeps the column, and startup names it, until a refresh splits
-it. A box still on an agent from before the first release then gets no
-`saveBack`: its moved credential documents stop resolving until it runs a
-current agent.
+**The second release stops reading and writing** `save_back`,
+`configured_files`, the capture tables and `harness_changes_explained`: it
+drops them from its model and ends §6's split. It sends no `saveBack` and no
+baseline, and its bundles drop the capture command. A box still on an agent
+from before the first release then gets no `credentialFiles`, and its moved
+credential documents stop resolving until it runs a current agent.
+
+**The third release drops those columns and tables.**
 
 The API changes are breaking in the first release, and the CLI ships with its
 server as ADR 26-11-02-152 did:
 
 - `HarnessConfig` loses `saveBack` (and `HarnessCaptureSignIn` with it) and
   `configuredFiles`. `secrets` gains §1's fields, and `envOverrides` is added.
-  The update body loses `configuredFiles`. The project loses
-  `harnessChangesExplained`. `POST .../credentials` is added.
+  The update body loses `configuredFiles`. The reset request loses
+  `includeOverrides`. The project loses `harnessChangesExplained`.
+  `POST .../credentials` is added.
 - The pool wire's `HarnessSecret` keeps its shape: the server strips §1's new
   fields before sending it. `envOverrides` travels inside `env` (§4).
 - A client built before this one fails to decode a config with these fields
   changed. Disco changes with it.
 
 The rolling upgrade is tested with an older pool and an older agent against
-the first release: an existing box keeps its delivered login, and a new box on
-a migrated config starts signed in.
+the first release, on a box with the bundle it was created with and on one
+whose bundle was re-applied: an existing box keeps its delivered login, its
+restore loop keeps running, and a new box on a migrated config starts signed
+in.
 
 ## Alternatives rejected
 
@@ -431,9 +512,23 @@ a migrated config starts signed in.
 - **Keep `ConfiguredFiles` as a layer a person edits.** It is the same as
   `FileOverrides` with a different reset rule. Two layers a person writes
   would bring back ADR 26-11-04-711's question of which one a write goes to.
-- **Drop the old columns in the first release.** An older server in a rolling
-  restart reads and writes them, and an older agent needs `saveBack`
-  (ADR 26-12-08-417 §7).
+- **Create a new secret on every sign-in.** Each new secret is a new
+  sentinel, so every running harness holding the old one is refused until it
+  relaunches, which is the bug #1022 fixed for save-back. Updating the owned
+  secret in place keeps the sentinel.
+- **Have the server read the claims from the `id_token`.** The client can send
+  any `id_token` as easily as any claims, and nobody verifies its signature,
+  so it adds no trust. The declaration's claim names bound what is stored
+  either way.
+- **Drop the old columns in the first or second release.** An older server in
+  a rolling restart writes every column its model knows, and an older agent
+  needs `saveBack` and a baseline (ADR 26-12-08-417 §7).
+- **Drop `configured_files` once no row holds one.** It leaves the schema
+  depending on the data, and a config that cannot be refreshed would hold it
+  forever. Splitting such a config without its bundle loses nothing.
+- **Keep files at credential paths on reset, by path.** It would keep a
+  person's settings-only file at such a path. Whether the file holds a
+  `$secret` reference is what says it carries a login.
 - **Let a person's environment hold secrets.** Bindings already deliver
   secrets with routes and sentinels. A second path for them would put a real
   value in a box's environment.
@@ -446,8 +541,15 @@ a migrated config starts signed in.
   change. The console's save band, explainer dialog and `H` go.
 - A real login is never typed into a working box unless a person chooses to,
   which reverses ADR 26-11-02-152's consequence that it always is.
+- A reset clears a person's own files along with what boxes saved, except
+  files that carry a login. A person who wants their files back after a reset
+  writes them again.
+- A config that cannot be refreshed by the second release holds its bundle's
+  files as overrides from then on.
 - The server API and the bundle format change in the first release. The pool
-  wire and the box's runtime config change only behind capabilities. The CLI
+  wire and the box's runtime config change only behind capabilities. The
+  first release still builds a capture baseline and ships a capture command
+  that does nothing, for agents from before it. The CLI
   and Disco are released with the server.
 - Each launcher gains the writing code that `capture.sh` and `*-normalize.cjs`
   held in reverse. It writes one shape from known inputs and reads nothing
