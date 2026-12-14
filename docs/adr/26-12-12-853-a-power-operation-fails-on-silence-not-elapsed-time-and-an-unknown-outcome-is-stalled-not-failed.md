@@ -103,7 +103,8 @@ wake, an ensure-running or a stop outside those writes no lifecycle state
     deleted. A machine driver reports none today, so until one does, a
     machine's state read never answers failed;
   - a driver error that refuses the request: `machine.ErrUnsupported`, a
-    provider's 4xx other than 408 and 429, a bad snapshot;
+    provider's 4xx other than 408 and 429 once a driver reports them
+    apart, a bad snapshot;
   - the refusals that answer what the box is, not how it is doing:
     `ErrNoContainer`, `ErrArchived`, an image that is not available, a
     harness fence, a recorded `GuestRepairNeeded`.
@@ -119,11 +120,15 @@ wake, an ensure-running or a stop outside those writes no lifecycle state
     (`server/providers/discovm/poolmachine.go:1158-1183`), and
     `machine.ErrUnreachable` for a guest operation (vm
     `pkg/machine/machine.go:104`), which that reading doesn't cover;
-  - a provider's 408 or 429. Archil keeps its 429 apart from
-    `ErrUnavailable` (vm `archil/api.go:74-77`). A rate-limited request
-    wasn't done, but it is not refused either: stalled's handling, a retry
-    with backoff, is the right one, and failed would settle a create at
-    once;
+  - a provider's 408 or 429, once a driver reports them apart. A
+    rate-limited request wasn't done, but it is not refused either:
+    stalled's handling, a retry with backoff, is the right one, and failed
+    would settle a create at once. Today archil returns them as an
+    unexported error with no sentinel (vm `archil/api.go:53-80`), which the
+    agent can read only from its string, and it doesn't match strings. The
+    disco-vm sentinel this needs, and what boxd's gRPC codes map to, are on
+    #2476's list. Until then a 408 or 429 is a 4xx that nothing classifies,
+    and stays failed;
   - a stop whose driver call failed, unless the error is one of the
     refusals above, whatever a state read then says. Archil folds a sandbox
     stuck in `stopping`, and every status but running and paused, into
@@ -214,7 +219,7 @@ waits for a pool to come back online runs. Each site that handles
 | --- | --- |
 | A create (`reconciler.go:341-346`) | §4: unsettled, recorded, retried with backoff |
 | A teardown (`teardownNotAnswered`, `archive.go:165`) | not answered, as for a pool that didn't answer, and recorded (§4) |
-| A wake (`power_reconcile.go:281-310`) | spends its wake, as ADR 26-11-15-829 §1 spends it on any start the pool answered. The stall is on `powerOperation` (§5), and the box's next use starts it. Keeping the wake would retry a start that stalls every time, for ever |
+| A wake (`power_reconcile.go:281-310`) | spends its wake, as ADR 26-11-15-829 §1 spends it on any start the pool answered. The stall is on `powerOperations` (§5), and the box's next use starts it. Keeping the wake would retry a start that stalls every time, for ever |
 | Start on use (`use.go:64`) and an explicit start or restart (`runtimeRefusal`, `service.go:1322`) | "try again shortly", with the stall's message |
 | A request-run repair or harness change (`waitingOnPool`, `service.go:1161-1180`) | 409, saying it goes on in the background, with the stall's message |
 | The attach wait (`attach_wait.go:261`, `:271`), and the gate that decides whether an action's wait goes on (`sandboxCanBecomeReachable`, `attach_wait.go:422-438`) | the gate accepts it, as it accepts `ErrPoolNotReachable`, so an action's wait goes on, for at most `sandboxPoolHostWaitCeiling` (5 minutes) from its first stalled answer, a clock of its own that no answer or progress renews, then ends with the stall's message. Each pass's start publishes a phase (`publishSandboxPhase`, `pool-agent/sandboxruntime/machinepower.go:614`) that moves the progress the stall budget reads, so the budget can't bound this wait, for the reason `sandboxPoolHostWaitCeiling` gives (`attach_wait.go:52-62`). The wait reports the stall's message, not "waiting for the pool to come online", and asks again no sooner than every 10 seconds |
@@ -283,8 +288,9 @@ whichever runs out first settles the generation.
 
 ### 5. Where the pool reports a power operation
 
-A power operation in flight or stalled is reported on the state report as
-`powerOperation`: its kind, its step, when it began, when its signals last
+A power operation in flight or stalled is reported on the state report
+batch, in a new list of its own, `powerOperations`, one record per sandbox:
+its kind, its step, when it began, when its signals last
 moved, its outcome (`running` or `stalled`) and its message. The message is
 set only for a stalled outcome; a running operation's step is in its step
 field. A create is reported while it is in flight. Its record clears when it
@@ -296,16 +302,29 @@ stays `running` until it ends. It is stored in a new column,
 `power_operation`. `Store.ApplySandboxStateReports` is its only writer, as it
 is `runtime_state`'s (0034 §2).
 
+- **Its own carrier.** `powerOperations` sits on
+  `ReportPoolSandboxStatesBody` beside `states` and `unread`, keyed by
+  sandbox, and carries no runtime state. `PoolSandboxState` requires a
+  state (`server.yaml:8158-8160`), and the store writes `runtime_state`
+  and its side effects from every state it accepts
+  (`sandbox_state_reports.go:161-205`), so a record can't ride on it. From
+  `powerOperations` the store writes `power_operation` and nothing else.
+  The pool agent holds at most one record per sandbox. On a complete sync
+  the list is every record the agent holds, whatever `states` and `unread`
+  say of the box, so a sandbox absent from it holds none and the store
+  clears its column. A box left out of `states` is not gone from this list,
+  and an `Unread` box's record is set and cleared like any other: a record
+  is the agent's own, not an observation of the machine. A Docker create
+  in flight before its container is listed is reported here all the same.
+  A delta carries the records that changed, a dropped one as an entry with
+  no operation. A delta is best-effort and a failed post is dropped
+  (`statereport.go:102-104`), so a lost one is put right by the next
+  complete sync. The column keeps the time of the batch that wrote it, and
+  an older batch doesn't write it, as `acceptSandboxStateReport` has it for
+  `runtime_state`.
 - **Sending.** The agent sends a change of step or outcome at once, and the
-  time of the last movement at most every 30 seconds.
-- **One record per sandbox, in every report.** The pool agent holds at most
-  one record per sandbox, and every report of a sandbox, delta or complete,
-  whatever made it, carries that record or none. A report without one means
-  the agent holds none, and the store clears the column. A delta is
-  best-effort and a failed post is dropped (`statereport.go:102-104`), so a
-  lost one is put right by the next complete sync, as for `runtime_state`.
-  A report older than the stored one is refused, as it is today
-  (`acceptSandboxStateReport`).
+  time of the last movement at most every 30 seconds, each as a delta that
+  carries only `powerOperations`.
 - **Clearing.** An operation's end drops its in-flight record: a succeeded
   or failed operation leaves none. A stall stays until the next power
   operation on the box ends, or until the agent, which keeps watching the
@@ -326,25 +345,33 @@ is `runtime_state`'s (0034 §2).
   `RuntimeMessage` (`sandbox_events.go:464`), doesn't carry it either, as no
   other observation is past that point (`store/REVIEW.md`). The complete
   sync's put-down of an archived box (`sandbox_state_reports.go:120-138`)
-  clears `power_operation` with `runtime_state`, so an unarchive doesn't
-  bring an old stall back.
+  clears `power_operation` with `runtime_state`, and its gate, today
+  `sandbox.RuntimeState != ""` (`:121`), widens to a box that holds only a
+  record, so an unarchive doesn't bring an old stall back.
 - **Events.** `power_operation` joins `sandboxEventColumns` and
   `sandboxOmittedColumns`, as §4's columns do. The event gains
   `powerOperation` with its kind, outcome and message only, so a change of
   step or of the last-movement time changes nothing the event compares and
   makes no event, as a provisioning phase makes none today. A change of
-  outcome makes a `sandbox.updated` event. An operation that begins while
-  a stall is held keeps the stall's outcome and message until it ends, so an
-  action wait that asks again every 10 seconds doesn't flip the outcome
-  between `running` and `stalled`. The field is dropped past the archive intent, as
+  kind, outcome or message makes a `sandbox.updated` event, so a second
+  stall with its own message makes one.
+- **A stall held while a new operation runs.** The stalled record stands
+  whole, every field the old operation's, until the new operation ends.
+  Then the new operation's end decides it: none if it succeeded or failed,
+  its own stalled record if it stalled. If the agent drops the stall by
+  observation first, the new operation's `running` record takes its place.
+  So an action wait that asks again every 10 seconds doesn't flip the
+  outcome between `running` and `stalled`, and the box reads the earlier
+  stall while a retry runs, even under 825, where that retry's own outcome
+  stays `running` until it ends. The field is dropped past the archive intent, as
   `store/REVIEW.md` requires of every observation.
 - **The box's words.** A step's detail that comes from the box, such as the
   apply's heartbeat naming its step, is bounded to 256 bytes and escaped, and
   shown as the box's word, as ADR 26-11-24-336 §6 has it for `progress`.
-- **Compatibility.** `PoolSandboxState` admits no unknown field
-  (`api/openapi/server.yaml:8132-8133`), so a server from before this ADR
-  refuses a report that carries one, and the agent drops a refused batch.
-  The server accepts `powerOperation` one release before pool agents send
+- **Compatibility.** `ReportPoolSandboxStatesBody` admits no unknown field
+  (`api/openapi/server.yaml:7750-7751`), so a server from before this ADR
+  refuses a batch that carries the list, and the agent drops a refused batch.
+  The server accepts `powerOperations` one release before pool agents send
   it, the agent's change landing in the release after the server's. A
   rolling upgrade or rollback across the two must pass through the accepting
   release, since a server from before it refuses the sending agents' whole
@@ -360,7 +387,8 @@ only why the pool stopped waiting on a step, which only the pool agent
 knows. It doesn't write `ErrorMessage`, `State` or `ErrorReason`, and it
 settles nothing.
 
-None of these records changes `runtime_state`. The pool keeps watching the
+None of these records changes `runtime_state`: they come on their own list,
+which the store reads for `power_operation` alone. The pool keeps watching the
 box as it does now. Its complete sync reports what the machine is, so a box
 that came up after its start stalled reads `running`, and one that went down
 cleanly reads `stopped`.
@@ -387,7 +415,7 @@ Until 825 is implemented, the request's end ends every operation but the
 parts §1 names that run on past it. An explicit start, a restart and an
 action's ensure-running are then cut at the attach wait's deadline, and only
 a wake's start runs to 30 minutes. From the
-release whose agents send `powerOperation` (§5), such a cut is reported there
+release whose agents send `powerOperations` (§5), such a cut is reported there
 as stalled, and the row records nothing else, except while a start's
 detached parts run on (§1). Before that release a cut is recorded nowhere, as
 today. The create carries no budget, so its bound is its steps' windows.
@@ -493,5 +521,5 @@ box settled `failed` is repaired on use: a failed outcome (§1), or the
   `machineFreezeTimeout`. ADR 825 leaves them out too. Revisit when one is
   seen hanging past it.
 - **An operation's outcome across a handover.** 825 §7 defers it.
-- **A diagnostic snapshot on a stall** (#2445). `powerOperation` (§5) is
+- **A diagnostic snapshot on a stall** (#2445). `powerOperations` (§5) is
   what it attaches to.
