@@ -2906,8 +2906,11 @@ provider credential
   pipes, or, for a login shell or `tty=true`, to the box's own agent run as
   the console helper (`agentlayer.ConsolePTYCommand`, which makes the pty):
   the guest's exec has no terminal, so a terminal's frames are relayed
-  unread both ways and the route writes an `Exit` only when the helper wrote
-  none (it never ran, or the build ended under it). The first marks the
+  unread both ways, and the route writes no frame of its own once the helper
+  has written anything (a build that ends then reads as a stream with no exit
+  status); a helper that wrote nothing never ran, and one Error frame says why.
+  A command's session ends with an `Exit` the route writes. The caller's input
+  is queued apart from reading it. The first exec marks the
   build opened, under the lock its end takes, and an opened build ends with
   `errSnapshotOpened`: not committed, no failure record and no kept logs,
   whatever its command's outcome, and the next create asks again. Whatever

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/vm/pkg/machine"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputqueue"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
@@ -119,94 +121,191 @@ func (s *sandboxService) snapshotBuildExecHandler() http.Handler {
 	})
 }
 
-// pumpSnapshotBuildExec moves frames between conn and process until the
-// process exits, the caller leaves, or ended does, then reports how the
-// session ended. A terminal's process is the console helper: its frames and
-// the caller's are relayed unread, and the session's own Exit is written only
-// when the helper wrote none (it never ran, or the build ended under it).
+// snapshotBuildInputLimit is how many bytes of the caller's input wait for the
+// process to take them. A process that stops reading its stdin does not hold
+// up reading the caller (its leaving, a signal): the queue only fills when the
+// exec's transport stops taking writes, and then the session is ended rather
+// than the input dropped, since a paste that loses its middle runs a different
+// script.
+const snapshotBuildInputLimit = 8 << 20
+
+// snapshotBuildReadSize is the most one read of a terminal caller takes.
+const snapshotBuildReadSize = 32 * 1024
+
+// snapshotBuildHelperDiagnostics is how much of the console helper's stderr is
+// kept to say why it never started.
+const snapshotBuildHelperDiagnostics = 4 * 1024
+
+// pumpSnapshotBuildExec moves the caller's frames to process and its output
+// back until the process exits, the caller leaves, or ended does.
+//
+// The caller is read on its own goroutine, never behind a write to the
+// process, so its leaving ends the process whatever the process is doing; its
+// input is queued apart from that read (`server/REVIEW.md`, the pool console's
+// stdin path). A command's session ends with an Exit frame the route writes.
+// A terminal's process is the console helper, which owns the frames: they are
+// relayed unread both ways, and the route writes none of its own once the
+// helper has written anything, which would land inside the helper's stream. A
+// helper that wrote nothing never ran, and the route says why in one Error
+// frame.
 func pumpSnapshotBuildExec(ended context.Context, process machine.Process, conn net.Conn, terminal bool) {
 	stop := context.AfterFunc(ended, func() { _ = process.Close() })
 	defer stop()
+	input := inputqueue.New(snapshotBuildInputLimit)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for {
+			chunk, ok := input.Next()
+			if !ok {
+				if !terminal {
+					// The caller closed its input and what it sent is written.
+					_ = process.CloseStdin()
+				}
+				return
+			}
+			if _, err := process.Write(chunk); err != nil {
+				_ = process.Close()
+				return
+			}
+		}
+	}()
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		// The caller is gone, or past what is held for it: its process goes
+		// with it.
+		defer func() { _ = process.Close() }()
+		defer input.Close()
+		if terminal {
+			buf := make([]byte, snapshotBuildReadSize)
+			for {
+				n, err := conn.Read(buf)
+				if n > 0 && !input.Push(bytes.Clone(buf[:n])) {
+					return
+				}
+				if err != nil {
+					return
+				}
+			}
+		}
+		for {
+			next, err := frame.Read(conn)
+			if err != nil {
+				return
+			}
+			switch next.Type {
+			case frame.Input:
+				if !input.Push(next.Payload) {
+					return
+				}
+			case frame.CloseInput:
+				input.Close()
+			case frame.Signal:
+				// The process has no signal to take: closing it is how the
+				// guest delivers one, and the session reports how it ended.
+				return
+			}
+		}
+	}()
+
 	var writeMu sync.Mutex
-	var written int
 	writeFrame := func(kind byte, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
 		return frame.Write(conn, kind, payload)
 	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			next, err := frame.Read(conn)
-			if err != nil {
-				// The caller is gone: its command goes with it.
-				_ = process.Close()
-				return
-			}
-			if terminal {
-				// The helper reads the caller's frames itself.
-				if err := frame.Write(process, next.Type, next.Payload); err != nil {
-					return
-				}
-				continue
-			}
-			switch next.Type {
-			case frame.Input:
-				if _, err := process.Write(next.Payload); err != nil {
-					return
-				}
-			case frame.CloseInput:
-				_ = process.CloseStdin()
-			case frame.Signal:
-				_ = process.Close()
-			}
-		}
-	}()
-	var stdout, stderr io.Writer = &frameWriter{kind: frame.Stdout, write: writeFrame}, &frameWriter{kind: frame.Stderr, write: writeFrame}
-	var helperErr bytes.Buffer
+	var code int
+	var err error
+	diagnostics := &boundedBuffer{limit: snapshotBuildHelperDiagnostics}
+	var relayed atomic.Int64
 	if terminal {
-		// The helper's stdout is already frames; its stderr is its own account of why
-		// it could not start.
-		stdout = &relayWriter{write: func(p []byte) (int, error) {
-			writeMu.Lock()
-			defer writeMu.Unlock()
-			written += len(p)
-			return conn.Write(p)
-		}}
-		stderr = &helperErr
+		code, err = process.Wait(&relayWriter{n: &relayed, to: conn}, diagnostics)
+	} else {
+		code, err = process.Wait(&frameWriter{kind: frame.Stdout, write: writeFrame}, &frameWriter{kind: frame.Stderr, write: writeFrame})
 	}
-	code, err := process.Wait(stdout, stderr)
-	var payload []byte
 	switch {
-	case ended.Err() != nil:
-		payload, _ = frame.EncodeExit("failed", nil, "the snapshot build ended, and its box with it")
-	case err != nil:
-		payload, _ = frame.EncodeExit("failed", nil, err.Error())
-	case terminal && written == 0:
-		// A helper that wrote nothing never ran: say why.
-		reason := strings.TrimSpace(helperErr.String())
-		if reason == "" {
-			reason = fmt.Sprintf("the box's agent could not open a terminal (exit status %d)", code)
-		}
-		payload, _ = frame.EncodeExit("failed", nil, reason)
+	case terminal && relayed.Load() > 0:
+		// A frame of the route's own could land inside one of the helper's:
+		// a stream cut short is left for the caller to read as one that
+		// ended with no exit status.
+	case terminal && ended.Err() != nil:
+		_ = writeFrame(frame.Error, []byte("the snapshot build ended, and its box with it"))
 	case terminal:
-		// The helper's own Exit frame ended the session.
+		_ = writeFrame(frame.Error, []byte(snapshotBuildHelperError(code, err, diagnostics.String())))
+	case ended.Err() != nil:
+		payload, _ := frame.EncodeExit("failed", nil, "the snapshot build ended, and its box with it")
+		_ = writeFrame(frame.Exit, payload)
+	case err != nil:
+		payload, _ := frame.EncodeExit("failed", nil, err.Error())
+		_ = writeFrame(frame.Exit, payload)
 	default:
 		exitCode := int64(code)
-		payload, _ = frame.EncodeExit("exited", &exitCode, "")
-	}
-	if payload != nil {
+		payload, _ := frame.EncodeExit("exited", &exitCode, "")
 		_ = writeFrame(frame.Exit, payload)
 	}
 	_ = conn.Close()
-	<-done
+	_ = process.Close()
+	<-readerDone
+	<-writerDone
 }
 
-// relayWriter passes each write to write.
-type relayWriter struct{ write func([]byte) (int, error) }
+// snapshotBuildHelperError says why the console helper never started, from how
+// its exec ended and the first line of its stderr, which the caller's terminal
+// is shown escaped: the box wrote it, and a box is not trusted.
+func snapshotBuildHelperError(code int, waitErr error, stderr string) string {
+	if waitErr != nil {
+		return "open the build's terminal: " + waitErr.Error()
+	}
+	switch code {
+	case agentlayer.ConsolePTYNoAgentExit:
+		return "the build's box has no agent to open a terminal"
+	case agentlayer.ConsolePTYUnknownExit:
+		return "the build's box agent is too old to open a terminal"
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n")
+	if line == "" {
+		return fmt.Sprintf("the build's terminal ended before it started (exit status %d)", code)
+	}
+	return fmt.Sprintf("the build's terminal ended before it started (exit status %d): %s", code, line)
+}
 
-func (r *relayWriter) Write(p []byte) (int, error) { return r.write(p) }
+// relayWriter passes the helper's output to the caller and counts it: a helper
+// that wrote nothing never ran.
+type relayWriter struct {
+	n  *atomic.Int64
+	to io.Writer
+}
+
+func (r *relayWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		r.n.Add(int64(len(p)))
+	}
+	return r.to.Write(p)
+}
+
+// boundedBuffer keeps the first limit bytes written to it and drops the rest,
+// so a process writing it is never held up or made to grow the agent.
+type boundedBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if room := b.limit - len(b.buf); room > 0 {
+		b.buf = append(b.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (b *boundedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
+}
 
 // frameWriter writes each write as one frame of kind.
 type frameWriter struct {
