@@ -1,6 +1,6 @@
 # 26-12-09-997 — An exec's transcript holds back its stdin and output when its store falls behind
 
-- **Status**: Accepted with #PR
+- **Status**: Accepted with #2471
 - **Date**: 2026-12-09
 
 ## Context
