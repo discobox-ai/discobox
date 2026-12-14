@@ -140,6 +140,7 @@ require (
 	github.com/discobox-ai/iroh-go/libs/linux_arm64_musl v0.4.0 // indirect
 	github.com/discobox-ai/iroh-go/libs/windows_amd64 v0.4.0 // indirect
 	github.com/discobox-ai/iroh-go/libs/windows_arm64 v0.4.0 // indirect
+	github.com/discobox-ai/repostd v0.0.0-20261214055310-5253d4e91731 // indirect
 	github.com/discobox-ai/watchnbuild v0.1.1-0.20261025003757-d5a5be30398e // indirect
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.7.1 // indirect
@@ -363,6 +364,8 @@ require (
 
 tool (
 	github.com/discobox-ai/hooks/cmd/discobox-hooks
+	github.com/discobox-ai/repostd/cmd/repocheck
+	github.com/discobox-ai/repostd/cmd/repovet
 	github.com/discobox-ai/watchnbuild/cmd/watchnbuild
 	github.com/go-task/task/v3/cmd/task
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint

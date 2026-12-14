@@ -1,0 +1,47 @@
+waivers:
+  - rule: layout.go-work
+    path: go.work
+    reason: multi-module workspace joining root contracts with nested Go modules (access, cli, pool-agent, sandbox-agent, server, termpane)
+  - rule: layout.root-dirs
+    reason: multi-module workspace and component build contexts (access, api, assets, cli, harness, pool-agent, proxy, sandbox-agent, server, termpane, vm-image) live at the root
+  - rule: layout.root-go
+    path: generate.go
+    reason: root go:generate entrypoint coordinating multi-module code generation
+  - rule: managed.files
+    path: .github/actions/task/action.yml
+    reason: discobox's task action supports Linux (Nix), macOS and Windows (plain Go), fork cache notices, and transient module-proxy retries
+  - rule: adr.files
+    path: docs/adr/README.md
+    reason: discobox prints its ADR index on demand (go tool task adr:index) rather than committing a generated table to avoid merge conflicts across parallel ADR PRs
+  - rule: adr.format
+    path: docs/adr
+    reason: historical shipped ADRs predate repostd's section and header grammar and are immutable once shipped against; go tool task adr:check enforces discobox's ADR format
+  - rule: adr.supersede
+    path: docs/adr
+    reason: historical shipped ADRs record partial and amended supersessions in prose and are immutable once shipped against
+  - rule: docs.design-length
+    reason: existing package DESIGN.md files exceed 600 lines and will be split into child packages incrementally
+  - rule: docs.review-design
+    reason: existing package REVIEW.md files without a sibling DESIGN.md predate repostd and are tracked for incremental cleanup
+  - rule: docs.no-plans
+    path: docs/tasks
+    reason: legacy task documents under docs/tasks predate repostd
+  - rule: docs.required-files
+    path: .discobox/review/design.md
+    reason: review prompt alongside .discobox/review/security.md, not a package design doc
+  - rule: env.test-race
+    path: Taskfile.yml
+    reason: race detection runs in its own test:race target and test-race CI job (CGO_ENABLED=1 -timeout 20m) so test stays fast and works on Windows without cgo
+  - rule: ci.workflow
+    path: .github/workflows/ci.yml
+    reason: check and test jobs invoke ci:check and ci:test, which run check plus deadcode, cross-compilation, Dockerfile, shellcheck, and workspace test targets
+  - rule: ci.runners
+    path: .github/workflows/ci.yml
+    reason: rex runs on GitHub-hosted ubuntu-24.04 on purpose because it runs rex's unpinned installer as root and must not have access to Depot's shared Go cache
+  - rule: ci.release
+    path: .github/workflows/release.yml
+    reason: publish runs brew:refresh after release:publish to update the Homebrew tap
+  - rule: ci.run-steps
+    reason: thin workflow guard and GITHUB_OUTPUT steps (changes filter script, secret presence checks, tag-dispatch ref check, main-version output capture)
+  - rule: ci.shared-cache
+    reason: changes, main-build token checks, release tag-dispatch ref guard, and azure/login run no Go before ./.github/actions/task
