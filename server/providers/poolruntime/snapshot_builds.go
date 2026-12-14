@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/coder/websocket"
 
@@ -170,14 +171,16 @@ func http1Transport(client *http.Client) (http.RoundTripper, func()) {
 type leasedConn struct {
 	net.Conn
 	release func()
+	once    sync.Once
 }
 
 func (c *leasedConn) Close() error {
 	err := c.Conn.Close()
-	if c.release != nil {
-		c.release()
-		c.release = nil
-	}
+	c.once.Do(func() {
+		if c.release != nil {
+			c.release()
+		}
+	})
 	return err
 }
 
