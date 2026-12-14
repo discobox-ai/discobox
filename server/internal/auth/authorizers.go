@@ -38,41 +38,61 @@ func (a ProjectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if !ok || principal.Type != PrincipalTypeUser || principal.UserID == "" {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
 	}
-	// A person discobot vouches for acts in the one project discobot signed,
-	// and "default" means that one. Who is in which project is discobot's to
-	// know, so no member row is read (ADR 26-10-07-005 §2).
-	if principal.Asserted() {
-		if principal.ProjectID == "" {
-			return false, authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion names no project")}
-		}
-		if projectID == "default" {
-			*r = *r.WithContext(context.WithValue(r.Context(), defaultProjectIDContextKey{}, principal.ProjectID))
-			return true, nil
-		}
-		if projectID != principal.ProjectID {
-			return false, authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion is for another project")}
-		}
-		return true, nil
-	}
 	if projectID == "default" {
-		project, err := a.Store.GetDefaultProjectForUser(r.Context(), principal.UserID)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return false, authorizationError{status: http.StatusNotFound, err: errors.New("default project not found")}
+		// A person discobot vouches for acts in the one project discobot
+		// signed, and "default" means that one.
+		if principal.Asserted() {
+			if principal.ProjectID == "" {
+				return false, authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion names no project")}
 			}
-			return false, authorizationError{status: http.StatusInternalServerError, err: err}
+			projectID = principal.ProjectID
+		} else {
+			project, err := a.Store.GetDefaultProjectForUser(r.Context(), principal.UserID)
+			if err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					return false, authorizationError{status: http.StatusNotFound, err: errors.New("default project not found")}
+				}
+				return false, authorizationError{status: http.StatusInternalServerError, err: err}
+			}
+			projectID = project.ID
 		}
-		projectID = project.ID
 		*r = *r.WithContext(context.WithValue(r.Context(), defaultProjectIDContextKey{}, projectID))
 	}
-	member, err := a.Store.IsProjectMember(r.Context(), projectID, principal.UserID)
-	if err != nil {
-		return false, authorizationError{status: http.StatusInternalServerError, err: err}
-	}
-	if !member {
-		return false, authorizationError{status: http.StatusForbidden, err: errors.New("project access denied")}
+	if err := a.Member(r.Context(), projectID, principal); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// Member is whether a user principal may act in projectID, a project's own
+// ID, never "default": nil if it may, else the authorizationError Authorize
+// refuses a request with. It is Authorize's decision, asked again by what
+// acts for the principal after its request was admitted, such as a
+// project's Rex endpoint for a client that outlives its request.
+func (a ProjectAuthorizer) Member(ctx context.Context, projectID string, principal Principal) error {
+	if principal.Type != PrincipalTypeUser || principal.UserID == "" {
+		return authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
+	}
+	// A person discobot vouches for acts in the one project discobot signed.
+	// Who is in which project is discobot's to know, so no member row is
+	// read (ADR 26-10-07-005 §2).
+	if principal.Asserted() {
+		if principal.ProjectID == "" {
+			return authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion names no project")}
+		}
+		if projectID != principal.ProjectID {
+			return authorizationError{status: http.StatusForbidden, err: errors.New("the discobot assertion is for another project")}
+		}
+		return nil
+	}
+	member, err := a.Store.IsProjectMember(ctx, projectID, principal.UserID)
+	if err != nil {
+		return authorizationError{status: http.StatusInternalServerError, err: err}
+	}
+	if !member {
+		return authorizationError{status: http.StatusForbidden, err: errors.New("project access denied")}
+	}
+	return nil
 }
 
 // SandboxRoleAuthorizer authorizes a sandbox's own calls against the sandbox

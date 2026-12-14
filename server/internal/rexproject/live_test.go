@@ -182,7 +182,7 @@ func startEndpoint(t *testing.T) *liveEndpoint {
 			next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{Type: auth.PrincipalTypeUser, UserID: user})))
 		})
 	})
-	New(t.Context(), boxes).RegisterRoutes(router)
+	New(t.Context(), boxes, newMembers("proj_a", "usr_a", "usr_b")).RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	home := t.TempDir()

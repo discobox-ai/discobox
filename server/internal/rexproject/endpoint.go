@@ -16,6 +16,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -54,6 +56,16 @@ const (
 	// writeWait is how long a client may take to read one message before
 	// its connection is dropped.
 	writeWait = 30 * time.Second
+	// recheckEvery is how often every client's access to its project is
+	// checked again, as SSH grants are (sshd.Grants): a client whose user is
+	// no longer a member is ended, with its boxes' connections.
+	recheckEvery = 15 * time.Second
+	// recheckWait bounds one caller's check.
+	recheckWait = 10 * time.Second
+	// staleAfter is how old a client's last answered access check may be
+	// for a request it forwards to a box it already reached: past it, the
+	// request asks again first.
+	staleAfter = 2 * recheckEvery
 )
 
 // Box is one of a project's boxes, as a session of its endpoint.
@@ -80,9 +92,20 @@ type Boxes interface {
 	Dial(ctx context.Context, projectID, sandboxID, path string, protocols []string, start bool) (conn *websocket.Conn, release func(), err error)
 }
 
+// Access is the server's project authorization (auth.ProjectAuthorizer),
+// asked again for what the endpoint does for a client after the client's
+// connection was admitted: a client outlives the request that admitted it.
+type Access interface {
+	// Member is nil if principal may act in projectID. An error with an HTTP
+	// status of 403 (StatusCode) is a refusal; any other is a check that
+	// could not answer.
+	Member(ctx context.Context, projectID string, principal auth.Principal) error
+}
+
 // Endpoint is the Rex endpoint of every project.
 type Endpoint struct {
-	boxes Boxes
+	boxes  Boxes
+	access Access
 	// ctx is the server's life: every client ends with it, its boxes'
 	// connections with it.
 	ctx     context.Context
@@ -97,6 +120,10 @@ type Endpoint struct {
 	mu sync.Mutex
 	// projects holds what the endpoint keeps for reconnects, by project.
 	projects map[string]*pending
+	// clients are every client that has not ended, connected or kept for a
+	// reconnect, whose access enforce checks again while any is held.
+	clients   map[*client]struct{}
+	enforcing bool
 }
 
 // pending is what the endpoint keeps of one project for reconnects.
@@ -111,14 +138,101 @@ type pending struct {
 	streams map[string]*stream
 }
 
-// New makes an endpoint over boxes, for the server's life, ctx.
-func New(ctx context.Context, boxes Boxes) *Endpoint {
+// New makes an endpoint over boxes, for the server's life, ctx, acting for
+// each client only while access admits its caller.
+func New(ctx context.Context, boxes Boxes, access Access) *Endpoint {
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	return &Endpoint{
-		boxes: boxes, ctx: ctx, started: time.Now().UTC(), instance: uuid.NewString(), key: key,
-		projects: map[string]*pending{},
+		boxes: boxes, access: access, ctx: ctx, started: time.Now().UTC(), instance: uuid.NewString(), key: key,
+		projects: map[string]*pending{}, clients: map[*client]struct{}{},
 	}
+}
+
+// hold registers a new client for the re-check, which it starts if nothing
+// was held: it runs the recipe of sshd.Grants and irohd.Admission, without a
+// re-check on demand, since nothing in the server removes a member alone.
+func (e *Endpoint) hold(c *client) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.clients[c] = struct{}{}
+	if !e.enforcing {
+		e.enforcing = true
+		go e.enforce()
+	}
+}
+
+// enforce re-checks every client's access every recheckEvery, and ends
+// each client whose caller is refused. It returns once nothing is held, or
+// the server ends; the next hold starts it again.
+func (e *Endpoint) enforce() {
+	ticker := time.NewTicker(recheckEvery)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-e.ctx.Done():
+			e.mu.Lock()
+			e.enforcing = false
+			e.mu.Unlock()
+			return
+		case <-ticker.C:
+		}
+		e.mu.Lock()
+		if len(e.clients) == 0 {
+			e.enforcing = false
+			e.mu.Unlock()
+			return
+		}
+		e.mu.Unlock()
+		e.recheckClients()
+	}
+}
+
+// recheckClients is one round of enforce: each caller is checked once, in
+// its own recheckWait, however many clients it holds. A check that cannot
+// answer ends nothing, as an SSH grant's does; those clients' forwarded
+// requests are refused once their last answer is older than staleAfter
+// (client.verify), so an outage that lasts fails closed.
+func (e *Endpoint) recheckClients() {
+	type who struct {
+		projectID, userID, issuer, assertedProject string
+	}
+	e.mu.Lock()
+	callers := map[who][]*client{}
+	principals := map[who]auth.Principal{}
+	for c := range e.clients {
+		c.mu.Lock()
+		principal := c.principal
+		c.mu.Unlock()
+		key := who{c.caller.projectID, principal.UserID, principal.Issuer, principal.ProjectID}
+		callers[key] = append(callers[key], c)
+		principals[key] = principal
+	}
+	e.mu.Unlock()
+	for key, clients := range callers {
+		ctx, cancel := context.WithTimeout(e.ctx, recheckWait)
+		err := e.access.Member(ctx, key.projectID, principals[key])
+		cancel()
+		switch {
+		case err == nil:
+			for _, c := range clients {
+				c.verified(time.Now())
+			}
+		case refusal(err):
+			for _, c := range clients {
+				c.revoke()
+			}
+		default:
+			slog.Warn("re-check a Rex client's project access; ending none", "project", key.projectID, "error", err)
+		}
+	}
+}
+
+// refusal is whether an Access error refuses the caller, rather than
+// reports a check that could not answer.
+func refusal(err error) bool {
+	var status interface{ StatusCode() int }
+	return errors.As(err, &status) && status.StatusCode() == http.StatusForbidden
 }
 
 // pendingLocked is what the endpoint keeps of a project, made if there is

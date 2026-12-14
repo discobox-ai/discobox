@@ -43,6 +43,9 @@ type Claims struct {
 	ProjectID string
 	// ID is the assertion's own (jti).
 	ID string
+	// Expires is when the assertion stops vouching for the person (exp).
+	// Verify sets it; Sign takes its ttl instead.
+	Expires time.Time
 }
 
 // ParsePublicKey reads discobot's public key: base64 of the 32 raw Ed25519
@@ -88,7 +91,7 @@ func Verify(publicKey ed25519.PublicKey, token string) (Claims, error) {
 	if err != nil || strings.TrimSpace(jti) == "" {
 		return Claims{}, errors.New("the assertion has no ID")
 	}
-	claims := Claims{UserID: strings.TrimSpace(subject), ID: jti}
+	claims := Claims{UserID: strings.TrimSpace(subject), ID: jti, Expires: expiration}
 	if strings.HasPrefix(claims.UserID, "oidc:") {
 		return Claims{}, fmt.Errorf("asserted user ID uses the workload namespace")
 	}

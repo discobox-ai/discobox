@@ -82,14 +82,14 @@ func TestABoxSpeaksOnlyForItsOwnSession(t *testing.T) {
 			t.Errorf("%s: %v", message, err)
 		}
 	}
-	e := New(t.Context(), nil)
-	if e.namedID("session", "sbx_1") == New(t.Context(), nil).namedID("session", "sbx_1") {
+	e := New(t.Context(), nil, nil)
+	if e.namedID("session", "sbx_1") == New(t.Context(), nil, nil).namedID("session", "sbx_1") {
 		t.Fatal("a project session ID can be told from the box's ID alone")
 	}
 }
 
 func TestMatchBoxes(t *testing.T) {
-	e := New(t.Context(), nil)
+	e := New(t.Context(), nil, nil)
 	boxes := []Box{{ID: "sbx_1", Label: "Web"}, {ID: "sbx_2", Label: "api"}, {ID: "sbx_3", Label: "web"}}
 	two := e.namedID("session", "sbx_2")
 	for _, tc := range []struct {
@@ -120,7 +120,7 @@ func TestMatchBoxes(t *testing.T) {
 // A data ticket and a stream's token work once, for the caller they were
 // handed to, and for no longer than they are good for.
 func TestDataTicketsAreTheCallers(t *testing.T) {
-	e := New(t.Context(), nil)
+	e := New(t.Context(), nil, nil)
 	owner := caller{projectID: "proj_a", userID: "usr_a"}
 	boxTicket := base64.RawURLEncoding.EncodeToString(make([]byte, 16))
 	issue := func() []byte {
