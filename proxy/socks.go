@@ -73,10 +73,17 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 	client := r.client
 	// A connection the proxy cannot name is refused: an empty ID is absent
 	// from every allow list, which reads as unrestricted.
-	allowed := client.ID != "" && r.proxy.currentFilter().AllowHostForClient(host, client.ID)
+	// A host not written in ASCII is refused before policy reads it, as the
+	// HTTP proxy refuses one (authorityRefusal): it is dialed or handed on as
+	// written, which is not what policy reads it as.
+	ascii := hostInASCII(host)
+	allowed := client.ID != "" && ascii && r.proxy.currentFilter().AllowHostForClient(host, client.ID)
 	reason := blockedReason(allowed)
-	if client.ID == "" {
+	switch {
+	case client.ID == "":
 		reason = unidentifiedClientReason
+	case !ascii:
+		reason = nonASCIIHostReason
 	}
 	ctx, span := proxyTracer().Start(ctx, "proxy.socks.connect",
 		trace.WithAttributes(append(clientAttrs(client),

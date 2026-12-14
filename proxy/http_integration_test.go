@@ -442,6 +442,107 @@ func TestHTTPProxyRecordsAHostItRefusesOnce(t *testing.T) {
 	}
 }
 
+// A host not written in ASCII is refused before any policy reads it, in an
+// absolute-form request line and in a CONNECT, whatever the allow list holds.
+// Policy reads one as Go's transport maps it for a direct dial (`１２７.0.0.1`
+// is 127.0.0.1, `ｅxample.com` is example.com), but net/http hands an upstream
+// proxy its plain punycode (`xn--xample-hy68a.com`, a name anyone can
+// register), so an entry for example.com would admit a request that reaches
+// another host. net/http takes the host of an absolute-form request or a
+// CONNECT from its request line, not from the ASCII Host header (#2491).
+func TestHTTPProxyRefusesAHostNotWrittenInASCII(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var reached atomic.Int32
+	origin := newOrigin(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		_, _ = io.WriteString(w, "origin")
+	})
+	defer origin.Close()
+	originURL, _ := url.Parse(origin.URL)
+	port := originURL.Port()
+
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1", "localhost"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatalf("PrepareCertificates() error = %v", err)
+	}
+	dbPath := filepath.Join(dir, "audit.db")
+	server, err := NewServer(ctx, Config{
+		ListenAddress:             "127.0.0.1:0",
+		AllowLoopbackDestinations: true,
+		CertDir:                   prepared.Bundle.Dir,
+		DatabaseDSN:               dbPath,
+		Recording:                 RecordingConfig{Enabled: true, QueueSize: 16},
+		Allowlist: AllowlistConfig{Clients: map[string][]string{
+			"sandbox-1": {"*", "127.0.0.1", "example.com"},
+		}},
+	}, prepared.Bundle, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	addr := waitForAddr(t, server)
+
+	send := func(method, line, host string) int {
+		t.Helper()
+		conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", method, line, host); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: method})
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, line, err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := send(http.MethodGet, "http://127.0.0.1:"+port+"/x", "127.0.0.1:"+port); status != http.StatusOK {
+		t.Fatalf("GET http://127.0.0.1:%s = %d, want 200 from the origin", port, status)
+	}
+	spellings := []string{"１２７.0.0.1", "127。0。0。1", "127.0.0.１", "ｅxample.com", "ＥＸＡＭＰＬＥ.com", "example。com", "bücher.example.com"}
+	for _, host := range spellings {
+		if status := send(http.MethodGet, "http://"+host+":"+port+"/x", "127.0.0.1:"+port); status != http.StatusBadRequest {
+			t.Errorf("GET http://%s:%s = %d, want 400", host, port, status)
+		}
+		if status := send(http.MethodConnect, host+":"+port, "127.0.0.1:"+port); status != http.StatusBadRequest {
+			t.Errorf("CONNECT %s:%s = %d, want 400", host, port, status)
+		}
+	}
+	if n := reached.Load(); n != 1 {
+		t.Fatalf("origin reached %d times, want once, by the ASCII request", n)
+	}
+
+	if err := server.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("ListenAndServe() error = %v", err)
+	}
+	pools, err := gormdb.Open(gormdb.Config{DSN: dbPath})
+	if err != nil {
+		t.Fatalf("open audit db: %v", err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+	var refused int64
+	if err := pools.Read.Model(&audit.HTTPExchange{}).Where("client_id = ? AND blocked AND blocked_reason = ?", "sandbox-1", nonASCIIHostReason).Count(&refused).Error; err != nil {
+		t.Fatalf("read audit exchanges: %v", err)
+	}
+	if want := int64(2 * len(spellings)); refused != want {
+		t.Fatalf("%d refusals audited as %q, want %d", refused, nonASCIIHostReason, want)
+	}
+}
+
 func TestHTTPProxyAnswersADeniedHostWithAJSONMessageNamingIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
