@@ -36,7 +36,9 @@
   [26-12-01-209](26-12-01-209-a-harness-reads-its-prompt-from-a-file-the-agent-writes.md),
   `discobox-harness-run --resume`;
   [26-10-08-127](26-10-08-127-a-sandboxs-bootstrap-is-static-and-the-intake-carries-the-rest.md),
-  the runtime config every first launch waits for.
+  the runtime config every first launch waits for;
+  [26-12-12-200](https://github.com/discobox-ai/discobox/pull/2456), the box's
+  memory cap and the slice that serves its terminals.
 
 ## Context
 
@@ -112,11 +114,11 @@ its report. Any harness for which rex recorded nothing is started again with
 ### 1. rex runs as the run user, and the agent starts it
 
 A new unit, `discobox-rex-user.service`, runs `rex server` as the box's run
-user, with restore on. `discobox-rex.service` stays as it is, root with restore
-off, for the boxes named at the end of this section. The `rex` feature installs
-both and enables, starts and restarts neither, and disables
-`discobox-rex.service` where an earlier version enabled it. The agent starts the
-one the box needs once the box is ready for a terminal. That means everything
+user. It is the only rex unit, and restore is on except in the boxes named at
+the end of this section. The `rex` feature installs it and enables, starts and
+restarts nothing. It no longer installs `discobox-rex.service`, the root unit
+of 26-12-08-817, and disables one an earlier version enabled. The agent starts
+the unit once the box is ready for a terminal. That means everything
 a terminal start waits for today has happened: this boot's first runtime-config
 document is applied (26-10-08-127 §6), its managed skills are installed, and
 the sources are delivered. Features and files are provisioned too, the
@@ -127,7 +129,8 @@ always there to be asked.
 
 The unit restarts rex whenever it exits, a `rex server stop` from inside the
 box included (`Restart=always`), and the restored terminals are taken back the
-same way (§3).
+same way (§3). It runs in `discobox-terminals.slice`, outside the box's memory
+cap, and keeps the default `oom_score_adj`, as 26-12-12-200 §6 requires.
 
 The socket stays private to the run user and root. Every block in that rex runs
 as the run user, so the socket gives nobody a user they did not have. An account
@@ -136,11 +139,12 @@ now hears from processes that run as the run user. It takes a caller's PID from
 `SO_PEERCRED` and checks it against `/proc` itself, never from what the caller
 or rex says, and it signals only processes it has confirmed are in the run's
 scope. It also means the agent no longer
-owns everything in a rex that runs as the run user. There the agent stores the ID of the session it created and
+owns everything in rex. The agent stores the ID of the session it created and
 takes up that one only, never the first session rex lists. It neither attaches
 to nor opens terminals in another. If its session is gone, it creates one, and
-the runs it held are `lost` and revived. A root rex (below, and §7) is reachable
-by root only, and the agent takes the session it finds there, as today.
+the runs it held are `lost` and revived. A root rex left running across an
+upgrade (§7) is reachable by root only, and the agent takes the session it finds
+there, as today.
 
 The agent keeps the session ID in its database, and there too, for each exec's
 latest run: the block ID; the rex instance it runs in (§3); whether it exited,
@@ -156,7 +160,8 @@ group added by a reprovision while the box runs. A running rex picks a new
 group up at the box's next start.
 
 A box whose run user is root, or has a login shell with no startup hook (§3),
-keeps rex as it is today, as root with restore off, and revives its terminals.
+runs the same unit with restore off, which the agent sets before it starts it,
+and revives its terminals.
 
 ### 2. The launcher becomes the shell, and a keeper holds the transcript
 
@@ -170,7 +175,8 @@ launch names; the helper of a restored shell's hook (§3); and a runner reportin
 that it started its harness (§5), only from a process in that run's scope.
 
 The launcher's other duties move to a **keeper**: one root process per run, in
-a unit of its own, started by the agent before it releases the launcher. The
+a unit of its own in `discobox-terminals.slice`, started by the agent before it
+releases the launcher. The
 keeper does what the launcher does today from outside the program:
 
 - holds the run's rex data connection on a client of its own, writes the
@@ -191,7 +197,9 @@ new instance opens a window or kills what is left in rex's cgroup. The sweep of
 blocks no run claims runs on every connection, as today, and a run claims its
 block by block ID. On a new instance it runs only after the list the window
 opens from. From the moment a run on a restoring rex is recorded `lost`,
-neither the sweep nor the run's retirement closes its block until that list
+neither the sweep nor the run's retirement closes its block while a restore may
+still bring it back. That ends when the instance the run ran in answers the
+agent, since no restore is coming then. On a new instance it ends when that list
 shows the block is not expected, the window's bound passes, or its takeover is
 confirmed or fails. The agent keeps, under `/run`, the instance it last finished
 a hold for, so at a box's start there is none. When the agent starts, and each
@@ -316,7 +324,8 @@ Otherwise, or when it cannot reach the agent, the hook ends the shell, and the
 agent closes the block. A harness terminal is then left to revive. Plain
 shells, tool sessions and other TTY execs are not brought back, as today. The
 agent also closes the block of every run that ends, is stopped or is deleted,
-except a block that the exec's latest run holds and whose window is open.
+except a block that the exec's latest run holds and whose window is open, or a
+lost run's block that a restore may still bring back (above).
 
 ### 4. The harness declares how it is restarted
 
@@ -397,9 +406,10 @@ their units are ordered `Before=` it.
 
 ### 7. Moving running boxes, and going back
 
-- `discobox-rex-user.service` `Conflicts=` with `discobox-rex.service`. Only
-  the agent starts it, so no reload or exit on a running box turns a root rex
-  into one with restore on.
+- `discobox-rex-user.service` has a name of its own, and only the agent starts
+  it. So no reload or exit on a running box turns a root rex into a run-user rex
+  under an agent that does not expect one. It `Conflicts=` with
+  `discobox-rex.service`, which a rolled-back feature starts.
 - An upgrade never restarts a running rex. A new agent under a running box keeps
   the old rex and its launchers until the box starts again. The agent restarts
   the run-user unit only as §3 says.
@@ -434,6 +444,9 @@ depend on its arguments exists.
 - **A second, root rex server for other users' terminals, or dropping those
   terminals.** A second server splits a box's terminals across two sessions,
   and root's would still not resume. Dropping them takes away what a box has.
+- **A second unit that keeps rex as root where restore is off.** Those boxes
+  work on the one unit, and a second adds a path the agent has to handle for a
+  run user that harnesses often refuse to run as.
 - **rex started by systemd at boot.** It can restore before features, files
   and the harness's hooks are back, and before the agent can be asked.
 - **Keep the launcher as the program's parent.** rex marks every report
