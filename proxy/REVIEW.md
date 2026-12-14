@@ -203,7 +203,14 @@
   NAT64 network routes to it. A rule that read one as another host was
   stepped around: a gateway and a secret route's block under an open `*`,
   by `h.` (#1538), by a mapped address (#1621), by a numeric spelling
-  (#2021). A zone is part of the host only on a link-scoped address
+  (#2021). A port is read as its number (`hostscope.Port`): Go dials
+  `h:0443` and `h:+443` as port 443, and `h:` as the scheme's default, so a
+  rule keyed by a port (a gateway's origin, a trust pin, the tunnel's TLS
+  upgrade) that read it as a string was stepped around by a padded one
+  (#2470). The request and CONNECT handlers refuse an authority whose port
+  is not written so before any policy reads it, and each rule still reads
+  its own port through `hostscope.Port`; a test of a port-keyed rule sends
+  `:0443`. A zone is part of the host only on a link-scoped address
   (`fe80::/10`, link- or interface-local multicast), where it picks the link
   and so the machine; anywhere else the kernel ignores it, so `Normalize`
   drops it and a test of a rule on such an address sends it zoned too. The
@@ -296,6 +303,12 @@
   the retry pass the upstream's refusal through when its fresh resolve failed
   transiently: that is the same dead login by another route (ADR 26-11-17-078
   §2).
+- A trust's endpoint is spelled in two places that must agree on every
+  spelling, its port included: `agentcreds.TrustHost`, which the control
+  plane stores a trust under and the pool agent reads it with, and
+  `trustEndpoint`, which `HostTrust.Validate` and the pin lookup use. A trust
+  the first keeps and the second refuses is granted by a person and then
+  dropped by the pool agent with a log line (#2470).
 - Keep one `Swapper` for the life of the proxy. `ApplyConfig` reconfigures it
   in place (`Swapper.Reconfigure`); building a new one empties the resolve
   cache on every trust refresh, and a control-plane outage then finds nothing

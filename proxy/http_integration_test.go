@@ -2121,6 +2121,7 @@ func TestConnectTunnelUpgradesOnlyPort443(t *testing.T) {
 		upgraded bool
 	}{
 		{url: "http://deps.example.test:443/pkg", upgraded: true},
+		{url: "http://deps.example.test:0443/pkg", upgraded: true},
 		{url: "http://deps.example.test/pkg", upgraded: true},
 		{url: "http://deps.example.test:80/pkg"},
 		{url: "https://deps.example.test:443/pkg"},
@@ -2133,6 +2134,105 @@ func TestConnectTunnelUpgradesOnlyPort443(t *testing.T) {
 		if got := tunnel.upgrade(req); got != tc.upgraded {
 			t.Errorf("%s: upgraded = %v, want %v", tc.url, got, tc.upgraded)
 		}
+	}
+}
+
+// A port that is not written as its number is refused before any policy
+// reads it: in the CONNECT that opens a tunnel, and in a tunneled request's
+// Host or absolute URL. Go dials h:0443 as h:443, so a rule comparing the
+// string (a gateway's origin, a trust pin, the tunnel's TLS upgrade) would
+// read another port and be stepped around, with the credential swapped in.
+func TestProxyRefusesAPortNotWrittenAsItsNumber(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")
+	}
+	const sentinel = "ghp_SENTINELVALUE0000000000000000000000"
+	const realValue = "ghp_REALVALUE11111111111111111111111111"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var origin tunnelOrigin
+	server := newTLSOrigin(origin.handler)
+	defer server.Close()
+	originURL, _ := url.Parse(server.URL)
+	addr, material := startTunnelProxy(ctx, t, originURL, stubResolver{value: realValue, host: "github.example.test"}, sentinel)
+
+	for _, authority := range []string{"github.example.test:0443", "github.example.test:00443", "github.example.test:+443", "github.example.test:"} {
+		conn := dialProxyMTLS(ctx, t, addr.String(), material)
+		if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", authority, authority); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+		_ = conn.Close()
+		if err != nil {
+			t.Fatalf("CONNECT %s: %v", authority, err)
+		}
+		_ = resp.Body.Close()
+		// net/http answers a CONNECT line whose URL does not parse (`:+443`)
+		// itself, before the handler: refused either way.
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("CONNECT %s = %d, want 400", authority, resp.StatusCode)
+		}
+	}
+
+	for _, raw := range []string{
+		"GET /user HTTP/1.1\r\nHost: github.example.test:0443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+		"GET /user HTTP/1.1\r\nHost: github.example.test:\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+		"GET /user HTTP/1.1\r\nHost: github.example.test:+443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+		"GET http://github.example.test:0443/user HTTP/1.1\r\nHost: github.example.test\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+	} {
+		conn := openTunnel(ctx, t, addr, material, "github.example.test:443")
+		x := tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
+		if status, _ := x.do(t, http.MethodGet, raw); status != http.StatusBadRequest {
+			t.Errorf("%q in a tunnel to :443 = %d, want 400", raw, status)
+		}
+	}
+	// Over HTTP/2 the authority is the :authority pseudo-header, which goproxy
+	// makes the request's URL host and Host before the same handler.
+	tunnel := openTunnel(ctx, t, addr, material, "github.example.test:443")
+	mitmCA, err := os.ReadFile(material.MITMCAPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(mitmCA) {
+		t.Fatal("parse MITM CA")
+	}
+	tlsConn := tls.Client(tunnel, &tls.Config{RootCAs: roots, ServerName: "github.example.test", MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"}})
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if proto := tlsConn.ConnectionState().NegotiatedProtocol; proto != "h2" {
+		t.Fatalf("negotiated %q, want h2", proto)
+	}
+	var h2Only http.Protocols
+	h2Only.SetHTTP2(true)
+	h2 := &http.Transport{
+		Protocols: &h2Only,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return tlsConn, nil
+		},
+	}
+	defer h2.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.example.test:0443/user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+sentinel)
+	resp, err := h2.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("h2 request: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf(":authority github.example.test:0443 over h2 = %d, want 400", resp.StatusCode)
+	}
+
+	if seen := origin.requests(); len(seen) != 0 {
+		t.Fatalf("origin saw %+v, want nothing", seen)
 	}
 }
 

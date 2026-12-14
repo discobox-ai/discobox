@@ -262,7 +262,7 @@ func (t *connectTunnel) upgrade(req *http.Request) bool {
 	if port == "" {
 		_, port, _ = net.SplitHostPort(t.authority)
 	}
-	if port != "443" {
+	if port, _ = hostscope.Port(port); port != "443" {
 		return false
 	}
 	req.URL.Scheme = "https"
@@ -341,6 +341,33 @@ func deniedHostResponse(req *http.Request, authority string) *http.Response {
 		"blocked by proxy: host denied: "+hostscope.Normalize(authority)+" is not allowed by this sandbox's egress policy")
 }
 
+// paddedPortReason is the audit reason for an authority whose port is not
+// written as its number.
+const paddedPortReason = "port not written as its number"
+
+// portWrittenAsNumber reports whether authority names no port, or one written
+// the one way hostscope.Port writes it: decimal, without a sign or a leading
+// zero. Go dials `h:0443`, `h:+443` and `h:` as port 443 (the last by the
+// scheme's default), while every rule keyed by a port reads the string, so a
+// gateway, a trust pin or the tunnel's TLS upgrade would read another port
+// and be stepped around (#2470). Such an authority is refused before any
+// policy reads it, rather than read one way by policy and another by the
+// dialer.
+func portWrittenAsNumber(authority string) bool {
+	i := strings.LastIndexByte(authority, ':')
+	if i < 0 || i < strings.LastIndexByte(authority, ']') {
+		return true
+	}
+	port := authority[i+1:]
+	canonical, ok := hostscope.Port(port)
+	return ok && canonical == port
+}
+
+func paddedPortResponse(req *http.Request, authority string) *http.Response {
+	return refusalResponse(req, http.StatusBadRequest,
+		"bad request: the port in "+authority+" is not written as a plain number; write it without a sign or leading zeros")
+}
+
 func (h *httpProxy) setupHandlers() {
 	h.proxy.OnRequest().HandleConnectFunc(func(host string, proxyCtx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
 		ctx := context.Background()
@@ -377,6 +404,28 @@ func (h *httpProxy) setupHandlers() {
 			if proxyCtx != nil && proxyCtx.Req != nil {
 				//nolint:bodyclose // Handed to goproxy, which writes it to the client and closes it.
 				proxyCtx.Resp = unidentifiedClientResponse(proxyCtx.Req)
+				proxyCtx.Resp.Close = true
+			}
+			return h.rejectConnect, host
+		}
+		if !portWrittenAsNumber(host) {
+			span.SetAttributes(append(clientAttrs(client), attribute.Bool("proxy.blocked", true))...)
+			h.audit.RecordHTTP(audit.HTTPEvent{
+				Context:       ctx,
+				Time:          time.Now().UTC(),
+				ClientID:      client.ID,
+				ClientSubject: client.Subject,
+				ClientSerial:  client.Serial,
+				Method:        http.MethodConnect,
+				Host:          host,
+				URL:           host,
+				Status:        http.StatusBadRequest,
+				Blocked:       true,
+				BlockedReason: paddedPortReason,
+			})
+			if proxyCtx != nil && proxyCtx.Req != nil {
+				//nolint:bodyclose // Handed to goproxy, which writes it to the client and closes it.
+				proxyCtx.Resp = paddedPortResponse(proxyCtx.Req, host)
 				proxyCtx.Resp.Close = true
 			}
 			return h.rejectConnect, host
@@ -466,6 +515,34 @@ func (h *httpProxy) setupHandlers() {
 				Status:         resp.StatusCode,
 				Blocked:        true,
 				BlockedReason:  unidentifiedClientReason,
+				RequestHeaders: req.Header,
+			})
+			span.End()
+			resp.Close = true
+			return req, resp
+		}
+
+		// Before anything reads the host: where the request goes (its URL)
+		// and what policy judges (its Host) are each one port.
+		for _, authority := range []string{req.URL.Host, req.Host} {
+			if portWrittenAsNumber(authority) {
+				continue
+			}
+			meta.answered = true
+			resp := paddedPortResponse(req, authority)
+			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			h.audit.RecordHTTP(audit.HTTPEvent{
+				Context:        traceCtx,
+				Time:           time.Now().UTC(),
+				ClientID:       client.ID,
+				ClientSubject:  client.Subject,
+				ClientSerial:   client.Serial,
+				Method:         req.Method,
+				URL:            requestURL(req),
+				Host:           req.Host,
+				Status:         resp.StatusCode,
+				Blocked:        true,
+				BlockedReason:  paddedPortReason,
 				RequestHeaders: req.Header,
 			})
 			span.End()

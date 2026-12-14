@@ -194,10 +194,14 @@ type trustRequestStatusDoc struct {
 	Pin       *trustPinDoc `json:"pin,omitempty"`
 }
 
+// proxyTrust is the trust as the pool proxy holds it. Its host is read again
+// with agentcreds.TrustHost, so a trust stored before that read a port as its
+// number (`h:0443`) is held for the port it was always dialed on, rather than
+// refused by the proxy's validation and dropped.
 func (d hostTrustDoc) proxyTrust() proxy.HostTrust {
 	return proxy.HostTrust{
 		ClientID:  d.SandboxID,
-		Host:      d.Host,
+		Host:      agentcreds.TrustHost(d.Host),
 		Pin:       proxy.TrustPin{Kind: d.Pin.Kind, SHA256: d.Pin.SHA256, PEM: d.PinPEM},
 		ExpiresAt: d.ExpiresAt,
 	}

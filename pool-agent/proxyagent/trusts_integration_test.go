@@ -275,3 +275,16 @@ func mustGet(t *testing.T, client *http.Client, target string) answered {
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return answered{StatusCode: resp.StatusCode, Header: resp.Header}
 }
+
+// A trust stored before its port was read as a number (`h:0443`) is held for
+// the port it is dialed on, rather than refused by the proxy and dropped.
+func TestAStoredTrustWithAPaddedPortIsHeldForItsPort(t *testing.T) {
+	doc := hostTrustDoc{SandboxID: "sbx", Host: "h.example:0443", Pin: trustPinDoc{Kind: proxy.TrustPinLeafSPKI, SHA256: strings.Repeat("a", 64)}}
+	trust := doc.proxyTrust()
+	if trust.Host != "h.example:443" {
+		t.Fatalf("host = %q, want h.example:443", trust.Host)
+	}
+	if err := trust.Validate(); err != nil {
+		t.Fatalf("Validate() = %v", err)
+	}
+}

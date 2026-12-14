@@ -260,9 +260,10 @@ func parseOrigin(raw string, readHost func(string) string) (origin, error) {
 // originHost reads a host with readHost and drops the scheme's default port.
 // Read as policy reads it (hostscope.Normalize), https://h, https://H.:443
 // and https://h:443 are one origin, as are http://192.0.2.1,
-// http://[::ffff:192.0.2.1] and http://3221225985: any other reading of a
+// http://[::ffff:192.0.2.1] and http://3221225985, and a port is read as its
+// number, so https://h:0443 is https://h: any other reading of a
 // request or a Match lets a sandbox name the matched host in a spelling no
-// gateway matches and reach it directly (#1538, #1621, #2021).
+// gateway matches and reach it directly (#1538, #1621, #2021, #2470).
 func originHost(scheme, hostport string, readHost func(string) string) string {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
@@ -271,6 +272,14 @@ func originHost(scheme, hostport string, readHost func(string) string) string {
 	host = readHost(host)
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
+	}
+	if port != "" {
+		// As its number, so a match and a request that write one port two
+		// ways are one origin; a port that is none is kept as written and
+		// matches no route.
+		if canonical, ok := hostscope.Port(port); ok {
+			port = canonical
+		}
 	}
 	if port == "" || (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		return host

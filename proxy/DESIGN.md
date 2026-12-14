@@ -53,6 +53,15 @@ trailing dot: a client's `host.:443` gets a leaf for `host`; policy compares
 IP as the client wrote it), except one to a host the client's passthrough names, which is spliced
 to the origin unread ([Passthrough](#passthrough)).
 
+An authority whose port is not written as its number (`h:0443`, `h:`) is
+answered `400` and audited as blocked, in a `CONNECT` and in a request's URL
+or `Host`, before any policy reads it: Go dials each as a port the string
+does not say, and every rule keyed by a port reads it once, as
+`hostscope.Port` writes it. A port with a sign (`h:+443`) in a `CONNECT` or
+an absolute URL never reaches the handler: `net/http` refuses the request
+line with its own `400`, and no row is written; in a `Host` header it is
+refused and audited like the rest.
+
 A request read from a tunnel is for the `CONNECT` authority, while policy —
 the filter, the gateways, and the secret swap — judges its `Host`. So a
 tunneled request whose `Host` or absolute URL names any other host is answered
