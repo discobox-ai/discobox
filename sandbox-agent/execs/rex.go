@@ -365,6 +365,15 @@ func (m *Manager) RexClaims(unit string) bool {
 	return ok && exec.onRex() && unitBaseName(exec.Unit) == unitBaseName(unit) && !exec.Status.Ended()
 }
 
+// RecordRexInput records what a Rex client typed, through the box's Rex
+// route, into the rex run of unit as its exec's input (ADR 26-12-08-817 §4),
+// when the run is still that exec's current one.
+func (m *Manager) RecordRexInput(ctx context.Context, unit string, data []byte) {
+	if m.RexClaims(unit) {
+		m.recordInput(ctx, ExecIDFromUnit(unit), data)
+	}
+}
+
 // recordInput writes input the agent sent to a rex run into its transcript:
 // the launcher records only what the program writes (ADR 26-12-08-817 §4).
 func (m *Manager) recordInput(ctx context.Context, id string, data []byte) {

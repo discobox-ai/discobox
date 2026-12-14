@@ -69,6 +69,7 @@ COPY pkg/poolauth ./pkg/poolauth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/provisionspec ./pkg/provisionspec
+COPY pkg/rexrelay ./pkg/rexrelay
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig

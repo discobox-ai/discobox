@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/discobox-ai/discobox/pkg/rexrelay"
 )
 
 const (
@@ -33,12 +35,8 @@ const (
 	callTimeout = 10 * time.Second
 )
 
-// TerminalCreator is the block creator a terminal block belongs to, and the
-// prefix of its methods.
-const TerminalCreator = "com.superlogical.terminal"
-
 // shellFlavor is the flavor of every terminal block an exec runs in.
-const shellFlavor = TerminalCreator + ".shell"
+const shellFlavor = rexrelay.TerminalCreator + ".shell"
 
 // Error is a control call rex answered with an error.
 type Error struct {

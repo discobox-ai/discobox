@@ -20,6 +20,7 @@ import (
 	"github.com/discobox-ai/x/shorttmp"
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
+	"github.com/discobox-ai/discobox/pkg/rexrelay"
 )
 
 // fakeControl is rex-server's control socket as admission reads it: a
@@ -62,7 +63,7 @@ func fakeControl(t *testing.T, child int, before ...func(method string)) *contro
 				fn(request.Method)
 			}
 			payload := "{}"
-			if request.Method == TerminalCreator+".process" {
+			if request.Method == rexrelay.TerminalCreator+".process" {
 				payload = fmt.Sprintf(`{"child":{"pid":%d}}`, child)
 			}
 			answer := fmt.Sprintf(`{"type":"response","id":%q,"payload":%s}`, request.ID, payload)
