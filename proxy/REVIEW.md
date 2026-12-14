@@ -204,10 +204,13 @@
   numeric and short forms inet_aton reads (`3221225985`, `a.b`, octal,
   `0x`), which an upstream proxy's getaddrinfo resolves though Go's resolver
   refuses them, and its well-known NAT64 form (`64:ff9b::a.b.c.d`), which a
-  NAT64 network routes to it. A rule that read one as another host was
-  stepped around: a gateway and a secret route's block under an open `*`,
-  by `h.` (#1538), by a mapped address (#1621), by a numeric spelling
-  (#2021). A port is read as its number (`hostport.Port`): Go dials
+  NAT64 network routes to it; and for any host the spellings Go's transport
+  maps to it before it dials (UTS 46): fullwidth digits or letters
+  (`１２７.0.0.1`, `127.0.0.１`, `ＡＰＩ.h`) and U+3002 for a dot
+  (`127。0。0。1`). A rule that read one as another host was stepped around:
+  a gateway and a secret route's block under an open `*`, by `h.` (#1538),
+  by a mapped address (#1621), by a numeric spelling (#2021), and an IP
+  address admitted by `*` by a fullwidth one (#2491). A port is read as its number (`hostport.Port`): Go dials
   `h:0443` and `h:+443` as port 443, and `h:` as the scheme's default, so a
   rule keyed by a port (a gateway's origin, a trust pin, the tunnel's TLS
   upgrade) that read it as a string was stepped around by a padded one

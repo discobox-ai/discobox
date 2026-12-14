@@ -1,6 +1,10 @@
 package hostscope_test
 
 import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
@@ -214,6 +218,28 @@ func TestNormalize(t *testing.T) {
 		"[64:FF9B:0::C000:201%x]": "192.0.2.1",
 		"[64:ff9b:1::c000:201]":   "64:ff9b:1::c000:201",
 		"[2001:db8::c000:201]":    "2001:db8::c000:201",
+		// A host that is not ASCII is read as Go's transport maps it before
+		// it dials (UTS 46): a fullwidth digit or letter is its ASCII one,
+		// U+3002 is a dot, and an internationalized name is its punycode.
+		// The mapping reads the host as written, before it is lowercased.
+		// What it refuses stays as written, but a leading `*.` is kept and
+		// the name after it mapped (#2491).
+		"１２７.0.0.1": "127.0.0.1",
+		"127。0。0。1": "127.0.0.1",
+		"127.0.0.１": "127.0.0.1",
+		"１６９.２５４.１６９.２５４:80": "169.254.169.254",
+		"１２７.0.0.1.":         "127.0.0.1",
+		"１２７.1":              "127.0.0.1",
+		"[::ｆｆｆｆ:192.0.2.1]": "[::ｆｆｆｆ:192.0.2.1]",
+		"ＡＰＩ.h":              "api.h",
+		"api。h。":             "api.h",
+		"Bücher.de":          "xn--bcher-kva.de",
+		"İ.h":                "xn--i-9bb.h",
+		"*.ｈ":                "*.h",
+		"*.ＡＰＩ.h":            "*.api.h",
+		"_svc.ｈ":             "_svc.ｈ",
+		"ｈ：80":               "ｈ：80",
+		"a\u200db.h":         "a\u200db.h",
 		// Only a dot that ends a name goes; nothing else is rewritten.
 		".":    ".",
 		"..":   "..",
@@ -250,6 +276,38 @@ func TestHost(t *testing.T) {
 	} {
 		if got := hostscope.Host(in); got != want {
 			t.Errorf("Host(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Normalize reads a host as the address or name Go's HTTP transport dials
+// for it: a policy that read the host one way while the transport dialed
+// another would be stepped around by a request that wrote it so (#2491).
+func TestNormalizeReadsAHostAsTheTransportDialsIt(t *testing.T) {
+	var dialed string
+	transport := &http.Transport{DialContext: func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed = addr
+		return nil, errors.New("not dialing")
+	}}
+	defer transport.CloseIdleConnections()
+	for _, host := range []string{
+		"127.0.0.1", "１２７.0.0.1", "127。0。0。1", "127.0.0.１", "１６９.２５４.１６９.２５４",
+		"ＡＰＩ.h", "api。h", "Bücher.de", "\u0130.h", "\u212a.h", "\ufb00.h", "_svc.ｈ", "a\u200db.h", "api.h",
+	} {
+		dialed = ""
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+host+"/", nil)
+		if err != nil {
+			t.Fatalf("NewRequest(%q): %v", host, err)
+		}
+		resp, err := transport.RoundTrip(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if dialed == "" {
+			t.Fatalf("RoundTrip(%q) dialed nothing: %v", host, err)
+		}
+		if got, want := hostscope.Normalize(host), hostscope.Normalize(dialed); got != want {
+			t.Errorf("Normalize(%q) = %q, but the transport dials %q, read as %q", host, got, dialed, want)
 		}
 	}
 }

@@ -12,6 +12,12 @@
   that fixes it. A route itself is the service's to read: no parser here,
   neither imported (the module depends only on `agentcreds`) nor copied; the
   service's `invalid` naming the route is printed whole.
+- `agentcreds` is standard library only through everything it imports, not
+  only in its own files: `cd access && go list -deps ./...` lists no module
+  outside the standard library and this repository. A root package it
+  imports that gains a third-party dependency puts that in this module too.
+  `hostscope` did (`golang.org/x/net/idna`, #2491), so the port reading
+  `agentcreds` needs lives in `hostport` instead.
 - `routeSyntax` is a copy of `secretroute.Syntax`; change both together
   (cli's `command_conventions_test.go` fails when they differ).
 - A skill asks for routes as narrow as its task, not bare hosts: a host is

@@ -294,6 +294,15 @@ func TestHostAllowed(t *testing.T) {
 		want   bool
 	}{
 		{"an exact host does not cover beneath it", []string{"github.com"}, "api.github.com", false},
+		// A host Go's transport maps to ASCII before it dials is the host it
+		// dials, on both sides: a route on api.github.com reads ＡＰＩ.github.com
+		// as it, and a route written with fullwidth letters is the name they
+		// map to (#2491).
+		{"a fullwidth host is the host it maps to", []string{"api.github.com"}, "ＡＰＩ.github.com", true},
+		{"a U+3002 dot is a dot", []string{"api.github.com"}, "api。github。com", true},
+		{"a fullwidth route is the host it maps to", []string{"ａｐｉ.github.com"}, "api.github.com", true},
+		{"a fullwidth suffix pattern is the suffix it maps to", []string{"*.ｇｉｔｈｕｂ.com"}, "api.github.com", true},
+		{"a fullwidth host is not another name", []string{"api.github.com"}, "ａｐｉｓ.github.com", false},
 	} {
 		if got := HostAllowed([][]Route{routes(t, tc.routes...)}, tc.host); got != tc.want {
 			t.Fatalf("%s: HostAllowed(%v, %s) = %v, want %v", tc.name, tc.routes, tc.host, got, tc.want)
