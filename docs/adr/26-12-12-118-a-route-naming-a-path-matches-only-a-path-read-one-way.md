@@ -66,11 +66,19 @@ case-folding only widens what a route allows: an upstream that minds case
 serves `/Admin` apart from `/admin`, which the route did not name.
 
 A route path whose literal segment holds what makes a request's path
-ambiguous, or a `%` followed by a hex digit or `u` (an escape, which every
-reading decodes away: a route names the decoded path), is refused when the
-route is written: no request could match it, but for a partial form such as
-`%users`, refused too rather than told apart from an escape. A `%` followed by anything
-else (`/a/100%`) stays in a decoded path and may be named.
+ambiguous is refused when the route is written: no request could match it.
+So is one holding a `%` followed by a hex digit or `u`, a route naming the
+decoded path. Every reading decodes such an escape (`%41`, `%u0041`), so no
+request matches it, and a partial form such as `%users` is refused too
+rather than told apart from an escape. An encoded `/` (`%2F`) is the
+exception: one reading keeps it, so a literal `%2F` matches that reading,
+but the decoded reading splits the segment there, and only a second route
+naming the decoded path could complete it (`projects/g%2Fp/**` beside
+`projects/g/p/**`, which granted one GitLab project). It is refused anyway:
+two routes that must agree are a rule of which patterns an ambiguity can
+leave, which this decision declines to keep, and a path holding `%2F` is
+named with `**` (`projects/**`), which allows every project. A `%` followed
+by anything else (`/a/100%`) stays in a decoded path and may be named.
 
 This applies [26-12-08-015](26-12-08-015-credential-routes-are-allow-only.md)'s
 "an unreadable or ambiguous attribute required by a constrained route cannot
@@ -110,7 +118,9 @@ establish a match" to the path.
   upstream may read another way: the request's path holds …".
 - `RequestPaths` returns the ambiguity beside the readings, and `Decide`
   applies it per route. A path over 16 KiB, or one reading too many ways, is
-  still refused under every route.
+  refused under every route, one naming no path or `/**` included. 26-10-02-924
+  bounded no path; every reading costs the path's length, and the sandbox
+  writes the path.
 - Revisit if a common API needs non-ASCII or `//` paths under a route narrower
   than `/**`: the alternative is a per-route opt-in naming the upstream's
   reading (a code page, a decoder), not reading every variant again.
