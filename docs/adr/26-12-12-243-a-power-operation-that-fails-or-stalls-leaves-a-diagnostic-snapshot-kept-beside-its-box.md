@@ -7,7 +7,7 @@
   in [#2447](https://github.com/discobox-ai/discobox/pull/2447) for #2444,
   and 26-12-12-825, Proposed in
   [#2451](https://github.com/discobox-ai/discobox/pull/2451) for #2446, as
-  of their `f3e0b3e` and `bc29aeb`. Takes up 853's Deferred "A diagnostic
+  of their `138c196` and `bc29aeb`. Takes up 853's Deferred "A diagnostic
   snapshot on a stall")
 - **Date**: 2026-12-12
 - **Issue**: [#2445](https://github.com/discobox-ai/discobox/issues/2445)
@@ -120,35 +120,46 @@ What is true at `8cde15bf1`:
 The triage named four questions: where the snapshot lives, how it gets from
 the pool to the server, its bounds and who reads it, and what "stalls" means.
 The last is #2444's. Its ADR, 26-12-12-853, is proposed in #2447, and at
-`f3e0b3e` it decides:
+`138c196` it decides the rule and the stalled outcome. It leaves which
+signal each step watches to #2476, and how the power lock is let go on a
+stall to #2477 (853 Scope). It decides:
 - a power operation is a create, start, restart or ensure-running, or a
   stop, including the stop inside an archive, a removal or a restart. It
   ends succeeded, failed or stalled, and the pool agent classifies its
-  error where the error is made. A stalled outcome is answered with 503 and
-  the error type `operation-stalled`, on the power routes and on the
-  create, which the server maps to `ErrPoolOperationStalled` (853 §1);
-- the progress deadline is the pool agent's alone, per step, with a silence
-  window, an opaque window and a ceiling. A driver call the agent cannot
-  see into is watched from beside it (853 §§2-3);
-- a stalled step's holder ends the step, reads the machine's state, records
-  the stall, answers, and lets go of the power lock. A start's, resume's or
-  create's driver call is never abandoned: the holder waits for it to its
-  opaque window. Only a stop's or removal's call is abandoned (430 §1), and
-  a holder that finds one in flight answers stalled at once (853 §4);
-- the server records a stall in three new columns, `stall_generation`,
-  `stalled_since` and `stall_error`, which `RuntimeMessage` serves (853 §5);
-- a stalled create or teardown records the stall and is retried; a stalled
+  error where the error is made. Among the stalled outcomes is an
+  operation its request's end actually cut: a stop or removal abandoned
+  under 430 §1, and until 825 is implemented, any other operation but a
+  create (853 §1);
+- a stalled outcome is answered with 503 and the error type
+  `operation-stalled`, on the power routes and on the create (853 §1),
+  which the server maps to `ErrPoolOperationStalled` (853 §3);
+- each step has a silence window or a fixed window, and a step with a
+  silence window has a ceiling. Until #2476, every step keeps its bound
+  today as its fixed window, and the only silence windows are PR #2420's,
+  the apply and the imported tree's copy (853 §2);
+- until #2477, a stalled step returns as a failed one does today and lets
+  go of the power lock when it returns, and ADR 26-12-02-430 applies
+  unchanged, a later holder waiting for an abandoned call while it holds
+  the lock (853 §2);
+- suspend, and the freeze inside a power-down, keep `machineFreezeTimeout`,
+  and are not under 853 (853 §2);
+- the reconciler records a stall in three new columns, `stall_generation`,
+  `stalled_since` and `stall_error`, which `RuntimeMessage` serves. A
+  stalled create or teardown records the stall and is retried; a stalled
   delete records the stall's message as its `DeleteError`. One that still
   stalls 2 hours after `stalled_since` is settled `failed`, with the last
-  stall's message in `ErrorMessage`. Any other stalled operation is reported
-  as `powerOperation`, stored in a `power_operation` column, with its
-  message. A change of its step or outcome is projected into the event
-  stream (853 §6);
-- suspend, and the freeze inside a power-down, keep `machineFreezeTimeout`
-  (853 §2, Deferred);
-- the server's bounds on its calls stay, and the server's "the pool did not
-  answer" is not a stall. A stop keeps its 5-minute budget, and a stop cut
-  by it is abandoned (430 §1) and retried (853 §§1, 7).
+  stall's message in `ErrorMessage` (853 §4);
+- the pool agent reports a power operation in flight or stalled in a new
+  list on the state report batch, `powerOperations`, one record per
+  sandbox, with its kind, step, outcome (`running` or `stalled`) and a
+  message set only for a stall. The record is stored in `power_operation`,
+  kept on the pool host across a restart, and carried on every complete
+  sync. Its `message` has a `maxLength`, to which the agent truncates it.
+  The event gains `powerOperation`, with its kind, outcome and message
+  (853 §5);
+- the server's bounds on its calls stay. A teardown cut at its 5-minute
+  budget is not answered on the server, as today, and records no stall
+  there (853 §6).
 
 26-12-12-825, proposed in #2451, at `bc29aeb` makes the pool agent own a
 start, restart, ensure-running or create it accepted, past the server's
@@ -160,7 +171,7 @@ the operation in flight, keyed by the sandbox, or reads its kept definite
 outcome. A request that finds a kept outcome, before the lock or once it
 holds it, is not a new power operation (825 §§2-3).
 
-853 defers this snapshot to #2445 and names `powerOperation` as what it
+853 defers this snapshot to #2445 and names `powerOperations` as what it
 attaches to.
 
 ## Decision
@@ -174,17 +185,15 @@ which 853 §1 does not classify. For them this ADR decides: an expired
 `machineFreezeTimeout` or a driver error is a failure, and nothing else is.
 Their refusals change nothing and take no snapshot (below).
 
-**One more case is captured, outside 853's outcomes.** An operation whose
-driver call is abandoned at its caller's budget (430 §1) is captured with
-the snapshot outcome `abandoned`. That is any stop, explicit or inside an
-archive, a restart or a power-down (`PowerDownSandbox` reaches
-`stopMachine`, `machinepower.go:875-903`), and any removal
-(`destroyMachine`, `machine.go:2359`). Its error is the context's, not a
-driver error, so none of the other rules here would capture it. This case
-is not in 853 §1's stalled list, and this ADR does not add it there; its
-`powerOperation` reports what 853 says. This ADR captures it because it is
-the moment the stalls after it come from. Its snapshot's ID is kept beside
-the abandoned call's mark, and later stalls of that box name it (below).
+**An abandoned call is a stall.** 853 §1 counts as stalled a stop or
+removal whose driver call is abandoned at its caller's budget (430 §1).
+That is any stop, explicit or inside an archive, a restart or a power-down
+(`PowerDownSandbox` reaches `stopMachine`, `machinepower.go:875-903`), and
+any removal (`destroyMachine`, `machine.go:2359`). Its snapshot is taken as
+any stall's, and its ID is also kept beside the abandoned call's mark,
+because the stalls after it come from it (below). A teardown cut this way
+records no stall on the server (853 §6), but the pool reports it in
+`powerOperations` and takes its snapshot.
 
 If 853 or 825 changes before acceptance, this ADR is revised to match.
 
@@ -212,24 +221,31 @@ gone.
 
 **The outcome model is 853's.** The pool agent takes a snapshot when an
 operation ends failed or stalled, as 853 §1 classifies them, or a suspend or
-power-down fails as above, or a stop is abandoned as above. It takes none
-for success.
+power-down fails as above. It takes none for success.
 
-**The answer comes first, and the capture before the lock is let go.** In
-853 §4's sequence, once the outcome is decided the holder:
+**The answer comes first, and the capture before the lock is let go.**
+Once the outcome is decided, the holder:
 1. gives the snapshot its ID, and writes to the outbox (§4) a first
    version holding the sections that need no call out: `operation`,
    `steps` and `pool`;
 2. records the outcome and answers the caller, both naming that ID (§2);
-3. captures the `provider` and `guest` sections, still holding the power
-   lock;
+3. hands its power lock to the capture and returns, so its caller has the
+   answer; the capture takes the `provider` and `guest` sections, still
+   holding the lock;
 4. replaces the outbox entry with the whole snapshot, and lets go of the
    lock.
+
+853 §2 has a stalled step let go of the lock when it returns, until #2477
+decides otherwise. This ADR keeps the lock up to 30 seconds past that
+return, for the capture alone. If #2477 decides that a stalled step lets
+go of the lock sooner, a stall's capture follows that rule and runs without
+the lock; its `pool` section, written in step 1, still shows the lock as it
+was.
 
 The caller's answer waits for no capture, so an explicit start's attach
 wait still gets the failure and its ID in time. Nothing else can drive the
 box during the capture, since the lock is held. That is the moment #2319
-needed: the lock still held, and a stop's abandoned call still in flight.
+needed: the lock still held, and an abandoned call still in flight.
 
 **The capture is counted in the runtime's background set**
 (`r.background.Begin()`), from step 1 until step 4 has written it to the
@@ -267,12 +283,14 @@ operation when it decides the outcome, and sends it (§4).
   `ErrNotRunning` to its caller as a 409 (`service.go:1318`). A box that keeps declining idle power-downs
   would otherwise take a snapshot every 10 minutes, open a streak, and push
   a later real failure out of the newest 5.
-- **A stall answered at once because an abandoned stop or removal is in
-  flight** (853 §4). While that call hangs, every start-on-use, wake retry
-  and ensure-running is such a stall. It costs 853 a lock acquire and a state
-  read, and a capture of up to 30 seconds would undo that. It names the
-  snapshot of the operation that abandoned the call, whose ID is kept
-  beside the abandoned call's mark.
+- **A stall behind an abandoned call.** Under 430 §2 a later holder waits,
+  holding the lock, for an abandoned stop or removal of its machine to
+  return. Until 825 is implemented, a request that ends while it waits is
+  cut, and 853 §1 counts that as stalled. While the call hangs, every
+  start-on-use, wake retry and ensure-running can be such a stall, and a
+  capture of each would add 30 seconds to the lock for nothing new. It
+  names the snapshot of the operation that abandoned the call, whose ID is
+  kept beside the abandoned call's mark.
 - **A request that gives up while queued on the power lock.** It was never
   accepted (825 §1) and has no operation ID. It is answered
   `call-budget-spent`, which the server reads as not answered and keeps no
@@ -382,28 +400,33 @@ text. So the stream's visibility (186 §3) needs no change.
 It is history, as the pool's `lastRestart` is (200 §2). A later success does
 not clear it. A later snapshot replaces it.
 
-**853's `powerOperation` names it in its message**, below. This ADR adds no
-field to `powerOperation`: `PoolSandboxState` is a closed schema
-(`api/openapi/server.yaml:8133`), and a field the server does not know would
-have a pool's whole state report refused by a server without it.
-`lastDiagnostic` is the box's own reference, kept after `powerOperation`
-moves on.
+**853's `powerOperations` record names it in its message**, below. This ADR
+adds no field to the record. `ReportPoolSandboxStatesBody` admits no unknown
+field, and 853 §5 stages every new value of the record a release ahead, so a
+field the server does not know would have a pool's whole batch refused, its
+complete syncs with it. `lastDiagnostic` is the box's own reference, kept
+after the record moves on.
 
 **The pool agent names it in the message.** The pool agent ends the message
 of every outcome it decides with `(diagnostic <id>)`: the problem `detail`
 of a failure or an `operation-stalled` answer, on the power routes and on a
-create over the `discobox-create` stream, and `powerOperation`'s message.
-The ID is the new snapshot's, or for an outcome that took none, the earlier
-snapshot §1 says it names. An outcome with nothing to name has no suffix.
+create over the `discobox-create` stream, and a stalled `powerOperations`
+record's message. The ID is the new snapshot's, or for an outcome that took
+none, the earlier snapshot §1 says it names. An outcome with nothing to name
+has no suffix. Where 853 §5 truncates the record's message to its
+`maxLength`, the agent cuts the text before the suffix, so the suffix is
+always kept.
 The server already keeps the pool's message where 853 records an outcome.
 It wraps it in text of its own, `pool-agent request failed: …`
 (`agent_client.go:1479`) or `… try again shortly (…)` (`service.go:1327`),
 so the name appears inside the recorded message, not at its end. Nothing
 parses it. It reaches:
 - `ErrorMessage`, where the reconciler records a failed create or teardown,
-  and where 853 §6's 2-hour settle writes the last stall's message;
-- `stall_error` (853 §5), for a stalled create or teardown;
-- `DeleteError`, for a stalled delete (853 §6);
+  and where 853 §4's 2-hour settle writes the last stall's message;
+- `stall_error` (853 §4), for a stalled create or teardown;
+- `DeleteError`, for a stalled delete (853 §4);
+- `power_operation`, and the event's `powerOperation`, whose message 853 §5
+  carries;
 - the error returned to the caller of an explicit start, stop, restart,
   suspend or ensure-running.
 
@@ -416,7 +439,7 @@ same name.
 `call-budget-spent` for a stop cut by its budget or a request that gave up
 on the lock. The server keeps no text of either, so it gets no ID. It finds
 the snapshot through the box's `lastDiagnostic`, and for a stall through
-`powerOperation`.
+`powerOperation`'s message on the box and its events.
 
 This ADR adds no new writer of `ErrorMessage`, `stall_error` or
 `DeleteError`, and changes no path's recorded state. Which outcomes reach
@@ -438,8 +461,8 @@ loses its start, keeping the tail. A trimmed section says so with
 
 | Section | Contents | Serialized bound |
 | --- | --- | --- |
-| `operation` | Kind, operation ID, trigger (reconcile, instruction, use, wake, power-down, start-on-use), began, ended or declared at, outcome (failed, stalled or abandoned), error text | 6 KiB |
-| `steps` | 853 §§2-3's step record: each step's name, began and ended, its window, and each progress signal with its last value (each at most 256 bytes) and when it last moved | 12 KiB, the oldest steps dropped first |
+| `operation` | Kind, operation ID, trigger (reconcile, instruction, use, wake, power-down, start-on-use), began, ended or declared at, outcome (failed or stalled), error text | 6 KiB |
+| `steps` | 853 §2's step record: each step's name, began and ended, its window (silence or fixed) and ceiling, and for a step with a silence window, each signal with its last value (each at most 256 bytes) and when it last moved | 12 KiB, the oldest steps dropped first |
 | `pool` | Power lock: the holding operation's ID and kind, when it began, how many wait. Abandoned driver calls: operation and began. The machine record's `GuestRepairNeeded`, `Started`, `StartedReason`, `Frozen`, and the placement's layer and pins. The pool agent's version and the placed sandbox agent's version | 4 KiB |
 | `provider` | The driver's view: provider instance ID and name, the provider's own status and exit reason (archil: `sandbox_id`, `status`, `exit_reason`). For the Docker runtime, the container's state, exit code, `OOMKilled`, error, finish time, and the 20-line log tail it already reads | 8 KiB |
 | `guest` | Only if the guest answers: `systemctl is-system-running`, `systemctl list-jobs --no-pager` and `systemctl list-units --failed --no-pager`, at most 2 KiB each, and `journalctl -n 200 --no-pager -o short-iso` in the rest | 32 KiB |
@@ -464,7 +487,7 @@ is spent (248 §3) still gets its snapshot. Each section that calls out runs
 in its own goroutine: the provider's driver method, the Docker inspect and
 log tail, and the guest commands. The capture abandons any section still
 running at the deadline and records `error: "did not answer within 30s"`
-for it. The driver that just ignored its context (853 §4) may ignore this
+for it. The driver that just ignored its context (430 §1) may ignore this
 one too. Only the deadline bounds the capture.
 
 **An abandoned capture is tracked as 430 tracks an abandoned call.** A box
@@ -481,9 +504,9 @@ in flight. No later holder waits for the mark: a capture only reads.
 **The capture runs after the answer and before the holder lets go of the
 power lock** (§1), for a failure and a stall alike, so the caller is not
 kept waiting and the next operation does not change what is recorded. It
-adds at most 30 seconds to the lock's hold, on top of 853 §4's windows, and
-nothing to the caller's answer. The outcomes §1 exempts, a stall answered
-at once among them, add nothing.
+adds at most 30 seconds to the lock's hold, past the step's return (853
+§2), and nothing to the caller's answer. The outcomes §1 exempts, a stall
+behind an abandoned call among them, add nothing.
 
 **No redaction.** A guest's journal is the box's own output, and may hold
 anything the box printed. §5 limits who reads it, and §2 seals it at rest.
@@ -557,8 +580,9 @@ latest snapshot:
 
 ### 6. The driver reports its own view
 
-853 §3 needs a finer provider status from disco-vm for its boot signal, and
-leaves the change open. This section is the shape both use. disco-vm's
+853 defers to #2476 the disco-vm changes its signals need, a finer
+provider status among them. This section decides the method the
+`provider` section reads, and #2476 can use it as a signal. disco-vm's
 `machine.Driver` gains a required method returning the provider's own view
 of an instance: its ID, name, status and exit reason, as the provider names
 them. Every driver implements it, with the fields it has. The archil driver
@@ -599,9 +623,9 @@ every place it copies a pool's message (`ErrorMessage`, `stall_error`,
 nowhere. The pool agent writing it into its own message reaches every one
 of those places, on every server version, with no server change.
 
-**A `diagnosticId` field on `powerOperation`.** An earlier draft had it.
-`PoolSandboxState` is closed, so the pool would have to hold the field back
-until it knew the server had it, and the message already names the
+**A `diagnosticId` field on the `powerOperations` record.** An earlier draft
+had it. The batch is closed, so the field would need 853 §5's staging, a
+server release ahead of the agents, and the message already names the
 snapshot.
 
 **Capture before answering.** An earlier draft captured first. A guest that
@@ -670,8 +694,8 @@ can already read the box.
 
 ## Consequences
 
-- A box whose power operation failed, stalled or was abandoned has a
-  snapshot of that moment that outlives the pool's journal: its 5 most recent and the first
+- A box whose power operation failed or stalled has a snapshot of that
+  moment that outlives the pool's journal: its 5 most recent and the first
   of its latest streak, until the box is deleted. An investigation of #2441
   or #2443 starts from `discobox admin box diagnose`, not a 60000-line log.
 - Every power path in the pool agent gains an operation ID and a capture at
@@ -685,8 +709,8 @@ can already read the box.
   snapshot's name.
 - disco-vm's `machine.Driver` gains a required method in every driver.
 - A failing or stalling operation holds the power lock up to 30 seconds
-  longer, for its capture, after it has answered. A stall answered at once
-  does not.
-- The `steps` section and `powerOperation`'s named message wait on 853's
-  implementation. The operation-running caller's path waits on 825's. The
+  longer, for its capture, after it has answered, unless #2477 lets a
+  stalled step go sooner. A stall behind an abandoned call does not.
+- The `steps` section and the `powerOperations` record's named message wait
+  on 853's implementation, and the `steps` section's signals on #2476's. The operation-running caller's path waits on 825's. The
   other sections wait on neither.
