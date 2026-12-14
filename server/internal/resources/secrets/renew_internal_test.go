@@ -527,7 +527,11 @@ func TestStopWaitsForARenewalInFlightAndStartsNoMore(t *testing.T) {
 		t.Fatalf("stored refresh token after Stop = %q, want the rotated one", stored.RefreshToken)
 	}
 
-	// Stopped: a renewal that would be due starts nothing.
+	// Stopped: a renewal that would be due starts nothing. The finished call
+	// may still be registered: Stop returns once the renewal's work is done,
+	// before the singleflight drops its key, and a renew in that window joins
+	// the finished call instead of starting one.
+	svc.renewing.Forget(row.ID)
 	if _, _, err := svc.renew(context.Background(), row, renewalAsk{}); !errors.Is(err, errStopped) {
 		t.Fatalf("renewal after Stop = %v, want it refused", err)
 	}
