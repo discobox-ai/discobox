@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -73,7 +72,9 @@ func known(format string) bool {
 // Match returns the format of the first route a request falls on, and "" for
 // a request no route covers. A format is carried on a POST, and on a WebSocket
 // upgrade where it says so (WebSocket); any other request carries none. The
-// request is the one the box sent, before a gateway rewrote it (§3).
+// request is the one the box sent, before a gateway rewrote it (§3). Its
+// path is read leniently: any reading an upstream might take as the route's
+// path counts.
 func Match(routes []Route, method, host, rawURL string, upgrade bool) string {
 	for _, route := range routes {
 		// The method is judged here, not by the route: a secret route's
@@ -85,12 +86,15 @@ func Match(routes []Route, method, host, rawURL string, upgrade bool) string {
 		default:
 			continue
 		}
-		allowed, _ := secretroute.Decide([][]secretroute.Route{{{Hosts: route.Hosts, Paths: route.Paths}}}, secretroute.Request{
-			Method: method,
-			Host:   hostscope.Normalize(host),
-			URL:    rawURL,
-		})
-		if allowed {
+		// The host is the route's, read as a secret route reads it
+		// (secretroute.HostAllowed, which never reads the path); the path
+		// is read leniently (secretroute.PathMayMatch). A secret route
+		// refuses a path an upstream may read another way, which for a
+		// credential is the safe side; here refusing would leave a response
+		// uncounted, so a box could hide its tokens behind /V1/messages or
+		// /v1/../v1/messages. A response not of the format carries no usage
+		// to read, so counting one too many costs nothing.
+		if secretroute.HostAllowed([][]secretroute.Route{{{Hosts: route.Hosts}}}, host) && secretroute.PathMayMatch(route.Paths, rawURL) {
 			return route.Format
 		}
 	}

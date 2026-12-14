@@ -51,6 +51,11 @@
   bytes known to matter: a decoded `?` or `#` was missed by a list of
   separators, and a server re-reading the decoded path as a URL ends it
   there.
+- Keep `PathMayMatch` lenient: it is for a meter (`pkg/modelusage`), where
+  a request missed is tokens hidden, so every narrowing of `Decide`'s path
+  reading widens what a meter built on `Decide` misses. A meter built on
+  `Decide` left `/V1/messages` and `/v1/../v1/messages` uncounted. Never
+  use `PathMayMatch` to decide whether a credential is sent.
 - Keep `normalizePath` and `pathMatches` agreeing: a pattern the parser
   accepts must be one some request can match. Stripping a pattern's
   trailing `/` made `/v1/users/` refuse the requests it was written for,

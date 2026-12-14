@@ -614,6 +614,47 @@ func pathUnbounded(patterns []string) bool {
 	})
 }
 
+// PathMayMatch reports whether a request's path could fall on one of
+// patterns as any upstream might read it: no patterns, a path RequestPaths
+// finds ambiguous or cannot read, or any of its readings matching once case
+// is ignored and ";" parameters, trailing dots and spaces, and empty segments
+// are dropped from it and from the pattern. It is the lenient side of the
+// reading Decide refuses on, for a caller that must not miss a request (a
+// meter) rather than one that must not grant one: it never decides whether a
+// credential is sent.
+func PathMayMatch(patterns []string, rawURL string) bool {
+	if len(patterns) == 0 {
+		return true
+	}
+	readings, ambiguous, err := RequestPaths(rawURL)
+	if err != nil || ambiguous != "" {
+		return true
+	}
+	for _, reading := range readings {
+		request := lenientSegments(reading)
+		for _, pattern := range patterns {
+			if pathMatches(lenientSegments(pattern), request) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// lenientSegments is a path's or pattern's segments, lower-cased, each
+// without its ";" parameters and trailing dots and spaces, empty ones
+// dropped.
+func lenientSegments(p string) []string {
+	var out []string
+	for _, segment := range splitPath(strings.ToLower(p)) {
+		segment, _, _ = strings.Cut(segment, ";")
+		if segment = strings.TrimRight(segment, ". "); segment != "" {
+			out = append(out, segment)
+		}
+	}
+	return out
+}
+
 // splitPath is a path's segments: none for "/", and an empty last one for a
 // path that ends in "/".
 func splitPath(p string) []string {

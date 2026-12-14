@@ -26,7 +26,7 @@ So a route never reaches a path its writer did not name, and one naming
 `pathLimit` (16 KiB), or whose readings come to more than `readingBytes`
 (256 KiB), has no readings and carries no credential under any route: the
 sandbox writes it, and every reading costs its length.
-Specificity selects refusal diagnostics. `HostAllowed` checks whether each list covers a host.
+Specificity selects refusal diagnostics. `HostAllowed` checks whether each list covers a host. `PathMayMatch` is the lenient reading for a meter (`pkg/modelusage`), which must not miss a request: any reading that could be a pattern's path with case, `;` parameters, trailing dots and `/` ignored, or an ambiguous or unreadable path, counts. It never decides a credential.
 
 A constrained route requires every effective method, GraphQL operation and
 root field, or MCP call to be known and covered. Method-scoped POST routes

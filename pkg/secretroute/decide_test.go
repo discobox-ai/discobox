@@ -241,6 +241,34 @@ func TestPathPatterns(t *testing.T) {
 	}
 }
 
+// PathMayMatch is the lenient side: a meter must not miss a request any
+// upstream might read as the pattern's path, so case, a trailing "/", ";"
+// parameters, trailing dots, an ambiguous path and one too long to read all
+// count, and a path read one way that is not the pattern's does not.
+func TestPathMayMatch(t *testing.T) {
+	patterns := []string{"/v1/messages"}
+	for rawURL, want := range map[string]bool{
+		"https://x.test/v1/messages":                                true,
+		"https://x.test/V1/Messages":                                true,
+		"https://x.test/v1/messages/":                               true,
+		"https://x.test/v1/messages;x":                              true,
+		"https://x.test/v1/messages.":                               true,
+		"https://x.test/v1/../v1/messages":                          true,
+		"https://x.test/v1%5Cmessages":                              true,
+		"https://x.test/v1/messages/" + strings.Repeat("a", 17<<10): true,
+		"https://x.test/v1/messages/count_tokens":                   false,
+		"https://x.test/v1/models":                                  false,
+		"https://x.test/":                                           false,
+	} {
+		if got := PathMayMatch(patterns, rawURL); got != want {
+			t.Errorf("PathMayMatch(%q) = %v, want %v", rawURL[:min(len(rawURL), 60)], got, want)
+		}
+	}
+	if !PathMayMatch(nil, "https://x.test/anything") {
+		t.Error("PathMayMatch with no patterns = false, want true")
+	}
+}
+
 // A route whose pattern ends in "/" matches the requests it names, and an
 // ASP.NET cookieless token in place of a "*" segment does not carry a
 // credential to the path ASP.NET routes once it is removed.

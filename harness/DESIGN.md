@@ -186,8 +186,9 @@ coding harnesses; shell carries no capture implementation.
   lists them itself. Each harness's `DESIGN.md` says which it declares.
 - **`usage` says where a harness's model responses are and how to read
   them** (ADR 26-12-01-953 §3): a list of `{hosts, paths, format}`
-  (`pkg/modelusage.Route`), matched on host and path as a secret route is,
-  with a POST for an HTTP format and a WebSocket upgrade for one carried
+  (`pkg/modelusage.Route`), its host matched as a secret route's is and its
+  path leniently (`secretroute.PathMayMatch`: any reading that could be the
+  route's path counts), with a POST for an HTTP format and a WebSocket upgrade for one carried
   that way. Formats are `anthropic-messages` and `openai-responses`; another
   is refused at registration. The server snapshots it on the harness config
   and the pool proxy counts the tokens of each response on those routes.
