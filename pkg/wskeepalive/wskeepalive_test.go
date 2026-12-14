@@ -55,29 +55,6 @@ func read(ctx context.Context, socket *websocket.Conn, watch *Watch) {
 	}()
 }
 
-// fill writes data until a write stays blocked behind a peer not reading,
-// holding the websocket's writer, and returns once it has.
-func fill(ctx context.Context, t *testing.T, socket *websocket.Conn, watch *Watch) {
-	t.Helper()
-	chunk := make([]byte, 64*1024)
-	for {
-		done := make(chan error, 1)
-		go func() {
-			watch.WriteStarted()
-			defer watch.WriteEnded()
-			done <- socket.Write(ctx, websocket.MessageBinary, chunk)
-		}()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatalf("write failed before backing up: %v", err)
-			}
-		case <-time.After(200 * time.Millisecond):
-			return
-		}
-	}
-}
-
 func TestKeepaliveFindsUnresponsiveIdlePeer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -115,9 +92,23 @@ func TestKeepaliveHoldsBehindBackedUpWrite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	watch := NewWatch()
-	socket := dial(ctx, t, watch, func(_ *websocket.Conn, r *http.Request) { <-r.Context().Done() })
+	// The pipe is synchronous and the server never reads, so the write stays
+	// pending until the connection closes, however the test is scheduled.
+	serverEnd, clientEnd := net.Pipe()
+	socket := dialPipe(ctx, t, serverEnd, clientEnd, watch, func(w http.ResponseWriter, r *http.Request) {
+		socket, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer socket.CloseNow()
+		<-ctx.Done()
+	})
 	read(ctx, socket, watch)
-	fill(ctx, t, socket, watch)
+	watch.WriteStarted()
+	go func() {
+		defer watch.WriteEnded()
+		_ = socket.Write(ctx, websocket.MessageBinary, make([]byte, 64*1024))
+	}()
 
 	if !watch.Writing() {
 		t.Fatal("Writing() = false with a write blocked")
@@ -218,6 +209,32 @@ func (c *quietConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
+// dialPipe opens a websocket over a synchronous pipe, clientEnd to a server
+// serving handler on serverEnd, with watch answering the server's pings. A
+// write on either end of the pipe is pending until the other end reads it.
+func dialPipe(ctx context.Context, t *testing.T, serverEnd, clientEnd net.Conn, watch *Watch, handler http.HandlerFunc) *websocket.Conn {
+	t.Helper()
+	listener := &pipeListener{conns: make(chan net.Conn, 1), done: make(chan struct{})}
+	listener.conns <- serverEnd
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: handler}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	socket, response, err := websocket.Dial(ctx, "ws://pipe/", &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) { return clientEnd, nil },
+		}},
+		OnPingReceived: watch.AnswerPing,
+	})
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = socket.CloseNow() })
+	return socket
+}
+
 // stallThenQuiet runs a websocket over a synchronous pipe, so a write is
 // pending until the other end reads it. The peer writes the whole time,
 // marking its writes and answering pings only while none is pending, as an
@@ -237,11 +254,10 @@ func stallThenQuiet(t *testing.T, watch *Watch, stops int, stall, quiet time.Dur
 	defer cancel()
 	serverEnd, clientEnd := net.Pipe()
 	conn := &quietConn{Conn: serverEnd}
-	listener := &pipeListener{conns: make(chan net.Conn, 1), done: make(chan struct{})}
-	listener.conns <- conn
 
 	keepalive := make(chan error, 1)
-	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	peer := NewWatch()
+	socket := dialPipe(ctx, t, conn, clientEnd, peer, func(w http.ResponseWriter, r *http.Request) {
 		socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{OnPingReceived: watch.AnswerPing})
 		if err != nil {
 			keepalive <- err
@@ -270,24 +286,7 @@ func stallThenQuiet(t *testing.T, watch *Watch, stops int, stall, quiet time.Dur
 				conn.Quiet(quiet)
 			}
 		}
-	})}
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(func() { _ = server.Close() })
-
-	peer := NewWatch()
-	socket, response, err := websocket.Dial(ctx, "ws://pipe/", &websocket.DialOptions{
-		HTTPClient: &http.Client{Transport: &http.Transport{
-			DialContext: func(context.Context, string, string) (net.Conn, error) { return clientEnd, nil },
-		}},
-		OnPingReceived: peer.AnswerPing,
 	})
-	if response != nil && response.Body != nil {
-		_ = response.Body.Close()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = socket.CloseNow() })
 	read(ctx, socket, peer)
 	chunk := make([]byte, 1024)
 	end := time.Now().Add(time.Duration(stops)*stall + quiet + drain)
