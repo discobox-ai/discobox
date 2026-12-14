@@ -61,7 +61,7 @@ func TestSandboxGatewaysRouteOnlyThatSandbox(t *testing.T) {
 
 	publish := func() {
 		t.Helper()
-		doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+		doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 		if err != nil {
 			t.Fatal(err)
 		}

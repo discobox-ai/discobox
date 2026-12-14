@@ -90,6 +90,10 @@ func TestRequestPaths(t *testing.T) {
 		"https://x.test/public/%c0%ae%c0%ae/admin": {[]string{"/public/\xc0\xae\xc0\xae/admin"}, "ASCII"},
 		"https://x.test/public/%EF%BC%A1":          {[]string{"/public/\uff21"}, "ASCII"},
 		"https://x.test/public/%25u0101":           {[]string{"/public/%u0101", "/public/\u0101"}, "ASCII"},
+		// A UTF-16 surrogate pair an IIS %u escape names, decoded to its
+		// character (U+1D41F, which NFKC folds to "f"), and a lone surrogate.
+		"https://x.test/public/%25uD835%25uDC1F": {[]string{"/public/%uD835%uDC1F", "/public/\U0001D41F"}, "ASCII"},
+		"https://x.test/public/%25uD800":         {[]string{"/public/%uD800", "/public/\uFFFD"}, "ASCII"},
 	} {
 		got, ambiguous, err := RequestPaths(raw)
 		if err != nil || !slices.Equal(got, want.paths) {
@@ -102,6 +106,28 @@ func TestRequestPaths(t *testing.T) {
 		// BodyPlaces and WebSocketCandidate match the first reading alone.
 		if decoded, ok := decodedPath(raw); !ok || decoded != got[0] {
 			t.Errorf("decodedPath(%q) = %q, want RequestPaths' first, %q", raw, decoded, got[0])
+		}
+	}
+}
+
+func TestPercentUDecoded(t *testing.T) {
+	for in, want := range map[string]string{
+		"/a/%u002e%u002e":  "/a/..",
+		"/a/%U0041":        "/a/A",
+		"/a/%uD835%uDC1F":  "/a/\U0001D41F",
+		"/a/%ud835%udc1fx": "/a/\U0001D41Fx",
+		"/a/%uD800":        "/a/\uFFFD",
+		"/a/%uD800x":       "/a/\uFFFDx",
+		"/a/%uDC1F":        "/a/\uFFFD",
+		"/a/%uDC1F%uD835":  "/a/\uFFFD\uFFFD",
+		"/a/%uD835%uD835":  "/a/\uFFFD\uFFFD",
+		"/a/%uD835%u0041":  "/a/\uFFFDA",
+		"/a/%uD835%uDC1":   "/a/\uFFFD%uDC1",
+		"/a/%u12":          "/a/%u12",
+		"/a/b":             "/a/b",
+	} {
+		if got := percentUDecoded(in); got != want {
+			t.Errorf("percentUDecoded(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -334,11 +360,16 @@ func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
 		"GET https://x.test/public/a%252fb/../c%252f..%252f..%252fadmin": false,
 		"GET https://x.test/public/a%5C..%5C..%5Cx/../admin":             false,
 		// IIS's %u escapes, and fullwidth forms Windows' best fit converts.
-		"GET https://x.test/public/%25u002e%25u002e/admin":   false,
-		"GET https://x.test/public/..%EF%BC%BCadmin":         false,
-		"GET https://x.test/public/..%EF%BC%8Fadmin":         false,
-		"GET https://x.test/public/%EF%BC%8E%EF%BC%8E/admin": false,
-		"GET https://x.test/public/%EF%BC%A1":                false,
+		"GET https://x.test/public/%25u002e%25u002e/admin": false,
+		// A %u surrogate pair whose character folds to the "f" that ends a
+		// "%2f", then decoded again; and lone or reversed surrogates.
+		"GET https://x.test/public/..%252%25uD835%25uDC1Fadmin": false,
+		"GET https://x.test/public/%25uD800":                    false,
+		"GET https://x.test/public/%25uDC1F%25uD835":            false,
+		"GET https://x.test/public/..%EF%BC%BCadmin":            false,
+		"GET https://x.test/public/..%EF%BC%8Fadmin":            false,
+		"GET https://x.test/public/%EF%BC%8E%EF%BC%8E/admin":    false,
+		"GET https://x.test/public/%EF%BC%A1":                   false,
 		// Characters some code page's best fit turns into "\\", "/", ".", ";"
 		// or "%", and ordinary characters outside ASCII: none is read, so
 		// all are refused under a route that names a path.

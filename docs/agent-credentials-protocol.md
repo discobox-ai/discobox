@@ -264,11 +264,11 @@ string
   not, with `;` parameters dropped, and decoded again until nothing changes, in every order. A path
   an upstream may read in other ways carries no credential under a route
   that names a path, only under one that names none or `/**`: one holding,
-  sent or encoded, a character outside ASCII, a control character, a `\`, a
+  sent or decoded, a character outside ASCII, a control character, a `\`, a
   `?`, `#`, space or other character a path carries only escaped, a `(`, a
   letter and a `(` (an ASP.NET cookieless token such as `(S(x))`, removed
   before routing), an empty segment (`//`), or a segment of dots, spaces and
-  `+` alone (`.`, `..`, `...`), or whose URL does not parse. A route path is
+  `+` alone (`.`, `..`, `...`, `.+`), or whose URL does not parse. A route path is
   refused when one of its literal segments holds any of these, since no
   request could match it, or an escape. Every reading decodes an escape
   such as `%41` or `%u0041`, so no request matches a literal holding one.

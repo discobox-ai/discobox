@@ -30,7 +30,7 @@ func TestUpsertAndRemoveSentinels(t *testing.T) {
 		t.Fatalf("upsert sb-2: %v", err)
 	}
 
-	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatalf("read doc: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestUpsertAndRemoveSentinels(t *testing.T) {
 	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatalf("remove sb-1: %v", err)
 	}
-	doc, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if _, ok := doc.Clients["sb-1"]; ok {
 		t.Fatal("sb-1 should be removed")
 	}
@@ -258,7 +258,7 @@ func TestARoutePersistedWithAUseReadsBlocked(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestARoutePersistedWithAUseReadsBlocked(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if doc, err = readSecretsDoc(path); err != nil || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
+	if doc, _, err = readSecretsDoc(path); err != nil || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
 		t.Fatalf("after a rewrite: routes = %+v (%v), want %+v", doc.Routes["sb-1"]["SENT"], err, want)
 	}
 }
@@ -298,7 +298,7 @@ func TestAnUnroutedSentinelReadsAsItsDocumentMeantIt(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -312,7 +312,7 @@ func TestAnUnroutedSentinelReadsAsItsDocumentMeantIt(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-NEW"}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if doc, err = readSecretsDoc(path); err != nil {
+	if doc, _, err = readSecretsDoc(path); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := doc.Routes["sb-2"]["SENT-NEW"]; ok {
@@ -392,7 +392,7 @@ func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, grantsOf(routes), nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatalf("read doc: %v", err)
 	}
@@ -405,7 +405,7 @@ func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	doc, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if _, ok := doc.Routes["sb-1"]; ok {
 		t.Fatalf("routes = %#v, want them replaced with the set", doc.Routes)
 	}
@@ -476,7 +476,7 @@ func TestAVersion2DocumentReadsThroughFromLegacy(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -514,7 +514,7 @@ func TestAVersion2DocumentReadsThroughFromLegacy(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"OTHER"}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if doc, err = readSecretsDoc(path); err != nil || doc.Version != secretsDocVersion || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
+	if doc, _, err = readSecretsDoc(path); err != nil || doc.Version != secretsDocVersion || !reflect.DeepEqual(doc.Routes["sb-1"]["SENT"], oneGrant(want)) {
 		t.Fatalf("after a rewrite: version %d, routes = %+v (%v), want %+v", doc.Version, doc.Routes["sb-1"]["SENT"], err, want)
 	}
 }
@@ -537,7 +537,7 @@ func TestUpsertSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grantsOf(routes), nil); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,8 +637,13 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 		{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/g%2Fp/**"}},
 	}
 	grants := map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored}, Binding: "sbd-1"}}}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, grants, nil); err != nil {
+	// A sentinel both placed and delivered raw is held, and logged, once.
+	raw := map[string]RawSentinel{"SENT-A": {EnvName: "TOKEN", Delivery: "env"}}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, raw, grants, nil); err != nil {
 		t.Fatalf("upsert: %v", err)
+	}
+	if n := strings.Count(logged.String(), "refuses every request"); n != 1 {
+		t.Fatalf("log = %q, want the refusal logged once, not %d times", logged.String(), n)
 	}
 	for _, want := range []string{"refuses every request", "sandbox=sb-1", "binding=sbd-1", "g%2Fp"} {
 		if !strings.Contains(logged.String(), want) {
@@ -664,7 +669,7 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 		t.Fatal(err)
 	}
 	logged.Reset()
-	doc, err := readSecretsDoc(path)
+	doc, notes, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatalf("read doc: %v", err)
 	}
@@ -672,10 +677,26 @@ func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
 	if len(got) != 1 || len(got[0].Lists) != 2 || !reflect.DeepEqual(got[0].Lists[1], secretroute.RefusingList()) {
 		t.Fatalf("stored grants read back = %+v, want the second list held as refusing", got)
 	}
-	for _, want := range []string{"refuses every request", "sandbox=sb-1", "g%2Fp"} {
+	// Reading notes it and logs nothing: a sandbox polls its raw secrets,
+	// which read the file every few seconds.
+	if logged.Len() != 0 {
+		t.Fatalf("log on read = %q, want nothing", logged.String())
+	}
+	if len(notes) != 1 || notes[0].sandbox != "sb-1" || notes[0].binding != "sbd-1" || !strings.Contains(notes[0].detail, "g%2Fp") {
+		t.Fatalf("notes on read = %+v, want one naming sb-1, sbd-1 and the route", notes)
+	}
+	// The next update logs it and stores the list as it is held, even one
+	// that changes nothing else, so the file then reads with nothing to note.
+	if err := updateSecretsDoc(root, testProjectID, testPoolID, func(*secretsDoc) bool { return false }); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	for _, want := range []string{"refuses every request", "sandbox=sb-1", "binding=sbd-1", "g%2Fp"} {
 		if !strings.Contains(logged.String(), want) {
-			t.Fatalf("log on read = %q, want it to hold %q", logged.String(), want)
+			t.Fatalf("log on write = %q, want it to hold %q", logged.String(), want)
 		}
+	}
+	if _, notes, err := readSecretsDoc(path); err != nil || len(notes) != 0 {
+		t.Fatalf("read after the write: notes %+v, %v; want none", notes, err)
 	}
 	allowed, _ := secretroute.Decide(got[0].Lists, secretroute.Request{Method: "GET", Host: "gitlab.com", URL: "https://gitlab.com/api/v4/projects/g/p/issues"})
 	if allowed {
@@ -722,7 +743,7 @@ func TestAuthorizeHoldsASentinelToItsGrantsAndTheirExpiry(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,7 +792,7 @@ func TestAVersion3DocumentReadsAsOneGrant(t *testing.T) {
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -791,7 +812,7 @@ func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, nil, map[string]string{"SENT-A": "g1", "GONE": "g9"}); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,7 +827,7 @@ func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if doc, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
+	if doc, _, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
 		t.Fatalf("generations = %v, want none after a delivery naming none", doc.Generations["sb-1"])
 	}
 
@@ -816,7 +837,7 @@ func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatal(err)
 	}
-	if doc, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
+	if doc, _, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
 		t.Fatalf("generations = %v, want them removed with the sandbox", doc.Generations["sb-1"])
 	}
 }
@@ -875,7 +896,7 @@ func TestAuthorizeHoldsEveryUseOfASentinelToOneGrant(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
+	doc, _, err := readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -948,7 +969,7 @@ func TestSecretsFileKeepsBodyRoutesFromAnOlderReader(t *testing.T) {
 	if len(held) != 2 || len(held[0].Lists[0]) != 1 || held[0].Lists[0][0].Hosts[0] != "api.x.test" || len(held[1].Lists[0]) != 0 {
 		t.Fatalf("an older reader holds %+v, want the header route alone and an empty list", held)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -996,7 +1017,7 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 	if len(held) != 1 || len(held[0].Lists[0]) != 1 || held[0].Lists[0][0].Hosts[0] != "api.x.test" || len(older.BodyRoutes) != 0 {
 		t.Fatalf("an older reader holds %+v and body routes %+v, want the header route alone", held, older.BodyRoutes)
 	}
-	doc, err := readSecretsDoc(path)
+	doc, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1122,7 +1143,7 @@ func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T
 	if got := oldGrants[1].Lists; len(got) != 1 || len(got[0]) != 0 {
 		t.Fatalf("an older reader sees the POST grant as %s, want an empty list it refuses with", stored)
 	}
-	current, err := readSecretsDoc(path)
+	current, _, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}

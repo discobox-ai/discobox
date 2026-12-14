@@ -1063,8 +1063,11 @@ type HarnessCaptureRoute struct {
 	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
 	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
 	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, # or space, an empty segment, or a segment of dots alone, since an upstream may
-	// read such a path another way. Empty is any path.
+	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
+	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
+	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
+	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
+	// refused. Empty is any path.
 	Paths []string `json:"paths"`
 }
 
@@ -8966,8 +8969,11 @@ type SentinelRoute struct {
 	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
 	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
 	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, # or space, an empty segment, or a segment of dots alone, since an upstream may
-	// read such a path another way. Empty is any path.
+	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
+	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
+	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
+	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
+	// refused. Empty is any path.
 	Paths     []string                  `json:"paths"`
 	Websocket OptSentinelRouteWebSocket `json:"websocket"`
 }

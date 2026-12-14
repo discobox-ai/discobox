@@ -160,18 +160,18 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 		}
 		held := map[string][]secretroute.Grant{}
 		hold := func(sentinel string) {
-			if len(grants[sentinel]) == 0 {
+			if _, done := held[sentinel]; done || len(grants[sentinel]) == 0 {
 				return
 			}
 			out := make([]secretroute.Grant, 0, len(grants[sentinel]))
 			for _, grant := range grants[sentinel] {
 				lists := make([][]secretroute.Route, 0, len(grant.Lists))
 				for _, list := range grant.Lists {
-					held, err := heldList(list)
+					routes, err := heldList(list)
 					if err != nil {
 						slog.Warn(refusedListNote, "sandbox", sandboxID, "binding", grant.Binding, "error", err)
 					}
-					lists = append(lists, held)
+					lists = append(lists, routes)
 				}
 				out = append(out, secretroute.Grant{Lists: lists, ExpiresAt: grant.ExpiresAt, Binding: grant.Binding, Revision: grant.Revision})
 			}
@@ -199,7 +199,8 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 // (ADR 26-10-27-840): how each raw binding is delivered there, never its
 // value.
 func SandboxRawSentinels(root layout.Root, projectID, poolID, sandboxID string) (map[string]RawSentinel, error) {
-	doc, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+	// Routes are not read here, so their notes are left to the writer.
+	doc, _, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
 	if err != nil {
 		return nil, err
 	}
@@ -299,10 +300,13 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	path := root.ProxySecretsFile(projectID, poolID)
 	secretsFileMu.Lock()
 	defer secretsFileMu.Unlock()
-	doc, err := readSecretsDoc(path)
+	doc, notes, err := readSecretsDoc(path)
 	if err != nil {
 		return err
 	}
+	// The write below stores each list noted as it is now held, so the
+	// pool agent logs a note once.
+	logSecretsDocNotes(path, notes)
 	if doc.Clients == nil {
 		doc.Clients = map[string][]string{}
 	}
@@ -324,7 +328,9 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	if doc.Raw == nil {
 		doc.Raw = map[string]map[string]RawSentinel{}
 	}
-	if !update(&doc) {
+	// A list noted is written back as it is now held even when update
+	// changes nothing, so the file converges and the note is not made again.
+	if changed := update(&doc); !changed && len(notes) == 0 {
 		return nil
 	}
 	doc.Version = secretsDocVersion
@@ -512,8 +518,9 @@ type legacyRoute struct {
 // legacy route lists from version 2, and one legacy list before it, each read
 // through secretroute.FromLegacyList as the control plane reads its own
 // stored routes, so a list reads the same on either side (ADR 26-10-27-880
-// §8). Notes say what of a legacy list was not converted exactly.
-func persistedGrants(version int, raw json.RawMessage) ([]secretroute.Grant, []string, error) {
+// §8). Notes say what of a list was read narrower than written, each naming
+// its grant's binding; the caller names the sandbox.
+func persistedGrants(version int, raw json.RawMessage) ([]secretroute.Grant, []secretsDocNote, error) {
 	if version >= 4 {
 		var stored []struct {
 			Lists     [][]persistedRoute `json:"lists"`
@@ -525,23 +532,27 @@ func persistedGrants(version int, raw json.RawMessage) ([]secretroute.Grant, []s
 			return nil, nil, err
 		}
 		grants := make([]secretroute.Grant, 0, len(stored))
-		var notes []string
+		var notes []secretsDocNote
 		for _, item := range stored {
 			grant := secretroute.Grant{ExpiresAt: item.ExpiresAt, Binding: item.Binding, Revision: item.Revision, Lists: make([][]secretroute.Route, 0, len(item.Lists))}
 			for _, list := range item.Lists {
 				routes, note := persistedRouteList(list)
 				grant.Lists = append(grant.Lists, routes)
 				if note != "" {
-					notes = append(notes, note)
+					notes = append(notes, secretsDocNote{msg: narrowerReadNote, binding: item.Binding, detail: note})
 				}
 			}
 			grants = append(grants, grant)
 		}
 		return grants, notes, nil
 	}
-	lists, notes, err := persistedLists(version, raw)
+	lists, listNotes, err := persistedLists(version, raw)
 	if err != nil {
 		return nil, nil, err
+	}
+	notes := make([]secretsDocNote, 0, len(listNotes))
+	for _, note := range listNotes {
+		notes = append(notes, secretsDocNote{msg: narrowerReadNote, detail: note})
 	}
 	return []secretroute.Grant{{Lists: lists}}, notes, nil
 }
@@ -605,18 +616,40 @@ func persistedLists(version int, raw json.RawMessage) ([][]secretroute.Route, []
 // plane still hands its value out only for a host its routes allow.
 var anyHost = []secretroute.Grant{{Lists: [][]secretroute.Route{{{Hosts: []string{secretroute.AnyHost}}}}}}
 
-func readSecretsDoc(path string) (secretsDoc, error) {
+// narrowerReadNote is logged for a stored route list read narrower than it
+// was written.
+const narrowerReadNote = "a stored route list of a sentinel was read narrower than it was written"
+
+// secretsDocNote is a stored route list readSecretsDoc read narrower than it
+// was written. It returns its notes rather than logging them: the pool agent
+// logs them where it writes the file, which stores the narrower list and so
+// stops the note, and the proxy where it loads the file, once per change.
+// A reader of raw sentinels alone (one polled every few seconds) has no use
+// for routes, and leaves them unlogged.
+type secretsDocNote struct {
+	msg, sandbox, binding, detail string
+}
+
+// logSecretsDocNotes logs each note, naming the file it was read from.
+func logSecretsDocNotes(path string, notes []secretsDocNote) {
+	for _, n := range notes {
+		slog.Warn(n.msg, "file", path, "sandbox", n.sandbox, "binding", n.binding, "note", n.detail)
+	}
+}
+
+func readSecretsDoc(path string) (secretsDoc, []secretsDocNote, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return secretsDoc{Clients: map[string][]string{}}, nil
+			return secretsDoc{Clients: map[string][]string{}}, nil, nil
 		}
-		return secretsDoc{}, err
+		return secretsDoc{}, nil, err
 	}
 	var onDisk secretsDocOnDisk
 	if err := json.Unmarshal(data, &onDisk); err != nil {
-		return secretsDoc{}, fmt.Errorf("parse %s: %w", path, err)
+		return secretsDoc{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	var docNotes []secretsDocNote
 	doc := onDisk.secretsDoc
 	doc.Routes = nil
 	set := func(sandboxID, sentinel string, grants []secretroute.Grant) {
@@ -632,10 +665,11 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 		for sentinel, raw := range sentinels {
 			grants, notes, err := persistedGrants(doc.Version, raw)
 			if err != nil {
-				return secretsDoc{}, fmt.Errorf("parse %s: routes of a sentinel of %s: %w", path, sandboxID, err)
+				return secretsDoc{}, nil, fmt.Errorf("parse %s: routes of a sentinel of %s: %w", path, sandboxID, err)
 			}
 			for _, note := range notes {
-				slog.Warn("a stored route list of a sentinel was read narrower than it was written", "file", path, "sandbox", sandboxID, "note", note)
+				note.sandbox = sandboxID
+				docNotes = append(docNotes, note)
 			}
 			set(sandboxID, sentinel, grants)
 		}
@@ -653,7 +687,7 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 					}
 					list := &grants[p.Grant].Lists[p.List]
 					if p.Route.retired {
-						slog.Warn("a stored route list now refuses every request because it contained a blocked or judged route", "sandbox", sandboxID)
+						docNotes = append(docNotes, secretsDocNote{msg: "a stored route list now refuses every request because it contained a blocked or judged route", sandbox: sandboxID, binding: grants[p.Grant].Binding})
 						*list = secretroute.RefusingList()
 						continue
 					}
@@ -662,7 +696,7 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 					}
 					held, err := heldList(append(*list, p.Route.route))
 					if err != nil {
-						slog.Warn(refusedListNote, "sandbox", sandboxID, "error", err)
+						docNotes = append(docNotes, secretsDocNote{msg: refusedListNote, sandbox: sandboxID, binding: grants[p.Grant].Binding, detail: err.Error()})
 					}
 					*list = held
 				}
@@ -678,7 +712,7 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 			}
 		}
 	}
-	return doc, nil
+	return doc, docNotes, nil
 }
 
 func writeJSONAtomic(path string, value any) error {
@@ -1223,10 +1257,11 @@ func (p *policyPublisher) publish() {
 // the watcher keeps (watchSecretsFile), so no sentinel is ever swappable
 // without the routes it was written with (ADR 26-10-02-924).
 func (p *policyPublisher) loadFile(path string, resolver *secretResolver) error {
-	doc, err := readSecretsDoc(path)
+	doc, notes, err := readSecretsDoc(path)
 	if err != nil {
 		return fmt.Errorf("read proxy policy file: %w", err)
 	}
+	logSecretsDocNotes(path, notes)
 	if resolver != nil {
 		resolver.stageSentinelRoutes(doc.Routes)
 	}
@@ -1339,7 +1374,7 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 		if !info.ModTime().After(lastMod) {
 			return
 		}
-		doc, err := readSecretsDoc(path)
+		doc, notes, err := readSecretsDoc(path)
 		if err != nil {
 			// Keep egress enforcement and stop resolving cached sentinels until
 			// a valid snapshot is published.
@@ -1355,6 +1390,7 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 		// routes of any sentinel on its way out — and only once it has moved
 		// are those dropped. Either order alone leaves a moment in which a
 		// sentinel arriving, or one leaving, reads as having no routes.
+		logSecretsDocNotes(path, notes)
 		resolver.stageSentinelRoutes(doc.Routes)
 		publisher.setFile(doc)
 		resolver.setSentinelRoutes(doc.Routes)

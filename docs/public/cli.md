@@ -538,11 +538,12 @@ one per --route:
             trailing dots and spaces and a trailing / count, so /admin/**
             allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
             /a/. A path other than /** allows no request whose path, sent or
-            encoded, holds a character outside ASCII, a control character, a
-            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
-            or a segment of dots, spaces and + alone (. .. ...), or whose URL
-            does not parse; a path naming a segment such a request would
-            need is refused. Left out, any path
+            decoded, holds a character outside ASCII, a control character, a
+            \, ?, #, space or other character a path carries only escaped, a
+            ( letter ( such as (S(x)), an empty segment, or a segment of
+            dots, spaces and + alone (. .. ... .+), or whose URL does not
+            parse; a path naming a segment such a request would need, or a %
+            escape, is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -725,11 +726,12 @@ one per --route:
             trailing dots and spaces and a trailing / count, so /admin/**
             allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
             /a/. A path other than /** allows no request whose path, sent or
-            encoded, holds a character outside ASCII, a control character, a
-            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
-            or a segment of dots, spaces and + alone (. .. ...), or whose URL
-            does not parse; a path naming a segment such a request would
-            need is refused. Left out, any path
+            decoded, holds a character outside ASCII, a control character, a
+            \, ?, #, space or other character a path carries only escaped, a
+            ( letter ( such as (S(x)), an empty segment, or a segment of
+            dots, spaces and + alone (. .. ... .+), or whose URL does not
+            parse; a path naming a segment such a request would need, or a %
+            escape, is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6541,11 +6543,12 @@ one per --route:
             trailing dots and spaces and a trailing / count, so /admin/**
             allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
             /a/. A path other than /** allows no request whose path, sent or
-            encoded, holds a character outside ASCII, a control character, a
-            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
-            or a segment of dots, spaces and + alone (. .. ...), or whose URL
-            does not parse; a path naming a segment such a request would
-            need is refused. Left out, any path
+            decoded, holds a character outside ASCII, a control character, a
+            \, ?, #, space or other character a path carries only escaped, a
+            ( letter ( such as (S(x)), an empty segment, or a segment of
+            dots, spaces and + alone (. .. ... .+), or whose URL does not
+            parse; a path naming a segment such a request would need, or a %
+            escape, is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6674,11 +6677,12 @@ one per --route:
             trailing dots and spaces and a trailing / count, so /admin/**
             allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
             /a/. A path other than /** allows no request whose path, sent or
-            encoded, holds a character outside ASCII, a control character, a
-            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
-            or a segment of dots, spaces and + alone (. .. ...), or whose URL
-            does not parse; a path naming a segment such a request would
-            need is refused. Left out, any path
+            decoded, holds a character outside ASCII, a control character, a
+            \, ?, #, space or other character a path carries only escaped, a
+            ( letter ( such as (S(x)), an empty segment, or a segment of
+            dots, spaces and + alone (. .. ... .+), or whose URL does not
+            parse; a path naming a segment such a request would need, or a %
+            escape, is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6906,11 +6910,12 @@ one per --route:
             trailing dots and spaces and a trailing / count, so /admin/**
             allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
             /a/. A path other than /** allows no request whose path, sent or
-            encoded, holds a character outside ASCII, a control character, a
-            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
-            or a segment of dots, spaces and + alone (. .. ...), or whose URL
-            does not parse; a path naming a segment such a request would
-            need is refused. Left out, any path
+            decoded, holds a character outside ASCII, a control character, a
+            \, ?, #, space or other character a path carries only escaped, a
+            ( letter ( such as (S(x)), an empty segment, or a segment of
+            dots, spaces and + alone (. .. ... .+), or whose URL does not
+            parse; a path naming a segment such a request would need, or a %
+            escape, is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -7145,11 +7150,12 @@ one per --route:
             trailing dots and spaces and a trailing / count, so /admin/**
             allows neither /Admin/x nor /admin./x, /a not /a/, and /a/ only
             /a/. A path other than /** allows no request whose path, sent or
-            encoded, holds a character outside ASCII, a control character, a
-            \, ?, # or space, a ( letter ( such as (S(x)), an empty segment,
-            or a segment of dots, spaces and + alone (. .. ...), or whose URL
-            does not parse; a path naming a segment such a request would
-            need is refused. Left out, any path
+            decoded, holds a character outside ASCII, a control character, a
+            \, ?, #, space or other character a path carries only escaped, a
+            ( letter ( such as (S(x)), an empty segment, or a segment of
+            dots, spaces and + alone (. .. ... .+), or whose URL does not
+            parse; a path naming a segment such a request would need, or a %
+            escape, is refused. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
