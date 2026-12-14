@@ -17,7 +17,7 @@ require (
 	github.com/discobox-ai/discobox/pool-agent v0.0.0-00010101000000-000000000000
 	github.com/discobox-ai/envelope v0.0.0-20261102232903-985c222e7477
 	github.com/discobox-ai/vm v0.0.0-20261215203129-e649c547a40f
-	github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c
+	github.com/discobox-ai/x v0.0.0-20261214155242-a69ca81bd522
 	github.com/distribution/reference v0.6.0
 	github.com/ebitengine/purego v0.11.1
 	github.com/glebarez/sqlite v1.11.0
