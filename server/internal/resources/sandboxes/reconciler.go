@@ -18,6 +18,7 @@ import (
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -951,7 +952,11 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		},
 	}
 	opts.Delivery = sandboxDelivery(sb)
-	opts.MemberCreate = sb.CreatedBySandboxID == nil && sb.CreatedByUserID != ""
+	// A member's create is a user's: not a sandbox principal's, nor an
+	// external workload's (its role is narrower than a member's), whose user
+	// ID is in the workload namespace (ADR 26-11-23-564 §2).
+	opts.MemberCreate = sb.CreatedBySandboxID == nil && sb.CreatedByUserID != "" &&
+		!strings.HasPrefix(sb.CreatedByUserID, auth.WorkloadUserPrefix)
 	opts.PoolID = sb.PoolID
 	opts.Platform = sb.Platform
 	opts.Name = sb.Name
