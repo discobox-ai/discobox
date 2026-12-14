@@ -180,18 +180,30 @@ attaches to.
 
 A power operation is one of 853's: a create, start, restart or
 ensure-running, or a stop, including the stop inside an archive, a removal
-or a restart. A suspend and a power-down are power operations here too,
-which 853 §1 does not classify. For them this ADR decides: an expired
-`machineFreezeTimeout` or a driver error is a failure, and nothing else is.
-Their refusals change nothing and take no snapshot (below).
+or a restart. A suspend and a power-down are power operations here too.
+853 §1 does not classify a suspend or a power-down's freeze, so for those
+this ADR decides: an expired `machineFreezeTimeout`, or a freeze's or
+suspend's driver error, is a failure, and nothing else is. Their refusals
+change nothing and take no snapshot (below). A power-down whose freeze
+fails goes on to a stop (`machinepower.go:156-160`). That stop is one of
+853's, and 853 §1 classifies its outcome as any stop's: a stop whose
+driver call failed is stalled.
 
 **An abandoned call is a stall.** 853 §1 counts as stalled a stop or
 removal whose driver call is abandoned at its caller's budget (430 §1).
 That is any stop, explicit or inside an archive, a restart or a power-down
 (`PowerDownSandbox` reaches `stopMachine`, `machinepower.go:875-903`), and
 any removal (`destroyMachine`, `machine.go:2359`). Its snapshot is taken as
-any stall's, and its ID is also kept beside the abandoned call's mark,
-because the stalls after it come from it (below). A teardown cut this way
+any stall's.
+
+**Whenever a box machine's driver call is abandoned, the operation's
+snapshot ID is kept beside the call's mark**, whatever the operation and
+whichever timeout ended the wait. That includes the cleanup stop of a
+failed start, under its own timeout (`machinepower.go:580-581`), and the
+stops a create makes: a failed create's (`machine.go:922`),
+`rebuildInPlace`'s, and the moved-bundles restart of `resumeCreate`. The
+operation that abandons the call has failed or stalled, so it has a
+snapshot, and the stalls behind the call name it (below). A teardown cut this way
 records no stall on the server (853 §6), but the pool reports it in
 `powerOperations` and takes its snapshot.
 
@@ -203,11 +215,15 @@ holds the power lock, and for an admitted start once its start epoch is
 authorized under that lock. A start whose epoch is refused
 (`ErrStartNotAuthorized`) was never accepted. Neither is a request that
 finds a kept outcome under its admission (825 §2): it answers that outcome,
-naming that operation's snapshot if it has one. Nor is a create still
-waiting on its plan's snapshot (`CreateSandbox`, `machine.go:668-704`),
-which answers "pending" and was never accepted (825 §1): a create gets its
-ID only once that wait has passed. None of these gets an ID or takes a
-snapshot. The ID is for diagnosis alone: 825 rejects an operation ID as the
+naming that operation's snapshot if it has one. Nor is a create that ends
+with `ErrSnapshotPending`, wherever it waits on its plan's snapshot: in
+`CreateSandbox`'s early wait (`machine.go:668-704`), in `buildMachine` for
+a machine remade in place (`machine.go:863-869`), or in the Docker
+runtime's `deliveredImage` (`runtime.go:840`). 825 §1 says an operation
+that ends with it was never accepted. This is decided by the outcome, not
+by where the ID is given: a create that ends "pending" drops the ID it was
+given, takes no snapshot, and its answer carries no suffix. None of these
+keeps an ID or takes a snapshot. The ID is for diagnosis alone: 825 rejects an operation ID as the
 key of a join, and this ADR keys no join on it.
 
 **The lock file names its holder.** Every holder of a box's power lock, a
@@ -225,15 +241,38 @@ power-down fails as above. It takes none for success.
 
 **The answer comes first, and the capture before the lock is let go.**
 Once the outcome is decided, the holder:
-1. gives the snapshot its ID, and writes to the outbox (§4) a first
-   version holding the sections that need no call out: `operation`,
-   `steps` and `pool`;
+1. gives the snapshot its ID, takes the entry's writing mark (below), and
+   writes to the outbox (§4) a first version holding the sections that need
+   no call out: `operation`, `steps` and `pool`;
 2. records the outcome and answers the caller, both naming that ID (§2);
 3. hands its power lock to the capture and returns, so its caller has the
    answer; the capture takes the `provider` and `guest` sections, still
    holding the lock;
-4. replaces the outbox entry with the whole snapshot, and lets go of the
+4. at the capture's 30-second deadline at the latest, replaces the outbox
+   entry with the snapshot as far as it got, each section still running
+   marked as not answered, lets go of the writing mark, and lets go of the
    lock.
+
+**Each outbox entry has its own writing mark**, a `handover.Mark` on
+`<id>.writing` beside the entry, taken before step 1's write and released
+at step 4, or when the agent process exits. The outbox sends no entry whose
+writing mark is held, and checks nothing else. So the server, which keeps
+the first post of an ID, never gets the first version while the whole one
+is still coming. A section that hangs past the deadline holds back neither
+this entry nor a later one: step 4 does not wait for it. The box's capture
+mark (§3) is apart from this, and only decides whether a new capture skips
+its `provider` and `guest` sections.
+
+**A boot that fails after its caller has gone.** Until 825 is implemented,
+a start whose request ends during `finishBoot` returns the context's error
+and lets go of the power lock (`machinepower.go:671-680`, Docker
+`power.go:599`), while the boot runs on detached (`power.go:873-906`).
+853 §1 says such a request cut nothing. The boot's own end decides the
+start's outcome: `errAgentNeverUp` or a refused config is a failure, as
+853 §1 has it. The goroutine that runs the boot to its end takes the
+snapshot under the start's operation ID, with steps 1 and 4 as above and
+no lock, since none is held. Its `pool` section says the lock was not held,
+and the snapshot cannot claim that nothing else drove the box meanwhile.
 
 853 §2 has a stalled step let go of the lock when it returns, until #2477
 decides otherwise. This ADR keeps the lock up to 30 seconds past that
@@ -244,7 +283,7 @@ was.
 
 The caller's answer waits for no capture, so an explicit start's attach
 wait still gets the failure and its ID in time. Nothing else can drive the
-box during the capture, since the lock is held. That is the moment #2319
+box during a capture that holds the lock. That is the moment #2319
 needed: the lock still held, and an abandoned call still in flight.
 
 **The capture is counted in the runtime's background set**
@@ -256,10 +295,8 @@ capture: a crash, a SIGTERM (`Serve` shuts down without `AwaitBackground`),
 a container stop or replacement, a systemd stop, a reboot, or a drain that
 reaches `handover.DrainBound`. The outbox then still holds step 1's first
 version, so the named ID has a snapshot, without its `provider` and `guest`
-sections, and each of those says it was cut. The outbox does not send an
-entry while its capture's mark (below) is held. The server keeps the first
-post of an ID, so sending the first version early would lose the whole
-one.
+sections, and each of those says it was cut. The process's exit releases
+the entry's writing mark, so the outbox then sends that version.
 
 **Only the pool agent takes snapshots.** It is the only component that sees
 the guest, the driver, the lock and the machine record. The server takes
@@ -493,7 +530,9 @@ one too. Only the deadline bounds the capture.
 **An abandoned capture is tracked as 430 tracks an abandoned call.** A box
 has at most one capture in flight. The capture holds a `handover.Mark` on a
 file of its own in the lock tree, `<sandbox>.capture`, from its start until
-its last section returns, abandoned or not. The mark is released when it
+its last section returns, abandoned or not. It decides only whether a new
+capture skips its `provider` and `guest` sections. The outbox reads the
+entry's own writing mark (§1), never this one. The mark is released when it
 returns, or when its process exits, as an abandoned driver call's mark is
 (`machinedriver.go:82-98`). So it needs no record written under the power
 lock, which an abandoned capture no longer holds when it returns. Either
