@@ -379,6 +379,11 @@ func TestMatchReadsAnIPLiteralAsItsAddress(t *testing.T) {
 		"http://[64:ff9b::c000:201]/v1/x":   "v4",
 		"http://[64:ff9b::192.0.2.1]/v1/x":  "v4",
 		"http://[64:ff9b:1::c000:201]/v1/x": "",
+		// So are the spellings Go's transport maps to the address before it
+		// dials: fullwidth digits, and U+3002 for a dot (#2491).
+		"http://１９２.0.2.1/v1/x":    "v4",
+		"http://192。0。2。1/v1/x":    "v4",
+		"http://192.0.2.１:80/v1/x": "v4",
 	} {
 		u, err := url.Parse(in)
 		if err != nil {
