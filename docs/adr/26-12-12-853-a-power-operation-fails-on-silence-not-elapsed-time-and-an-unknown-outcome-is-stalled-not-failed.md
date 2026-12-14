@@ -103,8 +103,9 @@ wake, an ensure-running or a stop outside those writes no lifecycle state
     deleted. A machine driver reports none today, so until one does, a
     machine's state read never answers failed;
   - a driver error that refuses the request: `machine.ErrUnsupported`, a
-    provider's 4xx other than 408 and 429 once a driver reports them
-    apart, a bad snapshot;
+    provider's 4xx other than 408 and 429, once a driver reports its
+    status (#2476), a bad snapshot. Archil exposes no status for any 4xx
+    today (vm `archil/api.go:53-72`);
   - the refusals that answer what the box is, not how it is doing:
     `ErrNoContainer`, `ErrArchived`, an image that is not available, a
     harness fence, a recorded `GuestRepairNeeded`.
@@ -305,23 +306,43 @@ is `runtime_state`'s (0034 §2).
 - **Its own carrier.** `powerOperations` sits on
   `ReportPoolSandboxStatesBody` beside `states` and `unread`, keyed by
   sandbox, and carries no runtime state. `PoolSandboxState` requires a
-  state (`server.yaml:8158-8160`), and the store writes `runtime_state`
-  and its side effects from every state it accepts
-  (`sandbox_state_reports.go:161-205`), so a record can't ride on it. From
+  state (`api/openapi/server.yaml:8154-8156`), and the store writes
+  `runtime_state` and its side effects from every state it accepts
+  (`sandbox_state_reports.go:163-221`), so a record can't ride on it. From
   `powerOperations` the store writes `power_operation` and nothing else.
   The pool agent holds at most one record per sandbox. On a complete sync
   the list is every record the agent holds, whatever `states` and `unread`
   say of the box, so a sandbox absent from it holds none and the store
-  clears its column. A box left out of `states` is not gone from this list,
-  and an `Unread` box's record is set and cleared like any other: a record
-  is the agent's own, not an observation of the machine. A Docker create
-  in flight before its container is listed is reported here all the same.
+  clears its column. The agent leaves the list out when it holds no
+  record, as it does `unread`, and a complete sync without it means none.
+  A box left out of `states` is not gone from this list, and an `Unread`
+  box's record is set and cleared like any other: a record
+  is the agent's own, not an observation of the machine. A create in
+  flight before its container or machine is listed (a Docker create still
+  pulling, a machine create whose instance doesn't exist yet,
+  `machine.go:614-617`) is reported here all the same.
   A delta carries the records that changed, a dropped one as an entry with
-  no operation. A delta is best-effort and a failed post is dropped
-  (`statereport.go:102-104`), so a lost one is put right by the next
-  complete sync. The column keeps the time of the batch that wrote it, and
-  an older batch doesn't write it, as `acceptSandboxStateReport` has it for
-  `runtime_state`.
+  no operation.
+- **A lost delta.** A state delta is best-effort and a failed post is
+  dropped (`statereport.go:103-105`). A record is not: the agent keeps the
+  set of sandboxes whose record changed since its last accepted post, and
+  every tick sends their current records again, as a delta, until one is
+  accepted. It doesn't wait for the complete sync, which neither runtime
+  sends while its listing fails (`machine.go:2623-2627`,
+  `statereport.go:298-305`), and a provider outage is when stalls come.
+- **Ordering.** `power_operation` has a watermark of its own, the boot,
+  sequence and time of the batch that last wrote it, compared by
+  `acceptSandboxStateReport`'s rule: sequence within one boot, time across
+  boots. A batch that clears the record keeps its watermark, so a delayed
+  delta can't bring back a record a later batch dropped. It is apart from
+  `runtime_state`'s, since a delta can carry either list alone.
+- **The store's pass.** A delta's rows are the union of the sandboxes in
+  `states` and in `powerOperations`, read and locked together in one ID
+  order (`listSandboxesForStateReport`). The list's pass skips a box whose
+  desired state is archived, as the states pass does
+  (`sandbox_state_reports.go:120-139`). Only the archived put-down below
+  clears such a box's record, so the batch's result doesn't depend on
+  which pass runs first.
 - **Sending.** The agent sends a change of step or outcome at once, and the
   time of the last movement at most every 30 seconds, each as a delta that
   carries only `powerOperations`.
@@ -337,8 +358,18 @@ is `runtime_state`'s (0034 §2).
 - **Across a restart.** The agent keeps a stall record on the pool host,
   beside its other per-sandbox records, and a restarted agent reads it back
   and reports it, so a stall outlives the restart that every server upgrade
-  makes. An in-flight record isn't kept: the operation ended with the agent,
-  and the restarted agent's first complete sync carries none.
+  makes. An in-flight record isn't kept: on a restart the operation ended
+  with the agent, and the restarted agent's first complete sync carries
+  none.
+- **Across a handover.** Only the active agent reports (`pool-agent/DESIGN.md`
+  "Handing Over"). A draining agent's state loop ends with `untilDrained`
+  (`pool-agent/agent.go:723`), but it finishes the operations it accepted,
+  for up to `DrainBound`. Those operations are not reported: the active
+  agent's first complete sync lists no record for them, so the column is
+  cleared while one may still run. A stall the draining agent hits is
+  written to the host and reported by the next agent that starts and reads
+  it back. Reporting them is deferred (Deferred, "An operation's outcome
+  across a handover"); it hits every archil agent upgrade.
 - **Reading.** `RuntimeMessage` serves a stall's message after every other
   message, so the box shows it with its display state unchanged. Past the
   archive intent it isn't served, and the event's `errorMessage`, which is
@@ -354,23 +385,27 @@ is `runtime_state`'s (0034 §2).
   step or of the last-movement time changes nothing the event compares and
   makes no event, as a provisioning phase makes none today. A change of
   kind, outcome or message makes a `sandbox.updated` event, so a second
-  stall with its own message makes one.
+  stall with its own message makes one. The field is dropped past the
+  archive intent, as `store/REVIEW.md` requires of every observation.
 - **A stall held while a new operation runs.** The stalled record stands
   whole, every field the old operation's, until the new operation ends.
   Then the new operation's end decides it: none if it succeeded or failed,
-  its own stalled record if it stalled. If the agent drops the stall by
+  its own stalled record if it stalled, unless it is a create, which leaves
+  none (its stall is the reconciler's, §4). If the agent drops the stall by
   observation first, the new operation's `running` record takes its place.
   So an action wait that asks again every 10 seconds doesn't flip the
   outcome between `running` and `stalled`, and the box reads the earlier
   stall while a retry runs, even under 825, where that retry's own outcome
-  stays `running` until it ends. The field is dropped past the archive intent, as
-  `store/REVIEW.md` requires of every observation.
+  stays `running` until it ends.
 - **The box's words.** A step's detail that comes from the box, such as the
   apply's heartbeat naming its step, is bounded to 256 bytes and escaped, and
   shown as the box's word, as ADR 26-11-24-336 §6 has it for `progress`.
 - **Compatibility.** `ReportPoolSandboxStatesBody` admits no unknown field
   (`api/openapi/server.yaml:7750-7751`), so a server from before this ADR
   refuses a batch that carries the list, and the agent drops a refused batch.
+  Since the list is left out when the agent holds no record, only a batch
+  that carries one is refused, and only while a box has a power operation
+  in flight or stalled.
   The server accepts `powerOperations` one release before pool agents send
   it, the agent's change landing in the release after the server's. A
   rolling upgrade or rollback across the two must pass through the accepting
@@ -378,12 +413,14 @@ is `runtime_state`'s (0034 §2).
   batch and that pool's reports stop until its agent is replaced:
   `server/DESIGN.md` "Several Servers on One Database", which allows one
   between any two releases that both lease, says so in the implementing
-  change.
+  change. That change also updates the body's `complete` description
+  (`server.yaml:7768`), which names only the reports and `unread`, and
+  `progress`'s "describes `states` only" (`:7787`).
 
 This amends 0034 §7, which removed `PoolSandboxState.error` and decided that
 a reported error is not recorded. That error claimed to say why a sandbox
-failed, which a pool agent could not know. `powerOperation`'s message says
-only why the pool stopped waiting on a step, which only the pool agent
+failed, which a pool agent could not know. A `powerOperations` record's
+message says only why the pool stopped waiting on a step, which only the pool agent
 knows. It doesn't write `ErrorMessage`, `State` or `ErrorReason`, and it
 settles nothing.
 
@@ -520,6 +557,11 @@ box settled `failed` is repaired on use: a failed outcome (§1), or the
 - **Suspend and the freeze in a power-down.** They keep
   `machineFreezeTimeout`. ADR 825 leaves them out too. Revisit when one is
   seen hanging past it.
-- **An operation's outcome across a handover.** 825 §7 defers it.
+- **An operation's outcome across a handover.** 825 §7 defers it. Here,
+  the draining agent's records are not reported (§5, "Across a
+  handover"). Building each complete sync's list from the records on the
+  host, written under the box's power lock with an in-flight mark, would
+  report them. Revisit when 825 §7's deferral is taken up, or when a
+  handover's hidden stall is seen (owner, 2026-12-14, on #2447).
 - **A diagnostic snapshot on a stall** (#2445). `powerOperations` (§5) is
   what it attaches to.
