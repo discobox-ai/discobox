@@ -31,7 +31,10 @@ WAL/foreign-key pragmas, a single-connection write pool, and a read-only read
 pool (in-memory databases share the write pool); Postgres gets a separate read
 pool only when a read DSN is set. SQLite's `auto_vacuum` mode is the
 exception: an existing file changes it only by a `VACUUM`, which makes it an
-upgrade step, `Migrate`'s (below). The server passes the opened handles to
+upgrade step, `Migrate`'s (below). So are stored times: `gormdb` binds every
+SQLite time as UTC text, and SQLite compares times as text, so a time a
+server stored in its own zone before that would compare by wall clock.
+`Migrate` rewrites them with `gormdb`'s `Pools.RewriteTimesUTC` (below). The server passes the opened handles to
 `internal/store`. `cmd/discobox-secret-dump` opens the same database the same
 way, for reading.
 
@@ -100,7 +103,15 @@ file template this server does not recognize fails the start
    sandbox not running (`addSandboxAgentStatusEarlierRun`, ADR 26-12-09-943
    §3): such a sandbox's stored agent status is from a run that has ended.
 2. `AutoMigrate(model.AllModels()...)`.
-3. Post-`AutoMigrate` data migrations, which need the new columns/constraints:
+3. Once the engine's and the cluster's tables exist, and before any step that
+   compares a time, `Pools.RewriteTimesUTC` rewrites every stored time that
+   names a zone other than UTC (#2440). A rewritten database costs one scan of
+   each time column; Postgres needs nothing. The rewrite is one way: an older
+   server started on the database afterwards stores local times beside UTC
+   ones again, so a release with it is not rolled back past. `MoveToPostgres`
+   migrates its target inside a transaction through a `DB` it builds itself,
+   and gives that `DB` the target's pools for this step.
+4. Post-`AutoMigrate` data migrations, which need the new columns/constraints:
    index widening, value rewrites (secret types and hosts, provider types, the trust stanza in
    a codex harness's captured `config.toml`),
    moving a secret request's and grant's one `host` into its `hosts` list and
@@ -218,7 +229,7 @@ file template this server does not recognize fails the start
    event stream's current state covers sandboxes from before it, and fields
    added to the event since. The projection is the
    store's, so the step calls it rather than writing rows of its own.
-4. Last, on a database the `sqlite` driver opened (`store.VacuumsSQLite`,
+5. Last, on a database the `sqlite` driver opened (`store.VacuumsSQLite`,
    which the event prune asks too), freed pages are given back
    (`reclaimSQLiteFreePages`, ADR 26-12-02-624 §3). The first start switches
    the file to `auto_vacuum = INCREMENTAL` with one `VACUUM`, the only way a
