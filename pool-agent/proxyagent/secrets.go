@@ -167,7 +167,11 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 			for _, grant := range grants[sentinel] {
 				lists := make([][]secretroute.Route, 0, len(grant.Lists))
 				for _, list := range grant.Lists {
-					lists = append(lists, heldList(list))
+					held, err := heldList(list)
+					if err != nil {
+						slog.Warn(refusedListNote, "sandbox", sandboxID, "binding", grant.Binding, "error", err)
+					}
+					lists = append(lists, held)
 				}
 				out = append(out, secretroute.Grant{Lists: lists, ExpiresAt: grant.ExpiresAt, Binding: grant.Binding, Revision: grant.Revision})
 			}
@@ -429,18 +433,24 @@ type secretsDocOnDisk struct {
 }
 
 // heldList normalizes a required list. An invalid policy cannot replace it
-// with a less restrictive interpretation.
-func heldList(routes []secretroute.Route) []secretroute.Route {
+// with a less restrictive interpretation: a list holding a route that does
+// not normalize, such as one stored before the route rules refused it, is
+// held as refusing every request, and err says which route and why, for its
+// caller to log. The sandbox sees only that the credential has no route.
+func heldList(routes []secretroute.Route) ([]secretroute.Route, error) {
 	out := make([]secretroute.Route, 0, len(routes))
 	for _, route := range routes {
 		normalized, err := secretroute.Normalize(route)
 		if err != nil {
-			return secretroute.RefusingList()
+			return secretroute.RefusingList(), fmt.Errorf("route %s: %w", secretroute.Format(route), err)
 		}
 		out = append(out, normalized)
 	}
-	return out
+	return out, nil
 }
+
+// refusedListNote is what a log says of a list heldList holds as refusing.
+const refusedListNote = "a route list now refuses every request because a route in it does not parse under the current route rules"
 
 type persistedRoute struct {
 	route   secretroute.Route
@@ -465,16 +475,22 @@ type persistedPlacedRoute struct {
 	Route persistedRoute `json:"route"`
 }
 
-// persistedRouteList keeps an empty list distinct from an absent grant.
-func persistedRouteList(in []persistedRoute) ([]secretroute.Route, bool) {
+// persistedRouteList keeps an empty list distinct from an absent grant. note
+// says why a list is held as refusing every request: it held a retired
+// route, or one that does not parse (heldList); empty otherwise.
+func persistedRouteList(in []persistedRoute) (routes []secretroute.Route, note string) {
 	out := make([]secretroute.Route, 0, len(in))
 	for _, route := range in {
 		if route.retired {
-			return secretroute.RefusingList(), true
+			return secretroute.RefusingList(), "the list now refuses every request because it contained a blocked or judged route"
 		}
 		out = append(out, route.route)
 	}
-	return heldList(out), false
+	held, err := heldList(out)
+	if err != nil {
+		return held, refusedListNote + ": " + err.Error()
+	}
+	return held, ""
 }
 
 // legacyRoute is a route as a pool agent before version 3 wrote it to
@@ -513,10 +529,10 @@ func persistedGrants(version int, raw json.RawMessage) ([]secretroute.Grant, []s
 		for _, item := range stored {
 			grant := secretroute.Grant{ExpiresAt: item.ExpiresAt, Binding: item.Binding, Revision: item.Revision, Lists: make([][]secretroute.Route, 0, len(item.Lists))}
 			for _, list := range item.Lists {
-				routes, retired := persistedRouteList(list)
+				routes, note := persistedRouteList(list)
 				grant.Lists = append(grant.Lists, routes)
-				if retired {
-					notes = append(notes, "the list now refuses every request because it contained a blocked or judged route")
+				if note != "" {
+					notes = append(notes, note)
 				}
 			}
 			grants = append(grants, grant)
@@ -541,10 +557,10 @@ func persistedLists(version int, raw json.RawMessage) ([][]secretroute.Route, []
 		lists := make([][]secretroute.Route, 0, len(stored))
 		var notes []string
 		for _, item := range stored {
-			list, retired := persistedRouteList(item)
+			list, note := persistedRouteList(item)
 			lists = append(lists, list)
-			if retired {
-				notes = append(notes, "the list now refuses every request because it contained a blocked or judged route")
+			if note != "" {
+				notes = append(notes, note)
 			}
 		}
 		return lists, notes, nil
@@ -619,7 +635,7 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 				return secretsDoc{}, fmt.Errorf("parse %s: routes of a sentinel of %s: %w", path, sandboxID, err)
 			}
 			for _, note := range notes {
-				slog.Warn("a legacy route of a sentinel did not convert exactly (ADR 26-10-27-880 §8)", "file", path, "sandbox", sandboxID, "note", note)
+				slog.Warn("a stored route list of a sentinel was read narrower than it was written", "file", path, "sandbox", sandboxID, "note", note)
 			}
 			set(sandboxID, sentinel, grants)
 		}
@@ -644,7 +660,11 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 					if len(*list) == 1 && len((*list)[0].Hosts) == 0 {
 						continue
 					}
-					*list = heldList(append(*list, p.Route.route))
+					held, err := heldList(append(*list, p.Route.route))
+					if err != nil {
+						slog.Warn(refusedListNote, "sandbox", sandboxID, "error", err)
+					}
+					*list = held
 				}
 			}
 		}

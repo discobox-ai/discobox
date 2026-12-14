@@ -93,7 +93,8 @@ func Match(routes []Route, method, host, rawURL string, upgrade bool) string {
 		// credential is the safe side; here refusing would leave a response
 		// uncounted, so a box could hide its tokens behind /V1/messages or
 		// /v1/../v1/messages. A response not of the format carries no usage
-		// to read, so counting one too many costs nothing.
+		// to read, so counting one too many adds no tokens; it costs only its
+		// response spool, held until the usage deadline.
 		if secretroute.HostAllowed([][]secretroute.Route{{{Hosts: route.Hosts}}}, host) && secretroute.PathMayMatch(route.Paths, rawURL) {
 			return route.Format
 		}

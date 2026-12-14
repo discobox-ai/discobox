@@ -286,6 +286,10 @@ func TestDecidePathShapes(t *testing.T) {
 		{"x.test/odata/*", "/odata/Products(1)", true},
 		{"x.test/**", "/a/(S(x))/b", true},
 		{"x.test/a/100%", "/a/100%25", true}, // a "%" that starts no escape stays in the decoded path
+		// An encoded "/" is read kept and decoded, and both must match: **
+		// over the part that holds it does, the decoded path alone does not.
+		{"x.test/projects/**", "/projects/g%2Fp/issues", true},
+		{"x.test/projects/g/p/**", "/projects/g%2Fp/issues", false},
 	} {
 		req := Request{Method: "GET", Host: "x.test", URL: "https://x.test" + tc.path, Body: func() ([]byte, bool) { return nil, true }}
 		if allowed, reason := Decide([][]Route{routes(t, tc.route)}, req); allowed != tc.want {

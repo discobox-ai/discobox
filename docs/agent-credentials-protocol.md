@@ -261,7 +261,7 @@ string
   `/a/` allows only `/a/`. Absent is any
   path. A `:port` in a host is dropped, so a host is every port of it.
   A request is held to every way upstreams read an ASCII path: decoded or
-  not, with `;` parameters dropped, and decoded twice, in every order. A path
+  not, with `;` parameters dropped, and decoded again until nothing changes, in every order. A path
   an upstream may read in other ways carries no credential under a route
   that names a path, only under one that names none or `/**`: one holding,
   sent or encoded, a character outside ASCII, a control character, a `\`, a
@@ -269,8 +269,15 @@ string
   letter and a `(` (an ASP.NET cookieless token such as `(S(x))`, removed
   before routing), an empty segment (`//`), or a segment of dots, spaces and
   `+` alone (`.`, `..`, `...`), or whose URL does not parse. A route path is
-  refused when one of its literal segments holds any of these or an escape
-  (`%2F`, `%u002F`: a route names the decoded path), since no request could match it. One
+  refused when one of its literal segments holds any of these, since no
+  request could match it, or an escape. Every reading decodes an escape
+  such as `%41` or `%u0041`, so no request matches a literal holding one.
+  An encoded `/` (`%2F`) is kept by one reading and decoded into a separator
+  by another, and a request must match at both, so a literal `%2F` could
+  match only beside a second route naming the decoded path. It is refused
+  too: a path segment holding one, such as a GitLab project `g%2Fp` in
+  `/api/v4/projects/g%2Fp/issues`, is named with `**`
+  (`/api/v4/projects/**`), which allows every project. One
   whose path is longer than **16 KiB**, or reads too many ways, carries no
   credential under any route.
 - `graphql=OPS[:FIELDS]`: the GraphQL operation types allowed (`query`,

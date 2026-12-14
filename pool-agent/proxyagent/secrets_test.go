@@ -1,9 +1,11 @@
 package proxyagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -613,9 +615,71 @@ func TestAuthorizeReadsAMethodOverride(t *testing.T) {
 // A pushed list none of whose routes normalizes refuses every request rather
 // than reading as no list.
 func TestHeldListOfNothingReadableRefuses(t *testing.T) {
-	got := heldList([]secretroute.Route{{Hosts: []string{"api.github.com"}, Paths: []string{"no-slash"}}})
-	if !reflect.DeepEqual(got, secretroute.RefusingList()) {
-		t.Fatalf("heldList = %+v, want RefusingList", got)
+	got, err := heldList([]secretroute.Route{{Hosts: []string{"api.github.com"}, Paths: []string{"no-slash"}}})
+	if !reflect.DeepEqual(got, secretroute.RefusingList()) || err == nil {
+		t.Fatalf("heldList = %+v, %v; want RefusingList and why", got, err)
+	}
+}
+
+// A route stored before the route rules refused it (here a literal holding
+// an escape) holds its list as refusing every request, delivered or read
+// back, and the pool agent's log says which sandbox and route, so the owner
+// learns why the credential stopped being sent.
+func TestAStoredRouteTheRulesNowRefuseIsHeldAsRefusingAndLogged(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	root := withTestRoot(t)
+	stored := []secretroute.Route{
+		{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/g/p/**"}},
+		{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/g%2Fp/**"}},
+	}
+	grants := map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored}, Binding: "sbd-1"}}}
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, grants, nil); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	for _, want := range []string{"refuses every request", "sandbox=sb-1", "binding=sbd-1", "g%2Fp"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Fatalf("log = %q, want it to hold %q", logged.String(), want)
+		}
+	}
+	if strings.Contains(logged.String(), "SENT-A") {
+		t.Fatalf("log = %q, names the sentinel", logged.String())
+	}
+
+	// A file a pool agent wrote before the rules changed holds the route
+	// itself: one stored as /api/v4/projects/g%2Fp/** is read back held as
+	// refusing, and logged.
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, map[string][]secretroute.Grant{"SENT-A": {{Lists: [][]secretroute.Route{stored[:1], {{Hosts: []string{"gitlab.com"}, Paths: []string{"/api/v4/projects/gXp/**"}}}}, Binding: "sbd-1"}}}, nil); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	path := root.ProxySecretsFile(testProjectID, testPoolID)
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(data, []byte("gXp")) {
+		t.Fatalf("read %s: %v, want it to hold the second list's route", path, err)
+	}
+	if err := os.WriteFile(path, bytes.ReplaceAll(data, []byte("gXp"), []byte("g%2Fp")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logged.Reset()
+	doc, err := readSecretsDoc(path)
+	if err != nil {
+		t.Fatalf("read doc: %v", err)
+	}
+	got := doc.Routes["sb-1"]["SENT-A"]
+	if len(got) != 1 || len(got[0].Lists) != 2 || !reflect.DeepEqual(got[0].Lists[1], secretroute.RefusingList()) {
+		t.Fatalf("stored grants read back = %+v, want the second list held as refusing", got)
+	}
+	for _, want := range []string{"refuses every request", "sandbox=sb-1", "g%2Fp"} {
+		if !strings.Contains(logged.String(), want) {
+			t.Fatalf("log on read = %q, want it to hold %q", logged.String(), want)
+		}
+	}
+	allowed, _ := secretroute.Decide(got[0].Lists, secretroute.Request{Method: "GET", Host: "gitlab.com", URL: "https://gitlab.com/api/v4/projects/g/p/issues"})
+	if allowed {
+		t.Fatal("a request the list's other route names was allowed")
 	}
 }
 

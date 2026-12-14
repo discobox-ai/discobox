@@ -6201,8 +6201,12 @@ type HarnessCaptureRoute struct {
 	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
-	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
-	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
+	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
+	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
+	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
+	// character, a \, ?, # or space, an empty segment, or a segment of dots alone, since an upstream may
+	// read such a path another way. Empty is any path.
 	Paths []string `json:"paths"`
 }
 
@@ -39356,8 +39360,12 @@ type SecretRoute struct {
 	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
-	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
-	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
+	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
+	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
+	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
+	// character, a \, ?, # or space, an empty segment, or a segment of dots alone, since an upstream may
+	// read such a path another way. Empty is any path.
 	Paths     []string                `json:"paths"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
@@ -39560,8 +39568,12 @@ type SecretRouteInput struct {
 	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
-	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
-	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
+	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
+	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
+	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
+	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
+	// character, a \, ?, # or space, an empty segment, or a segment of dots alone, since an upstream may
+	// read such a path another way. Empty is any path.
 	Paths     []string                `json:"paths"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
 }
