@@ -1831,6 +1831,12 @@ type agentDriver struct {
 	// for a moment, as one archil's supervisor is about to run again: each
 	// fails with machine.ErrGuestNotRunning, and runs nothing.
 	applyGaps atomic.Int32
+	// applyInitEnds is how many applies the guest's systemd ends or
+	// re-executes under, as archil's supervisor runs it again, or a dpkg
+	// recovery re-executes it: each exits 1 with applyInitEndsStderr (a
+	// canceled job when empty), and the guest answers again at once.
+	applyInitEnds       atomic.Int32
+	applyInitEndsStderr string
 	// initGone has every command in a guest fail with
 	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
 	initGone atomic.Bool
@@ -2087,6 +2093,14 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	if (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) && m.driver.applyGaps.Add(-1) >= 0 {
 		m.driver.record(m.inst.Name, "apply in an init gap")
 		return nil, fmt.Errorf("nsenter: reassociate to namespaces failed: No such process: %w", machine.ErrGuestNotRunning)
+	}
+	if (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) && m.driver.applyInitEnds.Add(-1) >= 0 {
+		m.driver.record(m.inst.Name, "apply under an ending init")
+		stderr := m.driver.applyInitEndsStderr
+		if stderr == "" {
+			stderr = "Job for discobox-wire-in-place.service canceled."
+		}
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", `printf '%s\n' "$1" 'discobox-provision: systemctl start discobox-wire-in-place.service: exit status 1' >&2; exit 1`, "sh", stderr}})
 	}
 	if slices.Equal(req.Argv, snapshotCommand) {
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.driver.agents.snapshotScript()}})
