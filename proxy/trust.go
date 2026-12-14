@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/discobox-ai/discobox/pkg/hostscope"
+	"github.com/discobox-ai/discobox/pkg/hostport"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/elazarl/goproxy"
@@ -128,7 +128,7 @@ func trustEndpoint(value string) string {
 		host, port = strings.Trim(value, "[]"), "443"
 	}
 	// A port as its number, so a pin written h:0443 holds h:443's connections.
-	port, ok := hostscope.Port(port)
+	port, ok := hostport.Port(port)
 	if host == "" || !ok {
 		return ""
 	}

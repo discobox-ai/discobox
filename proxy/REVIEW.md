@@ -207,13 +207,13 @@
   NAT64 network routes to it. A rule that read one as another host was
   stepped around: a gateway and a secret route's block under an open `*`,
   by `h.` (#1538), by a mapped address (#1621), by a numeric spelling
-  (#2021). A port is read as its number (`hostscope.Port`): Go dials
+  (#2021). A port is read as its number (`hostport.Port`): Go dials
   `h:0443` and `h:+443` as port 443, and `h:` as the scheme's default, so a
   rule keyed by a port (a gateway's origin, a trust pin, the tunnel's TLS
   upgrade) that read it as a string was stepped around by a padded one
   (#2470). The request and CONNECT handlers refuse an authority whose port
   is not written so before any policy reads it, and each rule still reads
-  its own port through `hostscope.Port`; a test of a port-keyed rule sends
+  its own port through `hostport.Port`; a test of a port-keyed rule sends
   `:0443`. A zone is part of the host only on a link-scoped address
   (`fe80::/10`, link- or interface-local multicast), where it picks the link
   and so the machine; anywhere else the kernel ignores it, so `Normalize`

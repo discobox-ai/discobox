@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/discobox-ai/discobox/pkg/hostport"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 
 	"golang.org/x/net/http/httpguts"
@@ -264,10 +265,10 @@ func parseOrigin(raw string, readHost func(string) string) (origin, error) {
 // number, so https://h:0443 is https://h: any other reading of a
 // request or a Match lets a sandbox name the matched host in a spelling no
 // gateway matches and reach it directly (#1538, #1621, #2021, #2470).
-func originHost(scheme, hostport string, readHost func(string) string) string {
-	host, port, err := net.SplitHostPort(hostport)
+func originHost(scheme, authority string, readHost func(string) string) string {
+	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
-		host, port = hostport, ""
+		host, port = authority, ""
 	}
 	host = readHost(host)
 	if strings.Contains(host, ":") {
@@ -277,7 +278,7 @@ func originHost(scheme, hostport string, readHost func(string) string) string {
 		// As its number, so a match and a request that write one port two
 		// ways are one origin; a port that is none is kept as written and
 		// matches no route.
-		if canonical, ok := hostscope.Port(port); ok {
+		if canonical, ok := hostport.Port(port); ok {
 			port = canonical
 		}
 	}
