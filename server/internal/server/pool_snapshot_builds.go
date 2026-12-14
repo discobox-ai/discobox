@@ -70,11 +70,18 @@ func poolSnapshotBuildExecHandler(service services.PoolService) http.Handler {
 			return
 		}
 		query := r.URL.Query()
-		opts := sandbox.ConsoleOptions{
-			Command: query["command"],
-			TTY:     query.Get("tty") == "true",
-			Rows:    consoleDimension(query.Get("rows")),
-			Cols:    consoleDimension(query.Get("cols")),
+		opts := sandbox.ConsoleOptions{Command: query["command"]}
+		// As the console's: no command is a shell on a terminal, and a
+		// command is on one only when asked.
+		opts.Terminal = len(opts.Command) == 0 || query.Get("tty") == "true"
+		if opts.Terminal {
+			rows, rowsErr := consoleDimension(query.Get("rows"))
+			cols, colsErr := consoleDimension(query.Get("cols"))
+			if rowsErr != nil || colsErr != nil {
+				writeSandboxAgentProxyError(w, http.StatusBadRequest, "the exec's rows and cols are terminal dimensions: whole numbers from 1 to 65535")
+				return
+			}
+			opts.Rows, opts.Cols = rows, cols
 		}
 		// Accept validates the handshake and Origin before anything runs in
 		// the build. What the pool refuses travels in the framed stream.

@@ -3150,6 +3150,7 @@ discobox admin pool snapshot [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool snapshot exec
 
@@ -3164,8 +3165,9 @@ you changed would be in every box made from it. The next discobox of its plan
 asks for the build again.
 
 The session ends when the build does, since the build removes its box.
-Everything after KEY is the command; an optional -- separates them. A TTY is
-allocated when stdin is a terminal, or with -t.
+Everything after KEY is the command; an optional -- separates them. A command
+runs over pipes, stdout and stderr apart, its exit status the CLI's; -t runs
+it on a terminal instead, as the shell does, with its output merged.
 ~~~~
 
 ```text
@@ -3188,7 +3190,8 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --tty, -t | bool | false | Allocate a TTY for a command Value when passed without an argument: true. |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+| --tty, -t | bool | false | Run the command on a terminal Value when passed without an argument: true. |
 
 ## discobox admin pool snapshot logs
 
@@ -3224,6 +3227,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --tail | int | 200 | Print only the last N lines of each log (0 for the whole log) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool unset-default
 

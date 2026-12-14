@@ -1791,7 +1791,7 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 		for _, arg := range req.Argv {
 			argv = append(argv, strings.TrimPrefix(arg, "/"))
 		}
-		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: argv, TTY: req.TTY})
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: argv})
 	}
 	if slices.Equal(req.Argv, provisioner.SystemdCheck) {
 		// A fake guest's command runs on the host, whose systemd is not the

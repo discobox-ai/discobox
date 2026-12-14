@@ -78,7 +78,7 @@ func TestPoolSnapshotBuildExecRouteBridgesFrames(t *testing.T) {
 	if err != nil || next.Type != frame.Input || string(next.Payload) != "ls\n" {
 		t.Fatalf("echoed frame %d %q, %v", next.Type, next.Payload, err)
 	}
-	if stubs.snapshotBuildKey != "abc123" || !stubs.snapshotBuildExec.TTY || stubs.snapshotBuildExec.Rows != 30 || stubs.snapshotBuildExec.Cols != 100 {
+	if stubs.snapshotBuildKey != "abc123" || !stubs.snapshotBuildExec.Terminal || stubs.snapshotBuildExec.Rows != 30 || stubs.snapshotBuildExec.Cols != 100 {
 		t.Fatalf("asked %q %+v", stubs.snapshotBuildKey, stubs.snapshotBuildExec)
 	}
 

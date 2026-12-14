@@ -100,7 +100,7 @@ func (p *poolAgentClient) DialSnapshotBuildExec(ctx context.Context, projectID, 
 	for _, arg := range opts.Command {
 		query.Add("command", arg)
 	}
-	if opts.TTY {
+	if opts.Terminal {
 		query.Set("tty", "true")
 		if opts.Rows > 0 && opts.Cols > 0 {
 			query.Set("rows", strconv.Itoa(opts.Rows))

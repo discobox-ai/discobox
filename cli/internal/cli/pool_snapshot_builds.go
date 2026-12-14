@@ -88,8 +88,9 @@ you changed would be in every box made from it. The next discobox of its plan
 asks for the build again.
 
 The session ends when the build does, since the build removes its box.
-Everything after KEY is the command; an optional -- separates them. A TTY is
-allocated when stdin is a terminal, or with -t.`,
+Everything after KEY is the command; an optional -- separates them. A command
+runs over pipes, stdout and stderr apart, its exit status the CLI's; -t runs
+it on a terminal instead, as the shell does, with its output merged.`,
 		Example: `  discobox admin pool snapshot exec pool_01hq 3f9a2c1d0e4b
   discobox admin pool snapshot exec pool_01hq 3f9a2c1d0e4b -- ps aux`,
 		Args:              cobra.MinimumNArgs(2),
@@ -107,17 +108,22 @@ allocated when stdin is a terminal, or with -t.`,
 				path: snapshotBuildPath(projectID, poolID, key, "exec"),
 				kind: "snapshot build", where: "the build's box",
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Build %s on pool %s will not be kept as a snapshot once anything runs in its box.\n", shortSnapshotKey(key), poolID)
-			if len(command) > 0 {
-				tty := forceTTY || isTerminalStream(cmd.InOrStdin())
-				return a.attachPoolExec(cmd.Context(), route, command, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			tty := forceTTY || len(command) == 0
+			if tty && !isTerminalStream(cmd.InOrStdin()) {
+				if len(command) == 0 {
+					return fmt.Errorf("the build's shell needs a terminal, and stdin is not one; give a command to run without one: %s POOL KEY -- CMD", cmd.CommandPath())
+				}
+				return errors.New("-t runs the command on a terminal, and stdin is not one")
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Opening a shell in build %s's box (%s to leave)\n", shortSnapshotKey(key), a.detachHint())
-			return a.attachPoolExec(cmd.Context(), route, nil, true, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			fmt.Fprintf(cmd.ErrOrStderr(), "Build %s on pool %s will not be kept as a snapshot once anything runs in its box.\n", shortSnapshotKey(key), poolID)
+			if len(command) == 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Opening a shell in build %s's box (%s to leave)\n", shortSnapshotKey(key), a.detachHint())
+			}
+			return a.attachPoolExec(cmd.Context(), route, command, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 	cmd.Flags().SetInterspersed(false)
-	cmd.Flags().BoolVarP(&forceTTY, "tty", "t", false, "Allocate a TTY for a command")
+	cmd.Flags().BoolVarP(&forceTTY, "tty", "t", false, "Run the command on a terminal")
 	return cmd
 }
 
