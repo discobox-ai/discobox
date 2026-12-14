@@ -14,7 +14,8 @@
   only when the delivery moved it and it is not behind what is recorded; the
   owner chose that guard on #2240. §6 says a create cut short under a
   recorded replacement finishes it, beside ADR 26-12-09-772's mark. §2
-  leaves a box imported from a container (ADR 26-12-08-382) out.
+  leaves a box imported from a container (ADR 26-12-08-382) out, and an
+  external workload's create (its role is narrower than a member's).
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
   whose imaging exec, done record, sweep and fallback this reuses
@@ -114,7 +115,9 @@ create time, and a background build has neither the client's local
 checkouts nor its remote credentials.
 
 Only project-member creates can request or use a warm image, and only when
-their authorized source delivery covers the warmed commit. A create of a box
+their authorized source delivery covers the warmed commit. An external
+workload federated by OIDC is not a member: its create, like a sandbox's,
+neither asks for one nor uses one. A create of a box
 imported from a container (ADR 26-12-08-382) never asks for one: its own data
 root is placed over the machine's (382 §2), where it would bury what a warm
 image's script left. A matching remote

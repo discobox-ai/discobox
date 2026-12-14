@@ -2980,7 +2980,8 @@ snapshot for a repository whose cached default tip holds an executable
   still resolve, or whose target is outside `/workspace`, is not warmed
   (`agentlayer.ValidateWarmPlacement`).
 - **Only a member's create.** The control plane signs a member's create
-  with `snapshot:warm-create`; the handler passes it to `CreateSandbox`. A
+  (a user's, not a sandbox's or an external workload's) with
+  `snapshot:warm-create`; the handler passes it to `CreateSandbox`. A
   box imported from a container (its tree staged before the create) has no
   `warmIntent`: its own data root goes over the machine's, burying what a
   warm image's script left.
