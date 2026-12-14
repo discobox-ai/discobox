@@ -116,3 +116,40 @@ func TestMachineWakeStartPlacedInPlaceIsNoBoot(t *testing.T) {
 		}
 	}
 }
+
+// A start made for a wake that finds the machine running, or frozen, and
+// restarts it because its bus refused apply (#2443) boots it: its agent is
+// told it was woken, and a frozen one is not told it resumed, since nothing
+// of its memory survived the restart.
+func TestMachineWakeStartRestartedForARefusedBusIsABoot(t *testing.T) {
+	for _, frozen := range []bool{false, true} {
+		id := "sbx_w5"
+		if frozen {
+			id = "sbx_w6"
+		}
+		f, _ := freezeFixture(t, nil, id)
+		ctx := context.Background()
+		r := f.runtime
+		if frozen {
+			if err := r.SuspendSandbox(ctx, id, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Remove(r.placedRecordPath(id)); err != nil {
+			t.Fatal(err)
+		}
+		f.driver.applyBusRefusals.Store(1)
+		if err := r.StartSandbox(ctx, id, wakeStart(wakeTime)); err != nil {
+			t.Fatalf("frozen=%v: wake: %v", frozen, err)
+		}
+		told := f.agents.get(t, id).told()
+		if !slices.Contains(told, "woken 2026-12-05T12:00:00Z") {
+			t.Fatalf("frozen=%v: a machine restarted for a refused bus was told %v, want the wake", frozen, told)
+		}
+		for _, call := range told {
+			if strings.HasPrefix(call, "resumed") {
+				t.Fatalf("frozen=%v: a machine restarted for a refused bus was told %q", frozen, call)
+			}
+		}
+	}
+}

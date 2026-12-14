@@ -301,15 +301,29 @@ func awaitSystemd(ctx context.Context) error {
 // straight after a box's start can fail at once, or return while systemd is
 // still starting: wait for systemctl to reach it and say a state, which it
 // does not while it cannot ("offline" is a manager it cannot talk to yet).
+// A systemd that says "stopping" is going away, and refuses the next
+// systemctl once it has (#2443): on archil its supervisor runs a new one
+// within seconds, which is waited for too. "starting" is a systemd that
+// answers, and is not waited out: a boot's jobs can take minutes to settle,
+// and apply needs only the bus. A wait that ends names the last state
+// systemd said, which the pool logs with apply's failure.
 func awaitSystemdBus(ctx context.Context) error {
+	last := ""
 	for {
 		out, _ := exec.CommandContext(ctx, "systemctl", "is-system-running").Output()
-		if state := strings.TrimSpace(string(out)); state != "" && state != "offline" {
+		state := strings.TrimSpace(string(out))
+		if state != "" && state != "offline" && state != "stopping" {
 			return nil
+		}
+		if state != "" {
+			last = state
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("systemd did not come up in the box")
+			if last == "" {
+				return errors.New("systemd did not come up in the box: it never said a state")
+			}
+			return fmt.Errorf("systemd did not come up in the box: it last said %q", last)
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

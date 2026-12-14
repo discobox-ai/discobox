@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Mount namespaces, and nsenter that enters one, are Linux's alone: the
@@ -97,5 +98,48 @@ func TestTheSnapshotCommandRunAgainIsTheResult(t *testing.T) {
 			t.Errorf("exit %d was reported as %d", status, got)
 		}
 		_ = stdin.Close()
+	}
+}
+
+// A systemd that says "stopping" is going away and refuses the next
+// systemctl once it has, so apply's wait for the bus waits it out, for the
+// systemd that runs after it (#2443). A wait that ends names the last state
+// systemd said.
+func TestApplysWaitForTheBusWaitsOutAStoppingSystemd(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	// A systemd stopping for its first two calls, then gone for one, then
+	// running.
+	script := `#!/bin/sh
+echo "$*" >> ` + calls + `
+case "$(wc -l < ` + calls + `)" in
+1|2) echo stopping ;;
+3) echo "Failed to connect to system scope bus via local transport: Connection refused" >&2; exit 1 ;;
+*) echo running ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o755); err != nil { //nolint:gosec // G306: a test executable.
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Bounded, so a stub that never says a state fails the test rather
+	// than hang it.
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelWait()
+	if err := awaitSystemdBus(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(calls); strings.Count(string(raw), "\n") != 4 {
+		t.Fatalf("the wait returned before systemd ran again; systemctl was called with:\n%s", raw)
+	}
+
+	always := "#!/bin/sh\necho stopping\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(always), 0o755); err != nil { //nolint:gosec // G306: a test executable.
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := awaitSystemdBus(ctx); err == nil || !strings.Contains(err.Error(), `last said "stopping"`) {
+		t.Fatalf("a wait that ended on a stopping systemd = %v, want it to name that state", err)
 	}
 }

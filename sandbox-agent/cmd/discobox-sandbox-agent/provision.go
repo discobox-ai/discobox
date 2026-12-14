@@ -303,6 +303,11 @@ func applyDeliveredBundles(ctx context.Context, wait, restartAgent bool) int {
 		err := cmd.Run()
 		cancel()
 		if err != nil {
+			// The last line apply prints: a machine pool reads it, with
+			// what systemctl printed above it, to tell systemd ending under
+			// apply (pool-agent/sandboxruntime applyInitCutShort, #2287).
+			// Keep its prefix, print nothing after it, and nothing but
+			// systemctl's output before it.
 			fmt.Fprintf(os.Stderr, "discobox-provision: %s: %v\n", strings.Join(s.argv, " "), err)
 			return 1
 		}

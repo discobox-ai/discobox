@@ -9,6 +9,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/vm/pkg/engine"
+	"github.com/discobox-ai/vm/pkg/machine"
 
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
@@ -629,6 +630,23 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	r.observe(sandboxID, StatusRunning)
 	var pending *placedRecord
 	moved, _, err := r.place(ctx, sandboxID, inst, record, notRestarted)
+	// A bus that refused apply after apply's own wait for it met a systemd
+	// that answered and went away, as one stopping does (#2443): the machine
+	// is restarted once and placed again on the fresh boot, and only a bus
+	// that refuses apply again there is a lost init. The failed apply
+	// recorded nothing, so the placement is made again in full.
+	rebootedForBus := false
+	if errors.Is(err, errApplyBusRefused) && ctx.Err() == nil {
+		slog.WarnContext(ctx, "a sandbox machine's guest refused its bus to provision apply after apply's wait for it; restarting the machine and placing again", "sandboxId", sandboxID, "error", err)
+		if _, restartErr := r.restartMachine(ctx, sandboxID, inst); restartErr != nil {
+			return fail(errors.Join(err, restartErr))
+		}
+		rebootedForBus = true
+		moved, _, err = r.place(ctx, sandboxID, inst, record, notRestarted)
+		if errors.Is(err, errApplyBusRefused) && ctx.Err() == nil {
+			err = r.recordGuestInitFailure(ctx, sandboxID, err)
+		}
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -638,23 +656,10 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		// volumes wired before anything else starts, as a container placed
 		// before its start does (ADR 26-11-02-023 §3).
 		slog.InfoContext(ctx, "restarting a sandbox machine onto what was placed in it", "sandboxId", sandboxID)
-		after := restartedInOrder
-		err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
-			return r.engine.Stop(ctx, inst, machineStopTimeout)
-		})
+		after, err := r.restartMachine(ctx, sandboxID, inst)
 		if err != nil {
-			// As stopMachine's: a stop whose caller has gone confirms
-			// nothing by a read under the same context.
-			if ctx.Err() != nil || r.engine.State(ctx, inst) != engine.Stopped {
-				return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
-			}
-			after = restartedForced
+			return fail(err)
 		}
-		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
-			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
-			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
-		}
-		r.endpoints.Delete(sandboxID)
 		if _, pending, err = r.place(ctx, sandboxID, inst, record, after); err != nil {
 			return fail(err)
 		}
@@ -664,8 +669,10 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// booted: its agent restarted under a harness that kept running, which
 	// takes no handover, so it is not told it was woken. A frozen one is told
 	// it resumed instead (below).
+	// A machine restarted for a refused bus was booted too.
+	booted := moved || rebootedForBus
 	bootWake := wake
-	if running && !moved {
+	if running && !booted {
 		bootWake = time.Time{}
 	}
 	if err := r.finishBoot(ctx, sandboxID, boot, bootWake); err != nil {
@@ -690,7 +697,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if err := r.settleImportedTree(sandboxID); err != nil {
 		slog.WarnContext(ctx, "settle a sandbox's imported tree placed in its machine", "sandboxId", sandboxID, "error", err)
 	}
-	if thawed && !moved {
+	if thawed && !booted {
 		// A restarted agent hands over nothing within a boot (its handover
 		// marker is this boot's); the thaw's news does. Detached, and not the
 		// start's to fail, as afterThaw's is not.
@@ -704,6 +711,30 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		slog.WarnContext(ctx, "read whether a sandbox machine keeps its data on its volume", "sandboxId", sandboxID, "error", err)
 	}
 	return nil
+}
+
+// restartMachine stops a started sandbox's machine in order, forced off
+// after machineStopTimeout, and starts it again, and says how it was
+// stopped. A restart that fails leaves the machine for the start's failure
+// to stop, which does so whether it is up or not.
+func (r *MachineSandboxRuntime) restartMachine(ctx context.Context, sandboxID string, inst machine.Instance) (placeAfter, error) {
+	after := restartedInOrder
+	err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
+		return r.engine.Stop(ctx, inst, machineStopTimeout)
+	})
+	if err != nil {
+		// As stopMachine's: a stop whose caller has gone confirms nothing by
+		// a read under the same context.
+		if ctx.Err() != nil || r.engine.State(ctx, inst) != engine.Stopped {
+			return after, fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err)
+		}
+		after = restartedForced
+	}
+	if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
+		return after, fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err)
+	}
+	r.endpoints.Delete(sandboxID)
+	return after, nil
 }
 
 // resumeLocked resumes a paused machine, one its provider paused

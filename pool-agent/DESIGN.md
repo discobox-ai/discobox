@@ -1356,12 +1356,21 @@ flowchart LR
   supervisor runs systemd again within seconds of its ending, which the halt
   before every stop and some fresh boots cause. So `place` waits, up to a
   minute each time (`guestInitWait`), for a command to run in the guest, and
-  places again, three times at most. Only an init that stays gone, or a
-  system bus refused after apply's own wait for it, is recorded as lost
+  places again, three times at most. An apply that systemd ended or
+  re-executed under (its job canceled, its bus dropped; #2287) is placed
+  again the same way, since an apply run again converges, and fails the
+  start as it is when every try is cut short: the init answered, so the
+  guest is not lost. A system bus that refuses apply after apply's own wait
+  for it met a systemd that answered and went away (#2443): the start
+  restarts the machine once, as a boot, and places again. Only an init that
+  stays gone, or a
+  bus that refuses apply again on that fresh boot, is recorded as lost
   (`machineRecord.GuestRepairNeeded`, logged with its cause), and every
   later start refuses the sandbox with the repair it needs
   ([ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)).
-  A caller gone during the wait records nothing. A start logs what it finds
+  A caller gone records nothing. An apply under way when it goes runs to
+  its end, bounded on its own (`applyTimeout`), with the sandbox's power
+  lock held, so nothing else lands on a guest it is still wiring. A start logs what it finds
   (status, frozen, new root) before it acts, and a start that fails logs
   why.
 - **One machine per sandbox**, named by its ID in disco-vm's spelling

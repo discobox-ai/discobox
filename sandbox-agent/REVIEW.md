@@ -132,6 +132,11 @@
   missing, skipped the wait, and seconds later `provision.Apply` found it
   and ran `systemctl` on a bus not yet up, the #1240 failure on an archil
   pool box (#1819).
+  The wait counts "stopping" as no answer, as it does "offline": a systemd
+  going away answers that and then refuses the next `systemctl` (#2443).
+  It does not wait out "starting", which answers and can last minutes. A
+  wait that ends names the last state it read, which the pool logs with
+  apply's failure.
 
 - **A `merge: json` source that stops setting a member sets it to `null`
   instead of dropping it.** The merge keeps every member the file there has
@@ -301,6 +306,17 @@
   recorded, where the transient error is retried. A tree's group waits for
   its layers and cancels nothing; only `Apply`'s cancels, after it holds the
   first real error.
+- **`provision apply`'s last line on a failed `systemctl` step is read by
+  the pool.** `applyDeliveredBundles` ends on `discobox-provision:
+  systemctl <args>: <err>`, with nothing after it, and nothing but
+  systemctl's own stderr above it; a machine pool takes a canceled job or a
+  dropped bus above that line as systemd ending or re-executing under apply,
+  and places again (`applyInitCutShort` in `pool-agent/sandboxruntime`,
+  #2287). Keep the line's prefix, its place last, and the path's stderr
+  systemctl's alone. Why: a reworded line, or other output in it, turns that
+  retry back into a failed start, or makes it fire on something else, with
+  no test failing, and the pool meets every agent version a box's pins still
+  name.
 
 - **A machine's name is its agent's to keep, at every wiring, and never
   fails it.** The pool places no name: `nameMachine` writes `/etc/hostname`
