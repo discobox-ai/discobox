@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1014,6 +1017,43 @@ func TestFakePoolMachinePausedByItsProviderIsResumed(t *testing.T) {
 	}
 }
 
+// stopMovingURLs stops the pool's fake machine and holds the loopback port its
+// shim served on until the returned func is called, so the shim that starts
+// it again binds another port and the URLs the bootstrap names move. The
+// kernel may otherwise hand a fresh listener the port just freed, and a
+// machine whose URLs stayed put is rightly not placed again (#2494). Call the
+// func once the pass that starts the machine has returned.
+func stopMovingURLs(ctx context.Context, t *testing.T, r *Runtime, pool *model.Pool) func() {
+	t.Helper()
+	inst, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := r.engine.URL(ctx, inst, machine.URLIngress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(service.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Stop(ctx, inst, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (&net.ListenConfig{}).Listen(ctx, "tcp", u.Host)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		// Another socket took the port first, so the shim cannot have it
+		// back either.
+		return func() {}
+	}
+	if err != nil {
+		t.Fatalf("holding the stopped machine's port %s: %v", u.Host, err)
+	}
+	// A pass that fails the test before the release still frees the port.
+	t.Cleanup(func() { _ = held.Close() })
+	return func() { _ = held.Close() }
+}
+
 // On every reconcile the provider compares its own record with what it wants
 // (ADR 26-10-23-551 §1): nothing moved runs nothing, moved bundles are applied
 // again in the running machine, a stopped machine is started on the disk it
@@ -1053,18 +1093,18 @@ func TestFakePoolMachineIsReadopted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.engine.Stop(ctx, inst, time.Minute); err != nil {
-		t.Fatal(err)
-	}
+	release := stopMovingURLs(ctx, t, r, pool)
 	pool.SetState(model.PoolStateActive)
 	begun = 0
-	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+	err = r.EnsurePool(ctx, nil, nil, pool, maker, begin)
+	release()
+	if err != nil {
 		t.Fatal(err)
 	}
-	// The fake driver's URLs are its shim's loopback port, which moves at
-	// every start (disco-vm ADR 0005 §2), and the bootstrap names them, so
-	// the started machine is placed again with its new ones. A driver whose
-	// URLs stay put, as boxd's do, places nothing.
+	// The fake driver's URLs are its shim's loopback port, which the test
+	// moves (stopMovingURLs), and the bootstrap names them, so the started
+	// machine is placed again with its new ones. A driver whose URLs stay
+	// put, as boxd's do, places nothing.
 	if r.engine.State(ctx, inst) != engine.Running || begun != 1 || driver.applies() != 3 || len(driver.created) != 1 || pool.State != model.PoolStateRegistering {
 		t.Fatalf("a stopped machine: state %s, begun %d, applies %d, created %d, pool %q; want it started in place, placed again with the URLs it moved to", r.engine.State(ctx, inst), begun, driver.applies(), len(driver.created), pool.State)
 	}
@@ -1140,14 +1180,13 @@ func TestFakePoolMachineReportsWhenItStartsTheAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.engine.Stop(context.Background(), inst, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	// The fake driver's URLs move at every start, so the started machine is
-	// placed again and its agent restarted on the URLs it moved to: the
-	// agent it booted with may be replaced, so the apply records an
+	// The test moves the fake driver's URLs (stopMovingURLs), so the started
+	// machine is placed again and its agent restarted on the URLs it moved
+	// to: the agent it booted with may be replaced, so the apply records an
 	// in-place start after the box start.
+	release := stopMovingURLs(context.Background(), t, r, pool)
 	before, after, applies = ensure("a stopped machine")
+	release()
 	if len(starts) != 2 || starts[0].kind != sandbox.AgentStartBox || starts[1].kind != sandbox.AgentStartInPlace ||
 		!during(starts[0], before, after) || !starts[1].at.After(starts[0].at) || !during(starts[1], before, after) ||
 		starts[1].applied != applies || driver.applies() != applies+1 {
@@ -2541,18 +2580,13 @@ func TestFakePoolMachineReportsProvisionProgress(t *testing.T) {
 			manager.maker.digest = "sha256:" + strings.Repeat("2", 64)
 			return reconcile()
 		}, nil},
-		// The fake driver's URLs move at every start, and the bootstrap
-		// names them, so its started machine is placed again: a bring-up.
-		// A driver whose URLs stay put (boxd's) finds the box current, and
-		// reports waiting_for_pool_agent for the agent its boot started.
+		// The test moves the fake driver's URLs (stopMovingURLs), and the
+		// bootstrap names them, so its started machine is placed again: a
+		// bring-up. A driver whose URLs stay put (boxd's) finds the box
+		// current, and reports waiting_for_pool_agent for the agent its
+		// boot started.
 		{"stopped", func() error {
-			inst, err := r.host.(*poolMachine).instance(ctx, pool)
-			if err != nil {
-				return err
-			}
-			if err := r.engine.Stop(ctx, inst, time.Minute); err != nil {
-				return err
-			}
+			defer stopMovingURLs(ctx, t, r, pool)()
 			return reconcile()
 		}, bringUp},
 	} {
