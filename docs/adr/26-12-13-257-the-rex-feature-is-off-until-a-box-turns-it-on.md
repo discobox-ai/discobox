@@ -1,10 +1,12 @@
 # 26-12-13-257 — The rex feature is off until a box turns it on
 
-- **Status**: Proposed. It supersedes the part of
+- **Status**: Accepted. It supersedes the part of
   [26-12-08-817](26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md)
   that turns the `rex` feature on by default (its 2026-12-12 amendment, §8,
   and §11's phase 3). The rest of that ADR stands.
 - **Date**: 2026-12-13
+
+  Accepted by merging #2465, 2026-12-14
 - **Issue**: [#2222](https://github.com/discobox-ai/discobox/issues/2222)
 
 ## Context
