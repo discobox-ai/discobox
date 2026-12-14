@@ -1486,7 +1486,8 @@ signer. Error output never includes exporter stderr or parse fragments.
   the bucket being written, is bounded (`maxPendingBytes`, 1 MiB): past it
   `Record` blocks until a flush makes room, so input and output that outrun
   the store slow to its speed (the attach stops reading input; the command's
-  output pipe fills) and the transcript stays whole ([ADR 26-12-09-997](../docs/adr/26-12-09-997-an-execs-transcript-holds-back-its-stdin-and-output-when-its-store-falls-behind.md)).
+  output pipe fills; a rex run's launcher stops reading its data connection,
+  and rex holds that run's program alone) and the transcript stays whole ([ADR 26-12-09-997](../docs/adr/26-12-09-997-an-execs-transcript-holds-back-its-stdin-and-output-when-its-store-falls-behind.md)).
 - A shim lives as long as its command and is idle most of that time, so what
   it holds between bursts of output is kept small: the emulator keeps
   scrollback as rendered strings, not cells; the transcript's zstd encoder

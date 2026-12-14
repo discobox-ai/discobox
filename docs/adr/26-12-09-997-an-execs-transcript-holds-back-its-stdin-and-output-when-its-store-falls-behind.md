@@ -98,11 +98,15 @@ to back stop grew a hundred times past it.
 - Under sustained pressure `run` flushes a part-filled bucket after each
   batch, so a transcript written at the store's speed has somewhat more,
   smaller rows than one written below it.
-- `AsyncLogger`'s other planned writers inherit the blocking `Record`: in
-  ADR 26-12-08-817 §4.5 the rex launcher writes output with it as the shim
-  does, and the agent's proxy records the input it forwards. There a held
-  `Record` stops the launcher reading its block's data from rex-server, and
-  holds the proxy's forwarding of input, which is the same push-back as here
-  only while it holds back that one exec. Whoever builds them confirms that
-  a held exec does not hold other execs sharing its connection, or revisits
-  this decision for that writer.
+- The rex launcher (ADR 26-12-08-817 §4.5) records a run's output with
+  `Record` too, so a held `Record` stops it reading its run's data
+  connection from rex-server. Each run has a data connection and a control
+  client of its own (`rexexec.OpenRunData`). Measured against rex 1.0.1, with
+  one run's data connection unread for 30 seconds: that run's program blocked
+  writing to its terminal, a second run's output went on at the same rate,
+  rex-server's memory did not grow, and the held connection stayed open and
+  went on once it was read. So the launcher is held back as the shim is, and
+  holds no other exec. The input the agent sends a rex run is written with
+  `AppendLogEntries`, one insert per write, and does not pass through the
+  budget. A later rex release that changes how it treats an unread data
+  connection reopens this consequence.
