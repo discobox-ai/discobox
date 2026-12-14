@@ -70,6 +70,7 @@ COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/pprofserve ./pkg/pprofserve
 COPY pkg/requestprogress ./pkg/requestprogress
+COPY pkg/rexrelay ./pkg/rexrelay
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig
@@ -83,6 +84,7 @@ COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire
+COPY pkg/wskeepalive ./pkg/wskeepalive
 COPY pkg/wstunnel ./pkg/wstunnel
 COPY pkg/wsrecord ./pkg/wsrecord
 COPY pool-agent/go.mod pool-agent/go.sum ./pool-agent/
