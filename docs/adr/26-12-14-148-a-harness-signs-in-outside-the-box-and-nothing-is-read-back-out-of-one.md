@@ -124,7 +124,7 @@ The grants that matter are few, and harnesses share them:
 | `anthropic` | Browser authorization with PKCE, code pasted back | Claude Code `CLAUDE_CODE_OAUTH_TOKEN`, omp `OMP_ANTHROPIC_CREDENTIAL`, pi `PI_ANTHROPIC_CREDENTIAL` |
 | `openai` | Codex's device protocol | Codex `CODEX_OAUTH_TOKEN`, omp `OMP_OPENAI_CODEX_CREDENTIAL`, opencode `OPENCODE_OPENAI_CREDENTIAL` |
 | `github` | GitHub's device flow, not renewed | Copilot `COPILOT_GITHUB_TOKEN` |
-| `xai` | Device code, per pi's notes; its endpoints are not yet declared anywhere | omp `OMP_XAI_OAUTH_CREDENTIAL`, opencode `OPENCODE_XAI_CREDENTIAL`, pi `PI_XAI_CREDENTIAL` |
+| `xai` | Device code, per pi's notes. Its renewal endpoint is declared (`https://auth.x.ai/oauth2/token`, form-encoded, in omp's, opencode's and pi's `oauth`); its login endpoints are not | omp `OMP_XAI_OAUTH_CREDENTIAL`, opencode `OPENCODE_XAI_CREDENTIAL`, pi `PI_XAI_CREDENTIAL` |
 
 The variables sharing a grant already declare the same client ID and token URL
 in their `oauth` blocks.
@@ -163,6 +163,8 @@ the bundle.
 
 A variable that takes `oauth` names at least one `login` grant, and
 registration refuses one that names a grant the server does not know. A
+built-in bundle's `oauth` is replaced by the grant it matches; the first
+release's bundles carry no `oauth`. A
 variable with no `login` takes `token` only. An `oauth` secret a person makes
 through the ordinary secret API and binds by hand is unchanged: its token URL
 is the person's, as today.
@@ -176,7 +178,11 @@ signed-out status does not change.
 
 A harness also declares `credentialFiles`, moved out of `saveBack`: each a
 home-relative path, the JSON paths of the credential values in it, at least
-one, and the variables whose credentials land in it. Copilot's
+one, the JSON paths of the metadata that only describes a credential (such as
+omp's `credentials.*.provider` or Codex's `tokens.id_token`), and the
+variables whose credentials land in it. A declared value equal to Discobox's
+refresh-token placeholder (`discobox-refresh-happens-in-the-control-plane`)
+counts as empty everywhere this ADR reads credential values. Copilot's
 `.copilot/config.json` names `authTokens`. omp's, opencode's and pi's one
 credential file names every provider variable. Registration refuses a
 credential file that names no value or no variable. These are the only files whose
@@ -195,8 +201,13 @@ live in one Go table keyed by the grant's name, in the root module's `pkg`,
 and in no bundle. The four grants in Context are the table. The server reads
 its renewal half: token URL, client ID and encoding. The CLI and the console
 read all of it. Supporting another grant is a change to Discobox, not to a
-bundle. Each grant's endpoints are checked against the vendor CLI when it is
-implemented; xAI's are not known yet.
+bundle. The renewal half of each grant is seeded from the `oauth` the
+built-in bundles declare today, which name the same client ID, token URL and
+encoding for every variable sharing a grant. A grant may have its renewal
+half before its login half: `xai` does, so a saved xAI login keeps renewing,
+and no client offers an xAI sign-in until its login endpoints are checked
+against the vendor CLI. Every grant's login endpoints are checked that way
+when it is implemented.
 
 Before a client starts a login, it shows the hosts the access token will be
 sent to: the variable's declared routes for the type. A bundle still chooses
@@ -234,21 +245,31 @@ The server, in one transaction:
   request or the bundle, which is stricter than 219 §2's "the registered
   provider's". A `manualRoutes`
   variable is refused here and stays on the ordinary secret and binding API.
-- Updates in place a secret the config owns and binds at that variable, with
-  the new value, claims and display fields. Its ID, binding and sentinel stay,
+- Updates in place a secret the config owns and binds at that variable when
+  its type is the new value's, with the new value, claims, display fields, and
+  the declaration's routes for that type. Its ID, binding and sentinel stay,
   and its holders are marked for the new value generation, as save-back does
-  today (#1022). Otherwise it creates a secret the config owns, with the
+  today (#1022). A sign-in that changes the type, such as ChatGPT over an
+  opencode key whose routes differ, is a new credential: the owned secret is
+  deleted once the binding moves off it, and the route creates a new one.
+  Otherwise it creates a secret the config owns, with the
   declaration's routes for its type (`typeRoutes`, else `routes`), and moves
   the binding to it. A secret the binding moves off is not deleted, since the
   config did not own it, and the client says it is still there.
 - Unbinds the config's other variables in the same `oneOfGroup`, so Claude
   Code never holds a key and a subscription at once. An owned secret that
   loses its last binding this way is deleted.
-- Removes the document at every credential file that names the variable,
-  from `FileOverrides` and, on a config not yet split, from
-  `ConfiguredFiles`, whether or not the document references the variable. A
-  document moved in §6 then never shadows the new login in a new box, even
-  one for omp that names only other providers. §3 covers running boxes.
+- Clears the credentials out of every document that holds a `$secret`
+  reference at a credential file that names the variable, in `FileOverrides`
+  and, on a config not yet split, in `ConfiguredFiles`. It deletes the
+  file's declared credential values and credential metadata. A document left
+  with nothing else in it, such as omp's moved credential export, is removed.
+  A document with anything else in it, such as a `.claude.json` that also
+  holds a person's MCP servers and trusted folders, keeps the rest and loses
+  only its credentials. A document holding no `$secret` reference is a
+  person's settings and is not touched. A moved document then never shadows
+  the new login in a new box, even one for omp that named only other
+  providers. §3 covers running boxes.
 - Writes the config through its revision-checked update, owned set included,
   and marks its boxes for delivery.
 
@@ -266,12 +287,13 @@ person's own token URL, is unchanged.
 The CLI and the console share one Go implementation of the grants'
 protocols, in the `cli` module, over the table in `pkg`. Disco implements the
 same protocols over the same grant names, or runs the CLI's, and calls the
-same route. The server renews with its own table whatever Disco does. Which of those it does is Disco's
-decision. The client refuses HTTP redirects on its token requests and sends
+same route. Which of those it does is Disco's decision. The server renews
+with its own table whatever Disco does. The client refuses HTTP redirects on its token requests and sends
 nothing but the protocol's fields. A bundle cannot send a person's browser or
 tokens anywhere a grant does not already go: it names a grant, and the
 login's endpoints and the refresh token's destination both come from
-Discobox's table. That is why ADR 26-11-19-641 §3's trust policy has nothing
+Discobox's table. That holds for secrets saved before this decision too: §6
+rewrites their renewal fields from the table. That is why ADR 26-11-19-641 §3's trust policy has nothing
 left to approve. The access token goes where the declared routes allow, which
 the person saw before signing in.
 
@@ -301,9 +323,25 @@ and ADR 26-12-03-730's metadata, which gains:
   that section keeps out of delivery. If Codex refuses to start without an
   email, the implementation comes back to this ADR.
 
-The pool sends the new fields only to an agent that advertises them, as ADR
-26-12-03-730 §2 gates `secretMetadata`, because an older agent refuses a
-runtime config holding a field it does not know.
+Two hops refuse a field they do not know, and each is gated:
+
+- **Server to pool.** The pool wire's `SecretMetadata` is closed. A pool that
+  takes `type`, `generation` and `providerClaims` says so in its status, with
+  a capability of its own beside `secretMetadata`. The server strips the
+  three fields for a pool that has not said it, as it sends `secretMetadata`
+  only to a pool that has (`agent_client.go`). An older pool then gets what
+  it gets today.
+- **Pool to agent.** The pool sends them only to an agent that advertises
+  them, as ADR 26-12-03-730 §2 gates `secretMetadata`.
+
+A new box's first launch must not run without them, since a launcher needs
+`type` to write anything and Codex's needs `providerClaims`. The pool polls a
+box it created as soon as the box's agent answers, instead of at its next
+15-second tick, and sends the next runtime config once it sees the agent's
+capabilities. The launcher waits for the sentinel context to carry `type` for
+every bound variable, for at most 30 seconds. Past that it writes what it can
+and leaves its file in the state §5's rule rewrites on the next launch, so the
+following launch is signed in.
 
 The agent publishes the context itself. It persists each variable's earlier
 sentinels, bounded as the capture state bounds them today, across restarts.
@@ -318,7 +356,11 @@ sentinels, bounded as the capture state bounds them today, across restarts.
 | opencode | `opencode auth import` of `cred_discobox_<provider>` entries |
 | pi | `.pi/agent/auth.json` entries for each bound provider variable |
 
-A delivered credential document at one of the harness's `credentialFiles`
+A file at a credential path that holds no `$secret` reference is a person's
+settings and never takes precedence over a launcher's write: the launcher
+writes its credential into it as Claude Code's `init` writes the key into
+`.claude.json` today. A delivered credential document, one that holds a
+`$secret` reference, at one of the harness's `credentialFiles`
 wins over the launcher's own, as ADR 26-12-03-730 §4 already rules, while
 every variable the file names keeps the binding and generation it had when
 the box received the document. That is how a config migrated in §6 keeps
@@ -441,8 +483,18 @@ The first release (§7) moves the data on every startup, in place:
   whose manifest it cannot read.
 - Each secret in `ConfiguredSecretIDs` stays bound and owned (§2).
 
-Repeating the move on startup takes in anything an older server wrote during
-a rolling restart.
+Every write of a move goes through the revision-checked update and bumps the
+config's revision, so a server that read the row before the move cannot write
+`configured_files` back after it. Repeating the move on startup takes in
+anything an older server wrote during a rolling restart.
+
+The first release also rewrites, once, the renewal fields of each owned
+`oauth` secret: where the variable it is bound at names a grant, its token
+URL, client ID and encoding become the grant's. An owned `oauth` secret at a
+variable that names no grant Discobox has, only possible for a third-party
+bundle, keeps its endpoints and is logged at startup. It is the one place a
+bundle's endpoint still receives a refresh token, and it ends when the
+person signs in again.
 
 The second release has `configured_files` in no model (§7). Its startup runs
 one migration that reads the column directly, and only when the column
@@ -452,7 +504,8 @@ a split config, as above. A config still unsplit, whose recorded manifest the
 first release could never read or which has no bundle, is split without its
 bundle: every `Files` entry and every `ConfiguredFiles` entry moves into
 `FileOverrides`, the configured ones winning a shared path, and startup logs
-the config. The migration reads no registry. Nothing is lost. That config's
+the config. The migration reads no registry, and bumps each revision it
+writes, as the first release's move does. Nothing is lost. That config's
 bundle files are then held as overrides, so a later bundle change to them does
 not reach it until a person removes them (`--remove-file`).
 
@@ -507,11 +560,13 @@ was re-applied since, which a harness change does, runs a first-release
 bundle, so every first-release bundle keeps a `<harness>-capture` command for
 an older agent:
 
-- `export` reports, as changed, each declared credential file holding any
+- `export` returns a valid export with no files and no credentials, so the
+  older agent opens no candidate and protects nothing through one. It lists,
+  in `protectedPaths` alone, each declared credential file holding a
   credential value other than an empty one, the current sentinel or a known
-  earlier one, all of which the agent passes it. The older agent then
-  protects that file and its restore loop leaves the in-box login alone. It
-  reports nothing else.
+  earlier one, all of which the agent passes it. The older agent then leaves
+  that file, and the in-box login in it, alone. Asked only for a baseline, it
+  returns the same empty export.
 - `guard` succeeds, so the restore loop keeps running for every other file.
 - `handoff` is never called, since nothing is saved.
 
@@ -536,8 +591,9 @@ server as ADR 26-11-02-152 did:
   `harnessConfigCandidate`. `POST .../credentials` is added.
 - The pool wire's `HarnessSecret` keeps its shape: the server strips §1's new
   fields before sending it. `envOverrides` travels inside `env` (§4).
-  `ResolvedHarnessConfig` gains the `credentialFiles` declaration, sent only
-  to a pool that said it takes it.
+  `ResolvedHarnessConfig` gains the `credentialFiles` declaration, and
+  `SecretMetadata` gains `type`, `generation` and `providerClaims`. Each is
+  sent only to a pool that said it takes it (§3).
 - The status wait stops moving its version for a harness change (ADR
   26-11-09-062): nothing in a current agent publishes one.
 - A client built before this one fails to decode a config with these fields
@@ -548,7 +604,9 @@ the first release, on a box with the bundle it was created with and on one
 whose bundle was re-applied. In each, an existing box keeps its delivered
 login, its restore loop keeps running, a login a person made inside it
 survives the restore loop, and a new box on a migrated config starts signed
-in.
+in on its first launch. An older pool that already takes `secretMetadata`
+keeps creating and updating boxes. A sign-in on a config whose `.claude.json`
+holds a person's settings beside a key keeps those settings.
 
 ## Alternatives rejected
 
@@ -593,6 +651,11 @@ in.
   works, but it keeps two copies of each grant's renewal endpoint and a rule
   that they agree. The server's table is the one copy, and the bundle has
   nothing left to get wrong.
+- **Remove the whole document at a credential file on sign-in.** It closes
+  the shadowing, but `.claude.json` and Copilot's `config.json` are mostly a
+  person's settings, such as MCP servers and trusted folders, and a sign-in
+  would delete them. Clearing only the declared credentials does the same for
+  shadowing and keeps the settings.
 - **Refresh an unsplit config to split it.** Refreshing re-resolves the
   bundle's tag, moves the digest, and upgrades a custom harness and its boxes
   nobody asked to change. Reading the recorded digest's manifest learns the
