@@ -1,6 +1,6 @@
 # 26-12-12-853 — A power operation ends on silence, not elapsed time, and an unknown outcome is stalled, not failed
 
-- **Status**: Proposed, to be accepted together with 26-12-12-825 (#2451).
+- **Status**: Proposed.
   Would amend [0034](0034-sandbox-state-and-runtime-state-are-separate-fields.md)
   §7, "a reported error is not recorded", for a power operation's step and
   message on the state report (§5).
@@ -333,10 +333,12 @@ is `runtime_state`'s (0034 §2).
   of it, as `pool-agent/REVIEW.md` "A tick's list does not undo a newer
   start or stop" has it for the state list. Every 10 seconds, on a ticker
   of its own that reads nothing from the provider, the agent sends the
-  set's current records again, as a delta, until each is accepted. The
-  machine runtime's state poll (`machineStatePollInterval`) would do. The
-  Docker runtime has no such tick, only its 60-second sync and its event
-  stream (`statereport.go:291`), so it gains one. Neither waits for the
+  set's current records again, as a delta, until each is accepted. Both
+  runtimes gain that ticker. Neither sends the set from a loop that lists
+  the provider first: the machine runtime's state poll starts each pass
+  with `readSandboxes` (`machine.go:2623`), which a hung provider holds
+  for minutes, and the Docker runtime has only its 60-second sync and its
+  event stream (`statereport.go:291`). Neither waits for the
   complete sync, which neither runtime sends while its listing fails
   (`machine.go:2623-2627`, `statereport.go:298-305`), and a provider
   outage is when stalls come.
