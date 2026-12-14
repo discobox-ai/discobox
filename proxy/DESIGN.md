@@ -411,8 +411,9 @@ Which rows a pass takes is found by the primary key: a row's `created_at` is
 when its event was recorded (an HTTP or SOCKS exchange's end, a DNS lookup's
 start), so one writer's rows follow the write order, and a binary search finds
 the first row created at or after the cutoff; the rows below it go, those
-still inside the window excepted. `created_at` has no index on the HTTP and
-SOCKS tables, so a filter on it alone scans the whole table, under the lock in
+still inside the window excepted. No index on the HTTP and SOCKS tables leads
+with `created_at` (HTTP's `(client_id, created_at)` serves a client's reads),
+so a filter on it alone scans the whole table, under the lock in
 a delete, even when nothing has expired.
 
 Two writers break that order: during a handover the draining proxy writes rows

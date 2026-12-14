@@ -99,9 +99,9 @@ func nextDeleteBatch(limit int, took time.Duration) int {
 // createdBefore returns the first row ID of table, in write order, at which
 // rows stop having been created before cutoff: every row below it was. It
 // searches the primary key, so it reads a few rows however large the table
-// is, where a filter on created_at, which has no index on the HTTP and SOCKS
-// tables, scans all of it, holding the write lock when it is a delete's
-// (#2314).
+// is, where a filter on created_at alone, which no index on the HTTP and
+// SOCKS tables leads with (HTTP's is by client first), scans all of it,
+// holding the write lock when it is a delete's (#2314).
 //
 // It relies on created_at following the primary key, which one writer keeps:
 // a row's created_at is when its event was recorded, at the exchange's end

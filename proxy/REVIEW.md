@@ -127,7 +127,12 @@
   cost, not a margin for more.
 - Nothing `Recorder.Close` waits on is unbounded: queued rows, and the
   upgraded streams' spools still being written, get `closeFlushBound` in all,
-  and a purge stops with `closing`. A new wait in `Close` joins that bound. Why: a drained proxy
+  and a purge stops with `closing`. A new wait in `Close` joins that bound.
+  The one wait before it, `StopUsage`, cancels the extractor and waits for
+  its current job to notice: its database reads and writes take the
+  extractor's context and a recording's frames check it, but one response
+  body is parsed whole, so the wait is up to one body's read. Keep it that
+  short: a job may not wait on anything else. Why: a drained proxy
   wrote its queue for 85 minutes on a slow disk, holding the write lock in
   turns with the proxy that took over, and never exited (#2314).
 - Everything the retention sweeper runs takes its context, which a drain

@@ -102,10 +102,10 @@ func (r *Recorder) Sweep(ctx context.Context, cutoff time.Time) (SweepResult, er
 
 // sweepRows deletes the rows of model's table created before cutoff, in
 // bounded batches (deleteBatches), below the row createdBefore finds by the
-// primary key. Neither reads created_at by a scan: with no index on it, a
-// delete filtered on it alone held the write lock for the length of a scan of
-// the whole table, deleting nothing, against the other proxy of a handover
-// (#2314).
+// primary key. Neither reads created_at by a scan: with no index leading
+// with it (HTTP's is by client first), a delete filtered on it alone held
+// the write lock for the length of a scan of the whole table, deleting
+// nothing, against the other proxy of a handover (#2314).
 func (r *Recorder) sweepRows(ctx context.Context, model any, cutoff time.Time) (int64, error) {
 	stmt := &gorm.Statement{DB: r.db}
 	if err := stmt.Parse(model); err != nil {
