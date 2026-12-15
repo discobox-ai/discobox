@@ -17,11 +17,12 @@
 # among it), the server's log and the build logs. summary.md there is what
 # the workflow puts in the run's summary: the report, or why it skipped.
 # The workflow uploads only summary.md and the evidence, since artifacts are
-# public; a failed run prints the server log's tail to the job log instead,
+# public; the sweep prints the server log's tail to the job log instead,
 # where GitHub masks the secrets. The exit status is live-run.sh's.
 #
-# With sweep, it removes what is left in the scopes a run recorded
-# (evidence/scopes) and exits non-zero if anything could not be listed or
+# With sweep, it prints the server log's tail, removes what is left in the
+# scopes a run recorded (evidence/scopes), appends what it removed or could
+# not to summary.md, and exits non-zero if anything could not be listed or
 # removed. The workflow runs it after a job that failed or was cancelled:
 # a run killed past its limit, or cancelled by hand, gets seconds before its
 # processes are killed, too few for live-run.sh's own cleanup.
@@ -36,18 +37,30 @@ esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 out=$root/build/live-run/$driver
+summary=$out/summary.md
 
 # sweep removes what disco-vm still holds in the recorded scopes: machines
 # (committed ones too), caches, and keys issued for the run's pools (named
 # for the pool's scope, as live-run.sh's leftovers reads them).
+# Each step it takes, or could not, is a line of the job log and of the
+# summary's Sweep section, which the issue for a red run is filed from.
 sweep() {
 	local file=$out/evidence/scopes region kind scope out_ names caches keys prefixes='' rc=0 n
+	# A run cut short never returns to print the server log, and the log is
+	# not uploaded, so the job log is where it is kept.
+	if [ -s "$out/server.log" ]; then
+		echo "--- server.log, last 200 lines"
+		tail -n 200 "$out/server.log" || true
+		echo "--- sweep"
+	fi
+	mkdir -p "$out"
+	printf '\n## Sweep\n\n' >>"$summary"
 	if [ ! -s "$file" ]; then
-		echo "sweep: no scopes recorded, so the run made nothing on $driver"
+		said "no scopes recorded, so the run made nothing on $driver"
 		return 0
 	fi
-	[ -n "${!key_var:-}" ] || { echo "sweep: \$$key_var is not set" >&2; return 1; }
-	[ -x ./build/disco-vm ] || { echo "sweep: ./build/disco-vm was not built" >&2; return 1; }
+	[ -n "${!key_var:-}" ] || { failed "\$$key_var is not set, so nothing was swept"; return 1; }
+	[ -x ./build/disco-vm ] || { failed "./build/disco-vm was not built, so nothing was swept"; return 1; }
 	region=$(awk '$1 == "region" { print $2 }' "$file")
 	while read -r kind scope; do [ "$kind" = pool ] && prefixes="$prefixes $scope-"; done <"$file"
 	while read -r kind scope; do
@@ -55,24 +68,45 @@ sweep() {
 		dvm() { BOXD_REGION=$region ARCHIL_REGION=$region ./build/disco-vm --driver "$driver" --pool "$scope" "$@"; }
 		if out_=$(dvm ls -a 2>&1); then
 			names=$(printf '%s\n' "$out_" | awk 'NR > 1 && $2 != "" { print $2 }')
-			for n in $names; do echo "sweep: removing machine $n in $scope"; dvm rm --force "$n" || rc=1; done
+			for n in $names; do
+				if dvm rm --force "$n"; then said "removed machine $n in $scope"; else failed "could not remove machine $n in $scope"; rc=1; fi
+			done
 		else
-			echo "sweep: could not list $scope's machines: $out_" >&2; rc=1
+			failed "could not list $scope's machines: $out_"; rc=1
 		fi
 		# An answer jq cannot read is reported, and the other scopes are still
 		# swept (set -e would end the sweep at a failed assignment).
 		if out_=$(dvm cache ls --json 2>&1) && caches=$(printf '%s' "$out_" | jq -r '.[]?.key // empty' 2>/dev/null); then
-			for n in $caches; do echo "sweep: removing cache $n in $scope"; dvm cache rm "$n" || rc=1; done
+			for n in $caches; do
+				if dvm cache rm "$n"; then said "removed cache $n in $scope"; else failed "could not remove cache $n in $scope"; rc=1; fi
+			done
 		else
-			echo "sweep: could not list $scope's caches: $out_" >&2; rc=1
+			failed "could not list $scope's caches: $out_"; rc=1
 		fi
-		if [ -n "$prefixes" ] && out_=$(dvm key ls --json 2>&1); then
-			keys=$(printf '%s' "$out_" | jq -r --arg p "$prefixes" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' 2>/dev/null || true)
-			for n in $keys; do echo "sweep: revoking key $n in $scope"; dvm key revoke "$n" || rc=1; done
+		# Keys issued for the run's pools. A driver that issues none, or boxd
+		# to an API key, refuses the listing; those refusals are the ones
+		# live-run.sh's leftovers tolerates, and any other failure fails.
+		if [ -z "$prefixes" ]; then
+			:
+		elif out_=$(dvm key ls --json 2>&1); then
+			if keys=$(jq -r --arg p "$prefixes" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' <<<"$out_" 2>&1); then
+				for n in $keys; do
+					if dvm key revoke "$n"; then said "revoked key $n in $scope"; else failed "could not revoke key $n in $scope"; rc=1; fi
+				done
+			else
+				failed "could not read $scope's keys: $keys: $out_"; rc=1
+			fi
+		elif grep -qiE 'PermissionDenied|permission denied|interactive session|not supported' <<<"$out_"; then
+			said "$driver lists no keys in $scope: $out_"
+		else
+			failed "could not list $scope's keys: $out_"; rc=1
 		fi
 	done <"$file"
+	[ "$rc" != 0 ] || said "every listing answered, and everything found was removed"
 	return "$rc"
 }
+said() { echo "sweep: $*"; printf -- '- %s\n' "$*" >>"$summary"; }
+failed() { echo "sweep: $*" >&2; printf -- '- **Failed:** %s\n' "$*" >>"$summary"; }
 if [ "${2:-}" = sweep ]; then
 	sweep
 	exit
@@ -80,7 +114,6 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
-summary=$out/summary.md
 
 skip() {
 	echo "SKIP live run on $driver: $1"
@@ -218,18 +251,21 @@ done
 
 echo "--- live run"
 rc=0
+# Until live-run.sh returns and its report replaces it, this is what a run
+# cut short (past the step's limit, or cancelled) leaves as its summary.
+printf '# Live run: %s\n\nThe live run started at %s and did not finish: the step ran out of time or the job was cancelled before live-run.sh wrote its report. See the job log; the sweep below removed what it left.\n' \
+	"$driver" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$summary"
 DISCOBOX=./build/discobox DISCO_VM=./build/disco-vm scripts/live-run.sh --driver "$driver" \
 	--egress-narrowed no --harness-check "$harness_check" --evidence "$out/evidence" "${flags[@]}" &
 live=$!
-# A cancelled job's signal goes to the live run, whose own cleanup removes
-# what it made while the server is still up.
+# A signal that reaches this script, as an interrupt does when it is run
+# by hand, goes to the live run, whose own cleanup removes what it made while
+# the server is still up. In CI a cancelled or timed-out step is killed
+# seconds later, too soon for that, and the workflow's sweep step cleans up
+# instead (ADR 26-12-08-246 §4).
 trap 'kill -TERM "$live" 2>/dev/null' INT TERM
 wait "$live" || rc=$?
 if kill -0 "$live" 2>/dev/null; then wait "$live" || rc=$?; fi
 trap - INT TERM
 if [ -s "$out/evidence/report.md" ]; then cp "$out/evidence/report.md" "$summary"; fi
-if [ "$rc" != 0 ]; then
-	echo "--- server.log, last 200 lines"
-	tail -n 200 "$out/server.log" || true
-fi
 exit "$rc"

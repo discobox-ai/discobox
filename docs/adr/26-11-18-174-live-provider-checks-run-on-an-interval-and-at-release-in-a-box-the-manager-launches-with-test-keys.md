@@ -1,7 +1,11 @@
 # 26-11-18-174 — Live provider checks run on an interval and at release, in a box the manager launches with test keys
 
-- **Status**: Accepted (for interval runs, §2's schedule and §§3 to 5
-  superseded by [26-12-08-246](26-12-08-246-interval-live-provider-runs-are-a-daily-github-actions-workflow-with-keys-in-a-main-only-environment.md))
+- **Status**: Accepted (for interval runs, superseded in part by
+  [26-12-08-246](26-12-08-246-interval-live-provider-runs-are-a-daily-github-actions-workflow-with-keys-in-a-main-only-environment.md):
+  §2's schedule by the manager, §3's keys held in the manager's store, §4's
+  validation box and §5's standing issue; §1 is narrowed by
+  `--harness-check no` and the sweep. §3's dedicated test accounts, §5's
+  filing of each new failure, and §6 still hold)
 - **Date**: 2026-11-18
 - Accepted by the owner by merging #1382, 2026-11-19
 - **Replaces** (not an ADR): the remote-drivers plan's

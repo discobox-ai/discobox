@@ -1,12 +1,14 @@
 # 26-12-08-246 — Interval live provider runs are a daily GitHub Actions workflow, with keys in a main-only environment
 
 - **Status**: Accepted (supersedes in part
-  [26-11-18-174](26-11-18-174-live-provider-checks-run-on-an-interval-and-at-release-in-a-box-the-manager-launches-with-test-keys.md):
-  §2's "the manager owns the schedule" for interval runs, and §3's key
-  holding, §4's validation box and §5's standing issue, each for interval
-  runs alone. §1 (the one procedure), §2's release validation and "never on
-  a pull request", §5's intent that each failure becomes an issue, and §6
-  stand)
+  [26-11-18-174](26-11-18-174-live-provider-checks-run-on-an-interval-and-at-release-in-a-box-the-manager-launches-with-test-keys.md),
+  for interval runs alone: §2's "the manager owns the schedule", §3's
+  keys held in the manager's store, §4's validation box, and §5's comment
+  on a standing issue per driver. It narrows §1 for interval runs:
+  `--harness-check no` lets a run pass without the harness row, and the
+  sweep acts on the provider outside `live-run.sh`. §2's release validation
+  and "never on a pull request", §3's keys dedicated to test accounts, §5's
+  filing of each new failure as an issue, and §6 stand)
 - **Date**: 2026-12-08
 - Decided by the owner on the Dec 8, 2026 call, and confirmed in writing the
   same day: he reverses 26-11-18-174's rejection of GitHub Actions secrets.
@@ -36,9 +38,10 @@ failure the automation that watches CI turns into an issue.
 
 `.github/workflows/live-providers.yml` runs once a day on a schedule, and
 by hand (`workflow_dispatch`), against the head of `main`; a run by hand of
-another branch is skipped. It has one job per driver, each one Taskfile
-target, `ci:live-run DRIVER=<driver>`
-(`scripts/live-run-ci.sh`), as every CI job is one target (ADR 0066 §1).
+another branch is skipped. It has one job per driver, whose work is the
+Taskfile target `ci:live-run DRIVER=<driver>` (`scripts/live-run-ci.sh`),
+with two steps after it: the sweep (`ci:live-run:sweep`, after a failed or
+cancelled run, §4) and the summary.
 The job builds the commit's server, CLI, disco-vm and bundles, starts its
 own server on a Unix socket, runs §1's procedure (`scripts/live-run.sh`),
 and keeps the evidence as an artifact. The report's table goes to the
@@ -89,7 +92,7 @@ those scopes (`scripts/live-run-ci.sh DRIVER sweep`).
   on a command line. What bounds a leaked key is its test account.
 - The repository is public, so a run's artifacts are too. Only the report
   and the evidence are uploaded; the server and build logs stay on the
-  runner, and a failed run prints the server log's tail to the job log,
+  runner, and the sweep step prints the server log's tail to the job log,
   where GitHub masks the secrets.
 - Release validation is unchanged: the manager's validation box, as
   26-11-18-174 §§3 to 5 say.
