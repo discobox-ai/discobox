@@ -334,3 +334,14 @@
   on the built-in image). A first cut counted the fields set and let
   `{"user":{"name":""}}` past the default account onto root (ADR
   26-11-19-859). Convert with `SandboxUserFields.User` and ask `Named`.
+
+## A member's create
+
+- **`MemberCreate` is decided by exclusion: a new principal type that
+  records a `CreatedByUserID` is a member until it is excluded.** It grants
+  the `snapshot:warm-create` scope (ADR 26-11-23-564 §2). A sandbox
+  principal is excluded by `CreatedBySandboxID`, an external workload by
+  `auth.WorkloadUserPrefix`. When a change adds a principal that can create
+  a box, decide in it whether that principal is a member, and pin it in
+  `TestOnlyAUsersCreateIsAMembers`. Why: OIDC workloads (64bd24372) were
+  members by default until #2240's rebase caught it.

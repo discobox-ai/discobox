@@ -159,7 +159,7 @@ func (r *DockerSandboxRuntime) buildSnapshot(ctx context.Context, plan snapshotP
 	if _, err := r.client.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove an earlier build container: %w", err)
 	}
-	data, agent, err := r.prepareSnapshotBuild(ctx, plan)
+	data, agent, err := r.prepareSnapshotBuild(ctx, plan, plan.buildID(), nil, nil)
 	if err != nil {
 		return err
 	}
@@ -195,7 +195,7 @@ func (r *DockerSandboxRuntime) buildSnapshot(ctx context.Context, plan snapshotP
 	if _, err := r.client.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("start the build container: %w", err)
 	}
-	if err := runSnapshotCommand(ctx, provisioner.ContainerGuest{Client: r.client, Container: created.ID, Stdin: true}, agent, plan.Pins, data); err != nil {
+	if err := runSnapshotCommand(ctx, provisioner.ContainerGuest{Client: r.client, Container: created.ID, Stdin: true}, agent, plan.Pins, data, false); err != nil {
 		return err
 	}
 	// Stopped in order, so what it wrote is on its filesystem whole: the

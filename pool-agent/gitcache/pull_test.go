@@ -2,6 +2,7 @@ package gitcache
 
 import (
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -72,6 +73,9 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	if got := resolve(t.Context(), path, namespaceRef(Namespace("sbx-one", "primary"), "refs/heads/main")); got != commit {
 		t.Fatalf("branch=%s", got)
 	}
+	if got := resolve(t.Context(), path, remoteHead); got != commit {
+		t.Fatalf("recorded remote HEAD = %q, want %s", got, commit)
+	}
 	if refs, err := git(t.Context(), path, nil, nil, "for-each-ref", "--format=%(refname)", "refs/discobox-pulls/"); err != nil || refs != "" {
 		t.Fatalf("pull left its own refs behind: %q, %v", refs, err)
 	}
@@ -117,6 +121,7 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	if err != nil || result.Status != sourcecache.NeedsCredential {
 		t.Fatalf("private pull: %+v, %v", result, err)
 	}
+	w.git("push", remote, secret+":refs/heads/main")
 	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("lent pull: %+v, %v", result, err)
@@ -131,6 +136,23 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-three", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil)
 	if err != nil || result.Status != sourcecache.NeedsCredential {
 		t.Fatalf("later anonymous pull retained credential: %+v, %v", result, err)
+	}
+	server.Close()
+	if got, err := store.DefaultTip(t.Context(), path); err != nil || got != secret {
+		t.Fatalf("private remote HEAD = %q, %v, want %s", got, err, secret)
+	}
+	if !store.DeliveryCovers(t.Context(), path, "sbx-two", "primary", secret) {
+		t.Fatal("the authenticated delivery does not cover the fetched default tip")
+	}
+	_, unpin, err := store.PinWarm(t.Context(), key, "snapshot_private", secret)
+	if err != nil {
+		t.Fatalf("pin private commit with upstream offline: %v", err)
+	}
+	if err := unpin(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.PinWarm(t.Context(), key, "snapshot_missing", strings.Repeat("a", 40)); !errors.Is(err, ErrWarmCommitMissing) {
+		t.Fatalf("pin missing warm commit: %v, want ErrWarmCommitMissing", err)
 	}
 }
 

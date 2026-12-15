@@ -66,6 +66,10 @@ const (
 	// path.
 	ScopeStatusRead    = "status:read"
 	ScopeInventoryRead = "inventory:read"
+	// ScopeWarmCreate marks a sandbox create the control plane made for a
+	// project member, never for a sandbox principal: only such a create may
+	// start from a repository warm image (ADR 26-11-23-564 §2).
+	ScopeWarmCreate = "snapshot:warm-create"
 
 	TokenTTL  = 15 * time.Minute
 	ClockSkew = 5 * time.Minute

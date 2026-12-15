@@ -273,7 +273,7 @@ type proxyTestRuntime struct {
 func newProxyTestRuntime(t *testing.T, baseURL *url.URL) proxyTestRuntime {
 	t.Helper()
 	runtime := sandboxruntime.NewMemorySandboxRuntime()
-	if _, err := runtime.CreateSandbox(t.Context(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtime.CreateSandbox(t.Context(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatal(err)
 	}
 	return proxyTestRuntime{MemorySandboxRuntime: runtime, baseURL: baseURL}

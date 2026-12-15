@@ -184,13 +184,14 @@ func TestStateIngestCarriesWhatABoxStartedFrom(t *testing.T) {
 			{SandboxId: "sbx_1", State: serverapi.PoolSandboxStateStateRunning, StartedFrom: serverapi.NewOptPoolSandboxStartedFrom(serverapi.PoolSandboxStartedFrom{From: serverapi.PoolSandboxStartedFromFromSnapshot, Snapshot: serverapi.NewOptString("k1")})},
 			{SandboxId: "sbx_2", State: serverapi.PoolSandboxStateStateRunning, StartedFrom: serverapi.NewOptPoolSandboxStartedFrom(serverapi.PoolSandboxStartedFrom{From: serverapi.PoolSandboxStartedFromFromBase})},
 			{SandboxId: "sbx_3", State: serverapi.PoolSandboxStateStateStopped},
+			{SandboxId: "sbx_4", State: serverapi.PoolSandboxStateStateRunning, StartedFrom: serverapi.NewOptPoolSandboxStartedFrom(serverapi.PoolSandboxStartedFrom{From: serverapi.PoolSandboxStartedFromFromWarm, Warm: serverapi.NewOptString("w1"), Commit: serverapi.NewOptString("c1")})},
 		},
 	})
 	if err != nil {
 		t.Fatalf("report states: %v", err)
 	}
-	if len(reporter.states) != 3 {
-		t.Fatalf("handed on %d states, want 3", len(reporter.states))
+	if len(reporter.states) != 4 {
+		t.Fatalf("handed on %d states, want 4", len(reporter.states))
 	}
 	var fromSnapshot, fromBase serverapi.SandboxStartedFrom
 	if err := fromSnapshot.UnmarshalJSON(reporter.states[0].StartedFrom); err != nil || fromSnapshot.From != serverapi.SandboxStartedFromFromSnapshot || fromSnapshot.Snapshot.Or("") != "k1" {
@@ -201,6 +202,12 @@ func TestStateIngestCarriesWhatABoxStartedFrom(t *testing.T) {
 	}
 	if reporter.states[2].StartedFrom != nil {
 		t.Errorf("sbx_3, which said nothing, stored %s", reporter.states[2].StartedFrom)
+	}
+	// Every field crosses: a field added to the agent's shape and not copied
+	// would be dropped here.
+	var fromWarm serverapi.SandboxStartedFrom
+	if err := fromWarm.UnmarshalJSON(reporter.states[3].StartedFrom); err != nil || fromWarm.From != serverapi.SandboxStartedFromFromWarm || fromWarm.Warm.Or("") != "w1" || fromWarm.Commit.Or("") != "c1" {
+		t.Errorf("sbx_4 stored %s (%v), want the warm image w1 at c1", reporter.states[3].StartedFrom, err)
 	}
 }
 

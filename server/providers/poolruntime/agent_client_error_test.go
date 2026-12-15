@@ -198,7 +198,7 @@ func TestEnsureRunningStartsTheSandboxAndMapsItsRefusals(t *testing.T) {
 		t.Fatalf("ensure of a sandbox the pool does not hold = %v, want ErrNotFound", err)
 	}
 
-	if _, err := runtimeProvider.runtime.CreateSandbox(ctx, &poolapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtimeProvider.runtime.CreateSandbox(ctx, &poolapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
 	if err := runtimeProvider.runtime.StopSandbox(ctx, "sandbox-1", &poolapimodel.PoolSandboxOperationRequest{}); err != nil {
@@ -252,7 +252,7 @@ func TestExplicitStartWaitsForOldAgentRouteWithoutSendingUnfenced(t *testing.T) 
 		t.Fatalf("starting agent: %v", err)
 	}
 	runtimeProvider.baseURL, runtimeProvider.client = newURL, newClient
-	if _, err := runtimeProvider.runtime.CreateSandbox(ctx, &poolapimodel.PoolSandboxCreateRequest{SandboxId: ref.SandboxID}); err != nil {
+	if _, err := runtimeProvider.runtime.CreateSandbox(ctx, &poolapimodel.PoolSandboxCreateRequest{SandboxId: ref.SandboxID}, false); err != nil {
 		t.Fatal(err)
 	}
 	runtimeProvider.runtime.AuthorizeStart = func(context.Context, string, int64) error { return nil }

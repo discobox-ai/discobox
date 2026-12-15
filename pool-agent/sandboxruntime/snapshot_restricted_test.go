@@ -200,7 +200,7 @@ func TestAMachinePoolMakesARestrictedBoxFromItsPlansSnapshot(t *testing.T) {
 	req := restrictedCreate(machineSnapshotCreate("sbx_1"))
 	key := machineSnapshotKey(t, f, req)
 
-	_, err := r.CreateSandbox(ctx, req)
+	_, err := r.CreateSandbox(ctx, req, false)
 	if !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("a restricted create with no snapshot = %v, want a pending answer", err)
 	}
@@ -211,7 +211,7 @@ func TestAMachinePoolMakesARestrictedBoxFromItsPlansSnapshot(t *testing.T) {
 	}
 	waitForSnapshotBuilds(t, r)
 
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatalf("the create once the snapshot is built = %v", err)
 	}
 	record, _, err := r.readMachineRecord("sbx_1")
@@ -226,7 +226,7 @@ func TestAMachinePoolThatCannotCommitSaysWhyARestrictedBoxIsFresh(t *testing.T) 
 	f := newMachineFixture(t, json.RawMessage(`{"noCommit":true}`))
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, restrictedCreate(machineSnapshotCreate("sbx_1"))); err != nil {
+	if _, err := r.CreateSandbox(ctx, restrictedCreate(machineSnapshotCreate("sbx_1")), false); err != nil {
 		t.Fatal(err)
 	}
 	sb, err := r.GetSandbox(ctx, "sbx_1")
@@ -253,7 +253,7 @@ func TestUnarchivingARestrictedBoxDoesNotWaitForItsSnapshot(t *testing.T) {
 	if err := r.dropSnapshot(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	sb, err := r.CreateSandbox(ctx, req)
+	sb, err := r.CreateSandbox(ctx, req, false)
 	if err != nil {
 		t.Fatalf("unarchive with no snapshot of its plan = %v, want the machine rebuilt", err)
 	}
@@ -295,7 +295,7 @@ func TestAWaitingCreateOnAnExistingMachineWritesNothing(t *testing.T) {
 	if err := r.AwaitSnapshot(ctx, req); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("AwaitSnapshot = %v, want a pending answer", err)
 	}
-	if _, err := r.CreateSandbox(ctx, req); !errors.Is(err, ErrSnapshotPending) {
+	if _, err := r.CreateSandbox(ctx, req, false); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("a spec change on a restricted machine with no snapshot = %v, want a pending answer", err)
 	}
 	// Every start reads its pins from the asset record, so a waiting create
@@ -381,7 +381,7 @@ func TestAWaitingCreateThatWouldReplaceAContainerKeepsItsBundleRecord(t *testing
 	if err := r.AwaitSnapshot(context.Background(), req); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("AwaitSnapshot = %v, want a pending answer", err)
 	}
-	if _, err := r.CreateSandbox(context.Background(), req); !errors.Is(err, ErrSnapshotPending) {
+	if _, err := r.CreateSandbox(context.Background(), req, false); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("CreateSandbox = %v, want a pending answer", err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -434,7 +434,7 @@ func TestAResumeOfARestrictedMachineDoesNotWaitForItsSnapshot(t *testing.T) {
 	if err := r.AwaitSnapshot(ctx, req); err != nil {
 		t.Fatalf("AwaitSnapshot of a create of the machine's own spec = %v, want none", err)
 	}
-	if _, err := r.CreateSandbox(ctx, req); errors.Is(err, ErrSnapshotPending) {
+	if _, err := r.CreateSandbox(ctx, req, false); errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("a resume of a restricted machine waited for a snapshot: %v", err)
 	}
 	waitForSnapshotBuilds(t, r)

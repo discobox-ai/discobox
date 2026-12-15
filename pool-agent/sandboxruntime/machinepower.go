@@ -430,10 +430,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if r.isArchived(sandboxID) {
 		return ErrArchived
 	}
-	sb, err := r.powerTarget(ctx, sandboxID)
-	if err != nil {
-		return err
-	}
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
 		return err
@@ -443,6 +439,39 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	}
 	if record.GuestRepairNeeded {
 		return errors.New(guestRepairMessage(sandboxID))
+	}
+	if record.WarmReplacement != nil {
+		slog.InfoContext(ctx, "finishing a sandbox machine's warm replacement", "sandboxId", sandboxID, "from", record.WarmReplacement.Name)
+		if err := r.finishWarmReplacement(ctx, sandboxID, *record.WarmReplacement); err != nil {
+			return err
+		}
+		return r.startLocked(ctx, sandboxID, wake)
+	}
+	sb, err := r.powerTarget(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	if !record.Started && !record.NewRoot && record.WarmIntent != nil && sb.Status != StatusRunning && sb.Status != StatusPaused && sb.Status != StatusSuspended {
+		// The warm choice comes before the start's own log below, and can
+		// wait for the box's delivery and remake its machine: it says what
+		// it chose, and how long that took.
+		chose := time.Now()
+		warm, release, why := r.warmFor(ctx, sandboxID, record.WarmIntent)
+		if warm.Name == "" {
+			slog.InfoContext(ctx, "starting a sandbox machine without a warm image", "sandboxId", sandboxID, "why", why, "took", time.Since(chose).Round(time.Millisecond))
+		}
+		if warm.Name != "" {
+			key := warm.Plan.key()
+			slog.InfoContext(ctx, "starting a sandbox machine from a warm image", "sandboxId", sandboxID, "image", warm.Name, "warm", key, "commit", warm.Commit, "took", time.Since(chose).Round(time.Millisecond))
+			replacement := warmReplacement{Name: warm.Name, Snapshot: warm.Plan.Snapshot.Key(), Warm: key, Commit: warm.Commit}
+			err = r.replaceWarmRoot(ctx, sandboxID, record, replacement)
+			release()
+			if err != nil {
+				return err
+			}
+			return r.startLocked(ctx, sandboxID, wake)
+		}
+		release()
 	}
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
@@ -609,7 +638,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// by a fresh one, and blames nothing, since the box has run and its
 	// volume, which its agent reads at boot, is its own to break.
 	fromSnapshot := record.Snapshot != "" && !r.snapshotProven(sandboxID)
-	firstFromSnapshot := fromSnapshot && !record.Started
+	firstStart := !record.Started
+	firstFromSnapshot := fromSnapshot && firstStart
 	rootFromSnapshot := fromSnapshot && record.Started && r.keepsDataOnVolume(inst, record)
 	r.publishSandboxPhase(ctx, sandboxID, PhaseStartingContainer)
 	if !running {
@@ -671,6 +701,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if err := r.finishBoot(ctx, sandboxID, boot, bootWake); err != nil {
 		if ctx.Err() == nil && errors.Is(err, errAgentNeverUp) {
 			switch {
+			case record.Warm != "" && !r.snapshotProven(sandboxID) && firstStart:
+				return r.remakeFromFailedWarm(ctx, sandboxID, record, err, wake)
 			case firstFromSnapshot:
 				return r.remakeFresh(ctx, sandboxID, record.Snapshot, err, wake)
 			case rootFromSnapshot:
@@ -836,7 +868,7 @@ func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key 
 	if err := r.recordSnapshotFailure(key, time.Now(), reason, plan); err != nil {
 		slog.WarnContext(ctx, "record a snapshot whose sandbox did not come up", "snapshot", snapshotMachineName(key), "error", err)
 	}
-	if err := r.remakeMachine(ctx, sandboxID); err != nil {
+	if err := r.remakeMachine(ctx, sandboxID, "", StartedFrom{}); err != nil {
 		return errors.Join(cause, err)
 	}
 	return r.startLocked(ctx, sandboxID, wake)

@@ -128,7 +128,7 @@ func TestAMachineImportsAContainersTreeAtItsFirstPlacement(t *testing.T) {
 			}
 		}
 	}
-	sb, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID))
+	sb, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestAnImportedTreeOutlivesACreateThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.driver.inPlaceFailures.Store(1)
-	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err == nil {
+	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID), false); err == nil {
 		t.Fatal("a create whose apply failed succeeded")
 	}
 	if staged, err := r.importedTreeStaged(sandboxID); err != nil || !staged {
@@ -246,7 +246,7 @@ func TestAnImportedTreeOutlivesACreateThatFails(t *testing.T) {
 	if err := r.destroyMachine(ctx, inst.Name); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err = f.owner.Instance(ctx, "sbx-importfail")
@@ -271,7 +271,7 @@ func TestAMachinePoolRefusesAnImportOfASandboxItHolds(t *testing.T) {
 	requirePOSIXHost(t)
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_held")); err != nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_held"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.runtime.ImportTree(ctx, "sbx_held", importedBox(t)); !errors.Is(err, ErrTreeExists) {
@@ -302,7 +302,7 @@ func TestAnImportedSourceUnderALinkInTheTreesDataIsRefused(t *testing.T) {
 	if err := r.ImportTree(ctx, sandboxID, tree); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.CreateSandbox(ctx, req)
+	_, err := r.CreateSandbox(ctx, req, false)
 	if err == nil || !strings.Contains(err.Error(), "holds a link") {
 		t.Fatalf("create = %v, want the link refused", err)
 	}
@@ -330,7 +330,7 @@ func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) 
 	// in time: the start fails with the machine running.
 	r.agentReadyTimeout = 2 * time.Second
 	f.agents.healthzHeld = make(chan struct{})
-	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err == nil {
+	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID), false); err == nil {
 		t.Fatal("a create whose agent never answered succeeded")
 	}
 	close(f.agents.healthzHeld)
@@ -395,7 +395,7 @@ func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) 
 	// finishes the new root, keeping its volume.
 	req := machineImportCreate(sandboxID)
 	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	if f.driver.upgrades != 1 {
