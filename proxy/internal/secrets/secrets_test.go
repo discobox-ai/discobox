@@ -851,6 +851,70 @@ func TestPreviousValueAvailableAfterRotation(t *testing.T) {
 	}
 }
 
+func TestDeniedValueIsNotKeptAsPrevious(t *testing.T) {
+	base := time.Unix(1000, 0)
+	now := base
+	var calls atomic.Int64
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		if calls.Add(1) == 1 {
+			return ResolveResult{Value: "v1", ExpiresAt: base.Add(time.Hour)}, nil
+		}
+		return ResolveResult{}, ErrDenied
+	}}
+	sw := New(resolver, Config{
+		Sentinels:       map[string][]string{"sandbox-1": {"SENTINEL"}},
+		RefreshInterval: 30 * time.Second,
+	})
+	sw.now = func() time.Time { return now }
+
+	swapAuth(t, sw, "sandbox-1", "SENTINEL")
+	now = base.Add(31 * time.Second)
+	swapAuth(t, sw, "sandbox-1", "SENTINEL") // triggers a refresh that is denied
+	waitFor(t, func() bool {
+		v, swapped := swapAuth(t, sw, "sandbox-1", "SENTINEL")
+		return !swapped && v == "Bearer SENTINEL"
+	})
+
+	if got, ok := applyPrevious(t, sw, "sandbox-1", "SENTINEL"); ok {
+		t.Fatalf("ApplyPrevious substituted %q after a denial, want nothing", got)
+	}
+}
+
+// A denial also drops the value an earlier rotation displaced. This runs the
+// 401 retry's own order: Invalidate, the fresh resolve (denied), then
+// ApplyPrevious. The denial finds no cached value to replace, and the
+// displaced one must go all the same.
+func TestDenialDropsPreviousFromRotation(t *testing.T) {
+	now := time.Unix(1000, 0)
+	value := "FIRST"
+	var deny bool
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		if deny {
+			return ResolveResult{}, ErrDenied
+		}
+		return ResolveResult{Value: value, ExpiresAt: now.Add(30 * time.Second)}, nil
+	}}
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {"SENTINEL"}}})
+	sw.now = func() time.Time { return now }
+
+	swapAuth(t, sw, "sandbox-1", "SENTINEL")
+	now = now.Add(time.Minute)
+	value = "SECOND"
+	swapAuth(t, sw, "sandbox-1", "SENTINEL")
+	if got, ok := applyPrevious(t, sw, "sandbox-1", "SENTINEL"); !ok || got != "Bearer FIRST" {
+		t.Fatalf("ApplyPrevious after rotation = %q (swapped %v), want the displaced value", got, ok)
+	}
+
+	sw.Invalidate("sandbox-1", "api.example.com")
+	deny = true
+	if got, swapped := swapAuth(t, sw, "sandbox-1", "SENTINEL"); swapped || got != "Bearer SENTINEL" {
+		t.Fatalf("Authorization after denial = %q (swapped %v), want the sentinel left in place", got, swapped)
+	}
+	if got, ok := applyPrevious(t, sw, "sandbox-1", "SENTINEL"); ok {
+		t.Fatalf("ApplyPrevious substituted %q after a denial, want nothing", got)
+	}
+}
+
 // Invalidate drops the cached value so the next use resolves again.
 func TestInvalidateForcesReresolve(t *testing.T) {
 	now := time.Unix(1000, 0)
