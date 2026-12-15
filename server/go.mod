@@ -178,7 +178,7 @@ require (
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/dominikbraun/graph v0.23.0 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect
-	github.com/elazarl/goproxy v1.9.0 // indirect
+	github.com/elazarl/goproxy v1.9.5 // indirect
 	github.com/elliotchance/orderedmap/v3 v3.1.1 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.39.0 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
@@ -459,15 +459,13 @@ replace github.com/charmbracelet/x/ansi => github.com/discobox-ai/charm-x/ansi v
 // Connect waits on the framework alone (#1336, discobox-ai/vz#2).
 replace github.com/Code-Hex/vz/v3 => github.com/discobox-ai/vz/v3 v3.7.2-0.20261118003130-15c923a99801
 
-// goproxy drops the bytes a client sends in the same write as an upgrade
-// request, hanging both ends, and finalizes a response whose upstream body
-// failed part way, so the client takes a prefix for the whole body; see the
-// root go.mod for the detail. Repeated here
-// because a replace only applies to the main module, and this module builds
-// proxy itself.
+// goproxy finalizes a response whose upstream body failed part way, so the
+// client takes a prefix for the whole body; see the root go.mod for the detail.
+// Repeated here because a replace only applies to the main module, and this
+// module builds proxy itself.
 //
-// Drop this with the one in the root go.mod, once an upstream release fixes all
-// of it (elazarl/goproxy#805 covers only the MITM half of the first).
-replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7
+// Drop this with the one in the root go.mod, once an upstream release aborts
+// such a response (#1247).
+replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261215040333-7ca4a9c89382
 
 replace github.com/charmbracelet/ultraviolet => github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4

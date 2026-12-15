@@ -13,7 +13,7 @@ require (
 	github.com/discobox-ai/iroh-go v0.4.0
 	github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c
 	github.com/ebitengine/purego v0.11.1
-	github.com/elazarl/goproxy v1.9.0
+	github.com/elazarl/goproxy v1.9.5
 	github.com/go-faster/errors v0.7.1
 	github.com/go-faster/jx v1.2.0
 	github.com/hashicorp/yamux v0.1.2
@@ -376,27 +376,16 @@ tool (
 
 replace github.com/charmbracelet/x/ansi => github.com/discobox-ai/charm-x/ansi v0.11.9-0.20260926040046-9d904b1c7255
 
-// goproxy drops the bytes a client sends in the same write as an upgrade
-// request: net/http has already read them into the request parser's buffer, and
-// both of its websocket relays then read the raw connection, so the origin waits
-// for a frame that never arrives and the client waits for the reply. It hung
-// this repository's CI for the full ten minute test timeout. The fork forwards
-// the buffered bytes on both paths.
+// goproxy finalizes a response whose upstream body fails part way where
+// httputil.ReverseProxy aborts it: over plain HTTP it writes the last chunk, and
+// over the HTTP/2 MITM it ends the stream, so a sandbox read a revoked files
+// download through the gate as a complete, shorter file (#655). The fork is
+// upstream v1.9.5 with that one fix on top.
 //
-// It also aborts a response whose upstream body fails part way, as
-// httputil.ReverseProxy does, where goproxy finalized it: over plain HTTP it
-// wrote the last chunk, and over the HTTP/2 MITM it ended the stream, so a
-// sandbox read a revoked files download through the gate as a complete, shorter
-// file (#655). proxy's TestHTTPProxyGateUpstreamBodyFailureIsAnIncompleteTransfer
-// says whether a goproxy without it is safe, and #1247 tracks offering it upstream.
-//
-// The fork also relays validated HTTP/1.1 application upgrades (#2110).
-//
-// Drop this once an upstream release fixes all of it: elazarl/goproxy#805 covers
-// the MITM path in https.go of the first, and the plain HTTP path this proxy uses
-// — hijackConnection in websocket.go — is untouched by it. discobox-ai/discobox#25
-// tracks that, and proxy's TestHTTPProxyUpgradeEarlyClientBytes is what says
-// whether it is safe.
-replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7
+// Drop this once an upstream release aborts such a response too. #1247 tracks
+// offering it upstream, and proxy's
+// TestHTTPProxyGateUpstreamBodyFailureIsAnIncompleteTransfer says whether a
+// goproxy without it is safe.
+replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261215040333-7ca4a9c89382
 
 replace github.com/charmbracelet/ultraviolet => github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4
