@@ -2333,11 +2333,18 @@ func TestProxyRefusesAPortNotWrittenAsItsNumber(t *testing.T) {
 	for _, raw := range []string{
 		"GET /user HTTP/1.1\r\nHost: github.example.test:0443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
 		"GET /user HTTP/1.1\r\nHost: github.example.test:\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
-		"GET /user HTTP/1.1\r\nHost: github.example.test:+443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
 		"GET http://github.example.test:0443/user HTTP/1.1\r\nHost: github.example.test\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
 	} {
-		expectRefusedInTunnel(t, openTunnel(ctx, t, addr, material, "github.example.test:443"), http.MethodGet, raw)
+		conn := openTunnel(ctx, t, addr, material, "github.example.test:443")
+		x := tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
+		if status, _ := x.do(t, http.MethodGet, raw); status != http.StatusBadRequest {
+			t.Errorf("%q in a tunnel to :443 = %d, want 400", raw, status)
+		}
 	}
+	// A Host port goproxy cannot parse never reaches the handler: goproxy
+	// closes the tunnel on it, and no row is written.
+	expectRefusedInTunnel(t, openTunnel(ctx, t, addr, material, "github.example.test:443"), http.MethodGet,
+		"GET /user HTTP/1.1\r\nHost: github.example.test:+443\r\nAuthorization: Bearer "+sentinel+"\r\n\r\n")
 	// Over HTTP/2 the authority is the :authority pseudo-header, which goproxy
 	// makes the request's URL host and Host before the same handler.
 	tunnel := openTunnel(ctx, t, addr, material, "github.example.test:443")
