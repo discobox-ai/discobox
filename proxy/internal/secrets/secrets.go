@@ -1190,7 +1190,14 @@ func (s *Swapper) store(key cacheKey, entry cacheEntry) {
 		s.mu.Unlock()
 		return
 	}
-	if old, ok := s.cache[key]; ok && !old.denied && old.value != "" && old.value != entry.value && !st.replaced(key.clientID, key.sentinel, old.generation) {
+	switch old, ok := s.cache[key]; {
+	case entry.denied:
+		// A denial is authoritative, not a rotation: the control plane has
+		// revoked this sentinel for this host, so no value of it, current or
+		// displaced, may go out on a retry. Invalidate empties the cache but
+		// keeps previous, so the denial drops it whatever the cache held.
+		delete(s.previous, key)
+	case ok && !old.denied && old.value != "" && old.value != entry.value && !st.replaced(key.clientID, key.sentinel, old.generation):
 		s.previous[key] = previousValue{value: old.value, secretID: old.secretID, generation: old.generation, until: s.now().Add(previousValueGrace)}
 	}
 	s.cache[key] = entry
