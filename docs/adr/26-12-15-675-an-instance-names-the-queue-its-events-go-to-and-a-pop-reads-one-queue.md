@@ -90,19 +90,28 @@ discobox-monitor enable <monitor> [--name N] [--queue Q] [--update] [-o k=v]...
 - The enabled file gains a `queue` field, written only for a named queue.
   An absent field is the default queue, so every enabled file written
   before this change means what it meant.
-- The runner reads its instance from the file before each run, as it does
-  for options (375 §2), and queues each event to that instance's queue. Its
-  own `monitor.failed`, `monitor.recovered` and `monitor.dropped` events go
-  to the same queue. A failure reaches the session that consumes the
-  instance.
+- The runner reads the instance's queue from its enabled file each time it
+  queues an event, and queues the event there. A polling run and a
+  streaming run alike pick up a move at their next event, so a move never
+  waits for a run to end. A streaming run, such as the `file` built-in,
+  can last until the box stops. The runner's own `monitor.failed`,
+  `monitor.recovered` and `monitor.dropped` events go to the same queue, so
+  a failure reaches the session that consumes the instance.
+- A move does not restart a run. Two files of one instance that differ
+  only in `queue` run it the same way (`Instance.sameRun` compares path,
+  workdir and options, and not the queue). Restarting a streaming run
+  would make a `tail` replay or skip lines, and a queue move changes where
+  events go, not what the monitor watches.
 - The pending cap and keyed replacement stay per instance. An instance is on
   one queue at a time, so they count within that queue.
 - `enable` of the same monitor and options under an existing name, but on
   another queue, is refused without `--update`, as other options are.
 - `enable --update --queue Q` moves the instance to `Q`, keeping its ID and
-  state. Events it already queued stay in the old queue: `enable` says how
-  many, and the `pop` command that takes them, as `disable` does for an
-  instance's leftover events.
+  state. Events it already queued stay in the old queue. An event the
+  runner was queuing as the file changed may still land there too, because
+  it read the old queue just before. So `enable` prints the `pop` command
+  that takes them (`pop --queue <old> --name <instance>`) and no count,
+  since a count printed at that moment could already be short by one.
 - `enable --update` without `--queue` keeps the instance's queue. The
   options given replace the old ones whole (375 §2), but the queue is not an
   option. It says which session consumes the instance, and a session that
@@ -147,6 +156,12 @@ An event in the default queue keeps its id, `e17`. An event in a named queue
 is `<queue>/e<N>`, for example `chat/e3`. The file in the queue's
 directories is still `e<N>.json`, and `<N>` comes from that queue's own
 files and `.seq` as today.
+
+The `id` stored in an event's file stays queue-local, `e3`. File names and
+the id sequence are built from it (`Queue.path`, `highestID`), and an event
+file does not move between queues. The CLI adds the queue's name when it
+prints an id or writes a `--json` line, and strips it when `read` is given
+one.
 
 `read <id>` takes either form and needs no `--queue`. The id says which
 queue's `pending/` and `read/` to look in. Ids are unique in the box without
