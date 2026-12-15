@@ -57,6 +57,10 @@ const (
 	// maxTicketFilters the data ticket filters it asks for there.
 	maxAttach        = 64
 	maxTicketFilters = 8
+	// maxResolveQueries and maxResolveKinds bound one target.resolve: each
+	// query is matched against every box, and passed on to a box.
+	maxResolveQueries = 64
+	maxResolveKinds   = 8
 	// writeWait is how long a client may take to read one message before
 	// its connection is dropped.
 	writeWait = 30 * time.Second

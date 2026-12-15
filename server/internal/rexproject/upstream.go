@@ -95,6 +95,9 @@ type reply struct {
 	err     *rpcError
 }
 
+// errStopped is connect refused because close ended the upstream.
+var errStopped = errors.New("the client's connection to the discobox ended")
+
 var errBoxGone = failure("internal", http.StatusBadGateway, "the discobox's Rex connection dropped; the call may or may not have run")
 
 func newUpstream(c *client, box Box) *upstream {
@@ -205,6 +208,9 @@ func (u *upstream) write(method string, payload json.RawMessage, w waiter) *rpcE
 func (u *upstream) connect(start bool) error {
 	u.dial.Lock()
 	defer u.dial.Unlock()
+	if u.isStopped() {
+		return errStopped
+	}
 	u.mu.Lock()
 	up, token := u.conn != nil, u.token
 	u.mu.Unlock()
@@ -213,31 +219,47 @@ func (u *upstream) connect(start bool) error {
 	}
 	// The dial, and the sandbox lease it takes, are under the connection's
 	// own life, not the client's: one made under the client's is cut when
-	// the client ends, before close sends its frame.
-	ctx, err := u.c.actAs(u.ctx)
+	// the client ends, before close sends its frame. Its own context is
+	// canceled should close stop the upstream while the dial runs, before
+	// the box's rex has a client to keep; past the dial, a connection this
+	// is still making is this to close (close waits for it), with its frame
+	// once rex has its hello.
+	life, err := u.c.actAs(u.ctx)
 	if err != nil {
 		return accessError{err}
 	}
+	ctx, cancel := context.WithCancel(life)
+	dialed := make(chan struct{})
+	go func() {
+		select {
+		case <-u.stop:
+			cancel()
+		case <-dialed:
+		}
+	}()
 	conn, release, err := u.c.e.boxes.Dial(ctx, u.c.caller.projectID, u.box.ID, rexrelay.ControlPath, []string{rexrelay.ControlProtocol}, start)
+	close(dialed)
 	if err != nil {
+		cancel()
 		return err
 	}
+	done := func() { release(); cancel() }
 	welcome, err := hello(ctx, conn, token)
 	if err != nil {
 		_ = conn.CloseNow()
-		release()
+		done()
 		return err
 	}
 	u.mu.Lock()
 	if u.isStopped() {
-		// close ended the upstream while this dialed: it took no connection
-		// to close, so this one is closed here.
+		// close stopped the upstream while this made the connection: it
+		// took none to close, so this one is closed here.
 		u.mu.Unlock()
 		_ = conn.Close(websocket.StatusNormalClosure, "")
-		release()
-		return errors.New("the client's connection to the discobox ended")
+		done()
+		return errStopped
 	}
-	u.conn, u.release = conn, release
+	u.conn, u.release = conn, done
 	u.boxClient, u.token = welcome.Client.ID, welcome.Client.ReconnectToken
 	u.mu.Unlock()
 	go u.read(conn)
@@ -298,7 +320,9 @@ func unreached(box Box, err error) *rpcError {
 }
 
 // callRaw is call on the connection as it is, which connect uses while it
-// makes it.
+// makes it. It waits on the connection's life, not the client's: a client
+// that ends while connect waits here leaves the connection to close, which
+// sends its frame, rather than to connect's discard, which would drop it.
 func (u *upstream) callRaw(method string, payload any) (json.RawMessage, *rpcError) {
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -313,7 +337,7 @@ func (u *upstream) callRaw(method string, payload any) (json.RawMessage, *rpcErr
 		return r.payload, r.err
 	case <-time.After(callWait):
 		return nil, failure("timeout", http.StatusGatewayTimeout, "the discobox's Rex server did not answer")
-	case <-u.c.ctx.Done():
+	case <-u.ctx.Done():
 		return nil, errBoxGone
 	}
 }
@@ -467,10 +491,12 @@ func (u *upstream) lost(conn *websocket.Conn, cause error) {
 // discard ends a connection to the box: every request waiting on it is
 // answered as gone. It reports whether the client was attached to the
 // box's session on it, whether connect had finished making it, and false
-// when conn is no longer the upstream's.
+// when conn is no longer the upstream's, or close has stopped the upstream.
 func (u *upstream) discard(conn *websocket.Conn) (attached, established, ok bool) {
 	u.mu.Lock()
-	if u.conn != conn {
+	if u.conn != conn || u.isStopped() {
+		// Another connection's, or close's: close, which has stopped the
+		// upstream before it takes the connection, ends it with its frame.
 		u.mu.Unlock()
 		return false, false, false
 	}
@@ -626,6 +652,11 @@ func (u *upstream) close() {
 		defer u.cancel()
 		if conn != nil {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
+		} else {
+			// A connect still making a connection closes it itself, under
+			// the life this would end.
+			u.dial.Lock()
+			u.dial.Unlock() //nolint:staticcheck // waits for connect to finish
 		}
 		if release != nil {
 			release()

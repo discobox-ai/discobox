@@ -615,13 +615,15 @@ func (c *client) listSessions(id string, at int64, scope string) {
 		c.scope = scope
 		c.mu.Unlock()
 	}
-	c.respond(id, at, map[string]any{"sessions": c.e.sessionList(boxes)}, nil)
+	c.respond(id, at, map[string]any{"sessions": sessionList(boxes, c.e.sessionIDs(boxes))}, nil)
 }
 
-func (e *Endpoint) sessionList(boxes []Box) []map[string]string {
+// sessionList is boxes as sessions, ids being their session IDs
+// (sessionIDs).
+func sessionList(boxes []Box, ids []string) []map[string]string {
 	sessions := make([]map[string]string, 0, len(boxes))
-	for _, box := range boxes {
-		sessions = append(sessions, map[string]string{"session_id": e.namedID("session", box.ID), "label": box.Label})
+	for i, box := range boxes {
+		sessions = append(sessions, map[string]string{"session_id": ids[i], "label": box.Label})
 	}
 	return sessions
 }
@@ -641,11 +643,12 @@ func (e *Endpoint) status(projectID string, sessions int) map[string]any {
 	}
 }
 
-// boxOf is the box among boxes a project session ID names.
-func (e *Endpoint) boxOf(boxes []Box, sessionID string) (Box, bool) {
-	for _, box := range boxes {
-		if e.namedID("session", box.ID) == sessionID {
-			return box, true
+// boxOf is the box among boxes a project session ID names, ids being their
+// session IDs (sessionIDs), worked out once for a listing.
+func boxOf(boxes []Box, ids []string, sessionID string) (Box, bool) {
+	for i, id := range ids {
+		if id == sessionID {
+			return boxes[i], true
 		}
 	}
 	return Box{}, false
@@ -666,7 +669,7 @@ func (c *client) upstreamFor(sessionID string) (*upstream, *rpcError) {
 	if failed != nil {
 		return nil, failed
 	}
-	box, ok := c.e.boxOf(boxes, sessionID)
+	box, ok := boxOf(boxes, c.e.sessionIDs(boxes), sessionID)
 	if !ok {
 		return nil, errNoSession
 	}
@@ -722,7 +725,8 @@ func (c *client) bootstrap(req rexrelay.Request, at int64) {
 	c.mu.Lock()
 	c.scope = args.EventScope
 	c.mu.Unlock()
-	sessions := c.e.sessionList(boxes)
+	ids := c.e.sessionIDs(boxes)
+	sessions := sessionList(boxes, ids)
 	var chosen []string
 	if args.AttachSessionIDs != nil {
 		seen := map[string]bool{}
@@ -743,7 +747,7 @@ func (c *client) bootstrap(req rexrelay.Request, at int64) {
 	attached := make([]json.RawMessage, 0, len(chosen))
 	tickets := []json.RawMessage{}
 	for _, id := range chosen {
-		box, ok := c.e.boxOf(boxes, id)
+		box, ok := boxOf(boxes, ids, id)
 		if !ok {
 			// An unknown session is skipped, as rex skips it.
 			continue
@@ -797,7 +801,7 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 			SessionID string `json:"session_id"`
 		} `json:"context"`
 	}
-	if json.Unmarshal(req.Payload, &args) != nil {
+	if json.Unmarshal(req.Payload, &args) != nil || len(args.Queries) > maxResolveQueries || len(args.Kinds) > maxResolveKinds {
 		c.respond(req.ID, at, nil, errBadRequest)
 		return
 	}
@@ -806,6 +810,7 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 		c.respond(req.ID, at, nil, failed)
 		return
 	}
+	ids := c.e.sessionIDs(boxes)
 	matches := make([][]json.RawMessage, len(args.Queries))
 	wantSessions, others := false, []string{}
 	for _, kind := range args.Kinds {
@@ -817,8 +822,8 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 	}
 	if wantSessions {
 		for i, query := range args.Queries {
-			for _, box := range c.e.matchBoxes(boxes, query, args.Context.SessionID) {
-				target, err := json.Marshal(sessionTarget{Kind: "session", SessionID: c.e.namedID("session", box.ID), Label: box.Label})
+			for _, box := range matchBoxes(boxes, ids, query, args.Context.SessionID) {
+				target, err := json.Marshal(sessionTarget{Kind: "session", SessionID: ids[box], Label: boxes[box].Label})
 				if err != nil {
 					c.respond(req.ID, at, nil, errBadRequest)
 					return
@@ -832,11 +837,11 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 	scoped := args.Context.SessionID
 	if args.Scope.Session != "" {
 		scoped = ""
-		if found := c.e.matchBoxes(boxes, args.Scope.Session, ""); len(found) == 1 {
-			scoped = c.e.namedID("session", found[0].ID)
+		if found := matchBoxes(boxes, ids, args.Scope.Session, ""); len(found) == 1 {
+			scoped = ids[found[0]]
 		}
 	}
-	if box, ok := c.e.boxOf(boxes, scoped); ok && len(others) > 0 {
+	if box, ok := boxOf(boxes, ids, scoped); ok && len(others) > 0 {
 		if up, failed := c.upstreamOf(box); failed == nil {
 			found, failed := up.resolve(others, args.Queries)
 			if failed != nil {
@@ -868,34 +873,45 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 // matchBoxes are the boxes a session query names: by its session's ID or
 // the end of it, or by the box's name, ignoring case. An empty query names
 // the caller's session, or the first.
-func (e *Endpoint) matchBoxes(boxes []Box, query, callerSession string) []Box {
+//
+// It returns the boxes' indexes, ids being their session IDs (sessionIDs),
+// worked out once for a listing rather than once for each query.
+func matchBoxes(boxes []Box, ids []string, query, callerSession string) []int {
 	if query == "" {
-		for _, box := range boxes {
-			if e.namedID("session", box.ID) == callerSession {
-				return []Box{box}
+		for i := range boxes {
+			if ids[i] == callerSession {
+				return []int{i}
 			}
 		}
 		if len(boxes) > 0 {
-			return boxes[:1]
+			return []int{0}
 		}
 		return nil
 	}
-	var found []Box
-	for _, box := range boxes {
-		id := e.namedID("session", box.ID)
-		if id == query {
-			return []Box{box}
+	var found []int
+	for i, box := range boxes {
+		if ids[i] == query {
+			return []int{i}
 		}
-		if strings.EqualFold(box.Label, query) || strings.HasSuffix(id, query) {
-			found = append(found, box)
+		if strings.EqualFold(box.Label, query) || strings.HasSuffix(ids[i], query) {
+			found = append(found, i)
 		}
 	}
 	return found
 }
 
+// sessionIDs are boxes' project session IDs, in order.
+func (e *Endpoint) sessionIDs(boxes []Box) []string {
+	ids := make([]string, len(boxes))
+	for i, box := range boxes {
+		ids[i] = e.namedID("session", box.ID)
+	}
+	return ids
+}
+
 // logged reports a failure to reach a box once, at the level it deserves.
 func logged(box Box, err error) {
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, errStopped) {
 		return
 	}
 	slog.Warn("reach a discobox's Rex route", "sandbox", box.ID, "error", err)
