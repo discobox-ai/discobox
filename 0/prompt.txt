@@ -1,0 +1,17 @@
+can you troubleshoot why the `task dev` service is failing start
+
+---
+
+yes, please do
+
+---
+
+can you create an issue and PR for this so that we can pull it into main
+
+---
+
+can we create a archil2 pool that is the same config as archil (same key) but just allows use to use a new pool machine since our current is struggling so much.
+
+---
+
+how did you use the same api key?
