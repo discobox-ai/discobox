@@ -303,6 +303,7 @@ func TestSandboxReadsNeverStartAStoppedSandbox(t *testing.T) {
 	for _, tc := range []struct{ method, route string }{
 		{http.MethodGet, "/harness-hooks"},
 		{http.MethodGet, "/exec-events"},
+		{http.MethodGet, "/watch"},
 		{http.MethodGet, "/execs/exec-1/screen"},
 		{http.MethodPost, "/execs/exec-1/wait"},
 		{http.MethodGet, "/execs"},

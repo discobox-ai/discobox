@@ -1014,7 +1014,8 @@ Model](api/model/DESIGN.md)).
 exec-events reads are what the sandbox recorded about itself (ADR 0130), and
 starting a stopped sandbox to read them would undo the stop they may be read to
 explain — ADR 0108's idle stop above all. The same holds for a terminal's
-screen and a wait on it (ADR 0137), and for listing execs, services or tools
+screen and a wait on it (ADR 0137), the watch on a box's execs and hooks
+([ADR 26-12-15-192](../docs/adr/26-12-15-192-a-box-streams-its-execs-and-hooks-to-a-watcher.md)), and for listing execs, services or tools
 and reading one exec or service ([ADR 26-10-11-657](../docs/adr/26-10-11-657-a-stopped-discobox-is-read-from-what-it-last-posted.md) §4). A sandbox that is not running answers
 409 saying so, with the state it was found in in
 `X-Discobox-Sandbox-Not-Running` (`model.SandboxNotRunningHeader`): that

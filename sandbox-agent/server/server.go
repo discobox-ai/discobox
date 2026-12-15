@@ -533,6 +533,8 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		// The provisioning log is a stream whose lines are worth sending as
 		// they come, which the generated encoder's copy never flushes.
 		protected.With(flushEachWrite).Get("/api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs", generated.ServeHTTP)
+		// So is the watch, whose events are worth nothing late.
+		protected.With(flushEachWrite).Get("/api/projects/{projectId}/sandboxes/{sandboxId}/watch", generated.ServeHTTP)
 		protected.Mount("/", generated)
 	})
 	return agentRuntime{

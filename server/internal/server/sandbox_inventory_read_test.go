@@ -259,3 +259,26 @@ func TestAnOversizedInventoryReportIsRefusedBeforeItIsBuffered(t *testing.T) {
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// The watch on a sandbox's execs and hooks is an observe, read with
+// exec:read: it never starts a stopped sandbox, it has no last value to be
+// answered from the inventory with, and the pool agent's refusal of one not
+// running reaches the client as the conflict it is.
+func TestTheWatchIsAnObserveAStoppedSandboxRefuses(t *testing.T) {
+	router, stubs, reached := inventoryReadFixture(t, model.SandboxRuntimeStateStopped, notRunningAnswer)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, scopedUserRequest(context.Background(), http.MethodGet,
+		"/projects/"+testDefaultProjectID+"/sandboxes/sandbox-1/agent/watch", nil, poolagentauth.ScopeExecRead))
+	if resp.Code != http.StatusConflict || *reached != 1 {
+		t.Fatalf("status = %d, pool reached %d times; want the pool's 409 handed on", resp.Code, *reached)
+	}
+	if len(stubs.sandboxUses) != 1 || stubs.sandboxUses[0] != services.SandboxObserve {
+		t.Fatalf("acquired as %+v, want an observe", stubs.sandboxUses)
+	}
+	if len(stubs.sandboxScopes) != 1 || stubs.sandboxScopes[0] != poolagentauth.ScopeExecRead {
+		t.Fatalf("scopes = %v, want exec:read", stubs.sandboxScopes)
+	}
+	if len(stubs.inventoryReads) != 0 {
+		t.Fatalf("answered from the inventory: %+v", stubs.inventoryReads)
+	}
+}

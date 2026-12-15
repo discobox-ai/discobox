@@ -755,6 +755,41 @@ func (m *Manager) List() []Exec {
 	return execs
 }
 
+// Live returns the execs with what each one's program shows now — its title,
+// when its screen last changed, and the status it reports — read from where
+// that lives while the exec runs: its shim, asked over the shim's socket, or
+// the agent's own state of a rex run. An exec that is not running, or whose
+// shim does not answer, is returned as given.
+//
+// It is List's live half alone: it records nothing, asks systemd nothing and
+// starts no process, so a watcher may call it on a short tick to see what no
+// notification announces. A shim pushes none of these, and a rex run's
+// change is signaled on every write of output.
+func (m *Manager) Live(ctx context.Context, list []Exec) []Exec {
+	out := make([]Exec, len(list))
+	for i, exec := range list {
+		out[i] = exec
+		if exec.Status != StatusStarting && exec.Status != StatusRunning {
+			continue
+		}
+		var live Exec
+		if exec.onRex() {
+			live = m.rexLive(exec)
+		} else if _, err := os.Stat(exec.SocketPath); err != nil {
+			// No socket file is no shim to ask, as refreshExecWithUnit has it.
+			continue
+		} else if status, err := shimproxy.StatusJSON[Exec](ctx, exec.SocketPath); err == nil {
+			live = status
+		} else {
+			continue
+		}
+		out[i].Title = live.Title
+		out[i].ScreenChangedAt = live.ScreenChangedAt
+		out[i].ProgramStatus = live.ProgramStatus
+	}
+	return out
+}
+
 // Sweep reconciles every known exec against systemd in one pass. It runs once
 // at startup, to take in whatever happened while no watcher was listening, and
 // again on each tick of the degraded fallback when no subscription could be

@@ -3506,6 +3506,39 @@ components:
             required:
                 - execs
             type: object
+        SandboxWatchExecs:
+            additionalProperties: false
+            description: The data of an execs event on a sandbox's watch stream - every exec in the sandbox as it is now.
+            properties:
+                observedAt:
+                    description: When the sandbox read the execs.
+                    format: date-time
+                    type: string
+                execs:
+                    description: Every exec in the sandbox, oldest first. It replaces the list sent before it.
+                    items:
+                        $ref: '#/components/schemas/WatchedExec'
+                    type: array
+            required:
+                - observedAt
+                - execs
+            type: object
+        WatchedExec:
+            allOf:
+                - $ref: '#/components/schemas/SandboxExec'
+                - properties:
+                    title:
+                        description: The window title the program running in the exec last set. Absent when it set none, and for an exec with no terminal.
+                        type: string
+                    programStatus:
+                        $ref: '#/components/schemas/SandboxAgentProgramStatus'
+                        description: What the program running in the exec last reported of itself. Absent when it reported nothing it still stands by.
+                    screenChangedAt:
+                        description: When what the program shows - the text on its screen or its title - last changed. Absent when it has shown nothing, and for an exec with no terminal.
+                        format: date-time
+                        type: string
+                  type: object
+            description: An exec as the sandbox's execs listing has it, with what its program shows while it runs. Those three are read from the running program, so an exec that is not running has none of them.
         SandboxService:
             additionalProperties: false
             description: A service the sandbox's primary source declares under .discobox/services, together with the state of the exec running it.
@@ -13214,6 +13247,49 @@ paths:
             summary: Stream a sandbox's provisioning log.
             tags:
                 - Sandbox Status
+            x-sandbox-agent: true
+    /projects/{projectId}/sandboxes/{sandboxId}/agent/watch:
+        get:
+            description: |-
+                Streams what the sandbox's execs are doing, live, as server-sent events, for a client that shows them as they change rather than polling the execs, each terminal's screen and the harness hooks.
+
+                An execs event's data is a SandboxWatchExecs: every exec in the sandbox, whole, each a WatchedExec - the exec as the execs listing has it, with the window title its program last set, the status its program reports, and when its screen last changed. It is sent first, and again whenever any exec changes - created, started, stopped, exited or deleted, its status moved, or its title, its program's status or its screen changed. A client replaces the list it holds with each one. Changes that come in a burst, such as a title redrawn many times a second, are sent together, at most a few events a second.
+
+                A hook event's data is one harness hook record, as the harness hooks listing has each, sent once it is recorded. Only hooks recorded after the stream opened are sent; the listing has those before.
+
+                The stream has no cursor and nothing to resume: a client that reconnects is sent the execs as they are then. A stream with nothing to send sends a comment every 15 seconds. It ends when the client leaves or the sandbox stops.
+
+                It never starts the sandbox: it conflicts (409) when the sandbox is not running, booting included.
+            operationId: watch-sandbox-agent
+            parameters:
+                - description: Project that owns the sandbox.
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - description: Sandbox resource ID.
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                200:
+                    content:
+                        text/event-stream:
+                            schema:
+                                type: string
+                    description: Server-sent execs and hook events.
+                default:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: Error response.
+            summary: Watch a sandbox's execs and harness hooks as they change.
+            tags:
+                - Sandbox Execs
             x-sandbox-agent: true
     /projects/{projectId}/sandboxes/{sandboxId}/agent/services:
         get:

@@ -40,6 +40,12 @@ type Store struct {
 	// stamp and resume point comes after it, so a point names one instant no
 	// hook shares, however coarse the wall clock is.
 	hookClock time.Time
+	// execSignal is closed by the next change to an exec's recorded state —
+	// one observed that differs from the last, an event in its trail, its
+	// record deleted — for the sandbox's watch: these writes are its
+	// notification, as the collector's are the hook wait's.
+	execMu     sync.Mutex
+	execSignal chan struct{}
 }
 
 type Event struct {
@@ -298,14 +304,18 @@ func (s *Store) RecordExecEvent(ctx context.Context, execID, typ, message string
 	if err != nil {
 		return err
 	}
-	return s.write.WithContext(ctx).Create(&ExecEvent{
+	if err := s.write.WithContext(ctx).Create(&ExecEvent{
 		ID:        id,
 		ExecID:    strings.TrimSpace(execID),
 		Type:      typ,
 		Message:   strings.TrimSpace(message),
 		Details:   detailsJSON,
 		CreatedAt: time.Now().UTC(),
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	s.execChanged()
+	return nil
 }
 
 func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
@@ -333,9 +343,11 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		ObservedAt: now,
 		UpdatedAt:  now,
 	}
-	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	changed := false
+	err := s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var previous ExecState
 		hadPrevious := tx.First(&previous, "exec_id = ?", current.ID).Error == nil
+		changed = !hadPrevious || !sameExecState(previous, next)
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "exec_id"}},
 			UpdateAll: true,
@@ -358,6 +370,58 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		}
 		return nil
 	})
+	// Every read of the execs observes each one again, so only a difference
+	// is news: signaling an unchanged observation would wake a watcher into
+	// the read that observes it again.
+	if err == nil && changed {
+		s.execChanged()
+	}
+	return err
+}
+
+// sameExecState reports whether two observations of an exec record the same
+// run in the same state, whenever each was made.
+func sameExecState(a, b ExecState) bool {
+	return a.Unit == b.Unit && a.Runtime == b.Runtime && a.BlockID == b.BlockID &&
+		a.Status == b.Status && a.PID == b.PID && equalInt64(a.ExitCode, b.ExitCode) &&
+		a.Error == b.Error && a.Stopped == b.Stopped && a.CreatedAt.Equal(b.CreatedAt) &&
+		equalTime(a.StartedAt, b.StartedAt) && equalTime(a.ExitedAt, b.ExitedAt)
+}
+
+func equalInt64(a, b *int64) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+func equalTime(a, b *time.Time) bool {
+	return (a == nil) == (b == nil) && (a == nil || a.Equal(*b))
+}
+
+// ExecSignal returns a channel closed by the next change to an exec's
+// recorded state: an observation that differs from the last one, an event
+// recorded in its trail, or its record deleted. Take it before reading the
+// execs, so a change between the read and the wait still wakes the reader.
+// What an exec's program shows (its title, its screen) is live in its shim
+// and is no change here.
+func (s *Store) ExecSignal() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	s.execMu.Lock()
+	defer s.execMu.Unlock()
+	if s.execSignal == nil {
+		s.execSignal = make(chan struct{})
+	}
+	return s.execSignal
+}
+
+// execChanged wakes whoever holds the current ExecSignal.
+func (s *Store) execChanged() {
+	s.execMu.Lock()
+	defer s.execMu.Unlock()
+	if s.execSignal != nil {
+		close(s.execSignal)
+		s.execSignal = nil
+	}
 }
 
 // SaveExecRecord durably persists an exec's immutable identity/metadata. It is
@@ -400,12 +464,16 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	if execID == "" {
 		return nil
 	}
-	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("exec_id = ?", execID).Delete(&ExecRecord{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("exec_id = ?", execID).Delete(&ExecState{}).Error
-	})
+	}); err != nil {
+		return err
+	}
+	s.execChanged()
+	return nil
 }
 
 // LoadExecRecords returns the durable exec identity records joined with their

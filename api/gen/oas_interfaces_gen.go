@@ -749,6 +749,10 @@ type WaitSandboxExecRes interface {
 	waitSandboxExecRes()
 }
 
+type WatchSandboxAgentRes interface {
+	watchSandboxAgentRes()
+}
+
 type WriteSandboxFileRes interface {
 	writeSandboxFileRes()
 }

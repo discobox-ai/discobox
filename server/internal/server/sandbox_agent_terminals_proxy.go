@@ -28,9 +28,10 @@ const sandboxAgentRoutePrefix = "/projects/{projectId}/sandboxes/{sandboxId}/age
 // the route is registered, not read off the path, so an exec or a service whose
 // id is spelled like an operation is still what its route says it is.
 //
-//   - observe: a terminal's screen or a wait on it, and the sandbox's own
-//     audit data. Reading these must not start what an idle stop put down
-//     (ADR 0108, ADR 0137 §2), and what polls them wants an answer now.
+//   - observe: a terminal's screen or a wait on it, the sandbox's own audit
+//     data, and the watch on its execs and hooks. Reading these must not
+//     start what an idle stop put down (ADR 0108, ADR 0137 §2), and what
+//     polls or watches them wants an answer now.
 //   - inspect: listing execs, services or tools, and reading one exec or
 //     service; running the sandbox's failed provisioning again, and reading
 //     its provisioning log. It starts nothing either, and waits out a boot
@@ -64,6 +65,7 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 	}{
 		{http.MethodGet, "/harness-hooks", observe},
 		{http.MethodGet, "/exec-events", observe},
+		{http.MethodGet, "/watch", observe},
 		{http.MethodGet, "/execs", inspect},
 		{http.MethodPost, "/execs", createExec},
 		{http.MethodGet, "/execs/{execId}", inspect},
@@ -296,6 +298,14 @@ func sandboxAgentTerminalProxyScopes(r *http.Request) []string {
 		return nil
 	}
 	if pattern == "/harness-hooks" {
+		if r.Method == http.MethodGet {
+			return []string{poolagentauth.ScopeExecRead}
+		}
+		return nil
+	}
+	// The watch streams the execs' records and the hooks as they change: it
+	// reads what the two reads above and the execs listing do.
+	if pattern == "/watch" {
 		if r.Method == http.MethodGet {
 			return []string{poolagentauth.ScopeExecRead}
 		}

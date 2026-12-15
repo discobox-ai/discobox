@@ -1291,6 +1291,26 @@ type Invoker interface {
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 	WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (WaitSandboxExecRes, error)
+	// WatchSandboxAgent invokes watch-sandbox-agent operation.
+	//
+	// Streams what the sandbox's execs are doing, live, as server-sent events, for a client that shows
+	// them as they change rather than polling the execs, each terminal's screen and the harness hooks.
+	// An execs event's data is a SandboxWatchExecs: every exec in the sandbox, whole, each a WatchedExec
+	// - the exec as the execs listing has it, with the window title its program last set, the status its
+	// program reports, and when its screen last changed. It is sent first, and again whenever any exec
+	// changes - created, started, stopped, exited or deleted, its status moved, or its title, its
+	// program's status or its screen changed. A client replaces the list it holds with each one. Changes
+	// that come in a burst, such as a title redrawn many times a second, are sent together, at most a
+	// few events a second.
+	// A hook event's data is one harness hook record, as the harness hooks listing has each, sent once
+	// it is recorded. Only hooks recorded after the stream opened are sent; the listing has those before.
+	// The stream has no cursor and nothing to resume: a client that reconnects is sent the execs as they
+	// are then. A stream with nothing to send sends a comment every 15 seconds. It ends when the client
+	// leaves or the sandbox stops.
+	// It never starts the sandbox: it conflicts (409) when the sandbox is not running, booting included.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+	WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (WatchSandboxAgentRes, error)
 	// WriteSandboxFile invokes write-sandbox-file operation.
 	//
 	// Writes the request body to a file, replacing what is there. The content lands whole or not at all,
@@ -23195,6 +23215,132 @@ func (c *Client) sendWaitSandboxExec(ctx context.Context, request *SandboxExecWa
 
 	stage = "DecodeResponse"
 	result, err := decodeWaitSandboxExecResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// WatchSandboxAgent invokes watch-sandbox-agent operation.
+//
+// Streams what the sandbox's execs are doing, live, as server-sent events, for a client that shows
+// them as they change rather than polling the execs, each terminal's screen and the harness hooks.
+// An execs event's data is a SandboxWatchExecs: every exec in the sandbox, whole, each a WatchedExec
+// - the exec as the execs listing has it, with the window title its program last set, the status its
+// program reports, and when its screen last changed. It is sent first, and again whenever any exec
+// changes - created, started, stopped, exited or deleted, its status moved, or its title, its
+// program's status or its screen changed. A client replaces the list it holds with each one. Changes
+// that come in a burst, such as a title redrawn many times a second, are sent together, at most a
+// few events a second.
+// A hook event's data is one harness hook record, as the harness hooks listing has each, sent once
+// it is recorded. Only hooks recorded after the stream opened are sent; the listing has those before.
+// The stream has no cursor and nothing to resume: a client that reconnects is sent the execs as they
+// are then. A stream with nothing to send sends a comment every 15 seconds. It ends when the client
+// leaves or the sandbox stops.
+// It never starts the sandbox: it conflicts (409) when the sandbox is not running, booting included.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+func (c *Client) WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (WatchSandboxAgentRes, error) {
+	res, err := c.sendWatchSandboxAgent(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendWatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (res WatchSandboxAgentRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("watch-sandbox-agent"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, WatchSandboxAgentOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/agent/watch"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeWatchSandboxAgentResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
