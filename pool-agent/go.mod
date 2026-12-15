@@ -47,7 +47,7 @@ require (
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/ebitengine/purego v0.11.1 // indirect
-	github.com/elazarl/goproxy v1.9.0 // indirect
+	github.com/elazarl/goproxy v1.9.5 // indirect
 	github.com/fatih/color v1.19.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/ghodss/yaml v1.0.0 // indirect
@@ -110,13 +110,11 @@ require (
 
 tool github.com/ogen-go/ogen/cmd/ogen
 
-// goproxy drops the bytes a client sends in the same write as an upgrade
-// request, hanging both ends, and finalizes a response whose upstream body
-// failed part way, so the client takes a prefix for the whole body; see the
-// root go.mod for the detail. Repeated here
-// because a replace only applies to the main module, and this module builds
-// proxy itself.
+// goproxy finalizes a response whose upstream body failed part way, so the
+// client takes a prefix for the whole body; see the root go.mod for the detail.
+// Repeated here because a replace only applies to the main module, and this
+// module builds proxy itself.
 //
-// Drop this with the one in the root go.mod, once an upstream release fixes all
-// of it (elazarl/goproxy#805 covers only the MITM half of the first).
-replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7
+// Drop this with the one in the root go.mod, once an upstream release aborts
+// such a response (#1247).
+replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261215040333-7ca4a9c89382

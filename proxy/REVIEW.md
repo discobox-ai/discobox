@@ -181,6 +181,15 @@
   ignoring `NO_PROXY`. In a discobox that is the box's egress proxy, which
   need not reach an origin on the box's own addresses, so a test's CONNECT
   failed with a 502 (#2341).
+- Only the hostname of a `CONNECT` binds the requests read from its MITM'd
+  tunnel (`misdirected`). The port binds only an HTTP/1 origin-form request
+  (`GET /path`), and only because `connectTunnel.pin` puts it back: goproxy
+  builds that request's URL from its inner `Host` header
+  (elazarl/goproxy#799), so without `pin` a sandbox could `CONNECT host:443`
+  and reach `host:22`, or skip the upgrade to TLS. An absolute-form URL or an
+  h2 `:authority` goes to the port it names. So never trust a decision made
+  on the `CONNECT` port for the requests inside: re-judge it per request, and
+  re-check `pin` on every goproxy bump.
 - Redact credential-like headers and every header name a gateway touches.
   Never persist a gateway's header values in audit rows.
 - Keep certificate preparation callable without starting the proxy listener.
@@ -378,10 +387,28 @@
   back to `Close` while its own copy still read the client, and the linger
   took a share of the client's bytes from the server.
 - Nothing the client sends after an upgraded stream's row is written reaches
-  the origin (`upgradedResponseStream.Write` refuses it). goproxy leaves the
-  relay's other direction running when one ends, and the client connection
-  lingers after that, so a stream that still passed writes on would send
-  bytes the audit never sees.
+  the origin (`upgradedResponseStream.Write` refuses it). goproxy keeps the
+  relay's client-to-origin direction running after the origin ends (it
+  half-closes the client and waits), and the client connection lingers after
+  that, so a stream that still passed writes on would send bytes the audit
+  never sees.
+- Which direction an upgrade relay waits on is decided by which side has
+  `CloseWrite`: goproxy (elazarl/goproxy#820) half-closes the destination of
+  the direction that ended cleanly (the origin ending half-closes the client)
+  and waits for the other direction only if that half-close worked. The client's connections (`servedConn`, the MITM `tls.Conn`,
+  `readBufferedConn`) can; the upstream's stream cannot. So adding or removing
+  `CloseWrite` on a wrapper, or a goproxy bump, changes when an upgraded
+  connection ends: re-check that an origin that ends first still leaves the
+  relay to end on the client, and a client that ends first still ends it.
+- goproxy relays any `101` whose response carries `Upgrade` and
+  `Connection: upgrade`, without checking the request offered one
+  (elazarl/goproxy#816). `selectedUpgradeProtocol` in the response handler is
+  the only request-side check, so every response from a network peer —
+  upstream, gateway, pool host, gate, the refused-credential retry — passes
+  it, and an early return there (`meta.answered`, `meta.cacheHit`) carries only
+  a response the proxy wrote itself. Why: an origin answering `101` to a plain
+  request would otherwise get a raw stream nothing audits, spools, redacts or
+  inspects. Re-check it on every goproxy bump.
 - Bound everything a lingering close does with one deadline set first,
   `CloseWrite` included: a TLS connection's `CloseWrite` waits for a write in
   progress, and the relay can be stuck writing to a client that stopped
@@ -491,9 +518,8 @@
   only a `GET` and `RestoreResponse` always answers `200`, so the hit path has
   no `discardBody`. Letting a `HEAD` or a stored non-`200` reach a hit brings
   back the desync below.
-  goproxy's MITM loop frames any other body as chunked, an empty wrapper
-  included. A 1xx, 204, or 304 also loses its transfer coding, since goproxy
-  writes a chunk terminator for one still marked chunked, and the terminator
+  A 1xx, 204, or 304 also loses its transfer coding, since goproxy keeps an
+  origin's chunked coding and writes a chunk terminator for it, and the terminator
   stays on the kept-alive connection for the client to read as the next
   response. A HEAD keeps its transfer coding: it describes the GET, and
   without it net/http closes the connection after an unsized HEAD.

@@ -240,13 +240,27 @@ type connectTunnel struct {
 }
 
 // misdirected reports whether req names a host other than the tunnel's. The
-// tunnel's authority is where the request goes; policy — the filter,
-// gateway matching, and the secret swap — judges the Host header. A request
-// whose Host names another host would have a credential bound to that host
-// sent to the tunnel's.
+// tunnel's host is where the request goes (its port too for what pin covers);
+// policy — the filter, gateway matching, and the secret swap — judges the Host
+// header. A request whose Host names another host would have a credential
+// bound to that host sent to the tunnel's.
 func (t *connectTunnel) misdirected(req *http.Request) bool {
 	want := hostscope.Normalize(t.authority)
 	return hostscope.Normalize(req.Host) != want || hostscope.Normalize(req.URL.Host) != want
+}
+
+// pin sends an HTTP/1 origin-form request ("GET /path") to the tunnel's
+// authority, port included. goproxy since v1.9.4 builds such a request's URL
+// from its own Host header instead (elazarl/goproxy#799), so a request inside
+// a CONNECT to host:443 naming Host: host:22 would go to port 22, and one
+// naming host:80 would skip the upgrade to TLS below. misdirected holds the
+// hostname to the tunnel's; this holds the port. An absolute-form URL and an
+// h2 :authority keep the port they name, as they always did.
+func (t *connectTunnel) pin(req *http.Request) {
+	if req.ProtoMajor != 1 || !strings.HasPrefix(req.RequestURI, "/") {
+		return
+	}
+	req.URL.Host = t.authority
 }
 
 // upgrade sends a plaintext request for port 443 inside a tunnel upstream
@@ -515,9 +529,12 @@ func (h *httpProxy) setupHandlers() {
 		// pin calls for and answers a refused upstream certificate itself.
 		ctx.RoundTripper = goproxy.RoundTripperFunc(h.roundTrip)
 
-		// goproxy's reader hands on a request line it could make no URL of —
-		// "PRI *", an HTTP/2 preface it did not take for one — and everything
-		// below reads the URL. Such a line names nowhere to send anything.
+		// A request line goproxy could make no URL of — "PRI *", an HTTP/2
+		// preface it did not take for one — names nowhere to send anything,
+		// and everything below reads the URL. goproxy since v1.9.4 closes the
+		// tunnel on such a line before any handler runs, but a nil URL here
+		// would panic in a goroutine with no recover and take the whole proxy
+		// down, so it is answered rather than trusted never to arrive.
 		if req.URL == nil {
 			meta.answered = true
 			resp := refusalResponse(req, http.StatusBadRequest, "bad request: the request line names no URL")
@@ -587,6 +604,7 @@ func (h *httpProxy) setupHandlers() {
 			if req.Host == "" {
 				req.Host = tunnel.authority
 			}
+			tunnel.pin(req)
 			if tunnel.upgrade(req) {
 				span.SetAttributes(
 					attribute.Bool("proxy.http.tunnel_upgraded", true),
@@ -1670,13 +1688,14 @@ func bodyAllowed(req *http.Request, resp *http.Response) bool {
 	return resp.StatusCode >= 200 && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified
 }
 
-// discardBody leaves a response that cannot carry a body with http.NoBody, the
-// only body goproxy relays as nothing: it frames any other as chunked, an empty
-// wrapper included. A 1xx, 204, or 304 also loses its transfer coding, which a
-// 304 may carry by the letter of RFC 9112 §6.1 and for which goproxy would
-// still write a chunk terminator; after the headers the client reads it as
-// the start of the next response. A HEAD keeps its own: it describes the GET, and
-// net/http writes nothing after a HEAD's headers either way.
+// discardBody leaves a response that cannot carry a body with http.NoBody,
+// closing the origin's at once rather than wrapping a body nothing will relay.
+// A 1xx, 204, or 304 also loses its transfer coding, which a 304 may carry by
+// the letter of RFC 9112 §6.1: goproxy keeps an origin's chunked coding on such a
+// response and writes a chunk terminator for it, and after the headers the
+// client reads that as the start of the next response. A HEAD keeps its own:
+// it describes the GET, and net/http writes nothing after a HEAD's headers
+// either way.
 func discardBody(req *http.Request, resp *http.Response) {
 	if bodyAllowed(req, resp) {
 		return
@@ -1790,9 +1809,9 @@ func (s *upgradedResponseStream) Write(p []byte) (int, error) {
 	//
 	// Once the stream has finished, its session drops what it is handed and its
 	// row is written, so a write then is refused rather than sent unrecorded.
-	// That also ends the relay's client-to-origin copy, which goproxy leaves
-	// running when the other direction ends, while the client connection
-	// lingers (servedConn.linger).
+	// That also ends the relay's client-to-origin copy, which goproxy keeps
+	// running after the origin ends (it half-closes the client and waits for
+	// it), and the client connection's linger after that (servedConn.linger).
 	if s.finished.Load() {
 		return 0, net.ErrClosed
 	}
@@ -2257,10 +2276,11 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 			h.proxy.ServeHTTP(w, req)
 			// goproxy hands a hijacked CONNECT on to its MITM loop or a
 			// tunnel, each of which closes the connection when done. A plain
-			// request is hijacked only to relay an upgrade, and goproxy is
-			// done with the connection once ServeHTTP returns but leaves it
-			// open. The relay's other direction may still be running; its
-			// row is the upgraded stream's, counted in recording.
+			// request is hijacked only to relay an upgrade, which goproxy
+			// closes once the relay ends; Close is idempotent, so closing it
+			// here as well holds serveConn's wait to ServeHTTP's return
+			// whatever goproxy's relay does. The upgraded stream's row is
+			// counted in recording.
 			if req.Method != http.MethodConnect && served.hijacked.Load() {
 				_ = served.Close()
 			}
@@ -2383,12 +2403,14 @@ const upgradeLinger = 2 * time.Second
 // done (a TLS close_notify, a TCP FIN), then reads and discards what the
 // client still sends until it ends its side or bound passes.
 //
-// What it reads is discarded, and the relay's surviving direction (goproxy
-// leaves it running when the other ends) forwards nothing unrecorded
-// meanwhile: an upgraded stream refuses what the client sends once its row is
-// written (upgradedResponseStream.Write). It reads the connection under the
-// peek, since that direction may still be reading the client through the
-// peek's reader, which is not safe for concurrent use, while a TLS or TCP
+// What it reads is discarded. A relay direction can still be running when it
+// lingers — goproxy's copy-error path closes both sides from the failing
+// direction, and Server.Close closes the connection, while the other may still
+// read the client — and it forwards nothing unrecorded meanwhile: an upgraded
+// stream refuses what the client sends once its row is written
+// (upgradedResponseStream.Write). It reads the connection under the peek,
+// since that direction may still be reading the client through the peek's
+// reader, which is not safe for concurrent use, while a TLS or TCP
 // connection's own Read is. A connection that cannot be half-closed is still
 // drained, so a client that has stopped sending is closed, not reset.
 //

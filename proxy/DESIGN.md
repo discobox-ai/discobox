@@ -71,15 +71,20 @@ internationalized name in its punycode form. A SOCKS destination so named is
 refused by the rule too, though the SOCKS library's own resolution of it
 fails first.
 
-A request read from a tunnel is for the `CONNECT` authority, while policy —
-the filter, the gateways, and the secret swap — judges its `Host`. So a
-tunneled request whose `Host` or absolute URL names any other host is answered
-`421` and audited as blocked, never sent: otherwise a credential bound to one
-host could be sent to another. A tunnel whose client skips TLS is served in
-plaintext; if the tunnel is to port 443, its requests still go upstream over
-TLS (span attribute `proxy.http.tunnel_upgraded`). Zig's HTTP client
-(ziglang/zig#19878) needs this: it sends plaintext HTTP inside an HTTPS
-`CONNECT`. A tunnel to any other port stays plaintext end to end.
+A request read from a tunnel is for the `CONNECT` authority's host, while
+policy — the filter, the gateways, and the secret swap — judges its `Host`. So
+a tunneled request whose `Host` or absolute URL names any other host is
+answered `421` and audited as blocked, never sent: otherwise a credential bound
+to one host could be sent to another. Only the host binds every request: an
+HTTP/1 origin-form request (`GET /path`) also goes to the `CONNECT`'s port
+(`connectTunnel.pin`; goproxy would take it from the inner `Host`), while an
+absolute-form URL or an h2 `:authority` goes to the port it names. A tunnel
+whose client skips TLS is served in plaintext; a request in it whose
+destination is port 443 — its URL's port, or the tunnel's when the URL names
+none — still goes upstream over TLS (span attribute
+`proxy.http.tunnel_upgraded`), and every other request in a plaintext tunnel
+stays plaintext. Zig's HTTP client (ziglang/zig#19878) needs this: it sends
+plaintext HTTP inside an HTTPS `CONNECT`.
 
 The sandbox-local bridge accepts localhost traffic from sandbox processes and
 splices it, protocol-agnostic, onto an mTLS connection to the pool proxy
@@ -323,8 +328,8 @@ goroutine, which closes the connection when its last request is done; a
 passthrough tunnel in the handler, which writes its close row once both its
 directions have ended (`Server.Close` closing the client ends them) and closes
 the connection after. So `httpProxy.serveConn` returns only once the handler has returned
-and the connection is closed (a plain request's upgrade, which goproxy leaves
-open, it closes itself). A row written when its body stream finishes (a
+and the connection is closed (a plain request's upgrade goproxy closes once
+its relay ends, through the same lingering `Close`). A row written when its body stream finishes (a
 response body, an upgraded stream) is counted from the stream's creation to its
 `finish` (the `httpProxy.recording` counter), since that can end on a goroutine no
 connection waits for: the relay's other direction, or an h2 stream's handler.
@@ -626,17 +631,22 @@ silently downgrading its transport.
 
 The bytes a client sends in the same write as its upgrade request are the other
 property this path has to hold. `net/http` parses the request with a buffered
-reader, so that payload is already off the wire when the handler runs, and
-`goproxy` before v1.9.2 takes the connection from `Hijack` while dropping the reader
-beside it — after which it relays from the raw connection and those bytes reach
-nobody, hanging both ends. The `replace` in the root `go.mod` points at a fork
-that forwards them, on the plain HTTP path this proxy uses and on the MITM path
-alike; `TestHTTPProxyUpgradeEarlyClientBytes` sends a request and a payload in
-one write and is what says whether the fork's replay is still needed; the fork
-carries other fixes too, which the `replace`'s comment lists. Upstream fixed
-both halves in v1.9.2 (elazarl/goproxy#805), after the v1.9.0 the fork is
-based on. The fork also relays validated HTTP/1.1 application upgrades
-(#2110), which upstream added in v1.9.5 (elazarl/goproxy#816).
+reader, so that payload is already off the wire when the handler runs, and a
+relay that takes the connection from `Hijack` and reads the raw connection
+loses those bytes, hanging both ends. `goproxy` forwards the parser's buffer on
+the plain HTTP path this proxy uses and on the MITM path (as of v1.9.2,
+elazarl/goproxy#805); `TestHTTPProxyUpgradeEarlyClientBytes` sends a request
+and a payload in one write and pins the property against a regression
+upstream. It relays any HTTP/1.1 protocol switch, not only WebSocket, as of
+v1.9.5 (elazarl/goproxy#816), and ends the relay as `httputil.ReverseProxy`
+does (elazarl/goproxy#820): when one direction ends cleanly it half-closes the
+other side's write and waits for that direction too, if that side can
+half-close. The client's side can (a TLS `close_notify`); the upstream's
+(the 101 body, wrapped in `upgradedResponseStream`) cannot. So a client that
+ends first ends the relay at once, while an origin that ends first leaves the
+client a `close_notify` and the relay running until the client sends (refused:
+the stream's row is written) or closes, as a passthrough tunnel's half-close
+does.
 
 A frame in a legacy raw stream spool is therefore not a payload boundary either: a write
 can be recorded as two chunks when part of it came from the parser's buffer and

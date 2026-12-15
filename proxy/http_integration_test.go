@@ -1176,11 +1176,11 @@ const portProbeUserAgent = "discobox-sandbox-agent (port probe)"
 // same write as its upgrade request.
 //
 // net/http parses the request with a bufio.Reader, so anything that arrives in
-// the same segment is already in that buffer when the handler runs. Upstream
-// goproxy before v1.9.2 hijacks the connection and throws that reader away, then relays from
-// the raw connection — so without the replay the discobox-ai/goproxy fork adds
-// to hijackConnection (websocket.go), those bytes reach nobody: the origin waits
-// for a request it will never see and the client waits for an answer to it.
+// the same segment is already in that buffer when the handler runs. goproxy
+// before v1.9.2 hijacked the connection and threw that reader away, then
+// relayed from the raw connection, so those bytes reached nobody: the origin
+// waited for a request it would never see and the client for an answer to it.
+// goproxy replays them since v1.9.2 (elazarl/goproxy#805); this pins it.
 //
 // TestHTTPProxyUpgradeAudit exercises the same path but writes after reading
 // the 101, so it only fails when the scheduler puts the client's write first.
@@ -1733,7 +1733,10 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 		case "/not-modified-chunked", "/no-content-chunked":
 			// RFC 9112 §6.1 lets a 304 carry the Transfer-Encoding its 200 would
 			// have, still with no body; net/http will not write one, so the
-			// head goes out by hand.
+			// head goes out by hand. It says nothing of Connection: a close
+			// there would close the client's tunnel too (RFC 9112 §9.6),
+			// and this test is about the requests after it on that tunnel.
+			// The origin connection closes anyway, once the head is out.
 			status := "304 Not Modified"
 			if r.URL.Path == "/no-content-chunked" {
 				status = "204 No Content"
@@ -1743,7 +1746,7 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 				return
 			}
 			defer conn.Close()
-			_, _ = rw.WriteString("HTTP/1.1 " + status + "\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+			_, _ = rw.WriteString("HTTP/1.1 " + status + "\r\nTransfer-Encoding: chunked\r\n\r\n")
 			_ = rw.Flush()
 		case "/head-chunked":
 			// The GET this HEAD describes would be chunked; the HEAD says so and
@@ -2011,14 +2014,19 @@ func openTunnel(ctx context.Context, t *testing.T, addr net.Addr, material Clien
 	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: zig/0.15.2 (std.http)\r\n\r\n", authority, authority); err != nil {
 		t.Fatalf("write CONNECT: %v", err)
 	}
-	// The proxy's 200 is a bare status line; read it byte-exact so nothing of
-	// the tunnel is buffered away.
-	head := make([]byte, len("HTTP/1.0 200 OK\r\n\r\n"))
-	if _, err := io.ReadFull(conn, head); err != nil {
-		t.Fatalf("read CONNECT response: %v", err)
+	// The proxy's 200 is a bare status line. Its version echoes the request's
+	// and its reason phrase differs by path, so read it a byte at a time up to
+	// the blank line, leaving nothing of the tunnel buffered away.
+	var head []byte
+	for !bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+		var b [1]byte
+		if _, err := io.ReadFull(conn, b[:]); err != nil {
+			t.Fatalf("read CONNECT response after %q: %v", head, err)
+		}
+		head = append(head, b[0])
 	}
-	if !strings.HasPrefix(string(head), "HTTP/1.0 200") {
-		t.Fatalf("CONNECT response = %q, want 200", head)
+	if !strings.HasPrefix(string(head), "HTTP/1.1 200 ") {
+		t.Fatalf("CONNECT response = %q, want HTTP/1.1 200", head)
 	}
 	return conn
 }
@@ -2026,6 +2034,26 @@ func openTunnel(ctx context.Context, t *testing.T, addr net.Addr, material Clien
 type tunnelExchange struct {
 	conn   io.Writer
 	reader *bufio.Reader
+}
+
+// expectRefusedInTunnel sends raw on a tunnel and wants it refused: a 400
+// from the proxy, or the tunnel closed unanswered, which is how goproxy refuses
+// a request line it can make no URL of before any handler runs.
+func expectRefusedInTunnel(t *testing.T, conn net.Conn, method, raw string) {
+	t.Helper()
+	if _, err := io.WriteString(conn, raw); err != nil {
+		t.Fatalf("write %q: %v", raw, err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: method})
+	switch {
+	case err == nil:
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%q in a tunnel = %d, want 400 or the tunnel closed", raw, resp.StatusCode)
+		}
+	case !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF):
+		t.Errorf("%q in a tunnel: %v, want 400 or the tunnel closed", raw, err)
+	}
 }
 
 func (x tunnelExchange) do(t *testing.T, method, raw string) (int, string) {
@@ -2074,10 +2102,15 @@ func TestTunnelUpgradesPlaintextHTTPTo443(t *testing.T) {
 	if status, body := x.do(t, http.MethodPost, "POST /git-upload-pack HTTP/1.1\r\nHost: deps.example.test\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n"); status != http.StatusOK || body != "ok /git-upload-pack" {
 		t.Fatalf("chunked POST on the kept-alive tunnel = %d %q, want 200", status, body)
 	}
+	// A Host naming another port does not move the request off the tunnel's:
+	// it still goes to :443, over TLS.
+	if status, body := x.do(t, http.MethodGet, "GET /other-port HTTP/1.1\r\nHost: deps.example.test:80\r\n\r\n"); status != http.StatusOK || body != "ok /other-port" {
+		t.Fatalf("GET naming Host :80 in a :443 tunnel = %d %q, want 200", status, body)
+	}
 
 	seen := origin.requests()
-	if len(seen) != 3 {
-		t.Fatalf("origin saw %d requests, want 3: %+v", len(seen), seen)
+	if len(seen) != 4 {
+		t.Fatalf("origin saw %d requests, want 4: %+v", len(seen), seen)
 	}
 	for _, r := range seen {
 		if !r.tls {
@@ -2116,7 +2149,9 @@ func TestTunnelKeepsPlaintextHTTPToOtherPorts(t *testing.T) {
 // A request line that names no URL — "PRI *", an HTTP/2 preface the proxy did
 // not take for one — is refused, and the proxy goes on serving: it once
 // dereferenced the missing URL in a goroutine with no recover, which took the
-// whole pool proxy down with it.
+// whole pool proxy down with it. goproxy now drops such a line itself, closing
+// the tunnel unanswered, where it used to hand it on for the proxy to answer
+// 400; either is a refusal.
 func TestTunnelRefusesARequestWithNoURL(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")
@@ -2131,13 +2166,10 @@ func TestTunnelRefusesARequestWithNoURL(t *testing.T) {
 	addr, material := startTunnelProxy(ctx, t, originURL, stubResolver{}, "")
 
 	conn := openTunnel(ctx, t, addr, material, "plain.example.test:8080")
-	x := tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
-	if status, _ := x.do(t, "PRI", "PRI * HTTP/2.0\r\n\r\nnot the rest of a preface\r\n\r\n"); status != http.StatusBadRequest {
-		t.Fatalf("PRI * in a plaintext tunnel = %d, want 400", status)
-	}
+	expectRefusedInTunnel(t, conn, "PRI", "PRI * HTTP/2.0\r\n\r\nnot the rest of a preface\r\n\r\n")
 
 	conn = openTunnel(ctx, t, addr, material, "plain.example.test:8080")
-	x = tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
+	x := tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
 	if status, _ := x.do(t, http.MethodGet, "GET /x HTTP/1.1\r\nHost: plain.example.test:8080\r\n\r\n"); status != http.StatusOK {
 		t.Fatalf("GET after the refused request = %d, want 200", status)
 	}
@@ -2260,6 +2292,8 @@ func TestConnectTunnelUpgradesOnlyPort443(t *testing.T) {
 // Host or absolute URL. Go dials h:0443 as h:443, so a rule comparing the
 // string (a gateway's origin, a trust pin, the tunnel's TLS upgrade) would
 // read another port and be stepped around, with the credential swapped in.
+// goproxy itself closes the tunnel on a Host whose port does not parse
+// (":+443"), since it builds the request's URL from it; that refuses it too.
 func TestProxyRefusesAPortNotWrittenAsItsNumber(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")
@@ -2302,11 +2336,7 @@ func TestProxyRefusesAPortNotWrittenAsItsNumber(t *testing.T) {
 		"GET /user HTTP/1.1\r\nHost: github.example.test:+443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
 		"GET http://github.example.test:0443/user HTTP/1.1\r\nHost: github.example.test\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
 	} {
-		conn := openTunnel(ctx, t, addr, material, "github.example.test:443")
-		x := tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
-		if status, _ := x.do(t, http.MethodGet, raw); status != http.StatusBadRequest {
-			t.Errorf("%q in a tunnel to :443 = %d, want 400", raw, status)
-		}
+		expectRefusedInTunnel(t, openTunnel(ctx, t, addr, material, "github.example.test:443"), http.MethodGet, raw)
 	}
 	// Over HTTP/2 the authority is the :authority pseudo-header, which goproxy
 	// makes the request's URL host and Host before the same handler.
