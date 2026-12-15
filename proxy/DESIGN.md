@@ -59,8 +59,11 @@ or `Host`, before any policy reads it: Go dials each as a port the string
 does not say, and every rule keyed by a port reads it once, as
 `hostport.Port` writes it. A port with a sign (`h:+443`) in a `CONNECT` or
 an absolute URL never reaches the handler: `net/http` refuses the request
-line with its own `400`, and no row is written; in a `Host` header it is
-refused and audited like the rest.
+line with its own `400`, and no row is written. In a plain request's `Host`
+header it is refused and audited like the rest; in a tunneled request's `Host`
+goproxy closes the tunnel before any handler runs, since it builds that
+request's URL from the `Host`, so the client gets no `400` and no row is
+written.
 
 So is an authority whose host is not written in ASCII (`ｅxample.com`,
 `１２７.0.0.1`, `example。com`): policy reads it as Go's transport maps it

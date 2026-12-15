@@ -64,8 +64,9 @@ func TestUpgradeC2SBytesGiveBackAShortWrite(t *testing.T) {
 
 // Once the stream has finished, its row is written and its session drops what
 // it is handed, so nothing the client sends after it may reach the origin: the
-// client connection lingers after the relay ends, and goproxy leaves the
-// client-to-origin copy running.
+// client connection lingers after the relay ends, and goproxy keeps the
+// client-to-origin copy running after the origin ends (it half-closes the
+// client and waits for it).
 func TestUpgradeRefusesWhatTheClientSendsOnceFinished(t *testing.T) {
 	source := &countingSource{}
 	stream := &upgradedResponseStream{source: source}
