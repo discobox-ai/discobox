@@ -28665,6 +28665,167 @@ func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, 
 	}
 }
 
+// handleWatchSandboxAgentRequest handles watch-sandbox-agent operation.
+//
+// Streams what the sandbox's execs are doing, live, as server-sent events, for a client that shows
+// them as they change rather than polling the execs, each terminal's screen and the harness hooks.
+// An execs event's data is a SandboxWatchExecs: every exec in the sandbox, whole, each a WatchedExec
+// - the exec as the execs listing has it, with the window title its program last set, the status its
+// program reports, and when its screen last changed. It is sent first, and again whenever any exec
+// changes - created, started, stopped, exited or deleted, its status moved, or its title, its
+// program's status or its screen changed. A client replaces the list it holds with each one. Changes
+// that come in a burst, such as a title redrawn many times a second, are sent together, at most a
+// few events a second.
+// A hook event's data is one harness hook record, as the harness hooks listing has each, sent once
+// it is recorded. Only hooks recorded after the stream opened are sent; the listing has those before.
+// The stream has no cursor and nothing to resume: a client that reconnects is sent the execs as they
+// are then. A stream with nothing to send sends a comment every 15 seconds. It ends when the client
+// leaves or the sandbox stops.
+// It never starts the sandbox: it conflicts (409) when the sandbox is not running, booting included.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+func (s *Server) handleWatchSandboxAgentRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("watch-sandbox-agent"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"),
+	}
+	// Add attributes from config.
+	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
+
+	// Start a span for this request.
+	ctx, span := s.cfg.Tracer.Start(r.Context(), WatchSandboxAgentOperation,
+		trace.WithAttributes(otelAttrs...),
+		serverSpanKind,
+	)
+	defer span.End()
+
+	// Add Labeler to context.
+	labeler := &Labeler{attrs: otelAttrs}
+	ctx = contextWithLabeler(ctx, labeler)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		elapsedDuration := time.Since(startTime)
+
+		attrSet := labeler.AttributeSet()
+		attrs := attrSet.ToSlice()
+		code := statusWriter.status
+		if code != 0 {
+			codeAttr := semconv.HTTPResponseStatusCode(code)
+			attrs = append(attrs, codeAttr)
+			span.SetAttributes(codeAttr)
+		}
+		attrOpt := metric.WithAttributes(attrs...)
+
+		// Increment request counter.
+		s.requests.Add(ctx, 1, attrOpt)
+
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		s.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), attrOpt)
+	}()
+
+	var (
+		recordError = func(stage string, err error) {
+			span.RecordError(err)
+
+			// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#status
+			// Span Status MUST be left unset if HTTP status code was in the 1xx, 2xx or 3xx ranges,
+			// unless there was another error (e.g., network error receiving the response body; or 3xx codes with
+			// max redirects exceeded), in which case status MUST be set to Error.
+			code := statusWriter.status
+			if code < 100 || code >= 500 {
+				span.SetStatus(codes.Error, stage)
+			}
+
+			attrSet := labeler.AttributeSet()
+			attrs := attrSet.ToSlice()
+			if code != 0 {
+				attrs = append(attrs, semconv.HTTPResponseStatusCode(code))
+			}
+
+			s.errors.Add(ctx, 1, metric.WithAttributes(attrs...))
+		}
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: WatchSandboxAgentOperation,
+			ID:   "watch-sandbox-agent",
+		}
+	)
+	params, err := decodeWatchSandboxAgentParams(args, argsEscaped, r)
+	if err != nil {
+		err = &ogenerrors.DecodeParamsError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeParams", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	var rawBody []byte
+
+	var response WatchSandboxAgentRes
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    WatchSandboxAgentOperation,
+			OperationSummary: "Watch a sandbox's execs and harness hooks as they change.",
+			OperationID:      "watch-sandbox-agent",
+			Body:             nil,
+			RawBody:          rawBody,
+			Params: middleware.Parameters{
+				{
+					Name: "projectId",
+					In:   "path",
+				}: params.ProjectId,
+				{
+					Name: "sandboxId",
+					In:   "path",
+				}: params.SandboxId,
+			},
+			Raw: r,
+		}
+
+		type (
+			Request  = struct{}
+			Params   = WatchSandboxAgentParams
+			Response = WatchSandboxAgentRes
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			unpackWatchSandboxAgentParams,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.WatchSandboxAgent(ctx, params)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.WatchSandboxAgent(ctx, params)
+	}
+	if err != nil {
+		defer recordError("Internal", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	if err := encodeWatchSandboxAgentResponse(response, w, span); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
 // handleWriteSandboxFileRequest handles write-sandbox-file operation.
 //
 // Writes the request body to a file, replacing what is there. The content lands whole or not at all,

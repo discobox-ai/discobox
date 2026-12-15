@@ -595,6 +595,29 @@ func (UnimplementedHandler) WaitSandboxExec(ctx context.Context, req *SandboxExe
 	return r, ht.ErrNotImplemented
 }
 
+// WatchSandboxAgent implements watch-sandbox-agent operation.
+//
+// Streams what the sandbox's execs are doing, live, as server-sent events, for a client that shows
+// them as they change rather than polling the execs, each terminal's screen and the harness hooks.
+// An execs event's data is a SandboxWatchExecs: every exec in the sandbox, whole, each a WatchedExec
+// - the exec as the execs listing has it, with the window title its program last set, the status its
+// program reports, and when its screen last changed. It is sent first, and again whenever any exec
+// changes - created, started, stopped, exited or deleted, its status moved, or its title, its
+// program's status or its screen changed. A client replaces the list it holds with each one. Changes
+// that come in a burst, such as a title redrawn many times a second, are sent together, at most a
+// few events a second.
+// A hook event's data is one harness hook record, as the harness hooks listing has each, sent once
+// it is recorded. Only hooks recorded after the stream opened are sent; the listing has those before.
+// The stream has no cursor and nothing to resume: a client that reconnects is sent the execs as they
+// are then. A stream with nothing to send sends a comment every 15 seconds. It ends when the client
+// leaves or the sandbox stops.
+// It never starts the sandbox: it conflicts (409) when the sandbox is not running, booting included.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/watch
+func (UnimplementedHandler) WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (r WatchSandboxAgentOK, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // WokenSandboxAutostop implements woken-sandbox-autostop operation.
 //
 // Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the

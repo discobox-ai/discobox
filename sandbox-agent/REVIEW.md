@@ -1049,6 +1049,22 @@ user waits on every single start.
   refused as lost (`awaitRex`), as a shim's lost meanwhile fails. A review
   found a rex wait outliving its run's end twice.
 
+## The watch
+
+- **`ExecSignal` is closed only by a change to what is stored.**
+  `ObserveExec` compares the observation with the stored row
+  (`sameExecState`) before it signals, because every `Manager.List`
+  observes each exec again: an unconditional signal wakes the watch into
+  the listing that signals it, a listing every 250 ms for as long as anyone
+  watches. A field added to `ExecState` is added to the comparison, or a
+  change to it alone is not sent.
+- **The watch's live tick reads, never records.** `Manager.Live` asks a
+  shim's status socket or the rex run's state and nothing else: no
+  systemd query, no observation, no runtime file written. Reading through
+  `List` or `Get` on the tick would write SQLite and ask D-Bus for every
+  exec twice a second per watcher. The tick is the watch's own, so no
+  watcher is no tick.
+
 ## Platform observation
 
 - **Ports, resource counters and power-off go through their seam**

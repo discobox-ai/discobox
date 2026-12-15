@@ -3718,6 +3718,7 @@ func (*ErrorResponseStatusCode) streamSandboxEventsRes()                {}
 func (*ErrorResponseStatusCode) streamSandboxExecResourcesRes()         {}
 func (*ErrorResponseStatusCode) streamSandboxProvisionLogsRes()         {}
 func (*ErrorResponseStatusCode) waitSandboxExecRes()                    {}
+func (*ErrorResponseStatusCode) watchSandboxAgentRes()                  {}
 func (*ErrorResponseStatusCode) writeSandboxFileRes()                   {}
 
 type ExportSandboxFilesOK struct {
@@ -41970,6 +41971,22 @@ func (s *User) SetSubject(val string) {
 func (s *User) SetUpdatedAt(val time.Time) {
 	s.UpdatedAt = val
 }
+
+type WatchSandboxAgentOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s WatchSandboxAgentOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+func (*WatchSandboxAgentOK) watchSandboxAgentRes() {}
 
 type WriteSandboxFileIfExists string
 

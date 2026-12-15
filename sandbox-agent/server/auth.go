@@ -320,6 +320,13 @@ func provisionLogsRoute(path string) bool {
 	return len(segments) == 7 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "provision" && segments[6] == "logs"
 }
 
+// watchRoute reports whether path is the watch on the sandbox's execs and
+// hooks, by its whole route.
+func watchRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 6 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "watch"
+}
+
 // routedPath is the path as ogen's router reads it: escapes decoded but an
 // escaped slash's, so `cache/%63lear` is `cache/clear`, as the generated
 // router dispatches it. A route the generated router serves is told by this,
@@ -401,6 +408,14 @@ func requiredRequestScope(r *http.Request) string {
 		return ScopeExecWrite
 	}
 	if provisionLogsRoute(routedPath(r)) {
+		if r.Method == http.MethodGet {
+			return ScopeExecRead
+		}
+		return ""
+	}
+	// The watch streams the execs' records and the harness hooks, which are
+	// each read with exec:read; it is told by its whole route.
+	if watchRoute(routedPath(r)) {
 		if r.Method == http.MethodGet {
 			return ScopeExecRead
 		}

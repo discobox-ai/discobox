@@ -193,5 +193,6 @@ const (
 	UpdateSecretBindingOperation                   OperationName = "UpdateSecretBinding"
 	UpgradeSandboxOperation                        OperationName = "UpgradeSandbox"
 	WaitSandboxExecOperation                       OperationName = "WaitSandboxExec"
+	WatchSandboxAgentOperation                     OperationName = "WatchSandboxAgent"
 	WriteSandboxFileOperation                      OperationName = "WriteSandboxFile"
 )

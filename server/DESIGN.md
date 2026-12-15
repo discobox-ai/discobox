@@ -136,7 +136,7 @@ Current proxy routes:
   is an action: the server has the pool start a stopped sandbox before it
   forwards.
 - `/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
-  `.../harness-hooks`, `.../exec-events`, `.../reprovision` and `.../provision/logs` forward their path suffix to the pool-agent sandbox
+  `.../harness-hooks`, `.../exec-events`, `.../reprovision`, `.../provision/logs` and `.../watch` forward their path suffix to the pool-agent sandbox
   route, which reaches the sandbox-agent exec API. The pool agent and sandbox
   agent own serving that API; the server owns project authorization, scope
   selection, lease/token injection, and naming what each request is for
