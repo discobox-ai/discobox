@@ -303,11 +303,15 @@ Global review expectations:
   that fences on networks, stripped and on a network shared only with its
   pool's machine; on one that fences at its provider's edge, holding nothing
   of the account, on no network, its fence closing DNS and its URL answering
-  only the edge's credential (ADR 26-11-16-619 §1). Its forks and restores
-  keep that. The pool's machine is the one exception, because boxd peers
-  isolated machines only with non-isolated ones, and it is on that network
-  alone. A sandbox machine that kept them could reach its pool's machine and
-  the provisioning key there (ADR 26-10-23-551 §4).
+  only the edge's credential (ADR 26-11-16-619 §1). Its forks and
+  restores keep that. Of the edge fence's guarantees, daytona alone, by
+  name, is excused two: it keeps DNS open and its account's marks
+  (`DAYTONA_SANDBOX_ID`, Daytona's daemon) in the guest, as the owner
+  accepted (ADR 26-12-10-771); no other driver is excused without an ADR
+  superseding that one. The pool's machine is the one exception, because
+  boxd peers isolated machines only with non-isolated ones, and it is on
+  that network alone. A sandbox machine that kept them could reach its
+  pool's machine and the provisioning key there (ADR 26-10-23-551 §4).
 - An ADR's `Status` line that gains a later ADR's note gets it inside its
   parenthesis, before the `)` that closes `Accepted (`: appending after that
   `)` leaves the note outside it and a stray `)` at the end, and one change

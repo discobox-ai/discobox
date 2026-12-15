@@ -13,6 +13,11 @@
   mount hosts its provider adds. Context's "A guest with a data disk holds
   that disk's mount token, readable by root" and the Open item on replaying
   it: no mount token was found in the guest. The rest of §1 stands.
+- **§1 narrowed for the daytona driver alone by**: [26-12-10-771](26-12-10-771-daytona-alone-is-fenced-at-its-edge-with-dns-open-and-its-account-marks-in-the-guest-and-carries-authorization-in-a-header-of-discoboxs-own.md)
+  — "never from a driver's name", guarantee 2's "No resolver answers the
+  guest" and guarantee 4: daytona, by name, is fenced at its edge with DNS
+  open and its account's marks in the guest. §1 stands for every other
+  driver.
 - **Issue**: #1053 (row A0 of the remote-drivers plan, #947)
 - **Supersedes in part** (implementation of each has shipped, so these are
   superseded, not amended):

@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 )
 
@@ -403,7 +404,7 @@ func (e RuntimeEdge) validate() error {
 // delivered. Nothing of the token is put in its error.
 func ValidateEdgeCredential(header, token string) error {
 	switch {
-	case !httpguts.ValidHeaderFieldName(header) || strings.EqualFold(header, "Authorization") || strings.EqualFold(header, "Host"):
+	case !httpguts.ValidHeaderFieldName(header) || strings.EqualFold(header, "Authorization") || strings.EqualFold(header, "Host") || strings.EqualFold(header, edgeauth.Header):
 		return fmt.Errorf("header %q is not one an edge credential can be sent in", header)
 	case token == "" || !httpguts.ValidHeaderFieldValue(token):
 		return errors.New("the token is not a single header value")

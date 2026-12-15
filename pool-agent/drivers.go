@@ -10,4 +10,5 @@ import (
 	// in a machine the driver makes, which opens this engine.
 	_ "github.com/discobox-ai/vm/pkg/machine/archil"
 	_ "github.com/discobox-ai/vm/pkg/machine/boxd"
+	_ "github.com/discobox-ai/vm/pkg/machine/daytona"
 )

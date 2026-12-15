@@ -14,4 +14,5 @@ import (
 	// can drive them.
 	_ "github.com/discobox-ai/vm/pkg/machine/archil"
 	_ "github.com/discobox-ai/vm/pkg/machine/boxd"
+	_ "github.com/discobox-ai/vm/pkg/machine/daytona"
 )

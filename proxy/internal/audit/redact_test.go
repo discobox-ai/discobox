@@ -198,3 +198,17 @@ func rawStreamPayloads(t *testing.T, path string) map[byte]string {
 		out[direction] += string(payload)
 	}
 }
+
+// A header named for an authorization, discobox's carried copies included
+// (X-Discobox-Authorization, X-Discobox-Sandbox-Agent-Authorization), is
+// sensitive, as Authorization is.
+func TestAuthorizationNamedHeadersAreSensitive(t *testing.T) {
+	for _, name := range []string{"Authorization", "X-Discobox-Authorization", "X-Discobox-Sandbox-Agent-Authorization", "proxy-authorization"} {
+		if !isSensitiveHeader(name) {
+			t.Errorf("%s is not sensitive", name)
+		}
+	}
+	if isSensitiveHeader("X-Authorized-By") {
+		t.Error("X-Authorized-By is sensitive: only a name ending -authorization is")
+	}
+}

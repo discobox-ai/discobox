@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/machine"
+
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 )
 
 // A request through a Dialer's transport is not sent Connection: close, so a
@@ -137,13 +139,13 @@ func TestCredentialedSandboxAgentThroughEdge(t *testing.T) {
 	t.Cleanup(edge.Close)
 
 	addr := edge.Listener.Addr().String()
-	endpoint := machine.Endpoint{
+	endpoint := machine.Reach{
 		URL: "https://" + publicHost,
 		Credential: &machine.Credential{
 			Header: header, Token: token, Expires: time.Now().Add(time.Hour),
 		},
 	}
-	dial, err := urlDialer(endpoint)
+	dial, err := urlDialer(endpoint, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,5 +184,72 @@ func TestCredentialedSandboxAgentThroughEdge(t *testing.T) {
 	}
 	if req.Host != HTTPURL(SandboxAgentPort, "/healthz").Host || req.Header.Get(header) != "caller-supplied" {
 		t.Fatal("edge transport mutated the original request")
+	}
+}
+
+// Through an edge that drops Authorization (daytona's), a dialer that
+// carries it (CarriesAuthorization) also sends it in edgeauth.Header, and
+// the sandbox agent, which restores it, is reached; one that does not is
+// refused by the agent (ADR 26-12-10-771 §2).
+func TestCarriedAuthorizationThroughAnEdgeThatDropsIt(t *testing.T) {
+	const header = "X-Test-Port-Token"
+	const token = "edge-token"
+	const publicHost = "example.com"
+	const agentToken = "Bearer agent-token"
+	guest := edgeauth.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != agentToken || r.Header.Get(edgeauth.Header) != "" {
+			http.Error(w, "agent authorization", http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	edge := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(header) != token {
+			http.Error(w, "edge authorization", http.StatusUnauthorized)
+			return
+		}
+		r.Header.Del(header)
+		r.Header.Del("Authorization")
+		guest.ServeHTTP(w, r)
+	}))
+	edge.StartTLS()
+	t.Cleanup(edge.Close)
+	addr := edge.Listener.Addr().String()
+	edgeTLS := &tls.Dialer{Config: &tls.Config{
+		RootCAs:    edge.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		ServerName: publicHost,
+		MinVersion: tls.VersionTLS12,
+	}}
+	endpoint := machine.Reach{
+		URL:        "https://" + publicHost,
+		Credential: &machine.Credential{Header: header, Token: token, Expires: time.Now().Add(time.Hour)},
+	}
+	for carry, want := range map[bool]int{true: http.StatusNoContent, false: http.StatusForbidden} {
+		dial, err := urlDialer(endpoint, carry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dial.DialContext = func(ctx context.Context) (net.Conn, error) {
+			return edgeTLS.DialContext(ctx, "tcp", addr)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, HTTPURL(SandboxAgentPort, "/healthz").String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", agentToken)
+		resp, err := (&http.Client{Transport: dial.Transport()}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("carry %v: status %d, want %d", carry, resp.StatusCode, want)
+		}
+		if req.Header.Get(edgeauth.Header) != "" {
+			t.Fatal("the dialer's transport mutated the original request")
+		}
+	}
+	if !CarriesAuthorization("daytona") || CarriesAuthorization("archil") || CarriesAuthorization("boxd") {
+		t.Fatal("only daytona's edge is taken to drop Authorization")
 	}
 }
