@@ -14,6 +14,14 @@
   client that reads the status misreads the answer. An answer to a request
   that may have gone out (an upstream that failed) uses `proxyAnswer`, so
   its exchange row never reads 200.
+- A refusal that runs after `swapSecrets` (the raw watch's judgement of a
+  streamed body runs when the transport reads it) records and authorizes the
+  headers as the sandbox sent them, never `req.Header`, which then holds real
+  values the audit redacts by header name only. This is for `recordRefusal` and
+  `Authorize`, which carry no redaction list; rows that record `req.Header` on
+  purpose set `RedactRequestHeaders` from `meta.swappedHeaders`. A streamed
+  refusal is answered 403 by `roundTrip` and leaves the one row the judge
+  recorded, never a second 502 row.
 - An audit schema change stays writable by the previous release's proxy:
   add a column nullable or with a default, and drop a column only through
   `retiredColumns`, never in a migration of its own. Why: both proxies of a

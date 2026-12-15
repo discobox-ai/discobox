@@ -109,6 +109,10 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 	}
 	meta.rawSet = set
 	url := requestURL(req)
+	// A streamed body is judged when the transport reads it, after the swap
+	// has put real values into req.Header. The judgement and its refusal row
+	// see the headers as the sandbox sent them.
+	header := req.Header.Clone()
 	hits := set.Find(url)
 	for _, values := range req.Header {
 		for _, value := range values {
@@ -133,8 +137,8 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 				set:    set,
 				seen:   map[string]bool{},
 				judge: func(found []secrets.RawHit) error {
-					if reason, ok := h.judgeRaw(req, meta, client, url, found); !ok {
-						h.recordRefusal(req, meta, client, refusalRecord{url: url, header: req.Header, reason: reason, status: http.StatusForbidden})
+					if reason, ok := h.judgeRaw(req, meta, client, url, header, found); !ok {
+						h.recordRefusal(req, meta, client, refusalRecord{url: url, header: header, reason: reason, status: http.StatusForbidden})
 						return errRawRefused
 					}
 					return nil
@@ -145,21 +149,22 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 	if len(hits) == 0 {
 		return nil
 	}
-	reason, ok := h.judgeRaw(req, meta, client, url, hits)
+	reason, ok := h.judgeRaw(req, meta, client, url, header, hits)
 	if ok {
 		return nil
 	}
 	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+reason)
 	meta.answered = true
 	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
-	h.recordRefusal(req, meta, client, refusalRecord{url: url, header: req.Header, reason: reason, status: resp.StatusCode})
+	h.recordRefusal(req, meta, client, refusalRecord{url: url, header: header, reason: reason, status: resp.StatusCode})
 	return resp
 }
 
 // judgeRaw holds a request to the routes of every raw binding found in it,
 // recording each one it may carry as spent. It answers the refusal's reason,
-// naming the binding, when one may not go.
-func (h *httpProxy) judgeRaw(req *http.Request, meta *requestMeta, client clientIdentity, url string, hits []secrets.RawHit) (string, bool) {
+// naming the binding, when one may not go. header is the request's headers
+// as the sandbox sent them, never the swapped ones.
+func (h *httpProxy) judgeRaw(req *http.Request, meta *requestMeta, client clientIdentity, url string, header http.Header, hits []secrets.RawHit) (string, bool) {
 	if len(hits) > 0 {
 		meta.raw.carried.Store(true)
 	}
@@ -175,7 +180,7 @@ func (h *httpProxy) judgeRaw(req *http.Request, meta *requestMeta, client client
 			Method:    req.Method,
 			Host:      req.Host,
 			URL:       url,
-			Header:    req.Header,
+			Header:    header,
 		})
 		if err != nil || !verdict.Allow {
 			binding := hit.BindingID

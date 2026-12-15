@@ -349,6 +349,14 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 		return resp, err
 	case errors.Is(err, errOwnLoopback):
 		return h.refuseOwnLoopback(req, outbound, meta, err), nil
+	case errors.Is(err, errRawRefused):
+		// The body watch recorded this refusal as it failed the read. The
+		// sandbox gets the 403 the row says, not an upstream failure.
+		resp := refusalResponse(req, http.StatusForbidden, err.Error())
+		meta.answered = true
+		meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+		meta.span.End()
+		return resp, nil
 	case untrustedCertificate(err):
 		return h.refuseUntrusted(req, outbound, meta, err), nil
 	default:
