@@ -11,6 +11,10 @@
   §9 and
   [26-12-01-790](26-12-01-790-a-discobox-asks-for-discobox-api-access-and-a-person-turns-it-on-until-turned-off.md)
   §2 (only a `project_admin` sets or approves a sandbox's discobox API access);
+  [26-11-03-970](26-11-03-970-a-discobox-adopts-another-as-its-child-when-a-person-approves.md)
+  §3 and §7 (a person answers an adoption, and does anything to any box,
+  only as a `project_admin`, and an adoption is refused across a member's
+  boxes, §3 here);
   [26-10-27-840](26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)
   §2 and
   [26-12-09-907](26-12-09-907-a-lead-hands-a-value-on-raw-only-under-a-delegation-that-passes-it-on-raw.md)
@@ -78,6 +82,13 @@ The operator chooses when adding it, and it cannot change afterwards.
   turned off later. Without it the default-user authenticator answers every
   request that leaves out its token (`server/router.go`), so a person would be
   the operator by leaving theirs out.
+- **People need an iroh endpoint.** With `authRequired` on, the operator
+  reaches the server only as an iroh peer: the default user is gone, and
+  operator tokens are deferred. The server refuses to add a people issuer
+  without an iroh endpoint in `listen`, and refuses to start with a people
+  issuer and none. The startup check that accepts any trusted issuer in place
+  of an iroh endpoint (`server/server.go`) stops counting a people issuer. So
+  the operator enrolls their own peer first, then adds the people issuer.
 - **A person's ID is built from the issuer URL and the token's `sub`**, with a
   prefix of its own, as a workload's is built with `oidc:`. A sandbox records
   only its creator's ID, and §3 tells a person's from anyone else's by the
@@ -101,15 +112,24 @@ with `--token` or `--token-file`, as it does today.
 | `project_admin` | Also everything else in the project: its settings, pools, secrets, harnesses, and members, and everyone's sandboxes. |
 
 - **Roles are kept in `project_members`**, one row for each person in each
-  project. A person with no row cannot see that the project exists.
+  project, and are granted only to person IDs. A person with no row cannot see
+  that the project exists.
+- **These roles are for people.** The operator counts as `project_admin` in
+  every project, whether or not it has a row there. Workloads, discobot's
+  people, and sandboxes keep the rules they have today. Where this ADR says
+  "a person who is not a `project_admin`" it means a person ID with no
+  `project_admin` row; no other creator or caller is one.
 - **A member's sandboxes are those whose creator is that member.** A sandbox
   that one of their sandboxes created records them as its creator already.
 - **Only a `project_admin` gives a sandbox more access.** A member cannot set
-  a sandbox's secrets, written into the request or bound, or its discobox API
-  access, even on their own sandbox. A sandbox's request for any of these, or
-  to adopt another sandbox, is answered only by a `project_admin`. A lead
-  that an admin let hand on a secret still hands it to the sandboxes it leads,
-  within §3.
+  a sandbox's secrets, written into the request or bound, its discobox API
+  access, its own egress level, or its passthrough, even on their own
+  sandbox. Each of these lets a sandbox reach further than the project's
+  admins chose. A person's request for any of them is refused, and a
+  sandbox's request for any of them, or to adopt another sandbox, is answered
+  by a person only with `project_admin`. The operator and discobot's people
+  answer as they do today. A lead that an admin let hand on a secret still
+  hands it to the sandboxes it leads, within §3.
 - **Anything that changes the project needs `project_admin`**, such as saving a
   harness change.
 - **Source is reached through the sandbox it is in.** A member delivers and
@@ -128,11 +148,19 @@ with `--token` or `--token-file`, as it does today.
   names. The service layer decides what depends on the request body or the
   answer, and asks the auth package whether the principal holds a role, never
   reading `project_members` itself. Tests cover each of these:
-  - a member's create or update that sets secrets, bindings, or discobox API
-    access is refused, and an import drops the secrets with a warning;
+  - a member's create or update that sets secrets, bindings, discobox API
+    access, egress, or passthrough is refused, and an import drops the
+    secrets with a warning;
   - listings and the event stream filter what `project_view` may not read;
   - gateway header values are shown only to a `project_admin`, and the values
-    of a sandbox's environment variables to its creator and to admins.
+    of a sandbox's environment variables, and its prompt, to its creator and
+    to admins.
+- **A sandbox reads no more than its creator.** The sandbox role's
+  project-wide reads, the sandbox listing and the event stream
+  (`auth/authorizers.go`, `sandboxRole`), return full sandbox models. For a
+  sandbox whose creator is a person, they are filtered by that person's role
+  as the person's own reads are, so a member's agent does not read other
+  people's environment values or prompts.
 
 ### 3. A member's sandbox never gets a secret's real value
 
@@ -142,8 +170,11 @@ sandbox that uses secrets without seeing one.
 
 Raw delivery (26-10-27-840) puts the value itself in the sandbox, where its
 routes cannot be relied on. **A sandbox is never given a raw value if its
-creator, or the creator of any sandbox leading it at any depth, is not a
-`project_admin` when the value is handed over.**
+creator, or the creator of any sandbox leading it at any depth, is a person
+who is not a `project_admin` when the value is handed over.** A sandbox the
+operator, a workload, or one of discobot's people created, led only by such
+sandboxes or an admin's, gets raw values as it does today
+(`resources/secrets/service.go`).
 
 - **How the value would arrive does not matter:** bound to the sandbox, its
   harness, or the project, or handed on by a lead under 26-12-09-907.
@@ -151,21 +182,28 @@ creator, or the creator of any sandbox leading it at any depth, is not a
   that fails it starts without that secret and says so. A value handed over
   before its creator lost the role stays in that sandbox's memory until it
   restarts.
-- **Adoption cannot move a sandbox under a member.** A sandbox whose creator
-  is not a `project_admin` adopts only sandboxes whose creators are not
-  either. Otherwise its lead would reach a raw value through the child's
-  terminal, files, and ports (`auth/authorizers.go`, the sandbox role's
-  `childDiscobox` routes). The adoption check refuses it under the project's
-  lock (`store/adoptions.go`, `checkAdoptionTx`), and the raw check above
-  still covers a lead whose creator is demoted later.
+- **Adoption cannot move a sandbox under a member.** If any sandbox in the
+  requester's lead chain, the requester included, was created by a person who
+  is not a `project_admin`, then every sandbox in the child's subtree, the
+  child included, must have been created by such a person too. Otherwise the
+  member's sandbox would reach a raw value through a child's terminal, files,
+  and ports (`auth/authorizers.go`, the sandbox role's `childDiscobox`
+  routes), directly or through a child that leads the holder. The adoption
+  check reads both trees and refuses it under the project's lock
+  (`store/adoptions.go`, `checkAdoptionTx`). A demotion after the adoption is
+  covered by the raw check above, which reads the whole lead chain at each
+  handover.
 - **A sandbox whose creator is a person with no role of `project_member` or
-  above is refused every discobox API call.** Removing someone from a project
-  stops what their sandboxes do through the API, including creating
-  sandboxes and using the project's harness secrets. The sandbox role reads
-  the creator's role for this, and for nothing else.
+  above is cut off.** Its every discobox API call is refused, and the server
+  refuses to resolve any secret for it, so the pool's proxy stops putting in
+  values (`resources/secrets/service.go`, the resolve path). Removing someone
+  from a project stops what their sandboxes do with the project's API and
+  secrets. Their sandboxes keep running until an admin archives them.
 
-Tests cover each way a raw value can arrive, adoption in both directions, and
-the call of a sandbox whose creator was removed.
+The sandbox role and secret resolution read the creator's role for these
+checks and the read filter in §2, and for nothing else. Tests cover each way
+a raw value can arrive, adoption with mixed creators in either tree, and the
+API call and secret resolution of a sandbox whose creator was removed.
 
 ### 4. Anyone can create a project
 
@@ -249,9 +287,19 @@ change them or read their credentials.
 - **None is marked until the operator marks it**, including the one the server
   installs on first start. Every person can run sandboxes on a default
   provider, so marking one is a choice.
-- **On `docker` and `vz`, a sandbox is not fully separated from the server's
-  machine.** Marking one trusts everyone who can sign in with that machine. The
-  server allows it and warns that this is what it does.
+- **On a provider whose pools run on the server's machine (`docker`, `vz`), a
+  person's pool does not get the server's network.** Egress is open by
+  default and the pool's proxy refuses only its own loopback (`proxy/dial.go`),
+  so without a rule every person's sandbox would reach the server's LAN and
+  the cloud metadata address. The pool's proxy refuses any destination that
+  resolves to an address that is not public, checked on the resolved address
+  as the loopback refusal is, unless the operator allowed it. This applies to
+  every pool on such a provider in a project where a person holds a role, and
+  to every pool on a copied default provider. Adding a person to a project
+  turns it on for that project's pools.
+- **Breaking out of a sandbox on `docker` or `vz` still reaches the server's
+  machine.** Marking one default trusts everyone who can sign in with that
+  machine. The server allows it and warns that this is what it does.
 - **On `boxd` and `archil`, every copy uses one account**, and a pool's machine
   can control all of that account's machines. Someone who broke out onto one
   could reach other people's projects, so marking either gets the same
@@ -283,9 +331,20 @@ their project.
   out. Older servers always set the role themselves, so they are not affected.
 - **An older server refuses people.** It sees a people issuer as one with no
   rules and refuses its tokens. A test covers it.
-- **The operator adds a people issuer once every server is upgraded.** An
-  older server can still act for a pool or renew a secret, and does not apply
-  §3 or the address rule. The upgrade docs say so.
+- **A people issuer is added only once every server is upgraded.** An older
+  server sharing the database still acts for pools and renews secrets, and
+  applies neither §3, the address rule, nor the cut-off of a removed
+  person's sandboxes. So each server records its reconcile worker ID and its
+  version in the database when it starts and while it runs. Adding a people
+  issuer is refused while any server seen in the last ten minutes reports an
+  older version, or while a reconcile claim (`claimed_by`,
+  `reconcile/engine.go`) names a worker ID with no version record, which is
+  how an older server shows itself. Tests cover both.
+- **A rollback deletes the people issuer first.** An older binary started
+  after the issuer exists cannot be refused by code it does not have, so the
+  upgrade docs say to delete the people issuer before rolling back, and a
+  newer server logs an error and marks the issuer impaired in its listing
+  when it sees such a claim beside a people issuer.
 
 ### 9. Held requests
 
@@ -372,7 +431,14 @@ binding and approving.
 - A default provider's credentials are copied to each project, so changing
   them means changing each copy.
 - Sandboxes keep running after their creator loses access, but cannot call the
-  API. A `project_admin` or the operator archives them.
+  API or have secrets put in. A `project_admin` or the operator archives them,
+  and the docs on removing someone say so.
+- A server that people use reaches its operator only over iroh. The operator
+  enrolls their own peer before adding the people issuer, and loses the
+  default user's local access.
+- People's sandboxes on `docker` and `vz` pools reach only public addresses
+  and those the operator allows. A person who needs a private service on that
+  network asks the operator to allow it.
 - A server with no people issuer works as it does today, except that the
   operator reaches every project.
 - Once this is built, `DESIGN.md` in `server/internal/auth`,
