@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -358,3 +359,116 @@ func TestRawSecretNotYetHeldHoldsTheRequest(t *testing.T) {
 
 func (routedRawResolver) BodyPlaces(context.Context, secrets.PlacesRequest) []string   { return nil }
 func (routedRawResolver) InspectsMessages(context.Context, secrets.PlacesRequest) bool { return false }
+
+// authorizeSpy refuses a request carrying the raw sentinel off /off-route's
+// routes and records the headers every authorization was shown.
+type authorizeSpy struct {
+	stubResolver
+	rawSentinel string
+	mu          sync.Mutex
+	headers     []http.Header
+}
+
+func (a *authorizeSpy) Authorize(_ context.Context, req secrets.AuthorizeRequest) (secrets.Verdict, error) {
+	a.mu.Lock()
+	a.headers = append(a.headers, req.Header.Clone())
+	a.mu.Unlock()
+	if slices.Contains(req.Sentinels, a.rawSentinel) {
+		return secrets.Verdict{Reason: "not a route of this credential"}, nil
+	}
+	return secrets.Verdict{Allow: true}, nil
+}
+
+// A streamed body that carries a raw value off its routes is refused after the
+// sentinel swap has put real values into the headers. Neither the authorizer
+// nor the refusal row sees them, in a header the audit does not redact by name.
+func TestStreamedRawRefusalKeepsSwappedHeadersOutOfTheAudit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const rawSentinel = "RAW-SENTINEL-HANDLE"
+	const rawValue = "AKIA-RAW-SECRET-VALUE-0123456789"
+	const sentinel = "SENTINEL-HANDLE-CUSTOM"
+	const realValue = "REAL-CREDENTIAL-VALUE-9876543210"
+
+	origin := &routeOrigin{Server: newOrigin(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, "ok")
+	})}
+	t.Cleanup(origin.Close)
+	resolver := &authorizeSpy{
+		stubResolver: stubResolver{
+			value: realValue, secretID: "sec_hdr",
+			raw: map[string]secrets.RawResult{rawSentinel: {Value: rawValue, SecretID: "sec_raw", BindingID: "sbd_raw"}},
+		},
+		rawSentinel: rawSentinel,
+	}
+	client, dbPath, _ := startRouteProxy(ctx, t, origin, SecretClient{ClientID: "sandbox-1", Sentinels: []string{sentinel}, Raw: []string{rawSentinel}}, resolver)
+
+	for name, length := range map[string]int64{"chunked": -1, "large": rawBodyScanLimit + 1024} {
+		var body io.Reader
+		if length < 0 {
+			body = io.MultiReader(strings.NewReader(`{"k":"`), strings.NewReader(rawValue))
+		} else {
+			body = io.MultiReader(bytes.NewReader(bytes.Repeat([]byte("x"), int(length)-len(rawValue))), strings.NewReader(rawValue))
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin.URL+"/off-route", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = length
+		req.Header.Set("X-Custom-Auth", sentinel)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: the sandbox got no response, want the 403 the audit row records: %v", name, err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want the 403 the audit row records", name, resp.StatusCode)
+		}
+	}
+
+	resolver.mu.Lock()
+	for _, h := range resolver.headers {
+		if strings.Contains(strings.Join(h.Values("X-Custom-Auth"), ","), realValue) {
+			t.Errorf("the authorizer was shown the real value: %v", h)
+		}
+	}
+	resolver.mu.Unlock()
+
+	pools, err := gormdb.Open(gormdb.Config{DSN: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var rows []audit.HTTPExchange
+		if err := pools.Read.Where("client_id = ?", "sandbox-1").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		blocked := 0
+		for _, row := range rows {
+			if row.Blocked && !strings.Contains(row.RequestHeaders, sentinel) {
+				t.Fatalf("blocked row %d lost the sandbox's headers: %q", row.ID, row.RequestHeaders)
+			}
+			if strings.Contains(row.RequestHeaders, realValue) {
+				t.Fatalf("row %d keeps the real value: %q", row.ID, row.RequestHeaders)
+			}
+			if row.Blocked {
+				blocked++
+			}
+		}
+		if len(rows) > 2 {
+			t.Fatalf("rows = %d, want one per request", len(rows))
+		}
+		if blocked == 2 && len(rows) == 2 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("blocked rows = %d, want one per request", blocked)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
