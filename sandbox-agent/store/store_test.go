@@ -914,3 +914,54 @@ func TestExecRuntimeColumnReadsOldRowsAsShim(t *testing.T) {
 		t.Errorf("rex row: runtime %q, block %q", got.Runtime, got.BlockID)
 	}
 }
+
+// The exec signal is closed by a change to an exec's recorded state, and not
+// by an observation that finds it as it was: every read of the execs
+// observes each one again, and a watch woken by its own read would read
+// again for ever.
+func TestExecSignalOnlyOnChange(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
+	signaled := func(what string, write func() error) bool {
+		t.Helper()
+		signal := st.ExecSignal()
+		if err := write(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		select {
+		case <-signal:
+			return true
+		default:
+			return false
+		}
+	}
+	// Times with nanoseconds, as a clock gives them, so an observation read
+	// back from the table is compared at the precision it was written.
+	created := time.Date(2026, 12, 15, 9, 0, 0, 123456789, time.UTC)
+	started := created.Add(1500 * time.Millisecond)
+	exec := execs.Exec{ID: "exec_1", Status: execs.StatusRunning, Unit: "discobox-exec-exec_1", PID: 42, CreatedAt: created, StartedAt: &started}
+
+	if !signaled("first observation", func() error { return st.ObserveExec(ctx, exec) }) {
+		t.Fatal("the first observation of an exec did not signal")
+	}
+	if signaled("same observation", func() error { return st.ObserveExec(ctx, exec) }) {
+		t.Fatal("observing an exec as it was signaled")
+	}
+	exec.Title = "vim"
+	if signaled("title only", func() error { return st.ObserveExec(ctx, exec) }) {
+		t.Fatal("a title, which the store does not keep, signaled")
+	}
+	exited, code := started.Add(time.Minute), int64(0)
+	exec.Status, exec.ExitedAt, exec.ExitCode = execs.StatusExited, &exited, &code
+	if !signaled("exit", func() error { return st.ObserveExec(ctx, exec) }) {
+		t.Fatal("an exec's exit did not signal")
+	}
+	if !signaled("event", func() error {
+		return st.RecordExecEvent(ctx, exec.ID, "exec.stop.requested", "stop requested", nil)
+	}) {
+		t.Fatal("an event in an exec's trail did not signal")
+	}
+	if !signaled("delete", func() error { return st.DeleteExecRecord(ctx, exec.ID) }) {
+		t.Fatal("deleting an exec's record did not signal")
+	}
+}

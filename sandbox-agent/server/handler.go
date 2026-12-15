@@ -79,6 +79,12 @@ type handler struct {
 	// provisionLogPing is how long a followed provisioning log goes without
 	// a write before it is sent a ping; zero is sse.PingEvery.
 	provisionLogPing time.Duration
+	// watchLive is how often a watch reads what its running execs' programs
+	// show; zero is defaultWatchLive. watchSpacing is the least time between
+	// two of its execs events; zero is defaultWatchSpacing. watchPing is how
+	// long it goes without a write before it is sent a ping; zero is
+	// sse.PingEvery.
+	watchLive, watchSpacing, watchPing time.Duration
 	// files is the files API (ADR 26-10-22-499), nil when its helper cannot
 	// be found.
 	files *files.Service
@@ -99,6 +105,7 @@ type terminalStore interface {
 	FirstHarnessHookSince(context.Context, string, time.Time, []string) (*store.HarnessHookRecord, error)
 	HarnessHookSignal() <-chan struct{}
 	HarnessHookResumePoint() time.Time
+	ExecSignal() <-chan struct{}
 }
 
 func (h *handler) AttachSandboxExec(context.Context, sandboxapi.AttachSandboxExecParams) (*sandboxapi.AttachSandboxExecSwitchingProtocols, error) {

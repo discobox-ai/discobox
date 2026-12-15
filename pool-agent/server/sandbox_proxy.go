@@ -42,6 +42,9 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/harness-config-changes/discard", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/harness-hooks", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/exec-events", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	// The watch on the sandbox's execs and hooks, a stream the control plane
+	// marks an observe: watching must not start what an idle stop put down.
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/watch", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	// Reading a terminal's screen, or waiting on it, is not use (ADR 0137 §2):
 	// an orchestrator polling its workers must not start one idle stop put
 	// down, or keep one from ever stopping. Typing into it is use, and does.
@@ -374,6 +377,12 @@ func sandboxAgentRequiredScope(r *http.Request) string {
 		}
 		return ""
 	}
+	if watchRoute(r.URL.EscapedPath()) {
+		if r.Method == http.MethodGet {
+			return ScopeExecRead
+		}
+		return ""
+	}
 	if strings.Contains(r.URL.Path, "/services") {
 		switch r.Method {
 		case http.MethodGet:
@@ -433,6 +442,13 @@ func rexRoute(path string) bool {
 func provisionLogsRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	return len(segments) == 9 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "provision" && segments[8] == "logs"
+}
+
+// watchRoute reports whether path is the watch on a sandbox's execs and
+// hooks, by its whole route.
+func watchRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 8 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "watch"
 }
 
 func parsePort(value string) (int, bool) {
