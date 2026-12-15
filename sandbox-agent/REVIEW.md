@@ -1072,6 +1072,12 @@ user waits on every single start.
   `List` or `Get` on the tick would write SQLite and ask D-Bus for every
   exec twice a second per watcher. The tick is the watch's own, so no
   watcher is no tick.
+- **The watch compares what it sends by its encoding, so the encoding is
+  canonical.** `watchedExec` re-encodes the generated JSON with
+  `encoding/json`, which sorts keys: the generated encoder writes `env` and
+  `metadata` in Go's map order, and a list compared by those bytes differed
+  on every tick and was sent twice a second unchanged. Its tests had execs
+  with no env. A watch test's exec carries maps.
 
 ## Platform observation
 
