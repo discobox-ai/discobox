@@ -107,7 +107,12 @@ flowchart LR
   lease and pool tunnel a dial takes end with its context, so a connection
   dialed or used under the client's life would be cut before its frame.
   The client's own connection is likewise read under its request and
-  written to under `writeWait` alone.
+  written to under `writeWait` alone. A box connection still being made
+  when its client ends is `connect`'s to end: a dial still running is
+  abandoned before the box's rex has a client, and a connection past its
+  hello is closed with its frame, `close` waiting for `connect` before it
+  ends the connection's life. `connect`'s calls wait on that life, not the
+  client's, and a stopped upstream's connection is never discarded.
 - **Reconnection.** A client dropped without a close frame is kept for 60
   seconds, with its upstreams, and resumes by its reconnect token, as rex
   keeps one. A reconnect that comes before the old connection is found gone,
@@ -118,8 +123,10 @@ flowchart LR
     reads. So does a fifth bootstrap or target lookup while four are
     answered (`maxWork`).
   - A bootstrap or target lookup lists the project's boxes once, and finds
-    every session it names in that listing. A bootstrap attaches at most 64
-    sessions (`maxAttach`) and asks for at most 8 data ticket filters.
+    every session it names in that listing, working out each box's session
+    ID once. A bootstrap attaches at most 64 sessions (`maxAttach`) and asks
+    for at most 8 data ticket filters; a target lookup takes at most 64
+    queries of at most 8 kinds.
   - A message waits at most 30 seconds (`writeWait`) for a client or a box
     to take it, which then loses its connection: a slow or stuck client
     holds back only its own boxes' streams, each of which rex bounds on its

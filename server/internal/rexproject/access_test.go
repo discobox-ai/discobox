@@ -68,10 +68,17 @@ type fakeRex struct {
 	noSession atomic.Bool
 	flood     atomic.Bool
 	stall     atomic.Bool
+	// slowList delays its answer to session.list, the first call connect
+	// makes once the hello is answered, and slowHello its welcome.
+	slowList, slowHello atomic.Bool
 
 	mu    sync.Mutex
 	dials []string
 	conns []*websocket.Conn
+	// hellos counts the control connections it read a hello on: each is a
+	// client of its own, which a connection abandoned before its hello is
+	// not.
+	hellos int
 	// closes are the close statuses its control connections ended with,
 	// websocket.CloseStatus's -1 for one that dropped.
 	closes []websocket.StatusCode
@@ -102,8 +109,17 @@ func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
 	if _, _, err := conn.Read(ctx); err != nil {
 		return
 	}
+	f.mu.Lock()
+	f.hellos++
+	f.mu.Unlock()
+	if f.slowHello.Load() {
+		time.Sleep(time.Second)
+	}
 	welcome := `{"type":"welcome","api_revision":31,"client":{"id":"client:box","reconnect_token":"token"}}`
 	if conn.Write(ctx, websocket.MessageText, []byte(welcome)) != nil {
+		f.mu.Lock()
+		f.closes = append(f.closes, -1)
+		f.mu.Unlock()
 		return
 	}
 	for {
@@ -122,6 +138,9 @@ func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		payload := map[string]any{}
+		if req.Method == "session.list" && f.slowList.Load() {
+			time.Sleep(time.Second)
+		}
 		if req.Method == "session.list" {
 			sessions := []any{map[string]any{"session_id": "session:box"}}
 			if f.noSession.Load() {
@@ -201,6 +220,39 @@ func (f *fakeRex) left(n int, status websocket.StatusCode, what string) {
 		}
 		if time.Now().After(deadline) {
 			f.t.Fatalf("%s: the box's rex saw %d of %d connections end: %v", what, len(closes), n, closes)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// everyClientLeft waits until every control connection the fake read a
+// hello on has ended, and checks each ended with a close frame of status.
+// A connection abandoned before its hello made no client, so it is not
+// waited for.
+func (f *fakeRex) everyClientLeft(status websocket.StatusCode, what string) {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	settled := time.Time{}
+	for {
+		f.mu.Lock()
+		closes := append([]websocket.StatusCode(nil), f.closes...)
+		hellos, accepted := f.hellos, len(f.conns)
+		f.mu.Unlock()
+		for _, got := range closes {
+			if got != status {
+				f.t.Fatalf("%s: the box's rex saw its connections end with %v, want each %d", what, closes, status)
+			}
+		}
+		switch {
+		case hellos == 0 || len(closes) < hellos:
+			settled = time.Time{}
+		case settled.IsZero():
+			settled = time.Now()
+		case time.Since(settled) > 300*time.Millisecond:
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s: the box's rex saw %d of %d clients end (%d connections): %v", what, len(closes), hellos, accepted, closes)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -758,5 +810,74 @@ func TestAClientRevokedMidStreamIsToldWhy(t *testing.T) {
 		}
 		rex.flood.Store(false)
 		access.set("proj_a", "usr_a", true)
+	}
+}
+
+// A client that ends while a box connection is still being made, its hello
+// or its session.list in flight, closes that connection with a close frame
+// too, not a drop the box's rex would keep the client for.
+func TestAClientEndingWhileABoxConnectsLeavesIt(t *testing.T) {
+	for _, stage := range []string{"hello", "session.list"} {
+		t.Run(stage, func(t *testing.T) {
+			const reached, rounds = 8, 3
+			for round := range rounds {
+				rex := newFakeRex(t)
+				boxes := &rexBoxes{rex: rex}
+				for i := range reached {
+					boxes.add(Box{ID: fmt.Sprintf("sbx_%d", i), Label: fmt.Sprintf("box-%d", i)})
+				}
+				_, endpoint := serveEndpoint(t, boxes, newMembers("proj_a", "usr_a"))
+				c, _ := dialControl(t, endpoint, "usr_a", "", "")
+				sessions := make([]string, reached)
+				for i := range reached {
+					sessions[i] = sessionOf(t, c, fmt.Sprintf("box-%d", i))
+				}
+				if stage == "hello" {
+					rex.slowHello.Store(true)
+				} else {
+					rex.slowList.Store(true)
+				}
+				for i, session := range sessions {
+					request := fmt.Sprintf(`{"type":"request","id":"d%d","method":"session.describe_block","payload":{"session_id":%q,"block_id":"block:x"}}`, i, session)
+					if err := c.conn.Write(t.Context(), websocket.MessageText, []byte(request)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// Each box has the hello; its welcome, or its answer to
+				// session.list, is not sent yet.
+				time.Sleep(300 * time.Millisecond)
+				if err := c.conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+					t.Fatal(err)
+				}
+				rex.everyClientLeft(websocket.StatusNormalClosure, fmt.Sprintf("round %d: a client that ended while its boxes connected", round))
+			}
+		})
+	}
+}
+
+// A target.resolve names at most maxResolveQueries queries of at most
+// maxResolveKinds kinds: each query is matched against every box.
+func TestATargetResolveIsBounded(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
+	_, endpoint := serveEndpoint(t, boxes, newMembers("proj_a", "usr_a"))
+	c, _ := dialControl(t, endpoint, "usr_a", "", "")
+	queries := make([]string, maxResolveQueries)
+	for i := range queries {
+		queries[i] = "one"
+	}
+	results := payloadOf(t, c.call("target.resolve", map[string]any{"kinds": []string{"session"}, "queries": queries}))["results"].([]any)
+	if len(results) != maxResolveQueries || results[0].(map[string]any)["status"] != "resolved" {
+		t.Fatalf("a resolve of %d queries answered %v", maxResolveQueries, results[:1])
+	}
+	if response := c.call("target.resolve", map[string]any{"kinds": []string{"session"}, "queries": append(queries, "one")}); response["error"] == nil {
+		t.Fatalf("a resolve of %d queries was answered", maxResolveQueries+1)
+	}
+	kinds := make([]string, maxResolveKinds+1)
+	for i := range kinds {
+		kinds[i] = "session"
+	}
+	if response := c.call("target.resolve", map[string]any{"kinds": kinds, "queries": []string{"one"}}); response["error"] == nil {
+		t.Fatalf("a resolve of %d kinds was answered", len(kinds))
 	}
 }

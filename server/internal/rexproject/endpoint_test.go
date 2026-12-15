@@ -105,8 +105,8 @@ func TestMatchBoxes(t *testing.T) {
 		{"nothing", "", nil},
 	} {
 		var got []string
-		for _, box := range e.matchBoxes(boxes, tc.query, tc.caller) {
-			got = append(got, box.ID)
+		for _, i := range matchBoxes(boxes, e.sessionIDs(boxes), tc.query, tc.caller) {
+			got = append(got, boxes[i].ID)
 		}
 		if len(got) != len(tc.want) || (len(got) > 0 && got[0] != tc.want[0]) || (len(got) > 1 && got[1] != tc.want[1]) {
 			t.Errorf("matchBoxes(%q, %q) = %v, want %v", tc.query, tc.caller, got, tc.want)
