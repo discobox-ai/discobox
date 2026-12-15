@@ -1998,13 +1998,13 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 // A lifecycle change drops this cache entry. Lookups still in flight may
 // finish against it without publishing an endpoint for the next boot.
 type machineEndpointCache struct {
-	endpoint atomic.Pointer[machine.Reach]
+	endpoint atomic.Pointer[machine.Endpoint]
 	lookup   singleflight.Group
 }
 
 // agentEndpoint returns the pool URL of a running sandbox machine and any
 // edge credential, refreshing it in the 30 seconds before it expires.
-func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Reach, error) {
+func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Endpoint, error) {
 	if endpoint := cache.endpoint.Load(); endpoint != nil &&
 		(endpoint.Credential == nil || time.Until(endpoint.Credential.Expires) > 30*time.Second) {
 		return endpoint, nil
@@ -2043,14 +2043,14 @@ func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID str
 		if result.Err != nil {
 			return nil, result.Err
 		}
-		endpoint, _ := result.Val.(*machine.Reach)
+		endpoint, _ := result.Val.(*machine.Endpoint)
 		return endpoint, nil
 	}
 }
 
 // urlDialer opens a connection to a machine's pool URL. The dial negotiates
 // TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it.
-func urlDialer(endpoint machine.Reach) (*Dialer, error) {
+func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil {
 		return nil, err
