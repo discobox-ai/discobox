@@ -21,7 +21,16 @@
   [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md)'s
   overwrite rule, for a save that would replace a client sign-in (§5); keeps
   of 26-11-19-641 §3 only its rules for a client's own login requests, which
-  §4 restates; and reverses `harness/REVIEW.md`'s rule that a launcher
+  §4 restates; would narrow
+  [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)
+  §2's "narrowest binding wins",
+  [26-11-04-389](26-11-04-389-a-lead-binds-secrets-within-its-delegation.md)
+  and
+  [26-11-19-927](26-11-19-927-a-person-may-rebind-a-boxs-variable-to-another-secret-and-the-sentinel-stays.md)
+  at a variable with a client sign-in (§5), and
+  [26-12-07-505](26-12-07-505-defer-stopped-sandbox-upgrades.md)'s deferral
+  and its manual-project rule for a box a sign-in or an import confirmation
+  re-pins (§7); and reverses `harness/REVIEW.md`'s rule that a launcher
   rewrites only a credential file it can prove is its own, for a client
   sign-in's entry (§5))
 - **Date**: 2026-12-15
@@ -157,10 +166,9 @@ parts:
   token to a host of its own.
 
 An entry can have its renewal half before its login half. `xai` starts that
-way, so a saved xAI login keeps renewing. Which endpoints `xai`'s login uses
-is open: a client offers no xAI sign-in until they are checked against a
-vendor CLI. Every entry's endpoints are checked against the vendor CLI when
-the entry is written.
+way, so a saved xAI login keeps renewing, and its login half is deferred.
+Every entry's endpoints are checked against the vendor CLI when the entry is
+written.
 
 Supporting a new login provider is a Discobox change, never a bundle change.
 The server publishes each entry's login half read-only at
@@ -254,17 +262,23 @@ omp, opencode and pi declare their provider variables here, each with
 `delivery: file` and `required: false`. A bound provider variable then stops
 reaching the box's environment, where nothing reads it.
 
-The server stores these fields in a column of their own,
-`credential_declarations`, keyed by variable name, beside the manifest digest
-they were read from. The API shows them inside each `secrets` entry. An
-older server rewrites the `secrets` column from its own struct and drops
-fields it doesn't know. It never writes a column its model lacks, so it
-can't erase these. When an older server refreshes a config during a rolling
-restart, the stored digest no longer matches the config's. The server then
-treats the declarations as absent, and clients offer no sign-in for the
-config until a current server snapshots it again. Built-in seeding treats such
-a config as changed. A variant takes its parent's declarations and digest with
-the rest of the bundle (`HarnessConfig.InheritBundle`).
+The server stores these fields in a table of their own,
+`harness_credential_declarations`, keyed by bundle manifest digest, holding
+each digest's declarations by variable name. Every snapshot a current server
+takes (registration, seeding, a refresh, a variant's inheritance) writes the
+row for its digest. A row is kept while any config or box pins its digest.
+A config's declarations are the row for its current digest, and a box's are
+the row for the digest it is pinned to, so a refresh that moves the config
+leaves every box's own declarations in place. The API shows a config's
+declarations inside each `secrets` entry.
+
+An older server rewrites the `secrets` column from its own struct and drops
+fields it doesn't know. It never writes a table its model lacks, so it can't
+erase these. A digest that an older server snapshotted during a rolling
+restart has no row. The first current server that needs the row reads the
+digest's manifest labels from the bundle's registry and writes it. Until then
+clients offer no sign-in for a config at that digest, and a box pinned to it
+counts as unable (§7).
 
 ### 4. A client runs the login, and one route stores it
 
@@ -323,14 +337,16 @@ The server, in one transaction:
   value, `login_provider` and `signed_in_harness_config_id`, and leaves
   `ConfiguredSecretIDs`. Its routes become the declaration's for the type,
   through the route write save-back's commit already uses, which removes any
-  binding the new routes strand. Its holders are marked for the new value
-  generation (#1022).
+  binding the new routes strand. The write bumps the secret's revision, so a
+  renewal that read the old value can't store over it. Its holders are
+  marked for the new value generation (#1022).
 - Otherwise, with nothing bound at the variable or a secret a person bound by
   hand, it creates a secret with `harness_made`, `login_provider` for an OAuth
   login, and `signed_in_harness_config_id` set to the config. Its routes are
   the declaration's for the type. The server then moves the variable's use
   binding to it. A secret a person bound by hand is unbound here and kept.
-- Unbinds the config's other variables in the same `oneOfGroup`. A
+- Unbinds the config's other variables in the same `oneOfGroup`, and the
+  numbered forms of the variable, such as `OMP_ANTHROPIC_CREDENTIAL_2`. A
   harness-made secret unbound this way is deleted if no other binding holds
   it. A secret a person bound by hand is kept.
 - Removes the box-level and delegated use bindings at the variable on the
@@ -348,7 +364,10 @@ the variable, the type and the provider's name.
 variable out. It unbinds the variable and deletes the client sign-in secret
 if no other binding holds it.
 
-A client sign-in secret appears in the refusal listing for every box of its
+A client sign-in secret is held to its provider. A secret update refuses
+routes that reach past the provider's access routes (§1), and refuses
+`allowRaw` on it, since a raw handover gives the access token to the box
+itself. It appears in the refusal listing for every box of its
 config, as a secret in `ConfiguredSecretIDs` does. `harnessSecretOwners`
 reads `signed_in_harness_config_id` too. A bundle upgrade narrows its routes,
 as ADR 26-11-04-772 narrows a saved secret's. A reset leaves it alone. A
@@ -372,23 +391,40 @@ account from a client is deferred.
 ADR 26-12-03-730's secret metadata gains three fields for each bound
 variable:
 
-- `origin`: `client` for a secret with `signed_in_harness_config_id` equal to
-  the box's config. Absent otherwise.
+- `origin`: `client` for a secret whose `signed_in_harness_config_id` is the
+  config the box receives the binding from: its own config, or a config
+  attached to it (`discobox terminal --harness`,
+  `store/secret_bindings.go`). Absent otherwise.
 - `type`: `token` or `oauth`.
 - `claims`: the recorded claim values.
 
 They reach a box behind §8's gates. A box whose agent and harness bundle
 can't use them is upgraded (§7). §5 describes a box that can.
 
+Everything §5 and §7 say of "the config" applies to an attached config in
+the box it is attached to, with that config's own writer.
+
 **Only the config's binding reaches a box at a signed-in variable.** Today
 the narrowest use binding wins, so a box's own binding, or one a lead
 delegates to it, beats the config's
-(`server/internal/store/effective_bindings.go`). While a config has a client
-sign-in at a variable, the server refuses a box-level or delegated use
-binding at that variable for a box on the config. The sign-in removes the
-ones that exist, after the person confirms them with §7's list (§4). A box
-moved onto the config is treated the same way, its bindings at signed-in
-variables listed and removed when the move is confirmed.
+(`server/internal/store/effective_bindings.go`, ADR 26-10-27-880 §2). While a
+config has a client sign-in at a variable, a box on it, or one it is attached
+to, takes no box-level or delegated use binding at that variable. Each path
+that makes one:
+
+- A box's own binding create, a rebind (ADR 26-11-19-927), a lead binding a
+  child's variable (ADR 26-11-04-389), and approving a box's credential
+  request at that variable are refused with a conflict that names the
+  sign-in. A route grant beside a binding (ADR 26-11-03-329) is not a use
+  binding and is unchanged.
+- A sign-in removes the ones that exist, after the person confirms them on
+  §7's list (§4).
+- A sandbox update that moves a box onto the config, or attaches the config,
+  is refused while the box holds such bindings, unless the request carries
+  their IDs in a new `removeBindings` field. Then they are removed with the
+  move.
+- An import onto the config drops such bindings from what it carries
+  (`sandboxes/transfer.go`). The import's answer names them.
 
 **The agent leaves a client sign-in out of every delivered credential
 document.** When the installer or the restore loop renders a credential
@@ -401,7 +437,8 @@ the member of a collection that holds the reference, where the harness's
 reference and no field outside `credentialSettings` is not written, and
 whatever the box holds at that path stays. A reference to a variable with no
 sentinel is left out the same way, instead of failing the install. That
-covers a saved document whose secret a sign-in deleted.
+covers a saved document whose secret a sign-in deleted, its `oneOfGroup`
+siblings and its numbered forms, which §4 unbinds.
 
 Only the rendering changes. The stored document is untouched. Today the
 restore loop replaces the whole file with its render
@@ -415,13 +452,39 @@ nothing left out is restored as today.
 every launch and whenever the sign-in changes.** Each harness bundle names a
 credential writer, `harness.credentialWriter`, a command it installs. The
 launcher runs it before the first launch and every relaunch. The agent also
-runs it in a running box whenever a client sign-in's sentinel, `type` or
-`claims` change in the runtime config, and when a variable with a client
-sign-in is unbound. The writer writes the entry whatever it holds: an in-box
-login, a saved document's earlier render, or a file a CLI wrote on its first
-start. For an unbound variable it removes the entry it wrote, which it knows
-by a sentinel the box was given for that sign-in, so a sign-out leaves no dead
-sentinel behind.
+runs it in a running box when a client sign-in's sentinel or `claims`
+change in the runtime config, or a variable with a client sign-in is
+unbound, and at no other time. The writer writes the entry whatever it holds:
+an in-box login, a saved document's earlier render, or a file a CLI wrote on
+its first start. For an unbound variable it removes the entry it wrote, which
+it knows by a sentinel in the box's sentinel history (below). It runs at each
+launch too, so a sign-out made while the box was stopped leaves no dead
+sentinel either.
+
+The writer also makes the sign-in the credential the CLI uses. It removes, from
+the entries of the variable's `oneOfGroup` siblings and numbered forms, any
+that holds a sentinel from the box's history. Where such an entry holds a login
+made in the box and the CLI would use it over the sign-in, the writer removes
+it too, since invariant 2 puts the sign-in over what a CLI wrote in the box.
+Claude Code's `primaryApiKey` beside a `.credentials.json` sign-in is one such
+entry. Each harness's `DESIGN.md` records which of its entries the CLI
+prefers, checked against the CLI.
+
+The writer changes a file only by its write rule:
+
+- It reads the file and records its digest.
+- It changes only its own entry and the sibling entries above, and keeps every
+  other field and entry it read.
+- It writes the result to a temporary file beside the original.
+- Just before it renames the temporary file over the original, it reads the
+  original again. If its digest moved, a CLI wrote it meanwhile, and the
+  writer starts again from the first step, three times at most, then gives up
+  until its next run.
+
+A field a CLI writes between the second read and the rename can still be
+lost. That window is one rename. A CLI that later writes back an in-memory
+copy without the writer's entry undoes it until the writer's next run, which
+the next launch makes at the latest.
 
 So a running box switches without waiting for a relaunch:
 
@@ -457,14 +520,27 @@ key sign-in for omp holds §5. omp's OAuth sign-in from a client is deferred.
 
 Every Discobox write of a credential file in the box takes one lock,
 `~/.config/discobox/harness-capture.lock`, the path every launcher already
-takes: the installer, the restore loop's merge and the credential writer.
-They take it whether or not capture runs, so it outlives capture when #2500
-deletes it. The agent waits for it for up to 30 seconds instead of failing at
-once, as it does today (`terminal/capture.go`). A terminal create that still
-can't take it fails as an install failure does today, and the restore loop
-tries again on its next tick. The writer writes a client sign-in's entry only
-from a sentinel context that carries `origin`, so a harness bundle never acts
-on a context an older agent published.
+takes. The installer and the restore loop's merge take it in the agent. The
+writer takes it itself, as today's launcher commands do
+(`harness/claude-code/capture.sh` runs `flock -x` on it). The agent never
+holds the lock while it runs the writer, since a `flock(2)` the agent held
+would block the writer. All of them take it whether or not capture runs, so it
+outlives capture when #2500 deletes it. The agent waits for it for up to 30
+seconds instead of failing at once, as it does today (`terminal/capture.go`).
+A terminal create that still can't take it fails as an install failure does
+today, and the restore loop tries again on its next tick.
+
+The agent owns the sentinel context, `harness-sentinels.json`, and the
+sentinel history, apart from capture. Today the capture manager publishes the
+context and keeps the history (`terminal/capture.go`), and only when the
+harness declares `saveBack` (`terminal/service.go`). The agent now publishes
+the context for every harness, with each bound variable's sentinel, its
+metadata, and the sentinels each variable held before in this box, bounded as
+`KnownSentinels` is (32 per variable, 128 variables). It keeps the history in
+its own state across restarts. Capture reads the history from there. The
+writer writes a client sign-in's entry only from a context that carries
+`origin`, so a harness bundle never acts on a context an older agent
+published.
 
 **Save-back can't replace a client sign-in.** A capture preview leaves out a
 credential change for a variable bound to a client sign-in, for a variable in
@@ -473,7 +549,8 @@ carries such a change is refused with a conflict that says the login was made
 from a client. Capture enforces no `oneOfGroup` today
 (`applyCapturedCredential`), so without the group rule a saved
 `OPENAI_API_KEY` would replace a Codex sign-in through its document. A
-captured document that references such a variable may still be saved, and the agent leaves that entry out (above). No save, migration or
+captured document that references such a variable may still be saved, and
+the agent leaves that entry out (above). No save, migration or
 in-box login can move the binding off a client sign-in. Only the route in §4,
 or a person unbinding the variable, can.
 
@@ -520,10 +597,13 @@ or later:
 
 - its pool reports §8's capability;
 - the agent the box booted declares §8's label;
-- it is pinned to the harness bundle digest the config's declarations were
-  read from (§3), and that bundle declares `login` for the variable. The
-  server keeps one set of declarations per config, so a box pinned to any
-  other digest counts as unable and is re-pinned.
+- the harness bundle digest it is pinned to has declarations (§3) that
+  give the variable a `login`, or `types` holding `token` for a key.
+
+A bundle refresh moves the config's digest and leaves the box's pin, and the
+box keeps the declarations of its own pin. So a refresh makes no box unable,
+and nothing restarts for one. A box's pins still move only as ADR
+26-12-07-505 and ADR 0021 move them.
 
 The booted agent counts, not the pinned one. On a Docker pool, a move of only
 the pins keeps a suspended box's container, and the box resumes on the agent
@@ -533,13 +613,21 @@ agent between the new pin's record and its restart. A Docker box whose spec
 drifted gets a new container, and a machine pool re-renders `sandbox.json`
 and restarts the box at every placement (`machine.go`), so in those cases the
 booted agent is the pin. The pool records, at each start of a box, the agent
-bundle that start booted. A resume keeps the record. The pool reports it to
-the server in the box's `runtime.metadata`, an open map an older server
-ignores, and the server reads the label from that agent bundle.
+bundle digest that start booted. A resume keeps the record. The pool reports
+it to the server in the box's `runtime.metadata`, an open map an older server
+ignores. The server reads the label only from an agent bundle it pinned
+itself: a record equal to the box's current `AgentBundleDigest` counts as that
+agent, and any other record counts as an older agent. A box with no record, as
+every box from a pool before this release has, also counts as an older agent,
+so it is sent none of the new fields.
 
 **At sign-in.** A box on the config that can't honor the sign-in, on a pool
 that has the capability, is upgraded by the sign-in, as `discobox upgrade`
-re-pins it (ADR 0021). A running box restarts into its new pins. A stopped box
+re-pins it (ADR 0021). This narrows ADR 26-12-07-505, which defers a
+stopped box's upgrade to its next start and keeps a manual project's pins
+until an explicit upgrade. The person's confirmation is that explicit
+upgrade. Only the first sign-in after the release meets such boxes, since a
+refresh makes none. A running box restarts into its new pins. A stopped box
 boots on them next. A suspended Docker box whose move kept its container is
 stopped, discarding its suspended memory, so it boots on them next. That
 narrows ADR 0021 §3, which keeps a box's power state through an upgrade. The
@@ -557,8 +645,10 @@ While the config has a client sign-in:
 - The server refuses to place a new box of the config on a pool without the
   capability, and refuses to create one with an agent bundle without the
   label, naming which.
-- An imported box, or a box whose harness pin predates `login`, is re-pinned
-  as at sign-in, and a running one restarts.
+- An import onto the config lists an imported box that can't honor the
+  sign-in, and the import's confirmation re-pins it, as at sign-in. A box
+  whose pins can't honor it and that arrives some other way is not re-pinned
+  unasked. It takes the next item's attention.
 - A box whose pool loses the capability, or that booted an older agent anyway,
   shows the refusal listing's attention for its config, saying it needs an
   upgrade to use the sign-in. The server sends it none of §5's fields, so
@@ -573,10 +663,9 @@ launcher that writes a client sign-in. Either would break §5.
 ### 8. Every hop that carries something new is gated
 
 **Server to server.** The first release's schema change is additive:
-`env_overrides` and `credential_declarations` on the config, and
-`login_provider`, `harness_made` and `signed_in_harness_config_id` on the
-secret. No older server models these columns, so none of its writes erases
-them. An older server renews from the sealed value, which a sign-in fills
+`env_overrides` on the config, the `harness_credential_declarations` table,
+and `login_provider`, `harness_made` and `signed_in_harness_config_id` on the
+secret. No older server models these, so none of its writes erases them. An older server renews from the sealed value, which a sign-in fills
 with the registry's endpoints (§2).
 
 An older server would treat a client sign-in as a hand-bound secret. Its
@@ -634,9 +723,9 @@ working, until a sign-in upgrades it (§7) or a person does.
 | Invariant | Held by | Tested by |
 | --- | --- | --- |
 | A token goes only where the server says | §1, §2, §3, §4, §8 | A bundle whose variable names `anthropic` and whose save-back provider declares Anthropic's client ID with its own token URL: a sign-in at that variable renews to the registry's token URL, and a capture there matches no entry and is saved without a refresh token. A capture whose provider declares the registry's values renews through the registry. A saved login sealed with a former token URL renews to the current one. An owned secret with unmatched sealed endpoints is not renewed. Registration refuses a bundle whose `oauth` routes reach past its provider's access routes. The route refuses a request that carries a token URL or client ID, or a token equal to an issued sentinel. |
-| A sign-in made outside the box wins | §2, §4, §5, §7, §8 | A config with a saved Codex login for another account, then a sign-in: the secret is updated in place, a new box writes the sign-in's `auth.json` with its claims, and a running box's writer rewrites it without a relaunch, which the restore loop then leaves. The same over a hand-bound secret gives a running box the new sentinel in its file at once. A sign-out removes the writer's entry. An in-box `/login` for a signed-in variable is replaced the next time the writer runs. A box-level binding at the variable is listed, removed on confirmation, and refused afterwards. A Claude Code sign-in's first launch writes its recorded scopes. A capture save for the variable, for its `oneOfGroup` sibling and for its numbered form is refused. A pi `auth.json` whose saved entry loses its sentinel is restored without erasing the sign-in's entry. A sign-in is refused while a member without `clientSignIn` is live. A running, a stopped and a suspended box on an older agent are listed, upgraded on confirmation, and then use the sign-in. A box created on the config after the list was shown makes the route answer with the new list. An imported box is re-pinned. A copied project's boxes treat the sign-in as one. |
-| A person's own files are left alone | §4, §5, §6 | A sign-in on a config whose `FileOverrides` and `ConfiguredFiles` hold a `.claude.json` with MCP servers, and a box whose Copilot `config.json` holds settings: the stored files are byte for byte unchanged, and the box's files keep every field except the entry a client sign-in writes. |
-| Older pools and agents are gated | §3, §7, §8 | An older pool that takes `secretMetadata` keeps creating and updating boxes and is sent none of the new fields. A box on an older agent accepts its runtime config. A suspended box re-pinned to a current agent resumes on its old agent and is sent none of the new fields. An older server reads the state of a pool that reports booted agents. A pool with old and new agents gives each its own fields. An older server's config and secret writes leave the new columns in place. |
+| A sign-in made outside the box wins | §2, §4, §5, §7, §8 | A config with a saved Codex login for another account, then a sign-in: the secret is updated in place, a new box writes the sign-in's `auth.json` with its claims, and a running box's writer rewrites it without a relaunch, which the restore loop then leaves. The same over a hand-bound secret gives a running box the new sentinel in its file at once. A sign-out removes the writer's entry. An in-box `/login` for a signed-in variable is replaced the next time the writer runs. A box-level binding at the variable is listed, removed on confirmation, and refused afterwards. A Claude Code sign-in's first launch writes its recorded scopes. A capture save for the variable, for its `oneOfGroup` sibling and for its numbered form is refused. A pi `auth.json` whose saved entry loses its sentinel is restored without erasing the sign-in's entry. A sign-in is refused while a member without `clientSignIn` is live. A running, a stopped and a suspended box on an older agent are listed, upgraded on confirmation, and then use the sign-in. A box created on the config after the list was shown makes the route answer with the new list. An imported box is listed and re-pinned on confirmation. A copied project's boxes treat the sign-in as one. A bundle refresh of a signed-in config restarts no box, and a running box still pinned to the earlier digest keeps the sign-in. A sign-in at a shared secret makes a new secret, and the other config's binding and value are unchanged. Claude Code with a delivered `primaryApiKey` beside an OAuth sign-in uses the sign-in once the writer runs. A sign-in on a config attached to a box wins in that box's attached terminal. A box-level create, a rebind, a lead's binding and a request approval at the variable are refused, a move onto the config without `removeBindings` is refused, and an import drops the binding and names it. A sign-out while a box is stopped leaves no dead sentinel after its next launch. Placing a box of the config on a pool without the capability, or with an agent bundle without the label, is refused. |
+| A person's own files are left alone | §4, §5, §6 | A sign-in on a config whose `FileOverrides` and `ConfiguredFiles` hold a `.claude.json` with MCP servers, and a box whose Copilot `config.json` holds settings: the stored files are byte for byte unchanged, and the box's files keep every field except the entry a client sign-in writes. A CLI that writes the same file while the writer runs keeps its write: the writer sees the digest move and starts again. A secret update that widens a sign-in's routes past its provider's, or sets `allowRaw`, is refused. |
+| Older pools and agents are gated | §3, §7, §8 | An older pool that takes `secretMetadata` keeps creating and updating boxes and is sent none of the new fields. A box on an older agent accepts its runtime config. A suspended box re-pinned to a current agent resumes on its old agent and is sent none of the new fields. An older server reads the state of a pool that reports booted agents. A box with no booted-agent record, and one whose record names a digest other than its pin, is sent none of the new fields. A terminal create waits for the lock while the writer holds it, and the writer is never run while the agent holds it. A pool with old and new agents gives each its own fields. An older server's config and secret writes leave the new columns in place. |
 
 The done-when cases of #2408 are tested too. On a fresh project, a sign-in to
 each of the six coding harnesses from the CLI starts a new box's CLI signed
@@ -658,6 +747,11 @@ set on a config reach a new box and survive a bundle refresh.
   agent bundle each box booted in `runtime.metadata` (§7).
 - The bundle format gains `harness.credentialWriter`. A registry entry's
   access routes bound a bundle's `oauth` routes.
+- A sandbox update that moves a box onto a config or attaches one takes
+  `removeBindings`. An import's answer names the bindings it dropped. A box's
+  binding create, a rebind, a lead's binding and a request approval at a
+  signed-in variable answer a conflict. A secret update refuses wider routes
+  and `allowRaw` on a client sign-in's secret.
 
 `saveBack`, `signIn`, `configuredFiles` and the capture routes stay until
 #2500.
@@ -704,6 +798,15 @@ set on a config reach a new box and survive a bundle refresh.
   before the box starts.
 - **Store the declarations inside the `secrets` column.** An older server
   rewrites that column from its own struct and drops what it doesn't know.
+- **Keep one set of declarations per config and require a box pinned to the
+  config's digest.** Every refresh, and every release's seeding, would make
+  every box on a signed-in config unable. The server would then restart them
+  all, against ADR 26-12-07-505, or send them none of §5's fields and let the
+  saved document win.
+- **Run the writer on every runtime-config change, under the agent's own
+  lock.** A live write races the running CLI for the same file, so it runs
+  only when the sign-in changed. The writer takes the lock itself because the
+  launchers already do, and a lock the agent held would block it.
 - **Put a client sign-in in `ConfiguredSecretIDs`.** A reset would delete it,
   and an older server's capture would update it in place with a login saved
   from a box.
@@ -764,6 +867,9 @@ set on a config reach a new box and survive a bundle refresh.
 
 - A second account of a `multipleAccounts` provider from a client. Revisit
   when someone asks to sign in to two accounts of one provider in omp.
+- xAI's sign-in from a client. Its renewal half is in the registry, but its
+  login endpoints are not checked against a vendor CLI. Revisit once they
+  are. Until then xAI logins are made in the box or entered as a key.
 - omp's OAuth sign-in from a client. omp keeps several OAuth accounts of one
   provider, and making the sign-in's account the one omp uses without
   logging another out is unchecked. Revisit once that is checked against
