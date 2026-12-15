@@ -1169,6 +1169,10 @@ tasks:
     desc: Run static checks
     deps:
       - build:lint-tool
+    env:
+      # On a cold cache, linting the root module at Go's default of 100 takes
+      # over half of an 8 GB box. A GOGC already in the environment wins.
+      GOGC: "50"
     cmds:
       - ./build/tools/{{.LINT_BIN}} run
       - cd cli && ../build/tools/{{.LINT_BIN}} run
@@ -1443,6 +1447,9 @@ tasks:
     desc: Run static checks and apply safe fixes
     deps:
       - build:lint-tool
+    env:
+      # As for check, which says why.
+      GOGC: "50"
     cmds:
       - ./build/tools/{{.LINT_BIN}} run --fix
       - cd cli && ../build/tools/{{.LINT_BIN}} run --fix

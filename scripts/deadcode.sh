@@ -28,6 +28,14 @@
 # termpane's results are dropped: it is a reusable component for other
 # programs, so an option nothing here passes is still its API.
 #
+# Memory: analysing every module in one run keeps about 4 GB live, and Go's
+# default GC lets the heap grow well past that (6.5 GB peak RSS on 2026-12-15),
+# enough to run an 8 GB box out of memory. So each pass runs under GOMEMLIMIT,
+# 3GiB unless the caller sets one (GOMEMLIMIT=off removes it). The peak is then
+# about 4.3 GB, and with a warm build cache on a 4-CPU box the three passes take
+# about 80s instead of 40s. A lower limit does not lower the peak much, since the
+# live heap cannot be collected.
+#
 # The first argument is the deadcode binary, built for the host: `go tool
 # deadcode` would build it for the GOOS under analysis.
 #
@@ -69,7 +77,7 @@ goos_list=(linux darwin windows)
 for goos in "${goos_list[@]}"; do
   # Positions are relative to the working directory, the workspace root, so a
   # line names the same function in every pass.
-  GOOS="$goos" "$deadcode" -test -f '{{range .Funcs}}{{println .Position .Name}}{{end}}' "${patterns[@]}" >"$scratch/$goos.raw"
+  GOMEMLIMIT="${GOMEMLIMIT:-3GiB}" GOOS="$goos" "$deadcode" -test -f '{{range .Funcs}}{{println .Position .Name}}{{end}}' "${patterns[@]}" >"$scratch/$goos.raw"
   # grep exits 1 when it keeps nothing, which is the clean result.
   { grep -v '^termpane/' "$scratch/$goos.raw" || true; } | sort >"$scratch/$goos"
 done
