@@ -1534,13 +1534,15 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 		return nil
 	}
 
-	// Read the displaced value before invalidating: invalidation drops the
-	// cache entry, and this asks about the value behind it.
-	previousResult := swapper.ApplyPrevious(previous, meta.client.ID)
-
 	swapper.Invalidate(meta.client.ID, req.Host)
 	resolved := h.rebuiltRequest(req, meta)
 	resolvedResult := swapper.Apply(meta.ctx, resolved, meta.client.ID, secrets.BodyUses{})
+
+	// Read the displaced values after the fresh resolve, never before: a
+	// denial there drops the displaced value of the sentinel it revoked, and a
+	// copy taken earlier would still send it. Invalidate leaves them alone;
+	// they outlive the cache entry on purpose.
+	previousResult := swapper.ApplyPrevious(previous, meta.client.ID)
 
 	var retryReq *http.Request
 	var source string
