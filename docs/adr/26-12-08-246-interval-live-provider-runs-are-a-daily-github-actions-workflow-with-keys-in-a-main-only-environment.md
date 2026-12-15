@@ -36,8 +36,8 @@ failure the automation that watches CI turns into an issue.
 
 `.github/workflows/live-providers.yml` runs once a day on a schedule, and
 by hand (`workflow_dispatch`), against the head of `main`; a run by hand of
-another branch is skipped. It has one job
-per driver, each one Taskfile target, `ci:live-run DRIVER=<driver>`
+another branch is skipped. It has one job per driver, each one Taskfile
+target, `ci:live-run DRIVER=<driver>`
 (`scripts/live-run-ci.sh`), as every CI job is one target (ADR 0066 §1).
 The job builds the commit's server, CLI, disco-vm and bundles, starts its
 own server on a Unix socket, runs §1's procedure (`scripts/live-run.sh`),
@@ -54,8 +54,9 @@ and the harness's Anthropic key is `ANTHROPIC_API_KEY`. The environment's
 deployment-branch policy allows `main` alone and has no required
 reviewers, so a scheduled run does not wait, and a workflow pushed to any
 other branch cannot read the keys. That policy, not the job's `if`, is what
-keeps the keys to reviewed code. The job declares the environment. The owner adds and
-rotates them. They stay keys of test accounts, as 26-11-18-174 §3 asks.
+keeps the keys to reviewed code. The job declares the environment. The
+owner adds and rotates the keys. They stay keys of test accounts, as
+26-11-18-174 §3 asks.
 
 A driver whose secret is not set is skipped, and its job says so and
 passes. A driver this build does not link is skipped the same way. With no
@@ -86,6 +87,10 @@ those scopes (`scripts/live-run-ci.sh DRIVER sweep`).
   egress is open, and no proxy refuses or redacts a key there. The keys are
   in the job's environment and the provider config's temporary file, never
   on a command line. What bounds a leaked key is its test account.
+- The repository is public, so a run's artifacts are too. Only the report
+  and the evidence are uploaded; the server and build logs stay on the
+  runner, and a failed run prints the server log's tail to the job log,
+  where GitHub masks the secrets.
 - Release validation is unchanged: the manager's validation box, as
   26-11-18-174 §§3 to 5 say.
 - `scripts/live-run.sh` takes `--harness-check yes|no`.

@@ -86,13 +86,16 @@ jobs:
           else
             echo "No summary: the job stopped before the live run's target wrote one." >> "$GITHUB_STEP_SUMMARY"
           fi
+      # The repository is public, so artifacts are too, and GitHub masks the
+      # secrets only in the job log. Only the report and the evidence are
+      # uploaded; the server's and the builds' logs stay on the runner, and a
+      # failed run prints the server log's tail to the job log.
       - uses: actions/upload-artifact@v7.0.1
         if: always()
         with:
           name: live-run-${{ matrix.driver }}
           path: |
             build/live-run/${{ matrix.driver }}/summary.md
-            build/live-run/${{ matrix.driver }}/*.log
             build/live-run/${{ matrix.driver }}/evidence/
           if-no-files-found: ignore
           retention-days: 14

@@ -16,7 +16,9 @@
 # Everything is kept under build/live-run/DRIVER: the evidence (the report
 # among it), the server's log and the build logs. summary.md there is what
 # the workflow puts in the run's summary: the report, or why it skipped.
-# The exit status is live-run.sh's.
+# The workflow uploads only summary.md and the evidence, since artifacts are
+# public; a failed run prints the server log's tail to the job log instead,
+# where GitHub masks the secrets. The exit status is live-run.sh's.
 #
 # With sweep, it removes what is left in the scopes a run recorded
 # (evidence/scopes) and exits non-zero if anything could not be listed or
@@ -226,4 +228,8 @@ wait "$live" || rc=$?
 if kill -0 "$live" 2>/dev/null; then wait "$live" || rc=$?; fi
 trap - INT TERM
 if [ -s "$out/evidence/report.md" ]; then cp "$out/evidence/report.md" "$summary"; fi
+if [ "$rc" != 0 ]; then
+	echo "--- server.log, last 200 lines"
+	tail -n 200 "$out/server.log" || true
+fi
 exit "$rc"
