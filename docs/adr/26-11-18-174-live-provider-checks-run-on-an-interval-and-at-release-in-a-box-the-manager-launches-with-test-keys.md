@@ -1,6 +1,7 @@
 # 26-11-18-174 — Live provider checks run on an interval and at release, in a box the manager launches with test keys
 
-- **Status**: Accepted
+- **Status**: Accepted (for interval runs, §2's schedule and §§3 to 5
+  superseded by [26-12-08-246](26-12-08-246-interval-live-provider-runs-are-a-daily-github-actions-workflow-with-keys-in-a-main-only-environment.md))
 - **Date**: 2026-11-18
 - Accepted by the owner by merging #1382, 2026-11-19
 - **Replaces** (not an ADR): the remote-drivers plan's

@@ -1,6 +1,6 @@
-# 26-12-08-246 — Interval live provider runs are a daily GitHub Actions workflow, with keys as repository secrets
+# 26-12-08-246 — Interval live provider runs are a daily GitHub Actions workflow, with keys in a main-only environment
 
-- **Status**: Proposed (would supersede in part
+- **Status**: Accepted (supersedes in part
   [26-11-18-174](26-11-18-174-live-provider-checks-run-on-an-interval-and-at-release-in-a-box-the-manager-launches-with-test-keys.md):
   §2's "the manager owns the schedule" for interval runs, and §3's key
   holding, §4's validation box and §5's standing issue, each for interval
@@ -10,6 +10,11 @@
 - **Date**: 2026-12-08
 - Decided by the owner on the Dec 8, 2026 call, and confirmed in writing the
   same day: he reverses 26-11-18-174's rejection of GitHub Actions secrets.
+  On Dec 10, 2026 he made the `live-providers` environment, limited to
+  `main`, with the keys in it, and asked for this ADR to land Accepted with
+  its implementation (#2320). On the Dec 15, 2026 call he asked for daytona
+  to be dropped from the run until it is linked and known to work, so this
+  can merge.
 
 ## Context
 
@@ -21,9 +26,9 @@ and no proxy refuses or redacts the key there.
 
 The manager's schedule and its `validate-provider` skill have not been
 built, so no interval run has happened. The owner wants one now, built
-quickly: a daily run of every remote driver (boxd, archil, and daytona once
-discobox links it), whose failure the automation that watches CI turns into
-an issue.
+quickly: a daily run of the remote drivers known to work (boxd and archil
+today; daytona joins once discobox links it and it runs green), whose
+failure the automation that watches CI turns into an issue.
 
 ## Decision
 
@@ -31,7 +36,7 @@ an issue.
 
 `.github/workflows/live-providers.yml` runs once a day on a schedule, and
 by hand (`workflow_dispatch`), against the head of `main`; a run by hand of
-another branch is skipped, so the keys reach only reviewed code. It has one job
+another branch is skipped. It has one job
 per driver, each one Taskfile target, `ci:live-run DRIVER=<driver>`
 (`scripts/live-run-ci.sh`), as every CI job is one target (ADR 0066 §1).
 The job builds the commit's server, CLI, disco-vm and bundles, starts its
@@ -41,11 +46,15 @@ run's summary, and a failed procedure fails the job.
 
 It never runs on a pull request.
 
-### 2. The keys are repository secrets
+### 2. The keys are in a main-only environment
 
-Each provider key is a repository secret, in the variable disco-vm reads
-for its driver (`BOXD_API_KEY`, `ARCHIL_API_KEY`, `DAYTONA_API_KEY`), and
-the harness's Anthropic key is `ANTHROPIC_API_KEY`. The owner adds and
+Each provider key is a secret of the `live-providers` environment, in the
+variable disco-vm reads for its driver (`BOXD_API_KEY`, `ARCHIL_API_KEY`),
+and the harness's Anthropic key is `ANTHROPIC_API_KEY`. The environment's
+deployment-branch policy allows `main` alone and has no required
+reviewers, so a scheduled run does not wait, and a workflow pushed to any
+other branch cannot read the keys. That policy, not the job's `if`, is what
+keeps the keys to reviewed code. The job declares the environment. The owner adds and
 rotates them. They stay keys of test accounts, as 26-11-18-174 §3 asks.
 
 A driver whose secret is not set is skipped, and its job says so and
@@ -79,11 +88,14 @@ those scopes (`scripts/live-run-ci.sh DRIVER sweep`).
   on a command line. What bounds a leaked key is its test account.
 - Release validation is unchanged: the manager's validation box, as
   26-11-18-174 §§3 to 5 say.
-- `scripts/live-run.sh` takes `daytona` and `--harness-check yes|no`.
+- `scripts/live-run.sh` takes `--harness-check yes|no`.
 
 ## Alternatives rejected
 
 - **Waiting for the manager's schedule** (26-11-18-174 §§2 to 4). The owner
   wants daily runs now, and the schedule and skill are not built.
 - **An environment secret with required reviewers.** A scheduled run with
-  nobody to approve it would wait forever.
+  nobody to approve it would wait forever. The environment adopted has a
+  branch policy only.
+- **Repository secrets.** They reach a workflow on any branch, so anyone who
+  can push a branch could read the keys without review.

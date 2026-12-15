@@ -14,15 +14,14 @@
 #
 # Usage: scripts/live-run.sh --driver DRIVER [flags] [discobox flags...]
 #
-#   --driver DRIVER     boxd, archil or daytona (required)
+#   --driver DRIVER     boxd or archil (required)
 #   --egress-narrowed yes|no
 #                       whether this box's egress was narrowed to the plan's
 #                       hosts before the key came in; the report says which
 #                       (required, except on a dry run)
 #   --region REGION    the region to exercise: on boxd fra or nyc (default:
 #                       fra), on archil aws-us-east-1, aws-us-west-2 or
-#                       aws-eu-west-1 (default: aws-us-east-1), on daytona
-#                       any Daytona region (default: us-east)
+#                       aws-eu-west-1 (default: aws-us-east-1)
 #   --harness SLUG      the harness the discobox runs (default: claude-code;
 #                       a fresh server's project has no default harness)
 #   --allow HOST        the one host the discobox's own egress allows, which
@@ -58,13 +57,14 @@
 #
 # Scheduled runs are the daily Live providers workflow
 # (.github/workflows/live-providers.yml, scripts/live-run-ci.sh), which runs
-# main's head with the keys from repository secrets (ADR 26-12-08-246).
+# main's head with the keys from the main-only live-providers environment
+# (ADR 26-12-08-246).
 # Release validation runs use a fresh box on the release's commit, with the
 # keys the manager binds to their own hosts (ADR 26-11-18-174).
 # The provider key is supplied in the variable disco-vm reads for the
-# driver (BOXD_API_KEY, ARCHIL_API_KEY or DAYTONA_API_KEY). Prepare the
-# harness credential as a project secret on the run's server before calling
-# this script, or pass --harness-check no.
+# driver (BOXD_API_KEY or ARCHIL_API_KEY). Prepare the harness credential
+# as a project secret on the run's server before calling this script, or
+# pass --harness-check no.
 #
 # Pass the box's own server with --server unix:///path/to/socket or set
 # DISCOBOX_SERVER to that socket URL. The script requires a Unix socket. The provider config is read from a private
@@ -142,8 +142,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 # The variable is disco-vm's own name for the driver's key, so the binding
-# serves the provider's config and disco-vm's listing alike. Every driver
-# requires a region, in the provider's config and in disco-vm's environment.
+# serves the provider's config and disco-vm's listing alike. Both drivers
+# require a region, in the provider's config and in disco-vm's environment.
 case $driver in
 boxd)
 	key_var=BOXD_API_KEY
@@ -164,20 +164,8 @@ archil)
 	aws-us-east-1|aws-us-west-2|aws-eu-west-1) ;;
 	*) echo "--region takes aws-us-east-1, aws-us-west-2 or aws-eu-west-1 on archil" >&2; exit 2 ;;
 	esac ;;
-daytona)
-	key_var=DAYTONA_API_KEY
-	region=${region:-us-east}
-	# A daytona driver labels each sandbox with its region and sees only its
-	# own region's (disco-vm pkg/machine/daytona/config.go), so the machine
-	# is looked for in the other of Daytona's two areas too: us-east and
-	# eu-central (GET /regions, 2026-12-09). Another region reads no other.
-	case $region in
-	us-east) other_region=eu-central ;;
-	eu-central) other_region=us-east ;;
-	*) other_region= ;;
-	esac ;;
-'') echo "--driver is required: boxd, archil or daytona" >&2; exit 2 ;;
-*) echo "--driver $driver: the live run takes boxd, archil or daytona" >&2; exit 2 ;;
+'') echo "--driver is required: boxd or archil" >&2; exit 2 ;;
+*) echo "--driver $driver: the live run takes boxd or archil" >&2; exit 2 ;;
 esac
 case $narrowed in
 yes|no) ;;
@@ -315,7 +303,7 @@ dcout() {
 }
 # dvm STATUS CANNED SCOPE ... calls disco-vm in a scope of the driver: the
 # pool's (its sandboxes' machines) or the provider's (the pool's machine).
-dvm() { local status=$1 canned=$2 scope=$3; shift 3; BOXD_REGION=$region ARCHIL_REGION=$region DAYTONA_REGION=$region ext "$status" "$canned" "$discovm" --driver "$driver" --pool "$scope" "$@"; }
+dvm() { local status=$1 canned=$2 scope=$3; shift 3; BOXD_REGION=$region ARCHIL_REGION=$region ext "$status" "$canned" "$discovm" --driver "$driver" --pool "$scope" "$@"; }
 # pause SECONDS waits between polls; a dry run does not.
 pause() { [ "$dry" = 1 ] || sleep "$1"; }
 

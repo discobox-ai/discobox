@@ -4,8 +4,8 @@
 #
 # Usage: scripts/live-run-ci.sh DRIVER [sweep]
 #
-# It skips, and exits 0, when the driver's key variable (BOXD_API_KEY,
-# ARCHIL_API_KEY or DAYTONA_API_KEY) is empty, or when this commit's server
+# It skips, and exits 0, when the driver's key variable (BOXD_API_KEY or
+# ARCHIL_API_KEY) is empty, or when this commit's server
 # does not link the driver. Otherwise it builds this commit's server, CLI,
 # disco-vm and bundles, starts an isolated server on a Unix socket, as the
 # Docker UX smoke does (test/ux-smoke/run.py), and runs scripts/live-run.sh
@@ -29,8 +29,7 @@ driver=${1:-}
 case $driver in
 boxd) key_var=BOXD_API_KEY ;;
 archil) key_var=ARCHIL_API_KEY ;;
-daytona) key_var=DAYTONA_API_KEY ;;
-*) echo "usage: $0 boxd|archil|daytona" >&2; exit 2 ;;
+*) echo "usage: $0 boxd|archil" >&2; exit 2 ;;
 esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -51,7 +50,7 @@ sweep() {
 	while read -r kind scope; do [ "$kind" = pool ] && prefixes="$prefixes $scope-"; done <"$file"
 	while read -r kind scope; do
 		[ "$kind" = provider ] || [ "$kind" = pool ] || continue
-		dvm() { BOXD_REGION=$region ARCHIL_REGION=$region DAYTONA_REGION=$region ./build/disco-vm --driver "$driver" --pool "$scope" "$@"; }
+		dvm() { BOXD_REGION=$region ARCHIL_REGION=$region ./build/disco-vm --driver "$driver" --pool "$scope" "$@"; }
 		if out_=$(dvm ls -a 2>&1); then
 			names=$(printf '%s\n' "$out_" | awk 'NR > 1 && $2 != "" { print $2 }')
 			for n in $names; do echo "sweep: removing machine $n in $scope"; dvm rm --force "$n" || rc=1; done
@@ -186,7 +185,7 @@ export DISCOBOX_ENV_FILE=$out/empty.env DISCOBOX_CONFIG_FILE=
 	DISCOBOX_PLATFORM_BUNDLE=$(jq -r .reference "$out/platform.json")
 	DISCOBOX_HARNESS_CLAUDE_CODE_BUNDLE=$(jq -r .reference "$out/claude-code.json")
 	export DISCOBOX_POOL_AGENT_BUNDLE DISCOBOX_AGENT_BUNDLE DISCOBOX_PLATFORM_BUNDLE DISCOBOX_HARNESS_CLAUDE_CODE_BUNDLE
-	unset BOXD_API_KEY ARCHIL_API_KEY DAYTONA_API_KEY ANTHROPIC_API_KEY
+	unset BOXD_API_KEY ARCHIL_API_KEY ANTHROPIC_API_KEY
 	exec "$out/bin/discobox-server"
 ) >"$out/server.log" 2>&1 &
 server_pid=$!
@@ -211,7 +210,7 @@ if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
 	harness_check=yes
 fi
 # The live run needs its driver's key alone.
-for var in BOXD_API_KEY ARCHIL_API_KEY DAYTONA_API_KEY ANTHROPIC_API_KEY; do
+for var in BOXD_API_KEY ARCHIL_API_KEY ANTHROPIC_API_KEY; do
 	[ "$var" = "$key_var" ] || unset "$var"
 done
 
