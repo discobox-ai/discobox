@@ -1083,9 +1083,13 @@ Key properties:
   re-sends it rather than passing the rejection down. It tries a freshly
   resolved value first (the cache was stale across a rotation), then the value
   the last rotation displaced, still within `previousValueGrace` (the proxy
-  moved onto a credential the upstream has not started honouring yet). If
-  neither differs from what was rejected there is nothing new to send, and the
-  401 is passed through, unless the fresh resolve failed transiently: then
+  moved onto a credential the upstream has not started honouring yet). A
+  denial is a revocation, not a rotation: it keeps nothing as the displaced
+  value and drops the one an earlier rotation left. The displaced values are
+  read after the fresh resolve, so a sentinel that resolve finds denied has
+  none, and the retry never sends a revoked value. If neither differs from
+  what was rejected there is nothing new to send, and the 401 is passed
+  through, unless the fresh resolve failed transiently: then
   nothing says the refused value is the credential, and the sandbox gets the
   outage `503` above, audited blocked, with the upstream's refusal audited as
   the exchange it was and still reported

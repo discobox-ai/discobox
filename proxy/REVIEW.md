@@ -401,6 +401,11 @@
   a credential the sandbox brought itself is not evidence about a secret.
 - Keep the previous-value memory out of the cache entry. `Invalidate` drops the
   entry, and the fallback exists precisely to outlive the value being dropped.
+- A denial drops the displaced value too, and the 401 retry reads the
+  displaced values (`ApplyPrevious`) only after its fresh resolve. Read before
+  it, they still hold the value of a sentinel that resolve just found revoked,
+  and the retry sends it. A unit test of the `Swapper` cannot see this order;
+  the proxy-level retry test does.
 - Read a body for a place only of the kind its Content-Type says it is: a
   JSON pointer in a JSON body, a form place in a body whose every
   Content-Type is `application/x-www-form-urlencoded`. A form carrying a

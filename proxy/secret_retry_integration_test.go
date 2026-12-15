@@ -351,6 +351,14 @@ type settableResolver struct {
 	value string
 	// scope is the report scope handed out with the value; nil is none.
 	scope secrets.ReportScope
+	// denied makes every resolve from here on answer ErrDenied.
+	denied bool
+}
+
+func (r *settableResolver) deny() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.denied = true
 }
 
 func (r *settableResolver) set(value string) {
@@ -371,6 +379,9 @@ func (r *settableResolver) Authorize(context.Context, secrets.AuthorizeRequest) 
 func (r *settableResolver) Resolve(context.Context, secrets.ResolveRequest) (secrets.ResolveResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.denied {
+		return secrets.ResolveResult{}, secrets.ErrDenied
+	}
 	return secrets.ResolveResult{Value: r.value, ReportScope: r.scope, ExpiresAt: time.Now().Add(time.Second)}, nil
 }
 
@@ -437,6 +448,79 @@ func TestHTTPProxyRetriesWithTheDisplacedCredential(t *testing.T) {
 	}
 	if n := attempts.Load(); n != 3 {
 		t.Fatalf("upstream attempts = %d, want the first request, its rejection, and one retry", n)
+	}
+}
+
+// A revocation is not a rotation. The control plane rotates, the upstream
+// refuses the new value, and the sentinel is revoked while it answers: the
+// retry's fresh resolve is denied, and the value the rotation displaced is the
+// revoked credential too, so nothing is re-sent and the upstream's 401 stands.
+func TestHTTPProxyDoesNotRetryWithTheDisplacedCredentialOfADeniedSentinel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const sentinel = "sk-ant-oat01-SENTINELVALUE00000000000000000000"
+	const accepted = "sk-ant-oat01-ACCEPTEDVALUE0000000000000000000"
+	const notYetHonoured = "sk-ant-oat01-TOOFRESHVALUE0000000000000000000"
+
+	resolver := &settableResolver{value: accepted}
+	var mu sync.Mutex
+	var seen []string
+	origin := newOrigin(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		mu.Lock()
+		seen = append(seen, auth)
+		mu.Unlock()
+		if auth == "Bearer "+notYetHonoured {
+			// Revoked while the upstream was refusing the rotated value.
+			resolver.deny()
+		}
+		if auth != "Bearer "+accepted {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, "ok")
+	})
+	defer origin.Close()
+
+	_, client := startSecretProxy(ctx, t, sentinel, resolver, func(cfg *Config) {
+		cfg.Secrets.PositiveTTLSeconds = 1
+	})
+
+	send := func() *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+sentinel)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("client.Do() error = %v", err)
+		}
+		return resp
+	}
+
+	first := send()
+	_, _ = io.Copy(io.Discard, first.Body)
+	first.Body.Close()
+	if first.StatusCode != http.StatusOK {
+		t.Fatalf("first status = %d, want 200", first.StatusCode)
+	}
+
+	resolver.set(notYetHonoured)
+	time.Sleep(1100 * time.Millisecond)
+
+	second := send()
+	_, _ = io.Copy(io.Discard, second.Body)
+	second.Body.Close()
+	if second.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("second status = %d, want the upstream's 401 passed through", second.StatusCode)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"Bearer " + accepted, "Bearer " + notYetHonoured}; !slices.Equal(seen, want) {
+		t.Fatalf("upstream saw %q, want %q: the revoked value's predecessor must not be the retry", seen, want)
 	}
 }
 
