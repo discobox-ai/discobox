@@ -2,10 +2,12 @@
 # archil), daily, against main's head (ADR 26-12-08-246). Daytona joins once
 # the server links it and its run is green by hand.
 # The keys are in the live-providers environment, which only main may use,
-# so a workflow pushed to any other branch cannot read them. Each job is one
-# Taskfile target, ci:live-run, which skips a driver whose key secret is not
-# set, or that this commit's server does not link. A failed run fails its job, and the report's table is the
-# job's summary, for whoever reads the failure.
+# so a workflow pushed to any other branch cannot read them. Each job's work
+# is the Taskfile target ci:live-run, which skips a driver whose key secret
+# is not set, or that this commit's server does not link; after a failed or
+# cancelled run the sweep target removes what it left, and a last step
+# writes the summary. A failed run fails its job, and the report's table is
+# the job's summary, for whoever reads the failure.
 name: Live providers
 
 on:

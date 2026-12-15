@@ -114,6 +114,9 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
+# What a job that fails before the live run starts (go list, the builds, the
+# server) leaves as its summary, for the issue filed from it.
+printf '# Live run: %s\n\nFailed before the live run started; see the job log.\n' "$driver" >"$summary"
 
 skip() {
 	echo "SKIP live run on $driver: $1"
@@ -148,7 +151,6 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-printf '# Live run: %s\n\nFailed before the live run started; see the job log.\n' "$driver" >"$summary"
 
 echo "--- build"
 started=$SECONDS
