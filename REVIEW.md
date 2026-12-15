@@ -376,6 +376,13 @@ Global review expectations:
   text. The spec is the API's documentation and is user facing (owner, PR #549);
   an ADR is history for this repository's developers. Say what the thing does,
   in plain words. ADRs are cited in code comments, `DESIGN.md` and `REVIEW.md`.
+- An OpenAPI schema that extends another is written out whole, never as an
+  `allOf` over a schema with `additionalProperties: false` (as nearly every
+  schema in `api/openapi/server.yaml` has). JSON Schema checks each `allOf`
+  branch on its own, so the base refuses every field the extension adds. ogen
+  does not catch it, and nothing checks a schema that no operation references,
+  such as an event stream's data. Pin the copy to its base with a test instead
+  (`WatchedExec`, beside the sandbox agent's watch).
 
 - Required real-box smoke tests retain each command's output even on timeout,
   and collect sandbox container logs before purging boxes. Cleanup must not
