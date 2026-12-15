@@ -1,7 +1,9 @@
 # 26-12-15-192 — A box streams its execs and hooks to a watcher
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-15
+  Accepted by the owner, 2026-12-15, to land with its implementation
+  ([#2524](https://github.com/discobox-ai/discobox/issues/2524)).
 - **Relates to**: [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   and [26-12-07-186](26-12-07-186-sandbox-events-carry-a-listing-projection.md),
   the project's stream, whose summary this leaves alone;
@@ -52,8 +54,10 @@ It has two events:
   box, whole. It is sent first, and again whenever any exec changes — created,
   started, ended, deleted, its status moved, or what its program shows. A
   `WatchedExec` is the exec as the execs listing has it (`SandboxExec`) with
-  the program's `title`, `programStatus` and `screenChangedAt` joined in; the
-  spec composes the two (`allOf`), so a generated client has one type.
+  the program's `title`, `programStatus` and `screenChangedAt` joined in, one
+  type. The spec writes it out whole: an `allOf` over `SandboxExec`, which
+  allows no field it does not list, would refuse the three it adds (amended
+  before acceptance, owner, 2026-12-15).
 - `hook`, data: one harness hook record as the hooks listing has it, sent once
   it is recorded. Only hooks recorded after the stream opened are sent.
 
@@ -122,6 +126,9 @@ See Deferred.
 - `ObserveExec` now compares each observation with the stored one before it
   signals; a field added to an exec's stored state is added to that
   comparison.
+- A running box whose sandbox agent or pool agent predates the route answers
+  it 404, as a box that does not exist does; a client keeps polling there.
+  The spec says so.
 - The server, the pool agent and the sandbox agent each gain a route row, and
   both OpenAPI documents the route and the `SandboxWatchExecs` and
   `WatchedExec` schemas.
