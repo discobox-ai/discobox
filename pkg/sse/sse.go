@@ -15,9 +15,10 @@ import (
 	"time"
 )
 
-// PingEvery is how long the server's event stream, or a followed provisioning
-// log, goes idle before it sends a comment, so that a proxy between does not
-// reap the connection and a reader can tell it is alive.
+// PingEvery is how long the server's event stream, a followed provisioning
+// log, or a sandbox's watch on its execs and hooks goes idle before it sends a
+// comment, so that a proxy between does not reap the connection and a reader
+// can tell it is alive.
 const PingEvery = 15 * time.Second
 
 // QuietAfter is how long a reader may read nothing before it takes the stream
