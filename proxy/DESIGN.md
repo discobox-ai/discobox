@@ -1284,12 +1284,26 @@ audit.
 
 Entries are keyed by digest rather than by full URL, so the same content fetched
 through different registry mirrors or paths hits once; a URL with no digest keys
-on host and path, never the query. Only a `2xx` response without
-`Cache-Control: no-store` is stored — with content-aware on, one that also looks
-like registry content — and a body whose SHA-256 differs from the digest its URL
-names is discarded. A partial response is never stored: a `206` body is a
-fragment, and storing it under a key that claims to be the whole object would
+on host and path, never the query. Only a `200` without a `Content-Encoding`
+or `Cache-Control: no-store` is stored — with content-aware on, one that also
+looks like registry content — and a body whose SHA-256 differs from the digest
+its URL names is discarded. A partial response is never stored: a `206` body is
+a fragment, and storing it under a key that claims to be the whole object would
 serve truncated content to the next reader.
+
+**The digest vouches for the body and nothing else.** Any sandbox whose allow
+list admits an origin it controls can fill a digest's entry with the right bytes
+and whatever status and headers it likes, and the entry then answers the whole
+pool. So the origin chooses none of a hit's shape: a hit is always `200`, with
+`Content-Length` from the stored body, `Docker-Content-Digest` from the digest
+in the request's path, and the stored `Content-Type` only when it is a Docker or
+OCI media type or `application/octet-stream`, without its parameters. That
+media type is the one header the filling origin still picks, and only among a
+registry's. Nothing else is written to disk, so an honest origin's `Set-Cookie`
+is not replayed to the next sandbox either. An entry on disk from before this
+rule holds the origin's status and headers. One that admission would refuse now,
+because it is not a `200` or it is encoded, is dropped on read, files and all.
+The rest are read as the fixed shape, so no migration runs at startup.
 
 The cache is bounded by an LRU byte ceiling (`Cache.MaxSizeBytes`, 20 GiB by
 default) rather than by time, which only holds while every file on disk is

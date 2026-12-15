@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,20 +67,34 @@ type Stats struct {
 	CurrentSize int64
 }
 
-// Entry is a cached response.
+// Entry is a cached response body and the one header the cache keeps for it.
+//
+// The digest a key names covers the body and nothing else, and an entry is
+// shared by every sandbox of the pool, so the origin that filled it does not
+// get to choose the status or the headers the next reader receives. A hit is
+// always a 200 that RestoreResponse builds itself.
 type Entry struct {
-	StatusCode int
-	Headers    http.Header
-	Body       io.ReadCloser
-	Size       int64
-	CachedAt   time.Time
+	// ContentType is the registry media type the origin served the body as,
+	// or empty when it named none the cache keeps (registryContentType).
+	ContentType string
+	Body        io.ReadCloser
+	Size        int64
+	CachedAt    time.Time
 }
 
+// entryHeader is the first line of an entry file. Entries written before the
+// cache stored a fixed shape hold the origin's status and every header it sent;
+// readEntry refuses the ones admission would refuse now and keeps only the
+// Content-Type of the rest.
 type entryHeader struct {
 	StatusCode int
 	Headers    http.Header
 	CachedAt   time.Time
 }
+
+// errUnservable is an entry on disk that admission would refuse today, written
+// before the cache stored a fixed shape. Get deletes it.
+var errUnservable = errors.New("cache entry predates the stored response shape")
 
 // StreamingPut writes a cache entry while the response streams to the client.
 type StreamingPut struct {
@@ -150,9 +166,16 @@ func (c *Cache) Get(key string) (*Entry, error) {
 		// agent empties this directory underneath a running proxy when it
 		// clears the pool's caches, so leaving its size behind would have the
 		// ceiling evicting live entries to make room for ones already deleted.
-		if errors.Is(err, ErrMiss) {
+		switch {
+		case errors.Is(err, ErrMiss):
 			c.stats.Misses++
-		} else {
+		case errors.Is(err, errUnservable):
+			// Not an error: the request goes to the origin, and the entry's
+			// files go with its index slot so a fresh store can replace it.
+			c.stats.Misses++
+			c.removeEntryFiles(cacheKey(key))
+			err = ErrMiss
+		default:
 			c.stats.Errors++
 		}
 		c.stats.CurrentSize -= c.index.remove(key)
@@ -197,7 +220,14 @@ func (c *Cache) BeginStreamingPut(key string, resp *http.Response) (*StreamingPu
 	if c == nil || !c.enabled {
 		return nil, ErrDisabled
 	}
-	headerData, err := json.Marshal(entryHeader{StatusCode: resp.StatusCode, Headers: resp.Header.Clone(), CachedAt: time.Now().UTC()})
+	// Only what a hit replays is written: the origin's other headers, a
+	// Set-Cookie among them, are the first requester's and stay off the
+	// pool's disk.
+	stored := http.Header{}
+	if ct := registryContentType(resp.Header.Get("Content-Type")); ct != "" {
+		stored.Set("Content-Type", ct)
+	}
+	headerData, err := json.Marshal(entryHeader{StatusCode: http.StatusOK, Headers: stored, CachedAt: time.Now().UTC()})
 	if err != nil {
 		return nil, err
 	}
@@ -286,12 +316,27 @@ func (s *StreamingPut) Abort() error {
 	return os.Remove(s.tempPath)
 }
 
-// RestoreResponse builds a response from cache entry.
+// RestoreResponse builds the response for a hit. Its shape is fixed: status
+// 200, Content-Length from the stored body, Docker-Content-Digest from the
+// digest req's path names (the one GenerateKey keyed the entry on, and the one
+// its body was verified against), and the entry's registry Content-Type.
+// Nothing else the origin sent is replayed.
 func RestoreResponse(entry *Entry, req *http.Request) *http.Response {
+	header := http.Header{}
+	header.Set("Content-Length", strconv.FormatInt(entry.Size, 10))
+	if entry.ContentType != "" {
+		header.Set("Content-Type", entry.ContentType)
+	}
+	if digest := digestFromPath(req.URL.Path); digest != "" {
+		header.Set("Docker-Content-Digest", "sha256:"+digest)
+	}
 	return &http.Response{
-		StatusCode:    entry.StatusCode,
-		Status:        fmt.Sprintf("%d %s", entry.StatusCode, http.StatusText(entry.StatusCode)),
-		Header:        entry.Headers.Clone(),
+		StatusCode:    http.StatusOK,
+		Status:        "200 OK",
+		Proto:         "HTTP/1.1",
+		ProtoMajor:    1,
+		ProtoMinor:    1,
+		Header:        header,
 		Body:          entry.Body,
 		ContentLength: entry.Size,
 		Request:       req,
@@ -303,16 +348,19 @@ func (c *Cache) readEntry(key string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	if header.StatusCode != http.StatusOK || header.Headers.Get("Content-Encoding") != "" {
+		_ = file.Close()
+		return nil, errUnservable
+	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		_ = file.Close()
 		return nil, err
 	}
 	return &Entry{
-		StatusCode: header.StatusCode,
-		Headers:    header.Headers,
-		Body:       file,
-		Size:       size,
-		CachedAt:   header.CachedAt,
+		ContentType: registryContentType(header.Headers.Get("Content-Type")),
+		Body:        file,
+		Size:        size,
+		CachedAt:    header.CachedAt,
 	}, nil
 }
 
@@ -542,16 +590,18 @@ func (m *Matcher) ShouldCache(req *http.Request) bool {
 	return false
 }
 
+// ShouldCacheResponse reports whether resp may fill an entry. Only a 200 is
+// stored, since a hit always replays 200: any other 2xx is not the whole entity
+// a hit claims to be (a 206 carries only the requested range, which
+// VerifyDigestHex catches only for a URL naming its digest) or says something
+// about the body the cache would not repeat. Nor is a response with a
+// Content-Encoding: its bytes are encoded for the client that asked, and a hit
+// replays them with no encoding.
 func (m *Matcher) ShouldCacheResponse(resp *http.Response) bool {
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	if resp.StatusCode != http.StatusOK {
 		return false
 	}
-	// A 206 carries only the requested range, so storing it as a whole entity
-	// would serve a truncated body to the next caller who asks for the lot.
-	// VerifyDigestHex catches that for a URL naming its own digest, but returns
-	// nil when the path carries none — there, a partial body would be cached
-	// silently. Registry clients do use ranges to resume large layer pulls.
-	if resp.StatusCode == http.StatusPartialContent {
+	if resp.Header.Get("Content-Encoding") != "" {
 		return false
 	}
 	if strings.Contains(strings.ToLower(resp.Header.Get("Cache-Control")), "no-store") {
@@ -618,10 +668,29 @@ func hasDockerAccept(req *http.Request) bool {
 	return strings.Contains(accept, "application/vnd.docker.") || strings.Contains(accept, "application/vnd.oci.")
 }
 
+// registryContentType returns the media type of a Content-Type value the cache
+// replays, without its parameters: a Docker or OCI media type, or
+// application/octet-stream, which registries serve blobs as. It returns ""
+// for anything else, and a hit then carries no Content-Type. The digest does
+// not cover this header, so the origin that filled an entry still picks it,
+// but only among the types a registry serves.
+func registryContentType(value string) string {
+	mediaType, _, err := mime.ParseMediaType(value)
+	if err != nil {
+		return ""
+	}
+	if mediaType == "application/octet-stream" ||
+		strings.HasPrefix(mediaType, "application/vnd.docker.") ||
+		strings.HasPrefix(mediaType, "application/vnd.oci.") {
+		return mediaType
+	}
+	return ""
+}
+
+// isDockerResponse reports whether resp looks like registry content: it names
+// its digest, or its Content-Type is one registryContentType keeps, so the
+// media type a hit replays is read by the same rule that admitted the body.
 func isDockerResponse(resp *http.Response) bool {
-	ct := resp.Header.Get("Content-Type")
 	return resp.Header.Get("Docker-Content-Digest") != "" ||
-		strings.Contains(ct, "application/vnd.docker.") ||
-		strings.Contains(ct, "application/vnd.oci.") ||
-		strings.HasPrefix(ct, "application/octet-stream")
+		registryContentType(resp.Header.Get("Content-Type")) != ""
 }

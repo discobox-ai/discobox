@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1720,6 +1722,7 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	var cachedNoContentFetches atomic.Int32
 	origin := newTLSOrigin(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/not-modified":
@@ -1757,6 +1760,9 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 			if r.Method != http.MethodHead {
 				_, _ = io.WriteString(w, "body")
 			}
+		case "/cached-no-content":
+			cachedNoContentFetches.Add(1)
+			_, _ = io.WriteString(w, "done")
 		default:
 			_, _ = io.WriteString(w, "done")
 		}
@@ -1768,6 +1774,23 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	// A 204 the cache stored before it kept only 200s, written as the cache
+	// wrote it then: the cache directory outlives an upgrade. A hit always
+	// replays 200, so this entry is dropped on read and the request goes to
+	// the origin, with the connection kept in sync.
+	cacheDir := filepath.Join(dir, "cache")
+	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleKey := originURL.Host + "/cached-no-content"
+	staleSum := sha256.Sum256([]byte(staleKey))
+	staleName := filepath.Join(cacheDir, hex.EncodeToString(staleSum[:]))
+	if err := os.WriteFile(staleName, []byte(`{"StatusCode":204,"Headers":{},"CachedAt":"2026-01-01T00:00:00Z"}`+"\n"), 0o600); err != nil {
+		t.Fatalf("seed stored 204: %v", err)
+	}
+	if err := os.WriteFile(staleName+".meta", []byte(staleKey), 0o600); err != nil {
+		t.Fatalf("seed stored 204's sidecar: %v", err)
+	}
 	prepared, err := PrepareCertificates(PrepareOptions{
 		Dir:         filepath.Join(dir, "certs"),
 		ServerHosts: []string{"127.0.0.1", "localhost"},
@@ -1784,7 +1807,7 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 		Recording:                 RecordingConfig{Enabled: true, QueueSize: 16},
 		Cache: CacheConfig{
 			Enabled:      true,
-			Dir:          filepath.Join(dir, "cache"),
+			Dir:          cacheDir,
 			MaxSizeBytes: 1024 * 1024,
 			Patterns:     []string{"/cached-no-content"},
 		},
@@ -1793,15 +1816,6 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 		t.Fatalf("NewServer() error = %v", err)
 	}
 	server.http.proxy.Tr = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // test origin is self-signed
-	// A 204 stored before bodiless responses stopped being cached: the cache
-	// outlives an upgrade, so a hit on one must be relayed without a body too.
-	put, err := server.http.cache.BeginStreamingPut(originURL.Host+"/cached-no-content", &http.Response{StatusCode: http.StatusNoContent, Header: http.Header{}})
-	if err != nil {
-		t.Fatalf("seed cached 204: %v", err)
-	}
-	if err := put.Commit(); err != nil {
-		t.Fatalf("commit cached 204: %v", err)
-	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.ListenAndServe() }()
 	t.Cleanup(closeProxyServer(t, server, errCh))
@@ -1875,8 +1889,11 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 	if status, _, _ := exchange(http.MethodGet, "/no-content-chunked", ""); status != http.StatusNoContent {
 		t.Fatalf("GET /no-content-chunked status = %d, want 204", status)
 	}
-	if status, _, _ := exchange(http.MethodGet, "/cached-no-content", ""); status != http.StatusNoContent {
-		t.Fatalf("GET /cached-no-content status = %d, want the cached 204", status)
+	if status, _, _ := exchange(http.MethodGet, "/cached-no-content", ""); status != http.StatusOK {
+		t.Fatalf("GET /cached-no-content status = %d, want the origin's 200 in place of the stored 204", status)
+	}
+	if n := cachedNoContentFetches.Load(); n != 1 {
+		t.Fatalf("origin fetches of /cached-no-content = %d, want 1: the stored 204 must be a miss", n)
 	}
 	if _, _, closing := exchange(http.MethodHead, "/head-chunked", ""); closing {
 		t.Fatal("HEAD /head-chunked closed the connection; a HEAD's transfer coding describes its GET and must pass through")
