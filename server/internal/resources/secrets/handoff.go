@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -67,6 +68,11 @@ func fitDelegation(ctx context.Context, txStore *store.Store, holderID string, b
 	if err := checkSecretPlaces(binding, secret, nil); err != nil {
 		return nil, 0, err
 	}
+	// Raw only of a secret allowing it, read under the lock, as for a
+	// person; which delegation may hand it on is each candidate's below.
+	if err := checkRawBinding(binding, secret); err != nil {
+		return nil, 0, err
+	}
 	holder, err := txStore.GetSandbox(ctx, binding.ProjectID, holderID)
 	if err != nil {
 		return nil, 0, err
@@ -83,6 +89,10 @@ func fitDelegation(ctx context.Context, txStore *store.Store, holderID string, b
 		if !parent.Delegate || parent.SecretID != secret.ID || !parent.Live(now) || !store.Covers(store.SandboxBindingTargets(holder), &parent, true) {
 			continue
 		}
+		if err := checkRawParent(binding, &parent); err != nil {
+			reason = err.Error()
+			continue
+		}
 		fitted, err := fitToParent(&parent, ttl, named, now)
 		if err != nil {
 			reason = fmt.Sprintf("delegation %s lifetime: %v", parent.ID, err)
@@ -97,14 +107,15 @@ func fitDelegation(ctx context.Context, txStore *store.Store, holderID string, b
 		binding.ParentID = parent.ID
 		binding.ExpiresAt = expiryAt(now, fitted)
 		binding.SecretName = secret.Name
-		binding.Receipt = &model.SecretGrantReceipt{BindingID: binding.ID, RequestID: binding.RequestID, SecretID: secret.ID, SecretName: secret.Name, SandboxID: binding.TargetID, EnvVar: binding.EnvName, ParentID: parent.ID, Actor: binding.CreatedBy, At: now, ExpiresAt: binding.ExpiresAt, RouteLists: store.RouteLists(secret, binding, &parent)}
+		binding.Receipt = &model.SecretGrantReceipt{BindingID: binding.ID, RequestID: binding.RequestID, SecretID: secret.ID, SecretName: secret.Name, SandboxID: binding.TargetID, EnvVar: binding.EnvName, Raw: binding.Raw, ParentID: parent.ID, Actor: binding.CreatedBy, At: now, ExpiresAt: binding.ExpiresAt, RouteLists: store.RouteLists(secret, binding, &parent)}
 		return secret, fitted, nil
 	}
-	return nil, 0, apperrors.NewStatusError(http.StatusForbidden, "no live delegation covers this whole grant's routes and lifetime: "+reason)
+	return nil, 0, apperrors.NewStatusError(http.StatusForbidden, "no live delegation covers this whole grant: "+reason)
 }
 
 // CreateSandboxSecretBinding addresses the target in the path. It grants
-// sentinel use only and returns just the committed grant's receipt.
+// use only — the value itself only under a delegation passing it on raw
+// (fitDelegation) — and returns just the committed grant's receipt.
 func (s *Service) CreateSandboxSecretBinding(ctx context.Context, projectID, targetID string, in services.CreateSandboxSecretBindingBody) (*model.SecretGrantReceipt, error) {
 	principal, _ := auth.PrincipalFromContext(ctx)
 	if principal.Type != auth.PrincipalTypeSandbox {
@@ -115,8 +126,11 @@ func (s *Service) CreateSandboxSecretBinding(ctx context.Context, projectID, tar
 		return nil, apperrors.NotFound(err, "discobox not found")
 	}
 	input := services.SandboxBindingInput{Secret: in.Secret, EnvVar: in.EnvVar, Use: in.Use, Delegate: in.Delegate, Routes: in.Routes, TtlSeconds: in.TtlSeconds}
-	if in.Delegate.Or(false) || in.Raw.Set {
-		return nil, apperrors.NewStatusError(http.StatusForbidden, "this endpoint grants sentinel use only")
+	if raw, ok := in.Raw.Get(); ok {
+		input.Raw = apigen.NewOptSandboxBindingInputRaw(apigen.SandboxBindingInputRaw(raw))
+	}
+	if in.Delegate.Or(false) {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "this endpoint grants use only")
 	}
 	prepared, err := s.PrepareSandboxBindings(ctx, projectID, target, []services.SandboxBindingInput{input})
 	if err != nil {

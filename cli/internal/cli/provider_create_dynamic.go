@@ -67,7 +67,10 @@ func (f *providerCreateHelpFlag) IsBoolFlag() bool { return true }
 func (f *providerCreateHelpFlag) Provider() string { return f.provider }
 
 func (a *App) runProviderCreate(cmd *cobra.Command, args []string) error {
-	args = a.consumeProviderCreateGlobalFlags(args)
+	args, err := a.consumeProviderCreateGlobalFlags(cmd, args)
+	if err != nil {
+		return err
+	}
 	// The root's hook settled the primary already, so what is left here is
 	// either that address or a --server given after the command name.
 	if err := a.resolveServerName(true); err != nil {
@@ -122,7 +125,10 @@ func (a *App) runProviderCreate(cmd *cobra.Command, args []string) error {
 }
 
 func (a *App) runProviderUpdate(cmd *cobra.Command, args []string) error {
-	args = a.consumeProviderCreateGlobalFlags(args)
+	args, err := a.consumeProviderCreateGlobalFlags(cmd, args)
+	if err != nil {
+		return err
+	}
 	// The root's hook settled the primary already, so what is left here is
 	// either that address or a --server given after the command name.
 	if err := a.resolveServerName(true); err != nil {
@@ -190,7 +196,9 @@ func (a *App) runProviderUpdate(cmd *cobra.Command, args []string) error {
 	return a.writeProvider(cmd, updated)
 }
 
-func (a *App) consumeProviderCreateGlobalFlags(args []string) []string {
+func (a *App) consumeProviderCreateGlobalFlags(cmd *cobra.Command, args []string) ([]string, error) {
+	flags := cmd.Root().PersistentFlags()
+	explicitToken, explicitFile := flags.Changed("token"), flags.Changed("token-file")
 	out := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -208,10 +216,19 @@ func (a *App) consumeProviderCreateGlobalFlags(args []string) []string {
 		case strings.HasPrefix(arg, "--project="):
 			a.projectID = strings.TrimPrefix(arg, "--project=")
 		case arg == "--token" && i+1 < len(args):
+			explicitToken = true
 			a.token = args[i+1]
 			i++
 		case strings.HasPrefix(arg, "--token="):
+			explicitToken = true
 			a.token = strings.TrimPrefix(arg, "--token=")
+		case arg == "--token-file" && i+1 < len(args):
+			explicitFile = true
+			a.tokenFile = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--token-file="):
+			explicitFile = true
+			a.tokenFile = strings.TrimPrefix(arg, "--token-file=")
 		case arg == "--output" || arg == "-o":
 			if i+1 < len(args) {
 				a.output = args[i+1]
@@ -230,7 +247,7 @@ func (a *App) consumeProviderCreateGlobalFlags(args []string) []string {
 			out = append(out, arg)
 		}
 	}
-	return out
+	return out, a.selectBearerSource(explicitToken, explicitFile)
 }
 
 func firstProviderUpdateIDArg(args []string) (string, bool) {

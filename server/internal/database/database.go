@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -157,6 +158,12 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := addPoolAgentEndpointTLSSetting(write); err != nil {
 		return err
 	}
+	// Before AutoMigrate for the same reason: nothing tells a sandbox's
+	// stored agent status from before the column from one since once it
+	// exists (ADR 26-12-09-943 §3).
+	if err := addSandboxAgentStatusEarlierRun(write); err != nil {
+		return err
+	}
 	// Read before AutoMigrate adds the columns, which is the one moment a row
 	// with no image kind is known to be one from before kinds.
 	if err := prepareSecretRequestParts(write); err != nil {
@@ -190,6 +197,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	// The engine's dirty set, which a binding written with an expiry marks in
 	// its own transaction (store.recordBindingEventTx).
 	if err := reconcile.Migrate(write); err != nil {
+		return err
+	}
+	// The leases the servers sharing this database hold: each one's own, and
+	// each duty only one of them may do at a time.
+	if err := cluster.Migrate(write); err != nil {
 		return err
 	}
 	if backfillPoolKinds {
@@ -389,6 +401,28 @@ func addPoolAgentEndpointTLSSetting(db *gorm.DB) error {
 			return fmt.Errorf("add pools.disable_agent_endpoint_tls: %w", err)
 		}
 		return tx.Model(&model.Pool{}).Where("1 = 1").UpdateColumn("disable_agent_endpoint_tls", true).Error
+	})
+}
+
+// addSandboxAgentStatusEarlierRun adds sandboxes' agent_status_earlier_run
+// and sets it on every sandbox not running, in one transaction: such a
+// sandbox's stored agent status is from a run that has ended, and a status
+// from an earlier run asks for no power-down (ADR 26-12-09-943 §3). A
+// running one's is its current run's, or is cleared by its next status
+// either way. Every release's sandboxes table has runtime_state, and
+// prepareSandboxStateSplit, before this, has cleared any NULL in it. Once the
+// column exists this does nothing.
+func addSandboxAgentStatusEarlierRun(db *gorm.DB) error {
+	migrator := db.Migrator()
+	if !migrator.HasTable(&model.Sandbox{}) || migrator.HasColumn(&model.Sandbox{}, "agent_status_earlier_run") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Migrator().AddColumn(&model.Sandbox{}, "AgentStatusEarlierRun"); err != nil {
+			return fmt.Errorf("add sandboxes.agent_status_earlier_run: %w", err)
+		}
+		return tx.Model(&model.Sandbox{}).Where("runtime_state <> ?", model.SandboxRuntimeStateRunning).
+			UpdateColumn("agent_status_earlier_run", true).Error
 	})
 }
 
@@ -899,7 +933,7 @@ func harnessTemplateRemedy(column, slug, path string) string {
 func migrateLibkrunProviderType(db *gorm.DB) error {
 	return db.Model(&model.SandboxProviderInstance{}).
 		Where("type = ?", legacyLibkrunProviderType).
-		Update("type", libkrunProviderType).Error
+		Updates(map[string]any{"type": libkrunProviderType, "revision": gorm.Expr("revision + 1")}).Error
 }
 
 // migrateMacOSProviderType replaces the placeholder installed on macOS before a
@@ -914,7 +948,7 @@ func migrateLibkrunProviderType(db *gorm.DB) error {
 func migrateMacOSProviderType(db *gorm.DB) error {
 	return db.Model(&model.SandboxProviderInstance{}).
 		Where("type = ?", placeholderMacOSProviderType).
-		Updates(map[string]any{"type": vzProviderType, "disabled": false}).Error
+		Updates(map[string]any{"type": vzProviderType, "disabled": false, "revision": gorm.Expr("revision + 1")}).Error
 }
 
 // dropPoolBootstrapTokens removes the retired pool bootstrap token table: a

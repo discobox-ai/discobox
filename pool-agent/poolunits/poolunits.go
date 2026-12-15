@@ -257,25 +257,15 @@ func (a *applier) takeOverVerdict(ctx context.Context, err error) error {
 	if !current.TakeOverPending {
 		return err
 	}
-	for _, unit := range []string{bundle.AgentUnit(current.Slot), bundle.ProxyUnit(current.Slot)} {
-		running, activeErr := a.active(ctx, unit)
-		if activeErr != nil {
-			return errors.Join(err, activeErr)
+	cause, checkErr := a.notTakenOver(ctx, current.Slot)
+	if checkErr != nil {
+		return errors.Join(err, checkErr)
+	}
+	if cause != "" {
+		if err != nil {
+			cause += "; " + err.Error()
 		}
-		status, statusErr := a.status(ctx, unit)
-		if statusErr != nil {
-			return errors.Join(err, statusErr)
-		}
-		if !running || status != handover.StatusActive {
-			cause := fmt.Sprintf("%s says %q", unit, status)
-			if !running {
-				cause = unit + " is not running"
-			}
-			if err != nil {
-				cause += "; " + err.Error()
-			}
-			return fmt.Errorf("%w: slot %s has not taken over: %s", ErrNotTakenOver, current.Slot, cause)
-		}
+		return fmt.Errorf("%w: slot %s has not taken over: %s", ErrNotTakenOver, current.Slot, cause)
 	}
 	current.TakeOverPending = false
 	if writeErr := writeState(a.cfg.StateFile, current); writeErr != nil {
@@ -283,6 +273,30 @@ func (a *applier) takeOverVerdict(ctx context.Context, err error) error {
 	}
 	a.log.Info("the pool's new agent took over", "slot", current.Slot)
 	return err
+}
+
+// notTakenOver says why slot has not taken over, "" once it has: its agent
+// and proxy both run and say they are active. It is the one test of a
+// takeover, the apply's (takeOverVerdict) and the maker's
+// (DrainingAfterTakeOver) both.
+func (a *applier) notTakenOver(ctx context.Context, slot string) (string, error) {
+	for _, unit := range []string{bundle.AgentUnit(slot), bundle.ProxyUnit(slot)} {
+		running, err := a.active(ctx, unit)
+		if err != nil {
+			return "", err
+		}
+		if !running {
+			return unit + " is not running", nil
+		}
+		status, err := a.status(ctx, unit)
+		if err != nil {
+			return "", err
+		}
+		if status != handover.StatusActive {
+			return fmt.Sprintf("%s says %q", unit, status), nil
+		}
+	}
+	return "", nil
 }
 
 // startWait bounds how long Start waits out an apply.
@@ -868,6 +882,42 @@ func (a *applier) finishHandOver(ctx context.Context, serving string) error {
 		}
 	}
 	return nil
+}
+
+// DrainingAfterTakeOver answers the slot that still drains from a handover
+// its new slot has taken over, "" when none does: the serving slot's agent
+// and proxy run and say they are active, and a unit of the other slot runs
+// and says it drains. A box in that state refuses every apply that would
+// hand over or bind the slots' sockets again (ErrSlotDraining) until that
+// slot has exited, so the pool's maker asks it first, through systemctl in
+// the box, and holds a move of the box until then rather than take the pool
+// out of placement to have it refused. A handover whose new slot has not
+// said it took over answers "": that is a stalled takeover, which an apply
+// judges (ErrNotTakenOver). A box from before slots has none of these units,
+// and answers "". The serving slot is read from the units' own status, not
+// from the apply's state file as the apply reads it: the maker asks over the
+// box's systemctl, and has no other view of the box.
+func DrainingAfterTakeOver(ctx context.Context, systemctl Systemctl) (string, error) {
+	a := &applier{cfg: Config{Systemctl: systemctl}}
+	for _, serving := range bundle.Slots {
+		cause, err := a.notTakenOver(ctx, serving)
+		if err != nil {
+			return "", err
+		}
+		if cause != "" {
+			continue
+		}
+		old := other(serving)
+		draining, err := a.anyDraining(ctx, bundle.AgentUnit(old), bundle.ProxyUnit(old))
+		if err != nil {
+			return "", err
+		}
+		if draining {
+			return old, nil
+		}
+		return "", nil
+	}
+	return "", nil
 }
 
 // draining reports whether unit runs and says it drains: a unit that has

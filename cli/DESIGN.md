@@ -614,7 +614,8 @@ is an error rather than a lost convenience.
   `--register-current` asks. Without it, a replaced primary nobody registered
   drops out of the listings. With it, that primary is registered in the same
   locked write, once it has answered, as `add` requires. `rm` refuses the
-  recorded primary.
+  recorded primary; `primary --unset` clears it, which makes the local server
+  the primary again and leaves the old one registered for `rm` to remove.
 - **A registration records the server's peer ID** (`registeredServer.ID`),
   read the way `discobox admin id` reads it: off the address when that names a peer,
   a `discobox://` name resolved to one included, and from `GET /peer`
@@ -706,8 +707,26 @@ is an error rather than a lost convenience.
     well as dropped, so a read in flight that puts it back is read again. The
     per-box harness-change preview follows the same rule: only the boxes this
     beat read are asked again, and the rest keep their answer while their
-    candidate is the same (`refreshHarnessChanges`). The credential inbox and
+    candidate is the same (`refreshHarnessChanges`). The logins' plan windows
+    too (`attachLoginPlans`): a whole listing lists the secrets once, a beat
+    reads only the logins of the boxes it read, and every other login keeps
+    its last windows; usage is not on the stream, so a login spent only out
+    of focus lags until the next whole listing. The credential inbox and
     the refused credentials are still one project-wide read a beat.
+  - **A whole listing is a summary listing**
+    ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
+    `listSandboxes` asks `view=summary`, whose rows carry
+    `runtime.agentSummary` (program state and kind, Git, a final provisioning
+    failure, the harness candidate) instead of the agent report, and
+    `withFocusDetail` replaces the focus's row with its `GetSandbox`, the one
+    read beside it, polling or seeding a followed copy: the box somebody is
+    reading keeps its ports, program text and provisioning text, and
+    no read fans out across the rows. A row that already carries its report
+    (a server older than the view ignores it) is not read again, and a focus
+    read that fails keeps the summary row. Pickers, name and ID lookups,
+    completion, `ssh-config` and pool resources list with the summary too
+    (`sandboxFilter.view`); `discobox ls` and `admin box ls` list in full,
+    for their tables and JSON.
   - **The primary is a server like the others here**
     ([ADR 0122](../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md),
     which supersedes ADR 0116 §4's "the primary not answering fails the
@@ -842,6 +861,13 @@ The CLI does not contain the control plane. `discobox admin server` resolves a
 `discobox-server` binary and runs it as a child, passing through its stdio and
 its exit status; the autolaunch starts the same binary in the background
 (ADR 0099). The CLI never re-invokes itself to get a server.
+
+`discobox admin server migrate-database` resolves the same binary and runs
+its offline `migrate-database` subcommand in the foreground, the target DSN
+in the environment rather than the child's arguments. It asks the binary's
+`--version --capabilities` first, as uninstall does for teardown, because a
+server from before the subcommand would start serving instead
+([server design](../server/DESIGN.md#offline-database-migration)).
 
 Resolution (`serverResolver`, `server_resolve.go`) is, in order:
 
@@ -1262,14 +1288,19 @@ later of it and a power-down (`downSentence`), with no warning on the row.
 `discobox events` prints `why=pool-restart`. `wait` refused because the box
 is not running adds the restart to its refusal. The pool's `lastRestart`
 is `LAST RESTART` in `admin pool get` and a line on the console's pool card.
+A pool's `applyFailure`, its box keeping what it last provisioned because
+what moved did not apply (ADR 26-12-08-241), is `APPLY FAILING` there and
+`Apply failing` on the card, and the pool's message in `admin pool ls` when
+no error or wait comes first.
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
-`displayName` (`model.Sandbox.DisplayName`): `title: msg`, where the title is the name the discobox
+`name` (`model.Sandbox.ListedName`): the name the discobox
 was given when it has one (`run --name` or `discobox rename`, ADR
 26-11-16-207), else the primary terminal's
-window title, and the configured name only until there is one of those, and
-the msg is what its program reports over OSC 7501 while it reports one — and
+window title, and the configured name only until there is one of those. What
+its program reports over OSC 7501 is `activity`, its own ACTIVITY column (in `ls` and `get`), never
+part of the name (ADR 26-11-19-075) — and
 the configured name is
 generated (`randomname.Generate`; `run --name` sets the given name, never
 this one), so it is a string the
@@ -1279,16 +1310,20 @@ listing has usually stopped printing.
   stands before its colon may be a local path's, where a generated name cannot
   collide by accident but a free-form window title plainly could, and its help
   says which name it means rather than pointing at the listing.
-- `listedName` also matches `DisplayName`, for every DISCOBOX
+- `listedName` also matches the box's name (`sandboxName`), for every DISCOBOX
   (`selectSandbox`) and `rm`, where an argument is a discobox and the name the
   user can see is the only one they can type. Because the box writes that
   name, one that is also a short ID of another discobox is refused
   (`matchSandboxName`) rather than taken over the ID, and so is an ID-shaped
   name while a server is silent. It
   matches the title as the table prints it as well as raw (`sandboxListedAs`):
-  `writeSandboxes` collapses whitespace and cuts past `sandboxNameColumnWidth`,
-  and the cut form is the spelling on the user's screen. The given name alone
-  matches too, since the column shows it with the msg after it.
+  `writeSandboxes` escapes a rune that is not printable (`terminalSafe`),
+  collapses whitespace and cuts past `sandboxNameColumnWidth`, and the
+  escaped, cut form is the spelling on the user's screen. The given name alone
+  matches too, as typed, since the server's name is it normalized. What the
+  box's program is doing (`activity`) is never part of the name, so it
+  resolves nothing, and a name copied from `ls` keeps resolving while the
+  program works (ADR 26-11-19-075 §4).
 
 A window title is not unique — two discoboxes running one agent commonly share
 it — so `listedName` leans on `sandboxesNamed` returning *every* match:
@@ -1614,7 +1649,7 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   `@ROUTE,…` stays a list, being one argument, so each route in it is
   hosts-only.
 - **A route is typed one way** (ADR 26-10-27-880 §4):
-  `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]`, read
+  `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]`, read
   by `secretroute.Parse` and printed by `secretroute.Format`, so a route reads
   back as it was typed. A host is exact; `*.h` is the hosts beneath h and `*`
   any host (ADR 26-10-27-939). A comma belongs to the route — between its
@@ -1625,7 +1660,7 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   `secretroute.Route` meet in one place, `internal/apiroute`; the console
   holds `secretroute.Route` itself. `--bind`'s and `--delegate`'s
   `@ROUTE,…` (and `--from-json`'s `routes`) are hosts-only — a host,
-  `*.suffix` or `*`, optionally `=blocked` — and a richer route is refused
+  `*.suffix` or `*` — and a richer route is refused
   there with `secret bind --route` named. `-s KEY@HOST`'s host is exact.
   A `--route` naming a method the HTTP Method Registry does not is sent as
   typed, with a `warning:` line on stderr (`routeFlagValues`,
@@ -1703,10 +1738,72 @@ picker, and the console — is ordered most recently touched first by
 resource's update time, or its creation time when the resource has no update
 time, either unset or not tracked at all (`SandboxExec`). The whole CLI answers
 "what have I been working on" with one order, so a listing and the picker built
-from it can never disagree.
+from it can never disagree. The sort is stable: values touched in the same
+second (the API's times are whole seconds) keep the order the server listed
+them in, which is their true order (the built-in harnesses, seeded together,
+stay in registry order).
+
+The console's own box order is the one exception (`listHere`): newest first,
+then by ID. A beat read from what the event stream keeps arrives in map order,
+not the server's, so a stable sort let boxes created in the same second swap
+rows from beat to beat; the ID makes whole listings and followed beats agree.
 
 The sort happens before the output-mode branch, so `-o json` is ordered the same
 as the table: the order is the CLI's answer, not a table-rendering detail.
+
+## How a Session Comes Back
+
+A command that holds a session open tells the terminal it runs in how to
+bring it back, over OSC 7577, the Program Resume Protocol
+(`pkg/programresume`, `internal/cli/programresume.go`). Like OSC 7501, which
+the window speaks for its box (`internal/tui/DESIGN.md`), it goes from the
+program to the terminal it runs in, but it speaks for the CLI itself. A
+terminal that honors it runs the command again when it restarts.
+
+- **What reports.** `attach` (the window, or `--raw`), `admin terminal
+  attach` and `admin terminal create --attach` (as an attach of the terminal
+  made) and `console`. Not `exec`, `admin pool console` (its shell ends with
+  the session, so there is nothing to come back to), `run` or `configure`: running them again is
+  another run, not this one resumed. A window opened on one box that becomes
+  the console (`tui.WithConsoleResume`) reports the console's from then on.
+- **What it says.** The argv names everything, since the protocol carries no
+  environment: the box and terminal by full ID, the primary by address
+  (`--server`) and its project (`--project`, the default included, which the
+  resume's `DISCOBOX_PROJECT` would otherwise replace). A box on a
+  registered server is found as `ls` finds it, by asking every server for the
+  full ID: `--server <registered>` would make that server the resume's
+  primary and send it the primary's `DISCOBOX_TOKEN` (`resumeArgv`). The
+  console's names the server, project and leader only when they were chosen,
+  by flag or environment. Every report carries `cwd`, the CLI's directory:
+  the console takes its source, folder and branch from it.
+- **No credential.** The resume authenticates from the terminal's
+  environment, never from the argv: `--token` and `DISCOBOX_TOKEN` stay out.
+  So a command whose token came from `--token` reports nothing, since the
+  environment's token was not given for that server. A token set inline for
+  one command (`DISCOBOX_TOKEN=… discobox attach`) cannot be told from an
+  exported one, and is the same risk the user's own shell carries. A primary
+  address with userinfo, or a query other than an iroh address's `addr`
+  hints, gets no report.
+- **When.** Only to a terminal that set `OSC7577_TOKEN`, and only when stdout
+  is a terminal. `Execute` takes the token onto the App and out of the
+  environment before anything runs, so nothing the CLI starts inherits it.
+- **Clearing.** The session being over clears it: the detach chord, leaving
+  the window (a quit, a detach, the box archived or deleted from it, an
+  attach that failed), and an attached terminal's program exiting by itself
+  (`programResume.settle`), since a terminal that cannot see its owner exit
+  would resume a terminal that is gone. Input ending, SIGTERM, SIGHUP and a
+  killed window do not, nor a program exiting after the attach forwarded it
+  a SIGHUP or SIGTERM with nothing typed since (`Session.HungUp`), nor a
+  terminal attach that detached on a SIGHUP (`DetachOnHangup`, which ends the
+  session with `client.ErrHungUp`): that is the terminal closing, and the
+  record is what it resumes. Input after a forwarded hangup means the terminal
+  is still there (the signal ended only the program in front), so a later
+  exit clears. The
+  window, whose SIGTERM Bubble Tea swallows, watches for it itself whenever
+  it has a reporter.
+- **A raw attach relays the box's bytes.** A program in the box cannot
+  report for the outer terminal through it: it never sees that terminal's
+  token, and a report without its mac is ignored.
 
 ## What a Discobox's Agent Reports
 
@@ -1722,13 +1819,14 @@ newer than the poll, repeats the join from the listed tags (see
 `internal/tui/DESIGN.md`), the one place this client makes it. It is read from the agent status the listing already carries
 (`runtime.agentStatus.sessions[].programStatus`) through a local struct, for the
 reason the server's display name is: the payload is whatever the box's agent
-sent. It is none for a discobox that is not running, whose row keeps the last
+sent. A summary row carries only the state and kind (`summaryProgramStatus`,
+held to the states and kinds this client knows), and no text. It is none for a discobox that is not running, whose row keeps the last
 status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
 bidirectional overrides or invisible formatting. `get` shows AGENT too. On
 Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
-`done`, or `error` with a msg naming its status, which the discobox's name
-then carries (ADR 26-10-31-618).
+`done`, or `error` with a msg naming its status, which is the ACTIVITY column
+`ls` and `get` show beside the name (ADR 26-11-19-075).
 
 A running discobox whose primary terminal has ended shows how instead
 (`sandboxPrimaryEnded`, ADR 26-12-01-242 §4): its exec status as posted
@@ -1748,7 +1846,7 @@ count and quoted command (`oom-kills=`, `oom-killed=`).
 
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
-(`sandboxProvisioning`) into one line: the features still provisioning, or the
+(`sandboxProvisioning`; a summary row says only `provisionFailed`) into one line: the features still provisioning, or the
 ones that failed, and nothing once all are ready. A single feature in progress
 also says how far its step has got, rendered as the wait for a box renders it
 ([`sandboxcreate`](internal/sandboxcreate/DESIGN.md), `ProgressText`). When the agent has a retry
@@ -1831,29 +1929,36 @@ waiting on its person, with no console open
 - `desknotify` raises it. When that fails the bell rings on stderr (and
   always, with `--bell`), and the reason is printed when it differs from the
   last one printed. Every notification is also a line on stdout.
-- A box is named as `ls` names it, its display name from one read of the
-  box when announcing (the event's `name` is the handle); a primary nobody
+- A box is named as `ls` names it, its name (`sandboxName`) from one read of
+  the box when announcing, else the event's `name`, which is the same name; a primary nobody
   registered by the name it offers, when more than one server is followed.
   Names are only said: what is remembered is keyed by the server's address,
   which a name resolving mid-run cannot change.
 - One per user: `notify.lock` in the CLI state directory, the holder's pid
   named to a second.
 
-## Sandbox Display Name
+## Sandbox Name and Activity
 
-The NAME a sandbox listing shows is `Sandbox.displayName`, computed by the
-server (`model.Sandbox.DisplayName`) and read verbatim here — `discobox ls`, the
-console list, and any other client name a sandbox the same way because none of them
-derives it. The console's window title and primary tab are the exception: they
-apply the same rule (`sandboxmeta.Title`) to the msg and title the attached
-stream reported, which are newer than the poll's. A name set with `discobox rename` (the discobox's meta name,
-ADR 26-10-12-026) replaces the window title in it, and the program's OSC 7501
-msg follows either while the box is running and it reports one
-(ADR 26-10-31-618). The given name
+The NAME a sandbox listing shows is `Sandbox.name`, computed by the server
+(`model.Sandbox.ListedName`) and read verbatim here (`sandboxName`) — `discobox
+ls`, the console list, and any other client name a sandbox the same way because
+the server names it. A name set with `discobox rename` (the discobox's meta
+name, ADR 26-10-12-026) replaces the window title in it. What the program
+reports over OSC 7501 while the box runs is `Sandbox.activity`: `ls`'s ACTIVITY
+column, and dim after the name on the console's row, never part of the name
+(ADR 26-11-19-075), so a name copied from `ls` keeps resolving while the
+program works. A server from before `name` sends none, and `sandboxName` works
+it out by the server's own rule (`sandboxmeta.Name`) from what that server does
+send: the given name, else the primary terminal's window title, else the
+configured name, else the ID. Never from that server's `displayName`, which
+ends with the msg: the name is matched against arguments and prefilled into
+the console's rename dialog. The console's window
+title and primary tab join the two (`sandboxmeta.Title`) from the msg and title
+the attached stream reported, which are newer than the poll's. The given name
 resolves alone as any listed name does (`listedName`); `admin box update --name` still edits the configured name,
 which `configuredName` arguments match.
 
-The console's row therefore carries both: `Sandbox.Name` is the display name
+The console's row therefore carries both: `Sandbox.Name` is the name
 and `Sandbox.ConfigName` the configured one (`toTUISandbox`, trimmed the way
 the server trims it before falling back to the id). Its status line says the
 configured name under the cursor, since that is the handle the discobox was
@@ -1900,7 +2005,7 @@ positional requires it first (`admin terminal screen DISCOBOX TERMINAL_ID`)
   shortened origin is drawn unhighlighted because the query's offsets were
   measured against the whole string.
 - The picker prompts on stderr so the command's stdout stays a clean stream.
-- Sandbox picker labels read the server's `Sandbox.displayName`, exactly like
+- Sandbox picker labels read the server's `Sandbox.name` (`sandboxName`), exactly like
   `discobox ls` and the console; configured-name and ID fallbacks only defend
   against an incomplete response. Name resolution still uses the configured
   name, as described above.
@@ -1910,7 +2015,10 @@ positional requires it first (`admin terminal screen DISCOBOX TERMINAL_ID`)
   can be made on which one holds work. The git word is dropped rather than drawn
   as `-` when no agent has reported: a blank cell reads as a column, a dash
   mid-sentence reads as a value. The detail is fuzzy-matched like every other
-  field, so `/dirty` and `/` plus a directory name both filter.
+  field, so `/dirty` and `/` plus a directory name both filter. The picker
+  lists with the summary view: `sandboxGitStatus` reads a row's agent
+  summary, served or derived from a full row (`agentsummary.Of`), so the
+  picker, `discobox ls` and the console give the same CHANGES and DIFF.
 - `pickOne` is resource-independent: callers supply `pickerItem`s, the wording
   for the empty and ambiguous cases, and optionally the wider list `a` offers.
 - `/` opens the same search line the console's F1 help uses; it is absent
@@ -1946,17 +2054,32 @@ session, `pkg/execstream/client`.
   re-declares a frame constant: the compiler cannot catch a mirror that has
   drifted, and a corrupted stream is the first symptom.
   See [ADR 0008](../docs/adr/0008-attach-stream-packages.md).
-- An exec attach's websocket keepalive (`websocketAttachFrames.keepalive`)
-  calls the server dead only when its pong is overdue while a read is waiting
-  on the socket. The websocket reads pongs only inside a read, and the
-  session's one reader stops while it writes output to a consumer that has
-  paused (`| less`, a slow disk), so a pong missed then is unread, not
-  missing, and the CLI does not end the attach for it. It does not yet
-  account for its own input writes: stdin backed up behind a command that is
-  not reading holds the websocket's writer, behind which its pong, and its
-  ping, fail after five seconds (#1680). The sandbox agent's end of the
-  socket accounts for both directions, see
-  [`sandbox-agent`](../sandbox-agent/DESIGN.md) `shimproxy`.
+- An exec attach's websocket runs `pkg/wskeepalive`'s keepalive, the same
+  one the sandbox agent's end runs (`shimproxy`): `websocketAttachFrames`
+  marks its reads and input writes on the dial's `Watch`, the dial answers
+  pings through `Watch.AnswerPing`, and the server is called dead only for a
+  ping that failed or went unanswered while the attach was idle the whole
+  time, a read waiting and no input write pending, begun or ended. A consumer
+  that paused (`| less`) stops the reads, so a pong missed then is unread;
+  stdin backed up behind a command not reading it holds the websocket's one
+  writer, so no ping, pong or timing `Probe` is sent behind it (`Probe`
+  returns `execstream.ErrProbeSkipped`). An unanswered ping is judged only
+  once the read has waited as long as the reads were stopped (a paused or
+  slow consumer), summed since the agent last answered a ping and capped at
+  2 minutes; pings are still sent meanwhile, and an answer starts the count
+  again: TCP
+  may hold a segment it dropped meanwhile for that long while the agent's
+  output write stays pending
+  ([ADR 26-12-11-473](../docs/adr/26-12-11-473-a-keepalive-waits-out-the-quiet-a-stall-of-reads-leaves.md)).
+  The cost: a server that vanishes while the attach is backed up is not
+  found by the keepalive. Behind a
+  blocked input write, TCP's retransmission timeout fails the write, many
+  minutes on Linux defaults, and only then does a resumable attach reconnect;
+  behind a paused consumer, it is found once the consumer reads again and
+  that grace has passed. The
+  30s/10s constants bound detection only for an idle attach whose agent has
+  answered a ping since its reads last stopped; until then the grace above
+  comes first.
 - Everything the session does to this machine goes through `client.Console`:
   raw mode, terminal size, signal delivery, stopping and resuming, and putting
   the display back. The real one is `client.OSConsole`; it is the seam that lets
@@ -2066,15 +2189,19 @@ session, `pkg/execstream/client`.
   module's: `pkg/execstream/client` owns the escape because the evidence it needs
   is the stream's own (`execstream.Delivery` acknowledgements), and because a
   stalled attach must be escapable from the signal path too, where no input
-  copier runs. Interrupts count only while the remote demonstrably has not
-  applied them and only at human cadence, so hammering Ctrl-C at a healthy
-  remote still reaches the remote; the second unanswered one prints
-  `interruptNotice` and the third ends the attach with `client.ErrInterrupted`,
-  which every attach call site turns into a silent exit 130 (`interruptedExit`),
-  the status a shell reports for an interrupted command. The message is this
-  module's because it names the thing that went quiet and ends its lines the way
-  the attach's terminal mode requires. Contrast the detach chord: that one is a
-  configurable key with no protocol meaning, so the session never learns it.
+  copier runs. An interrupt counts when it is raised, not when its frame gets
+  onto the wire, so a write stuck behind the caller's own input never holds
+  back the interrupts that should end it, and one the transport has not
+  accepted is unanswered whatever else arrives. Interrupts count only while
+  the remote demonstrably has not applied them and only at human cadence, so
+  hammering Ctrl-C at a healthy remote still reaches the remote; the second
+  unanswered one prints `interruptNotice` and the third ends the attach with
+  `client.ErrInterrupted`, which every attach call site turns into a silent
+  exit 130 (`interruptedExit`), the status a shell reports for an interrupted
+  command. The message is this module's because it names the thing that went
+  quiet and ends its lines the way the attach's terminal mode requires.
+  Contrast the detach chord: that one is a configurable key with no protocol
+  meaning, so the session never learns it.
 - Resumable actions (input, signals, and close-input) carry monotonically
   increasing positions. The client retains a bounded window until the shim
   acknowledges applying them; reconnect resends the unacknowledged suffix and
@@ -2256,38 +2383,38 @@ would reflect over the optionals instead and fail on every unset one.
 
 ## Pool Host Console
 
-`discobox admin pool console [POOL]` attaches this terminal to a root shell on
-the machine hosting a pool's runtime — a WSL guest, a libkrun microVM, a
-vz VM, the local Docker host — for debugging that backend
+`discobox admin pool console [POOL] [--] [CMD...]` opens a root shell, or runs
+one command as root, on the machine hosting a pool's runtime — a WSL guest, a
+libkrun microVM, a vz VM, the local Docker host — for debugging that backend
 ([ADR 0051](../docs/adr/0051-the-pool-console-attaches-through-the-driver.md)).
+A command runs over pipes
+([ADR 26-12-04-307](../docs/adr/26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md));
+the shell, and a command with `-t`, run on a terminal the agent makes on the
+pool's host ([ADR 26-12-11-469](../docs/adr/26-12-11-469-the-pool-consoles-interactive-shell-runs-on-a-pty-the-agent-makes-over-the-execs-pipes.md)). Both need a terminal on stdin, and are refused
+before anything is dialed without one.
 
-It reuses the attach machinery rather than inventing a second one: the same
-`pkg/execstream/client.Session` with raw mode, resize tracking, and the leader-key
-detach chord that `discobox attach` uses, over a websocket to the control plane's
-console route. What differs is that there is no exec to create or start first
-and no reconnecting transport — the console container is persistent, so a
-dropped connection is reopened by running the command again, and there is no
-session state on the client worth resuming.
-
-The initial terminal size travels as query parameters on the open, because the
-console's shell is started by the server before the session's own resize
-tracking has said anything, and a first prompt drawn at 80x24 would then be
-repainted.
-
-`console [POOL] [--] [CMD...]` runs one command and returns its exit status.
 It shares `splitTargetCommand` with exec: the first positional is the pool,
 with an optional separator before its command; a leading `--` uses the default
 pool. CLI flags go before the pool, and command flags pass through unchanged.
-Stdin is always attached; a terminal stdin or `-t` requests a TTY, otherwise
-stdout and stderr remain separate. Command mode sends EOF and omits interactive
-narration and detach filtering. No-command attachment retains the persistent shell.
+
+It reuses `pkg/execstream/client.Session` over a websocket to the control
+plane's console route, and `RequireExit` makes a stream that ends without an
+exit status an error either way. A command runs without raw mode, resize
+tracking or the detach chord: stdin is attached and sends EOF, stdout and
+stderr stay separate, and the terminal stays in cooked mode, so Ctrl-C reaches
+the command as a Signal frame, which the route delivers. A terminal is raw,
+sends its size in the query (`rows`, `cols`, and `tty=true` for a command) and
+then as Resize frames, and leaves on the detach chord or a hangup
+(`DetachOnHangup`), exiting 0; Ctrl-C is a byte the remote terminal turns into
+a signal. The shell ends with the session: there is no exec to create first, no
+reconnecting transport and nothing to reattach to, and no resume is reported.
 
 ## Pool Host Logs
 
 `discobox admin pool logs [POOL]` prints what that pool's backend recorded
 about its host — a guest's serial console, a Docker daemon's journal, whatever a
 scripted backend prints — with `--tail` and `--follow`. It is the console's
-companion for a host with no shell to attach to: the console needs the host's
+companion for a host it cannot run a command on: the console needs the host's
 Docker daemon, and this is what says why there isn't one.
 
 It shares none of the attach machinery, because there is nothing to attach to:
@@ -2837,7 +2964,7 @@ whether the attach has a PTY — not by which command is running:
   Nothing to forward, and the local CLI is never the target.
 - **No PTY (`discobox exec` into a pipe or redirect).** The local terminal is still
   cooked, so those keys raise real signals here. `proxySignals` catches them and
-  sends a Signal frame instead of acting on them.
+  `forwardSignals` sends each as a Signal frame instead of acting on it.
 
 A forwarded signal that ends a program reaches the terminal's foreground job,
 not merely the process the exec started: a primary terminal is a login shell
@@ -2847,6 +2974,17 @@ PTY's foreground process group as a local terminal would
 harness, not the attach: the terminal carries on as the shell, as a local one
 does, and the attach with it until it detaches or its stdin ends. A script that
 must not outlive its timeout closes stdin or passes `timeout -k`.
+
+SIGHUP is the exception for a session that outlives its attach: a terminal
+attach (`attachSandboxTerminal`: `attach --raw`, `run --raw`, `admin terminal
+attach`, `admin terminal create --attach`) set `client.Options.DetachOnHangup`,
+so a hangup ends the attach as a detach (`client.ErrHungUp`, which they exit 0
+on) and sends the remote nothing. The hangup is the attach's own terminal
+closing or restarting, not a signal for the program it was showing, so the next
+attach finds that program still running. A pool console's terminal sets it
+too, though the hangup ends its shell, as a detach does. `discobox exec` and a
+pool console command keep forwarding it, as ssh does: the remote process is the session and
+ends with it.
 
 The attach commands (`attach`, `admin terminal attach`, `admin terminal create
 --attach`) also detach when stdin ends (`execAttachOptions.detachAtInputEnd`), so
@@ -3294,7 +3432,11 @@ pull that keeps reporting is not cut off.
 - **The attach** has `watchProvisioning`, a loop that exists to read. Its first
   read waits one interval, so an attach onto a running discobox connects inside
   it and asks the server nothing at all: narration costs a request only when
-  there is a wait worth narrating.
+  there is a wait worth narrating. Once the record shows a wait on
+  provisioning, and on a terminal only, it also follows the discobox's
+  provisioning log stream until readiness is decided, and draws the items
+  waited on and their log under the line
+  ([ADR 26-11-25-752](../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §7).
 - **The wait for a discobox to park ready for its source** narrates out of the
   reads it is already making. `awaitSourceRequested` polls the discobox anyway,
   and everything it is waiting for — the image pull above all, since the
@@ -3303,7 +3445,8 @@ pull that keeps reporting is not cut off.
   so the longest step in a create is not a silent one.
 
 `statusLine` is where it lands for the commands: one rewritable line on a
-terminal, appended lines off one, and cleared before the stream is handed to
+terminal, with up to a few rows under it while a provisioning wait draws them
+(`setDetail`, bounded by the terminal's height), appended lines off one, and cleared before the stream is handed to
 anything else. The console renders the same reports on its busy line instead;
 see the console's design doc.
 
@@ -3347,7 +3490,7 @@ The download narrates before the console's window opens, not inside it. The
 window needs a server to list from, so the download is already over by the time
 there is a window. Pool preload is narrated by the sandbox create wait.
 
-**While it is up it owns the row it is on, so everything else the command
+**While it is up it owns the rows it drew, so everything else the command
 writes to that stream goes through it.** A line that stays goes through
 `print`, which erases the row, writes the line where the scrollback keeps it,
 and draws the status line again underneath; written past it instead, a report
@@ -3975,3 +4118,20 @@ Only changing the selected harness requires a stopped sandbox; name, egress and
 `--discobox-api` updates keep their existing rules. The command does not stop, start or attach.
 Terminal displays and completion prefer `currentHarnessId`, with `harnessId` as
 the fallback for an older agent; creation metadata remains historical.
+
+## Managed box skills
+
+The root `skills` command publishes and inspects per-box managed skills.
+`run --follow-skills` can include an initial snapshot. The publishing
+client reads directories or fetches Git sources using its own credentials,
+packages bounded skill content with provenance, and discards the temporary
+checkout. `skills sync` and `push --skills-source … --skills …` use the
+box's revision before reading the source to prevent an older publication
+from overwriting a concurrent change.
+Following and syncing default to the source identifier `followed`; direct
+publications default to `local`.
+
+Explicit `push --source SLUG --reset` publishes a work commit into the
+source's pool origin and pins its object under a dedicated ref. It compares
+the source's reset revision from before the push when recording the intent.
+The output distinguishes recording the instruction from its application.

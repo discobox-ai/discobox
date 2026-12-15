@@ -1,6 +1,8 @@
 # 0051. The pool host console attaches through the driver's Docker client
 
-Status: Accepted
+Status: Accepted (§2's TTY attach, §3's persistent console container, §4's pumping to its TTY, and their teardown consequence superseded by
+[26-12-04-307](26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md):
+the console runs one command, with no terminal, in a container of its own)
 
 ## Context
 

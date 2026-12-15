@@ -26,13 +26,14 @@ func sshIngress(hostKey ssh.Signer) services.SSHIngress {
 }
 
 // newSSHServer builds the sshd behind `GET /ssh/connect`.
-func newSSHServer(dataDir string, hostKey ssh.Signer, appServices services.Services, appStore *store.Store) (*sshd.Server, error) {
+func newSSHServer(dataDir string, hostKey ssh.Signer, appServices services.Services, appStore *store.Store, grants *sshd.Grants) (*sshd.Server, error) {
 	server, err := sshd.NewServer(sshd.Options{
 		HostKey:       hostKey,
 		DataDir:       dataDir,
 		Store:         appStore,
 		Sandboxes:     appServices.Sandboxes,
 		DefaultUserID: service.DefaultUserID,
+		Grants:        grants,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("initialize SSH server: %w", err)

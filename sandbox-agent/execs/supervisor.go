@@ -390,6 +390,12 @@ func (s *Supervisor) List(context.Context) ([]UnitStatus, error) {
 	return out, nil
 }
 
+// Adopt is refused: a box without systemd has no rex runs (ADR 26-12-08-817
+// §8), and the Supervisor's units are its own shims.
+func (s *Supervisor) Adopt(context.Context, AdoptRequest) error {
+	return fmt.Errorf("adopt into an exec unit: %w", errors.ErrUnsupported)
+}
+
 // Watch delivers the name of every unit whose shim ended, until ctx does.
 // Every unit already on disk is waited on from here, so a watcher started by
 // an agent that restarted hears about shims the agent before it started. It
@@ -519,13 +525,15 @@ func (s *Supervisor) await(unit string, ch chan struct{}) {
 // on the way out, and nothing else would: systemd's control group does this
 // for a unit, and here there is no control group, so the command's session is
 // what is ended. A command that exited is left alone, because its pid may
-// already be someone else's.
+// already be someone else's. A record the agent demoted to lost is not one:
+// lost says the shim went, not the command, which is the case this is for
+// (settled covers lost, so it is not the test here).
 func endOrphanedCommand(state unitState) {
 	if state.RuntimePath == "" {
 		return
 	}
 	exec, err := readRuntime(state.RuntimePath)
-	if err != nil || settled(exec) || exec.PID <= 0 {
+	if err != nil || exec.Status == StatusExited || exec.Status == StatusFailed || exec.PID <= 0 {
 		return
 	}
 	// Only while the command itself is still alive and is that command. The

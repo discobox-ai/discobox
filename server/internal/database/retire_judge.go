@@ -143,6 +143,8 @@ func harnessConfigHolders(db *gorm.DB, configID string) ([]sandboxRef, error) {
 const (
 	sandboxResourceType   = "sandbox"
 	sentinelsResourceType = "sandboxSentinels"
+	// sandboxPowerResourceType is sandboxes.SandboxPowerResourceType.
+	sandboxPowerResourceType = "sandboxPower"
 )
 
 // retiredReconcileTypes are the reconcile types that went with the judge:

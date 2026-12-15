@@ -17,6 +17,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/sandbox-agent/sharedfile"
 )
 
 const (
@@ -30,6 +31,12 @@ const (
 
 	pollInterval     = 2 * time.Second
 	backstopInterval = 30 * time.Second
+
+	// missingTimeout bounds how long a read on Windows waits for a file that
+	// is not there: a replace can hide the name for an instant, and a miss
+	// read as an answer would drop every secret until the next event. Most
+	// misses are a sandbox with no secrets, which pays this on each reload.
+	missingTimeout = 20 * time.Millisecond
 )
 
 // Watcher exposes the live contents of the secrets file.
@@ -78,7 +85,7 @@ func (w *Watcher) Metadata() map[string]sandboxconfig.SecretMetadata {
 
 func (w *Watcher) reload(onError func(error)) {
 	w.reloadMetadata(onError)
-	data, err := os.ReadFile(w.path)
+	data, err := sharedfile.ReadFile(w.path, missingTimeout)
 	if err != nil {
 		if !os.IsNotExist(err) && onError != nil {
 			onError(err)
@@ -153,7 +160,7 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 // reloadMetadata reads the metadata file. Missing is none: a pool that sends
 // no metadata, or a sandbox whose bindings record none.
 func (w *Watcher) reloadMetadata(onError func(error)) {
-	data, err := os.ReadFile(w.metadataPath)
+	data, err := sharedfile.ReadFile(w.metadataPath, missingTimeout)
 	if os.IsNotExist(err) {
 		w.mu.Lock()
 		w.metadata = nil

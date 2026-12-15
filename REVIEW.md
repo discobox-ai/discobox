@@ -39,8 +39,8 @@ Global review expectations:
   `\x1b[20\x1b[201~1~` joins its two sides into another, which ends the paste
   early and runs the rest as typed, and a pass per layer is quadratic in a
   clipboard a box can fill (OSC 52). termpane's `stripPasteMarkers` cuts a
-  marker off the output's tail as it forms; sandbox-agent's
-  `shimruntime.Runtime.EncodeInput` still strips in one pass (#1292).
+  marker off the output's tail as it forms, and sandbox-agent's
+  `shimruntime.BracketPaste` does the same for the shim's and rex's input.
 - Renaming an identifier a doc cites (a function, a type, a field): grep for
   the old name across docs, `REVIEW.md` notes, Dockerfile comments and code
   comments, not only the Go callers the compiler finds. Renaming
@@ -62,24 +62,35 @@ Global review expectations:
   generate hook watched three directories that no longer existed, and never
   fired, until #21.
 - A websocket keepalive must not call its peer dead for a ping left
-  unanswered while this end was not reading. coder/websocket reads a pong only
-  inside a `Read`, so a reader stopped behind a paused consumer (`| less`) holds
-  the pong behind its data. Count a missing pong only while a read was
-  waiting, as `websocketAttachFrames.keepalive` in `cli/internal/cli` does, or
-  never, as `pkg/wstunnel` does. coder/websocket also gives every ping and
-  pong it writes five seconds to take the connection's one writer and be
-  written, and closes the connection when one that took it stalls that long:
-  behind a data write blocked on a peer that is not reading, a ping fails and
-  an automatic pong fails the `Read` that answered it. An end that writes data
-  as well sends no ping and answers none (`OnPingReceived`) while a write of
-  its own is pending, and counts a failed or missing pong only if no write was
-  pending or moving either, as `shimproxy.keepalive` in `sandbox-agent` does.
-  No write pending does not mean the next frame will not block: a write
-  returns once the kernel has its bytes, and a full send buffer stalls the
-  next ping or pong into that five-second close with nothing pending (#1695).
-  Check both ends of the socket: the exec attach's sandbox agent end got this
-  wrong (#1408), and its CLI end keeps only the read half (#1268): it still
-  pings, and answers pings, behind its own blocked input writes (#1680).
+  unanswered while this end was not reading or was backed up behind its own
+  write. coder/websocket reads a pong only inside a `Read`, and gives every
+  ping and pong it writes five seconds to take the connection's one writer,
+  closing the connection when one that took it stalls that long; behind a
+  data write blocked on a peer that is not reading, a ping fails and an
+  automatic pong fails the `Read` that answered it. An end that carries data
+  both ways uses `pkg/wskeepalive`: it marks its reads and data writes on the
+  `Watch`, passes `Watch.AnswerPing` as `OnPingReceived`, and runs
+  `Watch.Keepalive`; a probe of its own (`execstream.Prober`) sends nothing
+  while `Watch.Writing()` and returns `execstream.ErrProbeSkipped`. A
+  declined ping is gone for good (coder/websocket sends no pong for it), so a
+  ping whose window was busy at any point is given up, never carried into the
+  next window and judged there; carried, it called a live peer dead. Change
+  the rule in `pkg/wskeepalive`, never in one end: the exec attach's two ends were hand-kept
+  copies, and the sandbox agent's got it wrong (#1408) while the CLI's kept
+  only the read half (#1268) until #1680. An end that only reads data may
+  count no missing pong at all, as `pkg/wstunnel` does. No write pending does
+  not mean the next frame will not block: a write returns once the kernel has
+  its bytes, and a full send buffer stalls the next ping or pong into that
+  five-second close with nothing pending (#1695). Nor is a read waiting the
+  moment after the reads were stopped idle: TCP may hold back a segment it
+  dropped meanwhile for about as long as they were stopped, its peer's write
+  still pending, so `Watch` judges an unanswered ping only once the read has
+  waited the stops' sum since the peer last answered (capped at 2 minutes;
+  #2375). Sum the stops: a slow drain is many short ones, and TCP backs off
+  through them all. Give every read the whole grace: the quiet follows the
+  first bytes drained. Never hold the ping itself back for the grace: only an
+  answer resets the sum, and a busy stream's sum outgrows the wait between
+  its reads, so held-back pings would stop for good.
 - A file or tree something trusts after a hard stop (a record, a marker, a
   key, a cache entry, a harness's settings) is staged and renamed through
   `pkg/fsdurable`, in every module, and so is any staged write that syncs at
@@ -103,23 +114,32 @@ Global review expectations:
   a user's own output under an in-progress name the program reports (the
   CLI's export to `<file>.partial`).
 - Changing how a sandbox is named on screen (`sandboxmeta.Name` and `Title`,
-  `model.Sandbox.ListedName` and `DisplayName`) also updates every place that
+  `model.Sandbox.ListedName`, `Activity` and `DisplayName`) also updates every place that
   tells a person or an agent the rule, most of them off the change's path: the
-  `SandboxMeta.name`, `displayName` and `SandboxEventData.name` descriptions in
+  `SandboxMeta.name`, `Sandbox.name`, `Sandbox.activity`, `displayName` and
+  `SandboxEventData.name` descriptions in
   `api/openapi/server.yaml`, the `Meta.Name`
-  comment, `writeSandboxName` in `cli/internal/cli/rename.go`, the comments on
+  comment, `writeSandboxName` in `cli/internal/cli/rename.go`, `sandboxName`
+  in `cli/internal/cli/output.go` (its rule for a server from before `name`),
+  the names the adoption card shows (`describeAdoption`'s `ChildName` and
+  `RequesterName`), the root `DESIGN.md` package-map rows for
+  `pkg/sandboxmeta` and `pkg/programstatus`, each harness `DESIGN.md` that
+  says what its title becomes, the comments on
   the console's `windowTitle` and `paneName`, the rename dialog in
   `cli/internal/tui/DESIGN.md`, the in-box `discobox` and `discobox-monitor`
   skills (`sandbox-agent/features/core/skills/`; the monitor's names a
   watched box by the event's `name`), the `discobox events` line in
   `cli/DESIGN.md`, and the status
-  line of every ADR the rule supersedes. The rule changed three times in two
-  days, and each change left some of these describing the rule before it.
-- The console's rename dialog prefills what the box is called (`askRename`),
-  so it must offer the resolved title without the msg, never `Sandbox.Name`:
-  the listing's name can end with the program's msg, and a word added to it
-  writes that msg into the box's name for good. A change to the naming rule
-  left this prefill behind twice.
+  line of every ADR the rule supersedes. The rule has changed four times, and
+  each change left some of these describing the rule before it.
+- A box's name (`Sandbox.name`) never holds what its program is doing, which
+  is its activity (ADR 26-11-19-075): never join the two into a value that is
+  read back as a name, matched against an argument, or prefilled into the
+  rename dialog (`askRename`), where a word added to it writes the msg into
+  the box's name for good. The `displayName` the server still sends is that
+  join, kept for readers of the joined form; nothing in this repository reads
+  it, and `sandboxName` works out the name for a server from before `name`
+  by the server's rule, never from `displayName`.
 - Retiring a concept: grep every `DESIGN.md`, `REVIEW.md`, `AGENTS.md` and
   skill under `.agents/skills` for it, and the shared skills in the
   discobox-ai/skills repository, not only the docs on the change's path.
@@ -141,8 +161,14 @@ Global review expectations:
   pull request's test code runs with that cache's credentials, so it can plant
   compiled packages a release would link. `.github/actions/task` keeps Depot
   Cache only for `pull_request` events and pushes to a branch, by event rather
-  than by ref, since a dispatched release runs off a branch; a release path
-  that skips that action has to turn it off itself.
+  than by ref: `main-build.yml` publishes from a run whose ref is `main`, so a
+  rule by ref would hand it the cache, and choosing by event keeps a trigger
+  added later off it too. A release path that skips that action has to turn
+  it off itself.
+- A CI job that runs code this repository does not pin (a vendor's install
+  script, say) runs on a GitHub-hosted runner, never a Depot one copied from
+  the job beside it: root there reaches the runner's Depot Cache credential,
+  and what it writes is trusted by later builds that read the cache.
 - A Taskfile target the macOS or Windows CI job runs (`ci:darwin`, `ci:test`,
   `release:build`, and what they call) uses only Go, `go tool`
   dependencies, git, and what the runner image ships (on Windows, Git Bash).
@@ -178,7 +204,7 @@ Global review expectations:
   progress. And it has a group of its own, one per release: GitHub keeps one
   pending run per group and a newer run replaces it whatever
   `cancel-in-progress` says. A tag push is grouped by its ref; `release.yml`'s
-  dispatch runs off a branch, so it is grouped by the tag it names.
+  dispatch by the tag it names, which is the ref it must run off.
   `promote.yml` (`release` events) shares one group, which is safe only
   because each run recomputes from the newest blessed release.
   `main-build.yml` shares one group on purpose (ADR 26-11-16-249 §3): a
@@ -462,19 +488,34 @@ Global review expectations:
   itself. Listing them before the output drained left a late joiner with
   neither, and the shim waiting on it for good.
 - `check:ubuntu` (`scripts/ubuntu-pin.sh`) reads Dockerfiles as text, so it
-  holds only what it is taught: the mirror list and Ubuntu's sources are
-  written by the one shared setup block it compares across every copy, and a
-  new way of writing either (another file, a heredoc, a `COPY`) needs the check
-  taught to refuse it in the same change. Its first version accepted a stage
-  that wrote an https list with `Trusted: yes` outside the block, because any
-  mention of the list's path counted as the setup.
-- `apt-get-retry` is written by that shared block and rewrites the mirror
+  holds only what it is taught: the mirror list, Ubuntu's sources and
+  `apt-get-retry` are written by `scripts/ubuntu-apt/setup` alone, which a
+  stage runs by the exact two-line bind-mount `RUN` the check matches, and a
+  new way of writing any of them (a heredoc, a `COPY`, a second script)
+  needs the check taught to refuse it in the same change. Its first version
+  accepted a stage that wrote an https list with `Trusted: yes` outside the
+  setup, because any mention of the list's path counted as the setup. A rule
+  for what apt reads belongs in the setup script's check (`setup_script`) as
+  well as the Dockerfiles', since the setup is no longer in a Dockerfile.
+  Such a check fails closed: it refuses when it finds no file to read or its
+  reader fails, and passes file names NUL-separated, never through a plain
+  `xargs`. `setup_script` once split a name with a space in it, awk stopped
+  before reading anything, and the check passed with every rule switched off.
+- A change to `scripts/ubuntu-apt` changes every image on the Ubuntu pin,
+  the pool VM guest and the libkrun kernel among them: like a change under
+  `vm-image/`, it needs a new `vm/v*` and `vm-kernel/v*` release before the
+  next product release (`release:check-vm-pins` lists it as their input).
+- `apt-get-retry` (`scripts/ubuntu-apt/apt-get-retry`) rewrites the mirror
   list for each attempt, putting it back before it exits; it reorders or
-  leaves out entries and never adds one. Keep it that way, and keep its
-  lines free of single quotes (each is one `printf` argument). A stage's apt
+  leaves out entries and never adds one. Keep it that way. A stage's apt
   step runs `apt-get-retry update` or `install`, never a bare `apt-get`: the
   check refuses one, because a mirror mid-sync or down fails a bare one
-  (#1753).
+  (#1753). An install's retry after a failure other than its download
+  timing out reads the indexes again (an update from that attempt's mirrors)
+  before it downloads: an install resolves against the last update's
+  indexes, so retrying the download alone repeats a failure a stale mirror's
+  indexes caused, three times over (#2269). After a download timeout it
+  keeps them, so a slow mirror is never traded for a stale one.
 - `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
   the holder's record past it (`recordOffset`). Every earlier holder locks
   byte 0, so another range stops excluding them, and a Windows range lock
@@ -486,3 +527,9 @@ Global review expectations:
   Writing the record through a planted link truncates the file it leads to;
   believing a planted record names a pid the planter picked for the user to
   kill.
+- A development service a `task` target starts on the host (a database, a
+  registry) is reachable from the boxes of the dev pool: a port on loopback
+  is `host.docker.internal` to a Docker Desktop box, and a container on the
+  default bridge is reachable from every other one. Give it a credential made
+  on its first start and kept 0600 under `.tmp`, never a fixed one, as
+  `discobox-dev-ha`'s PostgreSQL does.

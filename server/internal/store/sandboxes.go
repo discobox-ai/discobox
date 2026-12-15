@@ -299,10 +299,11 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, sourceRoot string,
 		query = query.Where("origin_key IN ?", originKeys)
 	}
 	// A listing leaves the skills' content unloaded and answers with their
-	// names (loadSandboxSkills).
+	// names (loadSandboxSkills). Creation ties break by ID, so every database
+	// answers one order.
 	var sandboxes []model.Sandbox
 	err = query.
-		Order("created_at ASC").
+		Order("created_at ASC, id ASC").
 		Find(&sandboxes).Error
 	return sandboxes, err
 }
@@ -333,7 +334,9 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 				return err
 			}
 		}
-		if err := tx.Create(persisted).Error; err != nil {
+		// The insert checks the project and reference foreign keys. On
+		// Postgres those checks already hold key-share locks until commit.
+		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
 			if isSandboxNameViolation(err) {
 				return ErrSandboxNameTaken
 			}
@@ -559,13 +562,19 @@ const sandboxPoolRestartColumn = "pool_restart"
 // read before an event would point it at an older one.
 const sandboxEventSeqColumn = "event_seq"
 
+// sandboxModelUsageColumn is the sandbox's model tokens, which
+// RecordSandboxModelUsage alone writes, summed from the rows it writes in the
+// same transaction. It is not an observed column: a state report writes those
+// back from the row it loaded, which would put an older sum back.
+const sandboxModelUsageColumn = "model_usage"
+
 // sandboxDeleteErrorColumns are the last failed removal of a sandbox being
 // deleted, which RecordSandboxDeleteError alone writes (ADR 26-12-05-146 §1):
 // the reconcile that failed holds a copy of the row read before it wrote them.
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "teardown_error", "teardown_error_generation")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -583,6 +592,26 @@ func (s *Store) RecordSandboxDeleteError(ctx context.Context, projectID, sandbox
 	return write.WithContext(ctx).Model(&model.Sandbox{}).
 		Where("project_id = ? AND id = ? AND desired_state = ?", projectID, sandboxID, model.DesiredStateDeleted).
 		UpdateColumns(map[string]any{"delete_error": message, "delete_error_at": at.UTC()}).Error
+}
+
+// RecordSandboxProvisionProgress records the sandbox's provisioning progress,
+// as the hosting pool would report it, for work the control plane itself
+// observes: a create the pool answered as waiting for its plan's snapshot. Like
+// an observation it is outside the generation contract (UpdateSandbox never
+// writes it), and it does not stamp updated_at or record an event.
+//
+// It writes only a sandbox whose desired state is still present at generation,
+// so a reconcile that was superseded or whose sandbox is being archived or
+// deleted does not stamp it.
+func (s *Store) RecordSandboxProvisionProgress(ctx context.Context, projectID, sandboxID string, generation int64, progress model.RawJSON, at time.Time) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	at = at.UTC()
+	return write.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND desired_state = ? AND generation = ?", projectID, sandboxID, model.DesiredStatePresent, generation).
+		UpdateColumns(map[string]any{"provision_progress": progress, "provision_progress_at": &at}).Error
 }
 
 // CancelSandboxWakeTx is what every power instruction from outside writes: no
@@ -708,6 +737,21 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 		return err
 	}
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if tx.Name() == "postgres" {
+			var previous model.Sandbox
+			err := tx.Select("pool_id", "harness_config_id", "pending_harness_config_id").
+				Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+				Where("id = ? AND project_id = ?", persisted.ID, persisted.ProjectID).
+				Take(&previous).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if err == nil {
+				if err := lockSandboxAssociations(tx, &previous, persisted); err != nil {
+					return err
+				}
+			}
+		}
 		if opts.generation == nil {
 			if err := tx.Omit(sandboxOmittedColumns...).Save(persisted).Error; err != nil {
 				return err
@@ -760,6 +804,7 @@ func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandbox
 	} else {
 		columns["agent_status"] = status
 		columns["agent_status_observed_at"] = observedAt
+		columns["agent_status_earlier_run"] = false
 		if lastActiveAt != nil {
 			columns["last_active_at"] = gorm.Expr(
 				"CASE WHEN last_active_at IS NULL OR last_active_at < ? THEN ? ELSE last_active_at END",
@@ -805,6 +850,30 @@ func (s *Store) RecordSandboxTeardownError(ctx context.Context, sandbox *model.S
 		}
 		return result.Error
 	})
+}
+
+// RecordSandboxPoolWait records since when the create of generation has found
+// its pool away and is being retried (model.Sandbox.PoolWaitSince), or, with
+// since nil, clears it once a create lands. It records only the first time for
+// a generation, so a retry never moves the start of the wait, and only while
+// that generation is current. The generation alone guards it, not whether it
+// is observed: an ensure that rebuilds a lost container runs on a generation
+// already observed, and its wait must be capped as well. Like the teardown
+// error it is outside the generation contract and records no event: nothing a
+// sandbox event reports changes.
+func (s *Store) RecordSandboxPoolWait(ctx context.Context, sandbox *model.Sandbox, generation int64, since *time.Time) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	query := write.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND generation = ?", sandbox.ProjectID, sandbox.ID, generation)
+	if since == nil {
+		return query.Where("pool_wait_since IS NOT NULL").
+			UpdateColumns(map[string]any{"pool_wait_since": nil, "pool_wait_generation": 0}).Error
+	}
+	return query.Where("(pool_wait_since IS NULL OR pool_wait_generation <> ?)", generation).
+		UpdateColumns(map[string]any{"pool_wait_since": since.UTC(), "pool_wait_generation": generation}).Error
 }
 
 // UpdateSandboxMeta records the name, description and tags a sandbox reported
@@ -912,7 +981,7 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		// Locked before its bindings are deleted, so a binding being written
 		// for it (CreateSecretBinding) either finds it gone or is deleted with
 		// it.
-		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID)
+		query := tx.Scopes(withSandboxEventReferences).Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID)
 		if opts.generation != nil {
 			query = query.Where("generation = ?", *opts.generation)
 		}
@@ -945,6 +1014,18 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 			return err
 		}
 		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSkills{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSourceReset{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSkillRevision{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxManagedSkills{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxModelUsage{}).Error; err != nil {
 			return err
 		}
 		if err := txStore.DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
@@ -1027,6 +1108,13 @@ func deleteSandboxSecretsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	if err := tx.Model(&model.Secret{}).
 		Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs).
 		Update("encrypted_value", nil).Error; err != nil {
+		return err
+	}
+	// The plan windows observed for an anonymous secret go with it, as
+	// DeleteSecret's do.
+	if err := tx.Where("project_id = ? AND secret_id IN (?)", projectID,
+		tx.Model(&model.Secret{}).Select("id").Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs)).
+		Delete(&model.SecretPlanObservation{}).Error; err != nil {
 		return err
 	}
 	return tx.Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs).

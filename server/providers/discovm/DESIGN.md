@@ -193,7 +193,7 @@ as ADR 26-10-09-106 §1 places it:
 
 | driver | pool host | console | log |
 | --- | --- | --- | --- |
-| remote (boxd) | `poolMachine`: a Linux machine named for the pool's scope (`pool_x` → `pool-x`), booted from a driver base | `bash -l` in it, through the driver's guest exec | its journal for this boot, through the same exec |
+| remote (boxd) | `poolMachine`: a Linux machine named for the pool's scope (`pool_x` → `pool-x`), booted from a driver base | the command, through `bash -l` in it, over the driver's guest exec, with no terminal | its journal for this boot, through the same exec |
 | local (vz, hcs) | `hostAgent`: a pool agent process under `<driver Dir>/pools/<pool>` (the state root) | refused, `sandbox.ErrPoolConsoleUnsupported`: the host is the user's own machine | the agent's `pool-agent.log` |
 
 - `poolMachine` reaches the host through the driver's guest operations
@@ -316,7 +316,9 @@ as ADR 26-10-09-106 §1 places it:
   booting a second time or stopping a healthy pool for a network fault; any
   other error, such as a missing, refused or too narrow key, is the pool's. Every other call that asks the
   driver's service about the machine — the lookup in front of every operation
-  (`instance`), its guest, URLs, create, keys — reads its error the
+  (`instance`; the control-plane channel's lease falls back past it to the
+  recorded ingress URL, under [The Pool's Box](#the-pools-box)), its guest,
+  URLs, create, keys — reads its error the
   same way (`notReachable`), so a service that drops for a moment during a
   running pool's reconcile records no failure on the pool and does not end a
   create waiting for its agent. Not mapped: a start or stop, whose own
@@ -354,11 +356,23 @@ as ADR 26-10-09-106 §1 places it:
   `http(s)` URL when one is given, for a remote driver, and refuses the URL
   for a local one.
 
-One-off console argv runs through the same login shell (`-c 'exec "$@"'` with
+Console argv runs through the same login shell (`-c 'exec "$@"'` with
 positional arguments), preserving the machine's login environment without
 interpreting command arguments as shell source. Its stream separates stderr,
-forwards stdin EOF and reports the process status. No-command consoles remain
-interactive, and local host consoles remain refused.
+forwards stdin EOF and reports the process status. disco-vm's exec has no
+terminal, so a terminal console runs the agent's console helper instead (ADR
+26-12-11-469 §3), at `agentlayer.AgentPath`, under `/bin/sh` rather than the
+login shell (whatever a profile prints would land among its frames), behind a
+guard that exits 127 when provisioning never placed the agent. A console with
+neither a command nor a terminal is refused. Exec does not deliver signals: `Stream.Signal` ends the
+command on INT, TERM, HUP or QUIT by closing it, reporting the status a shell
+gives a process killed by that signal (128+n) once the driver's `Close` says
+the kill worked (an error from it ends the session saying the command may
+still be running), and refuses the rest. disco-vm does not yet define what
+that error proves: at its `cbde564` pin archil's kill waits for the API's
+answer, while `Close` on boxd and on the guest agent closes the client's own
+stream and reports nothing of the guest. A command that exited on its own as
+the kill went out keeps its own exit. Local host consoles remain refused.
 
 ## The Pool's Box
 
@@ -392,7 +406,7 @@ A service's two URLs are named by who reaches them (disco-vm ADR
 
 | scope | who reaches it | discobox uses it for |
 | --- | --- | --- |
-| ingress | the pool's controller, this server | server → pool agent (`acquireAgentClient`, `Engine.URL` with `machine.URLIngress`): boxd's HTTPS URL, the same across stop and start; asked on, strictly |
+| ingress | the pool's controller, this server | server → pool agent (`acquireAgentClient`, `Engine.URL` with `machine.URLIngress`; the channel's lease falls back to the URL the pool's record holds, below): boxd's HTTPS URL, the same across stop and start; asked on, strictly |
 | pool | the pool's machines, as peers on its network | sandbox ↔ pool (the agent's hop, [../../../pool-agent/DESIGN.md](../../../pool-agent/DESIGN.md#the-hop)); a sandbox's machine asks for it on and for ingress off, both strictly |
 
 On a driver whose URLs answer only a credential the driver mints
@@ -452,6 +466,25 @@ or proxied a sandbox's) the 401 is passed on, and only flags the credential.
 A reconcile mints nothing while those it holds are current; a server restart
 mints them again.
 
+A running pool's control-plane channel reopens without its driver's
+service (#2346): each placement records the machine's ingress URL in the
+pool's record (`IngressURL`), and the channel's lease
+(`acquireChannelClient`) dials it when the driver's lookup fails for any
+reason but the machine being gone (boxd's key exchange answering 504 is not
+even read as a service that does not answer). So a restart, or a channel's
+drop, while the provider's API is down keeps the pool's channel, and with it
+every running box's exec, terminal and credential updates. While the driver
+answers, the channel is dialed where it says, so an address moved by a start
+(a local driver's port) is never dialed. The recorded address is taken on
+the channel's path alone: the channel's TLS pins the pool's enrolled key, so
+nothing else that answers there, such as a machine that took the pool
+machine's name after it was gone, opens it. Every other call to the agent
+carries what only the pool's own agent may see, and is made only at the URL
+the driver gives. A repair that removes the machine to make it again clears
+the address first. A driver whose URLs answer only a credential (archil)
+records none: its credential is never written to the pool's row, and minting
+one needs the driver anyway.
+
 "Ingress" says nothing of how public the network under it is: on boxd it is
 an internet HTTPS URL, in an enterprise install it may be a VLAN address.
 The server never dials a pool URL, which only peers reach and which is plain
@@ -464,8 +497,8 @@ ones; boxd's stay put.
 
 `converge` runs on every reconcile, against the provider's own record on the
 pool's row (`poolRuntimeState` in `RuntimeState`: the machine, the pool's
-scope, the agent and bundles placed, the key without its secret, and the
-driver's machine limit), never against anything the machine reports (551 §1):
+scope, the agent and bundles placed, the key without its secret, the
+driver's machine limit, and its ingress URL where that needs no credential), never against anything the machine reports (551 §1):
 
 - no machine: the pool's keys are revoked by name (a machine lost outside
   discobox, or a record lost), and one is made, keyed and provisioned; it
@@ -527,7 +560,17 @@ driver's machine limit), never against anything the machine reports (551 §1):
   (`sandbox.ErrPoolTakeOverStalled`) is returned under
   `ErrPoolConfigApply`, a recorded failure that keeps the machine. The box's
   record moves only on success, so every pass after either runs the units
-  step again until it takes.
+  step again until it takes. A running machine that hands over is asked
+  first, before `gate` closes placement and before anything is placed,
+  whether the old slot of its last handover still drains while its new slot
+  has taken over (`poolruntime.SlotDraining`, the units step's own verdict,
+  `poolunits.DrainingAfterTakeOver`, over the machine's systemctl); if so
+  the pass returns `sandbox.ErrPoolSlotDraining` at once, so the pool stays
+  in service for the whole drain rather than leaving it for the length of a
+  placement on every pass. Every move waits on it, including the rare one
+  the units step would apply mid-drain (agent, units and bootstrap
+  unchanged), for at most the drain's bound. A new slot that has not said it
+  took over is left to the units step, which judges a stall.
   A created or started machine is reported with `sandbox.ReportAgentStarted`
   as a box start before the machine answers, as the pass that settles is a
   later one (26-11-15-294 §1); a machine the pass did not create, as an

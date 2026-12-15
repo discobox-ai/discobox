@@ -10,7 +10,12 @@ import "strings"
 // records an earlier runner stored with it.
 const unitType = ".service"
 
-// unitBaseName is the name stored on an Exec.
+// unitBaseName is the name stored on an Exec: without its type, a shim
+// run's service's or a rex run's scope's (scopeType).
 func unitBaseName(name string) string {
-	return strings.TrimSuffix(strings.TrimSpace(name), unitType)
+	name = strings.TrimSpace(name)
+	if base, ok := strings.CutSuffix(name, scopeType); ok {
+		return base
+	}
+	return strings.TrimSuffix(name, unitType)
 }

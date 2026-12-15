@@ -1105,3 +1105,77 @@ func TestNewRouterCreateSandboxAllowsAnOmittedHandle(t *testing.T) {
 		})
 	}
 }
+
+// A summary listing serves the same sandboxes with the agent report and its
+// timestamp left out and the row observations in their place; the default
+// listing is the full one; and a view the contract does not define is
+// refused (ADR 26-12-07-683 §1).
+func TestNewRouterListSandboxesServesTheSummaryView(t *testing.T) {
+	stubs := newRouterTestServices()
+	router, _ := NewRouter(services.Services{
+		Projects:       stubs,
+		HarnessConfigs: stubs,
+		Sandboxes:      stubs,
+		Providers:      stubs,
+		Pools:          stubs,
+		Jobs:           stubs,
+	})
+	created := httptest.NewRecorder()
+	router.ServeHTTP(created, jsonRequest(http.MethodPost, "/projects/"+testDefaultProjectID+"/sandboxes", `{
+		"config": {"name": "sandbox", "user": {"name": "u", "uid": 1000, "gid": 1000, "homeDirectory": "/home/u"}}
+	}`))
+	if created.Code != http.StatusAccepted {
+		t.Fatalf("POST /sandboxes status = %d, body = %s", created.Code, created.Body.String())
+	}
+	var createdBody serverapi.Sandbox
+	if err := json.Unmarshal(created.Body.Bytes(), &createdBody); err != nil {
+		t.Fatal(err)
+	}
+	observedAt := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	stubs.mu.Lock()
+	sb := stubs.sandboxes[createdBody.ID]
+	sb.RuntimeState = model.SandboxRuntimeStateRunning
+	sb.AgentStatus = model.RawJSON(`{"harnessConfigCandidate":"cand","sessions":[{"primary":true,"title":"long title","programStatus":{"state":"working","msg":"reading"}}],"ports":[{"port":8080}]}`)
+	sb.AgentStatusObservedAt = &observedAt
+	stubs.sandboxes[sb.ID] = sb
+	stubs.mu.Unlock()
+
+	listed := func(query string) (int, string) {
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, jsonRequest(http.MethodGet, "/projects/"+testDefaultProjectID+"/sandboxes"+query, ""))
+		return resp.Code, resp.Body.String()
+	}
+	runtimeOf := func(body string) map[string]json.RawMessage {
+		t.Helper()
+		var list struct {
+			Sandboxes []struct {
+				Runtime map[string]json.RawMessage `json:"runtime"`
+			} `json:"sandboxes"`
+		}
+		if err := json.Unmarshal([]byte(body), &list); err != nil || len(list.Sandboxes) != 1 {
+			t.Fatalf("listing = %s (%v), want one sandbox", body, err)
+		}
+		return list.Sandboxes[0].Runtime
+	}
+
+	for _, query := range []string{"", "?view=full"} {
+		code, body := listed(query)
+		runtime := runtimeOf(body)
+		if code != http.StatusOK || runtime["agentStatus"] == nil || runtime["agentStatusObservedAt"] == nil || runtime["agentSummary"] != nil {
+			t.Fatalf("GET /sandboxes%s = %d %s, want the full report and no summary", query, code, body)
+		}
+	}
+
+	code, body := listed("?view=summary")
+	runtime := runtimeOf(body)
+	if code != http.StatusOK || runtime["agentStatus"] != nil || runtime["agentStatusObservedAt"] != nil {
+		t.Fatalf("GET /sandboxes?view=summary = %d %s, want no report", code, body)
+	}
+	if got, want := string(runtime["agentSummary"]), `{"program":{"state":"working"},"harnessConfigCandidate":"cand"}`; got != want {
+		t.Fatalf("agentSummary = %s, want %s", got, want)
+	}
+
+	if code, body := listed("?view=everything"); code != http.StatusBadRequest {
+		t.Fatalf("GET /sandboxes?view=everything = %d %s, want 400", code, body)
+	}
+}

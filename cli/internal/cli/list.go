@@ -25,6 +25,11 @@ type sandboxFilter struct {
 	source string
 	// tags are selectors a discobox's recorded tags must all match (ADR 0136).
 	tags []string
+	// view is how much of each discobox's agent report the server serves:
+	// unset is the server's default, the full report, which `discobox ls`
+	// prints. A caller that reads only row fields — a picker, a name lookup —
+	// asks for the summary (ADR 26-12-07-683 §2).
+	view apiclientgen.ListSandboxesView
 }
 
 // newListCommand lists every discobox in the project, on every server, from
@@ -100,6 +105,11 @@ walk rather than from now; "discobox admin pool resources" shows the shared
 figures and when that walk was. DISK is "-" until a walk has measured the
 discobox.
 
+A warning follows the list, on stderr, for each pool whose VM runs on a
+machine that is critically short of memory: the pool's discoboxes may stall,
+and its VM restart, until memory is freed. It goes about a minute after the
+shortage does.
+
 Every server is listed: the primary, and the ones "discobox admin remote"
 registered, with a SERVER column once there is more than one. A registered server that does
 not answer is left out, and says so on stderr.`,
@@ -160,7 +170,14 @@ not answer is left out, and says so on stderr.`,
 					serverOf[row.sandbox.ID] = row.server.name
 				}
 			}
-			return a.writeSandboxes(cmd, sandboxes, serverOf)
+			if err := a.writeSandboxes(cmd, sandboxes, serverOf); err != nil {
+				return err
+			}
+			// After the table, so it is the last thing read.
+			for _, warning := range hostMemoryWarnings(sandboxes, serverOf) {
+				note("%s", warning)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&filter.parent, "parent", "", "Only list children of this discobox ID; me for the calling discobox")
@@ -183,6 +200,9 @@ func (a *App) listProjectSandboxes(ctx context.Context, client *apiclientgen.Cli
 		return nil, err
 	}
 	params := apiclientgen.ListSandboxesParams{ProjectId: projectID, Tag: filter.tags, Parent: apiclientgen.NewOptString(filter.parent)}
+	if filter.view != "" {
+		params.View = apiclientgen.NewOptListSandboxesView(filter.view)
+	}
 	bodyRes, err := client.ListSandboxes(ctx, params)
 	if err != nil {
 		return nil, err

@@ -50,7 +50,8 @@ type Dialer struct {
 	serverURL  string
 	serverName string
 	// transportHost is the name the transport itself resolves to reach the
-	// peer: an https URL's host, or a wss URL's edge. vsock and unix have none.
+	// peer: an https URL's host (its Address when set), or a wss URL's edge.
+	// vsock and unix have none.
 	transportHost string
 	address       string
 	// dial opens the transport, except for wss, which tunnel opens.
@@ -208,8 +209,8 @@ func (d *Dialer) ServerName() string {
 }
 
 // TransportHost is the name, lower-cased, that the transport resolves to reach
-// the pool: an https URL's host, or a wss URL's edge. It is empty for vsock and
-// unix, which resolve nothing.
+// the pool: an https URL's host (its Address when set), or a wss URL's edge.
+// It is empty for vsock and unix, which resolve nothing.
 func (d *Dialer) TransportHost() string {
 	return d.transportHost
 }

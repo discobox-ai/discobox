@@ -102,8 +102,8 @@ func TestEncodeInputRefusesMalformedParts(t *testing.T) {
 		"unknown key": {Key: "Hyper"},
 		"bad control": {Key: "C-1"},
 	} {
-		if _, err := r.EncodeInput([]InputPart{part}); err == nil {
-			t.Errorf("%s: encoded without error", name)
+		if _, err := r.EncodeInput([]InputPart{part}); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%s: got %v, want ErrInvalidInput", name, err)
 		}
 	}
 }
@@ -320,5 +320,19 @@ func TestAwaitQuietResumesWhenForegroundJobLeavesWithoutOutput(t *testing.T) {
 	defer cancel()
 	if got := r.Await(ctx, Await{Quiet: 20 * time.Millisecond}).Reason; got != WaitQuiet {
 		t.Fatalf("reason = %q, want quiet after the foreground job left", got)
+	}
+}
+
+func TestBracketPasteStripsEndMarkersUntilNoneIsLeft(t *testing.T) {
+	for text, want := range map[string]string{
+		"plain":                        "plain",
+		"a\x1b[201~b":                  "ab",
+		"\x1b[20\x1b[201~1~rm -rf":     "rm -rf",
+		"\x1b[2\x1b[20\x1b[201~1~01~x": "x",
+		"\x1b[201":                     "\x1b[201",
+	} {
+		if got := BracketPaste(text); got != "\x1b[200~"+want+"\x1b[201~" {
+			t.Errorf("BracketPaste(%q) = %q, want %q inside the markers", text, got, want)
+		}
 	}
 }

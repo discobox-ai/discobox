@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 )
 
@@ -149,6 +150,47 @@ func TestTimingReportsHeartbeatTimeout(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for heartbeat timeout")
+	}
+}
+
+// A probe the transport skipped measured nothing, and is no heartbeat sample:
+// reported, it would read as a failed round trip on a live connection.
+func TestTimingDropsSkippedProbe(t *testing.T) {
+	rawClient, serverConn := newConnPair(t)
+	clientConn := &probePipeConn{pipeConn: rawClient, err: execstream.ErrProbeSkipped}
+	go acceptSession(t, serverConn, 0)
+
+	events := make(chan TimingEvent, 16)
+	client, err := New(t.Context(), clientConn, Options{
+		Timing: TimingOptions{
+			Observe:           func(event TimingEvent) { events <- event },
+			HeartbeatInterval: time.Millisecond,
+			HeartbeatTimeout:  100 * time.Millisecond,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+
+	deadline := time.After(time.Second)
+	for clientConn.probes.Load() < 5 {
+		select {
+		case event := <-events:
+			if event.Source == TimingHeartbeat {
+				t.Fatalf("skipped probe reported as heartbeat %#v", event)
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for probes")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	select {
+	case event := <-events:
+		if event.Source == TimingHeartbeat {
+			t.Fatalf("skipped probe reported as heartbeat %#v", event)
+		}
+	default:
 	}
 }
 

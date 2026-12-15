@@ -1,0 +1,16 @@
+# watchnbuild config for `task dev:ha`: the same watch and build as `task dev`
+# (.wnb.yaml), and no run step. The servers are run by discobox-dev-ha, which
+# watches the binary this writes and restarts them one at a time, because a
+# rolling restart is not something a supervisor of one process can do.
+
+watch:
+  include: [.env]
+  exclude: ["*_test.go"]
+  # .tmp holds the servers' directories (.tmp/dev-ha), which they write to.
+  exclude_dirs: [build, node_modules, vendor, testdata, .tmp]
+
+debounce: 1s
+
+build:
+  command: scripts/dev-build.sh server
+  grace: 2s

@@ -281,13 +281,24 @@ def restart_control_plane(box):
     stopped_at = time.time()
     os.killpg(SERVER.pid, signal.SIGTERM)
     SERVER.wait(timeout=30)
-    # Leave a full heartbeat interval with no server, exercising a failed
-    # report before recovery rather than a restart between two successful beats.
-    time.sleep(35)
-    failed_beat = command(["docker", "exec", container, "journalctl", "-u", POOL_AGENT_UNITS,
-                           "--no-pager", "--since", f"@{stopped_at:.6f}"])
-    (ARTIFACTS / "pool-failed-heartbeat.log").write_text(failed_beat)
-    assert "report pool status" in failed_beat, "no failed pool heartbeat observed during outage"
+    # Stay down until the pool has failed a heartbeat, exercising a failed
+    # report before recovery rather than a restart between two successful
+    # beats. A Docker pool reaches its control plane over the channel the
+    # server holds to it, so a beat with no channel does not fail at once: it
+    # waits until the agent's own report bound cuts it off. The first failed
+    # beat can therefore come a heartbeat interval plus that bound after the
+    # stop (pool-agent statusReportInterval 30s + statusReportTimeout 15s).
+    failed_beat = ""
+
+    def beat_failed():
+        nonlocal failed_beat
+        failed_beat = command(["docker", "exec", container, "journalctl", "-u", POOL_AGENT_UNITS,
+                               "--no-pager", "--since", f"@{stopped_at:.6f}"])
+        return "report pool status" in failed_beat
+    try:
+        eventually("failed pool heartbeat during outage", beat_failed, seconds=90)
+    finally:
+        (ARTIFACTS / "pool-failed-heartbeat.log").write_text(failed_beat)
     start_server()
     wait_settled("server settled after restart")
 

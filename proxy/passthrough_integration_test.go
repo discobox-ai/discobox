@@ -196,7 +196,7 @@ func TestPassthroughNeverSplicesTheGate(t *testing.T) {
 	if err := f.server.ApplyConfig(cfg); err != nil {
 		t.Fatalf("ApplyConfig() error = %v", err)
 	}
-	for _, host := range []string{"gate.discobox.test", "gate.discobox.test.", "GATE.discobox.test."} {
+	for _, host := range []string{"gate.discobox.test", "gate.discobox.test.", "GATE.discobox.test.", "ｇate.discobox.test", "gate。discobox。test"} {
 		if resp, err := getURL(t, f.passthroughClient(t, "sandbox-1"), "https://"+host+"/"); err == nil {
 			_ = resp.Body.Close()
 		}

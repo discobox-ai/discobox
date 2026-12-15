@@ -135,12 +135,12 @@ func (m *Model) focusedProgramStatus() (programstatus.Record, bool) {
 	return rec, true
 }
 
-// recordTitle is the title the window's record carries for box: what the box
-// is called without its program's words — the name it was given, else the
-// name it was configured with, else its ID (ADR 26-10-31-618). Never the
-// listing's name, which holds the msg (sandboxmeta.Title) or, with none, a
-// title the program wrote; the record carries the msg beside it already, and
-// would say it twice, or say it once from a poll that lags the stream.
+// recordTitle is the title the window's record carries for box: what a person
+// called it — the name it was given, else the name it was configured with,
+// else its ID (ADR 26-10-31-618). Never the box's name (Sandbox.Name), which,
+// until someone names it, is a title the program wrote: the record carries the
+// program's words beside it already, and a card that decides what the box
+// receives must not be worded by the box (boxLabel).
 func recordTitle(box Sandbox) string {
 	if box.GivenName != "" {
 		return box.GivenName
@@ -148,9 +148,8 @@ func recordTitle(box Sandbox) string {
 	return unnamedName(box)
 }
 
-// unnamedName is what a box is called when nothing has named it: its
-// configured name, else its ID. It is the fallback of the box's resolved title
-// (sandboxmeta.Title), as the server's display name falls back.
+// unnamedName is what a person calls a box nobody has named: its configured
+// name, else its ID.
 func unnamedName(box Sandbox) string {
 	if box.ConfigName != "" {
 		return box.ConfigName
@@ -158,23 +157,15 @@ func unnamedName(box Sandbox) string {
 	return box.ID
 }
 
-// boxTitle is box's resolved title without its program's msg (sandboxmeta.Title
-// with none): the name it was given, else terminalTitle, else its configured
-// name, else its ID.
-func boxTitle(box Sandbox, terminalTitle string) string {
-	return sandboxmeta.Title(box.GivenName, terminalTitle, unnamedName(box), "")
-}
-
 // primaryTitle is what the box in the workspace is called from the primary
-// terminal's side: its resolved title — the name it was given, else the title
-// the terminal last set, else its configured name, else its ID — followed by
-// the msg its program reports while it has one, as "title: msg"
-// (sandboxmeta.Title, the server's display name rule). The msg is
-// focusedProgramStatus's, so it is the one the program said last, from the
-// stream or the poll, whichever is newer — the listing's name carries the
-// poll's, which lags what the pane has drawn; the title is the pane's own, for
-// the same reason, and the one the box last reported until the pane has drawn
-// one. Never empty: a workspace always has a box, and a box always has an ID.
+// terminal's side: its name, followed by the msg its program reports while it
+// has one, as "name: msg" (sandboxmeta.Title). The name is the server's
+// (Sandbox.Name), except that a box nobody has named is called by the title
+// its pane last drew, which is newer than the poll the name was read from. The
+// msg is focusedProgramStatus's, so it is the one the program said last, from
+// the stream or the poll, whichever is newer — the listing's activity is the
+// poll's, which lags what the pane has drawn. Never empty: a workspace always
+// has a box, and a box always has a name or an ID.
 func (m *Model) primaryTitle() string {
 	var msg, title string
 	if rec, ok := m.focusedProgramStatus(); ok {
@@ -184,10 +175,7 @@ func (m *Model) primaryTitle() string {
 		title = p.term.Title()
 	}
 	box := m.currentBox()
-	if strings.TrimSpace(title) == "" {
-		title = box.TerminalTitle
-	}
-	return sandboxmeta.Title(box.GivenName, title, unnamedName(box), msg)
+	return sandboxmeta.Title(box.GivenName, title, displayName(box), msg)
 }
 
 // syncProgramStatus sends the focused box's status when it is not what was

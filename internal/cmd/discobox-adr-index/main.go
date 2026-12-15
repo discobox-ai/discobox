@@ -105,7 +105,7 @@ func load(dir string) ([]adr, []string, error) {
 		for _, target := range deadLinks(dir, string(body)) {
 			problems = append(problems, fmt.Sprintf("%s: the link to %s names a file that is not there", path, target))
 		}
-		if name == "README.md" {
+		if name == "README.md" || name == "template.md" {
 			continue
 		}
 		m := idPattern.FindStringSubmatch(name)

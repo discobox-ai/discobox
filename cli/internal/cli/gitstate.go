@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
-	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/agentsummary"
 )
 
 // sandboxGitState is the sandbox's current git position, as its own agent last
@@ -27,10 +25,9 @@ type sandboxGitState struct {
 	Branch string
 	Commit string // head, full SHA
 	Clean  bool   // no uncommitted changes in the working tree
-	// UninitializedSubmodules counts the submodules the sandbox's checkout
-	// left uninitialised, which git reads as clean and the box lacks
-	// (ADR 26-12-01-215 §4).
-	UninitializedSubmodules int
+	// Partial is a checkout that left submodules uninitialised, which git
+	// reads as clean and the box lacks (ADR 26-12-01-215 §4).
+	Partial bool
 
 	// The diff stat the agent measured: what the sandbox holds against the
 	// spawn commit, forwarded to the merge base with upstream once the
@@ -43,8 +40,6 @@ type sandboxGitState struct {
 	DiffFiles   int
 	DiffAdded   int
 	DiffDeleted int
-
-	ObservedAt time.Time
 }
 
 // changes describes the working tree and committed history relative to spawn.
@@ -58,7 +53,7 @@ func (g sandboxGitState) changes(spawnCommit string) string {
 		return "dirty"
 	case g.Commit != "" && g.Commit != spawnCommit:
 		return "ready"
-	case g.UninitializedSubmodules > 0:
+	case g.Partial:
 		return "partial"
 	default:
 		return "clean"
@@ -97,61 +92,33 @@ func (g sandboxGitState) diffColumn() string {
 // the launcher's diffstat already makes. The branch and commit are the box's
 // own words, escaped here so every printer of them (the GIT column, the
 // single-box view, the console's row) gets terminal-safe text.
+//
+// It is read from the row's agent summary, which a summary listing serves and
+// a full row is summarized into (agentsummary.Of), so a row reads the same
+// from either.
 func sandboxGitStatus(sb apimodel.Sandbox) sandboxGitState {
-	source, ok := sb.Config.Source.Get()
+	summary, ok := agentsummary.Of(sb)
 	if !ok {
 		return sandboxGitState{}
 	}
-	slug := strings.TrimSpace(source.Slug.Or(""))
-	status, ok := agentGitSourceStatus(sb, slug)
+	git, ok := summary.Git.Get()
 	if !ok {
 		return sandboxGitState{}
 	}
 	state := sandboxGitState{
-		Known:      true,
-		Branch:     terminalSafe(strings.TrimSpace(status.Branch.Or(""))),
-		Commit:     terminalSafe(strings.TrimSpace(status.HeadCommit.Or(""))),
-		Clean:      status.Clean,
-		ObservedAt: status.ObservedAt,
-
-		UninitializedSubmodules: len(status.UninitializedSubmodules),
+		Known:   true,
+		Branch:  terminalSafe(git.Branch.Or("")),
+		Commit:  terminalSafe(git.HeadCommit.Or("")),
+		Clean:   git.Clean,
+		Partial: git.SubmodulesMissing.Or(false),
 	}
-	if strings.TrimSpace(status.DiffBase.Or("")) != "" {
+	if diff, ok := git.Diff.Get(); ok {
 		state.DiffKnown = true
-		state.DiffFiles = int(status.DiffFiles.Or(0))
-		state.DiffAdded = int(status.DiffAdded.Or(0))
-		state.DiffDeleted = int(status.DiffDeleted.Or(0))
+		state.DiffFiles = int(diff.Files)
+		state.DiffAdded = int(diff.Added)
+		state.DiffDeleted = int(diff.Deleted)
 	}
 	return state
-}
-
-// agentGitSourceStatus picks slug's entry out of the agent-status payload. The
-// payload is stored as the sandbox-agent sent it — an opaque map to the API —
-// so the sources are decoded here into the schema type they were sent as. An
-// entry that reports an observation error carries no state worth a row.
-func agentGitSourceStatus(sb apimodel.Sandbox, slug string) (sandboxapi.SandboxAgentGitSourceStatus, bool) {
-	agentStatus, ok := sb.Runtime.AgentStatus.Get()
-	if !ok {
-		return sandboxapi.SandboxAgentGitSourceStatus{}, false
-	}
-	raw, ok := agentStatus["sources"]
-	if !ok {
-		return sandboxapi.SandboxAgentGitSourceStatus{}, false
-	}
-	var sources []sandboxapi.SandboxAgentGitSourceStatus
-	if err := json.Unmarshal(raw, &sources); err != nil {
-		return sandboxapi.SandboxAgentGitSourceStatus{}, false
-	}
-	for _, source := range sources {
-		if source.Slug != slug {
-			continue
-		}
-		if strings.TrimSpace(source.Error.Or("")) != "" {
-			return sandboxapi.SandboxAgentGitSourceStatus{}, false
-		}
-		return source, true
-	}
-	return sandboxapi.SandboxAgentGitSourceStatus{}, false
 }
 
 // sandboxSpawnCommit is the commit the primary source was cut from.

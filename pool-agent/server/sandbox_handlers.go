@@ -71,6 +71,12 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	if err != nil {
 		return nil, err
 	}
+	// A create that waits for its plan's snapshot pulls nothing: the control
+	// plane asks again every few seconds, and each ask would fetch every remote
+	// source and overwrite the wait's progress with a fetch's.
+	if err := s.runtime.AwaitSnapshot(ctx, &converted); err != nil {
+		return nil, mapRuntimeError(err)
+	}
 	// Pull beside runtime creation: neither waits for the other's resources.
 	var deliveries map[string]sourcecache.Delivery
 	var pullErr error
@@ -453,10 +459,22 @@ func mapRuntimeError(err error) error {
 	if errors.Is(err, sandboxruntime.ErrImageUnavailable) {
 		return newTypedStatusError(http.StatusUnprocessableEntity, err.Error(), workerapimodel.ErrorTypeSandboxImageUnavailable)
 	}
+	if errors.Is(err, sandboxruntime.ErrSnapshotPending) {
+		return newTypedStatusError(http.StatusTooEarly, pendingReason(err), workerapimodel.ErrorTypeSandboxSnapshotPending)
+	}
 	if errors.Is(err, sandboxruntime.ErrUnsupported) {
 		return newStatusError(http.StatusNotImplemented, err.Error())
 	}
 	return newStatusError(http.StatusInternalServerError, err.Error())
+}
+
+// pendingReason is why a create waits for its plan's snapshot, the text the
+// control plane shows the person waiting.
+func pendingReason(err error) string {
+	if pending := (*sandboxruntime.SnapshotPendingError)(nil); errors.As(err, &pending) {
+		return pending.Reason
+	}
+	return err.Error()
 }
 
 type statusError struct {

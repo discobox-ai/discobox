@@ -27,7 +27,6 @@ func TestPoolConsoleCommandParsing(t *testing.T) {
 		{args: []string{"pool_1", "--", "sh", "-c", "echo a b", "--"}, pool: "pool_1", command: []string{"sh", "-c", "echo a b", "--"}},
 		{args: []string{"pool_1", "docker", "ps", "-a"}, pool: "pool_1", command: []string{"docker", "ps", "-a"}},
 		{args: []string{"pool_1", "sh", "-c", "echo a b", "--"}, pool: "pool_1", command: []string{"sh", "-c", "echo a b", "--"}},
-		{args: []string{"-t", "pool_1", "--", "docker", "ps", "-a"}, pool: "pool_1", command: []string{"docker", "ps", "-a"}},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			cmd := (&App{}).newPoolConsoleCommand()
@@ -45,6 +44,71 @@ func TestPoolConsoleCommandParsing(t *testing.T) {
 	}
 }
 
+// The shell, and -t, need a terminal on stdin: without one they are refused
+// before anything is dialed, and the refusal says a command still runs.
+func TestPoolConsoleTerminalNeedsATerminal(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{args: nil, want: "give a command to run without one"},
+		{args: []string{"pool_1"}, want: "give a command to run without one"},
+		{args: []string{"--"}, want: "give a command to run without one"},
+		{args: []string{"-t", "pool_1", "--", "top"}, want: "-t runs the command on a terminal"},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			cmd := (&App{}).newPoolConsoleCommand()
+			cmd.SetArgs(tt.args)
+			cmd.SetIn(strings.NewReader(""))
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+// A terminal asks for one in the query, with its size: the shell by having no
+// command, a command by tty=true. A command without one asks for neither.
+func TestPoolConsoleAttachQuery(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		argv []string
+		tty  bool
+		want string
+	}{
+		{name: "shell", tty: true, want: "cols=120&rows=40"},
+		{name: "command on a terminal", argv: []string{"top"}, tty: true, want: "cols=120&command=top&rows=40&tty=true"},
+		{name: "command", argv: []string{"ps"}, want: "command=ps"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			query := make(chan string, 1)
+			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				query <- r.URL.RawQuery
+				socket, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				_ = socket.Close(websocket.StatusNormalClosure, "")
+			}))
+			defer server.Close()
+			app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+			frames, err := app.openPoolConsoleAttach(ctx, "proj_1", "pool_1", tt.argv, tt.tty, 40, 120)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = frames.Close()
+			if got := <-query; got != tt.want {
+				t.Fatalf("query = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // Exercise the real attach client, including EOF and nonzero exit, without
 // leaking console narration or terminal cleanup into redirected output.
 func TestPoolConsoleCommandStream(t *testing.T) {
@@ -52,7 +116,7 @@ func TestPoolConsoleCommandStream(t *testing.T) {
 	defer cancel()
 	received := make(chan string, 1)
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query()["command"]; !reflect.DeepEqual(got, []string{"sh", "-c", "echo a b"}) || r.URL.Query().Get("tty") != "false" {
+		if got := r.URL.Query()["command"]; !reflect.DeepEqual(got, []string{"sh", "-c", "echo a b"}) || r.URL.Query().Has("tty") || r.URL.Query().Has("rows") {
 			t.Errorf("query = %v", r.URL.Query())
 		}
 		socket, err := websocket.Accept(w, r, nil)

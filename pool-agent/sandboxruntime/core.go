@@ -25,8 +25,9 @@ import (
 // (MachineSandboxRuntime) each embed one, and give it what only they know
 // through boxes.
 type sandboxCore struct {
-	completeSuspend func(context.Context, string, string, int64) error
-	authorizeStart  func(context.Context, string, int64) error
+	getRuntimeIntent func(context.Context, string, int64) (sandboxconfig.PublishedSandboxRuntime, error)
+	completeSuspend  func(context.Context, string, string, int64) error
+	authorizeStart   func(context.Context, string, int64) error
 	// boxes is the runtime this core is the shared half of.
 	boxes boxes
 	// paths judges every path this runtime names inside a sandbox: by the
@@ -35,6 +36,12 @@ type sandboxCore struct {
 	projectID             string
 	poolID                string
 	controlPlanePublicKey string
+	// placedTreeOwners is how many owners other than root an imported tree's
+	// `data` and `sources` may state, refused at the import (ImportTree) so a
+	// tree this pool's placement would refuse never becomes a box; 0 is no
+	// limit. A machine pool's placement gives each owner back
+	// (provisioner.MaxTreeOwners); a container's tree is bound, not copied.
+	placedTreeOwners int
 	// agentTLS is whether this pool's sandboxes' agents serve their API over
 	// TLS, which it tells each in its bootstrap as it is made (ADR
 	// 26-10-29-481 §3). A sandbox already made is reached as it was made
@@ -50,7 +57,10 @@ type sandboxCore struct {
 	gitCache *gitcache.Store
 	// powerLocks holds, per sandbox, this process's half of its power lock
 	// (see powerlock.go).
-	powerLocks        sync.Map
+	powerLocks sync.Map
+	// proxyRecordLocks holds, per sandbox, this process's half of its
+	// proxy-record lock (see powerlock.go).
+	proxyRecordLocks  sync.Map
 	agentReachability sync.Map
 	// powerHandover holds, per sandbox, whether its status last advertised
 	// that the control plane may hold its power (ADR 26-10-16-337 §8). A

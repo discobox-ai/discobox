@@ -1049,34 +1049,19 @@ func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRout
 // A route a harness's captured secret is bound with, in SentinelRoute's shape.
 // Ref: #/components/schemas/HarnessCaptureRoute
 type HarnessCaptureRoute struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool                 `json:"blocked"`
 	Graphql OptSentinelRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
 	// every port of it. A host covers no host beneath it; `*.h` says that.
 	Hosts []string            `json:"hosts"`
 	Mcp   OptSentinelRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths []string `json:"paths"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *HarnessCaptureRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetGraphql returns the value of Graphql.
@@ -1102,11 +1087,6 @@ func (s *HarnessCaptureRoute) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *HarnessCaptureRoute) GetPaths() []string {
 	return s.Paths
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *HarnessCaptureRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetGraphql sets the value of Graphql.
@@ -4062,6 +4042,115 @@ func (o OptNilStringArray) Or(d []string) []string {
 	return d
 }
 
+// NewOptNilUsageRouteArray returns new OptNilUsageRouteArray with value set to v.
+func NewOptNilUsageRouteArray(v []UsageRoute) OptNilUsageRouteArray {
+	return OptNilUsageRouteArray{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilUsageRouteArray is optional nullable []UsageRoute.
+type OptNilUsageRouteArray struct {
+	Value []UsageRoute
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilUsageRouteArray was set.
+func (o OptNilUsageRouteArray) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilUsageRouteArray) Reset() {
+	var v []UsageRoute
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilUsageRouteArray) SetTo(v []UsageRoute) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilUsageRouteArray) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilUsageRouteArray) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v []UsageRoute
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilUsageRouteArray) Get() (v []UsageRoute, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilUsageRouteArray) Or(d []UsageRoute) []UsageRoute {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolAuditUsage returns new OptPoolAuditUsage with value set to v.
+func NewOptPoolAuditUsage(v PoolAuditUsage) OptPoolAuditUsage {
+	return OptPoolAuditUsage{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolAuditUsage is optional PoolAuditUsage.
+type OptPoolAuditUsage struct {
+	Value PoolAuditUsage
+	Set   bool
+}
+
+// IsSet returns true if OptPoolAuditUsage was set.
+func (o OptPoolAuditUsage) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolAuditUsage) Reset() {
+	var v PoolAuditUsage
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolAuditUsage) SetTo(v PoolAuditUsage) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolAuditUsage) Get() (v PoolAuditUsage, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolAuditUsage) Or(d PoolAuditUsage) PoolAuditUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolHTTPAuditTunnel returns new OptPoolHTTPAuditTunnel with value set to v.
 func NewOptPoolHTTPAuditTunnel(v PoolHTTPAuditTunnel) OptPoolHTTPAuditTunnel {
 	return OptPoolHTTPAuditTunnel{
@@ -5077,6 +5166,172 @@ func (o OptURI) Or(d url.URL) url.URL {
 // PoolArchiveSandboxNoContent is response for PoolArchiveSandbox operation.
 type PoolArchiveSandboxNoContent struct{}
 
+// The model response's tokens, read from its recording by the pool proxy, for an exchange on a route
+// a harness declared a usage format for. Absent for any other exchange. A WebSocket connection's own
+// row carries none: each response it carried is listed in its detail.
+// Ref: #/components/schemas/PoolAuditUsage
+type PoolAuditUsage struct {
+	// Pending (not read yet), recorded, none (the response carried no usage, or could not be read;
+	// reason says why), unavailable (its recording was reclaimed before it was read), or connection (a
+	// WebSocket connection's own row once its recording was read: no response itself, so never counted).
+	State string `json:"state"`
+	// The usage format the response was read in.
+	Format OptString `json:"format"`
+	// Why the response's usage could not be read.
+	Reason OptString `json:"reason"`
+	// The model the response names.
+	Model OptString `json:"model"`
+	// The response's own ID.
+	ResponseId OptString `json:"responseId"`
+	// Fresh input tokens, apart from cache reads and writes.
+	InputTokens      OptInt64 `json:"inputTokens"`
+	CacheReadTokens  OptInt64 `json:"cacheReadTokens"`
+	CacheWriteTokens OptInt64 `json:"cacheWriteTokens"`
+	OutputTokens     OptInt64 `json:"outputTokens"`
+	// The part of outputTokens the provider reports as reasoning, already counted in it.
+	ReasoningTokens OptInt64 `json:"reasoningTokens"`
+}
+
+// GetState returns the value of State.
+func (s *PoolAuditUsage) GetState() string {
+	return s.State
+}
+
+// GetFormat returns the value of Format.
+func (s *PoolAuditUsage) GetFormat() OptString {
+	return s.Format
+}
+
+// GetReason returns the value of Reason.
+func (s *PoolAuditUsage) GetReason() OptString {
+	return s.Reason
+}
+
+// GetModel returns the value of Model.
+func (s *PoolAuditUsage) GetModel() OptString {
+	return s.Model
+}
+
+// GetResponseId returns the value of ResponseId.
+func (s *PoolAuditUsage) GetResponseId() OptString {
+	return s.ResponseId
+}
+
+// GetInputTokens returns the value of InputTokens.
+func (s *PoolAuditUsage) GetInputTokens() OptInt64 {
+	return s.InputTokens
+}
+
+// GetCacheReadTokens returns the value of CacheReadTokens.
+func (s *PoolAuditUsage) GetCacheReadTokens() OptInt64 {
+	return s.CacheReadTokens
+}
+
+// GetCacheWriteTokens returns the value of CacheWriteTokens.
+func (s *PoolAuditUsage) GetCacheWriteTokens() OptInt64 {
+	return s.CacheWriteTokens
+}
+
+// GetOutputTokens returns the value of OutputTokens.
+func (s *PoolAuditUsage) GetOutputTokens() OptInt64 {
+	return s.OutputTokens
+}
+
+// GetReasoningTokens returns the value of ReasoningTokens.
+func (s *PoolAuditUsage) GetReasoningTokens() OptInt64 {
+	return s.ReasoningTokens
+}
+
+// SetState sets the value of State.
+func (s *PoolAuditUsage) SetState(val string) {
+	s.State = val
+}
+
+// SetFormat sets the value of Format.
+func (s *PoolAuditUsage) SetFormat(val OptString) {
+	s.Format = val
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolAuditUsage) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetModel sets the value of Model.
+func (s *PoolAuditUsage) SetModel(val OptString) {
+	s.Model = val
+}
+
+// SetResponseId sets the value of ResponseId.
+func (s *PoolAuditUsage) SetResponseId(val OptString) {
+	s.ResponseId = val
+}
+
+// SetInputTokens sets the value of InputTokens.
+func (s *PoolAuditUsage) SetInputTokens(val OptInt64) {
+	s.InputTokens = val
+}
+
+// SetCacheReadTokens sets the value of CacheReadTokens.
+func (s *PoolAuditUsage) SetCacheReadTokens(val OptInt64) {
+	s.CacheReadTokens = val
+}
+
+// SetCacheWriteTokens sets the value of CacheWriteTokens.
+func (s *PoolAuditUsage) SetCacheWriteTokens(val OptInt64) {
+	s.CacheWriteTokens = val
+}
+
+// SetOutputTokens sets the value of OutputTokens.
+func (s *PoolAuditUsage) SetOutputTokens(val OptInt64) {
+	s.OutputTokens = val
+}
+
+// SetReasoningTokens sets the value of ReasoningTokens.
+func (s *PoolAuditUsage) SetReasoningTokens(val OptInt64) {
+	s.ReasoningTokens = val
+}
+
+// One model response a WebSocket connection carried, read from the message that ended it.
+// Ref: #/components/schemas/PoolAuditWebSocketResponse
+type PoolAuditWebSocketResponse struct {
+	// When the message was observed.
+	CreatedAt time.Time `json:"createdAt"`
+	// The message's position in the connection's recording.
+	Position int64          `json:"position"`
+	Usage    PoolAuditUsage `json:"usage"`
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *PoolAuditWebSocketResponse) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetPosition returns the value of Position.
+func (s *PoolAuditWebSocketResponse) GetPosition() int64 {
+	return s.Position
+}
+
+// GetUsage returns the value of Usage.
+func (s *PoolAuditWebSocketResponse) GetUsage() PoolAuditUsage {
+	return s.Usage
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *PoolAuditWebSocketResponse) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetPosition sets the value of Position.
+func (s *PoolAuditWebSocketResponse) SetPosition(val int64) {
+	s.Position = val
+}
+
+// SetUsage sets the value of Usage.
+func (s *PoolAuditWebSocketResponse) SetUsage(val PoolAuditUsage) {
+	s.Usage = val
+}
+
 type PoolBearerAuth struct {
 	Token string
 	Roles []string
@@ -5300,6 +5555,7 @@ type PoolDiscoverCreateProtocolSwitchingProtocols struct{}
 // method are what a sandbox sent; headers and bodies stay on the pool.
 // Ref: #/components/schemas/PoolHTTPAuditExchange
 type PoolHTTPAuditExchange struct {
+	Usage OptPoolAuditUsage `json:"usage"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// True when the proxy refused the request itself and never sent it -- by its destination policy, by
@@ -5346,6 +5602,11 @@ type PoolHTTPAuditExchange struct {
 	UpgradeType OptString `json:"upgradeType"`
 	// Request URL, with any swapped query value left as its sentinel.
 	URL string `json:"url"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *PoolHTTPAuditExchange) GetUsage() OptPoolAuditUsage {
+	return s.Usage
 }
 
 // GetSchema returns the value of Schema.
@@ -5441,6 +5702,11 @@ func (s *PoolHTTPAuditExchange) GetUpgradeType() OptString {
 // GetURL returns the value of URL.
 func (s *PoolHTTPAuditExchange) GetURL() string {
 	return s.URL
+}
+
+// SetUsage sets the value of Usage.
+func (s *PoolHTTPAuditExchange) SetUsage(val OptPoolAuditUsage) {
+	s.Usage = val
 }
 
 // SetSchema sets the value of Schema.
@@ -5545,6 +5811,9 @@ func (s *PoolHTTPAuditExchange) SetURL(val string) {
 // artifact route.
 // Ref: #/components/schemas/PoolHTTPAuditExchangeDetail
 type PoolHTTPAuditExchangeDetail struct {
+	Usage OptPoolAuditUsage `json:"usage"`
+	// The model responses a WebSocket connection carried, in the order they came.
+	Responses []PoolAuditWebSocketResponse `json:"responses"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Header names the gateway removed, set, or added; their values are redacted from requestHeaders.
@@ -5647,6 +5916,16 @@ type PoolHTTPAuditExchangeDetail struct {
 	URL string `json:"url"`
 	// When the recorder wrote the row, which is when it became readable.
 	WrittenAt OptDateTime `json:"writtenAt"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *PoolHTTPAuditExchangeDetail) GetUsage() OptPoolAuditUsage {
+	return s.Usage
+}
+
+// GetResponses returns the value of Responses.
+func (s *PoolHTTPAuditExchangeDetail) GetResponses() []PoolAuditWebSocketResponse {
+	return s.Responses
 }
 
 // GetSchema returns the value of Schema.
@@ -5872,6 +6151,16 @@ func (s *PoolHTTPAuditExchangeDetail) GetURL() string {
 // GetWrittenAt returns the value of WrittenAt.
 func (s *PoolHTTPAuditExchangeDetail) GetWrittenAt() OptDateTime {
 	return s.WrittenAt
+}
+
+// SetUsage sets the value of Usage.
+func (s *PoolHTTPAuditExchangeDetail) SetUsage(val OptPoolAuditUsage) {
+	s.Usage = val
+}
+
+// SetResponses sets the value of Responses.
+func (s *PoolHTTPAuditExchangeDetail) SetResponses(val []PoolAuditWebSocketResponse) {
+	s.Responses = val
 }
 
 // SetSchema sets the value of Schema.
@@ -6438,7 +6727,11 @@ type PoolSandboxCreateRequest struct {
 	ProvisionEgress OptEgressPolicy `json:"provisionEgress"`
 	// The sandbox's project's gateways (ADR 26-10-16-470), recorded with the pool proxy beside the
 	// egress policy. Absent or empty is none.
-	Gateways              OptNilGatewayArray       `json:"gateways"`
+	Gateways OptNilGatewayArray `json:"gateways"`
+	// The routes on which the sandbox's harness's model traffic carries a provider's usage, recorded
+	// with the pool proxy beside the egress policy. Absent or empty is none: nothing the sandbox sends
+	// is counted.
+	UsageRoutes           OptNilUsageRouteArray    `json:"usageRoutes"`
 	ResolvedHarnessConfig OptResolvedHarnessConfig `json:"resolvedHarnessConfig"`
 	SandboxId             string                   `json:"sandboxId"`
 	// Sentinel placeholder values injected into this sandbox. The pool registers them with the proxy so
@@ -6520,6 +6813,11 @@ func (s *PoolSandboxCreateRequest) GetProvisionEgress() OptEgressPolicy {
 // GetGateways returns the value of Gateways.
 func (s *PoolSandboxCreateRequest) GetGateways() OptNilGatewayArray {
 	return s.Gateways
+}
+
+// GetUsageRoutes returns the value of UsageRoutes.
+func (s *PoolSandboxCreateRequest) GetUsageRoutes() OptNilUsageRouteArray {
+	return s.UsageRoutes
 }
 
 // GetResolvedHarnessConfig returns the value of ResolvedHarnessConfig.
@@ -6615,6 +6913,11 @@ func (s *PoolSandboxCreateRequest) SetProvisionEgress(val OptEgressPolicy) {
 // SetGateways sets the value of Gateways.
 func (s *PoolSandboxCreateRequest) SetGateways(val OptNilGatewayArray) {
 	s.Gateways = val
+}
+
+// SetUsageRoutes sets the value of UsageRoutes.
+func (s *PoolSandboxCreateRequest) SetUsageRoutes(val OptNilUsageRouteArray) {
+	s.UsageRoutes = val
 }
 
 // SetResolvedHarnessConfig sets the value of ResolvedHarnessConfig.
@@ -7114,7 +7417,8 @@ func (s *PoolSandboxPowerDownRequestReason) UnmarshalText(data []byte) error {
 // it again.
 // Ref: #/components/schemas/PoolSandboxPowerDownResult
 type PoolSandboxPowerDownResult struct {
-	// The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+	// The pool stopped the sandbox without its agent's confirmation, because the agent was unreachable.
+	// It carries no wake; the control plane keeps the one it knows from the sandbox's last status.
 	Unconfirmed OptBool `json:"unconfirmed"`
 	// When the sandbox asks to be started again. Absent when it has no pending wake.
 	WakeAt OptDateTime `json:"wakeAt"`
@@ -7333,6 +7637,9 @@ type PoolSandboxUpdateRequest struct {
 	// Replacement gateways, sent with egress and recorded the same way (ADR 26-10-16-470 §5); absent
 	// leaves them as they are, and an empty list removes them.
 	Gateways OptNilGatewayArray `json:"gateways"`
+	// Replacement usage routes, sent with egress and recorded the same way; absent leaves them as they
+	// are, and an empty list removes them.
+	UsageRoutes OptNilUsageRouteArray `json:"usageRoutes"`
 	// Replacement sentinel placeholder set for a running sandbox. The pool re-registers them with the
 	// proxy so newly bound secrets resolve without a restart.
 	Sentinels OptNilStringArray `json:"sentinels"`
@@ -7379,6 +7686,11 @@ func (s *PoolSandboxUpdateRequest) GetEgress() OptEgressPolicy {
 // GetGateways returns the value of Gateways.
 func (s *PoolSandboxUpdateRequest) GetGateways() OptNilGatewayArray {
 	return s.Gateways
+}
+
+// GetUsageRoutes returns the value of UsageRoutes.
+func (s *PoolSandboxUpdateRequest) GetUsageRoutes() OptNilUsageRouteArray {
+	return s.UsageRoutes
 }
 
 // GetSentinels returns the value of Sentinels.
@@ -7439,6 +7751,11 @@ func (s *PoolSandboxUpdateRequest) SetEgress(val OptEgressPolicy) {
 // SetGateways sets the value of Gateways.
 func (s *PoolSandboxUpdateRequest) SetGateways(val OptNilGatewayArray) {
 	s.Gateways = val
+}
+
+// SetUsageRoutes sets the value of UsageRoutes.
+func (s *PoolSandboxUpdateRequest) SetUsageRoutes(val OptNilUsageRouteArray) {
+	s.UsageRoutes = val
 }
 
 // SetSentinels sets the value of Sentinels.
@@ -8570,8 +8887,7 @@ func (s *SecretMetadata) SetSubscriptionType(val OptString) {
 }
 
 // One binding's say over a sentinel - its route lists, every one of which a request must pass, and
-// when it lapses. Grants are never merged into one list, so a blocked route refuses only within its
-// own grant.
+// when it lapses. Grants are evaluated independently.
 // Ref: #/components/schemas/SentinelGrant
 type SentinelGrant struct {
 	// The route lists, the secret's first; an empty list allows nothing.
@@ -8628,13 +8944,9 @@ func (s *SentinelGrant) SetRevision(val OptString) {
 	s.Revision = val
 }
 
-// Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route
-// when its host, method, path and protocol block all match; a list allows only what an open route
-// matches, and a blocked route refuses every request it matches, whatever else the list allows.
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/SentinelRoute
 type SentinelRoute struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool                 `json:"blocked"`
 	Body    OptSentinelRouteBody    `json:"body"`
 	Graphql OptSentinelRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
@@ -8642,27 +8954,14 @@ type SentinelRoute struct {
 	// every port of it. A host covers no host beneath it; `*.h` says that.
 	Hosts []string            `json:"hosts"`
 	Mcp   OptSentinelRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                  `json:"paths"`
 	Websocket OptSentinelRouteWebSocket `json:"websocket"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *SentinelRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetBody returns the value of Body.
@@ -8698,11 +8997,6 @@ func (s *SentinelRoute) GetPaths() []string {
 // GetWebsocket returns the value of Websocket.
 func (s *SentinelRoute) GetWebsocket() OptSentinelRouteWebSocket {
 	return s.Websocket
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *SentinelRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetBody sets the value of Body.
@@ -8744,16 +9038,14 @@ func (s *SentinelRoute) SetWebsocket(val OptSentinelRouteWebSocket) {
 // the whole of the JSON string at a JSON pointer, or the whole decoded value of a URL-encoded form
 // field, at one of places, and nowhere else in the request. A route with a body block allows the
 // credential at the places it names and nowhere else, not in the headers or query; a route without
-// one allows it in the headers or query and at no body place. A blocked body route refuses the
-// credential at its places; a blocked route without a body block refuses it in the body as well. The
-// proxy reads the body only for a request a route names places for: for JSON pointers when its
-// Content-Type says JSON (/json or +json), for form fields when every Content-Type it carries is
-// application/x-www-form-urlencoded; any other body is sent unread, with nothing in it swapped. A
-// body it cannot read for them is refused, unsent: too large, of undeclared length, holding the
-// credential under a Content-Encoding, not JSON with each member named once, or a form naming a
-// field a place names twice, in any case, or holding a pair that does not decode or holds a ;. The
-// request is recorded as sent, with the placeholder, and the answer to it is recorded without its
-// body.
+// one allows it in the headers or query and at no body place. The proxy reads the body only for a
+// request a route names places for: for JSON pointers when its Content-Type says JSON (/json or
+// +json), for form fields when every Content-Type it carries is application/x-www-form-urlencoded;
+// any other body is sent unread, with nothing in it swapped. A body it cannot read for them is
+// refused, unsent: too large, of undeclared length, holding the credential under a Content-Encoding,
+// not JSON with each member named once, or a form naming a field a place names twice, in any case,
+// or holding a pair that does not decode or holds a ;. The request is recorded as sent, with the
+// placeholder, and the answer to it is recorded without its body.
 // Ref: #/components/schemas/SentinelRouteBody
 type SentinelRouteBody struct {
 	// Where in the body the credential may be, at least one: JSON pointers (RFC 6901) into a JSON body,
@@ -8775,14 +9067,10 @@ func (s *SentinelRouteBody) SetPlaces(val []string) {
 
 // Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's,
 // a JSON object {query, ...} or a batch of them, and any query in the URL's query string;
-// operationName is never read, and root fragment spreads are expanded. Matching is asymmetric, so a
-// carve-out cannot be stepped around. An open route matches only when every operation is readable
-// and matches, its type among operations and every root field among fields; a persisted query with
-// no document, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode,
-// or on an upgraded connection, does not match. A blocked route matches when any one operation
-// matches, its type among operations and any root field among fields, or when the documents cannot
-// be read for any of those reasons: a blocked GraphQL route refuses every request on its hosts and
-// paths whose body cannot be read.
+// operationName is never read, and root fragment spreads are expanded. A route matches only when
+// every operation is readable and matches, its type among operations and every root field among
+// fields; a persisted query with no document, or a body past the capture limit, unparsable, in an
+// encoding the proxy cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SentinelRouteGraphQL
 type SentinelRouteGraphQL struct {
 	// Root field names every operation's root fields must be among, aliases resolved and root fragment
@@ -8861,15 +9149,12 @@ func (s *SentinelRouteGraphQLOperationsItem) UnmarshalText(data []byte) error {
 }
 
 // Narrows a route to MCP JSON-RPC requests (ADR 26-10-27-880 §4): the body, one JSON-RPC 2.0
-// message or a batch of them. Matching is asymmetric, so a carve-out cannot be stepped around. An
-// open route matches only when every message is readable and is a tools/call whose params.name is
-// among tools, a protocol method (initialize, ping, tools/list, notifications/*), or a response to a
-// request of the server's; a GET that opens the server's stream or a DELETE that ends the session,
-// each with an empty body, matches too, since neither calls a tool. Any other method, or a body past
-// the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded
-// connection, does not match. A blocked route matches when any one message is a tools/call of a tool
-// among tools, or when the body cannot be read for any of those reasons: a blocked MCP route refuses
-// every request on its hosts and paths whose body cannot be read.
+// message or a batch of them. A route matches only when every message is readable and is a
+// tools/call whose params.name is among tools, a protocol method (initialize, ping, tools/list,
+// notifications/*), or a response to a request of the server's; a GET that opens the server's stream
+// or a DELETE that ends the session, each with an empty body, matches too, since neither calls a
+// tool. Any other method, or a body past the capture limit, unparsable, in an encoding the proxy
+// cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SentinelRouteMCP
 type SentinelRouteMCP struct {
 	// Tool names a tools/call may name; a name may end in one `*`. Empty is any tool.
@@ -8939,10 +9224,9 @@ func (s *SentinelRouteMessagePlaceWhen) init() SentinelRouteMessagePlaceWhen {
 // JSON string at one of places, and nowhere else. A route with a WebSocket block allows the
 // credential at the places it names and nowhere else, not in the handshake's headers, query or body;
 // a route without one, any host included, allows it in no message. Hosts, methods and paths match
-// the upgrade request. A blocked WebSocket route refuses the credential at its places. Only a client
-// message that is exactly one JSON object, valid UTF-8 with each member named once, is read for
-// places; a credential anywhere else in a message, in another kind of message, or past 64 KiB closes
-// the connection without sending it.
+// the upgrade request. Only a client message that is exactly one JSON object, valid UTF-8 with each
+// member named once, is read for places; a credential anywhere else in a message, in another kind of
+// message, or past 64 KiB closes the connection without sending it.
 // Ref: #/components/schemas/SentinelRouteWebSocket
 type SentinelRouteWebSocket struct {
 	// Where in a message the credential may be. At least one.
@@ -9107,4 +9391,45 @@ func (s *SourceRefresh) SetPath(val OptString) {
 // SetUpdates sets the value of Updates.
 func (s *SourceRefresh) SetUpdates(val []SourceRefUpdate) {
 	s.Updates = val
+}
+
+// Where a model provider's usage format applies: the requests to one of hosts whose path matches one
+// of paths, each read as a secret route's are.
+// Ref: #/components/schemas/UsageRoute
+type UsageRoute struct {
+	// The usage format, a provider's wire format: anthropic-messages or openai-responses. A pool's proxy
+	// leaves out a route in a format it does not read.
+	Format string            `json:"format"`
+	Hosts  []string          `json:"hosts"`
+	Paths  OptNilStringArray `json:"paths"`
+}
+
+// GetFormat returns the value of Format.
+func (s *UsageRoute) GetFormat() string {
+	return s.Format
+}
+
+// GetHosts returns the value of Hosts.
+func (s *UsageRoute) GetHosts() []string {
+	return s.Hosts
+}
+
+// GetPaths returns the value of Paths.
+func (s *UsageRoute) GetPaths() OptNilStringArray {
+	return s.Paths
+}
+
+// SetFormat sets the value of Format.
+func (s *UsageRoute) SetFormat(val string) {
+	s.Format = val
+}
+
+// SetHosts sets the value of Hosts.
+func (s *UsageRoute) SetHosts(val []string) {
+	s.Hosts = val
+}
+
+// SetPaths sets the value of Paths.
+func (s *UsageRoute) SetPaths(val OptNilStringArray) {
+	s.Paths = val
 }

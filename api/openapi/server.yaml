@@ -1,5 +1,115 @@
 components:
     schemas:
+        CreateOIDCIssuerBody:
+            type: object
+            properties:
+                url:
+                    type: string
+                audience:
+                    type: string
+                algorithms:
+                    type: array
+                    items:
+                        type: string
+                jwks:
+                    type: string
+                label:
+                    type: string
+            required:
+                - url
+                - audience
+        UpdateOIDCIssuerBody:
+            type: object
+            properties:
+                audience:
+                    type: string
+                algorithms:
+                    type: array
+                    items:
+                        type: string
+                jwks:
+                    type: string
+                label:
+                    type: string
+            required:
+                - audience
+        OIDCIssuer:
+            type: object
+            properties:
+                id:
+                    type: string
+                url:
+                    type: string
+                audience:
+                    type: string
+                algorithms:
+                    type: array
+                    items:
+                        type: string
+                jwks:
+                    type: string
+                label:
+                    type: string
+            required:
+                - id
+                - url
+                - audience
+                - algorithms
+        ListOIDCIssuersBody:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/OIDCIssuer'
+            required:
+                - items
+        CreateOIDCRuleBody:
+            type: object
+            properties:
+                issuerId:
+                    type: string
+                projectId:
+                    type: string
+                claims:
+                    type: object
+                    additionalProperties:
+                        type: string
+                label:
+                    type: string
+            required:
+                - issuerId
+                - projectId
+                - claims
+        OIDCRule:
+            type: object
+            properties:
+                id:
+                    type: string
+                issuerId:
+                    type: string
+                projectId:
+                    type: string
+                claims:
+                    type: object
+                    additionalProperties:
+                        type: string
+                label:
+                    type: string
+            required:
+                - id
+                - issuerId
+                - projectId
+                - claims
+        ListOIDCRulesBody:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/OIDCRule'
+            required:
+                - items
         BoundSecret:
             additionalProperties: false
             description: 'One credential a target holds, resolved: the binding that applies (the narrowest per variable), each addition stacking on it, and every route list a request carrying it is held to.'
@@ -71,6 +181,9 @@ components:
                 delegate:
                     description: Let a discobox the binding covers give the credential to the discoboxes it leads. Only a person binds with delegate.
                     type: boolean
+                delegateRaw:
+                    description: "Let a discobox the binding covers hand the value itself on to the discoboxes it leads, whether or not it holds the value raw itself. Needs delegate and a secret that allows raw."
+                    type: boolean
                 envVar:
                     description: Environment variable to deliver the credential's sentinel in; required with use
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
@@ -116,7 +229,7 @@ components:
             type: object
         CreateSandboxSecretBindingBody:
             additionalProperties: false
-            description: Grant sentinel use to the discobox addressed by the path, within the calling lead's delegation.
+            description: Grant use to the discobox addressed by the path, within the calling lead's delegation; the value itself only when a person let that delegation pass the value on raw.
             properties:
                 $schema:
                     description: A URL to the JSON Schema for this object.
@@ -132,7 +245,7 @@ components:
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                     type: string
                 raw:
-                    description: "Reserved for a person; sandbox callers cannot hand the discobox the value itself: env in envVar, or file, the path of a file holding it in envVar. Needs use and a secret that allows raw. Absent is a sentinel."
+                    description: "Hand the discobox the value itself: env in envVar, or file, the path of a file holding it in envVar. Needs use, a secret that allows raw, and a delegation the caller holds that passes the value on raw (delegateRaw). Absent is a sentinel."
                     enum:
                         - env
                         - file
@@ -348,23 +461,19 @@ components:
             type: object
         HarnessCaptureRoute:
             additionalProperties: false
-            description: A route a harness's captured secret is bound with, in SecretRoute's shape.
+            description: A credential route grants requests that match its hosts and every constraint.
             properties:
-                blocked:
-                    description: Refuse every request this route matches, whatever else the list allows
-                    type: boolean
                 graphql:
                     $ref: '#/components/schemas/SecretRouteGraphQL'
                 hosts:
-                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. A host covers no host beneath it; `*.h` says that."
+                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. An empty host list matches nowhere."
                     items:
                         type: string
-                    minItems: 1
                     type: array
                 mcp:
                     $ref: '#/components/schemas/SecretRouteMCP'
                 methods:
-                    description: "HTTP methods the route covers, upper case; empty is any method. A request names its request line's method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded form body, a body with no Content-Type (read as a form), or the top level of a JSON object body. An open route matches only when every one is among methods; of a POST body it ignores only a JSON body it could not read at all (too large, of undeclared length, in an unknown encoding) and a multipart body, and refuses a form or untyped body it could not read and any body it read but could not parse unambiguously. A blocked route matches when any one is among methods, or when a POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or multipart POST is caught only by a blocked method route."
+                    description: HTTP methods the route covers. Every effective method, including applicable overrides, must be known and listed. An empty method list allows any method.
                     items:
                         type: string
                     type: array
@@ -577,6 +686,13 @@ components:
                     description: The hook events the registered bundle declares its harness publishes, snapshotted from its label. "discobox wait --until" refuses a hook named by a bare word that is none of them, by its own name or its canonical one. Null when the bundle declares no list, and then nothing is checked; empty for a harness that publishes no hook, such as shell.
                     items:
                         $ref: '#/components/schemas/HarnessHookEvent'
+                    nullable: true
+                    readOnly: true
+                    type: array
+                imageUsageRoutes:
+                    description: Routes on which the registered bundle's model traffic carries a provider's token usage, snapshotted from its label. A discobox on the harness has its model tokens counted on them.
+                    items:
+                        $ref: '#/components/schemas/UsageRoute'
                     nullable: true
                     readOnly: true
                     type: array
@@ -1136,7 +1252,7 @@ components:
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                     type: string
                 raw:
-                    description: "Hand the new discobox the value itself (ADR 26-10-27-840). Only a person may; a discobox creating a discobox gives sentinels alone."
+                    description: "Hand the new discobox the value itself. A discobox creating a discobox may hand it over only under a delegation that passes the value on raw (delegateRaw)."
                     enum:
                         - env
                         - file
@@ -1880,6 +1996,21 @@ components:
             required:
                 - base
             type: object
+        PoolHostMemoryPressure:
+            additionalProperties: true
+            description: The server's machine critically short of memory while a pool's VM runs on it.
+            properties:
+                reason:
+                    description: 'The machine''s latest figures, for a person, each whole and joined by "; " - such as how much memory is available, and how much swap is in use - so a client short of room can drop whole figures from the end rather than cut one.'
+                    type: string
+                since:
+                    description: When the shortage was first seen.
+                    format: date-time
+                    type: string
+            required:
+                - reason
+                - since
+            type: object
         PoolMachineSize:
             additionalProperties: true
             description: The size of a pool's own machine, made at or asked.
@@ -2089,10 +2220,254 @@ components:
                 - virtualBytes
                 - residentBytes
             type: object
+        ModelTokenCounts:
+            additionalProperties: false
+            description: The tokens of one model's responses, summed as the pool proxy read them from what crossed the wire.
+            properties:
+                model:
+                    description: The model the responses name; empty for responses that named none.
+                    type: string
+                requests:
+                    description: Responses read, whether or not they carried tokens.
+                    format: int64
+                    type: integer
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - model
+                - requests
+                - inputTokens
+                - cacheReadTokens
+                - cacheWriteTokens
+                - outputTokens
+                - reasoningTokens
+            type: object
+        PlanWindow:
+            additionalProperties: false
+            description: One window of a subscription plan, as a response on its login reported it.
+            properties:
+                name:
+                    description: The window, as the provider names it, such as 5h or 7d.
+                    type: string
+                utilization:
+                    description: The share of the window used, from 0 to 1.
+                    format: double
+                    type: number
+                resetsAt:
+                    description: When the window resets.
+                    format: date-time
+                    type: string
+                status:
+                    description: The provider's status for the window, such as allowed.
+                    type: string
+            required:
+                - name
+                - utilization
+            type: object
+        SecretPlan:
+            additionalProperties: false
+            description: The newest plan windows a response that spent the secret reported. They are the account's, which every discobox signed in with it shares, so they are shown on the secret, never divided among discoboxes. As fresh as the last response that carried them.
+            properties:
+                observedAt:
+                    description: When the response that carried them was exchanged.
+                    format: date-time
+                    type: string
+                windows:
+                    items:
+                        $ref: '#/components/schemas/PlanWindow'
+                    type: array
+            required:
+                - observedAt
+                - windows
+            type: object
+        SandboxModelUsageReport:
+            additionalProperties: false
+            description: A sandbox's model tokens as its pool's proxy counted them, and the plan windows its responses carried.
+            properties:
+                seriesId:
+                    description: Names the pool's running total. A total that starts again on a pool, rebuilt or purged, is a new series rather than a decrease.
+                    type: string
+                models:
+                    description: The running total per model.
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+                task:
+                    $ref: '#/components/schemas/SandboxTaskUsageReport'
+                plans:
+                    description: Per secret its responses spent, the newest plan windows they reported.
+                    items:
+                        $ref: '#/components/schemas/SandboxPlanReport'
+                    type: array
+            required:
+                - models
+            type: object
+        SandboxTaskUsageReport:
+            additionalProperties: false
+            description: The tokens of a sandbox's responses since its latest send.
+            properties:
+                since:
+                    description: The latest send.
+                    format: date-time
+                    type: string
+                start:
+                    description: Where the range summed begins. Later than since when the responses before it are no longer kept.
+                    format: date-time
+                    type: string
+                models:
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+            required:
+                - since
+                - start
+                - models
+            type: object
+        SandboxPlanReport:
+            additionalProperties: false
+            properties:
+                secretId:
+                    type: string
+                observedAt:
+                    format: date-time
+                    type: string
+                windows:
+                    items:
+                        $ref: '#/components/schemas/PlanWindow'
+                    type: array
+            required:
+                - secretId
+                - observedAt
+                - windows
+            type: object
+        UsageRoute:
+            additionalProperties: false
+            description: "Where a model provider's usage format applies: the requests to one of hosts whose path matches one of paths, each read as a secret route's are."
+            properties:
+                format:
+                    description: "The usage format, a provider's wire format: anthropic-messages or openai-responses."
+                    type: string
+                hosts:
+                    items:
+                        type: string
+                    type: array
+                paths:
+                    items:
+                        type: string
+                    nullable: true
+                    type: array
+            required:
+                - hosts
+                - format
+            type: object
+        SandboxModelUsage:
+            additionalProperties: true
+            description: "A discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Open to fields a later server adds, so an older client still reads the discobox carrying them."
+            properties:
+                models:
+                    description: The running total per model.
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+                total:
+                    $ref: '#/components/schemas/TokenTotals'
+                    description: The running total over every model.
+                task:
+                    $ref: '#/components/schemas/SandboxTaskUsage'
+                    description: The tokens since the discobox's latest send. Absent before its first.
+                planSecretIds:
+                    description: "The secrets the discobox's responses reported subscription plan windows for: its logins. The windows are the account's and are on each secret (Secret.planUsage), never on the discobox."
+                    items:
+                        type: string
+                    type: array
+                reportedAt:
+                    description: When a pool last reported them.
+                    format: date-time
+                    type: string
+            required:
+                - models
+                - total
+                - reportedAt
+            type: object
+        SandboxTaskUsage:
+            additionalProperties: true
+            description: The tokens of a discobox's responses since its latest send.
+            properties:
+                since:
+                    description: The latest send.
+                    format: date-time
+                    type: string
+                start:
+                    description: Where the range summed begins. Later than since when the responses before it are no longer kept.
+                    format: date-time
+                    type: string
+                models:
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+                total:
+                    $ref: '#/components/schemas/TokenTotals'
+            required:
+                - since
+                - start
+                - models
+                - total
+            type: object
+        TokenTotals:
+            additionalProperties: true
+            description: The tokens of several models' responses, summed.
+            properties:
+                requests:
+                    description: Responses read, whether or not they carried tokens.
+                    format: int64
+                    type: integer
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - requests
+                - inputTokens
+                - cacheReadTokens
+                - cacheWriteTokens
+                - outputTokens
+                - reasoningTokens
+            type: object
         SandboxResourceConsumption:
             additionalProperties: true
             description: One sandbox's consumption, as the pool agent computed it from the counters that sandbox reported.
             properties:
+                models:
+                    $ref: '#/components/schemas/SandboxModelUsageReport'
+                    description: The sandbox's model tokens, counted by the pool's proxy. Absent from a pool that counts none.
                 sandboxId:
                     type: string
                 observedAt:
@@ -2216,6 +2591,13 @@ components:
                         $ref: '#/components/schemas/SandboxAgentProvisionFeature'
                     description: Each feature the sandbox provisions, by name. A tool the sandbox's image came with is not one.
                     type: object
+                run:
+                    description: The number of the provisioning run this reports. Every line the run writes to a feature's log carries it. Absent from a sandbox that numbers none.
+                    type: integer
+                runStartedAt:
+                    description: When that run started.
+                    format: date-time
+                    type: string
             required:
                 - state
                 - ready
@@ -2281,6 +2663,21 @@ components:
                     type: string
                 progress:
                     $ref: '#/components/schemas/SandboxAgentProvisionProgress'
+                startedAt:
+                    description: When the feature's first step started in the run named by run. Absent while it is pending or off, and for a feature that run found ready.
+                    format: date-time
+                    type: string
+                endedAt:
+                    description: When the feature became ready or failed in the run named by run. A done feature keeps its times until a later run provisions it again.
+                    format: date-time
+                    type: string
+                stepStartedAt:
+                    description: When the step named by step started. Absent when no step is being applied.
+                    format: date-time
+                    type: string
+                run:
+                    description: The provisioning run startedAt and endedAt belong to.
+                    type: integer
             required:
                 - state
             type: object
@@ -2323,8 +2720,10 @@ components:
             type: string
         SandboxEventData:
             additionalProperties: false
-            description: The data of a sandbox event on the project's event stream (ADR 26-10-29-316 §1) - the sandbox's whole state, not what changed, so its latest event is all a client needs to know about it. These fields are the whole contract, and an event is sent only when one of them changes.
+            description: A complete sandbox listing snapshot. Each event replaces the previous snapshot for its sandbox. An absent optional field clears its previous value.
             properties:
+                skillChange:
+                    $ref: '#/components/schemas/SandboxSkillChange'
                 projectId:
                     description: Project the sandbox belongs to.
                     type: string
@@ -2341,6 +2740,54 @@ components:
                     description: When the change was recorded. On a sandbox.deleted, when it was deleted.
                     format: date-time
                     type: string
+                createdAt:
+                    description: When the sandbox was created. Present on current snapshots and may be absent on historical events.
+                    format: date-time
+                    type: string
+                harnessConfig:
+                    description: The sandbox's registered harness configuration, when present.
+                    additionalProperties: false
+                    required: [id, slug, name]
+                    properties:
+                        id:
+                            type: string
+                        slug:
+                            type: string
+                        name:
+                            type: string
+                    type: object
+                pool:
+                    description: The sandbox's pool, when present.
+                    additionalProperties: false
+                    required: [id, name]
+                    properties:
+                        id:
+                            type: string
+                        name:
+                            type: string
+                    type: object
+                config:
+                    additionalProperties: false
+                    description: Primary source as listed, with Git URL credentials removed. Oversized provenance fields are omitted.
+                    properties:
+                        source:
+                            $ref: '#/components/schemas/GitSource'
+                    type: object
+                meta:
+                    additionalProperties: false
+                    properties:
+                        name:
+                            description: The name given to the sandbox.
+                            type: string
+                        description:
+                            description: The sandbox's description.
+                            type: string
+                    type: object
+                originKey:
+                    description: The recorded key for the sandbox's originating folder.
+                    type: string
+                origin:
+                    $ref: '#/components/schemas/Origin'
                 desiredState:
                     description: Requested existence. An archive is desiredState archived, and then state archived.
                     enum:
@@ -2564,7 +3011,7 @@ components:
             description: A sandbox's name, description and tags, as the file inside it that holds them says. Each is optional, and an absent one is unset.
             properties:
                 name:
-                    description: What a person or the agent calls the sandbox, on one line. When set it is the title of the sandbox's displayName, in place of the title its harness set, and the program's msg follows it. It identifies nothing, and two sandboxes may share one.
+                    description: What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
                     type: string
                 description:
                     description: What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing shows the first.
@@ -2591,6 +3038,10 @@ components:
                     type: string
                 envVar:
                     type: string
+                raw:
+                    description: "The grant handed over the value itself: in envVar (env), or the path of a file holding it there (file). Absent is a sentinel."
+                    type: string
+                    enum: [env, file]
                 parentId:
                     type: string
                 actor:
@@ -2632,6 +3083,9 @@ components:
                     type: string
                 delegate:
                     description: A discobox the binding covers may give the credential, to use, to the discoboxes it leads (ADR 26-10-27-880 §3)
+                    type: boolean
+                delegateRaw:
+                    description: A discobox the binding covers may hand the value itself on to the discoboxes it leads, whether or not it holds the value raw itself
                     type: boolean
                 envVar:
                     description: Environment variable the credential's sentinel is delivered in; set when use is
@@ -3225,7 +3679,7 @@ components:
             type: object
         CreateSandboxExecRequest:
             additionalProperties: false
-            description: Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or harnessId (with optional args) to run a harness in terminal mode.
+            description: Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or harnessId (with an optional prompt) to run a harness in terminal mode.
             properties:
                 command:
                     description: Command argv to execute in the sandbox. Mutually exclusive with harnessId and shell.
@@ -3241,11 +3695,9 @@ components:
                 harnessId:
                     description: Harness CLI to start in terminal mode. Defaults to the sandbox configured harness when omitted. Mutually exclusive with command and shell.
                     type: string
-                args:
-                    description: Additional command arguments appended to the resolved harness command in terminal mode.
-                    items:
-                        type: string
-                    type: array
+                prompt:
+                    description: The prompt the harness starts on, in terminal mode, as its first message. The terminal takes nothing else after its harness command; run a command with arguments as a plain exec instead. Mutually exclusive with command and shell.
+                    type: string
                 workdir:
                     description: Working directory for the exec process. Defaults to the sandbox's primary source directory. A leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
                     type: string
@@ -3725,6 +4177,8 @@ components:
                     $ref: '#/components/schemas/PoolHostCredential'
                 lastRestart:
                     $ref: '#/components/schemas/PoolRestart'
+                applyFailure:
+                    $ref: '#/components/schemas/PoolApplyFailure'
                 provisionProgress:
                     $ref: '#/components/schemas/PoolProvisionProgress'
                 provisionProgressAt:
@@ -3743,6 +4197,9 @@ components:
                     description: Agent-reported available storage capacity in bytes
                     format: int64
                     type: integer
+                hostMemoryPressure:
+                    $ref: '#/components/schemas/PoolHostMemoryPressure'
+                    description: Present while the machine running the pool's VM, which is the server's own, is critically short of memory, so the pool's boxes may stall and its VM restart. Only a pool whose provider runs its VM on the server's machine carries it; it clears about a minute after the shortage ends.
                 conditions:
                     description: 'Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its own host is healthConditions.'
                 resources:
@@ -4295,6 +4752,9 @@ components:
                 delegate:
                     description: Whether a discobox the binding covers may give the credential to the discoboxes it leads. Only a person sets it; turning it off removes every binding handed on under this one.
                     type: boolean
+                delegateRaw:
+                    description: Whether a discobox the binding covers may hand the value itself on to the discoboxes it leads. Needs delegate and a secret that allows raw; turning it off removes the raw bindings handed on under this one.
+                    type: boolean
                 envVar:
                     description: A new environment variable for a use binding
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
@@ -4449,6 +4909,9 @@ components:
                     description: Memory for the discobox in bytes. It overrides its pool's memoryBytes; absent or 0 takes the pool's default, or none, the provider's default (no limit on a container; the whole VM on a provider that sizes one VM per pool). Fixed at create. A provider that does not act on a discobox's size refuses it, and on a provider that sizes one VM per pool it may not exceed the pool's memoryBytes where the pool sets one.
                     format: int64
                     type: integer
+                followedSkills:
+                    description: A publisher-resolved skills snapshot for the box to follow.
+                    $ref: '#/components/schemas/SandboxFollowedSkills'
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
                     description: The new discobox's own egress policy level. A discobox creating another may not make one that can reach anything it cannot.
@@ -4488,7 +4951,7 @@ components:
                 features:
                     additionalProperties:
                         $ref: '#/components/schemas/SandboxFeature'
-                    description: The repository's features by name, from its .discobox/settings.json. The sandbox provisions every feature but those whose enabled is false; a feature the harness requires cannot be turned off unless the box already has a usable one. Fixed at create.
+                    description: The repository's features by name, from its .discobox/settings.json. The sandbox provisions every feature but those whose enabled is false, except that rex is provisioned only when named with enabled true; a feature the harness requires cannot be turned off unless the box already has a usable one. Fixed at create.
                     type: object
                 metaName:
                     description: The sandbox's first name, the one a listing shows it by, checked as a meta change's name is. It is recorded with the sandbox from its creation and seeds the meta file inside it before its harness starts, as the description does; that file holds the name from then on. It is display text, need not be unique, and is not name, the handle. Empty or absent gives no name.
@@ -4804,7 +5267,7 @@ components:
                         type: string
                     type: array
                 routes:
-                    description: "Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]` (ADR 26-10-27-880 §4), such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not parse refuses the request."
+                    description: "Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]` (ADR 26-10-27-880 §4), such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not parse refuses the request."
                     items:
                         type: string
                     type: array
@@ -4880,7 +5343,7 @@ components:
                     description: The credential, once granted
                     type: string
                 raw:
-                    description: "Once the use part is granted, the person approving handed over the value itself rather than a sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file)."
+                    description: "Once the use part is granted, the approver handed over the value itself rather than a sentinel: in envVar (env), or the path of a file holding it there (file)."
                     enum:
                         - env
                         - file
@@ -4937,10 +5400,70 @@ components:
                 - requestId
                 - status
             type: object
+        HTTPAuditUsage:
+            additionalProperties: false
+            description: "The model response's tokens, read from its recording by the pool proxy, for an exchange on a route a harness declared a usage format for. Absent for any other exchange. A WebSocket connection's own row carries none: each response it carried is listed in its detail."
+            properties:
+                state:
+                    description: "pending (not read yet), recorded, none (the response carried no usage, or could not be read; reason says why), unavailable (its recording was reclaimed before it was read), or connection (a WebSocket connection's own row once its recording was read: no response itself, so never counted)."
+                    type: string
+                format:
+                    description: The usage format the response was read in.
+                    type: string
+                reason:
+                    description: Why the response's usage could not be read.
+                    type: string
+                model:
+                    description: The model the response names.
+                    type: string
+                responseId:
+                    description: The response's own ID.
+                    type: string
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - state
+            type: object
+        HTTPAuditWebSocketResponse:
+            additionalProperties: false
+            description: "One model response a WebSocket connection carried, read from the message that ended it."
+            properties:
+                createdAt:
+                    description: When the message was observed.
+                    format: date-time
+                    type: string
+                position:
+                    description: The message's position in the connection's recording.
+                    format: int64
+                    type: integer
+                usage:
+                    $ref: '#/components/schemas/HTTPAuditUsage'
+            required:
+                - createdAt
+                - position
+                - usage
+            type: object
         HTTPAuditExchange:
             additionalProperties: false
             description: One HTTP exchange a pool proxy audited. The method, URL and host are what a sandbox sent; headers and bodies stay on the pool. Recorded by the pool proxy from what crossed the wire, so the sandbox cannot alter the row.
             properties:
+                usage:
+                    $ref: '#/components/schemas/HTTPAuditUsage'
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/HTTPAuditExchange.json
@@ -5027,6 +5550,13 @@ components:
             additionalProperties: false
             description: "One audited HTTP exchange in full: every field the pool proxy's recorder wrote about it. Headers are stored already redacted, so a credential swapped into a request is never in one. The bodies and the upgraded stream themselves stay on the pool and are read through the recording route."
             properties:
+                usage:
+                    $ref: '#/components/schemas/HTTPAuditUsage'
+                responses:
+                    description: The model responses a WebSocket connection carried, in the order they came.
+                    items:
+                        $ref: '#/components/schemas/HTTPAuditWebSocketResponse'
+                    type: array
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/HTTPAuditExchangeDetail.json
@@ -5493,6 +6023,40 @@ components:
                 - at
                 - reason
             type: object
+        PoolApplyFailure:
+            additionalProperties: true
+            description: |-
+                An update of the pool's box in place that has failed on every reconcile since it
+                began: its moved bundles, or its settings, did not apply. The pool keeps running
+                what it last provisioned, and stays in placement; the next reconcile tries again.
+                Absent once one applies. A failure the pool's host caused (hostSince) has the pool
+                repaired.
+            properties:
+                since:
+                    description: When the first reconcile of the run failed.
+                    format: date-time
+                    type: string
+                failures:
+                    description: How many reconciles in a row failed.
+                    type: integer
+                reason:
+                    description: Why the latest reconcile failed, as the server observed it.
+                    type: string
+                hostSince:
+                    description: |-
+                        While the latest failure is the pool host's own (a filesystem in its box refused the
+                        box's own files), since when the failures have been. Such a pool is repaired.
+                    format: date-time
+                    type: string
+                repairedAt:
+                    description: When the pool was last repaired while this failure stood.
+                    format: date-time
+                    type: string
+            required:
+                - since
+                - failures
+                - reason
+            type: object
         PoolRestart:
             additionalProperties: true
             description: |-
@@ -5613,6 +6177,77 @@ components:
                     type: string
                 path:
                     type: string
+        SandboxAgentSummary:
+            additionalProperties: false
+            description: |-
+                What a sandbox listing row shows of the sandbox's latest agent report, served by
+                a summary listing in place of agentStatus. Its fields are fixed: a field the agent
+                adds to its report does not appear here. An observation the report does not carry,
+                or carries unreadably, is absent.
+            properties:
+                program:
+                    $ref: '#/components/schemas/SandboxAgentSummaryProgram'
+                git:
+                    $ref: '#/components/schemas/SandboxAgentSummaryGit'
+                provisionFailed:
+                    description: Whether a running sandbox's provisioning has failed with no retry to come
+                    type: boolean
+                harnessConfigCandidate:
+                    description: The harness config change candidate the sandbox's agent last recorded
+                    type: string
+            type: object
+        SandboxAgentSummaryProgram:
+            additionalProperties: false
+            description: What the program in a running sandbox's primary terminal last reported of itself
+            properties:
+                state:
+                    description: The program's state, such as working, blocked or idle
+                    type: string
+                kind:
+                    description: What a blocked program is blocked on
+                    type: string
+            required:
+                - state
+            type: object
+        SandboxAgentSummaryGit:
+            additionalProperties: false
+            description: The last Git observation of the sandbox's primary source
+            properties:
+                branch:
+                    type: string
+                headCommit:
+                    type: string
+                clean:
+                    description: Whether the working tree has no uncommitted changes
+                    type: boolean
+                submodulesMissing:
+                    description: Whether submodules the checkout left uninitialized are missing from the sandbox
+                    type: boolean
+                diff:
+                    $ref: '#/components/schemas/SandboxAgentSummaryDiff'
+            required:
+                - clean
+            type: object
+        SandboxAgentSummaryDiff:
+            additionalProperties: false
+            description: |-
+                The source's changes against the commit the sandbox was created at, absent when
+                that base is unknown. All zero is a known empty diff.
+            properties:
+                files:
+                    type: integer
+                    format: int64
+                added:
+                    type: integer
+                    format: int64
+                deleted:
+                    type: integer
+                    format: int64
+            required:
+                - files
+                - added
+                - deleted
+            type: object
         SandboxRuntime:
             additionalProperties: false
             properties:
@@ -5630,6 +6265,8 @@ components:
                     description: When agentStatus was observed by sandbox-agent
                     format: date-time
                     type: string
+                agentSummary:
+                    $ref: '#/components/schemas/SandboxAgentSummary'
                 resources:
                     additionalProperties: true
                     description: |
@@ -5806,6 +6443,13 @@ components:
                 snapshot:
                     description: The key of the snapshot, when from is snapshot.
                     type: string
+                reason:
+                    description: |-
+                        Why the sandbox was not made from its plan's snapshot, when from is base and the
+                        sandbox's own egress restricts it, so its features were to come from one. Its
+                        features were then provisioned in place under that restriction and may have failed.
+                        Absent for every other sandbox.
+                    type: string
             required:
                 - from
             type: object
@@ -5833,6 +6477,9 @@ components:
         Sandbox:
             additionalProperties: false
             properties:
+                usage:
+                    $ref: '#/components/schemas/SandboxModelUsage'
+                    description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
                 discoboxApi:
                     description: The discobox may call the discobox API through its pool, in the sandbox role, acting only on the discoboxes it leads (ADR 26-10-27-880 §9).
                     type: boolean
@@ -5867,16 +6514,28 @@ components:
                 createdByUserId:
                     description: Creating user ID
                     type: string
+                name:
+                    description: |-
+                        What the sandbox is called, computed by the server so every client shows
+                        the same one, and never empty: the name in the sandbox's meta when one is
+                        set (meta.name), else the window title the primary terminal last set, else
+                        the sandbox's configured name (config.name), else its ID. A set name is what
+                        a person or the agent chose to call the sandbox and replaces the harness's
+                        title. It never holds what the sandbox's program is doing, which is
+                        activity, so it changes only on a rename or a new window title. Names need
+                        not be unique.
+                    type: string
+                activity:
+                    description: |-
+                        What the sandbox's program is doing now: the message the primary terminal's
+                        program last reported over OSC 7501, made displayable. Present only while
+                        the sandbox is running and its program has one. It is never part of name.
+                    type: string
                 displayName:
                     description: |-
-                        Name to show for this sandbox in a listing, computed by the server so every
-                        client shows the same one, as "title: msg". The title is the name in the
-                        sandbox's meta when one is set (meta.name), else the window title the
-                        primary terminal last set, else the sandbox's configured name, else its ID.
-                        While the sandbox is running and the primary terminal's program has
-                        reported a msg over OSC 7501, the msg follows it; with none, the title
-                        stands alone. A set name is what a person or the agent chose to call the
-                        sandbox and replaces the harness's title; the msg says what it is doing.
+                        The name, followed by ": " and the activity while there is one, as one
+                        string. Kept for readers of that joined form; read name and activity
+                        instead.
                     type: string
                 id:
                     description: Stable sandbox ID
@@ -6035,6 +6694,155 @@ components:
             required:
                 - source
                 - directory
+            type: object
+        SandboxFollowedSkills:
+            additionalProperties: false
+            properties:
+                origin:
+                    $ref: '#/components/schemas/SandboxSkillOrigin'
+                skills:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkill'
+            required: [origin]
+            type: object
+        SandboxSkillsInventory:
+            additionalProperties: false
+            properties:
+                desiredRevision:
+                    type: integer
+                    format: int64
+                appliedRevision:
+                    type: integer
+                    format: int64
+                installed:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkillVersion'
+                application:
+                    description: Whether the desired revision is applied, pending, or unsupported by the running agent.
+                    type: string
+                desired:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkillVersion'
+                sources:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkillOrigin'
+            required: [desiredRevision, appliedRevision]
+            type: object
+        SandboxSkillVersion:
+            additionalProperties: false
+            properties:
+                sourceId:
+                    type: string
+                commit:
+                    type: string
+                digest:
+                    type: string
+            required: [sourceId, digest]
+            type: object
+        SandboxSkillOrigin:
+            additionalProperties: false
+            properties:
+                sourceId:
+                    type: string
+                commit:
+                    type: string
+            required: [sourceId]
+            type: object
+        SandboxSkillChange:
+            additionalProperties: false
+            properties:
+                actor:
+                    type: string
+                operation:
+                    type: string
+                revision:
+                    type: integer
+                    format: int64
+                skills:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkillVersionDiff'
+            required: [actor, operation, revision]
+            type: object
+        SandboxSkillVersionDiff:
+            additionalProperties: false
+            properties:
+                before:
+                    $ref: '#/components/schemas/SandboxSkillVersion'
+                after:
+                    $ref: '#/components/schemas/SandboxSkillVersion'
+            type: object
+        PoolSandboxRuntimeIntent:
+            additionalProperties: false
+            properties:
+                revision:
+                    type: integer
+                    format: int64
+                skills:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkill'
+                sourceResets:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSourceReset'
+            required: [revision]
+            type: object
+        SandboxSourceReset:
+            additionalProperties: false
+            properties:
+                revision:
+                    type: integer
+                    format: int64
+                commit:
+                    type: string
+            required: [revision, commit]
+            type: object
+        SandboxSourceResetRequest:
+            additionalProperties: false
+            properties:
+                expectedRevision:
+                    type: integer
+                    format: int64
+                commit:
+                    type: string
+            required: [expectedRevision, commit]
+            type: object
+        SandboxSourceResetStatus:
+            additionalProperties: false
+            properties:
+                revision:
+                    type: integer
+                    format: int64
+                appliedRevision:
+                    type: integer
+                    format: int64
+                commit:
+                    type: string
+            required: [revision, appliedRevision]
+            type: object
+        SandboxSkillMutation:
+            additionalProperties: false
+            properties:
+                operation:
+                    type: string
+                    enum: [set, add, rm, follow, sync]
+                expectedRevision:
+                    type: integer
+                    format: int64
+                origin:
+                    $ref: '#/components/schemas/SandboxSkillOrigin'
+                name:
+                    type: string
+                skills:
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkill'
+            required: [operation]
             type: object
         SandboxSkill:
             additionalProperties: false
@@ -6252,7 +7060,7 @@ components:
                     enum: [routes, hosts, anywhere]
                     type: string
                 raw:
-                    description: "Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the variable the request named, file the path of a file holding it there. A person's choice alone, and only of a secret that allows raw. Absent grants a sentinel."
+                    description: "Use part only: grant the value itself rather than a sentinel: env in the variable the request named, file the path of a file holding it there. The approver's choice, never the request's, and only of a secret that allows raw; a discobox approving grants it only under a delegation that passes the value on raw (delegateRaw). Absent grants a sentinel."
                     enum:
                         - env
                         - file
@@ -6276,6 +7084,14 @@ components:
         CreateSecretBody:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/CreateSecretBody.json
@@ -6283,7 +7099,7 @@ components:
                     readOnly: true
                     type: string
                 allowRaw:
-                    description: "Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1). Off by default."
+                    description: "Let the value itself be bound raw to a discobox, by a person or by a lead under a delegation that passes it on raw. Off by default."
                     type: boolean
                 format:
                     description: 'Template the sentinels for this secret are minted from: literal text with {charset:length} tokens, such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62, base32, base64url, and base64. Omitted or empty reads the shape from the value. A format set here is kept when the value is replaced.'
@@ -6304,7 +7120,7 @@ components:
                     format: int64
                     type: integer
                 routes:
-                    description: Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in must fall on an open one and on no blocked one, since a blocked route refuses every request it matches. `*` covers any host (ADR 26-10-27-939). Omitted or empty sends it nowhere.
+                    description: Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request carrying the credential must match a route in each required list. `*` covers any host (ADR 26-10-27-939). Omitted or empty sends it nowhere.
                     items:
                         $ref: '#/components/schemas/SecretRouteInput'
                     nullable: true
@@ -6449,6 +7265,17 @@ components:
         Secret:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
+                planUsage:
+                    $ref: '#/components/schemas/SecretPlan'
+                    description: The subscription plan windows the newest response that spent this secret reported; absent for a secret no response reported any for.
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/Secret.json
@@ -6456,7 +7283,7 @@ components:
                     readOnly: true
                     type: string
                 allowRaw:
-                    description: "The value itself may be handed to a discobox by a raw binding a person makes (ADR 26-10-27-840 §1); clearing it deletes those bindings"
+                    description: "The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation that passes it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"
                     type: boolean
                 anonymous:
                     description: Sandbox-managed secret created from an inline value; referenced only by ID
@@ -6541,25 +7368,21 @@ components:
             type: object
         SecretRouteInput:
             additionalProperties: false
-            description: "Where a secret may be sent, as written (ADR 26-10-27-880 §4). A request falls on the route when its host, method, path and protocol block all match; a list allows only what an open route matches, and a blocked route refuses every request it matches, whatever else the list allows."
+            description: A credential route grants requests that match its hosts and every constraint.
             properties:
-                blocked:
-                    description: Refuse every request this route matches, whatever else the list allows
-                    type: boolean
                 body:
                     $ref: '#/components/schemas/SecretRouteBody'
                 graphql:
                     $ref: '#/components/schemas/SecretRouteGraphQL'
                 hosts:
-                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. A host covers no host beneath it; `*.h` says that."
+                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. An empty host list matches nowhere."
                     items:
                         type: string
-                    minItems: 1
                     type: array
                 mcp:
                     $ref: '#/components/schemas/SecretRouteMCP'
                 methods:
-                    description: "HTTP methods the route covers, upper case; empty is any method. A request names its request line's method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded form body, a body with no Content-Type (read as a form), or the top level of a JSON object body. An open route matches only when every one is among methods; of a POST body it ignores only a JSON body it could not read at all (too large, of undeclared length, in an unknown encoding) and a multipart body, and refuses a form or untyped body it could not read and any body it read but could not parse unambiguously. A blocked route matches when any one is among methods, or when a POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or multipart POST is caught only by a blocked method route."
+                    description: HTTP methods the route covers. Every effective method, including applicable overrides, must be known and listed. An empty method list allows any method.
                     items:
                         type: string
                     type: array
@@ -6575,25 +7398,21 @@ components:
             type: object
         SecretRoute:
             additionalProperties: false
-            description: "Where a secret may be sent (ADR 26-10-27-880 §4). A request falls on the route when its host, method, path and protocol block all match; a list allows only what an open route matches, and a blocked route refuses every request it matches, whatever else the list allows."
+            description: A credential route grants requests that match its hosts and every constraint.
             properties:
-                blocked:
-                    description: Refuse every request this route matches, whatever else the list allows. A route a judge used to read became one, so removing the judge widened nothing (ADR 26-10-27-880)
-                    type: boolean
                 body:
                     $ref: '#/components/schemas/SecretRouteBody'
                 graphql:
                     $ref: '#/components/schemas/SecretRouteGraphQL'
                 hosts:
-                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. A host covers no host beneath it; `*.h` says that."
+                    description: "Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is every port of it. An empty host list matches nowhere."
                     items:
                         type: string
-                    minItems: 1
                     type: array
                 mcp:
                     $ref: '#/components/schemas/SecretRouteMCP'
                 methods:
-                    description: "HTTP methods the route covers, upper case; empty is any method. A request names its request line's method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded form body, a body with no Content-Type (read as a form), or the top level of a JSON object body. An open route matches only when every one is among methods; of a POST body it ignores only a JSON body it could not read at all (too large, of undeclared length, in an unknown encoding) and a multipart body, and refuses a form or untyped body it could not read and any body it read but could not parse unambiguously. A blocked route matches when any one is among methods, or when a POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or multipart POST is caught only by a blocked method route."
+                    description: HTTP methods the route covers. Every effective method, including applicable overrides, must be known and listed. An empty method list allows any method.
                     items:
                         type: string
                     type: array
@@ -6609,7 +7428,7 @@ components:
             type: object
         SecretRouteWebSocket:
             additionalProperties: false
-            description: "Narrows a route to places in the JSON text messages a client sends on the WebSocket connection the route's request upgrades: the credential is carried there and swapped there, as the whole of the JSON string at one of places, and nowhere else. A route with a WebSocket block allows the credential at the places it names and nowhere else, not in the handshake's headers, query or body; a route without one, any host included, allows it in no message. Hosts, methods and paths match the upgrade request. A blocked WebSocket route refuses the credential at its places. Only a client message that is exactly one JSON object, valid UTF-8 with each member named once, is read for places; a credential anywhere else in a message, in another kind of message, or past 64 KiB closes the connection without sending it."
+            description: "Narrows a route to places in the JSON text messages a client sends on the WebSocket connection the route's request upgrades: the credential is carried there and swapped there, as the whole of the JSON string at one of places, and nowhere else. A route with a WebSocket block allows the credential at the places it names and nowhere else, not in the handshake's headers, query or body; a route without one, any host included, allows it in no message. Hosts, methods and paths match the upgrade request. Only a client message that is exactly one JSON object, valid UTF-8 with each member named once, is read for places; a credential anywhere else in a message, in another kind of message, or past 64 KiB closes the connection without sending it."
             properties:
                 places:
                     description: Where in a message the credential may be. At least one.
@@ -6636,7 +7455,7 @@ components:
             type: object
         SecretRouteBody:
             additionalProperties: false
-            description: "Narrows a route to places in a request body: the credential is carried there and swapped there, as the whole of the JSON string at a JSON pointer, or the whole decoded value of a URL-encoded form field, at one of places, and nowhere else in the request. A route with a body block allows the credential at the places it names and nowhere else, not in the headers or query; a route without one allows it in the headers or query and at no body place. A blocked body route refuses the credential at its places; a blocked route without a body block refuses it in the body as well. The proxy reads the body only for a request a route names places for: for JSON pointers when its Content-Type says JSON (/json or +json), for form fields when every Content-Type it carries is application/x-www-form-urlencoded; any other body is sent unread, with nothing in it swapped. A body it cannot read for them is refused, unsent: too large, of undeclared length, holding the credential under a Content-Encoding, not JSON with each member named once, or a form naming a field a place names twice, in any case, or holding a pair that does not decode or holds a ;. The request is recorded as sent, with the placeholder, and the answer to it is recorded without its body."
+            description: "Narrows a route to places in a request body: the credential is carried there and swapped there, as the whole of the JSON string at a JSON pointer, or the whole decoded value of a URL-encoded form field, at one of places, and nowhere else in the request. A route with a body block allows the credential at the places it names and nowhere else, not in the headers or query; a route without one allows it in the headers or query and at no body place. The proxy reads the body only for a request a route names places for: for JSON pointers when its Content-Type says JSON (/json or +json), for form fields when every Content-Type it carries is application/x-www-form-urlencoded; any other body is sent unread, with nothing in it swapped. A body it cannot read for them is refused, unsent: too large, of undeclared length, holding the credential under a Content-Encoding, not JSON with each member named once, or a form naming a field a place names twice, in any case, or holding a pair that does not decode or holds a ;. The request is recorded as sent, with the placeholder, and the answer to it is recorded without its body."
             properties:
                 places:
                     description: "Where in the body the credential may be, at least one: JSON pointers (RFC 6901) into a JSON body, each starting with / and naming one member or array element, such as /api_key, with no spaces, =, ,/ or ,form:; and fields of a URL-encoded form body, each form: and the field's decoded name, such as form:client_secret, with no spaces, = or ,."
@@ -6649,7 +7468,7 @@ components:
             type: object
         SecretRouteGraphQL:
             additionalProperties: false
-            description: "Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's, a JSON object {query, ...} or a batch of them, and any query in the URL's query string; operationName is never read, and root fragment spreads are expanded. Matching is asymmetric, so a carve-out cannot be stepped around. An open route matches only when every operation is readable and matches, its type among operations and every root field among fields; a persisted query with no document, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded connection, does not match. A blocked route matches when any one operation matches, its type among operations and any root field among fields, or when the documents cannot be read for any of those reasons: a blocked GraphQL route refuses every request on its hosts and paths whose body cannot be read."
+            description: "Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's, a JSON object {query, ...} or a batch of them, and any query in the URL's query string; operationName is never read, and root fragment spreads are expanded. A route matches only when every operation is readable and matches, its type among operations and every root field among fields; a persisted query with no document, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded connection, does not match."
             properties:
                 fields:
                     description: "Root field names every operation's root fields must be among, aliases resolved and root fragment spreads expanded; a name may end in one `*`. Empty is any field."
@@ -6668,7 +7487,7 @@ components:
             type: object
         SecretRouteMCP:
             additionalProperties: false
-            description: "Narrows a route to MCP JSON-RPC requests (ADR 26-10-27-880 §4): the body, one JSON-RPC 2.0 message or a batch of them. Matching is asymmetric, so a carve-out cannot be stepped around. An open route matches only when every message is readable and is a tools/call whose params.name is among tools, a protocol method (initialize, ping, tools/list, notifications/*), or a response to a request of the server's; a GET that opens the server's stream or a DELETE that ends the session, each with an empty body, matches too, since neither calls a tool. Any other method, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded connection, does not match. A blocked route matches when any one message is a tools/call of a tool among tools, or when the body cannot be read for any of those reasons: a blocked MCP route refuses every request on its hosts and paths whose body cannot be read."
+            description: "Narrows a route to MCP JSON-RPC requests (ADR 26-10-27-880 §4): the body, one JSON-RPC 2.0 message or a batch of them. A route matches only when every message is readable and is a tools/call whose params.name is among tools, a protocol method (initialize, ping, tools/list, notifications/*), or a response to a request of the server's; a GET that opens the server's stream or a DELETE that ends the session, each with an empty body, matches too, since neither calls a tool. Any other method, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded connection, does not match."
             properties:
                 tools:
                     description: "Tool names a tools/call may name; a name may end in one `*`. Empty is any tool."
@@ -7081,6 +7900,16 @@ components:
         UpdateSecretBody:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    nullable: true
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    nullable: true
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/UpdateSecretBody.json
@@ -7088,7 +7917,7 @@ components:
                     readOnly: true
                     type: string
                 allowRaw:
-                    description: "Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1); false deletes the raw bindings that stand, absent leaves it as it is."
+                    description: "Let the value itself be bound raw to a discobox, by a person or by a lead under a delegation that passes it on raw; false deletes the raw bindings that stand and stops every delegation passing it on raw, absent leaves it as it is."
                     type: boolean
                 format:
                     description: 'Template the sentinels for this secret are minted from: literal text with {charset:length} tokens, such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62, base32, base64url, and base64. A format set here is kept when the value is replaced; an empty string clears it and reads the shape from the value again. A running sandbox keeps the sentinel already in its environment.'
@@ -7109,7 +7938,7 @@ components:
                     format: int64
                     type: integer
                 routes:
-                    description: Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in must fall on an open one and on no blocked one, since a blocked route refuses every request it matches. Set replaces them; an empty array removes them, and the credential is then sent nowhere. A set that leaves a body place a standing binding names allowed by no route, where the routes it replaces allowed it, is refused (409) naming each such binding, since that binding would never be sent the credential.
+                    description: Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request carrying the credential must match a route in each required list. Set replaces them; an empty array removes them, and the credential is then sent nowhere. A set that leaves a body place a standing binding names allowed by no route, where the routes it replaces allowed it, is refused (409) naming each such binding, since that binding would never be sent the credential.
                     items:
                         $ref: '#/components/schemas/SecretRouteInput'
                     nullable: true
@@ -7317,6 +8146,9 @@ components:
                 sentinelWebSocket:
                     description: "The agent takes a sentinel route's WebSocket block, and its proxy swaps a sentinel at the message places it names. Declared on every report; an agent from before message places sends none, and is sent no route with a WebSocket block."
                     type: boolean
+                sentinelStrictMethods:
+                    description: The pool proxy requires readable overrides for method-scoped POST routes.
+                    type: boolean
                 sentinelFormPlaces:
                     description: "The agent takes a sentinel route's body places that name a form field (form:NAME), and its proxy swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from before form places sends none, and is sent its body routes without them."
                     type: boolean
@@ -7340,6 +8172,9 @@ components:
                     type: boolean
                 poolSyncListAge:
                     description: "The agent takes a pool-sync's knownPoolsAgeMs, and spares what was made on its host after the control plane read the pool set. Declared on every report; an agent from before it sends none, and is sent the bare set."
+                    type: boolean
+                usageRoutes:
+                    description: "The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on them. Declared on every report; an agent from before it sends none, and is sent no usage routes."
                     type: boolean
             required:
                 - ready
@@ -7420,7 +8255,10 @@ components:
                 pool fetching a remote into its cache; materializing_source reports the sandbox
                 checking out a source. Both Git phases carry clone progress. waiting_for_agent
                 reports the sandbox coming up: its agent starting, and after its sources are
-                checked out, the sandbox finishing its own provisioning.
+                checked out, the sandbox finishing its own provisioning. waiting_for_snapshot is a
+                sandbox whose own egress restricts it, which is not made until its pool has built
+                its plan's snapshot, so its features are never provisioned under that restriction;
+                reason says why it waits.
             enum:
                 - pulling_image
                 - preparing_volumes
@@ -7429,6 +8267,7 @@ components:
                 - creating_container
                 - starting_container
                 - waiting_for_agent
+                - waiting_for_snapshot
             type: string
         SandboxProvisionProgress:
             additionalProperties: false
@@ -7447,6 +8286,9 @@ components:
                     $ref: '#/components/schemas/SandboxPullProgress'
                 clone:
                     $ref: '#/components/schemas/SandboxCloneProgress'
+                reason:
+                    description: Why the sandbox waits, for a person to read, when phase is waiting_for_snapshot.
+                    type: string
             required:
                 - phase
             type: object
@@ -7539,11 +8381,11 @@ components:
             description: One thing a pool's agent checked of its own host, as of one status report.
             properties:
                 type:
-                    description: "What was checked: disk, the free space on the disk the pool's data is on, which holds the pool unschedulable while nearly full; or host, whether the host can write its disk, which fails the pool and has it repaired."
+                    description: "What was checked: disk, the free space on the disk the pool's data is on, which holds the pool unschedulable while nearly full; host, whether the host can write its disk, which fails the pool and has it repaired; or gitCache, whether the pool's Git cache keeps its refs packed, which reports the pool impaired while it keeps failing to and still lets it take sandboxes."
                     maxLength: 64
                     type: string
                 status:
-                    description: "ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for a nearly full disk; or failed, for a host that cannot write."
+                    description: "ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for a nearly full disk; failed, for a host that cannot write; or impaired, for a part of the pool working worse than it should, such as a Git cache that keeps failing to pack, which does not keep the pool from scheduling either."
                     maxLength: 32
                     type: string
                 message:
@@ -7648,6 +8490,7 @@ components:
                 - creating_container
                 - starting_container
                 - waiting_for_agent
+                - waiting_for_snapshot
             type: string
         PoolSandboxProgress:
             additionalProperties: false
@@ -7765,6 +8608,9 @@ components:
                     type: string
                 snapshot:
                     description: The key of the snapshot it was made from, when from is snapshot.
+                    type: string
+                reason:
+                    description: Why it was not made from its plan's snapshot, when from is base and the sandbox's own egress restricts it. Absent otherwise.
                     type: string
             required:
                 - from
@@ -8986,7 +9832,7 @@ paths:
     /projects/{projectId}/events:
         get:
             description: |-
-                The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent when a sandbox is created or deleted, and when its existence, its power state, its display state, the state of the program in its primary session, its tags, its name, the requests it waits on a person for, the refused credentials shown on it or the harness change it offers change; its data is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
+                The project's sandbox changes as server-sent events. Each event carries a complete SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on create and update, and remove them on delete. An event is sent when any of those fields change, including the requests the sandbox waits on a person for, the refused credentials shown on it and the harness change it offers. A sandbox allowed to call the API reads its whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 
                 Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in the order the changes committed, and reset. With no cursor the stream begins with the latest event of every sandbox in the project - its current state - and goes on with each change. With a cursor it sends every event after it. When retention has removed an event after the cursor, or the cursor is past every event there is, it sends a reset, with no id, and then the current state: the client drops what it holds and takes what follows as the truth. The current state always ends with an event with only an id, where the stream stands, so a client knows it has all arrived (ADR 26-11-01-560); while the project is quiet and the stream stands past the last event it sent, it sends one too. Such an event moves the client's cursor and dispatches nothing.
 
@@ -9027,6 +9873,69 @@ paths:
             summary: Stream the project's sandbox state changes.
             tags:
                 - Sandboxes
+    /projects/{projectId}/sandboxes/{sandboxId}/skills:
+        get:
+            operationId: get-sandbox-skills
+            summary: List a sandbox's skills.
+            tags: [Sandboxes]
+            parameters:
+                - in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                200:
+                    description: Skills inventory and revision state.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxSkillsInventory'
+                default:
+                    description: Error response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+        post:
+            operationId: mutate-sandbox-skills
+            summary: Publish a change to a sandbox's managed skills.
+            tags: [Sandboxes]
+            parameters:
+                - in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxSkillMutation'
+            responses:
+                200:
+                    description: Skills inventory and revision state.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxSkillsInventory'
+                default:
+                    description: Error response.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
     /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes:
         get:
             operationId: get-sandbox-harness-config-changes
@@ -9717,6 +10626,42 @@ paths:
             summary: Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts
             tags:
                 - Pools
+    /pool-agent/{poolId}/runtime-intent:
+        get:
+            operationId: get-pool-sandbox-runtime-intent
+            summary: Read pending runtime changes for a hosted sandbox.
+            tags: [Pools]
+            parameters:
+                - in: path
+                  name: poolId
+                  required: true
+                  schema:
+                    type: string
+                - in: query
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+                - in: query
+                  name: knownRevision
+                  schema:
+                    type: integer
+                    format: int64
+            responses:
+                304:
+                    description: The pool already holds the desired revision.
+                200:
+                    description: Desired skills and work-source resets. Skills revision zero carries no publication.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PoolSandboxRuntimeIntent'
+                default:
+                    description: Error response.
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
     /pool-agent/{poolId}/sandbox-start-authorization:
         get:
             operationId: authorize-pool-sandbox-start
@@ -11172,6 +12117,21 @@ paths:
                   schema:
                     type: string
                   description: Only list sandboxes led by this sandbox ID
+                - description: |-
+                    How much of each sandbox's agent report to serve. full (the default) serves
+                    runtime.agentStatus as the sandbox's agent reported it. summary serves the same
+                    sandboxes, in the same order, with runtime.agentStatus and
+                    runtime.agentStatusObservedAt left out and runtime.agentSummary in their place;
+                    the single-sandbox GET serves the full report.
+                  in: query
+                  name: view
+                  required: false
+                  schema:
+                    default: full
+                    enum:
+                        - full
+                        - summary
+                    type: string
             responses:
                 200:
                     content:
@@ -11520,6 +12480,79 @@ paths:
             summary: Complete a sandbox source push
             tags:
                 - Sandboxes
+    /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset:
+        get:
+            operationId: get-sandbox-source-reset
+            summary: Read a sandbox source's reset state.
+            tags: [Sandboxes]
+            parameters:
+                - in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+                - in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                200:
+                    description: Desired and applied reset revisions.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxSourceResetStatus'
+                default:
+                    description: Error response.
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+        post:
+            operationId: post-sandbox-source-reset
+            summary: Reset a materialized source to a published commit.
+            tags: [Sandboxes]
+            parameters:
+                - in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+                - in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxSourceResetRequest'
+            responses:
+                200:
+                    description: Desired and applied reset revisions.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxSourceResetStatus'
+                default:
+                    description: Error response.
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
     /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull:
         post:
             operationId: pull-sandbox-source
@@ -11618,7 +12651,7 @@ paths:
     /projects/{projectId}/sandboxes/{sandboxId}/repair:
         post:
             operationId: repair-sandbox
-            description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it. Conflicts if the sandbox is archived or being deleted.
+            description: Rebuild the sandbox in place, on its harness config's current image, and start it. The container and disposable runtime state are torn down, the container is recreated against the durable data that was kept, and a start is issued - one operation for the archive-unarchive-start sequence. The rebuild always lands on the image the harness config resolves to now, so a repair is an upgrade as well; unlike upgrade, having nothing newer to move to is not an error here. Recording the repair intent also clears a settled failure, so this is the way out of an error state. The rebuild is driven in the request; a request that dies leaves the intent recorded and the rebuild converging in the background, stopped, starting on first use. A sandbox still owed its client's source delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it. Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is waiting for its pool to come back after a restart or handover, which it goes on doing in the background.
             parameters:
                 - description: Project ID
                   in: path
@@ -12064,6 +13097,76 @@ paths:
                                 $ref: '#/components/schemas/ErrorResponse'
                     description: Error response.
             summary: Run a sandbox's failed provisioning again, in place.
+            tags:
+                - Sandbox Status
+            x-sandbox-agent: true
+    /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs:
+        get:
+            description: |-
+                Streams the sandbox's provisioning log as server-sent events, every item's or the named items', their lines merged in time order. The first event is a status event, the sandbox's provisioning as it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log - item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote itself (where a run or a step starts, and how a step ended); and text. A line written before the sandbox stamped its logs has only item and text. Without follow the stream ends once the lines asked for are sent. With follow it stays open, sending each new line as it is written and a status event each time the provisioning changes, until the client leaves; it does not end when provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
+
+                The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox, the values of URL query and fragment parameters named like a credential (token, sig, signature, key, secret, password, auth, and their common spellings), a URL's password, and a user name long enough to be a token given in a password's place are replaced with REDACTED. That is best effort: a credential printed any other way is served as it was, so the log is not safe to share.
+
+                It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is not running, which this never starts: starting it would begin a new run. Its last reported provisioning is in its status.
+            operationId: stream-sandbox-provision-logs
+            parameters:
+                - description: Project that owns the sandbox.
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - description: Sandbox resource ID.
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+                - description: An item to read, the name of a feature the sandbox provisions. Repeat it to read several. None reads every item, and when following, each item the sandbox comes to provision.
+                  explode: true
+                  in: query
+                  name: item
+                  required: false
+                  schema:
+                    items:
+                        type: string
+                    type: array
+                - description: How many lines to send from the end of what is selected, before following, at most 10000. 0 sends every line kept.
+                  in: query
+                  name: tail
+                  required: false
+                  schema:
+                    default: 200
+                    maximum: 10000
+                    minimum: 0
+                    type: integer
+                - description: Only the lines of this provisioning run. Without it, every run the sandbox kept.
+                  in: query
+                  name: run
+                  required: false
+                  schema:
+                    minimum: 1
+                    type: integer
+                - description: Keep the stream open and send new lines and status as they come.
+                  in: query
+                  name: follow
+                  required: false
+                  schema:
+                    type: boolean
+            responses:
+                200:
+                    content:
+                        text/event-stream:
+                            schema:
+                                type: string
+                    description: Server-sent status and log line events.
+                default:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: Error response.
+            summary: Stream a sandbox's provisioning log.
             tags:
                 - Sandbox Status
             x-sandbox-agent: true
@@ -13550,7 +14653,7 @@ paths:
     /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings:
         post:
             operationId: create-sandbox-secret-binding
-            summary: Grant sentinel use of a secret to a led discobox
+            summary: Grant use of a secret to a led discobox
             tags: [Secrets]
             parameters:
                 - in: path
@@ -14638,6 +15741,168 @@ paths:
             summary: Describe this server
             tags:
                 - Server
+    /oidc-issuers:
+        get:
+            operationId: list-oidc-issuers
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListOIDCIssuersBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List trusted OIDCIssuers
+            tags:
+                - OIDC
+        post:
+            operationId: create-oidc-issuer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateOIDCIssuerBody'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OIDCIssuer'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Create an OIDCIssuer
+            tags:
+                - OIDC
+    /oidc-issuers/{issuerId}:
+        put:
+            operationId: update-oidc-issuer
+            parameters:
+                - in: path
+                  name: issuerId
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/UpdateOIDCIssuerBody'
+            responses:
+                200:
+                    description: Updated issuer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OIDCIssuer'
+                default:
+                    description: Error
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+            summary: Replace trust settings for an existing OIDC issuer
+            tags:
+                - OIDC
+        delete:
+            operationId: delete-oidc-issuer
+            parameters:
+                - description: OIDCIssuer ID
+                  in: path
+                  name: issuerId
+                  required: true
+                  schema:
+                    description: OIDCIssuer ID
+                    type: string
+            responses:
+                204:
+                    description: No Content
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Remove an OIDCIssuer
+            tags:
+                - OIDC
+    /oidc-rules:
+        get:
+            operationId: list-oidc-rules
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListOIDCRulesBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List trusted OIDCRules
+            tags:
+                - OIDC
+        post:
+            operationId: create-oidc-rule
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateOIDCRuleBody'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OIDCRule'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Create an OIDCRule
+            tags:
+                - OIDC
+    /oidc-rules/{ruleId}:
+        delete:
+            operationId: delete-oidc-rule
+            parameters:
+                - description: OIDCRule ID
+                  in: path
+                  name: ruleId
+                  required: true
+                  schema:
+                    description: OIDCRule ID
+                    type: string
+            responses:
+                204:
+                    description: No Content
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Remove an OIDCRule
+            tags:
+                - OIDC
     /peers:
         get:
             operationId: list-peers

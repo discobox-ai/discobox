@@ -36,8 +36,10 @@ func TestDevelopmentImageBuildE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	baseDir := filepath.Join(repoRoot, "server", "providers", "dockerworker", "sandbox-image")
-	if _, err := os.Stat(filepath.Join(baseDir, "Dockerfile")); err != nil {
+	// The base builds from the repository-root context, as every image on the
+	// Ubuntu pin does: its apt setup is a bind mount of scripts/ubuntu-apt.
+	baseDockerfile := filepath.Join("server", "providers", "dockerworker", "sandbox-image", "Dockerfile")
+	if _, err := os.Stat(filepath.Join(repoRoot, baseDockerfile)); err != nil {
 		t.Fatalf("repo root %s does not contain the sandbox base image's Dockerfile: %v", repoRoot, err)
 	}
 
@@ -71,8 +73,8 @@ func TestDevelopmentImageBuildE2E(t *testing.T) {
 	sync, err := dockerworker.NewDevelopmentImageSynchronizer([]devimage.Image{{
 		Reference: reference,
 		Build: &devimage.BuildSpec{
-			Dockerfile: "Dockerfile",
-			Context:    baseDir,
+			Dockerfile: filepath.ToSlash(baseDockerfile),
+			Context:    repoRoot,
 			Platform:   "linux/amd64",
 		},
 	}}, nil)

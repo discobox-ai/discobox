@@ -58,6 +58,13 @@
   own read answered before the delete put the row back for up to a minute;
   a delete now drops the row and marks it, so it is read again to its 404.
 
+- **A test's console data source takes `t.Context()`.** `newAPIDataSource`
+  starts the event follower on the first listing, and it lives as long as the
+  context it was given: one given `context.Background()` keeps redialing its
+  closed fake server for the rest of the run, and fails whichever later test's
+  fake server is handed the same port with an unexpected `GET .../events`
+  (#2374). `TestMain` fails the package when a follower outlives the tests.
+
 - **A data-source call that changes a box marks it (`changedBox`).** The
   window reads the listing right after an action and takes that read as the
   server's word on it (`settleArchives`, the poll's follow-up). With the
@@ -73,8 +80,24 @@
   escaped while another of the same text was not.
 
 - **A read of the agent's git status that fails to decode is silent.**
-  `agentGitSourceStatus` treats it as no report and draws `-`, without the
-  newer-server explanation. So a field or enum value the agent adds blanks
-  every older CLI's git columns; see sandbox-agent/REVIEW.md ("Add a field or
-  enum value to the git status only with its cost named"). Making this read
-  tolerant is what lifts that cost.
+  CLIs before the summary listing decoded it with the strict generated type
+  and drew `-` on a failure, without the newer-server explanation, so a field
+  or enum value the agent adds blanks those CLIs' git columns; see
+  sandbox-agent/REVIEW.md ("Add a field or enum value to the git status only
+  with its cost named"). This client reads it through
+  `pkg/agentsummary` (`sandboxGitStatus`), whose local struct tolerates a new
+  field; keep it that way, and never swap the generated type back in.
+
+- **A test that takes a write still pending after a timeout as blocked checks
+  it stayed blocked.** `fillAttachInput` calls a write blocked once it has run
+  200ms, but under `-race` on a loaded runner it can be merely slow, or the
+  kernel can take more bytes for a peer that never reads, and finish while
+  the test asserts on a backed-up end. An attach keepalive then judged an
+  idle end and called the never-reading server dead (#2387). Check the
+  returned write is still pending once the window ends, and try again on a
+  fresh connection when it is not, failing on a write that ended in an error.
+  A longer timeout is no fix: it still cannot tell a slow write from a blocked
+  one, so it only makes the slip rarer and every run slower. A window that
+  needs the write held for seconds cannot be had on Windows, which keeps
+  taking loopback bytes; such a test skips there rather than pass without
+  testing anything.

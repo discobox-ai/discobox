@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // statusLine is one line of "what is happening right now" on a stream that is
@@ -64,7 +66,21 @@ type statusLine struct {
 	// but nothing is drawn until it does. See suspend.
 	suspended bool
 	stop      chan struct{}
+	// detail is the rows drawn under the line on a terminal: the items a
+	// wait on provisioning waits for, and the last lines of their log (ADR
+	// 26-11-25-752 §7), each cut to the terminal's width as it is drawn, so
+	// a resize is drawn at the new width. rows is how many rows are drawn
+	// now, the line's own included, so erasing takes every one of them back
+	// down: a row is never wider than the terminal, or it would wrap onto
+	// one erase does not count.
+	detail []string
+	rows   int
 }
+
+// maxStatusDetail bounds the rows drawn under a status line, and a terminal
+// too short for them gets fewer: the block is redrawn in place, and a row
+// scrolled off the top could not be erased.
+const maxStatusDetail = 10
 
 // The spinner is the braille cycle, in the window's own gold, and the text is
 // the amber the window paints its busy line in (`tui.colWarn`). Held as
@@ -111,7 +127,9 @@ func (l *statusLine) set(text string) {
 	if l.done {
 		return
 	}
-	text = oneLine(text, l.textWidth())
+	// Folded to one line here and cut to the terminal's width as it is
+	// drawn, at the width it has then.
+	text = oneLine(text, 0)
 	if !l.tty {
 		// A phase still under way is reported again on the server's heartbeat
 		// (pkg/requestprogress); a log gets each phase once, and again only
@@ -140,31 +158,91 @@ func (l *statusLine) set(text string) {
 // width would let a line that exactly fits the row spill onto the next one once
 // the spinner was prepended, and \r\x1b[K cannot erase a row the cursor has
 // already left.
-func (l *statusLine) textWidth() int {
-	width := terminalWidth(l.out)
+func (l *statusLine) textWidth(width int) int {
 	if width <= 0 || !l.tty {
 		return width
 	}
-	return width - runeLen(statusSpinnerFrames[0]) - 1
+	return max(width-lipgloss.Width(statusSpinnerFrames[0])-1, 1)
 }
 
-// draw writes the current line. The caller holds the mutex.
+// draw writes the current line, and the rows of detail under it. The caller
+// holds the mutex.
 //
 // Erase before writing rather than after: a shorter line must not leave the
 // tail of a longer one behind it.
+//
+// A terminal whose width is unknown gets the line alone: a row of detail
+// that cannot be cut to the width may wrap, and erase would leave what
+// wrapped behind.
 func (l *statusLine) draw() {
-	fmt.Fprintf(l.out, "\r\x1b[K%s", l.render())
-	l.shown = true
+	if l.rows > 1 {
+		l.erase()
+	}
+	width := terminalWidth(l.out)
+	var block strings.Builder
+	block.WriteString("\r\x1b[K")
+	block.WriteString(l.render(oneLine(l.text, l.textWidth(width))))
+	rows := 1
+	if width > 0 {
+		for _, row := range l.detail {
+			block.WriteString("\n\r\x1b[K")
+			block.WriteString(oneLineKeepingIndent(row, width))
+			rows++
+		}
+	}
+	fmt.Fprint(l.out, block.String())
+	l.shown, l.rows = true, rows
 }
 
-// erase takes the row back down, leaving the cursor at the start of it. The
-// caller holds the mutex.
+// erase takes the rows back down, leaving the cursor at the start of the
+// first. The caller holds the mutex.
 func (l *statusLine) erase() {
 	if !l.shown {
 		return
 	}
-	fmt.Fprint(l.out, "\r\x1b[K")
-	l.shown = false
+	if l.rows > 1 {
+		fmt.Fprintf(l.out, "\x1b[%dA\r\x1b[J", l.rows-1)
+	} else {
+		fmt.Fprint(l.out, "\r\x1b[K")
+	}
+	l.shown, l.rows = false, 0
+}
+
+// setDetail replaces the rows drawn under the line, on a terminal; off one
+// there are none, so a script's stream gets the line's reports alone. Each
+// row is one row of the terminal, and what is drawn is bounded by
+// maxStatusDetail and the terminal's height. The rows are text a discobox
+// may have written: the caller escapes them.
+func (l *statusLine) setDetail(rows []string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.done || !l.tty {
+		return
+	}
+	limit := maxStatusDetail
+	if height := terminalHeight(l.out); height > 0 {
+		limit = min(limit, height-2)
+	}
+	if len(rows) > limit {
+		rows = rows[len(rows)-max(limit, 0):]
+	}
+	l.detail = slices.Clone(rows)
+	if l.shown && !l.suspended {
+		l.draw()
+	}
+}
+
+// oneLineKeepingIndent is oneLine for a row whose leading spaces are part of
+// how it is drawn, as long as the width leaves room for them.
+func oneLineKeepingIndent(text string, width int) string {
+	indent := len(text) - len(strings.TrimLeft(text, " "))
+	if width > 0 && indent >= width-1 {
+		return oneLine(text, width)
+	}
+	return strings.Repeat(" ", indent) + oneLine(text, width-indent)
 }
 
 // print writes a line that stays, above the one being rewritten in place: the
@@ -175,16 +253,23 @@ func (l *statusLine) erase() {
 // narrated. Writing to the stream directly instead writes into the row this
 // line owns, and the result is the report with the spinner glued to the front
 // of it — "⠧ preparing sourcesource x: /home/ada/src/x".
+//
+// Once the line is cleared it prints nothing: the caller has taken the
+// stream back, and a late report from a narration still winding down would
+// land in whatever it draws next.
 func (l *statusLine) print(format string, args ...any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.done {
+		return
+	}
 	text := fmt.Sprintf(format, args...)
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
 	l.erase()
 	fmt.Fprint(l.out, text)
-	if l.done || l.suspended || !l.tty || l.text == "" {
+	if l.suspended || !l.tty || l.text == "" {
 		return
 	}
 	l.draw()
@@ -225,15 +310,15 @@ func (l *statusLine) resume() {
 	l.startSpinner()
 }
 
-// render is the styled line, or the plain text where there is nothing to style
-// it with. The caller holds the mutex.
-func (l *statusLine) render() string {
+// render is the styled line saying text, or the plain text where there is
+// nothing to style it with. The caller holds the mutex.
+func (l *statusLine) render(text string) string {
 	spinner := statusSpinnerFrames[l.frame%len(statusSpinnerFrames)]
 	if !l.color {
-		return spinner + " " + l.text
+		return spinner + " " + text
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(statusSpinnerColor)).Render(spinner) +
-		" " + lipgloss.NewStyle().Foreground(lipgloss.Color(statusTextColor)).Render(l.text)
+		" " + lipgloss.NewStyle().Foreground(lipgloss.Color(statusTextColor)).Render(text)
 }
 
 // startSpinner begins advancing the glyph, once. The caller holds the mutex.
@@ -292,15 +377,14 @@ func oneLine(text string, width int) string {
 	}
 	// One column short of the width: writing the last cell of a row leaves the
 	// cursor there or on the next row depending on the terminal, and a status
-	// line cannot afford to be unsure which row it is on.
-	limit := width - 1
-	if limit < 8 {
-		limit = 8
+	// line cannot afford to be unsure which row it is on. Counted in cells,
+	// not runes: a wide rune (CJK, most emoji) is two of them, and a row cut
+	// by runes would wrap.
+	limit := max(width-1, 1)
+	if lipgloss.Width(text) <= limit {
+		return text
 	}
-	if runes := []rune(text); len(runes) > limit {
-		return string(runes[:limit-1]) + "…"
-	}
-	return text
+	return ansi.Truncate(text, limit, "…")
 }
 
 // clear takes the line back down and stops the status line from drawing again.

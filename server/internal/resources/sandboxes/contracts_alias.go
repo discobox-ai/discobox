@@ -27,8 +27,10 @@ type HTTPClientLease = transport.HTTPClientLease
 type PoolRuntime = contract.PoolRuntime
 type PoolManager = contract.PoolManager
 type ImageUnavailableError = contract.ImageUnavailableError
+type SnapshotPendingError = contract.SnapshotPendingError
 type PowerDownReason = contract.PowerDownReason
 type Wake = contract.Wake
+type PoolComingBack = contract.PoolComingBack
 
 var ErrNotFound = contract.ErrNotFound
 var ErrAlreadyExists = contract.ErrAlreadyExists
@@ -43,6 +45,7 @@ const PowerDownExit = contract.PowerDownExit
 const PowerDownBlocked = contract.PowerDownBlocked
 
 var ErrImageUnavailable = contract.ErrImageUnavailable
+var ErrSnapshotPending = contract.ErrSnapshotPending
 var ErrNotRunning = contract.ErrNotRunning
 var ErrAlreadyRunning = contract.ErrAlreadyRunning
 var StatusCreated = contract.StatusCreated

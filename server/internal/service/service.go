@@ -12,7 +12,9 @@ import (
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -20,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
 	"github.com/discobox-ai/discobox/server/internal/resources/harnessconfigs"
 	resourcejobs "github.com/discobox-ai/discobox/server/internal/resources/jobs"
+	"github.com/discobox-ai/discobox/server/internal/resources/oidc"
 	"github.com/discobox-ai/discobox/server/internal/resources/peers"
 	"github.com/discobox-ai/discobox/server/internal/resources/pools"
 	"github.com/discobox-ai/discobox/server/internal/resources/projects"
@@ -54,6 +57,7 @@ type Service struct {
 	services.SkillsSourceService
 	services.GatewayService
 	services.PeerService
+	services.OIDCService
 
 	store            *store.Store
 	engine           *reconcile.Engine
@@ -61,10 +65,17 @@ type Service struct {
 	jobs             *resourcejobs.Service
 	providerService  *providers.Service
 	poolControlPlane *pools.ControlPlane
+	pools            *pools.Service
 	harnessConfigs   *harnessconfigs.Service
 	secrets          *secrets.Service
 	assets           *assets.Service
+	oidcAuth         *auth.OIDCAuthenticator
 	gateways         *gateways.Service
+
+	// stopWatchingProviders ends the loop that resolves the provider
+	// instances other servers create (watchProviderInstances), and waits for
+	// it, so no provider is built after Stop closes them.
+	stopWatchingProviders func()
 }
 
 type Options struct {
@@ -86,11 +97,14 @@ type Options struct {
 	// each its pool's: for backends that cannot be dialed inward, and remote
 	// pools reached over a control-plane channel (ADR 26-10-30-875).
 	ControlPlaneStreams *carrierhub.Hub
-	// ListenEndpoints are the endpoints the server listens on; providers that
-	// dial the control plane inward derive their address from them. Empty means
+	// ListenEndpoints are the endpoints the server listens on; the default
+	// libkrun pool is seeded with the server's socket from them. Empty means
 	// the local IPC endpoint an unconfigured server binds, which is the same
 	// rule config applies.
 	ListenEndpoints []string
+	// Cluster is this server among those sharing the database (ADR
+	// 26-12-08-417). Required.
+	Cluster *cluster.Member
 	// ServerDefaults are the provider settings the server configures rather
 	// than any one provider instance: the sandbox base image and bundle
 	// overrides, and the host daemon's image retention window.
@@ -113,6 +127,15 @@ type Options struct {
 	// a sandbox is started with. Empty when the server does not listen on iroh,
 	// where that address would reach nothing; sandboxes then get none.
 	ServerPeerID string
+	// PeerRevoked is called once an enrolled peer is revoked, for the iroh
+	// admission gate to end the requests it holds open
+	// (irohd.Admission.Recheck). Nil when the server does not listen on
+	// iroh, where no peer holds anything open.
+	PeerRevoked func()
+	// SSHKeyRevoked is called once a project's SSH key is deleted, for the
+	// SSH server to end the connections it admitted (sshd.Grants.Recheck).
+	// Required: every server serves SSH.
+	SSHKeyRevoked func()
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
@@ -121,7 +144,10 @@ type Options struct {
 	ProviderEndpoints sandbox.EndpointPolicy
 }
 
-func New(store *store.Store, engine *reconcile.Engine, options Options) *Service {
+func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Options) *Service {
+	if options.Cluster == nil {
+		panic("service: a cluster member is required")
+	}
 	if len(options.ListenEndpoints) == 0 {
 		options.ListenEndpoints = []string{endpoint.DefaultEndpoint()}
 	}
@@ -132,7 +158,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	providerregistry.RegisterBuiltInSandboxProviderFactories(manager, poolControlPlane, providerregistry.FactoryOptions{
 		DevelopmentImageSync: options.DevelopmentImageSync,
 		ControlPlaneStreams:  options.ControlPlaneStreams,
-		ListenEndpoints:      options.ListenEndpoints,
+		Cluster:              options.Cluster,
 		ServerDefaults:       options.ServerDefaults,
 		WSLCCommand:          options.WSLCCommand,
 	})
@@ -152,7 +178,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	harnessConfigService.SetDirtier(engine)
 	// One service answers both: host trust is the credential broker's act
 	// about a different thing (ADR 0149), and shares its pool-ownership check.
-	secretService := secrets.NewService(store)
+	secretService := secrets.NewService(store, options.Cluster)
 	// A create's bindings are prepared by the credential broker, which holds
 	// a discobox giving them to what it was delegated (ADR 26-10-27-880 §3).
 	sandboxService.SetSecrets(secretService)
@@ -199,7 +225,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	sandboxService.SetReleaseBundles(assetService)
 	poolControlPlane.SetPoolBoxes(assetService)
 	assetService.OnReleaseMoved(func(ctx context.Context) {
-		reconcileEveryPool(ctx, store, poolControlPlane, "a release bundle moved")
+		reconcileEveryPool(ctx, store, poolControlPlane.SchedulePoolReconciliation, "a release bundle moved")
 		if err := sandboxService.UpgradeReleaseSandboxes(ctx); err != nil {
 			slog.WarnContext(ctx, "a release bundle moved but the sandbox upgrade sweep failed", "error", err)
 		}
@@ -211,6 +237,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	// The server configuration file's gateways (ADR 26-10-17-271), which
 	// follow the default project when it moves.
 	gatewayService := gateways.NewService(store, sandboxService, options.ConfiguredGateways, DefaultUserID)
+	oidcAuth := &auth.OIDCAuthenticator{Store: oidcStore}
 	return &Service{
 		ProjectService:                 projects.NewService(store, providerService, poolService, harnessConfigService, sandboxService, gatewayService),
 		HarnessConfigService:           harnessConfigService,
@@ -220,10 +247,12 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		JobService:                     jobsService,
 		SecretService:                  secretService,
 		HostTrustService:               secretService,
-		SSHKeyService:                  sshkeys.NewService(store),
+		SSHKeyService:                  sshkeys.NewService(store, options.SSHKeyRevoked),
 		SkillsSourceService:            skillssources.NewService(store),
 		GatewayService:                 gatewayService,
-		PeerService:                    peers.NewService(store),
+		PeerService:                    peers.NewService(store, options.PeerRevoked),
+		OIDCService:                    &oidc.Service{Store: oidcStore, Authenticator: oidcAuth},
+		oidcAuth:                       oidcAuth,
 
 		jobs:            jobsService,
 		providerService: providerService,
@@ -232,6 +261,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		engine:           engine,
 		options:          options,
 		poolControlPlane: poolControlPlane,
+		pools:            poolService,
 		harnessConfigs:   harnessConfigService,
 		secrets:          secretService,
 		assets:           assetService,
@@ -250,14 +280,21 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.registerReconcilers(); err != nil {
 		return err
 	}
-	if err := s.store.BeginPoolHealthChecks(ctx); err != nil {
-		return err
-	}
-	// The pools to wait on before the server reports ready (ADR
-	// 26-11-14-624): every one registered before this start, fixed now, after
-	// their health checks began and before anything reconciles one.
-	if err := s.poolControlPlane.Upgrades().Begin(ctx); err != nil {
-		return fmt.Errorf("list the pools to upgrade: %w", err)
+	// A server joining others that are already running leaves the pools'
+	// health as they see it, and waits on no pool upgrade: the pools have a
+	// control plane, which is the running servers, and which of the servers
+	// reconciles a pool is the engine's choice (ADR 26-12-08-417 §4). A
+	// server that starts alone is the whole control plane coming back.
+	if !s.options.Cluster.OthersLiveAtJoin() {
+		if err := s.store.BeginPoolHealthChecks(ctx); err != nil {
+			return err
+		}
+		// The pools to wait on before the server reports ready (ADR
+		// 26-11-14-624): every one registered before this start, fixed now,
+		// after their health checks began and before anything reconciles one.
+		if err := s.poolControlPlane.Upgrades().Begin(ctx); err != nil {
+			return fmt.Errorf("list the pools to upgrade: %w", err)
+		}
 	}
 	// Before anything resolves or mints a sentinel for one: a secret of the
 	// retired exchange type becomes a token secret sent nowhere. It is here
@@ -291,10 +328,16 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	// Every pool reconciles once in this run, so a restart with no release
 	// move settles its pools without waiting for the drift scan, and the
-	// upgrade watch has a reconcile from this run to go on.
-	reconcileEveryPool(ctx, s.store, s.poolControlPlane, "the server started")
+	// upgrade watch has a reconcile from this run to go on. The mark is
+	// eligible at once even for a pool backing off from a failure the last
+	// run recorded, so health has this run's error for it within seconds
+	// (ADR 26-12-08-903).
+	reconcileEveryPool(ctx, s.store, s.poolControlPlane.SchedulePoolStartupPass, "the server started")
 	s.assets.Start(ctx)
 	s.StartPinningUndelivered(ctx)
+	// The machine under every local pool VM, which only the server can read
+	// (ADR 26-12-02-595). It ends with ctx, as the server does.
+	go s.pools.WatchHostMemory(ctx)
 	if err := s.EnsureExistingSandboxProviderInstances(ctx); err != nil {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
@@ -302,6 +345,7 @@ func (s *Service) Start(ctx context.Context) error {
 		_ = s.assets.Stop(stopCtx)
 		return err
 	}
+	s.watchProviderInstances(ctx)
 	return nil
 }
 
@@ -325,6 +369,9 @@ func (s *Service) Stop(ctx context.Context) error {
 	var err error
 	if s.engine != nil {
 		err = s.engine.Stop(ctx)
+	}
+	if s.stopWatchingProviders != nil {
+		s.stopWatchingProviders()
 	}
 	err = errors.Join(err, s.assets.Stop(ctx), s.secrets.Stop(ctx))
 	s.SandboxProviderManager().Shutdown()
@@ -376,14 +423,19 @@ func (s *Service) PoolsUpgrading(ctx context.Context) services.PoolUpgrades {
 	return count
 }
 
+// OIDCAuthenticator shares the issuer key cache with the OIDC resource.
+func (s *Service) OIDCAuthenticator() *auth.OIDCAuthenticator { return s.oidcAuth }
+
 // Assets is the asset API's service, which only a pool reaches.
 func (s *Service) Assets() *assets.Service { return s.assets }
 
-// reconcileEveryPool marks every pool for a reconcile, which provisions a
-// pool's box again in place when its bundles moved (ADR 26-10-24-953 §5).
+// reconcileEveryPool marks every pool for a reconcile with mark, which
+// provisions a pool's box again in place when its bundles moved (ADR
+// 26-10-24-953 §5). A server start marks so as to cut a failure backoff; a
+// moved bundle marks as drift, which does not (ADR 26-12-08-903 §3).
 // why says what asked for it, in the warnings when a pool is not marked; the
 // drift scan marks it later in any case.
-func reconcileEveryPool(ctx context.Context, store *store.Store, pools *pools.ControlPlane, why string) {
+func reconcileEveryPool(ctx context.Context, store *store.Store, mark func(ctx context.Context, projectID, poolID string) error, why string) {
 	projects, err := store.ListProjects(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, why+" but pools were not reconciled", "error", err)
@@ -396,7 +448,7 @@ func reconcileEveryPool(ctx context.Context, store *store.Store, pools *pools.Co
 			continue
 		}
 		for _, pool := range listed {
-			if err := pools.SchedulePoolReconciliation(ctx, pool.ProjectID, pool.ID); err != nil {
+			if err := mark(ctx, pool.ProjectID, pool.ID); err != nil {
 				slog.WarnContext(ctx, why+" but a pool was not reconciled", "poolId", pool.ID, "error", err)
 			}
 		}

@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **§1 superseded, and §2 narrowed, by**: [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md) — no base layer is required; the server composes the label stack across the platform and harness bundles
+- **§3's `'<prompt>'` argument and §4's mechanism superseded by**: [26-12-01-209](26-12-01-209-a-harness-reads-its-prompt-from-a-file-the-agent-writes.md) — the prompt reaches the harness through a file named by `DISCOBOX_PROMPT_FILE`, never on the typed command line
 - **Date**: 2026-09-02
 - **Supersedes**: [0043](0043-shell-is-an-ordinary-harness-image.md) §2 — an omitted `runCommand` meaning the sandbox's login shell. §1 (`shell` is an ordinary harness image) and §3 (`Configured` is derived from what the image collects) stand unchanged.
 

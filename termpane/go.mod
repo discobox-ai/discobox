@@ -7,7 +7,7 @@ require (
 	github.com/charmbracelet/ultraviolet v0.0.0-20260812204455-68fa937c71be
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/vt v0.0.0-20260713092006-0d683c34c74b
-	github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906
+	github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c
 )
 
 require (

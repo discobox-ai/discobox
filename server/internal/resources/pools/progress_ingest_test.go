@@ -9,6 +9,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -19,9 +20,16 @@ type capturingReporter struct {
 	progress []store.SandboxProgressReport
 	states   []store.SandboxStateReport
 	unread   []string
+	// unreachable is each sandbox row an unreachable report handed on.
+	unreachable []*model.Sandbox
 }
 
 func (c *capturingReporter) SandboxAgentStatusReported(context.Context, string, string, json.RawMessage) error {
+	return nil
+}
+
+func (c *capturingReporter) SandboxAgentUnreachableReported(_ context.Context, sb *model.Sandbox) error {
+	c.unreachable = append(c.unreachable, sb)
 	return nil
 }
 

@@ -5,7 +5,9 @@ package endpoint
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -223,4 +225,62 @@ func groupIDsForTest() string {
 		groups = append(groups, strconv.Itoa(gid))
 	}
 	return strings.Join(groups, " ")
+}
+
+// A runtime directory this user cannot write (left behind root-owned by Docker
+// Desktop's WSL bind-mount helper, #1544) must be named in the launch-lock
+// error with whose it is, not surface as a bare "open …: permission denied".
+func TestLaunchLockInUnwritableDirectoryNamesTheDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any directory")
+	}
+	dir := filepath.Join(t.TempDir(), "discobox")
+	if err := os.Mkdir(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	lock, err := acquireLaunchLock(t.Context(), LaunchOptions{LockPath: filepath.Join(dir, "server.sock.lock")})
+	if err == nil {
+		_ = lock.Release()
+		t.Fatal("acquireLaunchLock() succeeded in a read-only directory")
+	}
+	msg := err.Error()
+	for _, want := range []string{dir + " is not writable", "owned by uid " + strconv.Itoa(os.Getuid()), "chmod u+w " + dir} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("acquireLaunchLock() error = %q, want it to contain %q", msg, want)
+		}
+	}
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("acquireLaunchLock() error = %v, want it to wrap the permission error", err)
+	}
+}
+
+// A lock file this user cannot open in a directory it can write (left by a run
+// as root, say) is named itself: blaming the writable directory would send the
+// user to fix the wrong thing.
+func TestLaunchLockFileNotWritableNamesTheFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes any file")
+	}
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "server.sock.lock")
+	if err := os.WriteFile(lockPath, nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	lock, err := acquireLaunchLock(t.Context(), LaunchOptions{LockPath: lockPath})
+	if err == nil {
+		_ = lock.Release()
+		t.Fatal("acquireLaunchLock() succeeded on a read-only lock file")
+	}
+	msg := err.Error()
+	for _, want := range []string{"lock's file " + lockPath + " is not writable", "chmod u+w " + lockPath} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("acquireLaunchLock() error = %q, want it to contain %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "directory") {
+		t.Fatalf("acquireLaunchLock() error = %q blames the writable directory", msg)
+	}
 }

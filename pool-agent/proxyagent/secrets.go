@@ -21,6 +21,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy"
@@ -60,11 +61,16 @@ type secretsDoc struct {
 	// Gateways are, per sandbox, its project's gateways (ADR 26-10-16-470).
 	// A header value from the server's environment is its variable's name.
 	Gateways map[string][]gateway.Route `json:"gateways,omitempty"`
+	// Usage is, per sandbox, its harness's usage routes (ADR 26-12-01-953
+	// §3): where its model traffic carries a provider's usage, which the
+	// proxy reads each response's tokens on.
+	Usage map[string][]modelusage.Route `json:"usage,omitempty"`
 	// Environment is, per sandbox, each variable a credential is delivered
 	// in and the sentinel delivered there: the sandbox's secret environment
 	// less what its harness reads from a file. The credentials broker answers
 	// the protocol's environment read from it, for a process that started
-	// before a grant (agentcreds.PathEnvironment).
+	// before a grant (agentcreds.PathEnvironment), and a route refusal names
+	// its credential by it (secretResolver.credentialReason).
 	Environment map[string]map[string]string `json:"environment,omitempty"`
 	// Raw are, per sandbox, the sentinels of its raw bindings (ADR
 	// 26-10-27-840): never delivered into the sandbox, and never swapped. Each
@@ -107,7 +113,15 @@ var secretsFileMu sync.Mutex
 // sentinel with no lists was sent nowhere. A document with no version was
 // written before that: one route list a sentinel, and a sentinel with none
 // held to no route at all. readSecretsDoc reads each as its writer meant it.
-const secretsDocVersion = 4
+const secretsDocVersion = 5
+
+// UpgradeStoredPolicies commits the effective policy before the proxy starts.
+// An older reader of the rewritten snapshot cannot recover retired policy.
+func UpgradeStoredPolicies(root layout.Root, projectID, poolID string) error {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
+		return doc.Version < secretsDocVersion && (doc.Version > 0 || len(doc.Clients) > 0 || len(doc.Routes) > 0)
+	})
+}
 
 // UpsertSandboxSentinels registers a sandbox's sentinel set with the proxy by
 // updating SecretsFile, with its raw bindings' sentinels (raw, ADR
@@ -220,6 +234,18 @@ func SetSandboxGateways(root layout.Root, projectID, poolID string, sandboxID st
 	})
 }
 
+// SetSandboxUsage records a sandbox's usage routes for the proxy by updating
+// SecretsFile. None removes the sandbox's entry.
+func SetSandboxUsage(root layout.Root, projectID, poolID string, sandboxID string, routes []modelusage.Route) error {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
+		if len(routes) == 0 {
+			return deleteEntry(doc.Usage, sandboxID)
+		}
+		doc.Usage[sandboxID] = slices.Clone(routes)
+		return true
+	})
+}
+
 // SetSandboxEnvironment records the variables a sandbox's credentials are
 // delivered in, each with its sentinel, by updating SecretsFile. None removes
 // the sandbox's entry.
@@ -250,6 +276,7 @@ func RemoveSandboxPolicy(root layout.Root, projectID, poolID string, sandboxID s
 		removed = deleteEntry(doc.Egress, sandboxID) || removed
 		removed = deleteEntry(doc.Passthrough, sandboxID) || removed
 		removed = deleteEntry(doc.Gateways, sandboxID) || removed
+		removed = deleteEntry(doc.Usage, sandboxID) || removed
 		removed = deleteEntry(doc.Environment, sandboxID) || removed
 		return removed
 	})
@@ -283,6 +310,9 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	}
 	if doc.Gateways == nil {
 		doc.Gateways = map[string][]gateway.Route{}
+	}
+	if doc.Usage == nil {
+		doc.Usage = map[string][]modelusage.Route{}
 	}
 	if doc.Environment == nil {
 		doc.Environment = map[string]map[string]string{}
@@ -318,6 +348,9 @@ type secretsFile struct {
 	BodyRoutes map[string]map[string][]placedRoute `json:"bodyRoutes,omitempty"`
 	// WebSocketRoutes are the WebSocket routes of Routes, the same way.
 	WebSocketRoutes map[string]map[string][]placedRoute `json:"websocketRoutes,omitempty"`
+	// StrictMethodRoutes are kept away from older readers, which accept
+	// unreadable or multipart POST bodies on method-scoped routes.
+	StrictMethodRoutes map[string]map[string][]placedRoute `json:"strictMethodRoutes,omitempty"`
 }
 
 // placedRoute is a body or WebSocket route and where in a sentinel's grants
@@ -342,8 +375,13 @@ func secretsFileOf(doc secretsDoc) secretsFile {
 				for l, list := range grant.Lists {
 					routes := make([]secretroute.Route, 0, len(list))
 					for _, route := range list {
+						if len(list) > 1 && len(route.Hosts) == 0 {
+							continue
+						}
 						aside := &file.BodyRoutes
 						switch {
+						case slices.Contains(route.Methods, http.MethodPost):
+							aside = &file.StrictMethodRoutes
 						case route.WebSocket != nil:
 							aside = &file.WebSocketRoutes
 						case route.Body == nil:
@@ -384,34 +422,59 @@ func WriteResolveContext(root layout.Root, projectID, poolID string, controlPlan
 // or refused (pool-agent/proxyagent/REVIEW.md).
 type secretsDocOnDisk struct {
 	secretsDoc
-	Routes          map[string]map[string]json.RawMessage `json:"routes,omitempty"`
-	BodyRoutes      map[string]map[string][]placedRoute   `json:"bodyRoutes,omitempty"`
-	WebSocketRoutes map[string]map[string][]placedRoute   `json:"websocketRoutes,omitempty"`
+	Routes             map[string]map[string]json.RawMessage        `json:"routes,omitempty"`
+	BodyRoutes         map[string]map[string][]persistedPlacedRoute `json:"bodyRoutes,omitempty"`
+	WebSocketRoutes    map[string]map[string][]persistedPlacedRoute `json:"websocketRoutes,omitempty"`
+	StrictMethodRoutes map[string]map[string][]persistedPlacedRoute `json:"strictMethodRoutes,omitempty"`
 }
 
-// heldList is one route list as the proxy holds a sentinel to it, every route
-// normalized. A route that does not normalize — the control plane validates
-// every route it writes, so this is a pool newer or older than what wrote it —
-// fails closed rather than being dropped open: an open one is left out, which
-// allows less, and a blocked one makes the list secretroute.RefusingList,
-// since dropping it would allow what it was a carve-out from and no narrower
-// block can be told to cover what an unreadable one did. A list that had
-// routes and keeps none is RefusingList too, as the control plane writes it.
+// heldList normalizes a required list. An invalid policy cannot replace it
+// with a less restrictive interpretation.
 func heldList(routes []secretroute.Route) []secretroute.Route {
 	out := make([]secretroute.Route, 0, len(routes))
 	for _, route := range routes {
 		normalized, err := secretroute.Normalize(route)
-		switch {
-		case err == nil:
-			out = append(out, normalized)
-		case route.Blocked:
+		if err != nil {
 			return secretroute.RefusingList()
 		}
-	}
-	if len(routes) > 0 && len(out) == 0 {
-		return secretroute.RefusingList()
+		out = append(out, normalized)
 	}
 	return out
+}
+
+type persistedRoute struct {
+	route   secretroute.Route
+	retired bool
+}
+
+func (p *persistedRoute) UnmarshalJSON(raw []byte) error {
+	clean, retired, _, err := secretroute.StripRetiredPolicy(raw)
+	if err != nil {
+		return err
+	}
+	p.retired = retired
+	if retired {
+		return nil
+	}
+	return json.Unmarshal(clean, &p.route)
+}
+
+type persistedPlacedRoute struct {
+	Grant int            `json:"grant"`
+	List  int            `json:"list"`
+	Route persistedRoute `json:"route"`
+}
+
+// persistedRouteList keeps an empty list distinct from an absent grant.
+func persistedRouteList(in []persistedRoute) ([]secretroute.Route, bool) {
+	out := make([]secretroute.Route, 0, len(in))
+	for _, route := range in {
+		if route.retired {
+			return secretroute.RefusingList(), true
+		}
+		out = append(out, route.route)
+	}
+	return heldList(out), false
 }
 
 // legacyRoute is a route as a pool agent before version 3 wrote it to
@@ -435,12 +498,30 @@ type legacyRoute struct {
 // stored routes, so a list reads the same on either side (ADR 26-10-27-880
 // §8). Notes say what of a legacy list was not converted exactly.
 func persistedGrants(version int, raw json.RawMessage) ([]secretroute.Grant, []string, error) {
-	if version >= secretsDocVersion {
-		var grants []secretroute.Grant
-		if err := json.Unmarshal(raw, &grants); err != nil {
+	if version >= 4 {
+		var stored []struct {
+			Lists     [][]persistedRoute `json:"lists"`
+			ExpiresAt *time.Time         `json:"expiresAt,omitempty"`
+			Binding   string             `json:"binding,omitempty"`
+			Revision  string             `json:"revision,omitempty"`
+		}
+		if err := json.Unmarshal(raw, &stored); err != nil {
 			return nil, nil, err
 		}
-		return grants, nil, nil
+		grants := make([]secretroute.Grant, 0, len(stored))
+		var notes []string
+		for _, item := range stored {
+			grant := secretroute.Grant{ExpiresAt: item.ExpiresAt, Binding: item.Binding, Revision: item.Revision, Lists: make([][]secretroute.Route, 0, len(item.Lists))}
+			for _, list := range item.Lists {
+				routes, retired := persistedRouteList(list)
+				grant.Lists = append(grant.Lists, routes)
+				if retired {
+					notes = append(notes, "the list now refuses every request because it contained a blocked or judged route")
+				}
+			}
+			grants = append(grants, grant)
+		}
+		return grants, notes, nil
 	}
 	lists, notes, err := persistedLists(version, raw)
 	if err != nil {
@@ -453,11 +534,20 @@ func persistedGrants(version int, raw json.RawMessage) ([]secretroute.Grant, []s
 // grants wrote them (persistedGrants).
 func persistedLists(version int, raw json.RawMessage) ([][]secretroute.Route, []string, error) {
 	if version == 3 {
-		var lists [][]secretroute.Route
-		if err := json.Unmarshal(raw, &lists); err != nil {
+		var stored [][]persistedRoute
+		if err := json.Unmarshal(raw, &stored); err != nil {
 			return nil, nil, err
 		}
-		return lists, nil, nil
+		lists := make([][]secretroute.Route, 0, len(stored))
+		var notes []string
+		for _, item := range stored {
+			list, retired := persistedRouteList(item)
+			lists = append(lists, list)
+			if retired {
+				notes = append(notes, "the list now refuses every request because it contained a blocked or judged route")
+			}
+		}
+		return lists, notes, nil
 	}
 	var lists [][]legacyRoute
 	if version == 2 {
@@ -537,7 +627,7 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 	// Body and WebSocket routes go back where secretsFileOf took them from.
 	// One that names a grant or list its sentinel no longer has belongs to
 	// nothing it can widen, and is left out.
-	for _, aside := range []map[string]map[string][]placedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes} {
+	for _, aside := range []map[string]map[string][]persistedPlacedRoute{onDisk.BodyRoutes, onDisk.WebSocketRoutes, onDisk.StrictMethodRoutes} {
 		for sandboxID, sentinels := range aside {
 			for sentinel, placed := range sentinels {
 				grants := doc.Routes[sandboxID][sentinel]
@@ -545,7 +635,16 @@ func readSecretsDoc(path string) (secretsDoc, error) {
 					if p.Grant < 0 || p.Grant >= len(grants) || p.List < 0 || p.List >= len(grants[p.Grant].Lists) {
 						continue
 					}
-					grants[p.Grant].Lists[p.List] = append(grants[p.Grant].Lists[p.List], p.Route)
+					list := &grants[p.Grant].Lists[p.List]
+					if p.Route.retired {
+						slog.Warn("a stored route list now refuses every request because it contained a blocked or judged route", "sandbox", sandboxID)
+						*list = secretroute.RefusingList()
+						continue
+					}
+					if len(*list) == 1 && len((*list)[0].Hosts) == 0 {
+						continue
+					}
+					*list = heldList(append(*list, p.Route.route))
 				}
 			}
 		}
@@ -586,6 +685,30 @@ type secretResolver struct {
 	// SecretsFile last said (secretsDoc.Routes).
 	routesMu       sync.RWMutex
 	sentinelRoutes map[string]map[string][]secretroute.Grant
+	// policy is the publisher of SecretsFile, set before the proxy serves:
+	// a refusal names its credential from the document it last applied
+	// (credentialReason). Nil names none.
+	policy *policyPublisher
+}
+
+// credentialReason leads a refusal's reason with the variables the refused
+// sentinel is delivered in, as the document the proxy last applied says
+// (secretsDoc.Environment): `discobox-access list` shows each beside its
+// credential's name, which the pool is never told, so whoever reads the
+// refusal can find whose routes to look at. A credential delivered in no
+// variable (one its harness reads from a file) keeps the reason as it is.
+func (r *secretResolver) credentialReason(sandboxID, sentinel, reason string) string {
+	var names []string
+	for variable, delivered := range r.policy.appliedDoc().Environment[sandboxID] {
+		if delivered == sentinel {
+			names = append(names, secretroute.Safe(variable))
+		}
+	}
+	if len(names) == 0 {
+		return reason
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ") + ": " + reason
 }
 
 func (r *secretResolver) setSentinelRoutes(routes map[string]map[string][]secretroute.Grant) {
@@ -959,6 +1082,11 @@ func (r *secretResolver) Authorize(_ context.Context, req proxy.SecretAuthorizeR
 			At:      uses[sentinel],
 			Message: req.Message,
 		}); !allowed {
+			// A message's refusal is a WebSocket close reason, cut at 123
+			// bytes: the variables would push out the route it names.
+			if req.Message == nil {
+				reason = r.credentialReason(req.ClientID, sentinel, reason)
+			}
 			return proxy.SecretVerdict{Reason: reason}, nil
 		}
 	}
@@ -1127,6 +1255,16 @@ func (p *policyPublisher) apply() error {
 	for clientID, routes := range p.file.Gateways {
 		gateways[clientID] = slices.Clone(routes)
 	}
+	usage := make(map[string][]modelusage.Route, len(p.file.Usage))
+	for clientID, routes := range p.file.Usage {
+		// A route in a format this proxy does not read, from a newer
+		// control plane, is left out rather than refusing the whole policy.
+		for _, route := range routes {
+			if normalized, err := modelusage.Normalize(route); err == nil {
+				usage[clientID] = append(usage[clientID], normalized)
+			}
+		}
+	}
 	trusts := p.trusts
 	file := p.file
 	p.mu.Unlock()
@@ -1140,6 +1278,7 @@ func (p *policyPublisher) apply() error {
 	cfg.Allowlist = proxy.AllowlistConfig{Clients: allowlist}
 	cfg.Passthrough = proxy.PassthroughConfig{Clients: passthrough}
 	cfg.Gateways = proxy.GatewaysConfig{Clients: gateways}
+	cfg.Usage = proxy.UsageConfig{Clients: usage}
 	if err := p.server.ApplyConfig(cfg); err != nil {
 		return err
 	}
@@ -1182,6 +1321,9 @@ func watchSecretsFile(ctx context.Context, publisher *policyPublisher, resolver 
 		}
 		doc, err := readSecretsDoc(path)
 		if err != nil {
+			// Keep egress enforcement and stop resolving cached sentinels until
+			// a valid snapshot is published.
+			resolver.setSentinelRoutes(nil)
 			if onError != nil {
 				onError(err)
 			}

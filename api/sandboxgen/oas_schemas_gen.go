@@ -122,11 +122,9 @@ func (s *CloneProgressStage) UnmarshalText(data []byte) error {
 }
 
 // Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or
-// harnessId (with optional args) to run a harness in terminal mode.
+// harnessId (with an optional prompt) to run a harness in terminal mode.
 // Ref: #/components/schemas/CreateSandboxExecRequest
 type CreateSandboxExecRequest struct {
-	// Additional command arguments appended to the resolved harness command in terminal mode.
-	Args []string `json:"args"`
 	// Initial PTY columns when a PTY is allocated.
 	Cols OptInt `json:"cols"`
 	// Command argv to execute in the sandbox. Mutually exclusive with harnessId and shell.
@@ -138,6 +136,10 @@ type CreateSandboxExecRequest struct {
 	HarnessId OptString `json:"harnessId"`
 	// Caller-supplied metadata to associate with the exec.
 	Metadata OptCreateSandboxExecRequestMetadata `json:"metadata"`
+	// The prompt the harness starts on, in terminal mode, as its first message. The terminal takes
+	// nothing else after its harness command; run a command with arguments as a plain exec instead.
+	// Mutually exclusive with command and shell.
+	Prompt OptString `json:"prompt"`
 	// Initial PTY rows when a PTY is allocated.
 	Rows OptInt `json:"rows"`
 	// Run the run user's login shell instead of a command. The sandbox resolves which shell that is from
@@ -156,11 +158,6 @@ type CreateSandboxExecRequest struct {
 	// Working directory for the exec process. Defaults to the sandbox's primary source directory. A
 	// leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
 	Workdir OptString `json:"workdir"`
-}
-
-// GetArgs returns the value of Args.
-func (s *CreateSandboxExecRequest) GetArgs() []string {
-	return s.Args
 }
 
 // GetCols returns the value of Cols.
@@ -186,6 +183,11 @@ func (s *CreateSandboxExecRequest) GetHarnessId() OptString {
 // GetMetadata returns the value of Metadata.
 func (s *CreateSandboxExecRequest) GetMetadata() OptCreateSandboxExecRequestMetadata {
 	return s.Metadata
+}
+
+// GetPrompt returns the value of Prompt.
+func (s *CreateSandboxExecRequest) GetPrompt() OptString {
+	return s.Prompt
 }
 
 // GetRows returns the value of Rows.
@@ -218,11 +220,6 @@ func (s *CreateSandboxExecRequest) GetWorkdir() OptString {
 	return s.Workdir
 }
 
-// SetArgs sets the value of Args.
-func (s *CreateSandboxExecRequest) SetArgs(val []string) {
-	s.Args = val
-}
-
 // SetCols sets the value of Cols.
 func (s *CreateSandboxExecRequest) SetCols(val OptInt) {
 	s.Cols = val
@@ -246,6 +243,11 @@ func (s *CreateSandboxExecRequest) SetHarnessId(val OptString) {
 // SetMetadata sets the value of Metadata.
 func (s *CreateSandboxExecRequest) SetMetadata(val OptCreateSandboxExecRequestMetadata) {
 	s.Metadata = val
+}
+
+// SetPrompt sets the value of Prompt.
+func (s *CreateSandboxExecRequest) SetPrompt(val OptString) {
+	s.Prompt = val
 }
 
 // SetRows sets the value of Rows.
@@ -2824,6 +2826,52 @@ func (o OptSandboxAgentSourceStateWaitingOn) Or(d SandboxAgentSourceStateWaiting
 	return d
 }
 
+// NewOptSandboxAgentStatusResponseAppliedSourceResets returns new OptSandboxAgentStatusResponseAppliedSourceResets with value set to v.
+func NewOptSandboxAgentStatusResponseAppliedSourceResets(v SandboxAgentStatusResponseAppliedSourceResets) OptSandboxAgentStatusResponseAppliedSourceResets {
+	return OptSandboxAgentStatusResponseAppliedSourceResets{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentStatusResponseAppliedSourceResets is optional SandboxAgentStatusResponseAppliedSourceResets.
+type OptSandboxAgentStatusResponseAppliedSourceResets struct {
+	Value SandboxAgentStatusResponseAppliedSourceResets
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentStatusResponseAppliedSourceResets was set.
+func (o OptSandboxAgentStatusResponseAppliedSourceResets) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentStatusResponseAppliedSourceResets) Reset() {
+	var v SandboxAgentStatusResponseAppliedSourceResets
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentStatusResponseAppliedSourceResets) SetTo(v SandboxAgentStatusResponseAppliedSourceResets) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentStatusResponseAppliedSourceResets) Get() (v SandboxAgentStatusResponseAppliedSourceResets, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentStatusResponseAppliedSourceResets) Or(d SandboxAgentStatusResponseAppliedSourceResets) SandboxAgentStatusResponseAppliedSourceResets {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxAutostopResumeRequest returns new OptSandboxAutostopResumeRequest with value set to v.
 func NewOptSandboxAutostopResumeRequest(v SandboxAutostopResumeRequest) OptSandboxAutostopResumeRequest {
 	return OptSandboxAutostopResumeRequest{
@@ -3002,6 +3050,98 @@ func (o OptSandboxExecWaitProgramStateKind) Get() (v SandboxExecWaitProgramState
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxExecWaitProgramStateKind) Or(d SandboxExecWaitProgramStateKind) SandboxExecWaitProgramStateKind {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxManagedSkillsSnapshot returns new OptSandboxManagedSkillsSnapshot with value set to v.
+func NewOptSandboxManagedSkillsSnapshot(v SandboxManagedSkillsSnapshot) OptSandboxManagedSkillsSnapshot {
+	return OptSandboxManagedSkillsSnapshot{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxManagedSkillsSnapshot is optional SandboxManagedSkillsSnapshot.
+type OptSandboxManagedSkillsSnapshot struct {
+	Value SandboxManagedSkillsSnapshot
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxManagedSkillsSnapshot was set.
+func (o OptSandboxManagedSkillsSnapshot) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxManagedSkillsSnapshot) Reset() {
+	var v SandboxManagedSkillsSnapshot
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxManagedSkillsSnapshot) SetTo(v SandboxManagedSkillsSnapshot) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxManagedSkillsSnapshot) Get() (v SandboxManagedSkillsSnapshot, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxManagedSkillsSnapshot) Or(d SandboxManagedSkillsSnapshot) SandboxManagedSkillsSnapshot {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxManagedSkillsSnapshotSkills returns new OptSandboxManagedSkillsSnapshotSkills with value set to v.
+func NewOptSandboxManagedSkillsSnapshotSkills(v SandboxManagedSkillsSnapshotSkills) OptSandboxManagedSkillsSnapshotSkills {
+	return OptSandboxManagedSkillsSnapshotSkills{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxManagedSkillsSnapshotSkills is optional SandboxManagedSkillsSnapshotSkills.
+type OptSandboxManagedSkillsSnapshotSkills struct {
+	Value SandboxManagedSkillsSnapshotSkills
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxManagedSkillsSnapshotSkills was set.
+func (o OptSandboxManagedSkillsSnapshotSkills) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxManagedSkillsSnapshotSkills) Reset() {
+	var v SandboxManagedSkillsSnapshotSkills
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxManagedSkillsSnapshotSkills) SetTo(v SandboxManagedSkillsSnapshotSkills) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxManagedSkillsSnapshotSkills) Get() (v SandboxManagedSkillsSnapshotSkills, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxManagedSkillsSnapshotSkills) Or(d SandboxManagedSkillsSnapshotSkills) SandboxManagedSkillsSnapshotSkills {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -3370,6 +3510,52 @@ func (o OptSandboxRuntimeConfigSecretMetadata) Get() (v SandboxRuntimeConfigSecr
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxRuntimeConfigSecretMetadata) Or(d SandboxRuntimeConfigSecretMetadata) SandboxRuntimeConfigSecretMetadata {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxRuntimeConfigSourceResets returns new OptSandboxRuntimeConfigSourceResets with value set to v.
+func NewOptSandboxRuntimeConfigSourceResets(v SandboxRuntimeConfigSourceResets) OptSandboxRuntimeConfigSourceResets {
+	return OptSandboxRuntimeConfigSourceResets{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxRuntimeConfigSourceResets is optional SandboxRuntimeConfigSourceResets.
+type OptSandboxRuntimeConfigSourceResets struct {
+	Value SandboxRuntimeConfigSourceResets
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxRuntimeConfigSourceResets was set.
+func (o OptSandboxRuntimeConfigSourceResets) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxRuntimeConfigSourceResets) Reset() {
+	var v SandboxRuntimeConfigSourceResets
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxRuntimeConfigSourceResets) SetTo(v SandboxRuntimeConfigSourceResets) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxRuntimeConfigSourceResets) Get() (v SandboxRuntimeConfigSourceResets, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxRuntimeConfigSourceResets) Or(d SandboxRuntimeConfigSourceResets) SandboxRuntimeConfigSourceResets {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -5183,6 +5369,9 @@ func (s *SandboxAgentProgramStatusState) UnmarshalText(data []byte) error {
 type SandboxAgentProvisionFeature struct {
 	// Whether the feature is provisioned in the background, after the sandbox is ready.
 	Async OptBool `json:"async"`
+	// When the feature became ready or failed in the run named by run. A done feature keeps its times
+	// until a later run provisions it again.
+	EndedAt OptDateTime `json:"endedAt"`
 	// Why the feature failed.
 	Error OptString `json:"error"`
 	// Where a ready feature came from. installed - this boot installed or wired some of it; adopted -
@@ -5193,11 +5382,18 @@ type SandboxAgentProvisionFeature struct {
 	Progress OptSandboxAgentProvisionProgress `json:"progress"`
 	// Why the feature is off.
 	Reason OptString `json:"reason"`
+	// The provisioning run startedAt and endedAt belong to.
+	Run OptInt `json:"run"`
+	// When the feature's first step started in the run named by run. Absent while it is pending or off,
+	// and for a feature that run found ready.
+	StartedAt OptDateTime `json:"startedAt"`
 	// Pending, provisioning, ready, failed, or off - the project turned it off, and it is not to be
 	// installed by hand.
 	State SandboxAgentProvisionFeatureState `json:"state"`
 	// The step being applied now.
 	Step OptString `json:"step"`
+	// When the step named by step started. Absent when no step is being applied.
+	StepStartedAt OptDateTime `json:"stepStartedAt"`
 	// The version the adopted copy reported.
 	Version OptString `json:"version"`
 }
@@ -5205,6 +5401,11 @@ type SandboxAgentProvisionFeature struct {
 // GetAsync returns the value of Async.
 func (s *SandboxAgentProvisionFeature) GetAsync() OptBool {
 	return s.Async
+}
+
+// GetEndedAt returns the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) GetEndedAt() OptDateTime {
+	return s.EndedAt
 }
 
 // GetError returns the value of Error.
@@ -5232,6 +5433,16 @@ func (s *SandboxAgentProvisionFeature) GetReason() OptString {
 	return s.Reason
 }
 
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionFeature) GetRun() OptInt {
+	return s.Run
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
 // GetState returns the value of State.
 func (s *SandboxAgentProvisionFeature) GetState() SandboxAgentProvisionFeatureState {
 	return s.State
@@ -5242,6 +5453,11 @@ func (s *SandboxAgentProvisionFeature) GetStep() OptString {
 	return s.Step
 }
 
+// GetStepStartedAt returns the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) GetStepStartedAt() OptDateTime {
+	return s.StepStartedAt
+}
+
 // GetVersion returns the value of Version.
 func (s *SandboxAgentProvisionFeature) GetVersion() OptString {
 	return s.Version
@@ -5250,6 +5466,11 @@ func (s *SandboxAgentProvisionFeature) GetVersion() OptString {
 // SetAsync sets the value of Async.
 func (s *SandboxAgentProvisionFeature) SetAsync(val OptBool) {
 	s.Async = val
+}
+
+// SetEndedAt sets the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) SetEndedAt(val OptDateTime) {
+	s.EndedAt = val
 }
 
 // SetError sets the value of Error.
@@ -5277,6 +5498,16 @@ func (s *SandboxAgentProvisionFeature) SetReason(val OptString) {
 	s.Reason = val
 }
 
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionFeature) SetRun(val OptInt) {
+	s.Run = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
 // SetState sets the value of State.
 func (s *SandboxAgentProvisionFeature) SetState(val SandboxAgentProvisionFeatureState) {
 	s.State = val
@@ -5285,6 +5516,11 @@ func (s *SandboxAgentProvisionFeature) SetState(val SandboxAgentProvisionFeature
 // SetStep sets the value of Step.
 func (s *SandboxAgentProvisionFeature) SetStep(val OptString) {
 	s.Step = val
+}
+
+// SetStepStartedAt sets the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) SetStepStartedAt(val OptDateTime) {
+	s.StepStartedAt = val
 }
 
 // SetVersion sets the value of Version.
@@ -5542,6 +5778,11 @@ type SandboxAgentProvisionStatus struct {
 	// provisioning.
 	Ready bool                          `json:"ready"`
 	Retry OptSandboxAgentProvisionRetry `json:"retry"`
+	// The number of the provisioning run this reports. Every line the run writes to a feature's log
+	// carries it. Absent from a sandbox that numbers none.
+	Run OptInt `json:"run"`
+	// When that run started.
+	RunStartedAt OptDateTime `json:"runStartedAt"`
 	// Pending - not started; provisioning - a feature is still being provisioned; ready - every feature
 	// is; failed - all are done, and one failed or readiness did.
 	State     SandboxAgentProvisionStatusState `json:"state"`
@@ -5566,6 +5807,16 @@ func (s *SandboxAgentProvisionStatus) GetReady() bool {
 // GetRetry returns the value of Retry.
 func (s *SandboxAgentProvisionStatus) GetRetry() OptSandboxAgentProvisionRetry {
 	return s.Retry
+}
+
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionStatus) GetRun() OptInt {
+	return s.Run
+}
+
+// GetRunStartedAt returns the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) GetRunStartedAt() OptDateTime {
+	return s.RunStartedAt
 }
 
 // GetState returns the value of State.
@@ -5596,6 +5847,16 @@ func (s *SandboxAgentProvisionStatus) SetReady(val bool) {
 // SetRetry sets the value of Retry.
 func (s *SandboxAgentProvisionStatus) SetRetry(val OptSandboxAgentProvisionRetry) {
 	s.Retry = val
+}
+
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionStatus) SetRun(val OptInt) {
+	s.Run = val
+}
+
+// SetRunStartedAt sets the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) SetRunStartedAt(val OptDateTime) {
+	s.RunStartedAt = val
 }
 
 // SetState sets the value of State.
@@ -6148,10 +6409,14 @@ func (s *SandboxAgentSourceStateWaitingOn) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/SandboxAgentStatusResponse
 type SandboxAgentStatusResponse struct {
+	AppliedSourceResets OptSandboxAgentStatusResponseAppliedSourceResets `json:"appliedSourceResets"`
 	// The sandbox's idle-stop policy. Absent while the policy is not running.
 	Autostop               OptSandboxAgentAutostopStatus `json:"autostop"`
 	HarnessConfigCandidate OptString                     `json:"harnessConfigCandidate"`
 	HarnessConfigState     OptString                     `json:"harnessConfigState"`
+	InstalledSkillNames    []string                      `json:"installedSkillNames"`
+	// The installed managed skills revision. Zero means no installation yet.
+	ManagedSkillsRevision OptInt64 `json:"managedSkillsRevision"`
 	// The sandbox's name, description and tags, read from ~/.discobox/meta.json in the sandbox user's
 	// home, which is their system of record. Empty when there is no such file. Absent when the file
 	// could not be read or is not valid, in which case metaError says why.
@@ -6191,6 +6456,11 @@ type SandboxAgentStatusResponse struct {
 	Sources      []SandboxAgentGitSourceStatus `json:"sources"`
 }
 
+// GetAppliedSourceResets returns the value of AppliedSourceResets.
+func (s *SandboxAgentStatusResponse) GetAppliedSourceResets() OptSandboxAgentStatusResponseAppliedSourceResets {
+	return s.AppliedSourceResets
+}
+
 // GetAutostop returns the value of Autostop.
 func (s *SandboxAgentStatusResponse) GetAutostop() OptSandboxAgentAutostopStatus {
 	return s.Autostop
@@ -6204,6 +6474,16 @@ func (s *SandboxAgentStatusResponse) GetHarnessConfigCandidate() OptString {
 // GetHarnessConfigState returns the value of HarnessConfigState.
 func (s *SandboxAgentStatusResponse) GetHarnessConfigState() OptString {
 	return s.HarnessConfigState
+}
+
+// GetInstalledSkillNames returns the value of InstalledSkillNames.
+func (s *SandboxAgentStatusResponse) GetInstalledSkillNames() []string {
+	return s.InstalledSkillNames
+}
+
+// GetManagedSkillsRevision returns the value of ManagedSkillsRevision.
+func (s *SandboxAgentStatusResponse) GetManagedSkillsRevision() OptInt64 {
+	return s.ManagedSkillsRevision
 }
 
 // GetMeta returns the value of Meta.
@@ -6271,6 +6551,11 @@ func (s *SandboxAgentStatusResponse) GetSources() []SandboxAgentGitSourceStatus 
 	return s.Sources
 }
 
+// SetAppliedSourceResets sets the value of AppliedSourceResets.
+func (s *SandboxAgentStatusResponse) SetAppliedSourceResets(val OptSandboxAgentStatusResponseAppliedSourceResets) {
+	s.AppliedSourceResets = val
+}
+
 // SetAutostop sets the value of Autostop.
 func (s *SandboxAgentStatusResponse) SetAutostop(val OptSandboxAgentAutostopStatus) {
 	s.Autostop = val
@@ -6284,6 +6569,16 @@ func (s *SandboxAgentStatusResponse) SetHarnessConfigCandidate(val OptString) {
 // SetHarnessConfigState sets the value of HarnessConfigState.
 func (s *SandboxAgentStatusResponse) SetHarnessConfigState(val OptString) {
 	s.HarnessConfigState = val
+}
+
+// SetInstalledSkillNames sets the value of InstalledSkillNames.
+func (s *SandboxAgentStatusResponse) SetInstalledSkillNames(val []string) {
+	s.InstalledSkillNames = val
+}
+
+// SetManagedSkillsRevision sets the value of ManagedSkillsRevision.
+func (s *SandboxAgentStatusResponse) SetManagedSkillsRevision(val OptInt64) {
+	s.ManagedSkillsRevision = val
 }
 
 // SetMeta sets the value of Meta.
@@ -6349,6 +6644,17 @@ func (s *SandboxAgentStatusResponse) SetSourceStates(val []SandboxAgentSourceSta
 // SetSources sets the value of Sources.
 func (s *SandboxAgentStatusResponse) SetSources(val []SandboxAgentGitSourceStatus) {
 	s.Sources = val
+}
+
+type SandboxAgentStatusResponseAppliedSourceResets map[string]int64
+
+func (s *SandboxAgentStatusResponseAppliedSourceResets) init() SandboxAgentStatusResponseAppliedSourceResets {
+	m := *s
+	if m == nil {
+		m = map[string]int64{}
+		*s = m
+	}
+	return m
 }
 
 // Ref: #/components/schemas/SandboxAgentStatusWaitResponse
@@ -8272,6 +8578,43 @@ func (s *SandboxFileType) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/SandboxManagedSkillsSnapshot
+type SandboxManagedSkillsSnapshot struct {
+	Revision int64                                 `json:"revision"`
+	Skills   OptSandboxManagedSkillsSnapshotSkills `json:"skills"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *SandboxManagedSkillsSnapshot) GetRevision() int64 {
+	return s.Revision
+}
+
+// GetSkills returns the value of Skills.
+func (s *SandboxManagedSkillsSnapshot) GetSkills() OptSandboxManagedSkillsSnapshotSkills {
+	return s.Skills
+}
+
+// SetRevision sets the value of Revision.
+func (s *SandboxManagedSkillsSnapshot) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SetSkills sets the value of Skills.
+func (s *SandboxManagedSkillsSnapshot) SetSkills(val OptSandboxManagedSkillsSnapshotSkills) {
+	s.Skills = val
+}
+
+type SandboxManagedSkillsSnapshotSkills map[string]SandboxSkill
+
+func (s *SandboxManagedSkillsSnapshotSkills) init() SandboxManagedSkillsSnapshotSkills {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkill{}
+		*s = m
+	}
+	return m
+}
+
 // A sandbox's name, description and tags, as the file inside it that holds them says. Each is
 // optional, and an absent one is unset.
 // Ref: #/components/schemas/SandboxMeta
@@ -8279,9 +8622,8 @@ type SandboxMeta struct {
 	// What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing
 	// shows the first.
 	Description OptString `json:"description"`
-	// What a person or the agent calls the sandbox, on one line. When set it is the title of the
-	// sandbox's displayName, in place of the title its harness set, and the program's msg follows it. It
-	// identifies nothing, and two sandboxes may share one.
+	// What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in
+	// place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
 	Name OptString `json:"name"`
 	// Tags labeling the sandbox, key to value. A tag with an empty value is a plain label.
 	Tags OptSandboxMetaTags `json:"tags"`
@@ -8335,7 +8677,8 @@ func (s *SandboxMetaTags) init() SandboxMetaTags {
 // something the sandbox no longer has. The Go type is sandboxconfig.RuntimeConfig.
 // Ref: #/components/schemas/SandboxRuntimeConfig
 type SandboxRuntimeConfig struct {
-	Agent SandboxRuntimeConfigAgent `json:"agent"`
+	Agent         SandboxRuntimeConfigAgent       `json:"agent"`
+	ManagedSkills OptSandboxManagedSkillsSnapshot `json:"managedSkills"`
 	// Material for the sandbox's hop to its pool. Absent when it has none.
 	Proxy OptSandboxRuntimeConfigProxy `json:"proxy"`
 	// The sandbox's raw secrets, variable to how it is delivered (ADR 26-10-27-840): env puts the value
@@ -8356,12 +8699,18 @@ type SandboxRuntimeConfig struct {
 	// sandbox whose status advertised secretMetadata, because an older agent refuses the whole document
 	// over a field it does not know.
 	SecretMetadata OptSandboxRuntimeConfigSecretMetadata `json:"secretMetadata"`
+	SourceResets   OptSandboxRuntimeConfigSourceResets   `json:"sourceResets"`
 	Sources        []SandboxRuntimeConfigSource          `json:"sources"`
 }
 
 // GetAgent returns the value of Agent.
 func (s *SandboxRuntimeConfig) GetAgent() SandboxRuntimeConfigAgent {
 	return s.Agent
+}
+
+// GetManagedSkills returns the value of ManagedSkills.
+func (s *SandboxRuntimeConfig) GetManagedSkills() OptSandboxManagedSkillsSnapshot {
+	return s.ManagedSkills
 }
 
 // GetProxy returns the value of Proxy.
@@ -8389,6 +8738,11 @@ func (s *SandboxRuntimeConfig) GetSecretMetadata() OptSandboxRuntimeConfigSecret
 	return s.SecretMetadata
 }
 
+// GetSourceResets returns the value of SourceResets.
+func (s *SandboxRuntimeConfig) GetSourceResets() OptSandboxRuntimeConfigSourceResets {
+	return s.SourceResets
+}
+
 // GetSources returns the value of Sources.
 func (s *SandboxRuntimeConfig) GetSources() []SandboxRuntimeConfigSource {
 	return s.Sources
@@ -8397,6 +8751,11 @@ func (s *SandboxRuntimeConfig) GetSources() []SandboxRuntimeConfigSource {
 // SetAgent sets the value of Agent.
 func (s *SandboxRuntimeConfig) SetAgent(val SandboxRuntimeConfigAgent) {
 	s.Agent = val
+}
+
+// SetManagedSkills sets the value of ManagedSkills.
+func (s *SandboxRuntimeConfig) SetManagedSkills(val OptSandboxManagedSkillsSnapshot) {
+	s.ManagedSkills = val
 }
 
 // SetProxy sets the value of Proxy.
@@ -8422,6 +8781,11 @@ func (s *SandboxRuntimeConfig) SetSecretEnv(val OptSandboxRuntimeConfigSecretEnv
 // SetSecretMetadata sets the value of SecretMetadata.
 func (s *SandboxRuntimeConfig) SetSecretMetadata(val OptSandboxRuntimeConfigSecretMetadata) {
 	s.SecretMetadata = val
+}
+
+// SetSourceResets sets the value of SourceResets.
+func (s *SandboxRuntimeConfig) SetSourceResets(val OptSandboxRuntimeConfigSourceResets) {
+	s.SourceResets = val
 }
 
 // SetSources sets the value of Sources.
@@ -8799,6 +9163,17 @@ func (s *SandboxRuntimeConfigSource) SetSlug(val string) {
 // SetTarget sets the value of Target.
 func (s *SandboxRuntimeConfigSource) SetTarget(val OptString) {
 	s.Target = val
+}
+
+type SandboxRuntimeConfigSourceResets map[string]SandboxSourceReset
+
+func (s *SandboxRuntimeConfigSourceResets) init() SandboxRuntimeConfigSourceResets {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSourceReset{}
+		*s = m
+	}
+	return m
 }
 
 // What a bound credential was recorded to be, without being it. The Go type is sandboxconfig.
@@ -9243,6 +9618,78 @@ func (s *SandboxServicesResponse) SetServices(val []SandboxService) {
 	s.Services = val
 }
 
+// One skill, by content. Its name is its key, one directory with no slash that does not start with a
+// dot.
+// Ref: #/components/schemas/SandboxSkill
+type SandboxSkill struct {
+	// The skill's files other than its SKILL.md.
+	Files []SandboxSkillFile `json:"files"`
+	// The skill's SKILL.md.
+	Skill string `json:"skill"`
+}
+
+// GetFiles returns the value of Files.
+func (s *SandboxSkill) GetFiles() []SandboxSkillFile {
+	return s.Files
+}
+
+// GetSkill returns the value of Skill.
+func (s *SandboxSkill) GetSkill() string {
+	return s.Skill
+}
+
+// SetFiles sets the value of Files.
+func (s *SandboxSkill) SetFiles(val []SandboxSkillFile) {
+	s.Files = val
+}
+
+// SetSkill sets the value of Skill.
+func (s *SandboxSkill) SetSkill(val string) {
+	s.Skill = val
+}
+
+// One file of a skill.
+// Ref: #/components/schemas/SandboxSkillFile
+type SandboxSkillFile struct {
+	// The file's bytes.
+	Content []byte `json:"content"`
+	// Whether the file is installed executable, as a skill's helper script must be.
+	Executable OptBool `json:"executable"`
+	// Path inside the skill's directory, slash-separated, clean, and relative; never SKILL.md, which is
+	// the skill's own text.
+	Path string `json:"path"`
+}
+
+// GetContent returns the value of Content.
+func (s *SandboxSkillFile) GetContent() []byte {
+	return s.Content
+}
+
+// GetExecutable returns the value of Executable.
+func (s *SandboxSkillFile) GetExecutable() OptBool {
+	return s.Executable
+}
+
+// GetPath returns the value of Path.
+func (s *SandboxSkillFile) GetPath() string {
+	return s.Path
+}
+
+// SetContent sets the value of Content.
+func (s *SandboxSkillFile) SetContent(val []byte) {
+	s.Content = val
+}
+
+// SetExecutable sets the value of Executable.
+func (s *SandboxSkillFile) SetExecutable(val OptBool) {
+	s.Executable = val
+}
+
+// SetPath sets the value of Path.
+func (s *SandboxSkillFile) SetPath(val string) {
+	s.Path = val
+}
+
 // A materialized source's project layer, its settings file in its working tree (.discobox/settings.
 // json, or .discobox/project.json in a repository without one), as the sandbox read it.
 // Ref: #/components/schemas/SandboxSourceProjectLayer
@@ -9294,6 +9741,32 @@ func (s *SandboxSourceProjectLayerProjectLayer) init() SandboxSourceProjectLayer
 		*s = m
 	}
 	return m
+}
+
+// Ref: #/components/schemas/SandboxSourceReset
+type SandboxSourceReset struct {
+	Commit   string `json:"commit"`
+	Revision int64  `json:"revision"`
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxSourceReset) GetCommit() string {
+	return s.Commit
+}
+
+// GetRevision returns the value of Revision.
+func (s *SandboxSourceReset) GetRevision() int64 {
+	return s.Revision
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxSourceReset) SetCommit(val string) {
+	s.Commit = val
+}
+
+// SetRevision sets the value of Revision.
+func (s *SandboxSourceReset) SetRevision(val int64) {
+	s.Revision = val
 }
 
 // Each source's convergence onto its target, as the sandbox reports it.
@@ -9750,6 +10223,20 @@ type StreamSandboxExecResourcesOK struct {
 //
 // Kept to satisfy the io.Reader interface.
 func (s StreamSandboxExecResourcesOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+type StreamSandboxProvisionLogsOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s StreamSandboxProvisionLogsOK) Read(p []byte) (n int, err error) {
 	if s.Data == nil {
 		return 0, io.EOF
 	}

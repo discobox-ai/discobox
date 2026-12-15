@@ -11,7 +11,8 @@ import (
 // The credential reporter: what this proxy says about a credential the upstream
 // refused (ADR 0132).
 //
-// A 401 on a swapped request is the only evidence anywhere that a credential
+// A 401 on a swapped request, or a status a harness declared refuses its login
+// (ADR 26-12-01-379), is the only evidence anywhere that a credential
 // has stopped working — the sandbox holds a sentinel, and everything behind it
 // belongs to the control plane, which cannot see a use it did not make. The
 // response path sees it and nothing else does, so this is where the fact leaves

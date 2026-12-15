@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/callbudget"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	poolclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -75,6 +76,10 @@ type poolAgentClient struct {
 	// other is sent the start without it, since its decoder refuses a field
 	// it does not know.
 	takesWakeAt bool
+	// takesUsage is whether it declared it takes a sandbox's usage routes
+	// (model.Pool.UsageRoutes, ADR 26-12-01-953 §3): any other is sent none,
+	// since its decoder refuses a field it does not know, and counts nothing.
+	takesUsage bool
 }
 
 // sentinelShape is what of a sentinel's grants a pool's agent declared it
@@ -88,21 +93,22 @@ type poolAgentClient struct {
 // know, and no form place it has not, since it holds a route naming one as a
 // route it cannot read.
 type sentinelShape struct {
-	bodyPlaces bool
-	formPlaces bool
-	webSocket  bool
-	grantMarks bool
+	bodyPlaces    bool
+	formPlaces    bool
+	strictMethods bool
+	webSocket     bool
+	grantMarks    bool
 }
 
 // sentinelShapeOf is what a pool's agent last declared it takes.
 func sentinelShapeOf(pool *model.Pool) sentinelShape {
-	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks}
+	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks}
 }
 
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts, takesUsage: pool.UsageRoutes}
 }
 
 type poolAgentTokenIssuer interface {
@@ -116,7 +122,7 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
-	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata)
+	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata, p.takesUsage)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
 		// A box captures with save-back and never signs in from it, so the
@@ -340,6 +346,7 @@ func (p *poolAgentClient) ListHTTPAudit(ctx context.Context, projectID string, q
 			Upgrade:          e.Upgrade.Or(false),
 			UpgradeType:      e.UpgradeType.Or(""),
 			Tunnel:           httpAuditTunnel(e.Tunnel),
+			Usage:            httpAuditUsage(e.Usage),
 		})
 	}
 	return out, nil
@@ -396,6 +403,10 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 	if err != nil {
 		return nil, err
 	}
+	var responses []sandbox.HTTPAuditWebSocketResponse
+	for _, r := range res.Responses {
+		responses = append(responses, sandbox.HTTPAuditWebSocketResponse{CreatedAt: r.CreatedAt, Position: r.Position, Usage: auditUsage(r.Usage)})
+	}
 	return &sandbox.HTTPAuditExchangeDetail{
 		HTTPAuditExchange: sandbox.HTTPAuditExchange{
 			ID:               id,
@@ -416,6 +427,7 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 			Upgrade:          res.Upgrade.Or(false),
 			UpgradeType:      res.UpgradeType.Or(""),
 			Tunnel:           httpAuditTunnel(res.Tunnel),
+			Usage:            httpAuditUsage(res.Usage),
 		},
 		EnqueuedAt:           res.EnqueuedAt.Or(time.Time{}),
 		WrittenAt:            res.WrittenAt.Or(time.Time{}),
@@ -443,7 +455,34 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 		StreamRecorded:       res.StreamRecorded.Or(false),
 		StreamDroppedChunks:  res.StreamDroppedChunks.Or(0),
 		StreamDroppedBytes:   res.StreamDroppedBytes.Or(0),
+		Responses:            responses,
 	}, nil
+}
+
+// httpAuditUsage is a relayed record's tokens, nil when the pool read none
+// for it.
+func httpAuditUsage(opt poolclient.OptPoolAuditUsage) *sandbox.HTTPAuditUsage {
+	u, ok := opt.Get()
+	if !ok {
+		return nil
+	}
+	usage := auditUsage(u)
+	return &usage
+}
+
+func auditUsage(u poolapimodel.PoolAuditUsage) sandbox.HTTPAuditUsage {
+	return sandbox.HTTPAuditUsage{
+		State:            u.State,
+		Format:           u.Format.Or(""),
+		Reason:           u.Reason.Or(""),
+		Model:            u.Model.Or(""),
+		ResponseID:       u.ResponseId.Or(""),
+		InputTokens:      u.InputTokens.Or(0),
+		CacheReadTokens:  u.CacheReadTokens.Or(0),
+		CacheWriteTokens: u.CacheWriteTokens.Or(0),
+		OutputTokens:     u.OutputTokens.Or(0),
+		ReasoningTokens:  u.ReasoningTokens.Or(0),
+	}
 }
 
 // OpenHTTPAuditArtifact streams one recorded body or upgraded stream from the
@@ -587,6 +626,9 @@ func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimode
 	}
 	if opts.Gateways != nil {
 		req.Gateways = poolclient.NewOptNilGatewayArray(poolGateways(opts.Gateways))
+	}
+	if opts.UsageRoutes != nil && p.takesUsage {
+		req.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
 	}
 	// The pool reads a sentinel with no route lists as sent nowhere, so the
 	// lists ride with every sentinel push, never left out or null.
@@ -1067,7 +1109,7 @@ func poolHarnessVolumes(volumes []harness.Volume) []poolapimodel.HarnessVolume {
 	return out
 }
 
-func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch, takesSecretMetadata bool) *poolapimodel.PoolSandboxCreateRequest {
+func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch, takesSecretMetadata, takesUsage bool) *poolapimodel.PoolSandboxCreateRequest {
 	out := &poolapimodel.PoolSandboxCreateRequest{SandboxId: sandboxID, PullSources: poolclient.NewOptBool(opts.PullSources)}
 	if opts.HarnessChangeID != "" {
 		out.HarnessChangeId = poolclient.NewOptString(opts.HarnessChangeID)
@@ -1124,6 +1166,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	}
 	if takesSecretMetadata && len(opts.SecretMetadata) > 0 {
 		out.SecretMetadata = poolclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(poolclient.PoolSandboxCreateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
+	}
+	if takesUsage && len(opts.UsageRoutes) > 0 {
+		out.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
 	}
 	if opts.Name != "" {
 		config.Name = poolclient.NewOptString(opts.Name)
@@ -1434,6 +1479,10 @@ func mapPoolClientError(err error) error {
 		poolErrorType(statusErr) == poolapimodel.ErrorTypeSandboxImageUnavailable {
 		return &sandbox.ImageUnavailableError{Message: poolClientErrorMessage(statusErr)}
 	}
+	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusTooEarly &&
+		poolErrorType(statusErr) == poolapimodel.ErrorTypeSandboxSnapshotPending {
+		return &sandbox.SnapshotPendingError{Reason: poolClientErrorMessage(statusErr)}
+	}
 	var unexpected *unexpectedPoolAgentResponse
 	if errors.As(err, &unexpected) {
 		// The front answers 503 while its agent is starting. The HTTP listener
@@ -1595,15 +1644,24 @@ func poolSentinelRoutes(in map[string][]secretroute.Grant, takes sentinelShape) 
 // declared form places is sent each body route without its form places, and
 // not at all when it names nothing else. That only narrows: such an agent
 // swaps nothing in a body, form or message, so an open one allowed it
-// nothing, and a blocked one refuses a body or message place and no header
-// use. A list left with no route refuses everything, as an empty list does.
+// nothing, and a route allows only what it names. An agent that has not
+// declared strict methods is sent no POST on a method-scoped route (takes), as
+// it cannot read a body for a method override. A route naming no host, the
+// refusal a retired blocked route became, is not sent. A list left with no
+// route refuses everything, as an empty list does.
 func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolclient.SentinelRoute {
 	poolLists := make([][]poolclient.SentinelRoute, 0, len(lists))
 	for _, routes := range lists {
 		list := make([]poolclient.SentinelRoute, 0, len(routes))
 		for _, route := range routes {
-			if route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket {
+			if len(route.Hosts) == 0 || route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket {
 				continue
+			}
+			if !takes.strictMethods && slices.Contains(route.Methods, http.MethodPost) {
+				route.Methods = slices.DeleteFunc(slices.Clone(route.Methods), func(method string) bool { return method == http.MethodPost })
+				if len(route.Methods) == 0 {
+					continue
+				}
 			}
 			if route.Body != nil && !takes.formPlaces {
 				places := slices.DeleteFunc(slices.Clone(route.Body.Places), func(place string) bool {
@@ -1632,9 +1690,7 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 			if route.WebSocket != nil {
 				item.Websocket = poolclient.NewOptSentinelRouteWebSocket(poolSentinelWebSocket(route.WebSocket))
 			}
-			if route.Blocked {
-				item.Blocked = poolclient.NewOptBool(true)
-			}
+
 			list = append(list, item)
 		}
 		poolLists = append(poolLists, list)
@@ -1656,6 +1712,20 @@ func poolSentinelWebSocket(block *secretroute.WebSocket) poolclient.SentinelRout
 			next.When = poolclient.NewOptSentinelRouteMessagePlaceWhen(when)
 		}
 		out.Places = append(out.Places, next)
+	}
+	return out
+}
+
+// poolUsageRoutes is the pool's shape of a sandbox's usage routes; never nil,
+// so an update carrying none removes what the pool holds.
+func poolUsageRoutes(routes []modelusage.Route) []poolclient.UsageRoute {
+	out := make([]poolclient.UsageRoute, 0, len(routes))
+	for _, route := range routes {
+		next := poolclient.UsageRoute{Hosts: slices.Clone(route.Hosts), Format: route.Format}
+		if len(route.Paths) > 0 {
+			next.Paths = poolclient.NewOptNilStringArray(slices.Clone(route.Paths))
+		}
+		out = append(out, next)
 	}
 	return out
 }

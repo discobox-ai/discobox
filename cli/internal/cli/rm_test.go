@@ -68,8 +68,8 @@ func writeSandboxArchive(w http.ResponseWriter) {
 // displayName is the NAME the table prints -- a terminal title, where the
 // discobox has one -- and name is the configured name underneath it, the two
 // being different for every discobox whose agent has titled its terminal.
-func namedSandboxJSON(id, name, displayName, desiredState string) string {
-	return `{"id":"` + id + `","projectId":"project-1","createdByUserId":"user-1","displayName":"` + displayName +
+func namedSandboxJSON(id, name, listedName, desiredState string) string {
+	return `{"id":"` + id + `","projectId":"project-1","createdByUserId":"user-1","name":"` + listedName + `","displayName":"` + listedName +
 		`","config":{"name":"` + name + `","image":""},"runtime":{"state":"ready","runtimeState":"running","displayState":"running","desiredState":"` + desiredState + `","generation":1,"observedGeneration":1},` +
 		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
 }

@@ -177,7 +177,7 @@ func CloseFrame(code uint16, reason string, mask bool) []byte {
 }
 
 // ValidClose reports whether a close frame's payload is one RFC 6455 allows:
-// empty, or a code and a UTF-8 reason.
+// empty, or a code and a UTF-8 reason. It does not check the code's value.
 func ValidClose(payload []byte) *Error {
 	switch {
 	case len(payload) == 0:

@@ -5,7 +5,9 @@
   bound, with evidence against its host, is also repaired; §4–5's
   `conditions.host` amended by
   [26-11-26-003](26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)
-  §3: the host failure is the typed `host` health condition)
+  §3: the host failure is the typed `host` health condition; §5 amended by
+  [26-12-08-241](26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)
+  §4: a host failure is also one the server saw in an in-place apply)
 - **Date**: 2026-12-01
 
   Accepted by the owner by merging #1882, 2026-12-01.

@@ -283,3 +283,34 @@ func TestReadSkillsSkipsMarkedHostSkills(t *testing.T) {
 		t.Fatalf("expected one warning naming the skipped skill, got %v", warnings)
 	}
 }
+
+func TestConfinedSkillPathChecksSymlinkTargets(t *testing.T) {
+	parent := t.TempDir()
+	checkout := filepath.Join(parent, "checkout")
+	for _, directory := range []string{checkout, filepath.Join(checkout, ".git")} {
+		if err := os.Mkdir(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, target string
+		allowed      bool
+	}{
+		{"local", ".", true},
+		{"outside", "..", false},
+		{"metadata", ".git", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			link := filepath.Join(checkout, tc.name)
+			if err := os.Symlink(tc.target, link); err != nil {
+				if runtime.GOOS == "windows" {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+				t.Fatal(err)
+			}
+			if _, err := confinedSkillPath(checkout, link); (err == nil) != tc.allowed {
+				t.Fatalf("confinedSkillPath error = %v, allowed = %v", err, tc.allowed)
+			}
+		})
+	}
+}

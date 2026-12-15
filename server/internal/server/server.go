@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
@@ -182,9 +183,34 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer db.Close()
+	// Held until the services have started: what a start writes on the
+	// assumption that nothing else is writing it (the schema upgrade, the
+	// default data, the sweeps that bring stored rows up to this release) is
+	// written by one server sharing the database at a time (ADR 26-12-08-417
+	// §2). Nothing on SQLite, which no other server shares.
+	startup.setPhase("waiting for other servers on the database to finish starting")
+	unlockStartup, err := cluster.LockStartup(ctx, db.Write)
+	if err != nil {
+		return fmt.Errorf("take the startup lock: %w", err)
+	}
+	startupLocked := true
+	defer func() {
+		if startupLocked {
+			unlockStartup()
+		}
+	}()
 	startup.setPhase("migrating the database")
 	if err := db.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
+	}
+	if cfg.AuthRequired && cfg.DiscobotPublicKey == "" && !config.HasIrohEndpoint(cfg.Listen) {
+		issuers, err := store.New(db.Write, db.CurrentRead()).ListOIDCIssuers(ctx)
+		if err != nil {
+			return fmt.Errorf("read OIDC trust: %w", err)
+		}
+		if len(issuers) == 0 {
+			return errors.New("authRequired requires a trusted OIDC issuer, discobotPublicKey or an iroh endpoint in listen")
+		}
 	}
 	startup.setPhase("analyzing the database")
 	db.KeepPlannerStats(ctx)
@@ -202,8 +228,14 @@ func Run(ctx context.Context) error {
 	// services are built, so the iroh endpoint is up while they start. Its
 	// reads decide its writes (a missing row is created, a lost create read
 	// back), so they are made where a replica cannot lag behind them.
+	//
+	// The iroh gate reads enrollments through it too, once NewApp returns:
+	// whether a peer is enrolled decides whether it is admitted and whether
+	// what it holds open ends, and the re-check a revocation asks for runs
+	// the moment the delete commits (ADR 26-12-10-585 §2).
 	startup.setPhase("reading the server's identity")
-	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, store.New(db.Write, db.CurrentRead()), keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
+	currentStore := store.New(db.Write, db.CurrentRead())
+	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, currentStore, keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
 	if err != nil {
 		return err
 	}
@@ -285,13 +317,33 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize app: %w", err)
 	}
+	// Runs however this returns from here, not only on cancellation: a
+	// listener error, or a start refused below (no harness to run), tears the
+	// backends down too and lets go of this server's leases, so the others
+	// do not wait out a TTL for a server that is not running. The HTTP server
+	// has stopped accepting by then, so nothing new arrives mid-teardown.
+	defer func() {
+		// Serve can also return on a listener error, with nothing having
+		// marked the stop yet.
+		singleton.markStopping()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := shutdownApp(shutdownCtx); err != nil {
+			log.Printf("shut down services: %v", err)
+		}
+	}()
+	startupLocked = false
+	unlockStartup()
 	// The iroh gate has been answering from authorized_ids alone since the
 	// listener bound; this is the managed layer arriving (ADR 0095 §4, enrolled iroh IDs). Any
 	// peer parked waiting for it is released here. If startup had failed
 	// before this line, cleanupListeners would have closed the endpoint and
 	// refused them instead.
+	//
+	// The identity's store, not appStore, whose reads go to the read pool: a
+	// replica there may lag behind a revocation (store/REVIEW.md).
 	if irohAdmission != nil {
-		irohAdmission.SetStore(appStore)
+		irohAdmission.SetStore(currentStore)
 	}
 
 	// A server that seeded no harness has nothing it can run: sandbox create
@@ -313,19 +365,6 @@ func Run(ctx context.Context) error {
 	}
 
 	router.Post("/shutdown", shutdownRoute(stopServing))
-	// Runs however serve returns, not only on cancellation, so a listener error
-	// tears the backends down too. The HTTP server has already stopped
-	// accepting by then, so nothing new arrives mid-teardown.
-	defer func() {
-		// Serve can also return on a listener error, with nothing having
-		// marked the stop yet.
-		singleton.markStopping()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := shutdownApp(shutdownCtx); err != nil {
-			log.Printf("shut down services: %v", err)
-		}
-	}()
 
 	handler := otelhttp.NewHandler(router, "discobox-server")
 	// From here the endpoints serve the API instead of a startup status. The

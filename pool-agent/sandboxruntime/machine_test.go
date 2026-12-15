@@ -32,6 +32,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
+	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 	"github.com/discobox-ai/discobox/pool-agent/vmtest"
@@ -80,11 +81,13 @@ func newMachineFixture(t *testing.T, config json.RawMessage) *machineFixture {
 		t.Fatal(err)
 	}
 	agents.poolKey = identity.Public().(ed25519.PublicKey)
+	root := layout.ContainerAt(t.TempDir())
 	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{
 		Audit:       &fakeAuditPurger{},
+		GitCache:    gitcache.New(root.PoolGitCache("proj_1", "pool_1")),
 		ProjectID:   "proj_1",
 		PoolID:      "pool_1",
-		Root:        layout.ContainerAt(t.TempDir()),
+		Root:        root,
 		Engine:      e,
 		IdentityKey: identity,
 		Platform:    platform.Current(),
@@ -563,6 +566,399 @@ func TestMachineCreateFindsALostCreatesMachineByName(t *testing.T) {
 	}
 	if len(all) != 1 {
 		t.Fatalf("machines = %d, want the one", len(all))
+	}
+}
+
+// A machine found by name while a create of it is marked begun is what a
+// create cut short left — a pool agent killed mid-create, on a driver whose
+// sandbox has its name before it is made — and is not taken over: it is
+// removed, and the sandbox's machine made again (ADR 26-12-09-772 §2).
+func TestMachineCreateMakesAgainWhatACreateCutShortLeft(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
+	if err := r.beginCreate("sbx_2"); err != nil {
+		t.Fatal(err)
+	}
+	left, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.ID == left.ID {
+		t.Fatalf("sandbox runs on the machine a cut-short create left (%s), want one made again", left.ID)
+	}
+	all, err := f.owner.Instances(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].ID != sb.ID {
+		t.Fatalf("machines = %+v, want only the sandbox's new one %s", all, sb.ID)
+	}
+	if begun, err := r.createBegun("sbx_2"); err != nil || begun {
+		t.Fatal("the create mark outlived the create that returned the machine")
+	}
+	dial, err := r.SandboxDialer(ctx, "sbx_2", SandboxAgentPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandboxAgentHealth(ctx, dial); err != nil {
+		t.Fatalf("agent of the machine made again: %v", err)
+	}
+}
+
+// A start of a sandbox whose machine was being made again when its pool agent
+// died (remakeMachine: the old one removed, the new one's create cut short)
+// does not place the half-made machine it finds by name, which would never
+// answer: it makes the machine again and starts that, and the record names it
+// (ADR 26-12-09-772 §3).
+func TestMachineStartMakesAgainWhatACreateCutShortLeft(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_3", nil); err != nil {
+		t.Fatal(err)
+	}
+	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
+	old, err := f.owner.Instance(ctx, "sbx-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Remove(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.stop("sbx-3")
+	if err := r.beginCreate("sbx_3"); err != nil {
+		t.Fatal(err)
+	}
+	// Left running with nothing placed, as the issue's half-made copy was.
+	left, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-3", Start: &engine.StartOptions{Timeout: machineStartTimeout}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.observed.Delete("sbx_3")
+
+	if err := r.StartSandbox(ctx, "sbx_3", nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.ID == left.ID || inst.ID == old.ID {
+		t.Fatalf("sandbox runs on machine %s, want one made again (old %s, left %s)", inst.ID, old.ID, left.ID)
+	}
+	record, _, err := r.readMachineRecord("sbx_3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Instance != inst.ID || !record.Started {
+		t.Fatalf("machine record = %s started %v, want the new machine %s, started", record.Instance, record.Started, inst.ID)
+	}
+	if begun, err := r.createBegun("sbx_3"); err != nil || begun {
+		t.Fatal("the create mark outlived the create that returned the machine")
+	}
+	if sb, err := r.GetSandbox(ctx, "sbx_3"); err != nil || sb.Status != StatusRunning {
+		t.Fatalf("sandbox = %+v, %v; want running", sb, err)
+	}
+	dial, err := r.SandboxDialer(ctx, "sbx_3", SandboxAgentPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandboxAgentHealth(ctx, dial); err != nil {
+		t.Fatalf("agent of the machine made again: %v", err)
+	}
+}
+
+// A create retried over a sandbox whose machine was being made again when
+// its pool agent died — a record standing, the new machine's create cut
+// short — makes the machine again before it reads the sandbox, rather than
+// answering done on the stopped half-made one it finds by name (ADR
+// 26-12-09-772 §3).
+func TestMachineCreateRetriedOverACutShortRemakeMakesItAgain(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_4")); err != nil {
+		t.Fatal(err)
+	}
+	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
+	old, err := f.owner.Instance(ctx, "sbx-4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Remove(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.stop("sbx-4")
+	if err := r.beginCreate("sbx_4"); err != nil {
+		t.Fatal(err)
+	}
+	// Left stopped: a create that read it would find a stopped machine it
+	// had started before, and answer it done as it stands.
+	left, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.observed.Delete("sbx_4")
+
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.ID == left.ID || sb.ID == old.ID || sb.Status != StatusRunning {
+		t.Fatalf("sandbox = %s %s, want running on a machine made again (old %s, left %s)", sb.ID, sb.Status, old.ID, left.ID)
+	}
+	if begun, err := r.createBegun("sbx_4"); err != nil || begun {
+		t.Fatalf("create mark = %v, %v; want it cleared", begun, err)
+	}
+	dial, err := r.SandboxDialer(ctx, "sbx_4", SandboxAgentPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandboxAgentHealth(ctx, dial); err != nil {
+		t.Fatalf("agent of the machine made again: %v", err)
+	}
+}
+
+// A create mark that cannot be read removes nothing: the start fails with
+// why, and the machine is kept (REVIEW.md, Removing a machine).
+func TestAnUnreadableCreateMarkRemovesNoMachine(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a tree whatever its mode")
+	}
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_5")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_5", nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A tree that cannot be searched answers the mark's look with EACCES,
+	// not "not there".
+	root := r.sandboxRoot("sbx_5")
+	if err := os.Chmod(root, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = r.StartSandbox(ctx, "sbx_5", nil)
+	if chmodErr := os.Chmod(root, 0o755); chmodErr != nil {
+		t.Fatal(chmodErr)
+	}
+	if err == nil || !strings.Contains(err.Error(), "create mark") {
+		t.Fatalf("start with an unreadable create mark = %v, want it refused naming the mark", err)
+	}
+	if got, err := f.owner.Instance(ctx, "sbx-5"); err != nil || got.ID != inst.ID {
+		t.Fatalf("machine after the start = %s, %v; want %s kept", got.ID, err, inst.ID)
+	}
+}
+
+// cutShortRemake leaves the sandbox as a pool agent killed while making its
+// machine again leaves it: the machine the record names removed, the create
+// mark standing, and a half-made machine of the name, running or not.
+func cutShortRemake(t *testing.T, f *machineFixture, sandboxID string, running bool) (old, left machine.Instance) {
+	t.Helper()
+	ctx := context.Background()
+	name, err := machineName(sandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
+	if old, err = f.owner.Instance(ctx, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Remove(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.stop(name)
+	if err := f.runtime.beginCreate(sandboxID); err != nil {
+		t.Fatal(err)
+	}
+	opts := engine.CreateOptions{Name: name}
+	if running {
+		opts.Start = &engine.StartOptions{Timeout: machineStartTimeout}
+	}
+	if left, err = e.Create(ctx, opts); err != nil {
+		t.Fatal(err)
+	}
+	return old, left
+}
+
+// assertMadeAgain checks the sandbox runs on a machine made again, neither
+// the one it had nor the half-made one, that its record names it, and that
+// the create mark is cleared.
+func assertMadeAgain(t *testing.T, f *machineFixture, sandboxID string, old, left machine.Instance) {
+	t.Helper()
+	ctx := context.Background()
+	name, _ := machineName(sandboxID)
+	inst, err := f.owner.Instance(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.ID == left.ID || inst.ID == old.ID {
+		t.Fatalf("sandbox runs on machine %s, want one made again (old %s, left %s)", inst.ID, old.ID, left.ID)
+	}
+	record, _, err := f.runtime.readMachineRecord(sandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Instance != inst.ID {
+		t.Fatalf("machine record names %s, want the machine made again %s", record.Instance, inst.ID)
+	}
+	if begun, err := f.runtime.createBegun(sandboxID); err != nil || begun {
+		t.Fatalf("create mark = %v, %v; want it cleared", begun, err)
+	}
+	dial, err := f.runtime.SandboxDialer(ctx, sandboxID, SandboxAgentPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sandboxAgentHealth(ctx, dial); err != nil {
+		t.Fatalf("agent of the machine made again: %v", err)
+	}
+}
+
+// A remake whose new machine the driver returned, but whose record was not
+// yet written to name it, keeps the mark: the record still names the machine
+// removed, and the next start makes the machine again rather than placing
+// that record's bootstrap on whatever has the name (ADR 26-12-09-772 §1).
+func TestARemakeCutShortBeforeItsRecordKeepsTheMark(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_6", nil); err != nil {
+		t.Fatal(err)
+	}
+	old, left := cutShortRemake(t, f, "sbx_6", false)
+	// The remake's create returns; where its machine listens cannot be read.
+	f.driver.listenRefused.Store(true)
+	if err := r.StartSandbox(ctx, "sbx_6", nil); err == nil {
+		t.Fatal("start with where the machine made again listens unreadable succeeded")
+	}
+	f.driver.listenRefused.Store(false)
+	if begun, err := r.createBegun("sbx_6"); err != nil || !begun {
+		t.Fatalf("create mark after a remake cut short before its record = %v, %v; want it standing", begun, err)
+	}
+	r.observed.Delete("sbx_6")
+	if err := r.StartSandbox(ctx, "sbx_6", nil); err != nil {
+		t.Fatal(err)
+	}
+	assertMadeAgain(t, f, "sbx_6", old, left)
+}
+
+// A sandbox seen running is not answered running from the pool's records
+// while a create mark stands: the machine running by its name may be what a
+// remake cut short left. EnsureSandboxRunning starts it, which makes the
+// machine again (ADR 26-12-09-772 §3).
+func TestEnsureRunningDoesNotAnswerAMarkedSandboxRunning(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7")); err != nil {
+		t.Fatal(err)
+	}
+	if status, ok := r.lastObserved("sbx_7"); !ok || status != StatusRunning {
+		t.Fatalf("observed = %s, %v; want running", status, ok)
+	}
+	old, left := cutShortRemake(t, f, "sbx_7", true)
+	if err := r.EnsureSandboxRunning(ctx, "sbx_7"); err != nil {
+		t.Fatal(err)
+	}
+	assertMadeAgain(t, f, "sbx_7", old, left)
+}
+
+// A create answered that the machine's name was taken during it takes
+// nothing over: the machine of the name is removed, the mark stands, and the
+// create fails; the next create makes the machine (ADR 26-12-09-772 §2).
+func TestACreateAnsweredTheNameIsTakenTakesNothingOver(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	f.driver.takenDuringCreate.Store(1)
+	_, err := r.CreateSandbox(ctx, machineCreate("sbx_8"))
+	if !errors.Is(err, machine.ErrExists) {
+		t.Fatalf("create = %v, want it failed on the name taken", err)
+	}
+	if _, err := f.owner.Instance(ctx, "sbx-8"); !errors.Is(err, machine.ErrNotFound) {
+		t.Fatalf("machine of the name after the create = %v, want it removed", err)
+	}
+	if begun, err := r.createBegun("sbx_8"); err != nil || !begun {
+		t.Fatalf("create mark = %v, %v; want it standing", begun, err)
+	}
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_8"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("sandbox = %s, want running", sb.Status)
+	}
+	assertMadeAgain(t, f, "sbx_8", machine.Instance{}, machine.Instance{})
+}
+
+// A start after a sandbox's first create was cut short — a mark, no record,
+// a half-made machine of the name — removes the machine and answers that the
+// sandbox has none, as for a sandbox never made (ADR 26-12-09-772 §3).
+func TestAStartAfterAFirstCreateCutShortFindsNoMachine(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.beginCreate("sbx_9"); err != nil {
+		t.Fatal(err)
+	}
+	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
+	if _, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-9", Start: &engine.StartOptions{Timeout: machineStartTimeout}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StartSandbox(ctx, "sbx_9", nil); !errors.Is(err, ErrNoContainer) {
+		t.Fatalf("start = %v, want ErrNoContainer", err)
+	}
+	if _, err := f.owner.Instance(ctx, "sbx-9"); !errors.Is(err, machine.ErrNotFound) {
+		t.Fatalf("machine of the name after the start = %v, want it removed", err)
+	}
+}
+
+// A mark standing beside a record that names the very machine of the name is
+// stale: the record is written only once a create returned that machine. It
+// is left by a pool agent stopped between the record and the mark's removal,
+// or by an older pool agent that ignored the mark and made or took over the
+// machine. The machine, and what is on it, is kept, and the mark cleared.
+func TestAStaleCreateMarkKeepsTheMachineTheRecordNames(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_10"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_10", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.beginCreate("sbx_10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StartSandbox(ctx, "sbx_10", nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-10")
+	if err != nil || inst.ID != sb.ID {
+		t.Fatalf("machine after the start = %s, %v; want %s kept", inst.ID, err, sb.ID)
+	}
+	if begun, err := r.createBegun("sbx_10"); err != nil || begun {
+		t.Fatalf("create mark = %v, %v; want it cleared", begun, err)
 	}
 }
 
@@ -1264,7 +1660,7 @@ func TestMachineRuntimeRefusesADriverThatCannotIsolate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true, Network: "pool-net", Root: layout.ContainerAt(t.TempDir())})
+	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, HoldToPool: true, Network: "pool-net", Root: layout.ContainerAt(t.TempDir())})
 	if err == nil || !strings.Contains(err.Error(), "cannot carry a machine pool") {
 		t.Fatalf("runtime on the fake driver, isolated = %v, want refused", err)
 	}
@@ -1307,7 +1703,7 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	})
 	fence := &machine.Egress{Allow: []string{"7302-pool.zone.archil.app"}, CloseDNS: true}
 	config := func(network string, egress *machine.Egress) MachineSandboxRuntimeConfig {
-		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true, Network: network, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
+		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, HoldToPool: true, Network: network, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
 	}
 	if _, err := NewMachineSandboxRuntime(config("pool-net", fence)); err == nil || !strings.Contains(err.Error(), "on no network") {
 		t.Fatalf("an edge runtime given a network = %v, want refused", err)
@@ -1324,7 +1720,7 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	if opts := r.createOptions("sbx-1", MachineSize{}); len(opts.Networks) != 0 || opts.Bare || opts.Egress != fence {
 		t.Fatalf("an edge sandbox's create = %+v, want no network, nothing stripped and the pool's fence", opts)
 	}
-	inst, _, err := r.ensureInstance(ctx, "sbx_edge", nil, false)
+	inst, _, _, err := r.ensureInstance(ctx, "sbx_edge", nil, false)
 	if err != nil {
 		t.Fatalf("ensure a machine at the edge: %v", err)
 	}
@@ -1334,7 +1730,7 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	if _, err := driver.Create(ctx, machine.InstanceSpec{Name: "sbx-dns", Egress: &machine.Egress{Allow: fence.Allow}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.ensureInstance(ctx, "sbx_dns", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
+	if _, _, _, err := r.ensureInstance(ctx, "sbx_dns", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
 		t.Fatalf("ensure a machine made with DNS open = %v, want it refused", err)
 	}
 }
@@ -1425,6 +1821,33 @@ type agentDriver struct {
 	// has killed the machine, which then reads stopped.
 	killHangs    chan struct{}
 	killHangsOff chan struct{}
+	// killReached, when set, is a best-effort signal that a forced stop has
+	// reached the driver, sent before killHangs blocks it, so a test acts when
+	// the stop is reached rather than after a fixed time. The send does not
+	// block: a stop that arrives while an earlier signal is unread sends none,
+	// so a test must not count one signal per stop.
+	killReached chan struct{}
+	// applyGaps is how many applies reach a guest whose init is not running
+	// for a moment, as one archil's supervisor is about to run again: each
+	// fails with machine.ErrGuestNotRunning, and runs nothing.
+	applyGaps atomic.Int32
+	// initGone has every command in a guest fail with
+	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
+	initGone atomic.Bool
+	// applyHangs has every apply in place run without ever answering, as a
+	// guest exec archil's process API never ends does.
+	applyHangs atomic.Bool
+	// copyHangs has every copy into a guest wait without answering until
+	// its caller gives up, as a guest copy that never ends does.
+	copyHangs atomic.Bool
+	// copyToRootHangs does the same to a placement's copies into "/" alone
+	// (an imported tree, the bootstrap, the agent layer), so the engine's
+	// own writes at a boot still land.
+	copyToRootHangs atomic.Bool
+	// applyFirst, when set, is a shell script every apply in place runs
+	// before it applies, its output on stderr: a heartbeat, or a heartbeat
+	// and then a guest that stops answering.
+	applyFirst atomic.Pointer[string]
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
@@ -1460,13 +1883,21 @@ type agentDriver struct {
 	// reads have answered.
 	listenRefused atomic.Bool
 	listenAllowed atomic.Int32
-	mu            sync.Mutex
+	// takenDuringCreate is how many creates to answer that the name is
+	// taken, having made the machine: a machine of the name came while the
+	// create ran, as a create of its own the pool lost track of, finishing
+	// late, does.
+	takenDuringCreate atomic.Int32
+	mu                sync.Mutex
 	// events is each machine's boots and applies, in order.
 	events map[string][]string
 	// forcedOff, when set, is a machine whose orderly shutdown times out, so
 	// it is forced off, and loses what forcedOff undoes in its guest: what
 	// was copied in and never reached its disk.
 	forcedOff func(ctx context.Context, guest machine.Machine) error
+	// applying, when set, is called with the machine as each apply begins,
+	// before the wiring it stands for: what it reads is what apply found.
+	applying func(guest machine.Machine)
 }
 
 // Create asked to start (spec.Start) makes the machine and starts it as this
@@ -1479,6 +1910,9 @@ func (d *agentDriver) Create(ctx context.Context, spec machine.InstanceSpec) (ma
 	start := spec.Start
 	spec.Start = nil
 	inst, err := d.Driver.Create(ctx, spec)
+	if err == nil && d.takenDuringCreate.Add(-1) >= 0 {
+		return machine.Instance{}, fmt.Errorf("a VM named %q: %w", spec.Name, machine.ErrExists)
+	}
 	if err != nil || start == nil {
 		return inst, err
 	}
@@ -1661,6 +2095,13 @@ type agentMachine struct {
 }
 
 func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
+	if m.driver.initGone.Load() {
+		return nil, fmt.Errorf("systemd is not running in the guest: %w", machine.ErrGuestNotRunning)
+	}
+	if (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) && m.driver.applyGaps.Add(-1) >= 0 {
+		m.driver.record(m.inst.Name, "apply in an init gap")
+		return nil, fmt.Errorf("nsenter: reassociate to namespaces failed: No such process: %w", machine.ErrGuestNotRunning)
+	}
 	if slices.Equal(req.Argv, snapshotCommand) {
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.driver.agents.snapshotScript()}})
 	}
@@ -1679,6 +2120,15 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 		m.driver.agents.stop(m.inst.Name)
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"true"}})
 	}
+	if len(req.Argv) == 5 && req.Argv[2] == provisioner.RestoreOwners {
+		// The guest's chown, as root: the test's own ids are the host's to
+		// give back, so the host runs it, and the owner is recorded.
+		m.driver.record(m.inst.Name, "own "+req.Argv[4])
+	}
+	if slices.Equal(req.Argv, guestSync) {
+		m.driver.record(m.inst.Name, "sync")
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"true"}})
+	}
 	if slices.Equal(req.Argv, mountsInPlaceCommand) {
 		if m.driver.cannotMountInPlace {
 			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", "exit 2"}})
@@ -1687,6 +2137,9 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	}
 	// Apply on a placement that moved restarts the agent onto it: the fake
 	// agent started below replaces the one running.
+	if m.driver.applying != nil && (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) {
+		m.driver.applying(m.Machine)
+	}
 	switch {
 	case slices.Equal(req.Argv, applyCommand):
 		m.driver.setPathStopped(m.inst.Name, false)
@@ -1694,13 +2147,20 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	case slices.Equal(req.Argv, applyInPlaceCommand):
 		m.driver.setPathStopped(m.inst.Name, false)
 		m.driver.record(m.inst.Name, "apply in place")
+		if m.driver.applyHangs.Load() {
+			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sleep", "60"}})
+		}
 		if m.driver.inPlaceFailures.Add(-1) >= 0 {
 			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", "echo 'wire sandbox in place: cut short' >&2; exit 1"}})
 		}
 	default:
 		return m.Machine.Exec(ctx, req)
 	}
-	process, err := m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.agentCheck()}})
+	script := m.agentCheck()
+	if first := m.driver.applyFirst.Load(); first != nil && slices.Equal(req.Argv, applyInPlaceCommand) {
+		script = "{ " + *first + "\n} >&2\n" + script
+	}
+	process, err := m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", script}})
 	if err != nil {
 		return nil, err
 	}
@@ -1710,6 +2170,10 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 // CopyTo copies tree into the guest. With oldAgentSweeps, an agent left
 // running sweeps the layers beside it as the copy lands.
 func (m *agentMachine) CopyTo(ctx context.Context, dst string, tree io.Reader) error {
+	if m.driver.copyHangs.Load() || dst == "/" && m.driver.copyToRootHangs.Load() {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if !m.driver.oldAgentSweeps {
 		return m.Machine.CopyTo(ctx, dst, tree)
 	}
@@ -1789,6 +2253,12 @@ func (m *agentMachine) Shutdown(ctx context.Context, reboot bool) error {
 }
 
 func (m *agentMachine) Kill(ctx context.Context) error {
+	if reached := m.driver.killReached; reached != nil {
+		select {
+		case reached <- struct{}{}:
+		default:
+		}
+	}
 	if hang := m.driver.killHangs; hang != nil {
 		<-hang
 	}
@@ -2333,26 +2803,26 @@ func TestMachineCreateFencesTheMachine(t *testing.T) {
 		}
 	})
 	fence := &machine.Egress{}
-	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, Egress: fence, Root: layout.ContainerAt(t.TempDir())})
+	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, Egress: fence, Root: layout.ContainerAt(t.TempDir())})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	inst, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false)
+	inst, _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false)
 	if err != nil {
 		t.Fatalf("ensure a fenced machine: %v", err)
 	}
 	if got := driver.fences[inst.Name]; got == nil || len(got.Allow) != 0 {
 		t.Fatalf("the machine was made with fence %+v, want one that reaches nothing beyond its network", got)
 	}
-	if _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false); err != nil {
+	if _, _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false); err != nil {
 		t.Fatalf("find the fenced machine again: %v", err)
 	}
 
 	if _, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-open"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := r.ensureInstance(ctx, "sbx_open", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
+	if _, _, _, err := r.ensureInstance(ctx, "sbx_open", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
 		t.Fatalf("ensure a machine made without the fence = %v, want it refused", err)
 	}
 }
@@ -2364,7 +2834,7 @@ func TestMachineRuntimeRefusesADriverThatCannotFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, Egress: &machine.Egress{}, Root: layout.ContainerAt(t.TempDir())})
+	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, Egress: &machine.Egress{}, Root: layout.ContainerAt(t.TempDir())})
 	if err == nil || !strings.Contains(err.Error(), "cannot fence") {
 		t.Fatalf("runtime on the fake driver, fenced = %v, want refused", err)
 	}

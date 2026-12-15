@@ -1,6 +1,6 @@
 # 26-11-09-593 — A never-registered pool gets a new bootstrap attempt after one ends
 
-- **Status**: Accepted (narrows [26-11-07-306](26-11-07-306-initial-pool-bootstrap-waits-on-work-evidence.md) §3's "automatic reconcile retries … cannot mint a fresh entitlement" to the waiters holding the ended attempt)
+- **Status**: Accepted (narrows [26-11-07-306](26-11-07-306-initial-pool-bootstrap-waits-on-work-evidence.md) §3's "automatic reconcile retries … cannot mint a fresh entitlement" to the waiters holding the ended attempt; §2's "Drift marks still don't shorten the backoff" narrowed by [26-12-08-903](26-12-08-903-each-server-start-gives-every-pool-one-reconcile-pass-ahead-of-its-backoff.md): a server start's mark shortens the engine's backoff too, while the attempt pacing recorded on the pool stands)
 - **Date**: 2026-11-09
 - Accepted by the owner by merging #867, 2026-11-09
 - **Issue**: [#866](https://github.com/discobox-ai/discobox/issues/866)

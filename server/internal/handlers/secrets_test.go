@@ -503,13 +503,13 @@ func (listingSecretService) ListSandboxCredentials(context.Context, string, stri
 	}, nil
 }
 
-// A harness config whose save-back routes include a blocked one serializes in
-// the API's shape (ADR 26-10-27-880 §4).
-func TestAHarnessConfigWithABlockedCaptureRouteSerializes(t *testing.T) {
+// A harness config's save-back routes serialize in the API's shape (ADR
+// 26-10-27-880 §4).
+func TestAHarnessConfigsCaptureRoutesSerialize(t *testing.T) {
 	config := model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "codex", Name: "Codex", SaveBack: &harnesscapture.Definition{
 		Version: 1, ExportCommand: []string{"export"}, HandoffCommand: []string{"handoff"}, Settings: []harnesscapture.Setting{}, Watch: []string{"~/.codex"},
 		Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_KEY", Types: []string{"token"},
-			Routes: []harnesscapture.Route{{Hosts: []string{"api.vendor.example"}}, {Hosts: []string{"api.vendor.example"}, Paths: []string{"/admin"}, Blocked: true}}}},
+			Routes: []harnesscapture.Route{{Hosts: []string{"api.vendor.example"}}, {Hosts: []string{"api.vendor.example"}, Paths: []string{"/admin"}}}}},
 	}}
 	body, err := svcapi.Convert[apimodel.HarnessConfig](config)
 	if err != nil {
@@ -519,8 +519,8 @@ func TestAHarnessConfigWithABlockedCaptureRouteSerializes(t *testing.T) {
 	if !ok || len(saveBack.Providers) != 1 {
 		t.Fatalf("save-back = %+v, want its provider", body.SaveBack)
 	}
-	if routes, _ := saveBack.Providers[0].Routes.Get(); len(routes) != 2 || !routes[1].Blocked.Or(false) {
-		t.Fatalf("save-back = %+v, want the blocked route carried", body.SaveBack)
+	if routes, _ := saveBack.Providers[0].Routes.Get(); len(routes) != 2 || len(routes[1].Paths) != 1 {
+		t.Fatalf("save-back = %+v, want both routes carried", body.SaveBack)
 	}
 }
 

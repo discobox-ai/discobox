@@ -36,7 +36,6 @@ var _ machine.Guest = ContainerGuest{}
 func (g ContainerGuest) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
 	created, err := g.Client.ExecCreate(ctx, g.Container, client.ExecCreateOptions{
 		User:         req.User,
-		TTY:          req.TTY,
 		AttachStdin:  g.Stdin,
 		AttachStdout: true,
 		AttachStderr: true,
@@ -47,11 +46,11 @@ func (g ContainerGuest) Exec(ctx context.Context, req machine.ExecRequest) (mach
 	if err != nil {
 		return nil, err
 	}
-	attached, err := g.Client.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: req.TTY})
+	attached, err := g.Client.ExecAttach(ctx, created.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return &containerProcess{cli: g.Client, id: created.ID, tty: req.TTY, stdin: g.Stdin, attached: attached}, nil
+	return &containerProcess{cli: g.Client, id: created.ID, stdin: g.Stdin, attached: attached}, nil
 }
 
 func (g ContainerGuest) CopyTo(ctx context.Context, dir string, tarStream io.Reader) error {
@@ -115,7 +114,6 @@ func DaemonPlatform(info system.Info) (imagecache.Platform, bool) {
 type containerProcess struct {
 	cli      *client.Client
 	id       string
-	tty      bool
 	stdin    bool
 	attached client.ExecAttachResult
 }
@@ -134,21 +132,10 @@ func (p *containerProcess) CloseStdin() error {
 	return p.attached.CloseWrite()
 }
 
-func (p *containerProcess) Resize(rows, cols uint16) error {
-	_, err := p.cli.ExecResize(context.Background(), p.id, client.ExecResizeOptions{Height: uint(rows), Width: uint(cols)})
-	return err
-}
-
 // Wait copies the exec's output until it ends, and then reads its exit code,
 // which the daemon records just after the stream closes.
 func (p *containerProcess) Wait(stdout, stderr io.Writer) (int, error) {
-	var err error
-	if p.tty {
-		_, err = io.Copy(stdout, p.attached.Reader)
-	} else {
-		_, err = stdcopy.StdCopy(stdout, stderr, p.attached.Reader)
-	}
-	if err != nil {
+	if _, err := stdcopy.StdCopy(stdout, stderr, p.attached.Reader); err != nil {
 		return -1, err
 	}
 	for range 100 {

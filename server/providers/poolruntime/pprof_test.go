@@ -49,7 +49,7 @@ func newPprofRuntimeProvider(t *testing.T, scopes ...string) *testRuntimeProvide
 func TestPoolProviderFetchesAProfileThroughTheAgent(t *testing.T) {
 	runtimeProvider := newPprofRuntimeProvider(t, poolagentauth.ScopePoolPprof)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	profiled, err := provider.OpenPprof(context.Background(), activePool("pool-1"), "proxy", "heap", 0)
 	if err != nil {
@@ -74,7 +74,7 @@ func TestPoolProviderFetchesAProfileThroughTheAgent(t *testing.T) {
 func TestPoolAgentPprofRequiresItsOwnScope(t *testing.T) {
 	runtimeProvider := newPprofRuntimeProvider(t, poolagentauth.ScopeSandboxRead, poolagentauth.ScopeSandboxWrite, poolagentauth.ScopeAuditRead, poolagentauth.ScopePoolSync)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	_, err := provider.OpenPprof(context.Background(), activePool("pool-1"), "proxy", "heap", 0)
 	var statusErr apperrors.StatusError
 	if !errors.As(err, &statusErr) || statusErr.StatusCode() != http.StatusForbidden {
@@ -88,7 +88,7 @@ func TestPoolAgentClientPprofMintsAPprofToken(t *testing.T) {
 	runtimeProvider := newPprofRuntimeProvider(t, poolagentauth.ScopePoolPprof)
 	runtimeProvider.staticToken = true
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	_, _ = provider.OpenPprof(context.Background(), activePool("pool-1"), "proxy", "heap", 0)
 	if len(manager.agentTokenClaims) == 0 {
@@ -111,7 +111,7 @@ func TestPoolAgentWithoutThePprofRelayIsUnsupported(t *testing.T) {
 	runtimeProvider.baseURL = agent.URL
 	runtimeProvider.client = agent.Client()
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	if _, err := provider.OpenPprof(context.Background(), activePool("pool-1"), "proxy", "heap", 0); !errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
 		t.Fatalf("a router 404 = %v, want ErrPoolAgentUnsupported", err)
 	}

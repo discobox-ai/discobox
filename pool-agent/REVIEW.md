@@ -86,6 +86,29 @@ the first create.
   move. #1630 did this on purpose: a directory with a space had been placed at
   the working root, and the owner chose to let such sandboxes move.
 
+## A restored tree is never a link where the pool opens it
+
+`readTree` writes through an `os.Root`, but the pool opens a restored tree's
+subtrees, `sources/<slug>` and `origins/<slug>.git` by their host paths
+afterwards: a machine's placement reads `data` and `sources` back as root, a
+container binds them, the Git route serves an origin. So the restore takes
+only a directory there (`openedByPath`). An archive's bare `data -> /` once
+passed it, and the placement would have copied the pool host into the box.
+A new path the pool opens in a tree by name is a directory the restore
+refuses as anything else, never one it trusts.
+
+## A guest's copy owns what it unpacks by root
+
+`machine.Guest.CopyTo` owns everything it unpacks by the guest's
+administrator, whatever ids the tar states, and the fake guest in the tests
+keeps neither, so no unit test sees ownership. `provisioner.Place` gives each
+entry owned by anyone else its uid:gid back, as it gives directories their
+modes back, so every tree goes into a machine through it. A first imported
+tree was placed so that, on a real guest, its box's home and checkout were
+root's and its account could not write them, and every test passed. A tree
+placed for an account is checked on a real guest (disco-vm's docker driver),
+not the fake.
+
 ## Nothing is written into a sandbox after create
 
 The pool's writes into a sandbox's config volume are the bootstrap, before
@@ -175,6 +198,34 @@ reasons.
   the cache exclusively, writes them without it. Git waits on a held ref lock
   for about 100 ms and on `packed-refs.lock` for 1 s, so concurrent
   deliveries of one remote fail with "File exists" otherwise (#1505).
+  `pack-refs` takes that lock too: run it only through `packRefs`, and keep
+  `maintenance.auto=false` on every fetch into a cache, or Git packs the
+  refs itself, outside the lock (#2275). Every git `gitcache` starts in a
+  cache gets `stopGently`, through `git` or `fetch` or by calling it: its
+  own process group, SIGTERM to the group when its context ends, and a kill
+  of the git alone only after a grace. A git killed outright leaves
+  `packed-refs.lock` behind, and every later delete and pack fails until it
+  goes stale (`removeStaleLock`, 15 minutes); a git signalled alone leaves
+  its connectivity walk running (#2359). Never SIGKILL the group, and ask
+  the git whether it is reaped before signalling its group: a gc's
+  pack-refs killed leaves its lock, and a reaped git's group id may be
+  another's. The cache routes'
+  `git http-backend` (`pkg/gitbackend`) is the one exception, killed
+  outright; the sweep removes the ref lock a cut push leaves. With the refs packed, a delete rewrites all of them under that
+  lock.
+- **Stop a git in a cache as its process group.** `stopGently` makes the
+  group (`Setpgid`) and sends the SIGTERM to `-pid`; never signal git alone
+  (`cmd.Process.Signal`), and never set `cmd.SysProcAttr` after
+  `stopGently`, which drops the group and turns the stop into a no-op until
+  the grace's kill. Git stopped alone orphans its transport helper, which
+  holds the fetch's stderr and curl-trace pipes open, so the stop waits on
+  the remote (#2364).
+- **Remove a lock only by age, and only where nothing of this process can
+  hold it.** `removeStaleLock` runs inside `writeShared`, or in the sweep's
+  exclusive hold. A lock younger than `staleLockAge` may be the agent's that
+  this one took over from. Keep `staleLockAge` above `packTimeout` plus
+  `gitStopGrace`, and never drop a pack's error: `packed` counts it for
+  the `gitCache` health condition.
 - **Read and write a namespace under `lockNamespace`.** A pin's or a
   pull's read of a namespace's branch and its write of the namespace's refs
   run under it: two deliveries into one namespace (a retried or repaired
@@ -193,10 +244,35 @@ reasons.
   with refs and no record is one the sweep cannot attribute, and so never
   removes.
 - **A cache is never shallow.** Pull full history and refuse shallow pushes.
-- **A pull pins only what its remote supplied in that request** (ADR 26-10-23-948).
+- **A pull pins only what its remote supplied**: to its own request, or to an
+  anonymous request it waited on (ADR 26-10-23-948; `fetchFlight`).
   An unadvertised commit must be fetched into an empty repository first:
   fetching its ID into a cache that already holds it can succeed without
   asking the remote for it, leaking another sandbox's private cached object.
+  Never let a credentialed pull lead or join a shared fetch: what a lent
+  credential brought must not be pinned for a pull that lent none, and its
+  fetch is stopped when its pull leaves.
+  A shared fetch outlives the pulls that wait on it; one that leaves keeps
+  its `Use` hold until the fetch ends, or the sweep prunes under it. The
+  sweep takes the `use` write lock without queueing (`lockForSweep`): a
+  queued writer holds back every later reader of a `sync.RWMutex`, so a
+  sweep queued behind a fetch would stall every pull of the cache for the
+  fetch's whole bound. Its one queued `Lock` is for a cache it has skipped
+  for `sweepSkipLimit`, and even that is taken only when no fetch runs, with
+  `sweepQueued` set in the same `Store.mu` step, so no fetch that starts
+  behind it outlives its pull. Never queue for `use` while a fetch may
+  outlive its request: that is #2275's cut-and-retry loop again. The
+  skipped record
+  is in memory: a restart drops it, and the cache waits for the next daily
+  sweep, which is accepted because a restart also ends the fetches that
+  held it.
+  Only the fetch registered as the cache's flight may outlive its pull. Work
+  that outlives its request is the process's to stop: anything new that
+  does must be stopped by the agent's drain, as `StopFetches` is, never left
+  for the exit to kill. A test that cuts a pull waits for its fetch as the
+  sweep does (`waitForFetches`) before it returns. A flight
+  is keyed by the cache, not the URL fetched; that holds only while
+  `remoteURL` refuses a URL that is not the cache key's own.
 - An imported origin (`origins/<slug>.git` out of an archive) is untrusted
   down to its `config`. Never run git in it or fetch from its path: read its
   refs as files and lend its objects as an alternate
@@ -283,8 +359,9 @@ stops a box whose start fails after it came up, detached from the caller.
 Why: a machine answered as started on its state alone has no agent, and every
 request to it is a 502. The machine runtime's `EnsureSandboxRunning` answers
 without the power lock or a call to the driver, as the paragraph above asks,
-only for a sandbox it last saw running, on no boot under way, whose
-placement record is current (`answersRunning`): being seen running is a power
+only for a sandbox it last saw running, on no boot under way, with no
+machine create mark standing, whose placement record is current
+(`answersRunning`): being seen running is a power
 state, which any poll sets, and never enough alone.
 
 Resume a paused machine detached from the caller, bounded by the start's own
@@ -300,6 +377,24 @@ of a boot's wait, and the same rule holds: do not put it on the caller's
 context. A caller that goes away mid-thaw must not leave the due wake in place:
 the next sleep's confirmation would return it, and the server would thaw the
 sandbox again at once (ADR 26-10-16-420 §4).
+
+## A power-down without the agent's confirmation
+
+- `AgentRunStarted` is recorded in `beginBoot` and `afterThaw` alone, the
+  two places every boot (a create's included) and every thaw of this pool
+  goes through, and only once a run is really beginning. Don't record it
+  at the top of a start, before the start finds the sandbox running or
+  refuses it. Why: an unconfirmed power-down (`unconfirmedPowerDownAllowed`,
+  ADR 26-12-09-943 §2) waits for a run this pool started to answer once. A
+  start that changed nothing would then disarm it for good on a box whose
+  agent is dead, and a person's `discobox start` on a stuck box, a wake's
+  start, or a start refused for repair are exactly the ones such a box gets
+  (#2254). Made once, in review.
+- Every other transition this pool publishes or observes records
+  `AgentStateObserved`, never `AgentRunStarted`. Why: a pool agent's first
+  state poll sees every box as a change, and a box whose agent died before
+  that restart would never be put down.
+- An unconfirmed power-down always stops, never freezes, in every runtime.
 
 ## What starts a sandbox is not decided here
 
@@ -356,19 +451,45 @@ Docker then shows.
 
 ## A sandbox's proxy record
 
-- **Remove a sandbox's proxy record only under its power lock, after a look
-  taken under the lock finds no container** (`reapSandboxMaterial`). The
-  record — sentinels, routes, egress, passthrough and gateways in the secrets
-  file — is removed whole, and its loss fails open: a sandbox with no egress
-  entry is unrestricted. (A lost passthrough entry fails closed: its tunnels
-  are intercepted.) A replacement has no container between the old one's removal
-  and the new one's create, after the create registered the new record, so
-  "no container" alone is not "orphan"; the material record's age does not
-  help, because a re-stage never moves it (#314).
+- **Remove a sandbox's proxy record only under its power lock and then its
+  proxy-record lock, after a look taken under them finds no container**
+  (`reapSandboxMaterial`, `removeProxyRecord`). The
+  record — sentinels, routes, egress, passthrough, gateways and the credential
+  environment in the secrets file — is removed whole, and its loss fails open:
+  a sandbox with no egress entry is unrestricted. (A lost passthrough entry
+  fails closed: its tunnels are intercepted.) A replacement has no container
+  between the old one's removal and the new one's create, after the create
+  registered the new record, so "no container" alone is not "orphan"; the
+  material record's age does not help, because a re-stage never moves it
+  (#314).
 - **Every push that writes the record goes through
-  `updateSandboxProxyPolicy`**: under the lock, and nothing for a sandbox with
-  no container. An entry written after a delete has no material record naming
-  it, and the reaper finds sandboxes only through those.
+  `updateSandboxProxyPolicy`**: under the proxy-record lock alone, and nothing
+  for a sandbox with no container or an archived one. An entry written after a
+  delete has no material record naming it, and the reaper finds sandboxes only
+  through those. Never take the power lock in a push, nor wait for it while
+  holding the proxy-record lock: a push then waits for a start again, and the
+  lock order (power, then proxy record) breaks. Why: a wedged start held a
+  box's power lock for 20 minutes, and every credential push to it timed out
+  meanwhile (#2319, ADR 26-12-10-861).
+- **A push writes `runtime-config.json` only by deciding it under the power
+  lock, and never waits for that lock.** What it sends that the document
+  carries (the secret environment, its metadata, raw sentinels) is a record of
+  its own that deciding reads (`secretEnvOf`, `secretMetadataOf`,
+  `rawSecretsOf`). The push then decides and delivers only if it can take the
+  power lock at once (`redeliverRuntimeConfig`); otherwise the holder's boot
+  or convergence decides again. The holder can be anything that takes the
+  lock, the poll's own convergence included, so the box's document can lag a
+  push by up to one poll with no power operation running. Written into the document's record without the
+  power lock, a change is lost to another agent of a handover deciding from
+  the record it read before.
+- **A push can land before a replacing create's staging, which writes over
+  it.** The pool does not order them: a Docker create holds the power lock
+  through its image pull with the old container still there, and a machine
+  create throughout. The control plane does, by checking everything a send
+  carried against the bindings once it lands (`markSentinelsIfStale`) and
+  pushing egress and gateways again after every create. A new part of a
+  sandbox's record that a create sends and a push replaces needs the same
+  check on the server, or a create can put back an older value for good.
 
 ## A listener the proxy forwards to
 
@@ -524,11 +645,25 @@ Docker then shows.
   move, since the older agent, still on the disk, answers over a lost new
   layer. An agent that names none is taken at its answer only where the
   instance held no other layer. The pool runs nothing in a guest to flush
-  it. A running machine's placement left unrecorded reads as a start that
-  did not finish (`answersRunning`) and restarts the machine on its next
-  request, so leave one unrecorded only where the record could be false —
-  a layer the agent does not name, or a read that failed — never as a
-  shortcut.
+  a layer. An imported tree has no agent to name it: `placeImportedTree`
+  syncs the guest after the copy, before apply can restart it, and only
+  then records it placed (`treePlaced`), which nothing but a machine made
+  again clears, so no later start or new root copies the import-time tree
+  over the box's own edits. A running machine's placement left unrecorded
+  reads as a start that did not finish (`answersRunning`) and restarts the
+  machine on its next request, so leave one unrecorded only where the
+  record could be false — a layer the agent does not name, or a read that
+  failed — never as a shortcut.
+- **A machine record field that outlives the root is carried where the
+  record is rebuilt.** `buildMachine` makes a new `machineRecord` when the
+  instance ID it finds is not the record's, which a driver may hand out part
+  way through an upgrade that keeps the volume. An upgrade still asked for
+  (`newRoot*`) is always carried there; a field about what the volume holds
+  (`treePlaced`) is carried unless the create made the machine just now (its
+  create still marked begun), since a machine just made holds none of it.
+  One dropped there is lost without a trace. And write a field onto the
+  record as it is on disk, not a caller's copy: a placement earlier in the
+  same start may have written since.
 - **Only a record whose absence means "do it again" reads a cut-short one as
   absent.** `agent-placed.json` may (the agent is placed again), and only for
   an empty or non-JSON file; JSON of another shape still fails. Any other
@@ -558,9 +693,23 @@ and the agent's `units` step name their binaries as `inputs`, and a new
 bundle restarts, or hands over, exactly what it changed. A step added that
 lays a binary needs it there too.
 
+buildkitd's start step removes only network namespaces under `net/cni` that
+are not mount points. A mounted one is the same boot's, left by a buildkitd
+that was killed: buildkitd releases it on start, freeing its CNI address and
+firewall rules. Removing it fails with `EBUSY` and keeps the builder down
+(#2245); unmounting it first leaks what that release frees, one lease and
+rule set per restart.
+
 - Bound incomplete Git stderr lines as well as completed error messages. A
   forge controls sideband text; a line without a newline must not grow the
   trusted pool process's memory without limit (`pkg/gitprogress.Writer`).
+
+- Bound every field a sandbox reports before a log line carries it — its
+  words for a state as well as its error text — and an error that carries its
+  answer, and log its report on a change of state, never on a change of its
+  error text. The sandbox controls all of it and can change it on every
+  poll; unbounded, it fills the pool's journal and pushes out the lines worth
+  reading (`boundText`).
 
 - When classifying Git HTTP authentication from a trace, keep the trace on a
   bounded, drained pipe with data disabled and redaction enabled. Never send
@@ -616,7 +765,19 @@ lays a binary needs it there too.
   older than this code, so a fix there never reaches the boxes already
   affected. Why: `/opt` left `0700` on a relaunched archil box put every
   platform tool out of the sandbox user's reach until someone chmodded it
-  by hand (#1990).
+  by hand (#1990). The restore reads its directories on its standard input,
+  one run per mode, never as arguments: a placed tree can be a whole imported
+  workspace, whose directories pass the guest's limit on a command's
+  arguments, and the script stays linear in them. The owners it gives back
+  are read the same way, one run per owner, from a file the scan keeps in
+  the spool its caller names on the pool's disk, never `/tmp`, which on a
+  pool machine is memory: in an imported workspace an owner's paths are
+  nearly every file. A tree may state at most `MaxTreeOwners`, since each
+  is a file the one shared pool agent holds open; a machine pool's import
+  refuses a tree past it (`placedTreeOwners`), so one is never refused only
+  at placement, after a transfer archived its source. A caller placing an
+  account's tree names a spool; one that passes none is refused any owner
+  but root, never given `/tmp`.
 - **disco-vm and discobox each have an ADR 26-11-23-458**, about different
   things: disco-vm's lets a create leave its VM running, discobox's
   provisions a machine in place. Cite disco-vm's as "disco-vm ADR
@@ -641,6 +802,15 @@ lays a binary needs it there too.
   box's start and restart on a live pool of that driver if it waits for less
   (boxd: done for #1238; archil: done for #1819). Why: the fake driver boots
   instantly, so CI cannot show a step that needs a settled system.
+- **A guest whose init is not running (`machine.ErrGuestNotRunning`) is a
+  gap to wait out, never a loss recorded on first sight.** On archil the
+  guest's supervisor runs systemd again within seconds of its ending, which
+  the halt before every stop and some fresh boots cause; `place` waits for
+  the init and places again, and only an init that stays gone past the wait
+  sets `machineRecord.GuestRepairNeeded`. A new path that reaches a guest
+  and records it lost, or refuses a start, on one `ErrGuestNotRunning` must
+  wait the same way. Why: recording it on first sight left healed guests
+  refused until a manual repair (#2276), the same mistake as #1240's bus.
 
 ## A provider's pause is not a sleep
 
@@ -784,7 +954,79 @@ from the snapshot that never answers is replaced by a fresh root
 (`remakeOnFreshRoot`), since its volume holds the sandbox's work whether or
 not the root ever answered.
 
+A sandbox's machine is removed for a cut-short create only while its
+`machine-create-begun` mark stands (ADR 26-12-09-772), and the mark is cleared
+only once the machine record names the machine a create returned, before
+anything is placed in it: cleared any earlier, a pool agent stopped in between
+leaves a record naming the machine replaced, and no mark. Read
+a mark whose presence removes a machine as an error when it cannot be read,
+never as present: a look that did not answer is not one that saw the mark, and
+reading it as present destroys a sandbox's work on an I/O error. Nothing takes
+over a machine by name while the mark stands, a `machine.ErrExists` answer
+included: a box placed on a marked machine is one the next start destroys. The
+one exception is a mark beside a machine record that names the very machine of
+the name (`settleCutShortCreate`): the record is written only once a create
+returned that machine, so the mark is stale (a pool agent stopped between
+the record and `endCreate`, or an older one that ignored marks), and the mark
+alone is cleared. Remaking there destroys a finished machine and its data
+volume.
+
+That exception holds only while every driver the pool agent links gives each
+machine it makes an ID of its own: archil's sandbox ID and boxd's VM ID do,
+but disco-vm's `machine.Instance` does not promise it. Check any driver newly
+linked into the pool agent for it: one that gives a machine made again under
+the same name the same ID has its half-made machines kept as finished, which
+is #2285 again.
+
 ## A driver call that outlives its caller
+
+- **Every guest call a start's placement makes goes through `placeStep`**,
+  with a bound of its own, never the start's context alone. Why: that
+  context is the server's request, bounded only by the server's whole start
+  budget, or for a create not at all, and an archil guest call that never
+  answered held a box's power lock for over 20 minutes under a start, and
+  50 under a create, with nothing logged of what it waited on (#2319). A guest call ends with its context
+  (`machine.Run` kills the process), so its own deadline is enough; a
+  driver's stop is not, and goes through `driveDown` (below).
+- **A fixed bound the pool sets inside a start is well under the server's
+  start budget** (`defaultPoolAgentStartDeadline`, thirty minutes, served
+  less a margin by `callbudget`). Why: a longer one never fires on a start,
+  since the request ends first, and the error then names no step; the first
+  version of `placeApplyTimeout` was thirty minutes (#2319). A create has no
+  budget at all, so its restart into moved bundles has only the pool's own
+  bounds.
+- **Judge an apply by its heartbeat, and cap one that heartbeats only far
+  past any data move** (`placeApplySilence`, `placeApplyCeiling`). Why: its
+  wiring in place may move a box's data onto its volume, and an entry cut
+  short is copied again from the start (`finishCopy`), so a cap shorter than
+  the largest entry's copy fails that box's every start (#2319). The
+  server's start budget is such a cap too: only a create's restart gives a
+  move longer than a start. And a heartbeat comes from a timer, so it proves
+  the apply is alive, not that it moves: without the ceiling, a wiring
+  stuck on a volume that never answers heartbeats for ever.
+- **An apply of an agent that heartbeats is judged from its start**
+  (`agentlayer.Heartbeats`, `newApplyActivity`), never only once its first
+  heartbeat is heard. Why: an exec that never starts or never relays a byte
+  is #2319's guest that stopped answering, and judged only after a
+  heartbeat it got the fixed 25 minutes, which a start from stopped runs
+  out its budget before (#2319's review). `Heartbeats` reads the agent's
+  binary for `ApplyHeartbeat`'s text, so that text stays the literal apply
+  writes.
+- **Size a guest call's bound by what bounds its work, not by the box.**
+  The imported tree's copy and its restores take as long as the tree is
+  large, so they are judged by progress; its flush writes back only what
+  the guest's dirty-page limit let the copy leave, a share of its memory,
+  so it gets a fixed `placeFlushTimeout`, not the ceiling; and a copy never
+  shares a step with an apply. Why: a fixed bound a large box outruns fails
+  every create of it, since the next create copies the whole tree again; a
+  silent step given the ceiling lets a dead guest hold a create's lock for
+  two hours; and a copy inside an apply's step got the apply's 25 minutes,
+  not a copy's 5 (#2319's review).
+- **No bound on a guest call is lifted for good by what the guest writes.**
+  Why: the guest's binaries are the box's, and it can write the heartbeat
+  itself; the first heartbeat bound had no ceiling, so a box could hold its
+  create's power lock, and with it its credentials and its machine, for as
+  long as it liked (#2319's review).
 
 - **A machine's stop or removal goes through `driveDown`**, never a bare
   `engine.Stop` or `engine.Remove` under the power lock. Why: a driver that
@@ -1246,8 +1488,9 @@ tracked in #1699, not a pattern to copy.
 
 ## Locks across processes
 
-- **A sandbox's power lock and boot mark are the lock tree's files**
-  (`lockPower`, `beginBoot`), never this process's memory alone. Why: any
+- **A sandbox's power lock, boot mark and proxy-record lock are the lock
+  tree's files** (`lockPower`, `beginBoot`, `lockProxyRecord`), never this
+  process's memory alone. Why: any
   process of the pool that powers a sandbox must see an operation or a boot
   another has in flight, or both act on the sandbox at once.
 - **A lock is asked about without taking it** (`handover.Held`,
@@ -1264,3 +1507,29 @@ tracked in #1699, not a pattern to copy.
   holds `layout.PoolLocks`** (the run directory). A process that ran in
   another (a unit with `PrivateTmp=` or a `/run` of its own, a container of
   its own) would hold locks nobody else sees.
+- **A per-plan wait must outlive neither its waiters nor the pool agent**
+  (`snapshot-waits/<key>`). A create's ceiling counts from the first build's
+  start of the episode (the first wait until one has started), kept on disk, so a
+  restart or a build asked for again does not start it over; an entry nobody
+  has asked about for `snapshotWaitStale` is over, and its file is reaped. Otherwise a box can wait
+  forever, or a deleted waiter leaves a stale start that sends the next
+  own-restricted box of the plan straight to provisioning in place, under the
+  egress level it was to be spared.
+- **A wait decision comes before anything is staged, and only where a root is
+  made from the snapshot.** An own-restricted create answers
+  `SnapshotPendingError` before it writes records, publishes phases or stages
+  the sandbox (`awaitRestrictedSnapshot`), so a retried create has no side
+  effects; and not for a machine kept as it is (an unarchive), which would
+  never be rebuilt. The bundle record (`assetcache.WriteRecord`) and the
+  archive marker are writes too: every start reads its pins from the record, so
+  a waiting create that moved it places the new bundles on the old root. Work
+  beside the create (the handler's source pulls) asks `Runtime.AwaitSnapshot`
+  first. A new write at the top of `CreateSandbox` goes after the wait decision
+  or is undone by it.
+- **A deadline shared by a loop over sorted sandboxes rotates where it
+  starts.** The resource report's model usage reads share one deadline
+  (`attachModelUsage`), and each tick starts after the read the last one
+  stopped on (`usageAfter`). Why: the sandbox IDs come sorted, and a loop that
+  starts from the first every tick leaves the same tail unread for as long as
+  the reads before it spend the time; "the next tick retries" only holds when
+  the next tick reaches them.

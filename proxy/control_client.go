@@ -20,6 +20,16 @@ import (
 // AuditHTTPExchange is one audited HTTP exchange, as the control API returns it.
 type AuditHTTPExchange = audit.HTTPExchange
 
+// AuditHTTPExchangeDetail is one audited HTTP exchange read whole, with the
+// model responses a WebSocket connection carried.
+type AuditHTTPExchangeDetail = audit.HTTPExchangeDetail
+
+// AuditWebSocketResponse is one model response a WebSocket connection carried.
+type AuditWebSocketResponse = audit.WebSocketResponse
+
+// AuditUsageRecord is a model response's tokens on its record.
+type AuditUsageRecord = audit.Usage
+
 // AuditBodyFormatCache is the body format of a response recorded by reference
 // to the response cache entry it was served from (ADR 26-10-08-698 §1).
 const AuditBodyFormatCache = audit.BodyFormatCache
@@ -58,7 +68,7 @@ type ControlClient struct {
 
 // NewControlClient returns a client for the control API at baseURL. projectID
 // and poolID are the claims the proxy's Control config checks when it sets
-// them. A nil httpClient uses a default with a timeout.
+// them. A nil httpClient uses a default with a response header timeout.
 func NewControlClient(baseURL string, key ed25519.PrivateKey, projectID, poolID string, httpClient *http.Client) *ControlClient {
 	if httpClient == nil {
 		// No overall timeout: an artifact is a body or a stream of unbounded
@@ -191,13 +201,12 @@ const (
 )
 
 // ErrAuditArtifactNotFound is an artifact the proxy has no record of: the row
-// does not exist, belongs to another sandbox, recorded no such body, or its
-// spool has been reclaimed by retention.
+// does not exist, belongs to another sandbox, or recorded no such body.
 var ErrAuditArtifactNotFound = errors.New("audit artifact not found")
 
 // ErrAuditArtifactReclaimed is an artifact its row recorded that is no longer
-// held: the spool budget deleted it, or the response cache the row references
-// evicted it (ADR 26-10-08-698 §6).
+// held: the spool budget deleted it or it is otherwise gone from disk, or the
+// response cache the row references evicted it (ADR 26-10-08-698 §6).
 var ErrAuditArtifactReclaimed = errors.New("audit artifact reclaimed")
 
 // AuditArtifact is a recorded body or upgraded stream, still being read.
@@ -212,10 +221,50 @@ type AuditArtifact struct {
 	TruncatedFrom int64
 }
 
+// AuditUsage is one sandbox's model usage as its proxy recorded it (ADR
+// 26-12-01-953 §§5–6).
+type AuditUsage = audit.ClientUsage
+
+// AuditTaskUsage is the sums of a sandbox's records since a time.
+type AuditTaskUsage = audit.TaskUsage
+
+// Usage reads one sandbox's model usage: its totals, and the sums of its
+// records at or after taskSince when it is set.
+func (c *ControlClient) Usage(ctx context.Context, sandboxID string, taskSince time.Time) (AuditUsage, error) {
+	if strings.TrimSpace(sandboxID) == "" {
+		return AuditUsage{}, errors.New("a read of model usage names its sandbox")
+	}
+	claims := c.claims
+	claims.SandboxID = sandboxID
+	token, err := CreateControlToken(c.key, claims)
+	if err != nil {
+		return AuditUsage{}, err
+	}
+	params := sandboxParams(sandboxID)
+	if !taskSince.IsZero() {
+		params.Set("task_since", taskSince.UTC().Format(time.RFC3339Nano))
+	}
+	resp, err := c.get(ctx, c.baseURL+"/usage?"+params.Encode(), token)
+	if err != nil {
+		return AuditUsage{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return AuditUsage{}, fmt.Errorf("proxy control API answered %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
+	}
+	var usage AuditUsage
+	if err := json.NewDecoder(resp.Body).Decode(&usage); err != nil {
+		return AuditUsage{}, fmt.Errorf("decode the model usage of %s: %w", sandboxID, err)
+	}
+	return usage, nil
+}
+
 // GetHTTP reads one audited exchange in full: every field the recorder wrote,
-// rather than the summary a list returns. A non-empty sandboxID scopes the
-// read, so a row belonging to another sandbox reads as not found.
-func (c *ControlClient) GetHTTP(ctx context.Context, sandboxID string, id auditid.ExchangeID) (*AuditHTTPExchange, error) {
+// with the model responses a WebSocket connection carried. A non-empty
+// sandboxID scopes the read, so a row belonging to another sandbox reads as
+// not found.
+func (c *ControlClient) GetHTTP(ctx context.Context, sandboxID string, id auditid.ExchangeID) (*AuditHTTPExchangeDetail, error) {
 	claims := c.claims
 	claims.SandboxID = sandboxID
 	token, err := CreateControlToken(c.key, claims)
@@ -238,7 +287,7 @@ func (c *ControlClient) GetHTTP(ctx context.Context, sandboxID string, id auditi
 		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("proxy control API answered %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
-	var row AuditHTTPExchange
+	var row AuditHTTPExchangeDetail
 	if err := json.NewDecoder(resp.Body).Decode(&row); err != nil {
 		return nil, fmt.Errorf("decode audited exchange %d: %w", id, err)
 	}

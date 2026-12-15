@@ -23,7 +23,7 @@ var gitHubHosts = []string{"github.com", "api.github.com"}
 // github.com token answers the whole of it. A pattern is not a GitHub host:
 // it can match others.
 func asksOnlyGitHub(req CredentialRequest) bool {
-	hosts := secretroute.OpenRouteHosts(req.routes())
+	hosts := secretroute.RouteHosts(req.routes())
 	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool {
 		return !slices.Contains(gitHubHosts, strings.ToLower(h))
 	})
@@ -52,6 +52,48 @@ func cannotAnswer(s Secret, req CredentialRequest, holder HeldGrant, readable bo
 		return notCovered
 	}
 	return ""
+}
+
+// refusal heads the approval card's account of why the picked secret cannot
+// answer.
+func refusal(s Secret, why string) section {
+	return section{label: "why “" + s.Name + "” is not accepted", labelTone: toneAlert, lines: []line{{text: why}}}
+}
+
+// heldElsewhereSections says why s cannot answer when the variable asked for
+// takes only holder (heldElsewhere), and whether holder itself can.
+func heldElsewhereSections(s Secret, req CredentialRequest, holder Secret, holderAnswers bool) []section {
+	why := "$" + req.EnvVar + " is held by “" + holder.Name + "” in a way approving cannot change"
+	if holderAnswers {
+		return []section{refusal(s, why+", so only “"+holder.Name+"” can answer.")}
+	}
+	return []section{refusal(s, why+", and “"+holder.Name+"” cannot answer either, so no saved credential can.")}
+}
+
+// uncoveredSections says why s cannot answer when its routes do not cover the
+// request (notCovered), and what it lacks, one host and path at a time so
+// nothing it does cover is listed. The routes are the asking box's and a
+// secret's are its ceiling for every box holding it, so widening them is left
+// to the person's judgement, never advised. A harness's route constraints are
+// not edited with the secret, so with one in the way widening is not offered.
+// otherServer names the request's server when F4 would show another's secrets.
+func uncoveredSections(s Secret, req CredentialRequest, otherServer string) []section {
+	screen := "the secrets screen (F4)"
+	if otherServer != "" {
+		screen = "server “" + otherServer + "”'s secrets screen (choose that server, then F4)"
+	}
+	why := "Its routes do not cover what this discobox asks. Widen them on " + screen +
+		" only if every discobox holding it should be able to send it there."
+	if slices.ContainsFunc(s.RouteConstraints, func(list []secretroute.Route) bool {
+		return gaps(Secret{Routes: list}, req.routes()) != nil
+	}) {
+		why = "Its harness's route limits do not allow what this discobox asks, and widening its routes would not change that."
+	}
+	var pieces []secretroute.Route
+	for _, r := range req.routes() {
+		pieces = append(pieces, routePieces(r)...)
+	}
+	return []section{refusal(s, why), routesSection("asked for, beyond “"+s.Name+"”", gaps(s, pieces))}
 }
 
 // commandRanMsg is a new credential's command come back, run to read the
@@ -259,8 +301,8 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 	// The card opens on the value, so a name changed to one the project does
 	// not hold yet is said where it is read, before anything is stored under
 	// it. Going back to the one already named is offered only when the
-	// approval card's credential picker lists it: otherwise it is why this
-	// card was opened at all.
+	// approval card accepts it: otherwise it is why this card was opened at
+	// all.
 	if suggested != asked {
 		d.body += "\n\n" + takenNameNotice(req, secrets, held, asked, suggested)
 	}
@@ -370,6 +412,9 @@ type requestAnswer struct {
 	held     []HeldGrant
 	// holderID is the secret delivering the use part's variable now, if any.
 	holderID string
+	// refused is why a saved secret on the picker cannot answer; nil for one
+	// that can.
+	refused []section
 	// rebind is, when the box's own binding of another secret holds the
 	// variable, what approving with this one rebinds (ADR 26-11-19-927).
 	rebind *rebindPreview
@@ -464,7 +509,7 @@ func singleHTTPRoute(routes []secretroute.Route) string {
 		return ""
 	}
 	r := routes[0]
-	if r.Blocked || r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil ||
+	if r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil ||
 		len(r.Hosts) != 1 || len(r.Methods) != 1 || len(r.Paths) != 1 {
 		return ""
 	}
@@ -492,7 +537,7 @@ type partChoice struct {
 func choiceSection(label string, part *RequestPart, choice partChoice, ans requestAnswer) section {
 	switch choice.scope {
 	case "hosts":
-		sec := approvalRouteSection(label+" · any path on its hosts", &RequestPart{Routes: []secretroute.Route{{Hosts: secretroute.OpenRouteHosts(part.Routes)}}})
+		sec := approvalRouteSection(label+" · any path on its hosts", &RequestPart{Routes: []secretroute.Route{{Hosts: secretroute.RouteHosts(part.Routes)}}})
 		sec.labelTone = toneAccent
 		return sec
 	case "anywhere":
@@ -618,7 +663,7 @@ func (m *Model) partsAnswered(req CredentialRequest, ans requestAnswer) tea.Cmd 
 func projectPlacementRoutes(routes []secretroute.Route, hosts []string) (saved, missing []secretroute.Route) {
 	var placements []secretroute.Route
 	for _, route := range routes {
-		if route.Blocked || (route.Body == nil && route.WebSocket == nil) {
+		if route.Body == nil && route.WebSocket == nil {
 			continue
 		}
 		placements = append(placements, route)
@@ -909,7 +954,7 @@ func approvedRoutes(req CredentialRequest, ans requestAnswer) []secretroute.Rout
 func partRoutes(part *RequestPart, c partChoice) []secretroute.Route {
 	switch c.scope {
 	case "hosts":
-		return []secretroute.Route{{Hosts: secretroute.OpenRouteHosts(part.Routes)}}
+		return []secretroute.Route{{Hosts: secretroute.RouteHosts(part.Routes)}}
 	case "anywhere":
 		return nil
 	case "edited":
@@ -973,7 +1018,7 @@ func gaps(s Secret, routes []secretroute.Route) []secretroute.Route {
 	var out []secretroute.Route
 	lists := append([][]secretroute.Route{s.Routes}, s.RouteConstraints...)
 	for _, r := range uniqueRoutes(routes) {
-		if r.Blocked {
+		if len(r.Hosts) == 0 {
 			continue
 		}
 		covered := true
@@ -1020,7 +1065,7 @@ func routePieces(r secretroute.Route) []secretroute.Route {
 func routesSection(label string, routes []secretroute.Route) section {
 	var hosts []string
 	for _, r := range routes {
-		if r.Blocked || !r.HostWide() {
+		if !r.HostWide() {
 			return approvalRouteSection(label, &RequestPart{Routes: routes})
 		}
 		hosts = append(hosts, r.Hosts...)
@@ -1049,7 +1094,7 @@ func uniqueRoutes(routes []secretroute.Route) []secretroute.Route {
 // with nothing here to tell a public suffix from a company's. None is no new
 // credential.
 func newCredentialHosts(req CredentialRequest) []string {
-	return slices.DeleteFunc(secretroute.OpenRouteHosts(req.routes()), func(h string) bool { return strings.Contains(h, "*") })
+	return slices.DeleteFunc(secretroute.RouteHosts(req.routes()), func(h string) bool { return strings.Contains(h, "*") })
 }
 
 // credentialSentence is the request in one sentence: which box, which

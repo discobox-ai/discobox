@@ -315,6 +315,13 @@ func (b *browserRun) open(t *testing.T, url string) {
 		"--disable-gpu",
 		"--disable-dev-shm-usage",
 		"--no-first-run",
+		// No keyring for a throwaway profile. Chromium 156 asks the Secret
+		// Service on the session bus for its cookie key, even with no
+		// XDG_CURRENT_DESKTOP. On a boxd box with a desktop, that bus activates
+		// the image's gnome-keyring, which has no login keyring and waits on a
+		// "create a keyring password" prompt on :0 that nobody answers.
+		// Chromium waits with it and never loads the page (#508, #2425).
+		"--password-store=basic",
 		// The browser's errors and the page's console, for report.
 		"--enable-logging=stderr",
 		"--user-data-dir="+profile,

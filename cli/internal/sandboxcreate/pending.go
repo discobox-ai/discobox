@@ -169,7 +169,10 @@ func (s *LocalSources) stagePending(ctx context.Context, endpoint, project strin
 		if err != nil {
 			return err
 		}
-		refs := []string{"fetch", "--no-tags", local.repoRoot, commit + ":refs/discobox/pending/base"}
+		// Auto maintenance would detach a git that keeps creating and deleting
+		// files (objects/maintenance.lock) in the staged repository while the
+		// walk below restricts each one, and past its rename into the store.
+		refs := []string{"fetch", "--no-tags", "--no-auto-maintenance", local.repoRoot, commit + ":refs/discobox/pending/base"}
 		if snapshot != "" {
 			refs = append(refs, snapshot+":"+snapshot)
 		}

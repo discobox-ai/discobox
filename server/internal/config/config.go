@@ -103,7 +103,7 @@ type Config struct {
 	StateDir  string `yaml:"stateDir" env:"DISCOBOX_STATE_DIR" doc:"State that should survive a restart but is not precious. Defaults to <XDG state home>/discobox." example:"/var/lib/discobox/state"`
 
 	// Database settings.
-	DatabaseDSN     string        `yaml:"databaseDsn" env:"DATABASE_DSN" doc:"Database DSN: postgres:// or postgresql:// for PostgreSQL, sqlite3:///<path> for SQLite. Defaults to a SQLite file under dataDir." example:"postgres://discobox:password@db.internal:5432/discobox?sslmode=require"`
+	DatabaseDSN     string        `yaml:"databaseDsn" env:"DATABASE_DSN" doc:"Database DSN: postgres:// or postgresql:// for PostgreSQL, sqlite3:///<path> for SQLite. Defaults to a SQLite file under dataDir. To move a SQLite server's data into PostgreSQL, stop the server and run discobox admin server migrate-database --to <DSN>, which prints this setting and leaves the SQLite file as the way back." example:"postgres://discobox:password@db.internal:5432/discobox?sslmode=require"`
 	DatabaseReadDSN string        `yaml:"databaseReadDsn" env:"DATABASE_READ_DSN" doc:"Optional separate DSN for reads, for a deployment with a read replica. Same forms as databaseDsn." example:"postgres://discobox:password@db-replica.internal:5432/discobox?sslmode=require"`
 	DatabaseDriver  gormdb.Driver `yaml:"databaseDriver" env:"DATABASE_DRIVER" enum:"sqlite,postgres" doc:"Database driver. Detected from databaseDsn when unset." example:"postgres"`
 
@@ -114,7 +114,7 @@ type Config struct {
 
 	// discobot, the team-facing control plane in front of this server (ADR
 	// 26-10-07-005).
-	AuthRequired      bool   `yaml:"authRequired" env:"DISCOBOX_AUTH_REQUIRED" doc:"Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: a discobot assertion, an enrolled iroh peer, or a pool agent's or sandbox's own credential. The local CLI over local IPC or HTTP is refused, and so SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires discobotPublicKey or an iroh endpoint in listen."`
+	AuthRequired      bool   `yaml:"authRequired" env:"DISCOBOX_AUTH_REQUIRED" doc:"Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: a discobot assertion, an enrolled iroh peer, an OIDC workload bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted OIDC issuer, discobotPublicKey, or an iroh endpoint in listen. A workload bearer reaches its fixed project role."`
 	DiscobotPublicKey string `yaml:"discobotPublicKey" env:"DISCOBOX_DISCOBOT_PUBLIC_KEY" doc:"Base64 of discobot's Ed25519 public key. When set, a request carrying a discobot assertion acts as the person it names, in the project it names; discobox keeps no users of its own. Unset, every assertion is refused." example:"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="`
 
 	// Reconcile engine settings.
@@ -575,9 +575,6 @@ func (c *Config) validate(configured func(string) bool) error {
 		if _, err := discobot.ParsePublicKey(c.DiscobotPublicKey); err != nil {
 			return fmt.Errorf("discobotPublicKey: %w", err)
 		}
-	}
-	if c.AuthRequired && c.DiscobotPublicKey == "" && !HasIrohEndpoint(c.Listen) {
-		return fmt.Errorf("authRequired requires discobotPublicKey or an iroh endpoint in listen: without either nobody can authenticate")
 	}
 	if c.DispatcherPollInterval <= 0 {
 		return fmt.Errorf("dispatcherPollInterval must be greater than 0")

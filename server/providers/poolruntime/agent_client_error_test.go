@@ -51,6 +51,7 @@ func TestMapPoolClientErrorSeparatesTheTwoConflicts(t *testing.T) {
 		{"no container carries its type", http.StatusConflict, poolapimodel.ErrorTypeSandboxNoContainer, sandbox.ErrNoContainer},
 		{"start authorization carries its type", http.StatusConflict, poolapimodel.ErrorTypeSandboxStartNotAuthorized, sandbox.ErrStartNotAuthorized},
 		{"not running carries its type", http.StatusConflict, poolapimodel.ErrorTypeSandboxNotRunning, sandbox.ErrNotRunning},
+		{"a create waiting for its snapshot", http.StatusTooEarly, poolapimodel.ErrorTypeSandboxSnapshotPending, sandbox.ErrSnapshotPending},
 		{"a bare conflict is already-exists", http.StatusConflict, "", sandbox.ErrAlreadyExists},
 		{"an unrelated type is already-exists", http.StatusConflict, "https://discobox.ai/errors/other", sandbox.ErrAlreadyExists},
 		{"agent startup is pool unavailability", http.StatusServiceUnavailable, "", sandbox.ErrPoolNotReachable},
@@ -108,7 +109,7 @@ func TestPoolAgentWithoutTheRouteIsUnsupported(t *testing.T) {
 	runtimeProvider.baseURL = old.URL
 	runtimeProvider.client = old.Client()
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	_, err := provider.ClearCache(context.Background(), activePool("pool-1"))
 	if !errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
@@ -151,7 +152,7 @@ func TestPoolAgentThatCannotDecodeTheRequestIsUnsupported(t *testing.T) {
 	runtimeProvider.baseURL = newer.URL
 	runtimeProvider.client = newer.Client()
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	_, _, err = provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1", PoolID: "pool-1"}, nil, sandbox.CreateOptions{})
 	if !errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
@@ -189,7 +190,7 @@ func TestEnsureRunningStartsTheSandboxAndMapsItsRefusals(t *testing.T) {
 	ctx := context.Background()
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
@@ -225,7 +226,7 @@ func TestExplicitStartWaitsForOldAgentRouteWithoutSendingUnfenced(t *testing.T) 
 	ctx := context.Background()
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	epoch := int64(8)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1", StartEpoch: &epoch}
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
@@ -280,7 +281,7 @@ func TestAWakeStartNamesTheWakeOnlyToAnAgentThatTakesIt(t *testing.T) {
 		runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 		pool := activePool("pool-1")
 		pool.WakeStarts = takes
-		provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, schedulable: true}, nil)
+		provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, schedulable: true}, nil, nil)
 		var body atomic.Value
 		agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !strings.HasSuffix(r.URL.Path, "/start-admitted") {

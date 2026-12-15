@@ -30,6 +30,12 @@ func Teardown(ctx context.Context, dryRun bool, in io.Reader, out io.Writer) err
 	return internalserver.Teardown(ctx, dryRun, in, out)
 }
 
+// MigrateDatabase moves the configured SQLite database into the PostgreSQL
+// database at target without serving, and reports what it copied to out.
+func MigrateDatabase(ctx context.Context, target string, replace bool, out io.Writer) error {
+	return internalserver.MigrateDatabase(ctx, target, replace, out)
+}
+
 // ShutdownOnSignal returns a context canceled by SIGINT or SIGTERM, for Run,
 // having logged which signal stopped the server. stop unregisters the signals.
 func ShutdownOnSignal(parent context.Context) (context.Context, context.CancelFunc) {

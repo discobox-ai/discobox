@@ -15,24 +15,18 @@ import (
 // own identity — no unit manager drops privileges for it — because it drops to
 // the run user itself after it has set up the PTY and the socket.
 //
-// The exec's environment is the one input not on it (#1076). A command line is
-// readable by every user in the sandbox (/proc/<pid>/cmdline) and reported as
-// process telemetry outside it, and an environment holds sentinels and
-// whatever a caller passed. The shim reads it from the exec's runtime record
-// instead (--runtime), which the Manager writes, owner-only, before every
-// start.
+// The exec's environment (#1076) and its commands (ADR 26-12-01-209 §4) are
+// not on it. A command line is readable by every user in the sandbox
+// (/proc/<pid>/cmdline) and reported as process telemetry outside it, and an
+// environment holds sentinels and whatever a caller passed. A command can be
+// any size a caller typed, and one argument over the kernel's 128 KiB cap
+// (MAX_ARG_STRLEN) fails the shim's own execve before it can say why. The
+// shim reads all three from the exec's runtime record instead (--runtime),
+// which the Manager writes, owner-only, before every start.
 //
 // ParseShimArgs is its inverse, and the two live together so the contract
 // between whatever starts a shim and the shim itself is one file.
 func shimArgv(exe string, req StartRequest) ([]string, error) {
-	commandJSON, err := json.Marshal(req.Command)
-	if err != nil {
-		return nil, err
-	}
-	startupCommandJSON, err := json.Marshal(req.StartupCommand)
-	if err != nil {
-		return nil, err
-	}
 	userJSON, err := json.Marshal(req.User)
 	if err != nil {
 		return nil, err
@@ -57,8 +51,6 @@ func shimArgv(exe string, req StartRequest) ([]string, error) {
 		"--database", req.DatabasePath,
 		"--rows", strconv.Itoa(int(req.Rows)),
 		"--cols", strconv.Itoa(int(req.Cols)),
-		"--command", base64.StdEncoding.EncodeToString(commandJSON),
-		"--startup-command", base64.StdEncoding.EncodeToString(startupCommandJSON),
 		"--user", base64.StdEncoding.EncodeToString(userJSON),
 		"--metadata", base64.StdEncoding.EncodeToString(metadataJSON),
 	}
@@ -88,12 +80,12 @@ type ShimArgs struct {
 // wrote them.
 func ParseShimArgs(args []string) (ShimArgs, error) {
 	var (
-		out                                                             ShimArgs
-		cfg                                                             = &out.Config
-		commandBase64, startupCommandBase64, userBase64, metadataBase64 string
-		rawEnvBase64                                                    string
-		lifetime                                                        string
-		rows, cols                                                      int
+		out                        ShimArgs
+		cfg                        = &out.Config
+		userBase64, metadataBase64 string
+		rawEnvBase64               string
+		lifetime                   string
+		rows, cols                 int
 	)
 	flags := flag.NewFlagSet("discobox-sandbox-agent exec-shim", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -106,8 +98,6 @@ func ParseShimArgs(args []string) (ShimArgs, error) {
 	flags.IntVar(&rows, "rows", 0, "initial PTY rows")
 	flags.IntVar(&cols, "cols", 0, "initial PTY cols")
 	flags.BoolVar(&cfg.TTY, "tty", false, "allocate a PTY")
-	flags.StringVar(&commandBase64, "command", "", "base64 encoded JSON command argv")
-	flags.StringVar(&startupCommandBase64, "startup-command", "", "base64 encoded JSON startup command argv, typed into the shell after it starts")
 	flags.StringVar(&userBase64, "user", "", "base64 encoded JSON exec user")
 	flags.StringVar(&metadataBase64, "metadata", "", "base64 encoded JSON exec metadata")
 	flags.StringVar(&rawEnvBase64, "raw-env", "", "base64 encoded JSON map of each env-delivered raw secret to the file its value is read from")
@@ -115,16 +105,11 @@ func ParseShimArgs(args []string) (ShimArgs, error) {
 	if err := flags.Parse(args); err != nil {
 		return ShimArgs{}, err
 	}
-	if commandBase64 == "" {
-		return ShimArgs{}, errors.New("exec shim command is required")
-	}
 	for _, field := range []struct {
 		name    string
 		encoded string
 		into    any
 	}{
-		{"command", commandBase64, &cfg.Command},
-		{"startup command", startupCommandBase64, &cfg.StartupCommand},
 		{"user", userBase64, &cfg.User},
 		{"metadata", metadataBase64, &cfg.Metadata},
 		{"raw env", rawEnvBase64, &cfg.RawEnv},
@@ -145,8 +130,13 @@ func ParseShimArgs(args []string) (ShimArgs, error) {
 	}
 	record, err := readRuntime(cfg.RuntimePath)
 	if err != nil {
-		return ShimArgs{}, fmt.Errorf("read exec shim environment: %w", err)
+		return ShimArgs{}, fmt.Errorf("read exec shim runtime record: %w", err)
 	}
+	if len(record.Command) == 0 {
+		return ShimArgs{}, errors.New("exec shim runtime record has no command")
+	}
+	cfg.Command = record.Command
+	cfg.StartupCommand = record.StartupCommand
 	cfg.Env = record.Env
 	if lifetime != "" {
 		fd, err := strconv.ParseUint(lifetime, 10, 64)

@@ -1,13 +1,11 @@
 package docker
 
 import (
-	"net/url"
 	"testing"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/releasemanifest"
 
-	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
 )
 
@@ -37,7 +35,7 @@ func TestSandboxBaseImageTravelsFromProviderInstanceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode() error = %v", err)
 	}
-	engineCfg := engineConfigFor(t, cfg, []string{"http://127.0.0.1:8080"}, "unix:///var/run/docker.sock")
+	engineCfg := engineConfigFor(t, cfg)
 	if engineCfg.SandboxBaseImage != "base:test" {
 		t.Fatalf("SandboxBaseImage = %q, want base:test", engineCfg.SandboxBaseImage)
 	}
@@ -52,7 +50,7 @@ func TestProxyAuditRetentionTravelsFromProviderInstanceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode() error = %v", err)
 	}
-	engineCfg := engineConfigFor(t, cfg, []string{"http://127.0.0.1:8080"}, "unix:///var/run/docker.sock")
+	engineCfg := engineConfigFor(t, cfg)
 	if engineCfg.ProxyAuditRetention != 96*time.Hour {
 		t.Fatalf("ProxyAuditRetention = %s, want 96h", engineCfg.ProxyAuditRetention)
 	}
@@ -63,7 +61,7 @@ func TestUnsetProxyAuditRetentionReachesTheEngineAsZero(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode() error = %v", err)
 	}
-	engineCfg := engineConfigFor(t, cfg, []string{"http://127.0.0.1:8080"}, "unix:///var/run/docker.sock")
+	engineCfg := engineConfigFor(t, cfg)
 	if engineCfg.ProxyAuditRetention != 0 {
 		t.Fatalf("ProxyAuditRetention = %s, want zero so the pool proxy default applies", engineCfg.ProxyAuditRetention)
 	}
@@ -74,7 +72,7 @@ func TestSandboxIdleTimeoutTravelsFromProviderInstanceConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Decode() error = %v", err)
 	}
-	engineCfg := engineConfigFor(t, cfg, []string{"http://127.0.0.1:8080"}, "unix:///var/run/docker.sock")
+	engineCfg := engineConfigFor(t, cfg)
 	if engineCfg.SandboxIdleTimeout != 90*time.Second {
 		t.Fatalf("SandboxIdleTimeout = %s, want 90s", engineCfg.SandboxIdleTimeout)
 	}
@@ -91,24 +89,5 @@ func TestDefinitionOffersTheSharedPoolPolicyFields(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("Definition() does not offer proxyAuditRetention")
-	}
-}
-
-// The pool agent dials the control-plane socket by parsing this URL with wire,
-// so a socket path holding a character a URL gives meaning to must reach it
-// escaped: unescaped, "#" and "?" end the path early and "%" fails to parse.
-func TestControlPlaneReachEscapesTheSocketPath(t *testing.T) {
-	const socket = "/run/a b#c?d%e/server.sock"
-	listen := (&url.URL{Scheme: "unix", Path: socket}).String()
-	reach, err := resolveControlPlaneReach([]string{listen}, "unix:///var/run/docker.sock")
-	if err != nil {
-		t.Fatalf("resolveControlPlaneReach: %v", err)
-	}
-	got, err := wire.Parse(reach.url)
-	if err != nil || got.Scheme != "unix" || got.Path != socket {
-		t.Fatalf("the pool reads %q as %+v, err=%v; want socket %q", reach.url, got, err, socket)
-	}
-	if reach.socketDir != "/run/a b#c?d%e" {
-		t.Fatalf("socketDir = %q", reach.socketDir)
 	}
 }

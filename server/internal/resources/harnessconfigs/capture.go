@@ -477,6 +477,14 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 	}
 	secret.Type = c.Type
 	secret.EncryptedValue = raw
+	// A different login saved over this one is not labeled with the old
+	// account and plan (ADR 26-11-19-219 §3); the same token saved again keeps
+	// them.
+	if _, replaced, err := tx.SecretValueReplaced(ctx, secret); err != nil {
+		return err
+	} else if replaced {
+		secret.Account, secret.Plan = "", ""
+	}
 	// Registered policy initializes a new secret and independently narrows an
 	// existing one, preserving all prior denials (ADR 26-11-04-772). Old
 	// third-party metadata without routes keeps its explicit host/anywhere

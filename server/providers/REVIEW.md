@@ -69,7 +69,9 @@
 - Keep Docker out of `poolruntime` and `internal/sandbox`. Container mechanics
   belong in `dockerworker.Engine`; anything backend-specific belongs behind
   `dockerworker.Driver`. A new Docker backend implements only the driver: VM
-  lifecycle, the two connection leases, `PoolLogs`, and `GuestImageBuildSpec`
+  lifecycle, the Docker lease and the two agent leases (the channel's must not
+  wait for the agent to be ready; see the note on it below), `PoolLogs`, and
+  `GuestImageBuildSpec`
   (the last two may return `sandbox.ErrPoolLogsUnsupported` /
   `sandbox.ErrGuestImageBuildUnsupported`).
 - A driver where every pool-agent dial opens a new connection into the guest
@@ -105,6 +107,13 @@
   it. The same sentinel is what lets a caller that can wait (the attach wait,
   ADR 0039 tier 1) wait instead of failing, so do not flatten it into a plain
   error anywhere on the acquire or reconcile path.
+- The control-plane channel's lease (`AcquirePoolAgentChannelClient`) must not
+  wait for the pool's agent to be ready. The agent makes its first report, and
+  answers its healthcheck, only once the server has opened the channel: dialed
+  on the API's lease, which the local Docker driver refuses while the check is
+  starting, the channel opened only after the check had failed, and every new
+  Docker pool container was repaired just as its agent came up (#2265). Every
+  other call keeps the API's lease, which waits.
 - Mark `sandbox.ErrPoolHostUnresponsive` next to `ErrPoolNotReachable` only
   when the provider has just answered that the host is up and the host
   itself doesn't answer. Never mark it for a driver's service that doesn't
@@ -132,8 +141,8 @@
   never `sandbox.ErrNotFound`: the pool row stands and the reconciler brings
   the host back. `ErrNotFound` there reads as the sandbox having no runtime, so
   a start is told to repair it and a delete, archive or policy push skips the
-  pool (#893). `Engine.AcquirePoolAgentClient` maps it for every
-  dockerworker driver; a runtime that does not go through the engine
+  pool (#893). `Engine.AcquirePoolAgentClient` and
+  `Engine.AcquirePoolAgentChannelClient` map it for every dockerworker driver; a runtime that does not go through the engine
   (discovm's missing machine) maps its own.
 - The one place an unreachable pool becomes `ErrNotFound` on purpose is
   `poolruntime.Provider.Remove` of a sandbox with no state
@@ -144,15 +153,27 @@
   would hold both forever. The pool's reaper collects what it made. A path
   that newly asks a pool on delete must not make the delete depend on that
   pool coming back (#1095).
-- A `poolruntime.Provider` method whose not-found the sandbox reconciler
-  settles on (`Remove`, `Archive`) must not find its pool from provider state
+- A `poolruntime.Provider` method whose not-found a reconciler settles on
+  (`Remove`, `Archive`, `Update`, `PowerDown`, the power instructions behind
+  `instruct`) must not find its pool from provider state
   alone (`agentClientFromState`): a create that failed, went unanswered, or
   was superseded by a newer intent made its container but wrote no state, so
   not-found there settles the row while the container keeps running. Fall back
-  to the row's pool: `agentClientForSandbox`, which waits on it, for `Archive`
-  and any new such method; `placedPoolClient` for `Remove` only, per the note
-  above. This was missed twice, for `Remove` (#1095) and then `Archive`
-  (#1322); check any other method on that path that still reads state alone.
+  to the row's pool: `agentClientForSandbox`, which waits on it, for `Archive`,
+  `Update`, `PowerDown`, `instruct` and any new such method; `placedPoolClient` for
+  `Remove` only, per the note above. This was missed three times, for `Remove`
+  (#1095), `Archive` (#1322) and then the power path (#2251, a box that never
+  powered down); check any other method on that path that still reads state
+  alone. The same mistake can sit in a caller: a reconciler that skips the
+  provider call when the row's runtime state is empty (the sentinel delivery
+  did, #2251) never reaches that container either. A row always names its
+  pool, so call the provider and settle on the pool's own not-found.
+- `createOnPool`'s recovery deadline (`waitCtx`) bounds the host wait and the
+  start of each attempt, never the attempt itself: send `client.Create` under
+  the caller's `ctx`. An attempt the agent took is queued behind the lost one
+  on the sandbox's lock, and cutting it records a create failed that the pool
+  then finishes, a live sandbox with no state (#2251). It was moved onto
+  `waitCtx` once without a stated reason (cd958f252).
 - A `poolruntime` call the agent was not there to answer (`poolAgentUnanswered`:
   refused, reset or closed under it, or refused by its edge) is `sandbox.ErrPoolNotReachable`
   (`poolAgentLostError`) wherever its caller waits or retries, never the bare
@@ -189,7 +210,7 @@
   stops waiting at the same point: armed any other way than
   `withCallDeadline`, the agent is sent no `X-Discobox-Call-Budget-Ms`, and
   on an edge that does not carry the cancel the cut call stays queued on the
-  power lock and lands after its retry, putting back a secret the user
+  sandbox's proxy-record lock and lands after its retry, putting back a secret the user
   unbound or egress they narrowed, with nothing to notice it (#2085).
 - A server-side bound and the agent-side budget on the same call end in the
   same error, whichever fires first: the agent's 503 `call-budget-spent` is
@@ -209,13 +230,29 @@
   check would withhold it exactly then. For the same reason it must keep
   reaching the host through the driver's Docker client, never through the pool
   agent.
-- Keep console teardown in `RemovePool`. Nothing reconciles the console, so
-  pool deletion is the only thing that removes it.
+- Deliver a Docker console command's signal to its process group, never with
+  `ContainerKill`: that reaches the container's main process alone, unlike a
+  terminal's Ctrl-C, which reaches the foreground group, and a non-interactive
+  bash waiting on a pipeline carries on past a SIGINT its children never saw
+  (`bash -c 'journalctl -f | grep oom'` would ignore Ctrl-C).
+- Keep console teardown in `RemovePool`, by label (`LabelPoolConsole` and
+  `agentcontainers.LabelPool`), never by a name. Nothing reconciles a console container, so
+  pool deletion is the only thing that removes one a command left behind (its
+  server died, or its removal failed against the daemon being debugged), and
+  the persistent console an earlier release kept has no other way out.
 - A path that removes a pool for good — `RemovePool`, or the drift watcher's
   cleanup of a container with no pool row — goes through
   `Engine.RemovePoolRuntime`, never a bare `ContainerRemove`: an older pool's
   legacy volume is *named*, which `RemoveVolumes` leaves, and the console and
   network go with it (#32, missed on both paths).
+- Do not bind a host path into a pool container for transport to the control
+  plane; it goes over the control-plane channel. A pool container binds from
+  the host only its state trees, the Docker socket it drives, the
+  `docker.socket` mask and the operator's `hostMounts` (ADR 26-12-02-625 §2).
+  Why: the server socket's directory, bound so the agent could dial it, is in
+  the user's tmpfs runtime directory; after a WSL restart Docker Desktop's
+  helper recreated the missing bind source as an empty root-owned directory,
+  and the CLI could no longer take its launch lock there (#1544).
 - Do not mount a named volume into the pool container. No daemon runs in it: the
   agent drives the hosting daemon through the bound socket, and pool state
   belongs in a `layout` tree, where `RemovePool` and the reapers can find it.
@@ -369,7 +406,8 @@
   `TestTheSandboxBaseShipsTheNodeTheFeatureWouldInstall`. Why: the keyring is
   served beside the packages it signs, and the feature still fetched it
   unchecked after the image's copy was pinned (#1168).
-- A change to the sandbox base image (`dockerworker/sandbox-image`) is also
+- A change to the sandbox base image (`dockerworker/sandbox-image`, or the
+  apt setup it runs, `scripts/ubuntu-apt`) is also
   a change to every archil machine's base, once `oci-base:pin` moves
   `discovm.DefaultOCIBase` to the release that ships it. Check it still boots
   as a VM guest under Archil: systemd started in its own PID and mount
@@ -407,9 +445,31 @@
   still draining, a new agent that never took over) reach the server only
   through that failure; a maker that kept the box over them and settled
   clean read a stalled takeover as success.
+- A maker that asks a pool's box about its slots before an apply asks
+  `poolunits` (`DrainingAfterTakeOver`, through `poolruntime.SlotDraining`),
+  never reads unit states and decides itself. Why: which slot serves, which
+  drains and whether a takeover happened are the units step's judgments; a
+  second copy on the server drifts from it (the first draft of #2266's fix
+  hard-coded the slot pairing and its own reading of `systemctl show`).
+- A maker's pass that returns before `begin`, on an error the reconciler
+  requeues without settling (`sandbox.ErrPoolSlotDraining`), saves the
+  runtime state it changed itself (`maker.RecordHost`). Why: `begin`'s write
+  of the row is what saved it before, and nothing else does; lost, every pass
+  of a drain places a fresh sandbox credential and runs the driver's check
+  again (#2266's probe first dropped them).
 - Every failure of a command run in a pool's box with the outbound
   routing's environment is redacted with it (`pooloutbound.Resolved`): the
   apply's, the units step's (`unitsError`) and the builder restart's
   (`RestartPoolBuilder`). Why: each runs with the outbound environment,
   whose proxy credentials its stderr may echo into the pool's recorded
   error.
+
+- A provider whose driver reports its VM `HostedHere` declares
+  `PoolVMOnServerHost` in its definition, and the other way round (vz,
+  libkrun, wslc). Why: they are one fact read in two places. `HostedHere`
+  is what the engine learns from a running driver; the definition is what
+  the pools service reads with no provider resolved, to mark the pools whose
+  VM shares the server's machine with its memory (ADR 26-12-02-595 §2). A
+  provider that set one alone would either restart a VM for a guest that a
+  network path silenced, or have its pools miss the memory warning.
+  `TestPoolVMOnServerHostIsTheHostedHereProviders` pins the set.

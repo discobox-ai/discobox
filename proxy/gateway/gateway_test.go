@@ -219,8 +219,7 @@ func TestMatchRefusesAPathItsParametersReroute(t *testing.T) {
 		"https://api.anthropic.com/v1/x/..;/../../other",
 		// Inside the prefix under every reading, but forwarded as
 		// /anthropic/v1/..;/v1/x, which a stripping target reads as
-		// /anthropic/v1/x after stepping out of and back into its prefix,
-		// and /v1/..;/../x as /x on the target.
+		// /anthropic/v1/x after stepping out of and back into its prefix.
 		"https://api.anthropic.com/v1/..;/v1/messages",
 		"https://api.anthropic.com/v1/messages/.;/x",
 		"https://api.anthropic.com/v1/messages/%2e%2e;x/x",
@@ -238,6 +237,83 @@ func TestMatchRefusesAPathItsParametersReroute(t *testing.T) {
 		if !errors.Is(err, ErrAmbiguousPath) || ok || route.Name != "anthropic" {
 			t.Errorf("%s: %q %v %v %v", raw, route.Name, forwarded, ok, err)
 		}
+	}
+}
+
+// An empty segment is a segment to an upstream that resolves dot segments
+// without merging slashes first (RFC 3986 §5.2.4), so the ".." after it
+// removes it and nothing else: /v1//../messages is /v1/messages there, and
+// /messages to a reading that merges slashes first. A path whose route depends
+// on which is refused, so a request cannot step around a gateway.
+func TestMatchRefusesAPathItsEmptySegmentsReroute(t *testing.T) {
+	table := NewTable([]Route{anthropic()})
+	for _, raw := range []string{
+		"https://api.anthropic.com/v1//../messages",
+		"https://api.anthropic.com/v1/a//../../messages",
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route, forwarded, ok, err := table.Match(u)
+		if !errors.Is(err, ErrAmbiguousPath) || ok || route.Name != "anthropic" {
+			t.Errorf("%s: route %q, forwarded %v, ok %v, err %v", raw, route.Name, forwarded, ok, err)
+		}
+	}
+}
+
+// A server may both strip ;parameters and keep empty segments while it
+// resolves dot segments, so the two are read together, and a segment stripped
+// to nothing is an empty one. Under a longer match, the empty segment can also
+// move a request from one route to another.
+func TestMatchRefusesAPathItsEmptySegmentsRerouteWithOtherReadings(t *testing.T) {
+	table := NewTable([]Route{
+		anthropic(),
+		Normalize(Route{Name: "files", Match: "https://api.anthropic.com/v1/files", Target: "https://gateway.example.com/files"}),
+	})
+	for _, raw := range []string{
+		// Under /v1 only to a server that does both.
+		"https://api.anthropic.com/;x/v1/;x/..",
+		"https://api.anthropic.com/v1//..;/messages",
+		"https://api.anthropic.com/v1//%2e%2e/messages",
+		"https://api.anthropic.com/v1/files//../x",
+		// Under /v1 only to a server that merges slashes, then strips
+		// parameters, then resolves.
+		"https://api.anthropic.com/x//../;p/v1/;p/..",
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, forwarded, ok, err := table.Match(u)
+		if !errors.Is(err, ErrAmbiguousPath) || ok {
+			t.Errorf("%s: forwarded %v, ok %v, err %v", raw, forwarded, ok, err)
+		}
+	}
+}
+
+// Empty segments that change no reading's route are merged and forwarded, and
+// a request under no route in any reading is left alone.
+func TestMatchMergesEmptySegmentsThatRerouteNothing(t *testing.T) {
+	table := NewTable([]Route{anthropic()})
+	cases := []struct{ in, out string }{
+		{"https://api.anthropic.com//v1//messages", "https://gateway.example.com/anthropic/v1/messages"},
+		{"https://api.anthropic.com/v1/x//../y", "https://gateway.example.com/anthropic/v1/y"},
+		{"https://api.anthropic.com//../v1/messages", "https://gateway.example.com/anthropic/v1/messages"},
+	}
+	for _, tc := range cases {
+		u, err := url.Parse(tc.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, forwarded, ok, err := table.Match(u)
+		if err != nil || !ok || forwarded.String() != tc.out {
+			t.Errorf("%s: %v %v %v, want %s", tc.in, forwarded, ok, err, tc.out)
+		}
+	}
+	u, _ := url.Parse("https://api.anthropic.com/other//../messages")
+	if _, _, ok, err := table.Match(u); ok || err != nil {
+		t.Errorf("no route: ok %v, err %v", ok, err)
 	}
 }
 
@@ -303,6 +379,11 @@ func TestMatchReadsAnIPLiteralAsItsAddress(t *testing.T) {
 		"http://[64:ff9b::c000:201]/v1/x":   "v4",
 		"http://[64:ff9b::192.0.2.1]/v1/x":  "v4",
 		"http://[64:ff9b:1::c000:201]/v1/x": "",
+		// So are the spellings Go's transport maps to the address before it
+		// dials: fullwidth digits, and U+3002 for a dot (#2491).
+		"http://１９２.0.2.1/v1/x":    "v4",
+		"http://192。0。2。1/v1/x":    "v4",
+		"http://192.0.2.１:80/v1/x": "v4",
 	} {
 		u, err := url.Parse(in)
 		if err != nil {
@@ -337,5 +418,30 @@ func TestTargetIsSentAsWritten(t *testing.T) {
 	}
 	if out.Host != "[64:ff9b::a00:1]:8443" {
 		t.Fatalf("forwarded to %q, want [64:ff9b::a00:1]:8443", out.Host)
+	}
+}
+
+// A port is a number: every spelling of it dials the same port, so every one
+// is the same origin.
+func TestMatchReadsAPortAsItsNumber(t *testing.T) {
+	table := NewTable([]Route{
+		anthropic(),
+		Normalize(Route{Name: "other-port", Match: "https://api.openai.com:08443/v1", Target: "https://gw.example.com/openai"}),
+		Normalize(Route{Name: "padded-default", Match: "https://api.example.com:0443/v1", Target: "https://gw.example.com/example"}),
+	})
+	for _, raw := range []string{
+		"https://api.anthropic.com:0443/v1/messages",
+		"https://api.anthropic.com:00443/v1/messages",
+		"https://api.openai.com:8443/v1/chat",
+		"https://api.openai.com:008443/v1/chat",
+		"https://api.example.com/v1/x",
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok, err := table.Match(u); !ok || err != nil {
+			t.Errorf("%s matched no gateway (err %v)", raw, err)
+		}
 	}
 }

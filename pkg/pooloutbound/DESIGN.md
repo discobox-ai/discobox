@@ -5,6 +5,9 @@ then direct, and resolves it once. `Resolved` is private boot/runtime material;
 never return it through a public API or include it in diagnostics. Empty schemes
 are direct and must never fall back to ambient environment. Additional CA
 certificates are canonicalized by fingerprint and augment destination roots.
+Text outside PEM blocks (a system bundle's comments) is ignored; a malformed
+block, any block that is not a CA certificate, or non-blank text with no
+certificate is refused.
 
 Managed OCI processes carry `DISCOBOX_PROXY_ENVIRONMENT=managed`; runcca consumes
 it before trust injection and proxy retargeting. Unmarked processes keep the

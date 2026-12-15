@@ -168,6 +168,24 @@ func (UnimplementedHandler) CreateHarnessConfig(ctx context.Context, req *Create
 	return r, ht.ErrNotImplemented
 }
 
+// CreateOidcIssuer implements create-oidc-issuer operation.
+//
+// Create an OIDCIssuer.
+//
+// POST /oidc-issuers
+func (UnimplementedHandler) CreateOidcIssuer(ctx context.Context, req *CreateOIDCIssuerBody) (r CreateOidcIssuerRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// CreateOidcRule implements create-oidc-rule operation.
+//
+// Create an OIDCRule.
+//
+// POST /oidc-rules
+func (UnimplementedHandler) CreateOidcRule(ctx context.Context, req *CreateOIDCRuleBody) (r CreateOidcRuleRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // CreatePeer implements create-peer operation.
 //
 // Enroll a peer.
@@ -251,7 +269,7 @@ func (UnimplementedHandler) CreateSandboxProviderInstance(ctx context.Context, r
 
 // CreateSandboxSecretBinding implements create-sandbox-secret-binding operation.
 //
-// Grant sentinel use of a secret to a led discobox.
+// Grant use of a secret to a led discobox.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (UnimplementedHandler) CreateSandboxSecretBinding(ctx context.Context, req *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (r CreateSandboxSecretBindingRes, _ error) {
@@ -291,6 +309,24 @@ func (UnimplementedHandler) CreateSecretBinding(ctx context.Context, req *Create
 //
 // DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (r DeleteHarnessConfigRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// DeleteOidcIssuer implements delete-oidc-issuer operation.
+//
+// Remove an OIDCIssuer.
+//
+// DELETE /oidc-issuers/{issuerId}
+func (UnimplementedHandler) DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (r DeleteOidcIssuerRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// DeleteOidcRule implements delete-oidc-rule operation.
+//
+// Remove an OIDCRule.
+//
+// DELETE /oidc-rules/{ruleId}
+func (UnimplementedHandler) DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (r DeleteOidcRuleRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -550,6 +586,15 @@ func (UnimplementedHandler) GetPoolAssetManifest(ctx context.Context, params Get
 	return r, ht.ErrNotImplemented
 }
 
+// GetPoolSandboxRuntimeIntent implements get-pool-sandbox-runtime-intent operation.
+//
+// Read pending runtime changes for a hosted sandbox.
+//
+// GET /pool-agent/{poolId}/runtime-intent
+func (UnimplementedHandler) GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (r GetPoolSandboxRuntimeIntentRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // GetProject implements get-project operation.
 //
 // Get a project.
@@ -649,6 +694,24 @@ func (UnimplementedHandler) GetSandboxProviderInstance(ctx context.Context, para
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 func (UnimplementedHandler) GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (r GetSandboxServiceRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// GetSandboxSkills implements get-sandbox-skills operation.
+//
+// List a sandbox's skills.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+func (UnimplementedHandler) GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (r GetSandboxSkillsRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// GetSandboxSourceReset implements get-sandbox-source-reset operation.
+//
+// Read a sandbox source's reset state.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+func (UnimplementedHandler) GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (r GetSandboxSourceResetRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -821,6 +884,24 @@ func (UnimplementedHandler) ListHarnessHooks(ctx context.Context, params ListHar
 //
 // GET /projects/{projectId}/jobs
 func (UnimplementedHandler) ListJobs(ctx context.Context, params ListJobsParams) (r ListJobsRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ListOidcIssuers implements list-oidc-issuers operation.
+//
+// List trusted OIDCIssuers.
+//
+// GET /oidc-issuers
+func (UnimplementedHandler) ListOidcIssuers(ctx context.Context) (r ListOidcIssuersRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ListOidcRules implements list-oidc-rules operation.
+//
+// List trusted OIDCRules.
+//
+// GET /oidc-rules
+func (UnimplementedHandler) ListOidcRules(ctx context.Context) (r ListOidcRulesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1123,6 +1204,24 @@ func (UnimplementedHandler) MoveSandboxFile(ctx context.Context, req *SandboxFil
 	return r, ht.ErrNotImplemented
 }
 
+// MutateSandboxSkills implements mutate-sandbox-skills operation.
+//
+// Publish a change to a sandbox's managed skills.
+//
+// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+func (UnimplementedHandler) MutateSandboxSkills(ctx context.Context, req *SandboxSkillMutation, params MutateSandboxSkillsParams) (r MutateSandboxSkillsRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// PostSandboxSourceReset implements post-sandbox-source-reset operation.
+//
+// Reset a materialized source to a published commit.
+//
+// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+func (UnimplementedHandler) PostSandboxSourceReset(ctx context.Context, req *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (r PostSandboxSourceResetRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // PullSandboxSource implements pull-sandbox-source operation.
 //
 // Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -1248,7 +1347,9 @@ func (UnimplementedHandler) RemoveSandboxFile(ctx context.Context, req *SandboxF
 // driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 // in the background, stopped, starting on first use. A sandbox still owed its client's source
 // delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-// Conflicts if the sandbox is archived or being deleted.
+// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
+// waiting for its pool to come back after a restart or handover, which it goes on doing in the
+// background.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/repair
 func (UnimplementedHandler) RepairSandbox(ctx context.Context, params RepairSandboxParams) (r RepairSandboxRes, _ error) {
@@ -1529,13 +1630,12 @@ func (UnimplementedHandler) StopSandboxService(ctx context.Context, params StopS
 
 // StreamSandboxEvents implements stream-sandbox-events operation.
 //
-// The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
-// when a sandbox is created or deleted, and when its existence, its power state, its display state,
-// the state of the program in its primary session, its tags, its name, the requests it waits on a
-// person for, the refused credentials shown on it or the harness change it offers change; its data
-// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
-// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
-// credentials.
+// The project's sandbox changes as server-sent events. Each event carries a complete
+// SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on
+// create and update, and remove them on delete. An event is sent when any of those fields change,
+// including the requests the sandbox waits on a person for, the refused credentials shown on it and
+// the harness change it offers. A sandbox allowed to call the API reads its whole project's stream,
+// as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 // the order the changes committed, and reset. With no cursor the stream begins with the latest event
 // of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -1559,6 +1659,32 @@ func (UnimplementedHandler) StreamSandboxEvents(ctx context.Context, params Stre
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 func (UnimplementedHandler) StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (r StreamSandboxExecResourcesRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// StreamSandboxProvisionLogs implements stream-sandbox-provision-logs operation.
+//
+// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+// event each time the provisioning changes, until the client leaves; it does not end when
+// provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
+// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+// the values of URL query and fragment parameters named like a credential (token, sig, signature,
+// key, secret, password, auth, and their common spellings), a URL's password, and a user name long
+// enough to be a token given in a password's place are replaced with REDACTED. That is best effort:
+// a credential printed any other way is served as it was, so the log is not safe to share.
+// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+// not running, which this never starts: starting it would begin a new run. Its last reported
+// provisioning is in its status.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+func (UnimplementedHandler) StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (r StreamSandboxProvisionLogsRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1608,6 +1734,15 @@ func (UnimplementedHandler) UnsetDefaultPool(ctx context.Context, params UnsetDe
 //
 // PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 func (UnimplementedHandler) UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (r UpdateHarnessConfigRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// UpdateOidcIssuer implements update-oidc-issuer operation.
+//
+// Replace trust settings for an existing OIDC issuer.
+//
+// PUT /oidc-issuers/{issuerId}
+func (UnimplementedHandler) UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (r UpdateOidcIssuerRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

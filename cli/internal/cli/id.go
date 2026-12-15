@@ -96,7 +96,7 @@ func (a *App) resolveSandboxID(ctx context.Context, client *apiclientgen.Client,
 	if err != nil || !isResolvableShortID(id) {
 		return id, err
 	}
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID})
+	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return "", err
 	}
@@ -153,7 +153,7 @@ func (a *App) resolveListedSandbox(ctx context.Context, client *apiclientgen.Cli
 	var sandboxes []apimodel.Sandbox
 	if !allFullSandboxIDs([]string{reference}) {
 		var err error
-		sandboxes, err = a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{})
+		sandboxes, err = a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 		if err != nil {
 			return "", err
 		}

@@ -865,3 +865,52 @@ func TestBackfillIsSkippedWhenTheMappingHasNotChanged(t *testing.T) {
 		t.Errorf("canonical = %q; an unchanged mapping must not re-scan", hooks[0].CanonicalEvent)
 	}
 }
+
+// A run observed before the runtime column existed ran on the shim, the only
+// runtime there was: the column is added with that default, and a rex run's
+// runtime and block are kept (ADR 26-12-08-817 §12).
+func TestExecRuntimeColumnReadsOldRowsAsShim(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "runtime.db")
+	st := openStore(ctx, t, path)
+	for _, exec := range []execs.Exec{
+		{ID: "ex_old", Unit: "discobox-exec-ex_old", Status: execs.StatusRunning, Command: []string{"bash"}},
+		{ID: "ex_rex", Unit: "discobox-exec-ex_rex", Runtime: execs.RuntimeRex, BlockID: "block:1", Status: execs.StatusRunning, Command: []string{"bash"}},
+	} {
+		if err := st.SaveExecRecord(ctx, exec); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ObserveExec(ctx, exec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// ex_old's row as it was written before the columns existed.
+	if err := st.write.WithContext(ctx).Exec("ALTER TABLE exec_states DROP COLUMN runtime").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.write.WithContext(ctx).Exec("ALTER TABLE exec_states DROP COLUMN block_id").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openStore(ctx, t, path)
+	rex := execs.Exec{ID: "ex_rex", Unit: "discobox-exec-ex_rex", Runtime: execs.RuntimeRex, BlockID: "block:1", Status: execs.StatusRunning}
+	if err := reopened.ObserveExec(ctx, rex); err != nil {
+		t.Fatal(err)
+	}
+	records, err := reopened.LoadExecRecords(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]execs.Exec{}
+	for _, record := range records {
+		byID[record.ID] = record
+	}
+	if got := byID["ex_old"]; got.Runtime != execs.RuntimeShim || got.BlockID != "" {
+		t.Errorf("old row: runtime %q, block %q", got.Runtime, got.BlockID)
+	}
+	if got := byID["ex_rex"]; got.Runtime != execs.RuntimeRex || got.BlockID != "block:1" {
+		t.Errorf("rex row: runtime %q, block %q", got.Runtime, got.BlockID)
+	}
+}

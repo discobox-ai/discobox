@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/discobox-ai/discobox/pkg/migratedatabase"
 	"github.com/discobox-ai/discobox/pkg/teardown"
 	"github.com/discobox-ai/discobox/pkg/version"
 	"github.com/discobox-ai/discobox/server"
@@ -20,6 +21,7 @@ func main() {
 	if len(os.Args) > 1 && slices.Contains([]string{"--version", "-version", "-v"}, os.Args[1]) {
 		if len(os.Args) == 3 && os.Args[2] == "--capabilities" {
 			fmt.Println(teardown.Capability)
+			fmt.Println(migratedatabase.Capability)
 			return
 		}
 		fmt.Println(version.String())
@@ -71,6 +73,18 @@ func main() {
 			os.Exit(1)
 		}
 		if err := server.Teardown(ctx, dryRun, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == migratedatabase.Command {
+		replace := len(os.Args) == 3 && os.Args[2] == "--replace"
+		if len(os.Args) != 2 && !replace {
+			fmt.Fprintln(os.Stderr, "usage: "+migratedatabase.TargetEnv+"=postgres://... discobox-server "+migratedatabase.Command+" [--replace]")
+			os.Exit(1)
+		}
+		if err := server.MigrateDatabase(ctx, os.Getenv(migratedatabase.TargetEnv), replace, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

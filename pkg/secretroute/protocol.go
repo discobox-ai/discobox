@@ -21,8 +21,8 @@ import (
 // it makes. A body is read once and parsed once per protocol, whatever number
 // of routes ask. Whatever cannot be read for certain — a body past the
 // capture limit, one that does not parse, a key spelled two ways a server
-// could read differently, a persisted query — is unknown: no open route
-// matches it, and every blocked one does.
+// could read differently, a persisted query — is unknown: no constrained route
+// matches it.
 
 // graphQLOperation is one operation a GraphQL request executes: its type and
 // the names of the root fields it selects, fragments expanded and aliases
@@ -39,38 +39,14 @@ type graphQLRequest struct {
 	unreadable bool // the body could not be read at all
 }
 
-// graphQL reports whether the request matches a route's GraphQL block: for
-// an open route, every operation it executes is one the block names; for a
-// blocked route, any one is, or what it executes is unknown. The reason says
-// what decided it: for an open route that does not match, why not, after
-// "route X"; for a blocked route that matches, what it refuses.
-func (m *matcher) graphQL(block *GraphQL, blocked bool) (bool, string) {
+// graphQL requires a readable request with every operation or call covered.
+func (m *matcher) graphQL(block *GraphQL) (bool, string) {
 	if m.graphQLRead == nil {
 		read := m.readGraphQL()
 		m.graphQLRead = &read
 	}
 	read := m.graphQLRead
 	fieldIn := func(field string) bool { return anyNameMatches(block.Fields, field) }
-	if blocked {
-		if read.unreadable {
-			return true, "a GraphQL request whose body could not be read"
-		}
-		if read.unknown {
-			return true, "a GraphQL request it could not parse"
-		}
-		for _, op := range read.operations {
-			if !anyNameMatches(block.Operations, op.operation) {
-				continue
-			}
-			if len(block.Fields) == 0 {
-				return true, "a " + op.operation
-			}
-			if i := slices.IndexFunc(op.fields, fieldIn); i >= 0 {
-				return true, "a " + op.operation + " of the root field " + Safe(op.fields[i])
-			}
-		}
-		return false, ""
-	}
 	switch {
 	case read.unreadable:
 		return false, unreadableBody
@@ -225,33 +201,13 @@ type mcpRequest struct {
 	unreadable bool // the body could not be read at all
 }
 
-// mcp reports whether the request matches a route's MCP block. For an open
-// route, every message is a protocol method, a response to a request of the
-// server's, or a call of a tool the block names; and a GET that opens the
-// server's stream or a DELETE that ends the session, each with an empty body,
-// matches too, since none of these calls a tool. For a blocked route, any
-// message calls a tool the block names, or what the request sends is unknown.
-// The reason is as graphQL's.
-func (m *matcher) mcp(block *MCP, blocked bool) (bool, string) {
+// mcp requires a readable request with every operation or call covered.
+func (m *matcher) mcp(block *MCP) (bool, string) {
 	if m.mcpRead == nil {
 		read := m.readMCP()
 		m.mcpRead = &read
 	}
 	read := m.mcpRead
-	if blocked {
-		if read.unreadable {
-			return true, "an MCP request whose body could not be read"
-		}
-		if read.unknown {
-			return true, "an MCP request it could not parse"
-		}
-		for _, message := range read.messages {
-			if message.kind == mcpToolCall && anyNameMatches(block.Tools, message.tool) {
-				return true, "the tool " + Safe(message.tool)
-			}
-		}
-		return false, ""
-	}
 	switch {
 	case read.unreadable:
 		return false, unreadableBody

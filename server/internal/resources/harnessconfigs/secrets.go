@@ -217,7 +217,7 @@ func (s *Service) removeStrandedBindingsTx(ctx context.Context, txStore *store.S
 			continue
 		}
 		var changed []model.SecretBinding
-		if slices.ContainsFunc(kept, func(r model.SecretRoute) bool { return !r.Blocked }) {
+		if slices.ContainsFunc(kept, func(r model.SecretRoute) bool { return len(r.Hosts) > 0 }) {
 			current.Routes = kept
 			if err := txStore.UpdateSecretBinding(ctx, current, change); err != nil {
 				return err

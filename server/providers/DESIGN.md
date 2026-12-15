@@ -55,7 +55,7 @@ machines, on disco-vm's own drivers — see
 flowchart TD
     pool["poolruntime.Provider\nimplements sandbox.Provider\nplacement gate · pool-agent API (docker-free)"]
     engine["dockerworker.Engine\nthe Docker poolruntime.RuntimeProvider\npool-agent container, networks, volumes, drift"]
-    driver["dockerworker.Driver\nVM lifecycle · two connection leases ·\nhost log · guest build spec"]
+    driver["dockerworker.Driver\nVM lifecycle · Docker and agent leases ·\nhost log · guest build spec"]
     local["docker.LocalDriver\nVM CRUD no-op · host socket ·\npublished loopback agent port"]
     libkrun["libkrun.Driver (Linux)\nre-executed launcher child ·\nregistry-seeded guest · Unix/VSOCK leases"]
     vz["vz.Driver (macOS)\nVirtualization.framework VM ·\nregistry-seeded guest · VSOCK leases"]
@@ -91,7 +91,8 @@ runtime contract for sandboxes is the pool-agent HTTP API reached through
 
 `poolruntime.RuntimeProvider` is the interface `Close`, `Check`,
 `EnsurePool`, `RepairPool`, `RemovePool`, `AcquirePoolAgentClient`,
-`OpenConsole`, `OpenLogs`, `BuildGuestImage`, and `ResolveDriverKey` (what a
+`AcquirePoolAgentChannelClient` (the lease the control-plane channel is dialed
+on, which does not wait for the agent to be ready), `OpenConsole`, `OpenLogs`, `BuildGuestImage`, and `ResolveDriverKey` (what a
 pool's proxy puts in place of the sentinel its host holds for the
 provider's key; every runtime but a disco-vm pool machine's refuses,
 [discovm](discovm/DESIGN.md)).
@@ -139,6 +140,11 @@ reading the engine:
 - `AcquirePoolAgentClient`: an HTTP lease reaching the pool-agent API — the
   container's published loopback port locally, VSOCK (via a private Unix socket for libkrun, directly
   for `vz`), or the relay-multiplexed session for `wslc`.
+- `AcquirePoolAgentChannelClient`: the lease the control-plane channel is
+  dialed on, which must reach an agent that is not ready yet. A driver whose
+  agent lease waits for nothing more than a listener hands out the same one;
+  the local driver's skips the healthcheck its agent lease waits for
+  ([Pool-agent client leases](#pool-agent-client-leases)).
 - `PoolLogs`: the backend's own record of the host — see
   [Pool Host Logs](#pool-host-logs).
 - `GuestImageBuildSpec`: which Dockerfile builds the guest this driver boots,
@@ -591,7 +597,8 @@ deletion is intent-based and allowed only after
 the control plane proves no sandbox is assigned to the pool.
 
 `RemovePool` removes everything the engine made for the pool on its daemon.
-`Engine.RemovePoolRuntime` is the runtime: the pool container, console,
+`Engine.RemovePoolRuntime` is the runtime: the pool container, any console
+container left behind, the
 sandbox network, and an older pool's legacy volume (`RemoveVolumes` drops
 anonymous volumes only). On a daemon not known to be the pool's own
 (`DedicatedDaemon` false: the local Docker driver's, shared with other pools,
@@ -680,9 +687,9 @@ the engine.
 
 ## Pool Host Console
 
-`Engine.OpenConsole` gives an operator a root shell on the machine hosting a
-pool: a privileged container in the host's PID, IPC, network, UTS, and cgroup
-namespaces, running the sandbox base image, with the host filesystem
+`Engine.OpenConsole` runs an operator's command as root on the machine hosting
+a pool: in a privileged container in the host's PID, IPC, network, UTS, and
+cgroup namespaces, running the sandbox base image, with the host filesystem
 bind-mounted at `/host` and the host's Docker socket in place. (The base
 carries the Docker *client* for this: a console with the daemon's socket and
 no client can inspect it only by hand.) It exists to debug the backends
@@ -693,32 +700,43 @@ one of the things a broken host is not running. It is exposed as
 `sandbox.PoolRuntime.OpenConsole` and served at the control-plane edge (see
 [server](../DESIGN.md#pool-host-console)).
 
+A `ConsoleOptions` with `Terminal` runs the agent's console helper as the
+container's command (ADR 26-12-11-469 §3). The console container is from the
+pool image, which has no agent, so the agent is copied in before start from the
+pool's own container (`ContainerName`, its `agentlayer.AgentPath` read through
+the archive API, which resolves the `current` link inside it and reads a
+stopped container too). A pool with no container, or none holding the agent,
+has no terminal console (`sandbox.ErrPoolConsoleNoAgent`); a command still
+runs there.
+
+Otherwise the console runs one command, with no terminal (ADR 26-12-04-307): a
+`ConsoleOptions` with neither `Command` nor `Terminal` is refused. Each command gets a temporary
+container of its own, attached before start so short commands lose no output,
+its output demultiplexed into `sandbox.Stream`'s stdout and stderr, with stdin
+half-close and the container's exit status. Closing the stream removes the
+container and releases the driver lease. `Stream.Signal` sends the client's
+signal (Ctrl-C arrives as one, with no terminal) to the command's process
+group, as a terminal's would reach its foreground group: the runtime makes the
+command a process group leader, and a `kill` run in the console container,
+which shares the host's PID namespace, signals that group. TSTP is carried as
+STOP, since that group is orphaned, and a name the protocol does not carry is
+refused.
+
 The console is deliberately outside the pool's convergence machinery:
 
-- It is created once per pool host and reattached, so a capture or a trace
-  started in it survives the operator detaching. Its shell is PID 1 in the
-  container, so typing `exit` stops the container and the next console starts a
-  fresh shell in it.
-- It is replaced only when it was built from another image or an older console
-  layout (`LabelConsoleConfig`); there is no drift reconcile, no health wait,
-  and no pool-readiness gate, because a console is asked for precisely when the
-  pool is not healthy.
+- There is no drift reconcile, no health wait, and no pool-readiness gate,
+  because a console is asked for precisely when the pool is not healthy.
 - It carries `LabelPoolConsole`, never `LabelPoolAgent`. Pool runtime drift
   detection reconciles and deletes containers carrying the pool-agent label,
   and a console is not a pool runtime. The pool agent's own reaping is keyed
   off `discobox.sandbox.managed`, which the console also does not carry.
-- Nothing reconciles it away, so `RemovePool` removes it as part of pool
-  teardown.
+- Nothing reconciles a console container away, so `RemovePool` removes every
+  one the host still has, by label: a command's whose removal never ran, and
+  the persistent console an earlier release kept, which carries the same
+  labels.
 - It gets no CPU or memory limit: the console is not workload, and an operator
   debugging a host that is out of memory should not be capped by the pool's
   share of it.
-
-A `ConsoleOptions.Command` runs in a separate temporary container with the same
-image and host access, attached before start so short commands lose no output.
-Its TTY setting is per request; non-TTY Docker output is demultiplexed through
-`sandbox.Stream`, including stdin half-close and container exit status. Closing
-that stream removes the command container and releases its driver lease. It
-never shares the persistent interactive shell's input or terminal dimensions.
 
 The host filesystem is bound at the daemon's default (private) propagation.
 `rslave` would reflect mounts made on the host after the console started, but
@@ -893,7 +911,14 @@ effort to reconcile it back to health instead of abandoning it.
   context — the only way the server learns the pool still runs its previous
   agent, which its health waits on after an upgrade (ADR 26-11-14-624 §1).
   It is a report, not an error, because an error is a pool failure: it ends
-  every start waiting on the pool and repairs a pool with sandboxes.
+  every start waiting on the pool and repairs a pool with sandboxes. The
+  reconciler counts the reports on the pool (`Pool.ApplyFailure`). A failure
+  to place the box's own tree on a filesystem that refuses it (EROFS, EIO;
+  `provisioner.PlaceError`) is the host's: `poolruntime` marks it
+  `sandbox.ErrPoolHostFilesystem`, and the reconciler repairs such a pool.
+  A step's output saying the same is never marked: the step may have made
+  that mount read-only itself
+  ([ADR 26-12-08-241](../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)).
 - Every place a provider makes or starts a pool's box, or may restart the
   agent in a running one, reports when with `sandbox.ReportAgentStarted`, as
   soon as it does, so the upgrade watch counts the new agent's first report:
@@ -973,7 +998,8 @@ state is only written once a create has returned a runtime sandbox.
 `ImportTree` names its pool because the row does not exist yet (ADR 0123 §3);
 it resolves and waits for a schedulable pool the way a create does, and returns
 the pool the tree landed on so the row created afterwards names where the data
-actually is. `ExportTree`, `Archive`, `Remove` and `AcquireHTTPClient` prefer runtime state
+actually is. `ExportTree`, `Archive`, `Remove`, `AcquireHTTPClient`, `Update`, `PowerDown` and the
+power instructions (start, stop, restart, suspend, ensure-running) prefer runtime state
 when there is any and fall back to the pool on the sandbox's row
 (`agentClientForSandbox`; `placedPoolClient` for `Remove`). A sandbox whose create failed before its agent
 reported has no state; it is exactly the one somebody wants to export, broken
@@ -981,8 +1007,15 @@ where it is with a tree on the pool the row still names, and a delete of it
 must still reach that pool: answering not-found from the empty state lets the
 row go while the container stays. So must an archive: a create the archive
 intent superseded made its container but never wrote its state, and an archive
-answered not-found settles `archived` with the container still running. An
-archive waits on that pool as one with state does. The agent's delete finds the container by
+answered not-found settles `archived` with the container still running. So
+must a power-down and a power instruction: a create that failed or lost its
+answer after the agent made the sandbox leaves it running and reporting through
+that pool, and a power-down answered not-found from the empty state settles the
+power reconcile while the sandbox never stops (#2251); an update (egress
+policy, secrets, a harness change's reservation) answered so is settled too,
+and never reaches it. An archive, an update, a power-down
+and an instruction wait on that pool as one with state does, so an unreachable
+pool is reported as such, which keeps a wake rather than spending it. The agent's delete finds the container by
 its labels, so asking it with no state removes whatever it made. That delete
 does not wait for its pool, though, as one with state does: a pool that
 cannot be reached at once, or whose agent then does not answer the delete,
@@ -997,33 +1030,48 @@ facts about a pool the caller never asked about.
 
 ## Control Plane Reachability
 
-A pool agent reaches the control plane over a URL it dials; on a remote
-provider with no `controlPlaneUrl` that URL is a socket the agent serves
-itself, over a channel the server opens to it (below). The transport comes
-from what the server is actually listening on, because HTTP is opt-in (see
+A pool agent reaches the control plane over a URL it dials; on a Docker or
+remote provider with no `controlPlaneUrl` that URL is a socket the agent serves
+itself, over a channel the server opens to it (below), so the server needs no
+address its pools can reach and no TCP port (HTTP is opt-in, see
 [server](../DESIGN.md#listen-endpoints)):
 
 | Backend | Agent reaches the control plane by |
 | --- | --- |
 | `libkrun` | VSOCK to the host CID |
 | `vz` | VSOCK to the host CID, accepted by the driver's own listener |
-| `wslc` | `unix://` socket served by the in-guest relay |
-| `docker`, local daemon | `unix://` the control plane's own socket, bind-mounted into the pool container at the same path (`Config.RelaySocketDir`) |
-| `docker`, remote daemon | the configured HTTP listener, rewritten to the container-resolvable host-gateway address |
+| `wslc` | `unix://` socket served by the in-guest relay, bound into the pool container from the guest (`Config.RelaySocketDir`) |
+| `docker` | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
 | `vm` on a remote driver (boxd) | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
 
-The Docker provider prefers the socket whenever its daemon is local, which is
-what lets a default install open no TCP port at all. A remote daemon cannot see
-that socket, so it needs an HTTP listener; when none is configured, provider
-instantiation fails with that as the message rather than producing a pool that
-starts and never registers.
+A Docker pool container binds from the host only its state trees, the Docker
+socket it drives, the `/dev/null` mask over `docker.socket` and the operator's
+`hostMounts`
+([ADR 26-12-02-625](../../docs/adr/26-12-02-625-a-docker-pool-reaches-its-control-plane-over-the-channel-and-binds-only-state-from-the-host.md)).
+A new bind of any other host path needs a reason of that kind; transport is
+never one.
+
+The Docker provider's channel is dialed on the port the pool's container
+publishes on `127.0.0.1`, as every other call to the pool is, on a lease that
+does not wait for the agent's healthcheck
+([Pool-agent client leases](#pool-agent-client-leases)). That needs
+no address the pool can reach and nothing the server listens on, whatever the
+daemon, but it does need that port reachable from the server, as every
+server-to-agent call already does: a daemon on another machine, reached over
+`ssh://` or `tcp://`, runs pools the server cannot call either way.
+
+Of several servers sharing one database, only the holder of a pool's
+`pool-channel/<pool>` lease dials its channel, for a Docker pool as for a
+remote `vm` one (ADR 26-12-08-417 §3).
 
 ### The Control-Plane Channel
 
 [ADR 26-10-30-875](../../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md):
-a remote provider whose `controlPlaneUrl` is empty is built with the server's
-carrier hub (`poolruntime.ControlPlaneStreams`), so the server needs no address
-its pools can reach.
+a Docker or remote provider whose `controlPlaneUrl` is empty is built with the
+server's carrier hub (`poolruntime.ControlPlaneStreams`), so the server needs no
+address its pools can reach. A local Docker daemon's pool is dialed on the
+agent port its container publishes on `127.0.0.1`, the same lease every other
+call uses.
 
 ```mermaid
 sequenceDiagram
@@ -1049,9 +1097,23 @@ sequenceDiagram
   is redialed every second for 30 seconds before the backoff starts
   (`channelRedialGrace`): such a drop is a hop between the ends that comes
   back within seconds, and doubling from the first failed dial left the pool
-  unreached for twice as long as the hop was down. It dials the agent at the same lease
-  every other call uses (`AcquirePoolAgentClient`), on the lease's transport
-  rather than its client, so no client timeout cuts it.
+  unreached for twice as long as the hop was down. It dials the agent on the
+  runtime's channel lease (`AcquirePoolAgentChannelClient`), which reaches an
+  agent that is not ready yet, since the agent is ready only once the channel
+  is open; it uses the lease's transport rather than its client, so no client
+  timeout cuts it.
+- **Which server holds it.** When several servers share the database
+  ([ADR 26-12-08-417](../../docs/adr/26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
+  §3), only the holder of the cluster lease `pool-channel/<pool>` dials: the
+  agent keeps only its newest channel, so two dialing would replace each
+  other's on every redial. Every server's provider, from its `Initialize`,
+  lists its pools every third of the lease's TTL and asks for each pool's
+  lease as often; a holder that loses it closes its channel, and
+  one that stops releases it before `Close` returns, so the next holder dials
+  within a poll. A server that finds the pool's row gone or being removed,
+  before each try for the lease or after a dropped channel, stops holding it
+  and dials it no more: only the server whose reconcile removes it is told,
+  and a peer taking the lease it let go would redial a pool mid-teardown.
 - **How it crosses a front.** A binary WebSocket, asked for over HTTP/1.1
   ([ADR 26-10-31-152](../../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)):
   a hosted edge (boxd's) forwards WebSockets, not an upgrade to a protocol of
@@ -1074,8 +1136,10 @@ sequenceDiagram
   ([auth](../internal/auth/DESIGN.md#authentication)).
 - **The bootstrap** says `controlPlaneChannel` and names the agent's socket
   (`poolagent.ControlPlaneChannelURL`) as its control-plane URL; providers
-  fill in their own URL only when the maker left it empty. Local providers
-  pass no hub and never use it.
+  fill in their own URL only when the maker left it empty. The VM backends
+  (`libkrun`, `vz`, `wslc`) pass no hub to `poolruntime.New` and hold no
+  channel; `vz` and `wslc` hand the hub to their drivers only for the
+  connections their guests dial inward.
 
 The pool end is [`pool-agent/cpchannel`](../../pool-agent/DESIGN.md#startup-flow).
 
@@ -1170,7 +1234,11 @@ be ignored. Nothing is checked against what a pool reports as available
 ## Local VM Sizing
 
 Every provider that runs one VM per pool on the server's own machine — vz,
-libkrun, wslc — sizes it by one rule, `server/providers/vmsize`:
+libkrun, wslc, which declare `ProviderDefinition.PoolVMOnServerHost` — sizes
+it by one rule, `server/providers/vmsize`, from the machine's memory as
+`server/internal/hostmemory` reads it. The same package says when that machine
+is critically short of memory, which every such pool carries as
+`hostMemoryPressure` (see `server/internal/resources/pools/DESIGN.md`):
 
 1. The pool's own size (`Pool.CPUVCPUs`, `Pool.MemoryBytes`), when set.
 2. Otherwise the provider instance's `vcpus`/`cpuCount` and `memoryMiB`.
@@ -1477,7 +1545,13 @@ stamp progress too. Only a pool that never registered settles: a created
 pool whose reconcile or repair fails keeps its runtime and its state, with an
 `ErrorMessage` against the generation, and goes on serving, so a create waits
 it out on the budget and ceiling rather than settling the box with the pool's
-message while the box runs (#1300). Eligible initial bootstrap instead uses durable executor
+message while the box runs (#1300). A create's wait that runs out on a pool that
+has served before (`EverCreated`: re-registering after a server restart, its
+agent handed over, its box re-applied) returns `sandbox.PoolComingBack`
+around its error, from placement, the host wait, or a create the agent kept
+leaving. The sandbox reconciler retries such a create rather than settling it,
+up to its own cap (`resources/sandboxes`, #2281). A pool that never registered
+fails as before. Eligible initial bootstrap instead uses durable executor
 work evidence as described below. It polls the driver, not the row: the mark is drift, which
 bumps no generation, so the row reads converged throughout. Every other
 operation does not wait for the host: it retries once, after any reconcile the
@@ -1495,10 +1569,14 @@ address failure, and not a client timeout, under which the agent may still be
 building) is sent again once the host is back; after an edge's refusal, on a
 lease that carries the credential the server asked for on it
 ([discovm](discovm/DESIGN.md)). One deadline, `poolAgentWaitCeiling` from the first request lost,
-bounds the host wait and the start of every further attempt; attempts back off
-to `poolAgentResendMaxInterval`, since most drivers' acquires cannot see an
-agent that is not answering yet. Any answer the agent gives is still the
-create's one verdict.
+bounds the host wait and the start of every further attempt, never an attempt
+in flight: an agent whose channel dropped under the first create is still
+running it, and the attempt sent again waits behind it on the sandbox's lock
+for as long as a machine takes to boot. Cutting it at the deadline recorded the
+create failed while the first finished, leaving a running sandbox with no state
+(#2251). Attempts back off to `poolAgentResendMaxInterval`, since most drivers'
+acquires cannot see an agent that is not answering yet. Any answer the agent
+gives is still the create's one verdict.
 
 A power instruction (start, stop, restart, suspend, ensure-running) is sent
 once. One the agent was not there to answer is reported as
@@ -1533,7 +1611,10 @@ boot, after a stop and a new root, and boots twice when the placement moved, so
 a shorter bound would fail a slow healthy start on every retry. Every other one has `poolAgentCallDeadline` (5
 minutes). The create (its own budgets) and the tree import (streamed under its
 importing request's context, which holds no slot) are not under either. Each
-bounded call takes the sandbox's power lock on the agent, and one the agent
+bounded call waits on a lock of the sandbox's on the agent — a power call or
+a harness-change reservation on its power lock, a push of egress, gateways,
+sentinels or the secret environment on its proxy-record lock (ADR
+26-12-10-861) — and one the agent
 (or an edge in front of it) took and never answered would otherwise keep its
 reconcile, and a slot of its type, until the server stopped: with a few such
 teardowns no box was created, and with four such updates to one pool no
@@ -1564,7 +1645,8 @@ local driver inspects the container for its port anyway, and refuses one that
 is not running or whose healthcheck is still starting
 (`dockerworker.PoolAgentUnreachable`); that reason is the error when the wait
 runs out. A host the acquire cannot find at all is refused the same way:
-`dockerworker.Engine.AcquirePoolAgentClient` turns a driver's
+`dockerworker.Engine.AcquirePoolAgentClient` (and its channel lease,
+`AcquirePoolAgentChannelClient`) turns a driver's
 `sandbox.ErrNotFound` (no VM, the pool container removed for a replacement)
 into `sandbox.ErrPoolNotReachable`, as discovm does for a pool with no machine,
 and libkrun refuses a running VM that has not bound its agent's socket yet. A
@@ -1591,6 +1673,14 @@ noticed, and a caller polling this acquire — the attach wait, twice a second �
 would otherwise queue a reconcile per pass, each one re-running the host's
 drift checks and re-stamping the progress that the caller's own stall budget
 reads as movement.
+
+The control-plane channel is dialed on a lease of its own
+(`AcquirePoolAgentChannelClient`), which the local driver refuses only for a
+container that is not running (`dockerworker.PoolContainerNotRunning`): an
+agent reached over the channel answers its healthcheck only once the channel
+is open, so a channel that waited for the check opened only after the check
+had failed, and every new pool container was repaired just as its agent came
+up (#2265). Every other call keeps the lease that waits.
 
 Legacy placement and recovery waits allow two minutes without progress,
 including time for a post-restart heartbeat. Advancing display progress renews

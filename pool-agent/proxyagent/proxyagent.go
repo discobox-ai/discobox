@@ -335,7 +335,9 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	// open streams its own to know of; so is one draining already, from a
 	// handover this proxy restarted in the middle of. Nothing of them is
 	// swept, and no column its schema names is dropped, until it has exited
-	// (ADR 26-11-26-536 §3). Alone, this proxy does both from the start.
+	// (ADR 26-11-26-536 §3), and each purge made meanwhile is run again
+	// then, taking what that proxy wrote of the client after it. Alone, this
+	// proxy does all of it from the start.
 	if anotherProxyWrites(root) {
 		cfg.Recording.SweepGate = func(ctx context.Context) error {
 			return handover.AwaitFree(ctx, root.System(handover.ProxyDraining))
@@ -371,6 +373,7 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	policy := newPolicyPublisher(server, cfg, func(err error) {
 		logger.Warn("apply proxy policy", "error", err)
 	})
+	resolver.policy = policy
 	// Before the listener starts: until it is applied, a restricted sandbox's
 	// egress is not filtered at all.
 	if err := policy.loadFile(root.ProxySecretsFile(projectID, poolID), resolver); err != nil {

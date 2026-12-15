@@ -27,8 +27,8 @@ const (
 	StateProvisioning State = "provisioning"
 	StateReady        State = "ready"
 	StateFailed       State = "failed"
-	// StateOff is a feature the project opted out of; it is never the
-	// document's own state.
+	// StateOff is a feature the project opted out of, or one that is off
+	// until asked for and was not; it is never the document's own state.
 	StateOff State = "off"
 )
 
@@ -63,6 +63,19 @@ type Status struct {
 	UpdatedAt time.Time                `json:"updatedAt"`
 	Features  map[string]FeatureStatus `json:"features"`
 	Retry     *ScheduledRetry          `json:"retry,omitempty"`
+	// Run is the number of the run the document reports, and RunStartedAt
+	// when it started (ADR 26-11-25-752 §2): every line a feature's log gets
+	// in that run carries the number. Zero is an agent that numbers none.
+	Run          int       `json:"run,omitempty"`
+	RunStartedAt time.Time `json:"runStartedAt,omitzero"`
+}
+
+// FailedForGood reports whether provisioning failed with no retry to come:
+// the failure a person has to act on, which a failure the agent will retry
+// on its own is not. The console warns of it on a box's row, from a full
+// report and from a summary listing's alike.
+func (s Status) FailedForGood() bool {
+	return s.State == StateFailed && s.Retry == nil
 }
 
 // ScheduledRetry describes the next automatic reprovision attempt.
@@ -93,6 +106,15 @@ type FeatureStatus struct {
 	// while the feature is provisioning, and reset when its step changes
 	// (ADR 26-11-24-336 §1). It is shown, never acted on.
 	Progress *Progress `json:"progress,omitempty"`
+	// StartedAt is when the feature's first step started in run Run, and
+	// EndedAt when it became ready or failed in it (ADR 26-11-25-752 §6).
+	// Both stay on a done feature until a run touches it again; a feature a
+	// run found ready keeps its earlier run's. StepStartedAt is when Step
+	// started, present only while one runs.
+	StartedAt     time.Time `json:"startedAt,omitzero"`
+	EndedAt       time.Time `json:"endedAt,omitzero"`
+	StepStartedAt time.Time `json:"stepStartedAt,omitzero"`
+	Run           int       `json:"run,omitempty"`
 }
 
 // Progress is how far a running step has got: what the step says it is

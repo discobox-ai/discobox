@@ -16,93 +16,8 @@ ARG UBUNTU_MIRROR_ARM64
 ARG GO_VERSION
 ARG GO_SHA256_AMD64
 ARG GO_SHA256_ARM64
-RUN set -eu \
-    && case "$(dpkg --print-architecture)" in \
-        amd64) first=$UBUNTU_MIRROR_AMD64 second=http://ftp.osuosl.org/pub/ubuntu third=http://azure.archive.ubuntu.com/ubuntu ;; \
-        arm64) first=$UBUNTU_MIRROR_ARM64 second=http://azure.ports.ubuntu.com/ubuntu-ports third=http://ports.ubuntu.com/ubuntu-ports ;; \
-        *) echo "no Ubuntu mirror for $(dpkg --print-architecture)" >&2; exit 1 ;; \
-    esac \
-    && mkdir -p /etc/apt/mirrors \
-    && printf '%s\tpriority:1\n%s\tpriority:2\n%s\tpriority:3\n' "$first" "$second" "$third" > /etc/apt/mirrors/ubuntu.list \
-    && printf '%s\n' 'Types: deb' 'URIs: mirror+file:/etc/apt/mirrors/ubuntu.list' \
-        'Suites: resolute' 'Components: main universe' \
-        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' '' \
-        'Types: deb' 'URIs: mirror+file:/etc/apt/mirrors/ubuntu.list' \
-        'Suites: resolute-updates resolute-security' 'Components: main universe' \
-        'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' 'Valid-Until-Max: 604800' \
-        > /etc/apt/sources.list.d/ubuntu.sources \
-    && printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "5";' > /etc/apt/apt.conf.d/80-discobox-apt \
-    && printf '%s\n' \
-        '#!/bin/sh' \
-        '# apt-get-retry update | install ARGS: apt-get, riding out an Ubuntu mirror' \
-        '# that is down or mid-sync; see "Ubuntu" in the repository root DESIGN.md.' \
-        'set -u' \
-        'list=${APT_RETRY_LIST:-/etc/apt/mirrors/ubuntu.list}' \
-        'helper=${APT_RETRY_HELPER:-/usr/lib/apt/apt-helper}' \
-        'attempts=${APT_RETRY_ATTEMPTS:-3}' \
-        'limit=${APT_RETRY_LIMIT:-150}' \
-        'pause=${APT_RETRY_WAIT:-10}' \
-        'case "${1-}" in update | install) ;; *) echo "usage: apt-get-retry update | install ARGS..." >&2; exit 2 ;; esac' \
-        'suite=$(sed -n "s/^VERSION_CODENAME=//p" /etc/os-release)' \
-        'tmp=$(mktemp -d)' \
-        'cp "$list" "$tmp/list"' \
-        'restore() { cp "$tmp/list" "$list"; rm -rf "$tmp"; }' \
-        'trap restore EXIT' \
-        'trap "exit 130" INT TERM' \
-        '# order N writes the list attempt N reads: the mirrors that serve InRelease' \
-        '# within 5s (all of them, if none does), turned N-1 places so a retry starts' \
-        '# on another mirror and reads InRelease and its indexes from that one host.' \
-        'order() {' \
-        '  : >"$tmp/up"' \
-        '  : >"$tmp/down"' \
-        '  cut -f1 "$tmp/list" | grep . | while read -r mirror; do' \
-        '    if timeout 5 "$helper" -o Acquire::Retries=0 -o APT::Sandbox::User=root download-file "$mirror/dists/$suite/InRelease" "$tmp/InRelease" >/dev/null 2>&1; then' \
-        '      echo "$mirror" >>"$tmp/up"' \
-        '    else' \
-        '      echo "$mirror" >>"$tmp/down"' \
-        '    fi' \
-        '    rm -f "$tmp/InRelease"' \
-        '  done' \
-        '  if [ -s "$tmp/up" ]; then' \
-        '    while read -r mirror; do echo "apt-get-retry: $mirror did not serve $suite InRelease within 5s; attempt $1 leaves it out" >&2; done <"$tmp/down"' \
-        '  else' \
-        '    echo "apt-get-retry: no mirror served $suite InRelease within 5s; attempt $1 reads them all" >&2' \
-        '    cut -f1 "$tmp/list" | grep . >"$tmp/up"' \
-        '  fi' \
-        '  skip=$((($1 - 1) % $(wc -l <"$tmp/up")))' \
-        '  { tail -n +$((skip + 1)) "$tmp/up"; head -n "$skip" "$tmp/up"; } | { i=0; while read -r mirror; do i=$((i + 1)); printf "%s\tpriority:%d\n" "$mirror" "$i"; done; } >"$list"' \
-        '  echo "apt-get-retry: attempt $1 of $attempts reads $(cut -f1 "$list" | paste -sd" " -)" >&2' \
-        '}' \
-        '# retry ARGS runs apt-get ARGS until it succeeds, at most $attempts times,' \
-        '# each bounded by $limit seconds.' \
-        'retry() {' \
-        '  n=1' \
-        '  while :; do' \
-        '    order "$n"' \
-        '    timeout --kill-after=10 "$limit" apt-get "$@" && return 0' \
-        '    status=$?' \
-        '    why="failed with status $status"' \
-        '    [ "$status" -ne 124 ] || why="took over ${limit}s"' \
-        '    echo "apt-get-retry: apt-get $1 $why, attempt $n of $attempts" >&2' \
-        '    [ "$n" -lt "$attempts" ] || return "$status"' \
-        '    sleep $((pause * n))' \
-        '    n=$((n + 1))' \
-        '  done' \
-        '}' \
-        '# An index apt fails to fetch is only a warning to a plain update, which' \
-        '# exits 0 and leaves the install to fail; --error-on=any makes it a failure.' \
-        'if [ "$1" = update ]; then' \
-        '  retry update --error-on=any' \
-        '  exit' \
-        'fi' \
-        'shift' \
-        'retry install --download-only "$@" || exit' \
-        'restore' \
-        'trap - EXIT' \
-        'exec apt-get install "$@"' \
-        > /usr/local/sbin/apt-get-retry \
-    && chmod 0755 /usr/local/sbin/apt-get-retry \
-    && echo "apt reads $first, then $second, then $third"
+RUN --mount=type=bind,source=scripts/ubuntu-apt,target=/tmp/ubuntu-apt \
+    sh /tmp/ubuntu-apt/setup "$UBUNTU_MIRROR_AMD64" "$UBUNTU_MIRROR_ARM64"
 RUN cat /etc/apt/mirrors/ubuntu.list \
     && apt-get-retry update \
     && apt-get-retry install -y --no-install-recommends ca-certificates curl \
@@ -143,9 +58,11 @@ COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/gitbackend ./pkg/gitbackend
 COPY pkg/gitprogress ./pkg/gitprogress
 COPY harness ./harness
+COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
+COPY pkg/modelusage ./pkg/modelusage
 COPY internal/filelock ./internal/filelock
 COPY pkg/platform ./pkg/platform
 COPY pkg/poolassets ./pkg/poolassets
@@ -171,6 +88,7 @@ COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/tools ./pkg/tools
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire
+COPY pkg/wskeepalive ./pkg/wskeepalive
 COPY pkg/wstunnel ./pkg/wstunnel
 COPY sandbox-agent ./sandbox-agent
 
@@ -229,6 +147,7 @@ WORKDIR /src
 
 COPY go.mod go.sum ./
 COPY pkg/agentcreds ./pkg/agentcreds
+COPY pkg/agentsummary ./pkg/agentsummary
 COPY api ./api
 COPY pkg/auditid ./pkg/auditid
 COPY pkg/copyarchive ./pkg/copyarchive
@@ -243,13 +162,16 @@ COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/genfile ./pkg/genfile
 COPY harness ./harness
 COPY pkg/health ./pkg/health
+COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
+COPY pkg/modelusage ./pkg/modelusage
 COPY internal ./internal
 COPY pkg/platform ./pkg/platform
 COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/programstatus ./pkg/programstatus
+COPY pkg/programresume ./pkg/programresume
 COPY pkg/provisionspec ./pkg/provisionspec
 COPY pkg/randomname ./pkg/randomname
 COPY pkg/releasemanifest ./pkg/releasemanifest
@@ -269,8 +191,10 @@ COPY pkg/sse ./pkg/sse
 COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/teardown ./pkg/teardown
+COPY pkg/migratedatabase ./pkg/migratedatabase
 COPY pkg/tools ./pkg/tools
 COPY pkg/version ./pkg/version
+COPY pkg/wskeepalive ./pkg/wskeepalive
 COPY pkg/wsrecord ./pkg/wsrecord
 COPY termpane ./termpane
 COPY cli ./cli
@@ -336,8 +260,10 @@ COPY --link --from=sandbox-agent-builder --chmod=0755 /out/discobox-review /feat
 COPY --link --from=discobox-cli-builder --chmod=0755 /out/discobox /features/discobox-cli/discobox
 
 # Linux's entry: every feature, the desktop and nested Docker included, which
-# are Linux container mechanisms (ADR 0145 §7).
+# are Linux container mechanisms (ADR 0145 §7), and rex-server, which darwin
+# has none of yet (ADR 26-12-08-817 §8).
 FROM platform-features AS platform-linux
+COPY --link sandbox-agent/features/rex /features/rex
 COPY --link sandbox-agent/features/desktop /features/desktop
 # The mark and wordmark the viewer's page is drawn with, from the
 # repository's own brand directory rather than a copy in this module: it is

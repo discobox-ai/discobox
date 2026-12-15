@@ -37,6 +37,10 @@ import (
 // credential is not a keystroke to hit by accident.
 const credentialsKey = "C"
 
+// nextRequestKey moves the list's cursor to the next row with a request
+// waiting. It is the mark itself: the row says !, and ! goes to the next one.
+const nextRequestKey = "!"
+
 // credentialsLeaderKey is the same thing behind the leader in the workspace,
 // where the banner names it.
 //
@@ -595,7 +599,8 @@ func freeSecretName(secrets []Secret, name string) string {
 
 // secretsForRequest orders the secrets by how likely each is to be the answer:
 // the one named what the request asked for first, then the rest as listed.
-// Order is the whole of the opinion here — every one of them can be chosen.
+// Order only: which of them the approval card accepts is cannotAnswer's and
+// heldElsewhere's to say.
 func secretsForRequest(secrets []Secret, req CredentialRequest) []Secret {
 	out := append([]Secret(nil), secrets...)
 	sort.SliceStable(out, func(i, j int) bool {

@@ -42,6 +42,8 @@ type containerProvider struct {
 	ensureErr atomic.Pointer[error]
 	// removeErr answers every removal.
 	removeErr atomic.Pointer[error]
+	// archiveErr answers every teardown, in place of tearing it down.
+	archiveErr atomic.Pointer[error]
 
 	creates, archives, ensures, starts atomic.Int32
 }
@@ -68,6 +70,9 @@ func (p *containerProvider) Create(context.Context, sandbox.SandboxRef, []byte, 
 
 func (p *containerProvider) Archive(context.Context, sandbox.SandboxRef, []byte) ([]byte, error) {
 	p.archives.Add(1)
+	if err := p.archiveErr.Load(); err != nil {
+		return nil, *err
+	}
 	p.container.Store(false)
 	p.archived.Store(true)
 	return nil, nil

@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,7 @@ import (
 
 // MachineSandboxRuntimeConfig is what a machine pool's runtime is made with.
 type MachineSandboxRuntimeConfig struct {
+	GetRuntimeIntent      func(context.Context, string, int64) (sandboxconfig.PublishedSandboxRuntime, error)
 	CompleteSuspend       func(context.Context, string, string, int64) error
 	AuthorizeStart        func(context.Context, string, int64) error
 	ProjectID             string
@@ -117,6 +119,10 @@ type MachineSandboxRuntimeConfig struct {
 	// trail from. It is required: a purge that could not take it would
 	// report the sandbox's data gone while its recorded traffic is not.
 	Audit AuditPurger
+	// GitCache is the pool's Git cache. It is required, and is the one the
+	// agent's status report reads its gitCache health condition from: a
+	// cache's locks are held in process, so the pool has one Store.
+	GitCache *gitcache.Store
 }
 
 // MachineSandboxRuntime runs a pool's sandboxes as disco-vm machines.
@@ -155,6 +161,9 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 	if cfg.Audit == nil {
 		return nil, errors.New("a machine runtime needs the pool proxy's audit, which a purge takes a sandbox's trail from")
 	}
+	if cfg.GitCache == nil {
+		return nil, errors.New("a machine runtime needs the pool's Git cache")
+	}
 	var bare bool
 	var network string
 	if cfg.HoldToPool {
@@ -185,7 +194,9 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			projectID:             cfg.ProjectID,
 			poolID:                cfg.PoolID,
 			controlPlanePublicKey: cfg.ControlPlanePublicKey,
+			placedTreeOwners:      provisioner.MaxTreeOwners,
 			authorizeStart:        cfg.AuthorizeStart,
+			getRuntimeIntent:      cfg.GetRuntimeIntent,
 			completeSuspend:       cfg.CompleteSuspend,
 			agentTLS:              cfg.AgentTLS,
 			sandboxIdleTimeout:    cfg.SandboxIdleTimeout,
@@ -193,7 +204,7 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			poolEdge:              cfg.PoolEdge,
 			identityKey:           cfg.IdentityKey,
 			root:                  cfg.Root,
-			gitCache:              gitcache.New(cfg.Root.PoolGitCache(cfg.ProjectID, cfg.PoolID)),
+			gitCache:              cfg.GitCache,
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},
@@ -253,6 +264,10 @@ type machineRecord struct {
 	// remakeFresh); a new root from one whose agent never answers is given a
 	// fresh root in its place, and the snapshot stands (remakeOnFreshRoot).
 	Snapshot string `json:"snapshot,omitempty"`
+	// StartedReason is, of a root made fresh, why a machine its own egress
+	// restricts was not made from its plan's snapshot (awaitSnapshot); empty
+	// for any other.
+	StartedReason string `json:"startedReason,omitempty"`
 	// NewRoot asks that the machine be given a new root before it next
 	// boots, by a rebuild of a machine that keeps its data on a volume
 	// (remakeOnNewRoot). It is recorded before the driver is asked and
@@ -263,6 +278,8 @@ type machineRecord struct {
 	// copy of, as the rebuild that asked for it found it (snapshotFor);
 	// empty is a fresh root from the driver's base.
 	NewRootSnapshot string `json:"newRootSnapshot,omitempty"`
+	// NewRootReason is StartedReason of the new root asked for.
+	NewRootReason string `json:"newRootReason,omitempty"`
 	// NewRootAsked records that the driver was asked for the new root with
 	// NewRootSnapshot as it stands: an upgrade cut short is finished only
 	// with the From it was begun with, so the next start asks again with
@@ -285,6 +302,19 @@ type machineRecord struct {
 	Frozen bool `json:"frozen,omitempty"`
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
+	// TreePlaced is the instance an imported tree's staged `data` and
+	// `sources` were placed in (placeImportedTree), written once the copy
+	// is synced to its disk. While it is set the machine holds the tree,
+	// across every start and new root, and nothing places it again; the
+	// pool's staged copy is removed once a start finds the machine's agent
+	// answering or the machine running on its placement
+	// (settleImportedTree). It is cleared only with what holds the tree: a
+	// machine made again with nothing of the old one's (remakeMachine, or a
+	// create that makes one), which a copy still staged is placed into. A
+	// machine found under another instance ID keeps it: a driver may give one
+	// part way through an upgrade, which keeps the volume (ADR 26-12-08-382
+	// §2).
+	TreePlaced string `json:"treePlaced,omitempty"`
 }
 
 // snapshotProvenName marks, in a sandbox's tree, that the agent of its
@@ -303,6 +333,93 @@ func (r *MachineSandboxRuntime) snapshotProvenPath(sandboxID string) string {
 func (r *MachineSandboxRuntime) snapshotProven(sandboxID string) bool {
 	_, err := os.Stat(r.snapshotProvenPath(sandboxID))
 	return err == nil
+}
+
+// createBegunName marks, in a sandbox's tree, that a create of its machine
+// was begun and the machine record does not yet name one it returned (ADR
+// 26-12-09-772 §1). It is written,
+// durably, before the driver is asked to create, and removed only once the
+// machine record names the machine a create returned (endCreate). A machine found by name while it stands is
+// what a create cut short left — a pool agent killed mid-create, or a driver
+// whose undo did not run — which its driver may not tell from a finished
+// one (Archil's sandbox has its name before it is made), so it is destroyed
+// and made again rather than taken over (§2).
+const createBegunName = "machine-create-begun"
+
+func (r *MachineSandboxRuntime) createBegunPath(sandboxID string) string {
+	return filepath.Join(r.sandboxRoot(sandboxID), createBegunName)
+}
+
+// beginCreate records that a create of the sandbox's machine is begun.
+func (r *MachineSandboxRuntime) beginCreate(sandboxID string) error {
+	path := r.createBegunPath(sandboxID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return fsdurable.WriteFile(path, nil, 0o600)
+}
+
+// createBegun reports whether a create of the sandbox's machine was begun
+// and the machine record does not yet name one it returned. A mark that cannot be read is an error, never
+// standing: standing removes a machine, and nothing removes one on a look
+// that did not answer (REVIEW.md, Removing a machine).
+func (r *MachineSandboxRuntime) createBegun(sandboxID string) (bool, error) {
+	_, err := os.Stat(r.createBegunPath(sandboxID))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, os.ErrNotExist):
+		return false, nil
+	}
+	return false, fmt.Errorf("read sandbox %s's machine create mark: %w", sandboxID, err)
+}
+
+// settleCutShortCreate makes again, before a create or start reads the
+// sandbox's machine, what a create cut short left by its name (ADR
+// 26-12-09-772 §3): with a machine record, the machine is made again and the
+// record pointed at it (remakeMachine); with none (a first create cut short),
+// it is removed, for the create to make. The caller holds the sandbox's
+// power lock.
+func (r *MachineSandboxRuntime) settleCutShortCreate(ctx context.Context, sandboxID string) error {
+	begun, err := r.createBegun(sandboxID)
+	if err != nil || !begun {
+		return err
+	}
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil {
+		return err
+	}
+	if ok {
+		// The machine the record names is one a create returned: the
+		// record is written only then, and the mark cleared after it. A
+		// mark standing beside it is one a pool agent stopped between the
+		// two left, or one an older pool agent, which ignores marks, left
+		// behind it (§3).
+		inst, err := r.instance(ctx, sandboxID)
+		switch {
+		case err == nil && inst.ID == record.Instance:
+			return r.endCreate(sandboxID)
+		case err != nil && !errors.Is(err, ErrNotFound):
+			return err
+		}
+	}
+	slog.WarnContext(ctx, "a create of a sandbox's machine was cut short; making the machine again", "sandboxId", sandboxID)
+	if !ok {
+		return r.removeMachine(ctx, sandboxID)
+	}
+	return r.remakeMachine(ctx, sandboxID)
+}
+
+// endCreate records that the sandbox's machine record names the machine a
+// create returned. It is cleared only then, and before anything is placed on
+// the machine: cleared as soon as the driver returned, a pool agent stopped
+// before the record was written would leave a record naming the machine
+// replaced, and no mark (ADR 26-12-09-772 §1).
+func (r *MachineSandboxRuntime) endCreate(sandboxID string) error {
+	if err := fsdurable.Remove(r.createBegunPath(sandboxID)); err != nil {
+		return fmt.Errorf("clear sandbox %s's machine create mark: %w", sandboxID, err)
+	}
+	return nil
 }
 
 func (r *MachineSandboxRuntime) machineRecordPath(sandboxID string) string {
@@ -417,7 +534,7 @@ func (r *MachineSandboxRuntime) sandbox(ctx context.Context, sandboxID string, i
 		Env:       copyMap(record.Env),
 		// A machine record always says: a machine made before snapshots
 		// were is one made fresh.
-		StartedFrom: &StartedFrom{Snapshot: record.Snapshot},
+		StartedFrom: &StartedFrom{Snapshot: record.Snapshot, Reason: record.StartedReason},
 	}, nil
 }
 
@@ -553,6 +670,10 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 		return nil, err
 	}
 	defer unlock()
+	// Before anything reads the machine by its name (GetSandbox, below).
+	if err := r.settleCutShortCreate(ctx, sandboxID); err != nil {
+		return nil, err
+	}
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return nil, err
 	}
@@ -564,22 +685,32 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			resultErr = r.finishHarnessChange(sandboxID, req.HarnessChangeId.Or(""))
 		}
 	}()
-	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
-		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
-	}
 	// A create of an archived sandbox is its unarchive: its machine, which
 	// archiving kept, is made again from this create as a container would be
 	// built, its disk as it stands (ADR 0022 §6).
 	unarchive := r.isArchived(sandboxID)
-	if err := clearSandboxArchiveMarker(r.sandboxRoot(sandboxID)); err != nil {
-		return nil, fmt.Errorf("clear sandbox archive marker: %w", err)
-	}
 	var existing *Sandbox
 	if !unarchive {
 		var err error
 		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
+	}
+	// A box its own egress restricts waits for its plan's snapshot before
+	// anything is written, so a waiting create changes nothing: its bundle
+	// record, which every start reads its pins from, and the archive marker
+	// stay as they were, and each retry costs nothing.
+	if ownRestricted(req) {
+		normalizeSandboxConfig(r.paths, &req.Config)
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true); err != nil {
+			return nil, err
+		}
+	}
+	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
+		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
+	}
+	if err := clearSandboxArchiveMarker(r.sandboxRoot(sandboxID)); err != nil {
+		return nil, fmt.Errorf("clear sandbox archive marker: %w", err)
 	}
 	if existing != nil {
 		record, _, err := r.readMachineRecord(sandboxID)
@@ -673,6 +804,55 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 	return !ok || placed.Container != instance || !samePins(placed.Pins, pins), nil
 }
 
+// AwaitSnapshot answers where CreateSandbox would wait (awaitRestrictedSnapshot)
+// and nil where it would not.
+func (r *MachineSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if req == nil || !ownRestricted(req) {
+		return nil
+	}
+	sandboxID := strings.TrimSpace(req.SandboxId)
+	var existing *Sandbox
+	if !r.isArchived(sandboxID) {
+		var err error
+		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
+			return nil //nolint:nilerr // the create reports what it cannot read
+		}
+	}
+	return r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true)
+}
+
+// awaitRestrictedSnapshot answers a SnapshotPendingError when this create of
+// a box its own egress restricts will give its machine a root from the plan's
+// snapshot and that snapshot is not built: where it makes a machine, or where
+// it gives the machine it found a new root (remakeOnNewRoot). A machine kept
+// as it is, such as an archived sandbox's, is made from nothing, so nothing
+// waits.
+func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox, early bool) error {
+	inst, err := r.instance(ctx, sandboxID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		// No machine, whether the sandbox is new or its machine was lost:
+		// ensureInstance makes one from the snapshot.
+	case err != nil || existing == nil:
+		return nil //nolint:nilerr // an unreadable machine, or a kept one, is not a wait; the create reports it
+	default:
+		record, _, err := r.readMachineRecord(sandboxID)
+		if err != nil || record.NewRoot || !r.keepsDataOnVolume(inst, record) {
+			return err
+		}
+		// A create of the spec the machine was made from resumes it (settles
+		// sources, restarts into moved pins, finishes a lost create) and
+		// remakes it only when that finds it must: that is decided in
+		// buildMachine, which asks again (early is false there).
+		if early && record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
+			return nil
+		}
+	}
+	_, _, _, release, err := r.snapshotFor(ctx, req)
+	release()
+	return err
+}
+
 // buildMachine makes the sandbox's machine when it has none, records the
 // bootstrap it is placed with, and starts it when the create asks or the
 // machine was running. A machine it finds is made again in place: a new
@@ -681,6 +861,14 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 // bootstrap was made with.
 func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
+	if ownRestricted(req) && existing != nil {
+		// A create of the machine's own spec was let through CreateSandbox's
+		// early decision; one that must remake the machine in place waits here,
+		// before anything is staged.
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, false); err != nil {
+			return nil, false, err
+		}
+	}
 	project, err := r.readProjectLayerRecord(sandboxID)
 	if err != nil {
 		return nil, false, err
@@ -740,7 +928,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			r.endBoot(sandboxID, madeBoot, resultErr)
 		}()
 	}
-	inst, snapshot, err := r.ensureInstance(ctx, sandboxID, req, madeRunning)
+	inst, snapshot, startedReason, err := r.ensureInstance(ctx, sandboxID, req, madeRunning)
 	if err != nil {
 		return nil, false, err
 	}
@@ -750,10 +938,23 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		// machine has not been started by this record. An upgrade it asked
 		// for stays asked for: a driver may give the machine a new ID part
 		// way through one.
-		record = machineRecord{Instance: inst.ID, Snapshot: snapshot, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootAsked: record.NewRootAsked}
+		made, err := r.createBegun(sandboxID)
+		if err != nil {
+			return nil, false, err
+		}
+		kept := machineRecord{Instance: inst.ID, Snapshot: snapshot, StartedReason: startedReason, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootReason: record.NewRootReason, NewRootAsked: record.NewRootAsked}
+		// A machine found under another ID is the same machine, which keeps
+		// its volume and the imported tree on it; one made just now (its
+		// create still marked begun) has nothing of the old one's.
+		if !made {
+			kept.TreePlaced = record.TreePlaced
+		}
+		record = kept
 	}
 	if existing != nil {
-		r.remakeOnNewRoot(ctx, inst, &record, req)
+		if err := r.remakeOnNewRoot(ctx, inst, &record, req); err != nil {
+			return nil, false, err
+		}
 	}
 	listen, err := r.agentListenAddress(ctx, inst)
 	if err != nil {
@@ -780,6 +981,9 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	record.Env = envWithSandboxUser(nil, user)
 	record.Bootstrap = doc
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		return nil, false, err
+	}
+	if err := r.endCreate(sandboxID); err != nil {
 		return nil, false, err
 	}
 	// A frozen machine is restarted on its new bootstrap as a running one
@@ -924,20 +1128,26 @@ func readGuestFile(ctx context.Context, guest machine.Guest, path string) (strin
 // asked for keeps the root it was asked from: the driver may have begun it,
 // and finishes it only from that one (a pool from before newRootSnapshot
 // asked every new root fresh).
-func (r *MachineSandboxRuntime) remakeOnNewRoot(ctx context.Context, inst machine.Instance, record *machineRecord, req *workerapimodel.PoolSandboxCreateRequest) {
+func (r *MachineSandboxRuntime) remakeOnNewRoot(ctx context.Context, inst machine.Instance, record *machineRecord, req *workerapimodel.PoolSandboxCreateRequest) error {
 	if record.NewRoot || !r.keepsDataOnVolume(inst, *record) {
-		return
+		return nil
 	}
 	slog.InfoContext(ctx, "giving a sandbox machine a new root at its next start, keeping its volumes", "machine", inst.Name)
-	record.NewRoot, record.NewRootSnapshot, record.NewRootAsked = true, "", false
+	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = true, "", "", false
 	if req == nil {
-		return
+		return nil
 	}
 	// Only looked up here: the start that gives the root holds it and reads
-	// it again (newRootFrom), since it may be gone by then.
-	_, key, release := r.snapshotFor(ctx, req)
+	// it again (newRootFrom), since it may be gone by then. A box its own
+	// egress restricts waits for its plan's snapshot, as a new machine does,
+	// and nothing is recorded for it until the create is asked again.
+	_, key, reason, release, err := r.snapshotFor(ctx, req)
 	release()
-	record.NewRootSnapshot = key
+	if err != nil {
+		return err
+	}
+	record.NewRootSnapshot, record.NewRootReason = key, reason
+	return nil
 }
 
 // rebuildInPlace makes a running sandbox's machine again on the bootstrap
@@ -1013,10 +1223,10 @@ func (r *MachineSandboxRuntime) upgradeMachine(ctx context.Context, sandboxID st
 		if err := os.Remove(r.snapshotProvenPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return inst, err
 		}
-		record.Snapshot = record.NewRootSnapshot
+		record.Snapshot, record.StartedReason = record.NewRootSnapshot, record.NewRootReason
 	}
 	record.Instance, record.NewRoot = upgraded.ID, false
-	record.NewRootSnapshot, record.NewRootAsked = "", false
+	record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = "", "", false
 	return upgraded, r.writeMachineRecord(sandboxID, *record)
 }
 
@@ -1074,7 +1284,7 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	if !ok {
 		return ErrNoContainer
 	}
-	inst, _, err := r.ensureInstance(ctx, sandboxID, nil, false)
+	inst, _, _, err := r.ensureInstance(ctx, sandboxID, nil, false)
 	if err != nil {
 		return err
 	}
@@ -1085,11 +1295,15 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	if err := os.Remove(r.snapshotProvenPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	record.Instance, record.Started, record.Snapshot = inst.ID, false, ""
-	// A new machine: nothing of the old one's root or volume is left.
-	record.NewRoot, record.NewRootSnapshot, record.NewRootAsked, record.DataOnVolume = false, "", false, false
+	record.Instance, record.Started, record.Snapshot, record.StartedReason = inst.ID, false, "", ""
+	// A new machine: nothing of the old one's root or volume is left, an
+	// imported tree it held included, which a copy still staged places again.
+	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked, record.DataOnVolume, record.TreePlaced = false, "", "", false, false, ""
 	record.Bootstrap.Runtime.AgentRuntime.ListenAddress = listen
-	return r.writeMachineRecord(sandboxID, record)
+	if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		return err
+	}
+	return r.endCreate(sandboxID)
 }
 
 // rebuildForProjectLayer makes a running sandbox's machine again on the
@@ -1112,7 +1326,9 @@ func (r *MachineSandboxRuntime) rebuildForProjectLayer(ctx context.Context, sb *
 	if err != nil {
 		return err
 	}
-	r.remakeOnNewRoot(ctx, inst, &record, nil)
+	if err := r.remakeOnNewRoot(ctx, inst, &record, nil); err != nil {
+		return err
+	}
 	if err := r.writeMachineRecord(sb.SandboxID, record); err != nil {
 		return err
 	}
@@ -1153,32 +1369,48 @@ func (r *MachineSandboxRuntime) takesRuntimeConfig(_ context.Context, sandboxID 
 // finds it up, with nothing placed, and places it without starting it again
 // (startLocked). A create asked to start that fails leaves no machine. A
 // machine it finds is returned as it is, running or not.
-func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, start bool) (machine.Instance, string, error) {
+//
+// A create is marked begun before the driver is asked (beginCreate), and
+// the mark stands until the caller's machine record names the machine a
+// create returned (endCreate). A machine found by
+// name while the mark stands is what a create cut short left, finished or
+// not: it is destroyed, and made again (ADR 26-12-09-772 §2), and one that
+// takes the name during the create (machine.ErrExists) is removed and fails
+// the create. One found with no mark (made by a pool agent from before the
+// mark) is taken over, as before.
+func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, start bool) (machine.Instance, string, string, error) {
 	size := requestedSize(req)
 	if req != nil {
 		if err := r.recordBoxSize(sandboxID, size); err != nil {
-			return machine.Instance{}, "", err
+			return machine.Instance{}, "", "", err
 		}
 	} else {
 		recorded, err := r.recordedBoxSize(sandboxID)
 		if err != nil {
-			return machine.Instance{}, "", err
+			return machine.Instance{}, "", "", err
 		}
 		size = recorded
 	}
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
-		return machine.Instance{}, "", err
+		return machine.Instance{}, "", "", err
+	}
+	if begun, err := r.createBegun(sandboxID); err != nil {
+		return machine.Instance{}, "", "", err
+	} else if begun {
+		if err := r.removeMachine(ctx, sandboxID); err != nil {
+			return machine.Instance{}, "", "", err
+		}
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err == nil {
-		return inst, "", r.fenced(inst)
+		return inst, "", "", r.fenced(inst)
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return inst, "", err
+		return inst, "", "", err
 	}
 	name, err := machineName(sandboxID)
 	if err != nil {
-		return machine.Instance{}, "", err
+		return machine.Instance{}, "", "", err
 	}
 	opts := r.createOptions(name, size.machine())
 	if start {
@@ -1196,8 +1428,14 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 	if caps.Attaches(machine.VolumeCache) {
 		opts.Cache = &machine.CacheVolume{Key: name}
 	}
-	from, snapshot, release := r.snapshotFor(ctx, req)
+	from, snapshot, reason, release, err := r.snapshotFor(ctx, req)
+	if err != nil {
+		return machine.Instance{}, "", "", err
+	}
 	defer release()
+	if err := r.beginCreate(sandboxID); err != nil {
+		return machine.Instance{}, "", "", fmt.Errorf("mark sandbox %s's machine create begun: %w", sandboxID, err)
+	}
 	if from != "" {
 		opts.From = from
 		inst, err = r.engine.Create(ctx, opts)
@@ -1205,7 +1443,7 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		case errors.Is(err, engine.ErrNotFound) || errors.Is(err, machine.ErrNotFound):
 			// The snapshot went between its lookup and this create.
 			slog.WarnContext(ctx, "a snapshot is gone; making the sandbox's machine fresh", "snapshot", from, "sandboxId", sandboxID)
-			opts.From, snapshot = "", ""
+			opts.From, snapshot, reason = "", "", freshReason(req, "its plan's snapshot was gone when the machine was made")
 		case errors.Is(err, machine.ErrUnsupported):
 			// The driver will not copy it as asked: a copy keeps its
 			// source's size on archil, and the snapshot is not at this
@@ -1213,24 +1451,35 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 			// fresh machine at the asked size keeps the box from failing
 			// on the driver's refusal (ADR 26-11-23-445 §5).
 			slog.WarnContext(ctx, "the driver refuses to make the sandbox's machine from a snapshot; making it fresh", "snapshot", from, "sandboxId", sandboxID, "error", err)
-			opts.From, snapshot = "", ""
+			opts.From, snapshot, reason = "", "", freshReason(req, "the driver refused to copy its plan's snapshot: "+err.Error())
 		}
 	}
 	if opts.From == "" {
 		inst, err = r.engine.Create(ctx, opts)
 	}
 	if errors.Is(err, machine.ErrExists) {
-		if inst, err = r.instance(ctx, sandboxID); err != nil {
-			return inst, "", err
+		// The name was free when looked up above, and the power lock is
+		// held: what took it during this create (something outside this
+		// pool agent, or a create of its own that it lost track of and that
+		// finished late) is not known to be finished, and is not taken
+		// over (ADR 26-12-09-772 §2). It is
+		// removed, the mark stands, and the create fails, for the next
+		// create to make the machine.
+		if rmErr := r.removeMachine(ctx, sandboxID); rmErr != nil {
+			err = errors.Join(err, rmErr)
 		}
-		return inst, "", r.fenced(inst)
+		return machine.Instance{}, "", "", fmt.Errorf("create sandbox %s's machine: a machine took its name during the create: %w", sandboxID, err)
 	}
 	if err != nil {
 		// A create past the provider's quota fails here, and says so (ADR
-		// 26-10-09-106 §4).
-		return machine.Instance{}, "", fmt.Errorf("create sandbox %s's machine: %w", sandboxID, err)
+		// 26-10-09-106 §4). The mark stands: a driver whose undo did not
+		// run left a machine by the name, which the next create or start
+		// removes.
+		return machine.Instance{}, "", "", fmt.Errorf("create sandbox %s's machine: %w", sandboxID, err)
 	}
-	return inst, snapshot, nil
+	// The mark stands until the caller's record names this machine
+	// (endCreate): until then the record still names what it replaces.
+	return inst, snapshot, reason, nil
 }
 
 // createOptions is how every machine of the pool is made, a sandbox's or a
@@ -1336,7 +1585,82 @@ func (r *MachineSandboxRuntime) agentListenAddress(ctx context.Context, inst mac
 // have lost what was copied before it, and a record would have every later
 // start skip the layer: that placement is returned, for the caller to record
 // once the agent has answered.
+//
+// A guest whose init is not running when it is reached
+// (machine.ErrGuestNotRunning) is placed again once its init answers, for as
+// long as guestInitWait allows each time: on archil the guest's supervisor
+// runs systemd again within seconds of its ending, which every halt before a
+// stop does, and a placement that reached the guest in that gap ran nothing
+// there (#2276). Only an init that stays gone is recorded as lost
+// (recordGuestInitFailure), which every later start refuses until a repair
+// (ADR 26-12-07-469).
 func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord, after placeAfter) (bool, *placedRecord, error) {
+	for attempt := 1; ; attempt++ {
+		moved, pending, err := r.placeOnce(ctx, sandboxID, inst, record, after)
+		var lost *guestInitLostError
+		// A step placeStep cut short has had its whole bound: placed again,
+		// it would hold the power lock that long once more.
+		var cut *placeStepCut
+		if err == nil || !errors.Is(err, machine.ErrGuestNotRunning) || errors.As(err, &lost) || errors.As(err, &cut) {
+			return moved, pending, err
+		}
+		if attempt == guestInitPlacements {
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
+		}
+		slog.WarnContext(ctx, "a sandbox machine's guest init was not running as it was placed; waiting for it to run again", "sandboxId", sandboxID, "attempt", attempt, "error", err)
+		if waitErr := r.awaitGuestInit(ctx, inst); waitErr != nil {
+			// A caller gone says nothing of the guest.
+			if ctx.Err() != nil {
+				return false, nil, errors.Join(err, waitErr)
+			}
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, errors.Join(err, waitErr))
+		}
+		slog.InfoContext(ctx, "a sandbox machine's guest init runs again; placing it again", "sandboxId", sandboxID)
+	}
+}
+
+// guestInitPlacements is how many times place tries a guest whose init is
+// not running before it records it lost.
+const guestInitPlacements = 3
+
+// guestInitWait bounds each wait for a guest's init to run again: disco-vm's
+// own wait for systemd to be launched at a start (archil launchLimit). A
+// variable so tests can shorten it.
+var guestInitWait = time.Minute
+
+// awaitGuestInit waits, for guestInitWait at most, until a command runs in
+// the machine's guest, asking once a second.
+func (r *MachineSandboxRuntime) awaitGuestInit(ctx context.Context, inst machine.Instance) error {
+	ctx, cancel := context.WithTimeout(ctx, guestInitWait)
+	defer cancel()
+	for {
+		err := guestAnswers(ctx, r.engine, inst)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the guest's init did not run again within %s (last: %w): %w", guestInitWait, err, ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// guestAnswers runs true in the machine's guest.
+func guestAnswers(ctx context.Context, e *engine.Engine, inst machine.Instance) error {
+	guest, err := e.Guest(ctx, inst)
+	if err != nil {
+		return err
+	}
+	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: []string{"true"}}, nil, io.Discard, io.Discard)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("true exited %d", code)
+	}
+	return err
+}
+
+// placeOnce is one placement, as place describes.
+func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord, after placeAfter) (bool, *placedRecord, error) {
 	restarted := after != notRestarted
 	pins, ok, err := r.deliveredPins(sandboxID)
 	if err != nil {
@@ -1357,7 +1681,18 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	// onto it below (ADR 26-10-29-481 §3).
 	if record.Bootstrap.Runtime.AgentRuntime.TLS != r.agentTLS {
 		record.Bootstrap.Runtime.AgentRuntime.TLS = r.agentTLS
-		if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		// Onto the record as it is now, not the caller's copy, which may be
+		// older than what an earlier placement of this start wrote (an
+		// imported tree recorded placed).
+		current, ok, err := r.readMachineRecord(sandboxID)
+		if err != nil {
+			return false, nil, err
+		}
+		if !ok {
+			return false, nil, ErrNoContainer
+		}
+		current.Bootstrap.Runtime.AgentRuntime.TLS = r.agentTLS
+		if err := r.writeMachineRecord(sandboxID, current); err != nil {
 			return false, nil, err
 		}
 	}
@@ -1382,17 +1717,19 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		return false, nil, err
 	}
 	had = had && placed.Container == inst.ID
-	guest, err := r.engine.Guest(ctx, inst)
-	if err != nil {
-		if errors.Is(err, machine.ErrGuestNotRunning) {
-			return false, nil, r.recordGuestInitFailure(sandboxID, err)
-		}
+	var guest machine.Guest
+	if err := placeStep(ctx, sandboxID, "reach the guest", placeStepTimeout, nil, func(ctx context.Context) error {
+		guest, err = r.engine.Guest(ctx, inst)
+		return err
+	}); err != nil {
 		return false, nil, err
 	}
 	// A machine first placed on is refused when its base carries no systemd,
 	// which every unit placed below runs under (ADR 26-11-16-619 §4).
 	if !had {
-		if err := provisioner.RequireSystemd(ctx, guest); err != nil {
+		if err := placeStep(ctx, sandboxID, "check the guest for systemd", placeStepTimeout, nil, func(ctx context.Context) error {
+			return provisioner.RequireSystemd(ctx, guest)
+		}); err != nil {
 			return false, nil, fmt.Errorf("sandbox %s's machine: %w", sandboxID, err)
 		}
 	}
@@ -1402,11 +1739,24 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	// with, and its store's sweep would remove the new layer while it is
 	// copied: a placement that moved stops it first (ADR 26-11-28-686 §1).
 	if moved {
-		if err := stopPlacedAgent(ctx, guest); err != nil {
+		if err := placeStep(ctx, sandboxID, "stop the agent placed before", stopAgentTimeout, nil, func(ctx context.Context) error {
+			return stopPlacedAgent(ctx, guest)
+		}); err != nil {
 			return false, nil, fmt.Errorf("stop the agent on sandbox %s's machine before placing: %w", sandboxID, err)
 		}
 	}
-	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair)); err != nil {
+	// An imported tree goes in at the first placement in an instance, with
+	// its agent stopped and before apply wires the data root it lands on
+	// (ADR 26-12-08-382 §2). The placement after a restart is no first: the
+	// one before the restart placed it.
+	if !had && !restarted {
+		if err := r.placeImportedTree(ctx, sandboxID, inst, guest, record.Bootstrap.Runtime.Sources); err != nil {
+			return false, nil, err
+		}
+	}
+	if err := placeStep(ctx, sandboxID, "copy the bootstrap", placeStepTimeout, nil, func(ctx context.Context) error {
+		return provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair), "", nil)
+	}); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
@@ -1422,14 +1772,19 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	var result provisioner.Result
 	switch {
 	case moved || restarted:
-		if err := provisioner.Place(ctx, guest, "/", reader); err != nil {
+		if err := placeStep(ctx, sandboxID, "copy the agent layer", placeStepTimeout, nil, func(ctx context.Context) error {
+			return provisioner.Place(ctx, guest, "/", reader, "", nil)
+		}); err != nil {
 			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
 		}
 		if restarted {
 			break
 		}
 		var inPlace bool
-		if inPlace, err = mountsInPlace(ctx, guest); err != nil {
+		if err := placeStep(ctx, sandboxID, "ask whether the agent wires in place", placeStepTimeout, nil, func(ctx context.Context) error {
+			inPlace, err = mountsInPlace(ctx, guest)
+			return err
+		}); err != nil {
 			return false, nil, fmt.Errorf("ask sandbox %s's agent whether it wires its machine in place: %w", sandboxID, err)
 		}
 		if !inPlace {
@@ -1438,12 +1793,25 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			slog.InfoContext(ctx, "the agent placed in a sandbox machine cannot wire it in place; restarting the machine onto it", "sandboxId", sandboxID)
 			return true, nil, nil
 		}
-		result, err = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil)
+		heard := newApplyActivity(agent.Heartbeats)
+		err = placeStep(ctx, sandboxID, "apply in place", placeApplyTimeout, heard, func(ctx context.Context) error {
+			var runErr error
+			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, heard)
+			return runErr
+		})
 	default:
-		result, err = provisioner.Provision(ctx, guest, provisioner.Plan{
-			Dir:     "/",
-			Tree:    reader,
-			Command: machine.ExecRequest{Argv: applyCommand},
+		// The units are copied as every tree is, under the step's bound; the
+		// apply after them under the apply's.
+		if err := placeStep(ctx, sandboxID, "copy the agent's units", placeStepTimeout, nil, func(ctx context.Context) error {
+			return provisioner.Place(ctx, guest, "/", reader, "", nil)
+		}); err != nil {
+			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
+		}
+		heard := newApplyActivity(agent.Heartbeats)
+		err = placeStep(ctx, sandboxID, "apply", placeApplyTimeout, heard, func(ctx context.Context) error {
+			var runErr error
+			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyCommand}, nil, heard)
+			return runErr
 		})
 	}
 	if err != nil {
@@ -1451,8 +1819,10 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		if tail != "" {
 			err = fmt.Errorf("%w: %s", err, tail)
 		}
-		if errors.Is(err, machine.ErrGuestNotRunning) || strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
-			return false, nil, r.recordGuestInitFailure(sandboxID, err)
+		// A bus refused after apply's own wait for it is an init that runs
+		// and does not answer: lost, not a gap to wait out.
+		if !errors.Is(err, machine.ErrGuestNotRunning) && strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
 		}
 		return false, nil, fmt.Errorf("provision sandbox %s's machine: %w", sandboxID, err)
 	}
@@ -1471,15 +1841,258 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	return false, nil, r.writePlaced(sandboxID, placement)
 }
 
-// recordGuestInitFailure is called under the sandbox's power lock.
-func (r *MachineSandboxRuntime) recordGuestInitFailure(sandboxID string, cause error) error {
+// placeStepTimeout bounds each step of a placement but its apply: a copy
+// into the guest (the bootstrap, the agent layer) or a quick command there.
+// Nothing else ends a guest call that never answers, as an archil guest's
+// process API can, before the start's request does: the server gives a
+// start thirty minutes (poolruntime's defaultPoolAgentStartDeadline), and a
+// create, which restarts a machine whose bundles moved, no bound at all
+// (callbudget.Tell). The sandbox's power lock, and every exec, update,
+// status read and archive of the box queued behind it, would wait on the
+// guest that long (#2319). A variable so tests can shorten it.
+var placeStepTimeout = 5 * time.Minute
+
+// placeApplySilence is how long a placement's apply may go without writing
+// anything before it is cut short, when the agent it runs writes the
+// heartbeat (agentlayer.ApplyHeartbeat): from its start, since such an agent
+// writes the heartbeat at once, so an exec that never starts or never relays
+// a byte is cut here too. An apply that
+// heartbeats is cut for running long only at placeApplyCeiling: an apply in place on a machine
+// first wired moves the box's data onto its volume, an entry at a time,
+// which can take as long as the data is large, and an entry cut short is
+// copied again from the start. Its silence is the guest that stopped
+// answering. A variable so tests can shorten it.
+var placeApplySilence = 5 * time.Minute
+
+// placeApplyCeiling bounds an apply that heartbeats, whatever it writes. The
+// guest's binaries are the box's, which can write the heartbeat itself: on a
+// create, which has no call budget, nothing else would end an apply a box
+// keeps talking through, and it would hold its own power lock, so no secret
+// update could revoke its credentials and no archive or delete could run.
+// Long enough for a move of any one entry of a box's data a disk copies in
+// that time. A variable so tests can shorten it.
+var placeApplyCeiling = 2 * time.Hour
+
+// placeApplyTimeout bounds an apply of an agent from before the heartbeat
+// (agentlayer.Heartbeats), whose silence says nothing, until it writes one. It is well under the
+// server's start budget, or it would never fire on a start. A variable so
+// tests can shorten it.
+var placeApplyTimeout = 25 * time.Minute
+
+// placeFlushTimeout bounds the flush of an imported tree to the guest's
+// disk (placeImportedTree). What it writes back is what the copy left
+// dirty, which the guest kernel's dirty-page limit holds to a share of its
+// memory however large the tree, so it is sized for a whole guest's dirty
+// memory onto a slow disk; it says nothing as it goes, so a guest that
+// stops answering in it is cut here, a create having no call budget. A
+// variable so tests can shorten it.
+var placeFlushTimeout = 25 * time.Minute
+
+// placeStepLogEvery is how often a step of a placement still running is
+// logged, with how long it has run. A variable so tests can shorten it.
+var placeStepLogEvery = time.Minute
+
+// placeStepCheckEvery is how often placeStep judges whether a step has run
+// out its bound. A variable so tests can shorten it.
+var placeStepCheckEvery = time.Second
+
+// placeStepCut is why placeStep cut a step short.
+type placeStepCut struct{ reason string }
+
+func (c *placeStepCut) Error() string { return c.reason }
+
+// placeStep runs step, one call of a placement into a sandbox machine's
+// guest, and cuts it short once it has run for bound; or, for a step that
+// may run as long as the data it moves is large (heard, its activity: an
+// apply's output, or a copy's progress), once its activity can be judged,
+// after placeApplySilence without any, or at placeApplyCeiling, which
+// nothing the guest does extends. While it runs past placeStepLogEvery it is
+// logged with how long it has run, and what an apply last wrote, and once it
+// ends, how it ended: the log says what a slow start waits on. A step cut
+// short fails with an error that says so, which fails the start
+// (startLocked's fail stops the machine, so the next start places it again).
+func placeStep(ctx context.Context, sandboxID, step string, bound time.Duration, heard *stepActivity, run func(context.Context) error) error {
+	stepCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	began := time.Now()
+	done := make(chan struct{})
+	logged := make(chan bool, 1)
+	go func() {
+		slow := false
+		defer func() { logged <- slow }()
+		check := time.NewTicker(placeStepCheckEvery)
+		defer check.Stop()
+		nextLog := began.Add(placeStepLogEvery)
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-check.C:
+				var said activitySeen
+				if heard != nil {
+					said = heard.seen()
+				}
+				switch {
+				case said.judged && now.Sub(began) >= placeApplyCeiling:
+					cancel(&placeStepCut{heard.ceilingReason(step)})
+				case said.judged && now.Sub(said.last) >= placeApplySilence:
+					cancel(&placeStepCut{heard.silenceReason(step, said)})
+				case !said.judged && now.Sub(began) >= bound:
+					cancel(&placeStepCut{fmt.Sprintf("%s did not finish within %s", step, bound)})
+				}
+				if now.Before(nextLog) {
+					continue
+				}
+				nextLog = now.Add(placeStepLogEvery)
+				slow = true
+				attrs := []any{"sandboxId", sandboxID, "step", step, "runningFor", now.Sub(began).Round(time.Second)}
+				if said.judged {
+					attrs = append(attrs, "silentFor", now.Sub(said.last).Round(time.Second))
+					if said.line != "" {
+						attrs = append(attrs, "lastSaid", said.line)
+					}
+				} else {
+					attrs = append(attrs, "bound", bound)
+				}
+				slog.WarnContext(ctx, "a step of a sandbox machine's placement is still running", attrs...)
+			}
+		}
+	}()
+	err := run(stepCtx)
+	close(done)
+	var cut *placeStepCut
+	if err != nil && ctx.Err() == nil && errors.As(context.Cause(stepCtx), &cut) {
+		err = fmt.Errorf("%w: %w", cut, err)
+	}
+	if <-logged {
+		slog.InfoContext(ctx, "a slow step of a sandbox machine's placement ended", "sandboxId", sandboxID, "step", step, "took", time.Since(began).Round(time.Second), "error", err)
+	}
+	return err
+}
+
+// applyOutputLineLimit bounds the line of an apply's output placeStep keeps
+// to log: the guest's binaries are the box's (pool-agent/REVIEW.md, "What
+// the pool reads from a guest is bounded").
+const applyOutputLineLimit = 256
+
+// stepActivity is what a step of a placement that may run long does, as
+// placeStep judges it: when it last did anything, and whether its silence
+// can be judged yet. Two kinds feed it:
+//   - an apply's output (newApplyActivity), written by both its streams at
+//     once: judged from the start when its agent writes the heartbeat,
+//     and otherwise once it has written one, since an agent from before it
+//     says nothing as it works; it keeps the last line, for the log.
+//   - a copy's progress (newCopyProgress), the bytes the guest takes of a
+//     tree the pool streams it: judged from the start. It keeps nothing of
+//     them, since the tree is the box's own files.
+type stepActivity struct {
+	mu    sync.Mutex
+	lines bool
+	said  activitySeen
+	// beat is whether an apply has written the heartbeat.
+	beat bool
+	// carry is the end of what was written last, so a heartbeat split
+	// across two writes is still seen.
+	carry []byte
+	// partial is the line being written.
+	partial []byte
+}
+
+// activitySeen is a step's activity as of a moment.
+type activitySeen struct {
+	judged bool
+	last   time.Time
+	line   string
+}
+
+// newApplyActivity is an apply's output, its agent one that writes the
+// heartbeat or not (agentlayer.Agent.Heartbeats).
+func newApplyActivity(heartbeats bool) *stepActivity {
+	return &stepActivity{lines: true, said: activitySeen{judged: heartbeats, last: time.Now()}}
+}
+
+func newCopyProgress() *stepActivity {
+	return &stepActivity{said: activitySeen{judged: true, last: time.Now()}}
+}
+
+func (o *stepActivity) Write(p []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(p) == 0 {
+		return 0, nil
+	}
+	o.said.last = time.Now()
+	if !o.lines {
+		return len(p), nil
+	}
+	if !o.beat {
+		seen := append(slices.Clip(o.carry), p...)
+		o.beat = bytes.Contains(seen, []byte(agentlayer.ApplyHeartbeat))
+		o.said.judged = o.said.judged || o.beat
+		o.carry = bytes.Clone(seen[max(0, len(seen)-len(agentlayer.ApplyHeartbeat)+1):])
+	}
+	for _, b := range p {
+		if b == '\n' {
+			if line := strings.TrimSpace(string(o.partial)); line != "" {
+				o.said.line = line
+			}
+			o.partial = o.partial[:0]
+			continue
+		}
+		if len(o.partial) < applyOutputLineLimit {
+			o.partial = append(o.partial, b)
+		}
+	}
+	return len(p), nil
+}
+
+func (o *stepActivity) seen() activitySeen {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.said
+}
+
+func (o *stepActivity) silenceReason(step string, said activitySeen) string {
+	o.mu.Lock()
+	beat := o.beat
+	o.mu.Unlock()
+	switch {
+	case o.lines && beat:
+		return fmt.Sprintf("%s wrote nothing for %s after its heartbeat (last: %q)", step, placeApplySilence, said.line)
+	case o.lines && said.line != "":
+		return fmt.Sprintf("%s wrote nothing for %s, and never its agent's heartbeat (last: %q)", step, placeApplySilence, said.line)
+	case o.lines:
+		return fmt.Sprintf("%s wrote nothing for %s, not even its agent's heartbeat, which it writes as it starts", step, placeApplySilence)
+	}
+	return fmt.Sprintf("%s moved nothing for %s", step, placeApplySilence)
+}
+
+func (o *stepActivity) ceilingReason(step string) string {
+	if o.lines {
+		return fmt.Sprintf("%s did not finish within %s, heartbeat or not", step, placeApplyCeiling)
+	}
+	return fmt.Sprintf("%s did not finish within %s", step, placeApplyCeiling)
+}
+
+// recordGuestInitFailure records that the sandbox's guest init is gone, so
+// every start refuses it until a repair, and logs why: the flag alone says
+// nothing of the cause. It is called under the sandbox's power lock.
+func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sandboxID string, cause error) error {
+	slog.ErrorContext(ctx, "a sandbox machine's guest init is unavailable; it needs a repair", "sandboxId", sandboxID, "error", cause)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err == nil && ok {
 		record.GuestRepairNeeded = true
 		err = r.writeMachineRecord(sandboxID, record)
 	}
-	return fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))
+	return &guestInitLostError{err: fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))}
 }
+
+// guestInitLostError is a guest's init recorded lost (recordGuestInitFailure),
+// which place does not try again.
+type guestInitLostError struct{ err error }
+
+func (e *guestInitLostError) Error() string { return e.err.Error() }
+func (e *guestInitLostError) Unwrap() error { return e.err }
 
 func guestRepairMessage(sandboxID string) string {
 	return fmt.Sprintf("sandbox %s's guest init is unavailable. Run discobox admin box repair %s", sandboxID, sandboxID)
@@ -1512,7 +2125,7 @@ systemctl stop "$@"; code=$?
 [ "$code" -eq 5 ] && exit 0
 exit "$code"`, "sh", agentlayer.AgentStartUnit, agentlayer.AgentServiceUnit}
 
-// stopAgentTimeout bounds stopAgentCommand: a minute for systemd's bus, and
+// stopAgentTimeout bounds stopAgentCommand (placeOnce's step): a minute for systemd's bus, and
 // more than the agent service's stop timeout, systemd's default of 90s, so
 // systemd's own kill ends a stop that hangs before the pool gives up on it.
 const stopAgentTimeout = 3 * time.Minute
@@ -1525,8 +2138,6 @@ const stopAgentStderrLimit = 4 * 1024
 // stopPlacedAgent stops the agent placed in guest before, and the path unit
 // that would start it again once a bootstrap lands.
 func stopPlacedAgent(ctx context.Context, guest machine.Guest) error {
-	ctx, cancel := context.WithTimeout(ctx, stopAgentTimeout)
-	defer cancel()
 	stderr := &tailBuffer{limit: stopAgentStderrLimit}
 	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: stopAgentCommand}, nil, io.Discard, stderr)
 	switch {
@@ -1926,10 +2537,7 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 			return err
 		}
 	}
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
+	return r.removeProxyRecord(ctx, sandboxID)
 }
 
 // DeleteSandbox removes the sandbox's machine, its audit trail in the pool
@@ -1972,10 +2580,7 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 	}
 	r.observed.Delete(sandboxID)
 	r.endpoints.Delete(sandboxID)
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
 	}
 	// A machine pool's sandboxes build on it like any pool's (ADR
@@ -2029,14 +2634,11 @@ func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string)
 }
 
 // ExportTree is refused: a machine's tree is its disk, which this pool does
-// not read out.
+// not read out (deferred, ADR 26-12-08-382 §7). Its import is sandboxCore's,
+// shared with a container pool: a container's tree, staged until the create
+// places it (placeImportedTree).
 func (r *MachineSandboxRuntime) ExportTree(context.Context, string, assetcache.Delivery) (io.ReadCloser, error) {
 	return nil, fmt.Errorf("%w: a machine sandbox's tree is its machine's disk, which a machine pool does not export yet", ErrUnsupported)
-}
-
-// ImportTree is refused, as its export is.
-func (r *MachineSandboxRuntime) ImportTree(context.Context, string, io.Reader) error {
-	return fmt.Errorf("%w: a machine pool does not import a sandbox's tree yet", ErrUnsupported)
 }
 
 // SyncKnownPools reaps nothing: a machine pool shares no host with another

@@ -1,6 +1,6 @@
 # 26-12-08-382 — A container box is imported onto a machine pool, and a same-server move is a new box
 
-- **Status**: Proposed (lifts, for import alone, the deferral of "export and
+- **Status**: Accepted (lifts, for import alone, the deferral of "export and
   import of a machine sandbox" in [ADR
   26-10-09-106](26-10-09-106-disco-vm-is-a-pool-runtime-and-the-server-runs-its-machines.md)
   (Deferred) and in [ADR
@@ -8,8 +8,10 @@
   (Deferred); supersedes [ADR
   26-11-01-122](26-11-01-122-a-harness-is-only-a-bundle-and-a-sandbox-takes-its-kind-and-platform-from-its-pool.md)
   §3; narrows [ADR 0123](0123-a-discobox-is-exported-as-its-spec-and-its-durable-tree.md)
-  §6 to allow a transfer between two pools of one server)
+  §6 to allow a transfer between two pools of one server, and §7 to archive
+  a transfer's source once the new box is running)
 - **Date**: 2026-12-08
+  Accepted by the owner by merging #2190, 2026-12-08
 - **Issue**: [#2165](https://github.com/discobox-ai/discobox/issues/2165)
 
 ## Context
@@ -104,7 +106,12 @@ runtime's does: under the sandbox's root in the pool's state
 (`sandboxRoot`), through `os.Root`, verified by its `SHA256SUMS`, removed
 whole when it fails, and refused for a sandbox the pool already holds
 (`ErrTreeExists`). It shares the restore with the Docker runtime instead of
-keeping a second copy.
+keeping a second copy. It refuses one thing more: a tree whose `data` and
+`sources` have more owners other than root than the placement gives back
+(`provisioner.MaxTreeOwners`), answered 422 before anything is kept, since
+the placement would refuse it only once it was a box, after a transfer had
+archived its source. *(Amended: the first draft refused it only at the
+placement. Nothing had shipped against it.)*
 
 - `origins` lands where a machine pool already keeps origins, the same
   path the Docker runtime uses, and serves the box from there as it does for any machine box.
@@ -129,13 +136,22 @@ create knows what the placement needs:
 The import knows none of these. It addresses a tree by
 `(project, pool, sandbox)` alone (ADR 0123 §3).
 
-The staged copy lives until the placement is recorded in the machine's
-record (`machine.json`), beside what it already records of a placement. A
-create that fails before that, or an instance made again before it
-(`remakeFresh`, `remakeOnFreshRoot`), places the staged tree into the new
-instance. Once recorded, the staged `data` and `sources` are removed. From
-then on the box's data is its machine's, kept and lost on the same terms as
-any machine box's (the data contract above).
+The placement is recorded in the machine's record (`machine.json`), beside
+what it already records of a placement, as soon as the copy is on the
+guest's disk. From then on the machine holds the tree, and nothing places it
+there again, whatever its next start or root: a new root keeps the volume
+that holds it. Only a machine made again with nothing of the old one's
+(`remakeFresh`, or a create that finds its machine gone) is recorded without
+it, and the staged tree is placed into the new machine. The staged `data`
+and `sources` are removed once a start finds the machine's agent answering,
+or the machine already running on its placement; a removal cut short is
+finished by the next start. From then on the box's data is its machine's,
+kept and lost on the same terms as any machine box's (the data contract
+above). *(Amended: the first draft kept the staged copy, and placed it into
+any new instance, until a start's agent answered. A start that ended between
+the copy and that answer left the machine holding the tree unrecorded, and a
+new root that kept its volume would have copied the import-time tree over
+the box's later edits. Nothing had shipped against it.)*
 
 An import that dies between the restore and the sandbox row leaves a staged
 tree with no row. The machine runtime's volume reaper
@@ -161,15 +177,27 @@ container's does.
 
 **The restored tree wins over the new machine.** A box made from a plan's
 snapshot, or a base that has files at a path the tree holds, gets the
-tree's contents there. What the machine had is set aside beside it under a
-name of its own, as the wiring already sets clashes aside
-(`setAsideClashes`). Nothing is merged. The wiring must take a placed source
-as already moved in, so that `moveIn` does not move the machine's target
-over it.
+tree's contents there, wired as the container had them. The placement
+writes each placed source's record itself (`sourceRecordPath`, a bind), and
+the tree's `data` carries each declared path's recorded layout, so the
+wiring's `moveIn` keeps both and moves nothing over the tree:
 
-*Open, for implementation:* whether the placement writes the machine's
-source records (`sourceRecordPath`) itself or the wiring infers them from a
-placed tree. Either way, the rule above holds.
+- a source, and a path recorded as a bind, is bound from the tree, and what
+  the machine had there is hidden under the bind, as a new root's is;
+- a path recorded as an overlay keeps the container's upper over what the
+  machine has there, as it was over the container's image;
+- the working root sets the machine's own entries aside under names of
+  their own (`setAsideClashes`), as at any boot.
+
+*(Amended: the first draft set what the machine had aside at every path
+and merged nothing. A source's checkout is the user's repository, and
+`.carried` entries in it would show in its `git status`; and a layout the
+tree records already says how its path is wired. Carrying the layout as it
+is means an overlay-recorded path is the container's upper over the
+machine's files, which are the same platform and harness bundles the
+container's image had. An export carries no whiteouts, so a file deleted
+from such a path in the container is the lower's again, as on a container
+pool.)*
 
 ### 4. Origins need nothing new
 
@@ -181,21 +209,26 @@ intake finds the checkout already at the target and does not clone again.
 
 ### 5. Ids travel as numbers, and nothing is re-owned
 
-The guest copy extracts as root with the tree's numeric ids. The tree has no
-names to map. The box keeps the account its spec names, and its ids mean the
-same on a Linux machine as in a Linux container (ADR 26-11-12-060 §1). So
-the restored files are already the account's, and the placement re-owns
-nothing. The wiring owns source targets and volume mountpoints as it does on
-every boot.
+The tree's entries keep their numeric ids. The tree has no names to map.
+The box keeps the account its spec names, and its ids mean the same on a
+Linux machine as in a Linux container (ADR 26-11-12-060 §1). So the restored
+files are already the account's, and nothing is re-owned to another. The
+guest's copy unpacks as root and owns what it unpacks by root (disco-vm's
+`Guest.CopyTo`), so the placement gives each entry back the ids the tree
+states, a `chown` in the guest for each owner, before it syncs. The wiring
+owns source targets and volume mountpoints as it does on every boot.
+*(Amended: the first draft took the guest's copy to keep the tree's ids. It
+does not, and a box placed so had a home and a checkout its account could
+not write.)*
 
-*Open, for implementation:* an archive whose spec records no account (a box
-exported from before the create recorded its default account, ADR
-26-11-19-859). It gets the Linux default account, as any create does. Its
-tree is owned by whatever uid the container image's user had. The
-implementation checks whether such archives exist in use. If they do, it
-either re-owns the tree's files from the home's owner to the account at
-placement, or refuses the import before the upload, naming the account to
-pass. It must not bring up a box whose home its account cannot write.
+An archive whose spec records no account (a box exported from before the
+create recorded its default account, ADR 26-11-19-859) is imported with
+none: the import applies no default account. Its sandbox agent then runs as
+the image's own account, which is root on both kinds of box, so its tree is
+root's and its home root's on the machine as in the container. Nothing is
+re-owned or refused. *(Amended: the first draft took such a box to get the
+Linux default account, as a create does, and left re-owning or refusing it
+open.)*
 
 ### 6. A move between pools on one server is a new box
 
@@ -205,6 +238,22 @@ stop, export, import, then archive the source, or with `--keep` leave it
 stopped (ADR 0123 §6–7). A same-server transfer with no `--pool`, or with
 the box's own pool, is still refused, for the mistake the guard was made
 for.
+
+On every transfer, between servers too, the source is archived only once the
+new box is running, not on the import's answer as ADR 0123 §7 had it. A
+machine pool refuses some trees only when it places them (a link where a
+source is placed, a guest with no systemd, a full disk), which comes after
+the import has answered, so archiving on the answer could leave a box that
+never starts and an archived original. The CLI waits up to 15 minutes, which
+covers a first machine boot and its copy of the whole tree. A new box that
+fails, or is not running by then, is left where it is, the source left
+stopped and not archived, and the CLI names both and the way on from each:
+archive the source once the new box runs, or remove the new box before
+trying again. Rejected: refusing everything at the import. What depends on
+the machine (its systemd, its disk) cannot be known before the create makes
+it; the owner count, which can, is refused there too (§2). *(Amended: the
+first draft archived on the import's answer. Nothing had shipped against
+it.)*
 
 The moved box is **a new box**:
 
@@ -276,7 +325,8 @@ to another server.
   The pool machine needs room for the staged tree until the first
   placement.
 - The machine's first placement gains a step. Its record says whether the
-  staged tree has been placed, so a failed or remade create places it again.
+  machine holds the tree, so only a machine made again with nothing of the
+  old one's places it again.
 - The import service, the pool provider and the pool agent all take a
   machine pool, so a newer server and an older pool agent are refused by the
   agent's `ErrUnsupported`, as today.
@@ -284,3 +334,5 @@ to another server.
   archil from a Docker pool, with `dataDisk` both on and off.
 - A box moved onto a machine pool can't be exported, so it can't be moved
   again (§7).
+- A transfer takes as long as the new box takes to start, up to 15 minutes,
+  before it archives the source (§6).

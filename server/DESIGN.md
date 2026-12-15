@@ -45,7 +45,7 @@ The Server REST API contract is owned by the root module at
 of deriving the contract from Go route registration.
 
 Server-owned resources and streams live under `/projects`, `/server`,
-`/peers`, `/providers`, and `/ssh`. The control plane forwards
+`/peers`, `/oidc-issuers`, `/oidc-rules`, `/providers`, and `/ssh`. The control plane forwards
 `/projects/{projectId}/sandboxes/{sandboxId}/agent/…` into the sandbox agent.
 The sandbox's `http` and `git-*` paths carry those protocols. Pool agents call
 the control plane under `/pool-agent/{poolId}/`. The agents' own listeners keep
@@ -66,6 +66,15 @@ Composition:
 
 New endpoints should prefer the contract-first generated path. Keep streaming
 transports hand-wired unless the generator can own them behavior-compatibly.
+
+The project sandbox list serves a `view`
+([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
+`full`, the default, is the single-sandbox conversion of every row.
+`summary` converts the same rows, then the handler replaces each row's
+`runtime.agentStatus` and its timestamp with `runtime.agentSummary`
+(`pkg/agentsummary.Derive`, over the report after the current-harness
+normalization), a fixed field set. The server still derives display names and
+states from the stored report; the view changes only what is served.
 
 Explicit start, repair and purge can publish request progress before their
 final JSON response: `requestprogress.Middleware` attaches a phase reporter to
@@ -127,7 +136,7 @@ Current proxy routes:
   is an action: the server has the pool start a stopped sandbox before it
   forwards.
 - `/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
-  `.../harness-hooks`, `.../exec-events` and `.../reprovision` forward their path suffix to the pool-agent sandbox
+  `.../harness-hooks`, `.../exec-events`, `.../reprovision` and `.../provision/logs` forward their path suffix to the pool-agent sandbox
   route, which reaches the sandbox-agent exec API. The pool agent and sandbox
   agent own serving that API; the server owns project authorization, scope
   selection, lease/token injection, and naming what each request is for
@@ -175,28 +184,53 @@ Current proxy routes:
 
 `/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
 proxies above but is not one of them: nothing is forwarded to a pool agent. The
-control plane terminates the websocket itself and pumps `pkg/execstream/frame`
-between the client and a TTY the provider opened on the pool host
-(`server/providers/DESIGN.md#pool-host-console`), so the console answers on a
-host whose pool agent never came up — the case an operator opens one for.
+control plane terminates the websocket itself and carries `pkg/execstream/frame`
+between the client and what the provider runs on the pool host
+(`server/providers/DESIGN.md#pool-host-console`): one command, whose frames it
+pumps, or the agent's terminal helper, whose frames it relays unread. A command
+answers on a host whose pool agent never came up — the case an operator opens
+one for — and a terminal on any host where provisioning placed the agent.
 
 That is also why it takes no pool-agent token scope: there is no pool-agent
 request to scope. Authorization is `ProjectAuthorizer` alone, which today makes
-any project member able to open a root shell on that project's pool hosts. It
-is an administrative capability waiting on an administrative role
+any project member able to run a command as root on that project's pool hosts.
+It is an administrative capability waiting on an administrative role
 (docs/adr/0051).
 
 The route accepts and validates the WebSocket handshake and Origin before
 opening any provider process. Provider failures are reported as error frames.
-Terminal size travels on the open (`?rows=&cols=`) so the first prompt is drawn
-at the caller's size.
 
-The console accepts repeated `command` query parameters as argv, and `tty=true`
-for command-mode terminal allocation. With no command it attaches the persistent
-shell. The provider returns `sandbox.Stream`; the handler drains stdout and
-stderr concurrently into serialized frames, forwards stdin EOF for commands,
-and waits for the command's actual exit status. Only interactive detach uses
-a bounded exit wait.
+A console with no `command`, or with `tty=true`, is a terminal (ADR
+26-12-11-469): the provider runs the agent's console helper on the pool's host
+(`agentlayer.ConsolePTYCommand`, `sandbox-agent/consolepty`), which makes the
+pty and speaks `pkg/execstream/frame` itself, and the route copies bytes both
+ways without reading them. `rows` and `cols` are checked before the upgrade.
+The client is read apart from the writes to the helper, so its leaving closes
+the console whatever the helper is doing; so do the request's context, the
+helper's output ending, and a write to the helper failing (it never closes its
+stdin, so a refused write means it is gone). The helper holds typed input in a queue of its own
+(`pkg/execstream/inputqueue`), so it always reads its stdin, and never drops
+any: past 8 MiB its program left unread it ends the console, saying why. Client
+input waiting on the exec's transport is bounded the same way, and past it the
+console is closed. A helper that wrote nothing before its output ended never ran: the route sends
+an error frame from its exec's status (127: no agent placed; 2: an agent from
+before the helper) or the first line of its stderr. One-off commands do not
+need the agent, and are what still works on a host without it.
+
+Otherwise the console runs the argv its repeated `command` query parameters
+give, over pipes (ADR 26-12-04-307). The provider returns
+`sandbox.Stream`; the handler drains stdout and stderr concurrently into
+serialized frames, forwards stdin EOF and signals (with no terminal, a
+client's Ctrl-C arrives as a Signal frame), and waits for the command's actual
+exit status. Stdin is written on its own goroutine behind a short queue, so a
+write that blocks or fails holds up no Signal frame until that queue is full;
+after a failed write, later input is dropped. A client that leaves closes the
+stream, which ends the command, except while that queue is full: frames are
+not read again until the command takes its stdin, since dropping input would
+cut a large piped stdin short, so a command that neither reads its stdin nor
+prints runs on until it ends. Two things still end the session in that state:
+the command's output ending, and the request's context ending (a revoked
+peer's streams are canceled that way), which closes the console.
 
 `get-http-audit` reads one exchange in full from the pool that recorded it; the
 pool is in the path because a record ID is only unique within it.
@@ -250,8 +284,7 @@ It is documented in `server.yaml`, `stream-sandbox-events`, with the event data
 as `SandboxEventData`, and hand-wired (`sandbox_events.go`) because each event
 is flushed as it is read, which the generated handler's one write cannot do;
 the generated handler answers 501. It is authorized as any project route is,
-for a member; a sandbox principal is refused, since its role lists no such
-route.
+for a member or a sandbox principal with the project's listing capability.
 
 The handler takes the cursor from `Last-Event-ID`, or `lastEventId` for a first
 connection, and polls the stream the sandboxes service opens
@@ -311,7 +344,8 @@ HTTP is method- and service-specific. The sandbox HTTP port proxy requests only
 `sandbox:http`; pool-agent support for this route must require that scope
 rather than accepting the broader sandbox read/write scopes. The exec proxy
 requests `exec:read` for reads (execs, services, harness hooks, a terminal's
-screen, and a terminal wait, a POST only for its body) and `exec:write` for
+screen, a terminal wait, a POST only for its body, and the provisioning log,
+which is a process's output, ADR 26-11-25-752 §5) and `exec:write` for
 create, delete, start, stop, restart, terminal input, and reprovision (running
 the sandbox's failed provisioning again, ADR 26-11-11-560); attach requests both,
 because attach streams carry input, resize, and signal frames. The files API
@@ -343,7 +377,9 @@ does not start it and how to.
 Reprovision is an inspect too, so it never starts a sandbox either, but it
 acts and has nothing to answer from an inventory: the same refusal, or a
 stopped sandbox on a pool that cannot be asked, is a 409 saying the sandbox is
-not running (ADR 26-11-11-560 §5).
+not running (ADR 26-11-11-560 §5). The provisioning log is an inspect on the
+same terms: a stopped sandbox is a 409, and its client shows the status the
+sandbox last posted instead (ADR 26-11-25-752 §5).
 
 ```mermaid
 sequenceDiagram
@@ -546,9 +582,10 @@ never derived from a transport. Unset (the default, single-user mode), every
 listener answers a request with no credential as the default user. Set,
 `authRequired` (`DISCOBOX_AUTH_REQUIRED`), every listener — local IPC, HTTP,
 iroh — answers only a proven identity: discobot's assertions, an enrolled iroh
-peer (the CLI over iroh, rechecked per request), and the pool and sandbox
-callers' own credentials (ADR 26-10-07-005; [auth](internal/auth/DESIGN.md)).
-It requires `discobotPublicKey` or an iroh endpoint in `listen`. A starting
+peer (the CLI over iroh, rechecked per request), an OIDC workload bearer, and
+the pool and sandbox callers' own credentials (ADR 26-10-07-005; [auth](internal/auth/DESIGN.md)).
+Startup requires a trusted OIDC issuer, `discobotPublicKey`, or an iroh
+endpoint in `listen`. A starting
 server cannot then ask the one it replaces to shut down (`/shutdown` is the
 default user's), so that one must be stopped first.
 
@@ -709,12 +746,24 @@ trying to reach, and is deliberately unreachable from that API. The table is
 the managed layer, served by `/peers` and `discobox admin peer`. Both are
 read per connection, so enrolling takes effect on the next dial without a
 restart. They are read again per request, by `auth.IrohPeerAuthenticator`,
-so revoking also refuses an established connection's next request, though
-it does not tear the connection down.
+so revoking also refuses an established connection's next request. What a
+peer already holds open ends too (ADR 26-12-10-585): `auth.HoldIrohPeerRequests` registers each
+request authenticated as a peer with the gate (`Admission.Hold`), which
+re-checks every peer holding one when a peer is revoked through the API
+(`Admission.Recheck`) and every 15 seconds otherwise (a line removed from
+`authorized_ids`), and cancels a refused peer's requests. An event stream
+ends with its request; so do an attach, tunnel or SSH connection, whose
+handlers close the hijacked connection when their request ends. A re-check
+that cannot answer (an unreadable store) ends nothing. The re-check runs only
+while some peer holds a request open.
 
 The wait exists because the server binds before it initializes: `configureIroh`
-runs once the database is open but before `NewApp` builds the app's store
-(ADR 26-11-24-664 §3), so the gate is built before there is a store to ask and is handed one by `SetStore` when `NewApp` returns. A peer arriving in
+runs once the database is open but before `NewApp` builds the services
+(ADR 26-11-24-664 §3), and the gate is handed its store by `SetStore` when
+`NewApp` returns (ADR 0095 §4). That store is the one the identity is read
+through, on the current-read handle rather than the app store's read pool: a
+replica there could lag behind a revocation and leave the re-check it asks
+for finding the peer still enrolled. A peer arriving in
 that window waits rather than being told it is not enrolled — refusing would be
 a wrong answer that sends an operator to the wrong file. Startup failure closes
 the listener, which cancels the wait and refuses the peers parked on it.
@@ -741,10 +790,10 @@ whatever transport their guest can dial — see
 [providers](providers/DESIGN.md#control-plane-reachability) — and the CLI dials
 the local socket directly, bridging it to a loopback HTTP address only for the
 git subprocesses that cannot speak anything else (see [cli](../cli/DESIGN.md)).
-`cfg.Listen` is threaded to the provider factories so a backend picks a
-transport this server actually answers on rather than assuming one exists.
-A backend whose transport only dials inward, and a remote pool with no
-`controlPlaneUrl` ([ADR 26-10-30-875](../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md)),
+`cfg.Listen` reaches providers only as the socket the default libkrun pool is
+seeded with. A backend whose transport only dials inward, and a Docker or
+remote pool with no `controlPlaneUrl` ([ADR 26-10-30-875](../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md),
+[ADR 26-12-02-625](../docs/adr/26-12-02-625-a-docker-pool-reaches-its-control-plane-over-the-channel-and-binds-only-state-from-the-host.md)),
 has the server open connections into the guest instead;
 `internal/transport/carrierhub` serves the same router over them as one more
 listener. Every connection on it is a pool's (`carrierhub.Conn`), and the
@@ -920,6 +969,39 @@ is read on every pass of a wait, and counts only while the lock names a
 running holder (`filelock.ReadHolder`) and that is the record's PID, so a
 record left by a holder killed mid-shutdown is not evidence. `Run` takes the
 lock first and releases it last, after listener and database cleanup. The kernel releases it on process death, including `SIGKILL`.
+
+## Several Servers on One Database
+
+Two or three servers may share one PostgreSQL database (ADR 26-12-08-417).
+Each keeps its own data directory, so the singleton above holds per server
+and nothing changes on SQLite, where one server runs alone. The servers are
+peers: each serves the whole API and reconciles, and the work only one of them
+may do is coordinated in the database
+([cluster](internal/cluster/DESIGN.md)).
+
+| What | How the servers share it |
+| --- | --- |
+| Schema upgrade, default data, startup sweeps | `cluster.LockStartup`: a PostgreSQL advisory lock held from the upgrade until the services have started, so starts run one at a time. |
+| Reconciles | The engine's claim leases; `SingleNode` only on SQLite. |
+| A server's identity | `server-id` in its data directory: a restart is the same member, never its own peer. |
+| A pool's control-plane channel | Dialed by the holder of `pool-channel/<pool>` (`providers/poolruntime`). |
+| An OAuth secret's renewal | Under `secret-renewal/<secret>`, behind the per-process singleflight (`resources/secrets`). |
+| Pool health and the upgrade watch | Reset and watched only by a server that starts with no other member live (`service.Start`). |
+
+Not shared yet, and so outside what several servers support: iroh (one
+identity, #2232), local-VM providers (#2237). A peer revoked through a server
+that does not run iroh is re-checked only on the iroh server's 15-second
+pass, not at once (ADR 26-12-10-585 §2: `PeerRevoked` reaches this process's
+gate only). `go tool task dev:ha` runs the
+servers behind the local socket and restarts them one at a time
+(`internal/cmd/discobox-dev-ha` at the repository root).
+
+A rolling upgrade holds between releases that both lease. The first upgrade
+onto the release that brought leases, and a rollback from it, stop every
+server first: a server from before it takes no lease, so a new one beside it
+would think it started alone (ADR 26-12-08-417 §7). A server stopping on
+purpose drains once it stops serving, handing its pools' channels over as
+its services stop rather than after.
 
 ## Why the Server Stopped
 
@@ -1154,6 +1236,12 @@ fetch its pool to find out what it is using. Storing the per-sandbox array in
 both places would duplicate the bulk of the payload and leave two copies free to
 disagree the moment one write succeeded and the other did not.
 
+An entry's model tokens (`models`) are not stored with it: they are a running
+total per proxy series rather than a sample, so they land in their own rows and
+are served summed as `Sandbox.usage`, and their plan windows land on the
+secrets that spent them (see the
+[pools design](internal/resources/pools/DESIGN.md)).
+
 `resources` and `resources_observed_at` are in `observedSandboxColumns` for the
 same reason the state columns are: they are written only by the report path, and
 a slow load-modify-save elsewhere must not replay a stale CPU rate over a newer
@@ -1190,6 +1278,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/handlers` | Generated OpenAPI handler adapter methods split by resource; transport DTO conversion only. |
 | `internal/service` | Root API service aggregation, default data initialization, service startup, and reconciler registration. |
 | `internal/reconcile` | Level-triggered reconcile engine: dirty set, lease-based claiming, failure backoff, periodic scan. |
+| `internal/cluster` | This server among those sharing the database: its member lease, the leases of duties only one server may do, and the startup lock. |
 | `internal/resources/jobs` | Jobs API: a read and force view over the reconcile engine's dirty set. |
 | `internal/resources/harnessconfigs` | Harness config definition, project-scoped harness config API behavior, built-in seeding, saving a discobox's harness changes, and the reconciler that delivers their acknowledgments. |
 | `internal/resources/projects` | Project create, update, delete, set-default, and copying configuration into a new project. |
@@ -1197,6 +1286,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/resources/pools` | Pool resource API, the pool-agent surface (status, observation and resource reports), the pool and pool-image reconcilers, and the trusted control plane provider drivers call. |
 | `internal/resources/providers` | Provider-instance API service behavior (backend identity only) and startup reconciliation. |
 | `internal/resources/secrets` | Secret CRUD, bindings (the authorization, with their history and expiry sweep), requests answered with bindings, static delegation (ADR 26-10-27-880), sentinel resolution for the proxy, and the agent credentials broker (ADR 0031). |
+| [`internal/resources/oidc`](internal/resources/oidc/DESIGN.md) | Trusted workload issuers and project mapping rules. |
 | `internal/resources/peers` | Enrolled iroh peers (ADR 0095): the managed half of peer admission. |
 | `internal/resources/skillssources` | A project's skills repositories, which the creating client copies into every create; the server validates and keeps the list and never adds it to a create itself (ADR 26-10-14-894). |
 | `internal/resources/sshkeys` | Project-scoped SSH keys authorizing SSH to a project's sandboxes (ADR 0024 §5). |
@@ -1206,12 +1296,13 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/database` | Database config, connection setup, and migrations. |
 | `internal/store` | Persistence methods and resource transactions. |
 | `internal/encryption` | The keyring that seals stored secrets with each project's own data key, wrapped by the configured provider (ADR 26-11-02-902), and the fields it seals. |
+| `internal/hostmemory` | The server's own machine's memory: its total, which sizes a local pool VM, and whether it is critically short, each OS by its own measure, held as a warning until a minute after the last critical reading (ADR 26-12-02-595). |
 | `internal/registryauth` | The keychain for the server's direct registry reads: Docker's credentials, degraded to anonymous when the credential store cannot be read, so a broken helper cannot stop a public image from being pulled. |
 | `internal/config` | Server configuration loading: defaults, `server.yaml`, environment. |
 | `internal/config/genschema` | Generates `config.schema.json` and `server.example.yaml` from `config.Config`'s struct tags. |
 | `internal/irohd` | Server side of the iroh endpoint: peer admission (`authorized_ids` plus enrolled peers), the endpoint key, remembered UDP sockets, and the listener watch. |
 | `internal/transport` | `HTTPClientLease`, the provider-supplied client a proxied request rides. |
-| `internal/transport/carrierhub` | Serves the API over connections the server opened into a pool guest — backends whose transport only dials inward, and the control-plane channel of a remote pool with no `controlPlaneUrl` — each tagged with its pool. |
+| `internal/transport/carrierhub` | Serves the API over connections the server opened into a pool guest — backends whose transport only dials inward, and the control-plane channel of a Docker or remote pool with no `controlPlaneUrl` — each tagged with its pool. |
 | `internal/apperrors` | Server-owned sentinel and HTTP status errors used by handlers, services, store, and provider adapters. |
 | `internal/model` | Server-owned persistence models and migration model list. |
 | `internal/sandbox` | Go-level sandbox provider interfaces, provider manager, and shared provider contract types. |
@@ -1241,6 +1332,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | --- | --- |
 | `internal/auth` | [`internal/auth/DESIGN.md`](internal/auth/DESIGN.md) |
 | `internal/auth/poolagent` | [`internal/auth/poolagent/DESIGN.md`](internal/auth/poolagent/DESIGN.md) |
+| `internal/cluster` | [`internal/cluster/DESIGN.md`](internal/cluster/DESIGN.md) |
 | `internal/database` | [`internal/database/DESIGN.md`](internal/database/DESIGN.md) |
 | `internal/model` | [`internal/model/DESIGN.md`](internal/model/DESIGN.md) |
 | `internal/reconcile` | [`internal/reconcile/DESIGN.md`](internal/reconcile/DESIGN.md) |
@@ -1280,6 +1372,25 @@ requests, runs no migrations or reconcilers, and changes no database rows.
 It reports a daemon that cannot be reached separately from cleanup failures.
 The CLI owns the subsequent file deletion.
 See [ADR 26-12-02-918](../docs/adr/26-12-02-918-uninstall-has-the-staged-server-remove-its-pools-on-a-shared-docker-daemon.md).
+
+## Offline database migration
+
+`discobox-server migrate-database [--replace]`, which
+`discobox admin server migrate-database` runs, copies the configured SQLite
+database into the PostgreSQL database `DISCOBOX_MIGRATE_DATABASE_TO` names
+and prints each table's row counts and the settings that switch the server
+over. It loads the normal configuration, takes the data-directory lock
+without asking an incumbent to stop, and holds it to the end, so it refuses
+a running server and no server starts while it copies. The copy itself is
+`database.MoveToPostgres`
+([database design](internal/database/DESIGN.md#moving-to-postgresql)); the
+check it runs before committing opens every sealed value with the configured
+provider: the store's sealed columns (`store.CheckSealed`) and the server's
+private keys, each by its owner (`irohd.CheckEndpointKey`,
+`sshd.CheckHostKey`, `poolagent.Manager.CheckIssuerKey`), none of which
+writes. It serves nothing and writes nothing to the
+SQLite file, which stays as the rollback. See
+[ADR 26-12-09-704](../docs/adr/26-12-09-704-a-sqlite-server-moves-to-postgresql-by-a-one-time-offline-copy-in-one-transaction.md).
 
 ## First-start provider warnings
 
@@ -1325,8 +1436,9 @@ image: it has no Docker socket or hypervisor.
 `container/compose.yaml` publishes only UDP and requires external PostgreSQL,
 GCP KMS and a read-only bootstrap peer file. Data and cache are writable volumes;
 runtime sockets use tmpfs. The database and KMS key own durable identity; the
-allowlist is operator-owned. Run one active server per database: the local
-singleton lock and reconciliation mode do not coordinate replicas.
+allowlist is operator-owned. Run one active server per database: the image
+listens only on iroh, and iroh is one server at most until #2232 (see
+"Several Servers on One Database").
 
 Releases and main builds publish and prune the image (root
 [DESIGN.md "Build, Check, and Release"](../DESIGN.md#build-check-and-release)).

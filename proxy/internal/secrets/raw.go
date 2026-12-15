@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// A raw secret is one a person handed the sandbox the value of, rather than a
+// A raw secret is one whose value was handed to the sandbox, rather than a
 // sentinel this proxy swaps (ADR 26-10-27-840). The proxy cannot swap what the
 // sandbox already holds, so it holds the value too — in memory only — and
 // watches the sandbox's requests for it: one carrying it off its routes is

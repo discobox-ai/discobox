@@ -40,10 +40,10 @@ func TestWebSocketRouteTypedRoundTrip(t *testing.T) {
 	// sorted, numbers take one spelling, places are deduplicated and sorted,
 	// and the blocked suffix follows the array.
 	loose := `GET gateway.discord.gg  ws=[ {"when": {"op": 6.0, "s": "x y"}, "at": "/d/token"} ,
-		{"at":"/d/token","when":{"op":2}}, {"at":"/d/token","when":{"op":2.00}} ]=blocked`
+		{"at":"/d/token","when":{"op":2}}, {"at":"/d/token","when":{"op":2.00}} ]`
 	got := mustParse(t, loose)
-	want := `GET gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6,"s":"x y"}}]=blocked`
-	if Format(got) != want || !got.Blocked {
+	want := `GET gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6,"s":"x y"}}]`
+	if Format(got) != want {
 		t.Fatalf("Format = %s\nwant     %s", Format(got), want)
 	}
 	if again := mustParse(t, Format(got)); Format(again) != want {
@@ -211,11 +211,7 @@ func TestDecideMessagePlaces(t *testing.T) {
 		{"a list without the block refuses", append(discordLists(t), []Route{mustParse(t, "*.discord.gg")}), messageRequest(identify, "/d/token"), false, "names no message place"},
 		{"every list with a block allows", append(discordLists(t), []Route{mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token"}]`)}), messageRequest(identify, "/d/token"), true, ""},
 		{"a narrower list refuses resume", append(discordLists(t), []Route{mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}}]`)}), messageRequest(resume, "/d/token"), false, "only in messages"},
-		{"a host-wide block refuses", [][]Route{{mustParse(t, discordRoute), mustParse(t, "gateway.discord.gg=blocked")}}, messageRequest(identify, "/d/token"), false, "refuses the message place"},
-		{"a blocked place refuses", [][]Route{{mustParse(t, discordRoute), mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}}]=blocked`)}}, messageRequest(identify, "/d/token"), false, "refuses"},
-		{"a blocked place elsewhere does not", [][]Route{{mustParse(t, discordRoute), mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token","when":{"op":3}}]=blocked`)}}, messageRequest(identify, "/d/token"), true, ""},
-		{"a wider block refuses beside a more specific open route", [][]Route{{mustParse(t, discordRoute), mustParse(t, "*.discord.gg=blocked")}}, messageRequest(identify, "/d/token"), false, "route *.discord.gg=blocked refuses"},
-		{"a blocked body route is no carve-out for messages", [][]Route{{mustParse(t, discordRoute), mustParse(t, "gateway.discord.gg body=/d/token=blocked")}}, messageRequest(identify, "/d/token"), true, ""},
+		{"a blocked place elsewhere does not", [][]Route{{mustParse(t, discordRoute), mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token","when":{"op":3}}]`)}}, messageRequest(identify, "/d/token"), true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			allowed, reason := Decide(tc.lists, tc.req)
@@ -241,10 +237,6 @@ func TestWebSocketRouteGrantsNoOtherUse(t *testing.T) {
 		t.Fatal("a message with no use was allowed")
 	}
 	// A blocked WebSocket route is no carve-out for the headers.
-	open := [][]Route{{mustParse(t, "gateway.discord.gg"), mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token"}]=blocked`)}}
-	if allowed, reason := Decide(open, Request{Method: "GET", Host: "gateway.discord.gg", URL: "/"}); !allowed {
-		t.Fatalf("headers refused: %s", reason)
-	}
 }
 
 // One grant must allow every place a sentinel stands at in one message: two
@@ -285,11 +277,6 @@ func TestWebSocketCandidate(t *testing.T) {
 	past := now.Add(-time.Minute)
 	if WebSocketCandidate([]Grant{{Lists: discordLists(t), ExpiresAt: &past}}, now, req) {
 		t.Fatal("a lapsed grant is a candidate")
-	}
-	blocked := mustParse(t, discordRoute)
-	blocked.Blocked = true
-	if WebSocketCandidate([]Grant{{Lists: [][]Route{{blocked}}}}, now, req) {
-		t.Fatal("a blocked route is a candidate")
 	}
 }
 

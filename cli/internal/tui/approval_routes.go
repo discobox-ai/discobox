@@ -12,13 +12,12 @@ import (
 type approvalRouteRow struct {
 	protocol                             int
 	host, method, path, operation, names string
-	blocked                              bool
 }
 
 func approvalRouteCells(routes []secretroute.Route) []approvalRouteRow {
 	var rows []approvalRouteRow
 	for _, route := range routes {
-		base := approvalRouteRow{method: strings.Join(route.Methods, ","), blocked: route.Blocked}
+		base := approvalRouteRow{method: strings.Join(route.Methods, ",")}
 		if base.method == "" {
 			base.method = "*"
 		}
@@ -80,7 +79,7 @@ func approvalRouteCells(routes []secretroute.Route) []approvalRouteRow {
 				return c
 			}
 		}
-		return cmp.Compare(fmt.Sprint(a.blocked), fmt.Sprint(b.blocked))
+		return 0
 	})
 	return slices.Compact(rows)
 }
@@ -96,15 +95,14 @@ func approvalRouteSection(label string, part *RequestPart) section {
 	if !approvalTableFits(part.Routes) {
 		sec.lines = append(sec.lines, line{text: "Large route set · compact notation preserves every host, path and protocol restriction.", tone: toneDim})
 		for _, r := range part.Routes {
-			tone := toneAccent
-			if r.Blocked {
-				tone = toneAlert
-			}
-			sec.lines = append(sec.lines, line{text: secretroute.Format(r), tone: tone})
+			sec.lines = append(sec.lines, line{text: secretroute.Format(r), tone: toneAccent})
 		}
 		return withMethodNotes(sec, part.Routes)
 	}
 	rows := approvalRouteCells(part.Routes)
+	if len(rows) == 0 {
+		sec.lines = []line{{text: "No destinations allowed", tone: toneDim}}
+	}
 	protocols := []string{"HTTP", "GraphQL", "MCP", "HTTP body", "WebSocket messages"}
 	for start := 0; start < len(rows); {
 		end := start + 1
@@ -119,11 +117,8 @@ func approvalRouteSection(label string, part *RequestPart) section {
 		sec.lines = append(sec.lines, line{text: protocols[protocol] + " " + group[0].host, tone: toneAccent})
 
 		showMethod := protocol == 0 || protocol == 3 || protocol == 4 || slices.ContainsFunc(group, func(r approvalRouteRow) bool { return r.method != "*" })
-		showEffect := slices.ContainsFunc(group, func(r approvalRouteRow) bool { return r.blocked })
+
 		headers := []string{}
-		if showEffect {
-			headers = append(headers, "ACCESS")
-		}
 		if showMethod {
 			headers = append(headers, "METHOD")
 		}
@@ -141,13 +136,6 @@ func approvalRouteSection(label string, part *RequestPart) section {
 		table := [][]string{headers}
 		for _, row := range group {
 			cells := []string{}
-			if showEffect {
-				effect := "ALLOW"
-				if row.blocked {
-					effect = "DENY"
-				}
-				cells = append(cells, effect)
-			}
 			if showMethod {
 				cells = append(cells, row.method)
 			}
@@ -181,8 +169,7 @@ func approvalRouteSection(label string, part *RequestPart) section {
 			tone := toneAccent
 			if i == 0 {
 				tone = toneDim
-			} else if group[i-1].blocked {
-				tone = toneAlert
+
 			}
 			sec.lines = append(sec.lines, line{text: text.String(), tone: tone})
 		}

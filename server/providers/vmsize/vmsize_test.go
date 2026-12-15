@@ -3,6 +3,8 @@ package vmsize
 import (
 	"runtime"
 	"testing"
+
+	"github.com/discobox-ai/discobox/server/internal/hostmemory"
 )
 
 // The default the user sees is "every CPU and half the memory"; a host that
@@ -12,7 +14,7 @@ func TestHostIsEveryCPUAndHalfTheMemory(t *testing.T) {
 	if host.VCPUs != runtime.NumCPU() {
 		t.Errorf("host vCPUs = %d, want every logical CPU (%d)", host.VCPUs, runtime.NumCPU())
 	}
-	total, ok := physicalMemoryBytes()
+	total, ok := hostmemory.TotalBytes()
 	if !ok {
 		if host.MemoryMiB != fallbackMemoryMiB {
 			t.Errorf("host memory = %d MiB with no readable host memory, want the %d MiB fallback", host.MemoryMiB, fallbackMemoryMiB)

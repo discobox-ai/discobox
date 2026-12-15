@@ -89,8 +89,13 @@ func TestHTTPProxyForwardsNonWebSocketUpgrade(t *testing.T) {
 		// Invalid switches must never expose these bytes to the client.
 		_, _ = io.WriteString(conn, "opaque bytes")
 		if req.URL.Path == "/inspect" {
-			if n, err := rw.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
-				t.Errorf("refused stream upstream read = %d, %v; want closed connection", n, err)
+			// The proxy closes a refused switch's upstream at once, as an
+			// HTTP client abandons an unread body (refuseUpgrade): the
+			// origin reads an EOF, or a reset when the bytes above were
+			// still unread at the proxy (on Windows, even after the TLS
+			// close_notify). The proxy never closing (the deadline) fails.
+			if n, err := rw.Read(make([]byte, 1)); n != 0 || (!errors.Is(err, io.EOF) && !isConnReset(err)) {
+				t.Errorf("refused stream upstream read = %d, %v; want the connection closed or reset", n, err)
 			}
 		}
 	}
@@ -116,8 +121,7 @@ func TestHTTPProxyForwardsNonWebSocketUpgrade(t *testing.T) {
 	dbPath, streams := filepath.Join(dir, "audit.db"), filepath.Join(dir, "streams")
 	resolver := &wsResolver{grants: []secretroute.Grant{wsGrant(t,
 		`POST 127.0.0.1/inspect ws=[{"at":"/token"}]`,
-		"127.0.0.1",
-		"127.0.0.1/credential-denied=blocked",
+		"127.0.0.1/echo,/mismatch",
 	)}}
 	server, err := NewServer(ctx, Config{
 		ListenAddress: "127.0.0.1:0", AllowLoopbackDestinations: true,

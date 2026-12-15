@@ -624,6 +624,8 @@ func (r *sandboxAgentFakeRunner) List(context.Context) ([]execs.UnitStatus, erro
 
 // Watch reports no unit changes: these tests drive the manager directly rather
 // than through the watcher.
+func (r *sandboxAgentFakeRunner) Adopt(context.Context, execs.AdoptRequest) error { return nil }
+
 func (r *sandboxAgentFakeRunner) Watch(ctx context.Context) (<-chan string, error) {
 	ch := make(chan string)
 	go func() {

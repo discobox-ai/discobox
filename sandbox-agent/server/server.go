@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -47,6 +48,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
 	"github.com/discobox-ai/discobox/sandbox-agent/resources"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/secretswatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/services"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
@@ -124,6 +126,10 @@ type Config struct {
 	// declared services wait for their provisioning dependencies, and the status report
 	// carries its document. nil waits for nothing and reports none.
 	Provision *provision.Tracker
+	// ProvisionLogs is the directory of Provision's feature logs, which the
+	// provisioning log route serves (ADR 26-11-25-752 §4); empty is
+	// provision.LogDir.
+	ProvisionLogs string
 	// ClearCaches empties the sandbox's declared cache paths in place and
 	// returns them (boot.ClearCaches). nil answers the cache-clear route that
 	// the agent clears nothing.
@@ -201,6 +207,10 @@ type agentRuntime struct {
 	// sourceConverger clones the sources the runtime-config document names
 	// and answers their origins' credential helper (ADR 0126 §4).
 	sourceConverger *sourceconverge.Converger
+	// rex is the box's rex-server, which TTY execs run under when the box
+	// has the rex feature (ADR 26-12-08-817); nil when it has no
+	// provisioning to ask.
+	rex *rexexec.Runtime
 }
 
 // defaultListenAddress is where the agent serves when the manifest names no
@@ -245,8 +255,18 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	if err != nil {
 		return agentRuntime{}, err
 	}
+	// A box with the rex feature runs its TTY execs under rex-server (ADR
+	// 26-12-08-817). The runtime is made before the exec manager, which
+	// places runs on it; which blocks still belong to a run is the manager's
+	// to answer, once there is one.
+	var execManager *execs.Manager
+	rex := newRexRuntime(cfg, func() *execs.Manager { return execManager })
+	var rexRuntime execs.RexRuntime
+	if rex != nil {
+		rexRuntime = rex
+	}
 	// One exec runtime backs both plain execs and terminals.
-	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+	execManager, err = execs.NewManagerWithConfig(execs.ManagerConfig{
 		WorkingRoot:     cfg.WorkingRoot,
 		DefaultWorkdir:  cfg.ExecDefaults.Workdir,
 		SourceRoot:      cfg.ExecDefaults.SourceRoot,
@@ -262,6 +282,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		Units:           cfg.ExecUnitManager,
 		Audit:           execAudit,
 		Logs:            localStore,
+		Rex:             rexRuntime,
 	})
 	if err != nil {
 		return agentRuntime{}, err
@@ -285,29 +306,64 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	awaitSources := sourcesready.Gate(cfg.Sources, cfg.AwaitsRuntimeConfig, "", slog.Default())
 	var awaitProvision func(context.Context) error
 	if cfg.Provision != nil {
-		awaitProvision = cfg.Provision.AwaitReady
+		// A terminal's launch also waits for the rex feature a box asked for
+		// (ADR 26-12-08-817), on its caller's context like the rest of
+		// provisioning, so its run goes to rex rather than the shim.
+		awaitProvision = func(ctx context.Context) error {
+			if err := cfg.Provision.AwaitReady(ctx); err != nil {
+				return err
+			}
+			return rex.AwaitFeature(ctx)
+		}
 	}
 	manager, err := terminal.NewService(terminal.ServiceConfig{
-		CaptureStateDir:    cfg.CaptureStateDir,
-		CaptureRecoveryDir: config.CaptureRecoveryDir(cfg.DatabasePath),
-		Execs:              execManager,
-		Harness:            cfg.Harness,
-		WorkingRoot:        cfg.WorkingRoot,
-		RuntimeDir:         cfg.RuntimeDir,
-		SecretEnv:          cfg.SecretEnv,
-		SecretMetadata:     cfg.SecretMetadata,
-		ExecDefaults:       cfg.ExecDefaults,
-		Units:              cfg.ExecUnitManager,
-		Installer:          cfg.Installer,
-		PrimaryState:       localStore,
-		Prompt:             cfg.Prompt,
-		Skills:             cfg.Skills,
-		SkillsSources:      cfg.SkillsSources,
-		AwaitSources:       awaitSources,
-		AwaitProvision:     awaitProvision,
+		CaptureStateDir:       cfg.CaptureStateDir,
+		CaptureRecoveryDir:    config.CaptureRecoveryDir(cfg.DatabasePath),
+		ManagedSkillsStateDir: filepath.Dir(cfg.DatabasePath),
+		ManagedSkillsOwner:    cfg.Identity.ProjectID + "/" + cfg.Identity.SandboxID,
+		Execs:                 execManager,
+		Harness:               cfg.Harness,
+		WorkingRoot:           cfg.WorkingRoot,
+		RuntimeDir:            cfg.RuntimeDir,
+		SecretEnv:             cfg.SecretEnv,
+		SecretMetadata:        cfg.SecretMetadata,
+		ExecDefaults:          cfg.ExecDefaults,
+		Units:                 cfg.ExecUnitManager,
+		Installer:             cfg.Installer,
+		PrimaryState:          localStore,
+		Prompt:                cfg.Prompt,
+		Skills:                cfg.Skills,
+		SkillsSources:         cfg.SkillsSources,
+		AwaitSources:          awaitSources,
+		AwaitProvision:        awaitProvision,
 	})
 	if err != nil {
 		return agentRuntime{}, err
+	}
+	var liveRuntimeConfig chan struct{}
+	if cfg.RuntimeConfig != nil && cfg.AwaitsRuntimeConfig {
+		liveRuntimeConfig = make(chan struct{})
+	}
+	if cfg.RuntimeConfig != nil {
+		manager.SetBootSkillsLoader(func(ctx context.Context) error {
+			if liveRuntimeConfig != nil {
+				select {
+				case <-liveRuntimeConfig:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			doc, applied := cfg.RuntimeConfig.Applied()
+			if !applied || doc.ManagedSkills == nil {
+				return nil
+			}
+			return manager.SetManagedSkills(ctx, *doc.ManagedSkills)
+		})
+		if doc, ok := cfg.RuntimeConfig.Applied(); ok && doc.ManagedSkills != nil {
+			if err := manager.SetManagedSkills(context.Background(), *doc.ManagedSkills); err != nil {
+				slog.Default().Warn("restore managed skills", "error", err)
+			}
+		}
 	}
 	manager.SetHookSocketPath(harnesshooks.SocketPath(cfg.RuntimeDir))
 	// Services are declared in the primary source's working tree, which is the
@@ -390,6 +446,8 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	// off the box a user's fetch does, and as whoever owns each checkout; the
 	// default user is who that normally is.
 	sourceConverger := sourceconverge.New(sourceconverge.Config{
+		ResetStatePath:   filepath.Join(filepath.Dir(cfg.DatabasePath), "source-resets.json"),
+		ResetOwner:       cfg.Identity.ProjectID + "/" + cfg.Identity.SandboxID,
 		Manifest:         cfg.Sources,
 		Env:              cfg.Env,
 		User:             execManager.DefaultUser(),
@@ -419,9 +477,11 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		autostop:          idleStop,
 		meta:              metaFile,
 		runtimeConfig:     cfg.RuntimeConfig,
+		liveRuntimeConfig: liveRuntimeConfig,
 		rawSecrets:        cfg.RawSecrets,
 		sourceConverger:   sourceConverger,
 		provision:         cfg.Provision,
+		provisionLogs:     cmp.Or(cfg.ProvisionLogs, provision.LogDir),
 		files:             fileService,
 		clearCaches:       cfg.ClearCaches,
 		reprovision:       cfg.Reprovision,
@@ -432,7 +492,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	}
 
 	router := chi.NewRouter()
-	health := agentlayer.Health{OK: true, Layer: runningLayer()}
+	health := agentlayer.Health{OK: true, Layer: runningLayer(), ManagedSkills: cfg.RuntimeConfig != nil}
 	router.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
@@ -465,6 +525,9 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/unix/attach", handler.attachUnixTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/udp/attach", handler.attachUDPTunnelHTTP)
 		protected.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*", http.HandlerFunc(handler.serveGitRepositoryHTTP))
+		// The provisioning log is a stream whose lines are worth sending as
+		// they come, which the generated encoder's copy never flushes.
+		protected.With(flushEachWrite).Get("/api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs", generated.ServeHTTP)
 		protected.Mount("/", generated)
 	})
 	return agentRuntime{
@@ -481,6 +544,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		awaitSources:  awaitSources,
 
 		sourceConverger: sourceConverger,
+		rex:             rex,
 	}, nil
 }
 
@@ -822,6 +886,9 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// shim's own runtime write for an ordinary exit, and systemd's unit signals
 	// for an end it could not write.
 	go execs.NewWatcher(execs.WatcherConfig{Manager: execManager, Logger: logger}).Run(ctx)
+	if built.rex != nil {
+		go built.rex.Run(ctx)
+	}
 	// A harness that reads its credential from a file can clear that file on an
 	// upstream 401 it did nothing to cause, and cannot put it back: the refresh
 	// token it holds is a placeholder. This restores the sentinel so the next

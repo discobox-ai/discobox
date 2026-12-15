@@ -7,16 +7,18 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/adrg/xdg v0.5.3
+	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.14
 	github.com/discobox-ai/hooks v0.0.0-20261106181846-3ae3f1405a2b
 	github.com/discobox-ai/iroh-go v0.4.0
-	github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906
+	github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c
 	github.com/ebitengine/purego v0.11.1
 	github.com/elazarl/goproxy v1.9.0
 	github.com/go-faster/errors v0.7.1
 	github.com/go-faster/jx v1.2.0
 	github.com/hashicorp/yamux v0.1.2
 	github.com/joho/godotenv v1.5.1
+	github.com/klauspost/compress v1.20.0
 	github.com/mdlayher/vsock v1.3.0
 	github.com/ogen-go/ogen v1.20.3
 	github.com/tc-hib/winres v0.3.1
@@ -24,6 +26,7 @@ require (
 	github.com/vektah/gqlparser/v2 v2.5.32
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
+	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 	golang.org/x/mod v0.42.0
 	golang.org/x/net v0.61.0
@@ -139,6 +142,7 @@ require (
 	github.com/discobox-ai/iroh-go/libs/linux_arm64_musl v0.4.0 // indirect
 	github.com/discobox-ai/iroh-go/libs/windows_amd64 v0.4.0 // indirect
 	github.com/discobox-ai/iroh-go/libs/windows_arm64 v0.4.0 // indirect
+	github.com/discobox-ai/repostd v0.0.0-20261214055310-5253d4e91731 // indirect
 	github.com/discobox-ai/watchnbuild v0.1.1-0.20261025003757-d5a5be30398e // indirect
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.7.1 // indirect
@@ -221,7 +225,6 @@ require (
 	github.com/karamaru-alpha/copyloopvar v1.2.2 // indirect
 	github.com/kisielk/errcheck v1.30.0 // indirect
 	github.com/kkHAIKE/contextcheck v1.1.6 // indirect
-	github.com/klauspost/compress v1.20.0 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.0 // indirect
 	github.com/klauspost/pgzip v1.2.6 // indirect
 	github.com/kulti/thelper v0.7.1 // indirect
@@ -329,7 +332,6 @@ require (
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.70.0 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.71.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
-	go.opentelemetry.io/otel/sdk v1.47.0 // indirect
 	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
@@ -363,6 +365,8 @@ require (
 
 tool (
 	github.com/discobox-ai/hooks/cmd/discobox-hooks
+	github.com/discobox-ai/repostd/cmd/repocheck
+	github.com/discobox-ai/repostd/cmd/repovet
 	github.com/discobox-ai/watchnbuild/cmd/watchnbuild
 	github.com/go-task/task/v3/cmd/task
 	github.com/golangci/golangci-lint/v2/cmd/golangci-lint

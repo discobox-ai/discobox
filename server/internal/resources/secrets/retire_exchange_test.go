@@ -50,7 +50,7 @@ func TestAnExchangeSecretBecomesATokenSentNowhere(t *testing.T) {
 	if _, err := st.PrepareEncryption(ctx); err != nil {
 		t.Fatal(err)
 	}
-	svc := resourcesecrets.NewService(st)
+	svc := resourcesecrets.NewService(st, testMember(t, db.Write))
 	marks := &sentinelMarks{}
 	svc.SetSecretHolders(marks)
 

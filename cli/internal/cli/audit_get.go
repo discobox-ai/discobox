@@ -138,6 +138,8 @@ func (a *App) printHTTPAuditRecord(ctx context.Context, out io.Writer, asJSON bo
 		{"request body", auditBodyField(detail.RequestBodyRecorded.Or(false), detail.RequestBodyBytes.Or(0), detail.RequestBodyFormat.Or(""), detail.RequestBodyError.Or(""))},
 		{"response body", auditBodyField(detail.ResponseBodyRecorded.Or(false), detail.ResponseBytes.Or(0), detail.ResponseBodyFormat.Or(""), detail.ResponseBodyError.Or(""))},
 		{"upgrade", httpAuditUpgradeField(detail)},
+		{"tokens", httpAuditUsageField(detail.Usage)},
+		{"responses", httpAuditResponsesField(detail.Responses)},
 	}
 	fields = append(fields, httpAuditTunnelFields(detail)...)
 	if err := writeAuditFields(out, fields); err != nil {

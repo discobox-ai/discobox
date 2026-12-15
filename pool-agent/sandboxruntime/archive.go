@@ -11,7 +11,6 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
-	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 )
 
 // Archiving keeps a sandbox's durable tree and drops everything else (ADR 0022
@@ -123,10 +122,7 @@ func (r *DockerSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID str
 	}
 	// The proxy material is disposable: an unarchive recreates the container,
 	// and creation stages fresh material and a fresh client certificate for it.
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
+	return r.removeProxyRecord(ctx, sandboxID)
 }
 
 // clearSandboxArchiveMarker un-archives a tree. Creation calls it, which is the

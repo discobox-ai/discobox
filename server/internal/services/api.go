@@ -12,6 +12,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/health"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/proxy/gateway"
@@ -198,6 +199,10 @@ type SandboxService interface {
 	ListSandboxes(ctx context.Context, projectID, sourceRoot string, originKeys []string, tags []sandboxmeta.Selector, parent string) ([]model.Sandbox, error)
 	CreateSandbox(ctx context.Context, projectID string, input CreateSandboxBody) (*model.Sandbox, error)
 	GetSandbox(ctx context.Context, projectID, sandboxID string) (*model.Sandbox, error)
+	GetSandboxSourceReset(context.Context, string, string, string) (model.SandboxSourceReset, error)
+	PostSandboxSourceReset(context.Context, string, string, string, int64, string) (model.SandboxSourceReset, error)
+	GetSandboxSkills(context.Context, string, string) (model.SandboxManagedSkills, error)
+	MutateSandboxSkills(context.Context, string, string, sandboxconfig.SkillMutation) (model.SandboxManagedSkills, error)
 	UpdateSandbox(ctx context.Context, projectID, sandboxID string, input UpdateSandboxBody) (*model.Sandbox, error)
 	// DeleteSandbox archives; UnarchiveSandbox restores; PurgeSandbox destroys
 	// the data and confirms it before returning (ADR 0022 §§2-3).
@@ -461,9 +466,10 @@ type PoolService interface {
 	// agent, proxy or mediator — through the pool's agent, on a pool with
 	// profiling on. The caller closes the profile's body.
 	OpenPoolPprof(ctx context.Context, projectID, poolID, process, profile string, seconds int) (*sandbox.PoolProfile, error)
-	// OpenPoolConsole attaches to the pool host's administrative console: a
-	// privileged root shell on the machine running the pool's runtime, for
-	// debugging the backend itself.
+	// OpenPoolConsole opens the pool host's administrative console: one
+	// command over pipes, or a terminal the host's agent makes
+	// (ConsoleOptions.Terminal), as root on the machine running the pool's
+	// runtime, for debugging the backend itself.
 	OpenPoolConsole(ctx context.Context, projectID, poolID string, opts sandbox.ConsoleOptions) (sandbox.Stream, error)
 	// OpenPoolLogs reads whatever the pool's backend recorded about the machine
 	// running its runtime: a VM's serial console, a Docker daemon's journal.
@@ -476,6 +482,7 @@ type PoolService interface {
 	UpdatePoolStatus(ctx context.Context, poolID string, input UpdatePoolStatusBody) (*model.Pool, error)
 	ReportPoolSandboxStates(ctx context.Context, poolID string, input ReportPoolSandboxStatesBody) error
 	MintSandboxAgentStatusTokens(ctx context.Context, poolID string, input MintSandboxAgentStatusTokensBody) (*MintSandboxAgentStatusTokensResponseBody, error)
+	GetPoolSandboxRuntimeIntent(context.Context, string, string, int64) (*sandboxconfig.PublishedSandboxRuntime, error)
 	ReportSandboxAgentStatus(ctx context.Context, poolID string, probeAt time.Time, input ReportSandboxAgentStatusBody) error
 	// ReportSandboxInventories records what the pool's sandboxes' list reads
 	// answer, and names the sandboxes it needs in full (ADR 26-10-11-657 §2).
@@ -693,6 +700,17 @@ type GatewayService interface {
 	ResolveGatewayHeaders(ctx context.Context, poolID, sandboxID, name string, env []string) (map[string]string, error)
 }
 
+// OIDCService manages the server-scoped workload trust records.
+type OIDCService interface {
+	ListOIDCIssuers(context.Context) ([]model.OIDCIssuer, error)
+	CreateOIDCIssuer(context.Context, apimodel.CreateOIDCIssuerBody) (*model.OIDCIssuer, error)
+	UpdateOIDCIssuer(context.Context, string, apimodel.UpdateOIDCIssuerBody) (*model.OIDCIssuer, error)
+	DeleteOIDCIssuer(context.Context, string) error
+	ListOIDCRules(context.Context) ([]model.OIDCRule, error)
+	CreateOIDCRule(context.Context, apimodel.CreateOIDCRuleBody) (*model.OIDCRule, error)
+	DeleteOIDCRule(context.Context, string) error
+}
+
 // PeerService manages the iroh endpoint IDs enrolled on this server (ADR
 // 0095). It is server-scoped rather than project-scoped: an iroh connection
 // carries the entire control-plane API, so an enrolled ID authenticates as a
@@ -797,6 +815,7 @@ type Services struct {
 	SkillsSources  SkillsSourceService
 	Gateways       GatewayService
 	Peers          PeerService
+	OIDC           OIDCService
 	// Assets answers a pool's reads of the bundles in its scope (ADR
 	// 26-10-16-423 §13). Only a pool reaches it.
 	Assets AssetService

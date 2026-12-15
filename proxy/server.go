@@ -82,15 +82,21 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 			_ = recorder.Close()
 			return nil, fmt.Errorf("audit: %w", err)
 		}
+	} else {
+		// The other proxy writes what a purge here removes until it exits,
+		// so each purge is run again then (startRetentionSweeper).
+		recorder.BeginHandover()
 	}
 	recorder.ConfigureStreamSpool(cfg.Recording.StreamDir, cfg.Recording.StreamQueueSize)
 	recorder.ConfigureBodySpool(cfg.Recording.BodyDir)
 	recorder.ConfigureUnaudited(cfg.Recording.UnauditedClients)
+	recorder.ConfigureRetention(cfg.Recording.Retention)
 	recorder.ConfigureSpoolBudget(audit.SpoolBudget{
 		MaxBytes:   cfg.Recording.MaxSpoolBytes,
 		MaxPercent: cfg.Recording.MaxSpoolPercent,
 		HeadBytes:  cfg.Recording.BodyHeadBytes,
 	})
+	recorder.SetUsageRoutes(cfg.Usage.Clients)
 	c, err := cache.New(cache.Config{
 		Enabled:      cfg.Cache.Enabled,
 		Dir:          cfg.Cache.Dir,
@@ -232,6 +238,8 @@ func (s *Server) ApplyConfig(cfg Config) error {
 	s.cfg.Gateways = cfg.Gateways
 	s.cfg.Secrets = cfg.Secrets
 	s.cfg.Trusts = cfg.Trusts
+	s.cfg.Usage = cfg.Usage
+	s.audit.SetUsageRoutes(cfg.Usage.Clients)
 	s.http.setPolicy(flt, gateways)
 	s.http.swapper.Reconfigure(swapperConfig(cfg))
 	s.http.setTrusts(trusts)
@@ -365,9 +373,13 @@ func (s *Server) admit(conn net.Conn) bool {
 // The caller holds connMu, so Close either waits for the sweeper or stops it
 // from starting.
 //
-// With a SweepGate, its first pass waits on it, and so does dropping the
-// columns this schema retired, which it does first: a proxy still draining
-// beside this one writes the same database and trees (ADR 26-11-26-536 §3).
+// With a SweepGate, its first pass waits on it, and so do dropping the
+// columns this schema retired, which it does first, and starting the usage
+// extractor (ADR 26-12-01-953 §2): a proxy still draining beside this one
+// writes the same database and trees (ADR 26-11-26-536 §3).
+// Once it opens, or at once without one, the purges made while the other
+// proxy wrote are run again (finishHandover), and those that fail again on
+// each later pass.
 func (s *Server) startRetentionSweeper() {
 	retention := s.cfg.Recording.Retention
 	budgeted := s.audit.SpoolBudget().Enabled()
@@ -404,6 +416,14 @@ func (s *Server) startRetentionSweeper() {
 			}
 			s.retireColumns()
 		}
+		handedOver := s.finishHandover()
+		// The usage extractor passes over the same records and trees, so it
+		// starts behind the same gate, and after the handover's purges are
+		// run again, so its first pass finds none of what they removed. One
+		// that failed does not hold it back: a purge takes the client's usage
+		// rows too, so what it counts meanwhile goes when that purge is
+		// tried again.
+		s.audit.StartUsage()
 		if !sweeps {
 			return
 		}
@@ -411,6 +431,10 @@ func (s *Server) startRetentionSweeper() {
 		defer ticker.Stop()
 		var lastBudgetPass time.Time
 		for {
+			// A purge whose run again failed is tried again each pass.
+			if !handedOver {
+				handedOver = s.finishHandover()
+			}
 			if retention > 0 {
 				s.sweepAudit(retention)
 			}
@@ -487,6 +511,19 @@ func (s *Server) retireColumns() {
 	recordSpanError(span, s.audit.DropRetiredColumns(ctx))
 }
 
+// finishHandover runs again each purge made while another proxy wrote the
+// audit, once none does, and any an earlier run of this proxy recorded and
+// never ran again, and reports it on a span, as sweepAudit does. It reports
+// whether every one of them succeeded.
+func (s *Server) finishHandover() bool {
+	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.handover.purge")
+	defer span.End()
+	repurged, err := s.audit.FinishHandover(ctx)
+	span.SetAttributes(attribute.Int("proxy.audit.handover.repurged", repurged))
+	recordSpanError(span, err)
+	return err == nil
+}
+
 // enforceSpoolBudget runs one spool budget pass and reports it on a span, as
 // sweepAudit does.
 func (s *Server) enforceSpoolBudget() {
@@ -509,7 +546,7 @@ type DNSAuditEvent = audit.DNSEvent
 // RecordDNS audits a DNS query answered in this process on the proxy's behalf:
 // the pool's sandbox DNS runs beside the proxy and shares its trail, its
 // client identity and its retention (ADR 0148). It never blocks; under burst
-// the event is dropped and counted in /audit/dropped like any other.
+// the event is dropped and counted in /audit/dropped as dnsDropped.
 func (s *Server) RecordDNS(event DNSAuditEvent) {
 	s.audit.RecordDNS(event)
 }
@@ -567,15 +604,17 @@ func (s *Server) StopAccepting() {
 }
 
 // Drain stops accepting, and serves the connections the proxy holds to their
-// end, until ctx ends, which is when it returns ctx's error (ADR 26-11-26-536
-// §3): a plain HTTP connection closes once its current response is sent,
-// while a CONNECT tunnel, a MITM'd one included, and an upgraded stream run
-// until they end. The retention sweeper stops at once: the proxy taking over
+// end, until ctx ends, which is when it returns ctx's error; it returns nil
+// once they have all ended (ADR 26-11-26-536 §3): a plain HTTP connection
+// closes once its current response is sent, while a CONNECT tunnel, a MITM'd
+// one included, and an upgraded stream run until they end. The retention sweeper stops at once: the proxy taking over
 // sweeps the same trees. The caller closes the proxy afterwards (Close),
 // which cuts what is left and flushes the audit.
 func (s *Server) Drain(ctx context.Context) error {
 	s.StopAccepting()
 	s.sweepOnce.Do(func() { close(s.sweepStop) })
+	// The usage extractor too: the proxy taking over reads the same records.
+	s.audit.StopUsage()
 	served := make(chan struct{})
 	go func() {
 		s.wg.Wait()
@@ -630,7 +669,7 @@ func (s *Server) Close() error {
 	return s.audit.Close()
 }
 
-// Addr returns the listener address after ListenAndServe starts.
+// Addr returns the listener address after Serve starts.
 func (s *Server) Addr() net.Addr {
 	if s == nil {
 		return nil

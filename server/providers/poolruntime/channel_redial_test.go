@@ -136,7 +136,7 @@ func TestAnInFlightCreateSurvivesAChannelRedial(t *testing.T) {
 	pool.PublicKey = base64.StdEncoding.EncodeToString(poolPublic)
 	manager := &fakePoolManager{pool: pool, schedulable: true, issuerKey: serverKey}
 	sink := recordingSink{pushed: make(chan string, 4)}
-	provider := New(channelCreateRuntime{channelRuntime: channelRuntime{url: edge.URL}, token: token}, sandbox.ProviderDefinition{Name: "test"}, manager, sink)
+	provider := New(channelCreateRuntime{channelRuntime: channelRuntime{url: edge.URL}, token: token}, sandbox.ProviderDefinition{Name: "test"}, manager, sink, testMember(t))
 	defer provider.Close()
 	provider.holdChannel(pool)
 	if err := channel.Wait(ctx); err != nil {

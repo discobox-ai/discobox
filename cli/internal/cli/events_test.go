@@ -196,10 +196,10 @@ func TestSandboxEventJSONPreservesWarningSnapshots(t *testing.T) {
 
 // An event names a discobox as "discobox ls" does, and -o json passes the
 // handle on beside that name.
-func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
+func TestSandboxEventCarriesTheListingSnapshot(t *testing.T) {
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, "id: 1\nevent: sandbox.updated\ndata: {\"sandboxId\":\"sbx_a\",\"name\":\"Greeting and wait\",\"handle\":\"kind_hawking\",\"state\":\"ready\",\"runtimeState\":\"stopping\"}\n\n")
+		fmt.Fprint(w, "id: 1\nevent: sandbox.updated\ndata: "+`{"sandboxId":"sbx_a","name":"Greeting and wait","handle":"kind_hawking","state":"ready","runtimeState":"stopping","createdAt":"2026-12-07T00:00:00Z","harnessConfig":{"id":"cfg","slug":"shell","name":"Shell"},"pool":{"id":"pool","name":"Local"},"config":{"source":{"kind":"git","localDirectory":"/work"}},"meta":{"description":"Example"},"originKey":"key","origin":{"hostId":"host"}}`+"\n\n")
 	}))
 	defer server.Close()
 	for _, output := range []string{"", "json"} {
@@ -222,8 +222,14 @@ func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &event); err != nil {
 			t.Fatal(err)
 		}
-		if event.Data["name"] != "Greeting and wait" || event.Data["handle"] != "kind_hawking" {
-			t.Fatalf("json data = %v, want the name and the handle", event.Data)
+		if event.Data["name"] != "Greeting and wait" || event.Data["handle"] != "kind_hawking" ||
+			event.Data["createdAt"] != "2026-12-07T00:00:00Z" || event.Data["originKey"] != "key" {
+			t.Fatalf("unexpected JSON snapshot: %v", event.Data)
+		}
+		for _, field := range []string{"harnessConfig", "pool", "config", "meta", "origin"} {
+			if _, ok := event.Data[field].(map[string]any); !ok {
+				t.Fatalf("JSON snapshot dropped %s: %v", field, event.Data)
+			}
 		}
 	}
 }

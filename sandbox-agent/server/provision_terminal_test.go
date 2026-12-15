@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -162,7 +161,7 @@ func TestExecRequestsSurviveLongProvisioning(t *testing.T) {
 					Records:  provision.Records{Dir: filepath.Join(root, "records")},
 					Platform: provision.Platform{OS: "linux", Arch: "amd64", ID: "debian"},
 					Tracker:  cfg.Provision,
-					Command: func(_ context.Context, _ io.Writer, _ string, _ []string, _ string, _ ...string) error {
+					Command: func(_ context.Context, _ provision.Output, _ string, _ []string, _ string, _ ...string) error {
 						time.Sleep(4 * time.Minute)
 						return nil
 					},

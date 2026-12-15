@@ -8,7 +8,7 @@ in resource packages under `internal/resources`.
 
 ```mermaid
 flowchart LR
-    server[internal/server] -->|"New(store, engine, Options)"| service[internal/service.Service]
+    server[internal/server] -->|"New(store, oidcStore, engine, Options)"| service[internal/service.Service]
     handlers[internal/handlers] -->|services.Services fields| service
     service --> registry["server/providers (built-in factories)"]
     service --> pm[sandbox.ProviderManager]
@@ -18,7 +18,7 @@ flowchart LR
     service --> pools["resources/pools.Service + ControlPlane"]
     service --> providers[resources/providers.Service]
     service --> jobs[resources/jobs.Service]
-    service --> others["resources/{secrets,sshkeys,peers}.Service"]
+    service --> others["resources/{secrets,sshkeys,peers,oidc}.Service"]
     service --> assets[resources/assets.Service]
     service --> engine[internal/reconcile.Engine]
     service --> store[internal/store]
@@ -27,7 +27,7 @@ flowchart LR
 `Service` embeds one implementation of each `internal/services` contract
 (`ProjectService`, `HarnessConfigService`, `SandboxService` via
 `*sandboxes.Service`, `SandboxProviderInstanceService`, `PoolService`,
-`JobService`, `SecretService`, `SSHKeyService`, `PeerService`).
+`JobService`, `SecretService`, `SSHKeyService`, `PeerService`, `OIDCService`).
 `internal/server.NewApp` assigns the one `*Service` to every field of
 `services.Services` but `Assets`, so API calls reach the resource package directly.
 That one has no route a person calls — only a pool reaches it — and is not
@@ -73,6 +73,7 @@ internal/resources/projects.Service
 internal/resources/secrets.Service
 internal/resources/sshkeys.Service
 internal/resources/peers.Service
+internal/resources/oidc.Service
 internal/resources/assets.Service
 ```
 
@@ -96,11 +97,15 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    (`harnessconfigs.Service`, so committed save-back acknowledgments are
    delivered across a restart),
    and `pool` (`pools.ControlPlane.RegisterJobs`).
-2. Invalidates previous pool health with `Store.BeginPoolHealthChecks`. This
-   runs before any worker or HTTP listener can use old readiness; pool
-   identity and lifecycle survive. Then it fixes the pools the server's
-   health waits on (`pools.UpgradeWatch.Begin`, ADR 26-11-14-624): every
-   present pool registered before this start.
+2. On a server that started with no other member live
+   (`cluster.Member.OthersLiveAtJoin`, ADR 26-12-08-417 §4): invalidates
+   previous pool health with `Store.BeginPoolHealthChecks`, before any worker
+   or HTTP listener can use old readiness (pool identity and lifecycle
+   survive), then fixes the pools the server's health waits on
+   (`pools.UpgradeWatch.Begin`, ADR 26-11-14-624): every present pool
+   registered before this start. A server joining running ones does neither:
+   the pools have a control plane, and which server reconciles a pool is the
+   engine's choice, so its health waits on no pool.
 3. Converts every secret of the retired `exchange` type into a token secret
    sent nowhere (`secrets.Service.RetireExchangeSecrets`, ADR 26-11-12-957
    §2): its value is sealed, so this waits for the keyring rather than
@@ -118,16 +123,30 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    variable. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
+   The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
+   from the last run, keeping the failure count (ADR 26-12-08-903); the
+   release-move mark of every pool stays drift.
 4. Starts the pool bootstrap-token cleanup owned by `pools.ControlPlane`, and
    the asset service (`assets.Service.Start`): its hourly removal by
-   reference, and resolving the release's bundle references.
+   reference, and resolving the release's bundle references. Then pinning
+   the sandboxes from before bundles (`StartPinningUndelivered`), and the
+   host memory watch (`pools.Service.WatchHostMemory`, ADR 26-12-02-595),
+   which keeps every local pool VM's pool carrying whether the server's own
+   machine is critically short of memory. Both end with `ctx`.
 5. Runs `providers.Service.EnsureExistingSandboxProviderInstances`, resolving
    every enabled provider instance. An instance that does not resolve is
    logged and its pools marked for retry; only a store error stops the engine
-   and returns.
+   and returns. On a database other servers share it then runs again every
+   third of a lease's TTL (`watchProviderInstances`), resolving each instance
+   created or changed since, through another server; on SQLite it does not.
 
-`Service.Stop(ctx)` stops the engine first, waiting for in-flight reconciles,
-then the asset service, waiting for every fetch and resolution in flight,
+It runs once the server has stopped serving, after the cluster member drains
+(`cluster.Member.Drain`): the pools' channels, whose streams the server no
+longer takes, let their leases go as it drains, alongside the stop rather
+than after it. `Service.Stop(ctx)` stops the
+engine first, waiting for in-flight reconciles,
+then the provider instance watch, so it builds no provider after the
+providers close, then the asset service, waiting for every fetch and resolution in flight,
 whoever started it, and the work it runs when the release moves, and the
 secret service, waiting for an OAuth token renewal in flight without canceling
 it (a refresh already sent has spent the stored refresh token), then shuts
@@ -218,8 +237,8 @@ generation. The intent mapping, archive/purge/repair, and power rules are owned 
 it sits at the application boundary. `New` calls
 `server/providers.RegisterBuiltInSandboxProviderFactories` with the provider
 manager, the `pools.ControlPlane`, and the provider-facing `Options`
-(development image sync, control-plane streams, listen endpoints, server
-defaults, wslc command).
+(development image sync, control-plane streams, the cluster member that leases
+pools' channels, server defaults, wslc command).
 
 Pool-backed providers reach the control plane only through
 `pools.ControlPlane`, which implements the narrow `sandbox.PoolManager`

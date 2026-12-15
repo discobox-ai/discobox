@@ -18,6 +18,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 // Host is a host string read as far as its spelling goes, and no further:
@@ -32,14 +34,28 @@ import (
 // `*.` never becomes `*`. `h.` is h in DNS, and a dNSName SAN never carries
 // the dot (RFC 5280), so a strict verifier refuses a certificate that does.
 func Host(host string) string {
-	host = strings.ToLower(strings.TrimSpace(host))
+	return lowerName(hostPart(host))
+}
+
+// hostPart is host trimmed and without a port or an IPv6 literal's
+// brackets, its case as written.
+func hostPart(host string) string {
+	host = strings.TrimSpace(host)
 	if trimmed, _, err := net.SplitHostPort(host); err == nil {
-		host = trimmed
-	} else if literal, ok := strings.CutPrefix(host, "["); ok && strings.HasSuffix(literal, "]") && isAddr(strings.TrimSuffix(literal, "]")) {
+		return trimmed
+	}
+	if literal, ok := strings.CutPrefix(host, "["); ok && strings.HasSuffix(literal, "]") && isAddr(strings.TrimSuffix(literal, "]")) {
 		// An IPv6 literal is bracketed only beside a port; without one it
 		// is the address, as SplitHostPort gives it when a port follows.
-		host = strings.TrimSuffix(literal, "]")
+		return strings.TrimSuffix(literal, "]")
 	}
+	return host
+}
+
+// lowerName is a host part lowercased, without the trailing dot of a fully
+// qualified name.
+func lowerName(host string) string {
+	host = strings.ToLower(host)
 	if name, ok := strings.CutSuffix(host, "."); ok && name != "" && endsLabel(name) {
 		host = name
 	}
@@ -75,13 +91,25 @@ func Host(host string) string {
 // only the well-known one is read. No DNS name is all-numeric or `0x`
 // labels, so no name is read as an address (#2021).
 //
+// A host that is not ASCII is read as Go's HTTP transport reads it before it
+// dials: mapped by UTS 46 (idna.Lookup.ToASCII), so a fullwidth digit is its
+// ASCII digit, U+3002 is a dot, a fullwidth letter is its ASCII letter, and an
+// internationalized name is its punycode. `１２７.0.0.1` is 127.0.0.1, and
+// `ＡＰＩ.h` is api.h. A host the mapping refuses stays as written, as the
+// transport dials it so; `*` and `_` are among what it refuses, so the
+// mapping reads a pattern's name after its leading `*.` alone, and `*.ｈ` is
+// `*.h`. The mapping runs on the host as written, before it is lowercased,
+// because lowercasing first changes it (`İ`). A rule that read such a host
+// as the name it is spelled with would be stepped around by a request that
+// wrote its target so: `*` would admit an address it does not name (#2491).
+//
 // These readings are for comparing alone. What the proxy presents to a
 // client, or dials, is the host as the client or the configuration wrote it
 // (Host): a NAT64 address is reachable only as written on the IPv6-only
 // network it exists for, and a client verifies a certificate against the
 // name it asked for.
 func Normalize(host string) string {
-	host = Host(host)
+	host = lowerName(toASCII(hostPart(host)))
 	if addr, ok := inetAton(host); ok {
 		return addr.String()
 	}
@@ -94,6 +122,34 @@ func Normalize(host string) string {
 		return unwrapNAT64(addr).String()
 	}
 	return host
+}
+
+// toASCII maps a host that is not ASCII as Go's HTTP transport does before
+// it dials (net/http's idnaASCII), and returns any other host, or one the
+// mapping refuses, as it is. A pattern's leading `*.`, which the mapping
+// refuses, is kept and the name after it mapped.
+func toASCII(host string) string {
+	if isASCII(host) {
+		return host
+	}
+	wildcard, rest := "", host
+	if after, ok := strings.CutPrefix(host, "*."); ok {
+		wildcard, rest = "*.", after
+	}
+	mapped, err := idna.Lookup.ToASCII(rest)
+	if err != nil {
+		return host
+	}
+	return wildcard + mapped
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // nat64 is NAT64's well-known prefix (RFC 6052), 64:ff9b::/96.

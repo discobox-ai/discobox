@@ -56,6 +56,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/imagereap"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
@@ -169,7 +170,9 @@ func (r PowerDownReason) Freezes() bool {
 }
 
 // Wake is a sandbox's earliest pending wake, as its confirmation of a
-// power-down carried it; zero when it has none.
+// power-down carried it; zero when it has none. Unconfirmed is a power-down
+// carried out without a confirmation, its agent unreachable, which carries no
+// wake (ADR 26-12-09-943).
 type Wake struct {
 	At          time.Time
 	Name        string
@@ -254,7 +257,7 @@ const (
 
 // Runtime performs local sandbox operations for one pool agent.
 type Runtime interface {
-	ObserveAgentReachability(sandboxID string, observedAt time.Time, idle, transportFailure, unreachable bool)
+	ObserveAgentReachability(sandboxID string, observedAt time.Time, observation AgentObservation)
 	PublishSandboxProgress(context.Context, SandboxProgressObservation)
 	// ListSandboxes is every sandbox with a container on this pool, running or
 	// stopped. It is the runtime half of a sandbox, and an archived one has
@@ -270,7 +273,20 @@ type Runtime interface {
 	// still occupying the disk they occupied while running, so anything
 	// accounting for storage has to see them (ADR 0071 resource accounting §7).
 	StoredSandboxIDs(ctx context.Context) ([]string, error)
+	// RecordSend records that a send was relayed to the sandbox's terminal at
+	// at, and LastSend reads the latest, zero for a sandbox never sent to: a
+	// task is the sandbox's model responses since its latest send (ADR
+	// 26-12-01-953 §6). It outlives the agent, and goes with the sandbox's
+	// tree.
+	RecordSend(ctx context.Context, sandboxID string, at time.Time) error
+	LastSend(ctx context.Context, sandboxID string) (time.Time, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error)
+	// AwaitSnapshot answers a SnapshotPendingError when CreateSandbox of req
+	// would wait for its plan's snapshot, and nil when it would not, and
+	// changes nothing the create would. A caller that does work beside the
+	// create (pulling its sources) asks first, so a create that waits costs
+	// nothing each time it is asked again.
+	AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
 	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error)
 	UpdateSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) (*Sandbox, error)
 	// ArchiveSandbox drops the sandbox's container and disposable state and
@@ -428,6 +444,7 @@ type DockerSandboxRuntime struct {
 }
 
 type DockerSandboxRuntimeConfig struct {
+	GetRuntimeIntent      func(context.Context, string, int64) (sandboxconfig.PublishedSandboxRuntime, error)
 	CompleteSuspend       func(context.Context, string, string, int64) error
 	AuthorizeStart        func(context.Context, string, int64) error
 	ProjectID             string
@@ -468,6 +485,10 @@ type DockerSandboxRuntimeConfig struct {
 	// trail from. It is required: a purge that could not take it would
 	// report the sandbox's data gone while its recorded traffic is not.
 	Audit AuditPurger
+	// GitCache is the pool's Git cache. It is required, and is the one the
+	// agent's status report reads its gitCache health condition from: a
+	// cache's locks are held in process, so the pool has one Store.
+	GitCache *gitcache.Store
 	// DedicatedDaemon says the Docker daemon is this pool's own, on the
 	// pool's data disk: every image and container on it is there for this
 	// pool. Otherwise it is shared, with other pools or with the host's own
@@ -478,6 +499,9 @@ type DockerSandboxRuntimeConfig struct {
 func NewDockerSandboxRuntime(cfg DockerSandboxRuntimeConfig) (*DockerSandboxRuntime, error) {
 	if cfg.Audit == nil {
 		return nil, errors.New("a Docker runtime needs the pool proxy's audit, which a purge takes a sandbox's trail from")
+	}
+	if cfg.GitCache == nil {
+		return nil, errors.New("a Docker runtime needs the pool's Git cache")
 	}
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -490,13 +514,14 @@ func NewDockerSandboxRuntime(cfg DockerSandboxRuntimeConfig) (*DockerSandboxRunt
 			poolID:                cfg.PoolID,
 			controlPlanePublicKey: cfg.ControlPlanePublicKey,
 			authorizeStart:        cfg.AuthorizeStart,
+			getRuntimeIntent:      cfg.GetRuntimeIntent,
 			completeSuspend:       cfg.CompleteSuspend,
 			agentTLS:              cfg.AgentTLS,
 			sandboxIdleTimeout:    cfg.SandboxIdleTimeout,
 			poolEndpoints:         cfg.PoolEndpoints,
 			identityKey:           cfg.IdentityKey,
 			root:                  cfg.Root,
-			gitCache:              gitcache.New(cfg.Root.PoolGitCache(cfg.ProjectID, cfg.PoolID)),
+			gitCache:              cfg.GitCache,
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},
@@ -533,6 +558,46 @@ func (r *sandboxCore) StoredSandboxIDs(context.Context) ([]string, error) {
 	return storedSandboxIDs(r.sandboxesRoot())
 }
 
+// RecordSend writes the time into the sandbox's tree, beside what is mounted
+// into it. A sandbox with no tree has nothing to count a task against.
+func (r *sandboxCore) RecordSend(_ context.Context, sandboxID string, at time.Time) error {
+	if err := sendSandboxID(sandboxID); err != nil {
+		return err
+	}
+	path := r.root.SandboxLastSend(r.projectID, r.poolID, sandboxID)
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return fsdurable.WriteFile(path, []byte(at.UTC().Format(time.RFC3339Nano)+"\n"), 0o600)
+}
+
+// sendSandboxID refuses an ID that would name a path outside the pool's
+// sandbox trees.
+func sendSandboxID(sandboxID string) error {
+	if sandboxID == "" || sandboxID == "." || sandboxID == ".." || strings.ContainsAny(sandboxID, `/\`) {
+		return fmt.Errorf("invalid sandbox ID %q", sandboxID)
+	}
+	return nil
+}
+
+// LastSend reads what RecordSend wrote; zero when it never ran.
+func (r *sandboxCore) LastSend(_ context.Context, sandboxID string) (time.Time, error) {
+	if err := sendSandboxID(sandboxID); err != nil {
+		return time.Time{}, err
+	}
+	data, err := os.ReadFile(r.root.SandboxLastSend(r.projectID, r.poolID, sandboxID))
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
+}
+
 // storedSandboxIDs is the pool-scoped core of the above, split out the way the
 // reaper's is: root is the caller's, so it is testable without the absolute
 // container path the runtime addresses its disk by.
@@ -559,6 +624,39 @@ func storedSandboxIDs(root string) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// AwaitSnapshot answers where CreateSandbox would build a container for a box
+// its own egress restricts and its plan's snapshot is not built: a new one, or
+// one whose spec changed. A container the create keeps, or settles in place,
+// never waits. It is the common case, not all of them: a container rebuilt
+// for its sources, its pins or its agent is asked about where it is built, so
+// the create waits there, and only the early answer is missed.
+func (r *DockerSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if req == nil || !ownRestricted(req) {
+		return nil
+	}
+	sandboxID := strings.TrimSpace(req.SandboxId)
+	normalizeSandboxConfig(r.paths, &req.Config)
+	existing, err := r.GetSandbox(ctx, sandboxID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return nil //nolint:nilerr // the create reports what it cannot read
+	default:
+		if drifted, err := r.containerSpecDrifted(ctx, existing, req); err != nil || !drifted {
+			return nil //nolint:nilerr // a container the create keeps is not a wait
+		}
+	}
+	imageName, err := r.resolveImage(ctx, sandboxID, r.sandboxBaseImage)
+	if err != nil {
+		return nil //nolint:nilerr // the create reports an image it cannot get
+	}
+	_, _, _, err = r.deliveredImage(ctx, imageName, req)
+	if errors.Is(err, ErrSnapshotPending) {
+		return err
+	}
+	return nil
 }
 
 func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
@@ -610,9 +708,28 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 	// answers it (ADR 26-10-16-423 §13). Recorded on every create, not only
 	// one that builds, so a sandbox from before the record gets one from the
 	// first create that reaches it.
+	// Decided before the record is written, under the sandbox's lock: every
+	// start reads its pins from the record, so one written for a create that
+	// then waits would place its bundles on the old container's root.
+	if err := r.AwaitSnapshot(ctx, req); err != nil {
+		return nil, err
+	}
+	// The decision is made again where the container is built, and a wait
+	// there leaves the sandbox as it found it, so the record is put back: every start reads its pins from it.
+	prior, priorErr := assetcache.ReadRecord(r.sandboxRoot(sandboxID))
 	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
 		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
 	}
+	defer func() {
+		if errors.Is(resultErr, ErrSnapshotPending) && priorErr != nil {
+			slog.WarnContext(ctx, "the bundle record before a waiting create was unreadable; the new one stays", "sandboxId", sandboxID, "error", priorErr)
+		}
+		if errors.Is(resultErr, ErrSnapshotPending) && priorErr == nil {
+			if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), prior); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restore sandbox %s's bundles: %w", sandboxID, err))
+			}
+		}
+	}()
 	// Before anything reads a source path: a sandbox from before the slug was
 	// sent holds its sources under their old names, and every check below --
 	// what is materialized, what is mounted, what the git route serves --
@@ -768,7 +885,10 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		return nil, false, err
 	}
 	// The snapshot of its plan when there is one (ADR 26-10-16-423 §8).
-	imageName, snapshot := r.deliveredImage(ctx, imageName, req)
+	imageName, snapshot, startedReason, err := r.deliveredImage(ctx, imageName, req)
+	if err != nil {
+		return nil, false, err
+	}
 	// What its sandbox.json is written as, settled before the container it
 	// replaces is removed: an agent that reads nothing this pool writes is
 	// refused with the sandbox keeping that container (ADR 26-11-24-519 §2).
@@ -839,8 +959,8 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	name := sandboxContainerName(r.poolID, sandboxID)
 	cfg := &container.Config{
 		Image:    imageName,
-		Hostname: sandboxHostname(sandboxID),
-		Labels:   r.labels(sandboxID, strings.TrimSpace(optString(config.SpecFingerprint)), projectLayerDigest(project.Project), snapshot),
+		Hostname: sandboxconfig.Hostname(sandboxID),
+		Labels:   r.labels(sandboxID, strings.TrimSpace(optString(config.SpecFingerprint)), projectLayerDigest(project.Project), snapshot, startedReason),
 		Env:      envList(envWithSandboxUser(baseEnv, user)),
 		// No WorkingDir. Its PID 1 is systemd, which runs from /, and every
 		// exec is the sandbox agent's own; where the harness starts reaches it
@@ -954,6 +1074,12 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	if err := proxyagent.SetSandboxGateways(r.root, r.projectID, r.poolID, sandboxID, gatewayRoutes(gateways)); err != nil {
 		return nil, err
 	}
+	// So do its harness's usage routes, so its first model response is
+	// counted (ADR 26-12-01-953 §3).
+	usage, _ := req.UsageRoutes.Get()
+	if err := proxyagent.SetSandboxUsage(r.root, r.projectID, r.poolID, sandboxID, usageRoutes(usage)); err != nil {
+		return nil, err
+	}
 	// Everything else the sandbox is told is its runtime-config document,
 	// delivered once its agent answers (finishBoot). The secrets the control
 	// plane sends a create are the sandbox's whole set. Each source is named
@@ -964,8 +1090,10 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
 		return nil, err
 	}
+	if err := r.recordSecretEnv(sandboxID, secretEnv); err != nil {
+		return nil, err
+	}
 	if err := r.recordRuntimeConfig(sandboxID, func(doc *sandboxconfig.RuntimeConfig) {
-		doc.SecretEnv = cloneStringMap(secretEnv)
 		doc.Sources = r.runtimeSources(sandboxID, sandboxSources(r.paths, req), doc.Sources)
 	}); err != nil {
 		return nil, err
@@ -1772,7 +1900,6 @@ func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 		Hosts:   in.Hosts,
 		Methods: in.Methods,
 		Paths:   in.Paths,
-		Blocked: in.Blocked.Or(false),
 	}
 	if graphql, ok := in.Graphql.Get(); ok {
 		route.GraphQL = &secretroute.GraphQL{Fields: graphql.Fields}
@@ -1832,6 +1959,17 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 				return nil, err
 			}
 		}
+		if usage, ok := req.UsageRoutes.Get(); ok {
+			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
+				return proxyagent.SetSandboxUsage(r.root, r.projectID, r.poolID, sandboxID, usageRoutes(usage))
+			}); err != nil {
+				return nil, err
+			}
+		}
+		// Whether the push changed what the sandbox's runtime-config document
+		// reads (its raw sentinels, its secret environment), which is then
+		// delivered once, below.
+		redeliver := false
 		if sentinels, ok := req.Sentinels.Get(); ok {
 			// Re-register the sandbox's sentinel set with the proxy so newly bound
 			// secrets resolve without a restart. Its sentinels' routes travel
@@ -1849,13 +1987,8 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 				return nil, err
 			}
 			// The document names the raw secrets the set now holds (ADR
-			// 26-10-27-840); a secret environment below delivers it, and
-			// without one it is delivered here.
-			if !req.SecretEnv.IsSet() {
-				if err := r.redeliverRuntimeConfig(ctx, sandboxID); err != nil {
-					return nil, err
-				}
-			}
+			// 26-10-27-840).
+			redeliver = true
 		}
 		if secretEnv, ok := req.SecretEnv.Get(); ok {
 			// Newly bound secrets, or a rotated sentinel, reach the sandbox in
@@ -1869,56 +2002,61 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv), secretMetadata, sent); err != nil {
 				return nil, err
 			}
+			redeliver = true
+		}
+		if redeliver {
+			if err := r.redeliverRuntimeConfig(ctx, sandboxID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return r.boxes.GetSandbox(ctx, sandboxID)
 }
 
-// updateSandboxSecretEnv replaces the sandbox's secret environment in its
-// runtime-config document, and the secret metadata the document carries for
-// an agent that takes it, and delivers it when the sandbox is running.
+// updateSandboxSecretEnv records the sandbox's secret environment, and the
+// secret metadata the document carries for an agent that takes it, where its
+// runtime-config document is decided from (secret-env.json,
+// secret-metadata.json), and publishes its credential environment to the
+// proxy. The caller then delivers the document (redeliverRuntimeConfig).
 //
-// It holds the sandbox's power lock, so it is ordered against a delete or an
-// archive rather than racing it, and a boot that a start under way began has
-// already delivered by the time it runs. A sandbox with no container — archived,
-// or between containers — is left alone: the create that gives it one sends its
-// whole secret set.
+// It holds the sandbox's proxy-record lock, never its power lock (ADR
+// 26-12-10-861), so it is ordered against a delete or an archive rather than
+// racing it, without waiting for a start. A sandbox with no container —
+// archived, or between containers — is left alone: the create that gives it
+// one sends its whole secret set.
 func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string, secretMetadata map[string]workerapimodel.SecretMetadata, metadataSent bool) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "secret update")
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	set := func(doc *sandboxconfig.RuntimeConfig) { doc.SecretEnv = secretEnv }
-	sb, err := r.boxes.GetSandbox(ctx, sandboxID)
-	if errors.Is(err, ErrNotFound) || (err == nil && r.isArchived(sandboxID)) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
-		return err
-	}
-	if metadataSent {
-		if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+	err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
+		if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
 			return err
 		}
+		if metadataSent {
+			if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+				return err
+			}
+		}
+		return r.recordSecretEnv(sandboxID, secretEnv)
+	})
+	if errors.Is(err, ErrNotFound) {
+		return nil
 	}
-	if sb.Status != StatusRunning {
-		// The next start delivers what is recorded.
-		return r.recordRuntimeConfig(sandboxID, set)
-	}
-	return logRuntimeConfigFailure(ctx, sandboxID, r.deliverRuntimeConfig(ctx, sandboxID, set))
+	return err
 }
 
 // redeliverRuntimeConfig decides the sandbox's document again, with nothing
 // changed by the caller, and delivers it when the sandbox is running: what it
-// reads from elsewhere — the raw secrets SecretsFile holds — reaches the
-// sandbox. It holds the power lock as updateSandboxSecretEnv does.
+// reads from elsewhere — the raw secrets SecretsFile holds, the secret
+// environment and metadata records — reaches the sandbox.
+//
+// It steps aside for anything holding the sandbox's power lock rather than
+// waiting on it (ADR 26-12-10-861 §4): a power operation, the status poll's
+// own convergence, a reaper, another push's delivery. A create or start ends
+// in its own delivery, which decides again, and a delete or archive in no
+// sandbox. Otherwise the status poll's convergence decides again once the
+// lock is free and delivers what was missed, so the sandbox's document can
+// lag the push by up to one poll.
 func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "runtime-config delivery")
-	if err != nil {
+	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config delivery")
+	if err != nil || !locked {
 		return err
 	}
 	defer unlock()
@@ -2015,13 +2153,16 @@ func (r *sandboxCore) readFileSecretsRecord(sandboxID string) (fileSecretsRecord
 }
 
 // updateSandboxProxyPolicy records a pushed part of a sandbox's proxy record —
-// its egress policy, its gateways or its sentinels — for a sandbox whose container exists,
-// under the lock create, archive, and delete hold. A sandbox with no container
-// is answered ErrNotFound and nothing is written: its create carries the
-// policy (ADR 26-10-01-032 §5, ADR 26-10-16-470 §5), and a push that raced a
-// delete must not leave an entry nothing would ever remove.
+// its egress policy, its gateways, its sentinels or its credential
+// environment — for a sandbox whose container exists, under its proxy-record
+// lock, which every removal of the record also takes (removeProxyRecord), and
+// never its power lock, so a push is not held up by a start (ADR
+// 26-12-10-861). A sandbox with no container is answered ErrNotFound and
+// nothing is written: its create carries the policy (ADR 26-10-01-032 §5, ADR
+// 26-10-16-470 §5), and a push that raced a delete must not leave an entry
+// nothing would ever remove.
 func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID string, write func() error) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "proxy policy update")
+	unlock, err := r.lockProxyRecord(ctx, sandboxID)
 	if err != nil {
 		return err
 	}
@@ -2033,6 +2174,33 @@ func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID st
 		return ErrNotFound
 	}
 	return write()
+}
+
+// removeProxyRecord removes the sandbox's proxy record and its proxy material
+// under its proxy-record lock. The caller holds its power lock and has
+// removed its box, or found none, first: a push that looked for the box
+// before has finished writing, and one that looks after finds none and
+// writes nothing (ADR 26-12-10-861 §2).
+func (r *sandboxCore) removeProxyRecord(ctx context.Context, sandboxID string) error {
+	unlock, err := r.lockProxyRecord(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+		return err
+	}
+	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
+}
+
+// usageRoutes is a sandbox's usage routes as the proxy holds them.
+func usageRoutes(in []workerapimodel.UsageRoute) []modelusage.Route {
+	var out []modelusage.Route
+	for _, route := range in {
+		paths, _ := route.Paths.Get()
+		out = append(out, modelusage.Route{Hosts: route.Hosts, Paths: paths, Format: route.Format})
+	}
+	return out
 }
 
 // gatewayRoutes reads the control plane's gateways as the proxy applies them.
@@ -2129,10 +2297,7 @@ func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID stri
 	}
 	// Clean up proxy material even if the container was already gone, so a
 	// repeated delete still reclaims the client certificate and staged files.
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
 	}
 	// Before the tree goes, since the tree holds the namespace an older pool
@@ -2301,7 +2466,8 @@ func (r *sandboxCore) reconcileSandboxMaterial(ctx context.Context, logger *slog
 }
 
 // reapSandboxMaterial removes one orphan candidate's proxy material and policy
-// when nothing holds its lock and it still has no container.
+// when nothing holds its power lock or its proxy-record lock and it still has
+// no container. Either held is skipped until the next pass.
 func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logger, sandboxID string) {
 	unlock, locked, err := r.tryLockPower(sandboxID, "material reap")
 	if err != nil {
@@ -2312,6 +2478,15 @@ func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logg
 		return
 	}
 	defer unlock()
+	unlockRecord, locked, err := r.tryLockProxyRecord(sandboxID)
+	if err != nil {
+		logger.Warn("lock a sandbox's proxy record before reaping it", "sandboxID", sandboxID, "error", err)
+		return
+	}
+	if !locked {
+		return
+	}
+	defer unlockRecord()
 	if _, err := r.boxes.GetSandbox(ctx, sandboxID); !errors.Is(err, ErrNotFound) {
 		if err != nil {
 			logger.Warn("look up sandbox container before reaping its proxy material", "sandboxID", sandboxID, "error", err)
@@ -3119,14 +3294,18 @@ func (r *DockerSandboxRuntime) filters(sandboxID string) client.Filters {
 }
 
 // labels are a sandbox container's: snapshot is the key of the snapshot it is
-// made from, empty for the sandbox base image.
-func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot string) map[string]string {
+// made from, empty for the sandbox base image, and startedReason why a box
+// its own egress restricts started from the base.
+func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot, startedReason string) map[string]string {
 	labels := map[string]string{
 		agentcontainers.LabelManaged: "true",
 		agentcontainers.LabelProject: r.projectID,
 		agentcontainers.LabelPool:    r.poolID,
 		sandboxLabelSandbox:          sandboxID,
 		sandboxLabelStartedFrom:      startedFromLabel(snapshot),
+	}
+	if startedReason != "" {
+		labels[sandboxLabelStartedReason] = boundText(startedReason, startedReasonLimit)
 	}
 	if specFingerprint != "" {
 		labels[sandboxLabelSpec] = specFingerprint
@@ -3252,7 +3431,9 @@ type MemorySandboxRuntime struct {
 	diskUsageErr error
 	// archived stands in for the on-disk marker: an entry here has no sandbox
 	// in the map (archiving drops the container) but is still held as data.
-	archived   map[string]struct{}
+	archived map[string]struct{}
+	// lastSends is each sandbox's latest send (RecordSend).
+	lastSends  map[string]time.Time
 	gitOrigins map[string]map[string]string
 	// sourceCaches is each sandbox's cache-delivered sources, by slug, and
 	// the cache each is in.
@@ -3288,6 +3469,24 @@ func (r *MemorySandboxRuntime) ListSandboxes(context.Context) ([]*Sandbox, error
 	return out, nil
 }
 
+// RecordSend keeps the time in memory, which is this runtime's disk.
+func (r *MemorySandboxRuntime) RecordSend(_ context.Context, sandboxID string, at time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastSends == nil {
+		r.lastSends = map[string]time.Time{}
+	}
+	r.lastSends[sandboxID] = at.UTC()
+	return nil
+}
+
+// LastSend reads what RecordSend kept.
+func (r *MemorySandboxRuntime) LastSend(_ context.Context, sandboxID string) (time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastSends[sandboxID], nil
+}
+
 // StoredSandboxIDs is the containers plus the archived entries, which is what
 // this runtime has instead of a disk: an archived sandbox has no entry in the
 // map and is still held as data.
@@ -3304,6 +3503,11 @@ func (r *MemorySandboxRuntime) StoredSandboxIDs(context.Context) ([]string, erro
 		}
 	}
 	return ids, nil
+}
+
+// AwaitSnapshot is nil: this runtime builds no snapshots.
+func (r *MemorySandboxRuntime) AwaitSnapshot(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
+	return nil
 }
 
 func (r *MemorySandboxRuntime) CreateSandbox(_ context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
@@ -3631,7 +3835,7 @@ func (r *MemorySandboxRuntime) AppliedRuntimeConfig(sandboxID string) (int64, bo
 }
 
 // ObserveAgentReachability has no effect in the in-memory runtime.
-func (r *MemorySandboxRuntime) ObserveAgentReachability(string, time.Time, bool, bool, bool) {}
+func (r *MemorySandboxRuntime) ObserveAgentReachability(string, time.Time, AgentObservation) {}
 
 // SandboxDialer reaches nothing: a memory sandbox has nothing in it to dial.
 func (r *MemorySandboxRuntime) SandboxDialer(context.Context, string, int) (*Dialer, error) {
@@ -3744,27 +3948,6 @@ func sandboxContainerName(poolID, sandboxID string) string {
 		return '-'
 	}, name)
 	return strings.Trim(name, "-_.")
-}
-
-// sandboxHostname is what `hostname` reports inside the sandbox: the sandbox
-// ID spelled with a hyphen (id.Hostname, "sbx-<random>"), so a shell prompt
-// names the sandbox a user can address instead of a random container ID — the
-// CLI and the SSH ingress read that spelling back as the ID (id.Canonical). The
-// underscore is not legal in a hostname. The result is reduced to a legal RFC
-// 1123 label; an ID that survives nothing usable returns "", which leaves
-// Docker's container-ID default in place.
-func sandboxHostname(sandboxID string) string {
-	host := strings.ToLower(strings.TrimSpace(id.Hostname(sandboxID)))
-	host = strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
-			return r
-		}
-		return '-'
-	}, host)
-	if len(host) > 63 {
-		host = host[:63]
-	}
-	return strings.Trim(host, "-")
 }
 
 // poolCacheRoot is the shared cache directory for every sandbox this pool runs

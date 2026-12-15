@@ -91,7 +91,9 @@ sequenceDiagram
   adds to whatever those variables already hold, a user's own included; only
   a value its edit cannot go into (not an object, or a `permission` or
   `plugins` of another type) is replaced, so opencode always starts. The prompt
-  travels in a `mktemp -d` file named by `DISCOBOX_OPENCODE_LAUNCH`, never an
+  is what `discobox-harness-prompt --message` reads (over an argument's limit,
+  its pointer to the box's prompt file, ADR 26-12-01-209 §3), and travels on
+  in a `mktemp -d` file named by `DISCOBOX_OPENCODE_LAUNCH`, never an
   argument or the environment; the TUI half takes it once, so a reload or an
   opencode started inside the box, which inherits both layers, sends nothing.
 - **The server half only says when the registry has loaded.** A plugin is set

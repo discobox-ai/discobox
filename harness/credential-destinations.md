@@ -86,8 +86,8 @@ Claude Code and Codex CLI declare matching static/provider policies for their
 API keys and OAuth credentials. Shell collects none: not applicable. Secrets a
 person independently binds to any harness retain their own policy.
 
-The Copilot allowlist names open routes only, since a blocked route refuses
-whatever else a list allows (ADR 26-11-23-665): on `githubcopilot.com` and its
+The Copilot allowlist names the routes it allows, since routes only allow
+(ADR 26-12-08-015): on `githubcopilot.com` and its
 subdomains, the model, embedding, telemetry, read-only MCP and agent-memory
 paths, and on `api.github.com` (and subdomains) the token exchange and the
 CLI's releases. Everything else, other GitHub repository access, the
@@ -116,7 +116,7 @@ Manually bound secrets are not rewritten.
 
 This is the durable intersection form left open in the ADR. It deliberately
 keeps policy layers rather than trying to combine overlapping host/path/method
-patterns and blocked carve-outs into one list. API reads expose the constraints;
+patterns into one list. API reads expose the constraints;
 bound-credential listings and pool publication carry all lists.
 
 For providers requiring explicit routes, new automatic capture protects the

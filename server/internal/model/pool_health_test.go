@@ -75,6 +75,33 @@ func TestPoolHostFailureIsTheAgentsFailedHostCondition(t *testing.T) {
 	}
 }
 
+// With no failed `host` condition, a pool's host failure is the server's
+// own record of applies that failed on its host's filesystem, since the
+// later of when they began failing so and its last repair; the agent's condition comes
+// first, and a run not marked the host's is none (ADR 26-12-08-241 §4).
+func TestPoolHostFailureIsAlsoAnApplyFailingOnTheHost(t *testing.T) {
+	since := time.Date(2026, 12, 7, 16, 22, 0, 0, time.UTC)
+	repaired := since.Add(time.Hour)
+	onHost := since.Add(time.Minute)
+	pool := model.Pool{ApplyFailure: &model.PoolApplyFailure{Since: since, Failures: 3, Reason: "read-only", HostSince: &onHost}}
+	if failure, ok := pool.HostFailure(); !ok || !failure.Applied || !failure.Since.Equal(onHost) || failure.Reason != "read-only" {
+		t.Fatalf("HostFailure() = %+v, %t; want the apply's, since it failed on the host, %s", failure, ok, onHost)
+	}
+	pool.ApplyFailure.RepairedAt = &repaired
+	if failure, _ := pool.HostFailure(); !failure.Since.Equal(repaired) {
+		t.Fatalf("HostFailure() since %s, want the repair's %s", failure.Since, repaired)
+	}
+	pool.HealthConditions = []poolhealth.Condition{{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "cannot write", Since: &since}}
+	if failure, _ := pool.HostFailure(); failure.Applied || failure.Reason != "cannot write" {
+		t.Fatalf("HostFailure() = %+v, want the agent's condition first", failure)
+	}
+	pool.HealthConditions = nil
+	pool.ApplyFailure.HostSince = nil
+	if failure, ok := pool.HostFailure(); ok {
+		t.Fatalf("HostFailure() of a run not the host's = %+v, want none", failure)
+	}
+}
+
 // A pool's sandboxes' credential is refused only when its agent's
 // `sandboxEdge` condition says so, naming the credential by its expiry: an
 // accepted one, none, one with no expiry, and conditions that do not parse

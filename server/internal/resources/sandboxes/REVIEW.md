@@ -104,7 +104,40 @@
   unreachable after every server restart, and an archive settled there stayed
   `error` for good (#1043). Create is not a teardown: it already waits up to
   `poolAgentWaitCeiling` for its host and then settles, by design
-  (`server/providers/DESIGN.md`); it waits on the older agent only.
+  (`server/providers/DESIGN.md`), with two exceptions. It waits on an older
+  agent. A wait that ran out on a pool that has served before
+  (`PoolComingBack`) is retried unsettled, with no error recorded, for
+  `createPoolWaitCap` (30m) from the generation's first such wait
+  (`PoolWaitSince`); only then does it settle with the last attempt's error
+  (#2281). Every server restart closes placement on its pools while their
+  agents are handed over, and an in-flight create settled there needed a
+  repair.
+- **An unsettled create retry re-runs the create's whole pool wait in its
+  slot.** A new reason to leave a create unsettled multiplies the slot time
+  one create holds; say what it costs against ADR 26-11-24-783's bound, as
+  `DESIGN.md` does for `PoolComingBack`.
+- **A clock kept across retries must be written on every generation the
+  retry runs on.** Ensure also runs on an observed generation (a lost
+  container rebuilt), so a write guarded on `observed_generation <
+  generation` matches no row there, says nothing, and restarts the clock on
+  every retry: the cap never came (#2281).
+- **Clear a durable clock from the row, not from the reconcile's copy of it.**
+  A repair's or harness change's reconcile runs in the request beside the
+  engine's, on the same generation, so another run can record a wait after
+  this one read the row. A clear guarded on the copy (`if
+  sandbox.PoolWaitSince != nil`) skipped it, and the wait outlived the create
+  that ended it, capping a later rebuild from a start long past (#2281). Let
+  the store's conditional write be the guard. It covers a wait recorded before
+  the landing only: one the other run records after it (its create failing
+  once this one's landed) stays, which costs a later rebuild one pool wait
+  rather than the retry; closing that needs a mark the landing writes.
+- **A new unsettled outcome reaches every request that runs a reconcile
+  itself.** `RepairSandbox`, a harness change in `UpdateSandbox` and
+  `PurgeSandbox` run the sandbox reconcile in the request and read its error.
+  An error the reconcile now returns unsettled, where it used to settle and
+  return nil, comes back to each of them raw, as a 500. Check each, and answer
+  what goes on in the background as a 409 saying so (`waitingOnPool`). #2281
+  missed the harness change after fixing repair.
 - **A delete never settles, the pool's own refusal included** (ADR 0022 §3).
   It returns every removal failure unsettled and records no failure, so the
   box reads `deleting` while the engine retries; the cause goes to the
@@ -201,6 +234,14 @@
   automatic repair) does so only over a row it read as `present`, under that
   read's generation. A check in the caller before either races a purge
   recorded after its read.
+- **A reconcile a request also runs inline is tested under the engine too.**
+  The request calls `Reconcile` with no in-flight resource, so a mark of the
+  sandbox's own resource succeeds there and only the engine refuses it
+  (`reconcile.ErrSelfMark`), failing every background retry. A test that calls
+  `Reconcile` directly cannot see that: drive the retry through a registered
+  `sandboxReconcileJob` and a started engine. The harness change's promotion
+  shipped that way, with a 409 promising a retry that never applied (#2349),
+  as pools' `Initialize` did before it (#377).
 - **The purge's 409 text is matched by `test/ux-smoke`** (`purge_box`), which
   waits for the background purge only on `sandbox purge did not complete; it
   will be retried in the background`. Change it there in the same change, or
@@ -208,7 +249,7 @@
 - Read a program's reported status off `agent_status` only for a running
   sandbox. A stopped sandbox's row keeps the last report its agent posted and
   is never rewritten, so a msg or state read from it describes nothing that is
-  happening; the display name drops the msg when the box is not running, as
+  happening; `activity` is absent when the box is not running, as
   the CLI's `sandboxProgramStatus` drops the whole status.
 - A sandbox-role route that reaches a whole update body (the sandbox `PATCH`,
   for passthrough, ADR 26-10-31-819 §5) checks the fields it may set by
@@ -264,6 +305,26 @@
   thing that wakes it on the answer (ADR 26-12-02-054 §4). An answer that
   skips the mark leaves the box down with its request answered, and a mark
   made after the commit is lost to a crash between the two.
+
+## A sentinel send's after-check
+
+- **Every field a sentinel send carries is read by `readSentinelSend` and
+  compared by `sentinelSend.same`.** A create, a live push and
+  `markSentinelsIfStale` all go through that one read. A field added to what
+  a create or push sends its pool, but left out of the comparison, is one a
+  replacing create can put back to an older value for good. A pool takes a
+  push while a create holds the sandbox's power lock, and the create's
+  staging then writes its own request over it (ADR 26-12-10-861 §5). Why: the
+  check once compared only grants and generations, and a changed secret
+  environment or metadata could have been overwritten with nothing marking
+  the delivery again (#2330's review).
+- **A create's after-check runs when its create fails too.** Keep
+  `markSentinelsIfStale` above `ensureSandboxCreated`'s error return. A
+  replacing create can stage its older bindings over a push and then fail
+  while the old box keeps running. A failed create settles without a retry,
+  and the box's state doesn't change, so `cameUp` doesn't fire either. A
+  check skipped on the error leaves an unbound credential swapping at the
+  proxy (#2330's second review).
 
 ## The account a create defaults
 

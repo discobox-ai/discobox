@@ -106,11 +106,11 @@ func (a *App) newSecretBindCommand() *cobra.Command {
 	var raw rawFlag
 	var routes []string
 	var policies credentialpolicy.References
-	var delegate bool
+	var delegate, delegateRaw bool
 	var target bindingTargetFlags
 	lasts := lifetime.NewFlag()
 	cmd := &cobra.Command{
-		Use:   "bind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [--as VAR] [--raw env|file]",
+		Use:   "bind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [--as VAR] [--raw env|file] [--delegate] [--delegate-raw]",
 		Short: "Give a secret to a discobox, a harness config, or the whole project",
 		Long: `Give a secret to a discobox, every discobox on a harness config (--harness),
 or every discobox of the project (--project-wide).
@@ -126,7 +126,9 @@ the secret's limit.
 --raw hands over the value itself rather than a sentinel, for a program that
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file puts there the path of a file under /run/discobox/raw-secrets
-holding it. The secret must allow it (secret update --allow-raw). The value is
+holding it. The secret must allow it (secret update --allow-raw), and a
+discobox binding one it leads hands the value on only under a delegation a
+person let pass it on raw (--delegate-raw). The value is
 held in memory, never on a disk, and the pool refuses a request carrying it
 off its routes, except on a host the discobox passes through unread, where it
 is not looked for; and a discobox holding a value can send it anywhere, so that
@@ -135,12 +137,15 @@ is a guard against mistakes, not a boundary.
 --policy FILE supplies reusable routes instead of --route. Repeat it to merge
 policies into one route list; --policy-arg NAME=VALUE applies to the preceding
 file. Arguments and defaults resolve locally and the binding stores concrete
-routes. Editing a file does not change an existing binding. Blocked routes
-participate across the merged list under the usual specificity rules.
+routes. Editing a file does not change an existing binding. Routes only allow:
+a request is sent only where a route of the merged list matches it.
 
 --delegate lets the discobox give the secret, to use, to the discoboxes it
 leads: by answering their requests, binding directly, or when it creates them. With --as as
 well, it uses the secret too; without, it is delivered nothing itself.
+--delegate-raw lets it hand those discoboxes the value itself (their --raw),
+whether it holds the value raw, as a sentinel, or not at all itself; the
+secret must allow raw.
 
 For one discobox and one variable, the narrowest binding wins: a discobox's own
 over its harness config's, and that over the project's.
@@ -149,7 +154,8 @@ over its harness config's, and that over the project's.
 		Example: `  discobox secret bind github mybox --as GH_TOKEN
   discobox secret bind github --harness claude-code --as GH_TOKEN --for forever
   discobox secret bind github --project-wide --as GH_TOKEN --route 'api.github.com/repos/acme/**'
-  discobox secret bind github lead --delegate --for 8h`,
+  discobox secret bind github lead --delegate --for 8h
+  discobox secret bind signing-key lead --delegate-raw --for 8h`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(policies) > 0 && len(routes) > 0 {
@@ -164,6 +170,7 @@ over its harness config's, and that over the project's.
 				return err
 			}
 			as = strings.TrimSpace(as)
+			delegate = delegate || delegateRaw
 			if as == "" && !delegate {
 				if as, err = app.defaultBindingVariable(cmd.Context(), client, projectID, args[0]); err != nil {
 					return err
@@ -187,6 +194,9 @@ over its harness config's, and that over the project's.
 			if delegate {
 				body.SetDelegate(apiclientgen.NewOptBool(true))
 			}
+			if delegateRaw {
+				body.SetDelegateRaw(apiclientgen.NewOptBool(true))
+			}
 			if raw.set {
 				if as == "" {
 					return fmt.Errorf("--raw hands the value over to use, so it needs a variable (--as)")
@@ -200,10 +210,13 @@ over its harness config's, and that over the project's.
 				if t.kind != apiclientgen.CreateSecretBindingBodyTargetKindSandbox {
 					return fmt.Errorf("a discobox binds only to a discobox it leads")
 				}
-				if delegate || raw.set {
-					return fmt.Errorf("a discobox grants sentinel use only")
+				if delegate {
+					return fmt.Errorf("a discobox grants use only; delegating is a person's")
 				}
 				grant := &apimodel.CreateSandboxSecretBindingBody{Secret: body.Secret, EnvVar: body.EnvVar, Use: body.Use, Routes: body.Routes, TtlSeconds: body.TtlSeconds}
+				if raw.set {
+					grant.SetRaw(apiclientgen.NewOptCreateSandboxSecretBindingBodyRaw(apiclientgen.CreateSandboxSecretBindingBodyRaw(raw.value)))
+				}
 				res, err := client.CreateSandboxSecretBinding(cmd.Context(), grant, apiclientgen.CreateSandboxSecretBindingParams{ProjectId: projectID, SandboxId: t.ref})
 				if err != nil {
 					return err
@@ -242,6 +255,7 @@ over its harness config's, and that over the project's.
 	cmd.Flags().Var(lasts, "for", bindingLifetimeFlagUsage)
 	cmd.Flags().Var(&raw, "raw", "Hand over the value itself: env (in the variable) or file (a file whose path is in it); left out, a sentinel")
 	cmd.Flags().BoolVar(&delegate, "delegate", false, "Let the discobox give the secret to the discoboxes it leads; a person's to set")
+	cmd.Flags().BoolVar(&delegateRaw, "delegate-raw", false, "Let the discobox hand the value itself on to the discoboxes it leads (implies --delegate); a person's to set")
 	target.add(cmd, "bind it to")
 	return cmd
 }
@@ -275,6 +289,9 @@ func writeBound(w io.Writer, binding *apimodel.SecretBinding, secret *apimodel.S
 	}
 	if binding.Delegate {
 		fmt.Fprintf(w, "%s may give %s to the discoboxes it leads, sent to %s; it %s.\n", holder, name, sentTo, lasts)
+	}
+	if binding.Delegate && binding.DelegateRaw.Or(false) {
+		fmt.Fprintln(w, "It may hand them the value itself, which leaves the pool for each discobox it is handed to.")
 	}
 	switch {
 	case binding.Use && isRaw && raw == apiclientgen.SecretBindingRawEnv && t.kind == apiclientgen.CreateSecretBindingBodyTargetKindSandbox:
@@ -583,7 +600,7 @@ func (a *App) boundFromNames(ctx context.Context, client *apiclientgen.Client, p
 				continue
 			}
 			if sandbox, ok := res.(*apimodel.Sandbox); ok {
-				names[b.FromId] = sandbox.DisplayName
+				names[b.FromId] = sandboxName(*sandbox)
 			}
 		}
 	}
@@ -682,6 +699,9 @@ func (a *App) usesSandboxRole() bool {
 func writeGrantReceipt(w io.Writer, r apimodel.SecretGrantReceipt) error {
 	fmt.Fprintf(w, "Granted %s to %s in %s (binding %s)\n", terminalSafe(r.SecretName), terminalSafe(r.SandboxId), terminalSafe(r.EnvVar), terminalSafe(r.BindingId))
 	fmt.Fprintf(w, "Approved by %s at %s; delegation %s\n", terminalSafe(r.Actor), formatTime(r.At), terminalSafe(r.ParentId))
+	if raw, ok := r.Raw.Get(); ok {
+		fmt.Fprintf(w, "Handed over the value itself (%s)\n", raw)
+	}
 	for _, list := range r.RouteLists {
 		fmt.Fprintf(w, "Within: %s\n", routesText(list))
 	}

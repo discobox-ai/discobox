@@ -42,14 +42,11 @@ func (a *App) planUninstallPools(ctx context.Context, entries []uninstallEntry) 
 		return plan
 	}
 
-	// Old servers treat unknown arguments as a request to start serving.
-	// Their version check is safe and cannot be mistaken for this capability.
-	data, err := runUninstallServerCommand(ctx, binary, plan.env, nil, nil, "--version", "--capabilities")
-	if err != nil || !slices.Contains(strings.Fields(string(data)), teardown.Capability) {
+	if err := requireServerCapability(ctx, binary, plan.env, teardown.Capability); err != nil {
 		plan.fallback = "the available server does not support offline teardown"
 		return plan
 	}
-	data, err = runUninstallServerCommand(ctx, binary, plan.env, nil, nil, "teardown", "--dry-run")
+	data, err := runUninstallServerCommand(ctx, binary, plan.env, nil, nil, "teardown", "--dry-run")
 	if err == nil {
 		err = json.Unmarshal(data, &plan.plan)
 	}

@@ -1,13 +1,63 @@
-# 26-12-08-817 — rex-server runs every terminal and exec in a box, and the sandbox agent keeps its API over it
+# 26-12-08-817 — rex-server runs every terminal in a box, and the sandbox agent keeps its API over it
 
-- **Status**: Proposed. When accepted, it supersedes the owner's decision on
+- **Status**: Accepted. It supersedes the owner's decision on
   [#2114](https://github.com/discobox-ai/discobox/issues/2114) to implement the
-  Rex protocol in Discobox for a box's terminals (§9). Once §11's last phase
-  lands, it also supersedes
+  Rex protocol in Discobox for a box's terminals (§9). It leaves
   [0145](0145-a-sandbox-declares-its-platform-and-a-non-linux-one-is-a-vm-template.md)
   §4's supervision seam (`execs.UnitManager`, systemd or the agent's own
-  `Supervisor`, each running `exec-shim`).
+  `Supervisor`, each running `exec-shim`) in place for execs without a TTY
+  (§6). It narrows
+  [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
+  §4's "every feature is on unless opted out" until §11's phase 3: before it,
+  the `rex` feature was off until a box's settings turned it on (§8). That ADR
+  rejected opt-in features because they would take away what every box had; a
+  new one takes nothing away. Its default after phase 3 is superseded by
+  [26-12-13-257](26-12-13-257-the-rex-feature-is-off-until-a-box-turns-it-on.md):
+  the feature stays off until a box turns it on.
 - **Date**: 2026-12-08
+
+  Accepted by the owner by merging #2227, 2026-12-08
+
+  Amended 2026-12-08, with phase 1 (#2220), before anything shipped against
+  it. The owner decided that rex is not pinned and that a box installs it
+  with rex's own installer (§8). The re-check against rex 1.0.1 changed how
+  named keys are sent (§5).
+
+  Amended 2026-12-10, with phase 2 (#2221), before anything shipped against
+  it. The launcher's command names the launch socket as well as the exec,
+  and it catches job-control and termination signals rather than ignoring
+  them, because an ignored signal stays ignored in the program it starts
+  (§4). It opens its data connection on a rex client of its own, not on a
+  ticket from the agent's: rex ends a data stream when the client that
+  opened it leaves, and the agent's client leaves with every agent restart
+  (§4). A new terminal run in a box whose `rex` feature is still
+  provisioning waits for it, rather than starting on the shim: the feature
+  is async, so the box's primary would otherwise always start before rex
+  is there. Until phase 3, a terminal run on rex cannot be attached to: the
+  console's terminal pane, which attaches, does not reach it, and it is
+  read, typed into and waited on through the screen, input and wait routes.
+  Keeping terminals a client attaches to on the shim until then was
+  rejected: every terminal is attached to by someone, so phase 2 would then
+  run nothing on rex, and the feature is off unless a box turns it on. An
+  exec with a TTY that is not a terminal (`discobox exec`, an SSH session)
+  is used only by attaching to it, so it stays on the shim until then.
+
+  Amended 2026-12-12, with phase 3 (#2222), after phases 1 and 2 had shipped
+  against it, which the owner allowed. Two decisions, both the owner's:
+
+  - **The attach snapshot (Q3).** Neither wait for U2 nor link libghostty-vt:
+    "can we just implement the ghost SnP format in go?" (#2222). The agent
+    decodes `GHOSTSNP` itself, with conformance tests against a real rex (§7).
+  - **Rex is for terminals only, for good.** An exec without a TTY stays on
+    `exec-shim` (§6), so phase 5 is dropped and phase 7 removes only the
+    shim's terminal half (§11). "yes, update the ADR. Go forward with nunning
+    non-tty not in rex." (#2222), and "yeah, tty-only for good" (Slack).
+
+  Also found with phase 3: rex refuses a client a second data connection to a
+  block, so each attach has a rex client of its own; and rex answers a
+  program's terminal queries itself and still sends them on, so the agent
+  takes them out of what an attach is sent (§7). Every exec with a TTY moves
+  to rex, and the `rex` feature is on by default for Linux (§8).
 - **Issue**: [#2217](https://github.com/discobox-ai/discobox/issues/2217)
 - **Relates to**:
   [0024](0024-ssh-is-a-control-plane-ingress-onto-execs.md) (SSH onto execs);
@@ -53,7 +103,7 @@ the processes:
   its own emulator.
 
 This ADR reverses the direction those took. The real rex-server owns every
-process in a box.
+terminal in a box.
 
 What is true at `f000b1782`:
 
@@ -107,8 +157,9 @@ What is true at `f000b1782`:
   synthetic and offline, and no binary is installed anywhere. The block
   creators that release advertises (#2114's inventory) are terminal, fs,
   onboarding and tunnel. None is a pipe process.
-- **What #823 found** probing an earlier rex (API revision 10), still to be
-  re-checked at the pinned revision (§11, phase 1):
+- **What #823 found** probing an earlier rex (API revision 10), to be
+  re-checked by phase 1 (§11), which found that a terminal block does take an
+  environment (§5):
   - A block's processes are the server's children.
   - A transient systemd scope can adopt one with `StartTransientUnit`
     (`PIDs=`), and stopping the scope ends every descendant.
@@ -119,30 +170,31 @@ What is true at `f000b1782`:
 
 ## Decision
 
-**A pinned rex-server runs in every Linux box and is the only thing that
-starts a process for an exec. Every exec is a block in the box's one Rex
-session. Each block's command is a small launcher from the agent binary. The
-launcher puts the block in a systemd scope of its own, applies the exec's
-user, environment and secrets, and keeps its transcript. The sandbox agent
-keeps the exec record, its identity, and every API and CLI command built on
-it. Below that line it talks to rex-server's control API. The project Rex
-endpoint becomes a proxy onto each box's rex-server, not a second
-implementation of the protocol.**
+**rex-server runs in every Linux box and starts the process of every exec
+that has a TTY. Each such exec is a block in the box's one Rex session. Each
+block's command is a small launcher from the agent binary. The launcher puts
+the block in a systemd scope of its own, applies the exec's user, environment
+and secrets, and keeps its transcript. The sandbox agent keeps the exec
+record, its identity, and every API and CLI command built on it. Below that
+line it talks to rex-server's control API. An exec without a TTY stays on
+`exec-shim`. The project Rex endpoint becomes a proxy onto each box's
+rex-server, not a second implementation of the protocol.**
 
 ### 1. Ownership
 
 | Stays in the sandbox agent | Moves into rex-server | Becomes the adapter (`sandbox-agent/rexexec`) |
 | --- | --- | --- |
 | Exec records, runs, events and identity (`exec_records`, `exec_states`, `exec_events`), revive (0038) | The PTY, and the program as its child | Create, start, stop, delete and signal, mapped onto block calls and the launcher |
-| Transcript storage (`exec_log_chunks`, 0028) | The terminal emulator, scrollback and snapshot | Screen, input and wait (0137), mapped onto `terminal.format`, `.size`, `.modes`, `.write` and events |
+| Transcript storage (`exec_log_chunks`, 0028) | The terminal emulator, scrollback and snapshot | Screen, input and wait (0137), mapped onto `terminal.format`, `.size`, `.modes`, `.write`, `block.event` and events |
 | User, environment and secret resolution (`ResolveUser`, `Environment`, raw secrets) | Title, OSC 7501 parsing, process and exit events | The exec fields autostop and agentstatus read, filled from rex events |
 | Autostop, power-down, `oomwatch`, `agentstatus`, services, monitors, terminals, tools | Resize ownership between clients | Framed attach served from a rex data connection (§5) |
 | The exec API, its scopes and its routes | Its own client protocol (`rex.control.v1`, data) | The box's Rex route, a filtering proxy onto rex's socket (§9) |
 
 `execs.Manager` keeps its public shape where callers depend on it: `Create`,
 `Start`, `Stop`, `Delete`, `Relaunch`, `List`, `Get`, `Screen`, `Input` and
-`AwaitTerminal`. Its unit manager, shim launch and `shimproxy` give way to
-`rexexec`. No caller of `execs` learns about rex.
+`AwaitTerminal`. For an exec with a TTY, its unit manager, shim launch and
+`shimproxy` give way to `rexexec`; an exec without one keeps them. No caller
+of `execs` learns about rex.
 
 ### 2. rex-server in the box: one per box, as root, on a private socket
 
@@ -157,7 +209,7 @@ now (§4). In-box root is no new power: the run user already has sudo, and
 `ExecWrite` already starts root execs. No client reaches rex's socket except
 through the agent (§9).
 
-### 3. One Rex session per box, and every exec is a block in it
+### 3. One Rex session per box, and every terminal is a block in it
 
 The agent creates one session, labeled with the box's name, when rex starts.
 It recreates the session if rex restarts.
@@ -165,9 +217,8 @@ It recreates the session if rex restarts.
 - A **terminal** (the primary, a harness terminal, a shell, a tool session)
   is a window holding one `com.superlogical.terminal.shell` block. The
   primary's window is first.
-- A **non-terminal** (a service, monitor, one-shot or sftp) is a detached
-  block once rex has a block flavor for it (§6). It is never laid out in a
-  window.
+- A **non-terminal** (a service, monitor, one-shot or sftp) has no block
+  (§6).
 
 The run's record holds its `blockId`. A revive (0038) closes the old block
 and opens a new one under the same exec id, so identity stays the exec id.
@@ -185,7 +236,7 @@ transcript.
 ### 4. The launcher: scope, identity, environment, transcript, exit
 
 Every block's command is
-`/opt/discobox/current/features/core/discobox-sandbox-agent rex-launch <exec-id>`, with
+`/opt/discobox/current/features/core/discobox-sandbox-agent rex-launch <launch-socket> <exec-id>`, with
 `shell: "none"` and `exit.on_completion: false`. It replaces the shim's role
 as each exec's process and drops its PTY, emulator, stream server and HTTP
 API. The launcher:
@@ -204,12 +255,14 @@ API. The launcher:
    job of ADR 0027. The spec is single-use and never written to disk or argv,
    replacing the runtime record's environment (#1076).
 4. **Starts the program as its child,** in a session of its own and as the
-   terminal's foreground group, and stays its parent. It ignores job-control
-   and termination signals, delivers the agent's signals to the program's
+   terminal's foreground group, and stays its parent. It catches job-control
+   and termination signals, so they do not end it and the program does not
+   inherit them ignored, delivers the agent's signals to the program's
    session as `procio` does, and exits with the program's status. A fatal
    signal is re-raised, so rex's `child_exited` and the agent agree.
 5. **Keeps the transcript.** It holds a data connection to its own block from
-   before the program starts, drops the snapshot and rex's APC messages, and
+   before the program starts, opened on a rex client of its own that it
+   keeps for the run, drops the snapshot and rex's APC messages, and
    writes output with `AsyncLogger` exactly as the shim does (ADR 0028). Like
    the shim, it runs as root, so it opens the agent's database just as the
    shim does now. Input comes from the agent's proxy (§5, §9), which records
@@ -233,31 +286,31 @@ does. That holds only once darwin has rex (§8).
 | Harness as a typed-in job (0027) | `terminal.write` | The launcher's line-editor report; the agent types the command | — |
 | Primary terminal, power-down on its exit (26-11-16-372) | `child_exited` | `autostop`'s `primaryExited`, unchanged; exit from the launcher's record | — |
 | Transcripts (0028) | Its data stream | Launcher-written `exec_log_chunks`; agent-recorded input | — |
-| Read, type and wait without attaching (0137, 26-10-01-397) | `terminal.format` (text, vt), `.size`, `.modes`, `.title`, `.write`, `.input` | `ScreenText` built from those; named keys mapped to `terminal.input`; `AwaitTerminal` on rex events and output times | `.input` must carry every named key `POST /input` takes (re-check at phase 1) |
+| Read, type and wait without attaching (0137, 26-10-01-397) | `terminal.format` (text, vt), `.size`, `.modes`, `.title`, `.write`; `block.event` (`key`, `paste`) | `ScreenText` built from those; named keys sent as `block.event` keys, `C-i` and `C-m` as Tab and Enter (as key events they deliver nothing); `AwaitTerminal` on rex events and output times | — |
 | Status from OSC 7501 (26-10-16-424) | `program_status_changed` and `program_status_removed` events | The record held by today's rules | — |
 | Activity, idle stop (0108, 0124) | Output; `terminal.format` | `screenChangedAt`: hash of the screen and alt-screen mode after output pauses, as defined today; attachers and last access counted by the agent's bridge and proxy | — (a rex screen-changed event would remove the hashing; U5) |
-| Services, monitors, one-shots, sftp (0070, 0024) | — | — | **A block with separate stdout and stderr, stdin with a close, and an exit code** (U1) |
+| Services, monitors, one-shots, sftp (0070, 0024) | — | They stay on `exec-shim` (§6) | — |
 | Tool sessions (26-08-27-302) | A terminal block | The opaque label on the exec, unchanged | — |
-| SSH sessions (0024) | Through the exec API | sshd unchanged | Pipe execs, as above |
+| SSH sessions (0024) | A terminal block for one with a TTY, through the exec API | sshd unchanged; one without a TTY stays on `exec-shim` | — |
 | Exec state on notifications (0115) | Events on the agent's control connection | The launcher's runtime record; scope removal over D-Bus | — |
-| User, home, environment, secrets, credentials | Nothing (blocks take no environment) | The launch spec (§4) | — |
+| User, home, environment, secrets, credentials | Nothing: a block's `env` option would carry secrets through rex's API | The launch spec (§4) | — |
 | Shared session bus (26-09-25-146) | — | `DBUS_SESSION_BUS_ADDRESS` in the spec's environment, as today | — |
 | OOM accounting (26-12-01-242) | — | `oomwatch` keyed on `discobox-exec-*.scope` as well as `.service` | — |
 | Stop and process-tree cleanup | `block.close` | `StopUnit` on the scope ends every descendant; then the block is closed | — |
 | Signals | — | Agent → launcher → program's session | — |
 | Resize between attachers | Its owner model (`session.own_block`) | The bridge claims on attach and on focus | — |
 
-### 6. Pipe execs wait for a rex block flavor, and nothing is forced onto a terminal
+### 6. Execs without a TTY do not run on rex
 
-Services, monitors, one-shot execs (`POST .../attach`) and sftp need separate
-stdout and stderr, an input close, and binary-safe bytes. A terminal block
-has none of these. They stay on `exec-shim` until rex has a flavor that
-provides them (U1). They move in phase 5, and `exec-shim` cannot be removed
-before that.
+Services, monitors, one-shot execs (`POST .../attach`), sftp and an SSH
+command with no TTY need separate stdout and stderr, an input close, and
+binary-safe bytes. A terminal block has none of these, and rex gives a
+process with no terminal nothing that `exec-shim` does not: no screen, no
+snapshot and no client of its own to share it with. They stay on `exec-shim`,
+which is not removed.
 
-If rex will not add one, the owner chooses (Q2). Either the launcher grows
-pipe handling inside a terminal block (rex owns the process; the launcher
-relays its pipes), or pipe execs stay on a slimmed `exec-shim`.
+The split is by the exec's stdio. Both runtimes serve attach on
+`pkg/execstream`, the shim for pipes and the agent for terminals.
 
 ### 7. Discobox clients keep the exec API; the agent bridges attach
 
@@ -267,40 +320,48 @@ The exec API and the CLI commands built on it stay as they are: `attach`,
 changes.
 
 `GET .../execs/{id}/attach` is served by the agent. It opens a rex data
-connection to the run's block, writes the snapshot as a framed `Repaint`,
-then copies output to `Stdout` frames. It hosts `pkg/execstream`'s resume
+connection to the run's block, writes the snapshot as VT in `Stdout` frames,
+then copies output to `Stdout` frames. A client's `Repaint` is answered with
+a new data connection. It hosts `pkg/execstream`'s resume
 layer itself, so positioned, acknowledged input survives a dropped client
 connection as it does today. An input position is acknowledged once
 `terminal.write` returns. `Resize` maps to `terminal.resize`, `Signal` to the
-launcher, and `Exit` to `child_exited`.
+launcher, and `Exit` to the exit in the run's runtime record, which the launcher
+writes.
 
-The snapshot must reach the bridge as VT. Either rex sends a VT-encoded
-snapshot at a known output position (U2), or the agent decodes `GHOSTSNP`
-with libghostty-vt. The second choice puts cgo in the agent, paired by
-version with the rex in the same bundle. Which one is an open choice (Q3).
-Terminals do not default to rex until one of them lands.
+The snapshot reaches the bridge as VT because the agent decodes rex's
+binary `GHOSTSNP` snapshot itself, in Go (`sandbox-agent/rexexec/ghostsnp`),
+from Ghostty's published format. No cgo enters the agent. rex is not pinned
+(§8), so nothing pairs the decoder with a box's rex: a format version it does
+not know is passed over, the attach streams without a repaint, and the
+conformance suite in CI, which runs what the install step installs, shows it.
+
+rex answers a program's terminal queries itself, with a client attached or
+not, and its data stream carries the queries on. The agent takes the ones rex
+answers out of what it sends a client, whose terminal would otherwise answer
+them a second time into the program's input.
 
 ### 8. Getting rex-server into a box
 
-- **Bundled per platform, in the platform bundle.** A `rex` feature tree
-  (`sandbox-agent/features/rex`) carries the binary and its unit, for
-  linux/amd64 and linux/arm64. The bundle build's "install rex" step fetches
-  the pinned version and checks its digest. Where it fetches from is the
-  owner's to supply and appears in no file in this repository. Without the
-  binary (a build not given the credential, a platform with no rex) the
-  feature reports `off`. The agent then runs execs as today. This is a
-  capability that is present or absent at runtime, not a build switch.
-- **One pin.** The version and per-platform digests live in one file that
-  both the install step and `test/rexconformance` read. The conformance test
-  fails when its fixture directory does not match the pin. A live suite runs
-  the bundled binary against the fixtures and the methods §5 relies on.
-  Upgrading rex is one PR: the pin, the fixtures and whatever the suite
-  shows.
+- **Installed by the box, not carried by the bundle.** A `rex` feature tree
+  (`sandbox-agent/features/rex`) in the platform bundle, for Linux, holds the
+  unit and an install step that runs rex's own installer
+  (`https://pkgs.superlogical.com/rex/install.sh`, which is public). The
+  bundle carries no rex binary. Since phase 3 (§11) the feature is on unless
+  a box's settings turn it off. Where the feature is off or absent, the
+  agent runs execs as today. This is a capability that is present or absent
+  at runtime, not a build switch. A box that asked for it and could not
+  install it reports the feature `failed`.
+- **Not pinned.** rex moves too fast for a pin to be worth keeping (the
+  owner, #2220): a box takes the newest release of rex's stable channel when
+  it provisions. The whole feature is left out of snapshots: boxes that did
+  have it turned off are made from the same ones. `test/rexconformance` runs a live suite in CI against what
+  that same install step installs, so a release that breaks what Discobox
+  relies on shows there. Its offline fixtures stay as the recorded baseline.
 - **darwin guests** keep `exec-shim` under the `Supervisor` until a headless
   macOS rex-server exists (U4, phase 6).
 - **Windows**: no Windows sandbox runs, and the Supervisor's Windows half was
-  never written. Its stubs go when `execs` loses its unit managers (phase 7).
-  A Windows sandbox, when one is wanted, needs a Windows rex-server and its
+  never written. A Windows sandbox, when one is wanted, needs a Windows rex-server and its
   own ADR. Linux boxes on a Windows host (wslc, hcs) are Linux boxes and get
   rex like any other.
 
@@ -335,10 +396,10 @@ Terminals do not default to rex until one of them lands.
 The owner holds the relationship with rex's authors. Each item names the
 phase it blocks.
 
-- **U1:** a block flavor for pipe processes: separate stdout and stderr,
-  stdin with a close, an exit code, and binary-safe bytes. Blocks phase 5.
+- **U1:** a block flavor for pipe processes. No longer asked for: execs
+  without a TTY do not run on rex (§6).
 - **U2:** a VT-encoded snapshot at a known output position on data connect.
-  Blocks phase 3, unless Q3 chooses libghostty-vt in the agent.
+  No longer blocks anything: the agent decodes the binary snapshot (§7).
 - **U3:** a server-side default command for blocks a client opens. Blocks
   client-opened blocks (§3), not any phase.
 - **U4:** a headless rex-server for macOS. Blocks phase 6.
@@ -347,35 +408,40 @@ phase it blocks.
 ### 11. Phases
 
 Each phase is landable alone and is its own issue. Phases 2–4 are behind the
-`rex` feature, which stays off by default until phase 3 lands.
+`rex` feature, which stayed off by default until phase 3 landed.
 
-1. **Install rex in the platform bundle and pin it** ([#2220](https://github.com/discobox-ai/discobox/issues/2220)): the feature
-   tree, unit, single pin and live conformance suite. Re-check every claim
-   about rex in this ADR at the pinned revision: running as root, scope
-   adoption, `.input` keys and restore.
+1. **The `rex` feature** ([#2220](https://github.com/discobox-ai/discobox/issues/2220)): the feature
+   tree, install step, unit and live conformance suite. Re-check every claim
+   about rex in this ADR against the release it installs: running as root,
+   scope adoption, named keys and restore.
 2. **TTY execs on rex through the launcher** ([#2221](https://github.com/discobox-ai/discobox/issues/2221)): `rexexec`, the
    launcher, scopes, the launch spec, the transcript, exit, stop and signals,
    the status fields, `ScreenText` and wait, oomwatch on scopes, and the
    run's `runtime` and `blockId`. Covers the primary, harness terminals,
    shells and tool sessions.
 3. **Attach over rex** ([#2222](https://github.com/discobox-ai/discobox/issues/2222)): the framed-stream bridge with resume in the
-   agent, after U2 or Q3. Then the `rex` feature defaults on for Linux.
+   agent, over the decoded snapshot (§7). The `rex` feature defaults on for
+   Linux.
 4. **The box's Rex route and the project endpoint as its proxy** ([#2223](https://github.com/discobox-ai/discobox/issues/2223)):
    re-scopes #2116, which it carries with it.
-5. **Pipe execs on rex** ([#2224](https://github.com/discobox-ai/discobox/issues/2224)): services, monitors, one-shots and sftp,
-   after U1 or Q2.
+5. **Dropped.** Pipe execs on rex
+   ([#2224](https://github.com/discobox-ai/discobox/issues/2224)): they stay
+   on `exec-shim` (§6).
 6. **darwin guests on rex** ([#2225](https://github.com/discobox-ai/discobox/issues/2225)): after U4.
-7. **Remove `exec-shim`** ([#2226](https://github.com/discobox-ai/discobox/issues/2226)): `shimruntime`, `shimproxy`, the systemd
-   and `Supervisor` unit managers, the Windows stubs, the run's `runtime`
-   field (any run still on the shim is marked `lost`), and the feature's
-   `off` path for Linux. Update the `DESIGN.md` files.
+7. **Remove the shim's terminal half**
+   ([#2226](https://github.com/discobox-ai/discobox/issues/2226)): its PTY,
+   screen emulator, terminal repaint, screen, input and wait, and the
+   feature's `off` path for Linux, once no terminal can fall back to it. Any
+   terminal run still on the shim is marked `lost`. `exec-shim`, the unit
+   managers and the run's `runtime` field stay for execs without a TTY.
+   Update the `DESIGN.md` files.
 
 ### 12. Migration and rollback
 
 - **Running boxes.** A run is never moved. The run's new `runtime` column
   (`shim` or `rex`; an old row reads as `shim`) says which runtime it is on.
   Runs already on the shim keep it until they end. The next run of the same
-  exec (a revive, a relaunch, a service restart) and every new exec go to rex
+  terminal (a revive, a relaunch) and every new exec with a TTY go to rex
   once the feature is ready. A box needs no restart beyond its agent picking
   up the new bundle.
 - **Records and transcripts.** The same tables, written in the same format.
@@ -395,15 +461,16 @@ Each phase is landable alone and is its own issue. Phases 2–4 are behind the
   creators, `GHOSTSNP`) against a client we don't control, with our emulator
   forever behind libghostty's. The owner's goal is that rex-server owns the
   terminals, which this cannot meet.
-- **Rex blocks behind a per-exec stream protocol (#823).** That kept two
-  runtimes for good, put rex only under TTY execs run as the run user, and
-  made every client choose a protocol. Here, every exec moves and the
-  protocol choice disappears behind the agent.
+- **Rex blocks behind a per-exec stream protocol (#823).** That put rex only
+  under TTY execs run as the run user, and made every client choose a
+  protocol. Here, every terminal moves, root's included, and the agent hides
+  which runtime a run is on.
 - **Discobox clients speak rex natively** (the CLI, console, sshd). The CLI
   would need libghostty-vt, which is C/Zig, while release CLIs build with
   `CGO_ENABLED=0` for every target. Its snapshot format would have to stay
-  paired with every box's rex, and every client would be rewritten. The
-  bridge in the agent ships beside its rex, so the pairing is free there.
+  paired with every box's rex, and every client would be rewritten. A bridge
+  in the agent owes that pairing for the snapshot alone, which it decodes
+  (§7).
 - **The agent keeps the transcript from its own data connection.** The
   agent's restart or crash leaves a hole. The launcher lives exactly as long
   as the program, as the shim does.
@@ -418,20 +485,25 @@ Each phase is landable alone and is its own issue. Phases 2–4 are behind the
 - **One Rex session per terminal (#823 §4).** That breaks the project
   endpoint's one-box-one-session projection, which the proxy then could not
   route without rewriting layouts.
-- **Pipe execs as terminal blocks now.** A PTY merges stderr, has no input
+- **Pipe execs as terminal blocks.** A PTY merges stderr, has no input
   close and is not binary-safe, and programs change behaviour on a TTY.
+- **Pipe execs relayed by the launcher inside a terminal block, or a rex
+  block flavor for them.** Both add a second way to run what `exec-shim`
+  already runs, and rex gives a process with no terminal nothing more (§6).
+- **Carry a pinned rex binary in the platform bundle.** Every box would run
+  the same rex, tested before it ships. The owner rejected it: rex moves too
+  fast, and the public bundle would redistribute it.
 - **rex's own restore.** It brings blocks back as plain shells, not their
   commands. Revive (0038) is the one way a terminal comes back.
 
 ## Open questions for the owner
 
-- **Q1. Redistribution and CI.** May a public platform bundle carry the rex
-  binary? Which credential does the release workflow, and CI's live
-  conformance suite, use to "install rex"?
-- **Q2. Pipe execs if rex declines U1.** Should the launcher relay pipes
-  inside a terminal block, or should a slimmed `exec-shim` stay for them?
-- **Q3. The attach snapshot.** Wait for U2, or decode `GHOSTSNP` in the agent
-  with libghostty-vt (cgo in the agent, built for linux/amd64 and arm64)?
+- **Q1. Redistribution and CI.** Answered with phase 1: the bundle carries no
+  rex binary, and the installer is public, so neither builds nor CI need a
+  credential (§8).
+- **Q2. Pipe execs.** Answered with phase 3: they stay on `exec-shim` (§6).
+- **Q3. The attach snapshot.** Answered with phase 3: the agent decodes
+  `GHOSTSNP` in Go (§7).
 - **Q4. Client-opened blocks.** Until U3 lands, is it right for a box's Rex
   route to refuse splits and new windows from Rex Desktop?
 - **Q5. Native Rex clients without a Discobox token** (Rex Desktop, the rex
@@ -444,11 +516,11 @@ Each phase is landable alone and is its own issue. Phases 2–4 are behind the
   ends every run in the box, and terminals revive.
 - Each run still has a process beside the program (the launcher), lighter
   than the shim: no PTY, no emulator, no server.
-- Until phase 7, a box has two runtimes, and the run says which.
+- A box has two runtimes for good, and the run says which. An exec without a
+  TTY never shows in a native Rex client.
 - Input through rex is UTF-8 text (`terminal.write`). Input that is not
-  valid UTF-8 cannot reach a terminal, and pipe execs need U1 for the same
-  reason.
-- rex's version moves only with the pin, and each move re-runs the live
-  suite.
+  valid UTF-8 cannot reach a terminal.
+- Two boxes can run different rex versions, and a rex release can break a
+  box, or the live suite in CI, with no change in this repository.
 - The emulator behind `capture`, `wait` and the console's repaint becomes
   libghostty's. Screens can differ in detail from `x/vt`'s.

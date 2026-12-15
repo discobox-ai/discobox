@@ -1,9 +1,10 @@
 # 26-12-07-186 — Sandbox events carry a listing projection
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-07
+- Accepted by the owner by merging #2123, 2026-12-07
 - **Issue**: [#2065](https://github.com/discobox-ai/discobox/issues/2065)
-- **Would supersede**: [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Supersedes**: [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1's field boundary and the alternative that sends a client to GET a box
   for its listing fields. The projection, transactional recording and cursor
   rules still apply.

@@ -75,3 +75,56 @@ func (r *sandboxCore) secretMetadataOf(sandboxID string, recorded sandboxconfig.
 	}
 	return record, nil
 }
+
+// secretEnvRecordName is the pool's record of the secret environment the
+// control plane last sent for a sandbox, in the sandbox's tree root beside
+// secret-metadata.json. A push writes it under the sandbox's proxy-record
+// lock alone, and deciding the runtime-config document reads it (ADR
+// 26-12-10-861 §3): a push never writes the document's record itself, so a
+// decision another agent of a handover makes from an older record cannot
+// overwrite what the push sent.
+const secretEnvRecordName = "secret-env.json" //nolint:gosec // G101: a file name, not a credential.
+
+func (r *sandboxCore) secretEnvRecordPath(sandboxID string) string {
+	return filepath.Join(r.sandboxRoot(sandboxID), secretEnvRecordName)
+}
+
+// recordSecretEnv replaces the sandbox's secret environment record.
+func (r *sandboxCore) recordSecretEnv(sandboxID string, secretEnv map[string]string) error {
+	if secretEnv == nil {
+		secretEnv = map[string]string{}
+	}
+	data, err := json.MarshalIndent(secretEnv, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(r.sandboxRoot(sandboxID), 0o755); err != nil {
+		return fmt.Errorf("record secret environment: %w", err)
+	}
+	if err := fsdurable.WriteFile(r.secretEnvRecordPath(sandboxID), data, 0o600); err != nil {
+		return fmt.Errorf("record secret environment: %w", err)
+	}
+	return nil
+}
+
+// secretEnvOf is the document's secret environment: the record's, or, for a
+// sandbox a pool from before the record created and nothing has pushed to
+// since, held, the one the document being decided already holds. None is
+// nil, so a document without any is the same document either way.
+func (r *sandboxCore) secretEnvOf(sandboxID string, held map[string]string) (map[string]string, error) {
+	data, err := os.ReadFile(r.secretEnvRecordPath(sandboxID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return held, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var record map[string]string
+	if err := json.Unmarshal(data, &record); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", secretEnvRecordName, err)
+	}
+	if len(record) == 0 {
+		return nil, nil
+	}
+	return record, nil
+}

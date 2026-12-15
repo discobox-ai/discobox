@@ -81,6 +81,10 @@ func TestSealProviderCredentialsMovesStoredKeysIntoTheSealedColumn(t *testing.T)
 	if got := configFields(t, vm); got["apiKey"] != nil || got["driver"] != "boxd" || got["deliverProviderKey"] != true {
 		t.Errorf("vm config = %v, want the key gone and the rest kept", got)
 	}
+	// A moved row is a new version for the other servers' poll.
+	if vm.Revision != 2 {
+		t.Errorf("vm revision = %d, want 2", vm.Revision)
+	}
 	if !encryption.Sealed(vm.EncryptedConfig) || bytes.Contains(vm.EncryptedConfig, []byte("bxd_key")) {
 		t.Errorf("vm encrypted_config is not sealed: %q", vm.EncryptedConfig)
 	}
@@ -109,7 +113,7 @@ func TestSealProviderCredentialsMovesStoredKeysIntoTheSealedColumn(t *testing.T)
 	}
 
 	// A provider type with no credentials is not written.
-	if after := providerRow(t, db, "prov-docker"); !after.UpdatedAt.Equal(before.UpdatedAt) || string(after.Config) != string(before.Config) {
+	if after := providerRow(t, db, "prov-docker"); after.Revision != before.Revision || !after.UpdatedAt.Equal(before.UpdatedAt) || string(after.Config) != string(before.Config) {
 		t.Errorf("docker row was rewritten: %s at %v, was %s at %v", after.Config, after.UpdatedAt, before.Config, before.UpdatedAt)
 	}
 
@@ -118,7 +122,7 @@ func TestSealProviderCredentialsMovesStoredKeysIntoTheSealedColumn(t *testing.T)
 	if err := st.SealProviderCredentials(ctx, lookup); err != nil {
 		t.Fatalf("seal provider credentials again: %v", err)
 	}
-	if again := providerRow(t, db, "prov-vm"); !again.UpdatedAt.Equal(vmUpdated) || !bytes.Equal(again.EncryptedConfig, vm.EncryptedConfig) {
+	if again := providerRow(t, db, "prov-vm"); again.Revision != vm.Revision || !again.UpdatedAt.Equal(vmUpdated) || !bytes.Equal(again.EncryptedConfig, vm.EncryptedConfig) {
 		t.Error("a second run rewrote a row it had already moved")
 	}
 }
@@ -178,4 +182,50 @@ func mustJSON(t *testing.T, value string) json.RawMessage {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// Each update is a new version for the servers polling them: the revision
+// advances in SQL, so two updates in one clock tick (Windows), or one written
+// from a copy read before another server's update, still leave a revision
+// the poll has not seen. On each engine.
+func TestUpdateSandboxProviderInstanceAlwaysWritesANewVersion(t *testing.T) {
+	for engine, open := range wakeStores() {
+		t.Run(engine, func(t *testing.T) { testUpdateWritesANewVersion(t, open(t)) })
+	}
+}
+
+func testUpdateWritesANewVersion(t *testing.T, st *store.Store) {
+	ctx := context.Background()
+	if err := st.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "docker", Name: "provider-1"}); err != nil {
+		t.Fatal(err)
+	}
+	version := func() int64 {
+		t.Helper()
+		versions, err := st.ListSandboxProviderInstanceVersions(ctx)
+		if err != nil || len(versions) != 1 {
+			t.Fatalf("versions = %v, %v; want one", versions, err)
+		}
+		return versions[0].Revision
+	}
+	if got := version(); got != 1 {
+		t.Fatalf("a new instance's revision = %d, want 1", got)
+	}
+	stale, err := st.GetSandboxProviderInstance(ctx, "project-1", "provider-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"first", "second, from the copy read before the first"} {
+		update := *stale
+		update.Name = name
+		if err := st.UpdateSandboxProviderInstance(ctx, &update); err != nil {
+			t.Fatal(err)
+		}
+		want := int64(i + 2)
+		if update.Revision != want {
+			t.Fatalf("%s update: revision read back = %d, want %d", name, update.Revision, want)
+		}
+		if got := version(); got != want {
+			t.Fatalf("%s update: listed revision = %d, want %d", name, got, want)
+		}
+	}
 }

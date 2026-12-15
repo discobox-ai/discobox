@@ -32,9 +32,10 @@ const sandboxAgentRoutePrefix = "/projects/{projectId}/sandboxes/{sandboxId}/age
 //     audit data. Reading these must not start what an idle stop put down
 //     (ADR 0108, ADR 0137 §2), and what polls them wants an answer now.
 //   - inspect: listing execs, services or tools, and reading one exec or
-//     service; and running the sandbox's failed provisioning again. It starts
-//     nothing either, and waits out a boot something else began: a client
-//     that has just created or started a sandbox reads it next.
+//     service; running the sandbox's failed provisioning again, and reading
+//     its provisioning log. It starts nothing either, and waits out a boot
+//     something else began: a client that has just created or started a
+//     sandbox reads it next.
 //   - read: the reads with no last value — logs, events, resource samples,
 //     and a file's stat, a directory's listing and a file's content
 //     (ADR 26-10-22-499 §3). They start a stopped sandbox and repair nothing.
@@ -47,7 +48,8 @@ const sandboxAgentRoutePrefix = "/projects/{projectId}/sandboxes/{sandboxId}/age
 // running sandbox, never starting one, since a stopped sandbox's next start
 // provisions anyway (ADR 26-11-11-560 §5). It is an inspect the inventory
 // cannot answer, so when the pool agent refuses it as not running, the
-// answer is a conflict.
+// answer is a conflict. So is reading the provisioning log: a start would begin a
+// run that writes the log being read (ADR 26-11-25-752 §5).
 //
 // The inspects and the screen are the reads a sandbox's last inventory
 // answers while it is not running (sandboxInventoryRead, ADR 26-10-11-657 §4).
@@ -87,6 +89,7 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 		{http.MethodPost, "/services/{serviceId}/stop", action("service stop")},
 		{http.MethodPost, "/services/{serviceId}/restart", action("service restart")},
 		{http.MethodPost, "/reprovision", inspect},
+		{http.MethodGet, "/provision/logs", inspect},
 		{http.MethodGet, "/files/archive", read},
 		{http.MethodPut, "/files/archive", action("file import")},
 		{http.MethodPost, "/files/metadata", action("file metadata")},
@@ -276,6 +279,14 @@ func sandboxAgentTerminalProxyScopes(r *http.Request) []string {
 	// does (ADR 26-11-11-560 §5).
 	if pattern == "/reprovision" {
 		return []string{poolagentauth.ScopeExecWrite}
+	}
+	// Reading the provisioning log reads a process's output (ADR
+	// 26-11-25-752 §5).
+	if pattern == "/provision/logs" {
+		if r.Method == http.MethodGet {
+			return []string{poolagentauth.ScopeExecRead}
+		}
+		return nil
 	}
 	// The events of every exec, read across them: the exec event trail.
 	if pattern == "/exec-events" {

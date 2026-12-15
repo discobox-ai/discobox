@@ -6,23 +6,28 @@ subpackages (see [Subpackages](#subpackages)).
 
 ## Pipeline
 
-HTTP requests pass through auth in two explicit phases before generated handlers:
+HTTP requests pass through auth in two explicit phases before generated handlers,
+with a request an iroh peer was authenticated as held for that peer between them:
 
 ```mermaid
 flowchart LR
     req[HTTP request] --> authn[Authentication chain]
     authn --> ctx[Principal in context]
-    ctx --> authz[Authorization chain]
+    ctx --> hold[Held for its iroh peer]
+    hold --> authz[Authorization chain]
     authz --> handler[Generated/hand-wired handler]
     handler --> service[Service]
 ```
 
-`internal/server`'s `NewApp` installs both as chi middleware on the one router
+`internal/server`'s `NewApp` installs them as chi middleware on the one router
 that serves every listener, in this order:
 
-- `Authentication(SandboxForwardAuthenticator, PoolAuthenticator, CarrierPoolAuthenticator, DiscobotAuthenticator, IrohPeerAuthenticator, DefaultUserAuthenticator)`,
+- `Authentication(SandboxForwardAuthenticator, PoolAuthenticator, CarrierPoolAuthenticator, OIDCAuthenticator, DiscobotAuthenticator, IrohPeerAuthenticator, DefaultUserAuthenticator)`,
   with `DefaultUserAuthenticator` left out when `authRequired` is set
-- `Authorization(SandboxRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
+- `HoldIrohPeerRequests`, after authentication because it reads the
+  principal: a request authenticated as an enrolled iroh peer is served with a
+  context the admission gate ends once that peer is revoked
+- `Authorization(SandboxRoleAuthorizer, WorkloadRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
 
 Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
 `/openapi.yaml`, `/docs`, `/docs/*`, and `/ssh` (the SSH endpoint discovery
@@ -88,6 +93,16 @@ Current authenticators:
   after it may answer: the iroh peer's and the default user's principal is
   the operator's, and a pool machine runs other people's code. Public paths
   still answer, since they bypass both phases.
+- `OIDCAuthenticator` claims a bearer after pool credentials and carrier
+  admission have been handled. It checks the JWT against the configured
+  issuer, pinned algorithms, audience, time claims and public keys, then
+  resolves the matching rules from the authoritative database. No match or
+  matches across projects are refused. Token verification failures use a generic
+  response, while a verified token matching multiple projects names the matching
+  rules. [OIDC trust](../resources/oidc/DESIGN.md)
+  describes the records. A bearer and discobot assertion together are refused
+  before authenticators run. Successful workload authentication consumes the
+  bearer so downstream proxies cannot forward it.
 - `DiscobotAuthenticator` applies to a request carrying a discobot assertion
   (`discobot.AssertionHeader`): discobot, the team-facing control plane in
   front of this server, vouching for the person the request is for
@@ -107,19 +122,32 @@ Current authenticators:
   certificate's identity for a client that dialed with an ephemeral key, ADR
   0104), and this checks that identity against the enrollments
   (`irohd.Admission`) again on every request, so a revoked peer is refused on
-  its next request rather than its next connection. A peer no longer enrolled
+  its next request rather than its next connection. `HoldIrohPeerRequests`,
+  right after authentication, serves each request authenticated as a peer
+  with a context the gate cancels once that peer is refused, so what it
+  already holds open (an event stream, an attach, a tunnel) ends as well. A
+  request another authenticator claimed on the same stream is not held. A
+  peer no longer enrolled
   is a 401, never passed on to the default user. An enrolled peer is the
   operator's own client and acts as the default user (ADR 0095 §1), with
   `Principal.IrohPeer` naming which.
 - `DefaultUserAuthenticator` authenticates every other request as the
-  configured default user with `ScopeAll`, in the current single-user server
-  mode. With `authRequired` (ADR 26-10-07-005) it is not in the chain at all,
-  on any listener: a request is discobot's, an enrolled iroh peer's, a pool
-  agent's, or a sandbox's, or it is a 401. That is configuration, not
-  transport — over local IPC or HTTP the CLI is refused like anything else;
-  over iroh it is its enrolled peer. The public paths still answer.
+  configured default user with `ScopeAll` in single-user mode.
+  With `authRequired` every listener uses the credential authenticators.
+  The CLI can present a workload token on local IPC or HTTP, or authenticate
+  as an enrolled peer over iroh. The public paths still answer.
 
 ## Authorization
+
+The workload role applies only to `PrincipalTypeWorkload` and decides every
+request from that principal. It grants project sandbox create, list and
+events, operation of boxes with that workload's `CreatedByUserID`, and
+read-only pools, harnesses, provider catalog and skills sources. `default`
+resolves to the rule's project. Pool views use the sandbox's fixed field list.
+The workload holds no secret grants. Creates refuse inline secrets, bindings
+and DiscoboxAPI. The event stream withholds secret rejections, and origin
+delivery is held to its owned sandbox’s pool-cache namespace. The creator and audit actor use the reserved
+`oidc:<escaped-issuer>:<escaped-subject>` identity.
 
 `Authorization` runs authorizers in order. The first authorizer that returns
 `ok=true` lets the request through. Returning `ok=false` means "not applicable"
@@ -289,9 +317,10 @@ its agent starts
 ## Principal Context
 
 `Principal` (`Type`, `UserID`, `PoolID`, `SandboxID`, `ProjectID`, `Issuer`,
-`Scopes`) is the only request identity stored in context. `Issuer` names who
-vouched for a user principal (discobot) and `Asserted()` reports one. Use `WithPrincipal`, `PrincipalFromContext`, and `UserID` to
-read/write it. `WithPrincipal` trims fields and de-duplicates scopes.
+`Scopes`) is the only request identity stored in context. `Issuer` records
+discobot for an asserted person or the configured OIDC issuer URL for a
+workload. `Asserted()` identifies the discobot user case. Use `WithPrincipal`,
+`PrincipalFromContext`, and `UserID` to read or write it. `WithPrincipal` trims fields and de-duplicates scopes.
 
 Rules:
 
@@ -405,3 +434,4 @@ ownership and the service filters lists to that requester. Approve and deny
 never bypass the gate and are absent from the sandbox role, even for a parent.
 A service-level person check protects decisions as well. The new request
 contract reuses the fixed API role and persistent on/off setting.
+See [ADR 26-12-01-790](../../../docs/adr/26-12-01-790-a-discobox-asks-for-discobox-api-access-and-a-person-turns-it-on-until-turned-off.md).

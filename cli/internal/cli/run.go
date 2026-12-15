@@ -249,7 +249,7 @@ for the hosts beneath it).
 the discobox receives a sentinel in VAR — the secret's name upper-snaked when
 left out, so github is GITHUB — which its pool swaps for the value where the
 secret's routes allow, narrowed by any ROUTE given — each a host, exact,
-'*.suffix' for the hosts beneath suffix or '*' for any, optionally =blocked —
+'*.suffix' for the hosts beneath suffix or '*' for any —
 as Copilot CLI's GitHub token is:
 'github:COPILOT_GITHUB_TOKEN@api.github.com,*.githubcopilot.com'. Policy files supply reusable routes, with their own arguments:
 --bind 'github,policy=issues.json,owner=acme,repo=widget'. Repeat policy=FILE
@@ -544,7 +544,7 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	// returns, and printing is stdout, which the window would be
 	// sitting on.
 	if window {
-		return a.runConsole(cmd, "", tui.WithRun(a.runWindowRequest(opts, prompt), askSource))
+		return a.runConsole(cmd, "", nil, tui.WithRun(a.runWindowRequest(opts, prompt), askSource))
 	}
 	projectID, err := a.projectIDValue()
 	if err != nil {
@@ -610,7 +610,10 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	if err != nil {
 		return a.sourceNotDelivered(projectID, sandbox.ID, local, err)
 	}
-	err = sandboxcreate.DeliverSource(cmd.Context(), client, projectID, sandbox, local, gitServerURL, a.token, report, credentialDeliveryOptions(cmd, status))
+	token, err := readBearerToken(a.token, a.tokenFile)
+	if err == nil {
+		err = sandboxcreate.DeliverSource(cmd.Context(), client, projectID, sandbox, local, gitServerURL, token, report, credentialDeliveryOptions(cmd, status))
+	}
 	releaseGitServerURL()
 	local.Close()
 	if err != nil {
@@ -649,6 +652,8 @@ func addRunFlags(cmd *cobra.Command, opts *runCommandOptions) {
 	flags.StringArrayVarP(&opts.prompt.Env, "env", "e", nil, "Environment variable as KEY=VALUE or KEY from the local environment; repeat for multiple variables. A KEY whose name contains KEY, TOKEN, PASS, or SECRET is treated as a secret; use KEY!=VALUE to force it to be a plain environment variable")
 	flags.StringArrayVarP(&opts.prompt.Secret, "secret", "s", nil, "A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind")
 	flags.StringArrayVarP(&opts.prompt.Include, "include", "i", nil, "Additional source to bring into the discobox, DIR, URL or GitHub OWNER/REPO, optionally with @REF; repeat for more than one. A local directory keeps its own absolute path inside the discobox where the discobox can hold that path, and is placed under the discobox's working root (/workspace on Linux) where it cannot; either way it is named after itself, so -i ../foo is the source foo")
+	flags.StringVar(&opts.prompt.FollowSkills, "follow-skills", "", "Publish an initial skills snapshot from DIR or URL[@REF][//PATH]")
+	flags.StringVar(&opts.prompt.FollowSkillsSource, "follow-skills-source", "followed", "Stable identifier for the followed skills source")
 	flags.StringArrayVar(&opts.skillDirs, "skills", nil, "Skills to install in the discobox: a directory, whose subdirectories holding a SKILL.md are each copied in as a skill, or a repository, URL or GitHub OWNER/REPO, then [@REF][//PATH], checked out under ~/.discobox/skill-sources with each skill in PATH linked in, so an edit can be pushed back; repeat for more than one. A later directory wins on a skill of the same name, and every one wins over --user-skills, but a linked skill wins over a copied one. Given, it replaces client.yaml's run.skills")
 	flags.BoolVar(&opts.noProjectSkills, "no-project-skills", false, "Leave the project's skills repositories (discobox admin skills) out of this discobox. Otherwise they are added ahead of any --skills, which win on a skill of the same name")
 	flags.BoolVar(&opts.userSkillsFlag, "user-skills", false, "Install your own skills from ~/.claude/skills and ~/.agents/skills in the discobox, before any --skills. Defaults to client.yaml's run.userSkills")
@@ -815,7 +820,7 @@ type runSource struct {
 // remote source clones, or the client directory a local one was cut from. It
 // is the list the create card offers, read the same way (toTUISandbox).
 func projectSources(ctx context.Context, client *apiclientgen.Client, projectID string) ([]runSource, error) {
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID})
+	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return nil, err
 	}
@@ -1046,7 +1051,7 @@ func (a *App) attachRunSandbox(cmd *cobra.Command, projectID string, sandbox *ap
 	// after the attach. If the sandbox itself stops, the attach ends — run does
 	// not restart the sandbox.
 	err := a.attachSandboxTerminal(ctx, projectID, sandbox.ID, primaryExecID, execAttachOptions{}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
-	reportRunSandbox(cmd.ErrOrStderr(), sandbox.ID, sandbox.DisplayName)
+	reportRunSandbox(cmd.ErrOrStderr(), sandbox.ID, sandboxName(*sandbox))
 	return err
 }
 

@@ -125,35 +125,3 @@ func (k *ImageKind) Scan(src any) error {
 		return fmt.Errorf("cannot scan %T into an image kind", src)
 	}
 }
-
-// NotOCIError is a pool refused a container's tree because it runs another
-// kind of image: a tree is a container discobox's, and a machine is not made
-// from one (ADR 26-10-09-106 defers it). The pool's kind is the reason.
-type NotOCIError struct {
-	Pool ImageKind
-}
-
-func (e *NotOCIError) Error() string {
-	return fmt.Sprintf("the pool runs %s, and a container discobox's tree runs only on a pool of OCI images", describePool(e.Pool))
-}
-
-// TakesContainerTree reports whether a pool that runs k takes a container
-// discobox's tree: nil for OCI, a *NotOCIError otherwise. A kind that was never
-// declared takes nothing, because nothing says the pool would run it.
-func (k ImageKind) TakesContainerTree() error {
-	if k != OCI {
-		return &NotOCIError{Pool: k}
-	}
-	return nil
-}
-
-func describePool(k ImageKind) string {
-	switch {
-	case k.IsZero():
-		return "no declared kind of image"
-	case k.Format == FormatOCI:
-		return "OCI images"
-	default:
-		return fmt.Sprintf("VM images for the %s driver", k.Driver)
-	}
-}

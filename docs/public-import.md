@@ -18,6 +18,7 @@ The complete initial import is these exact files, with no assets:
 | `docs/public/console.md` | `console` |
 | `docs/public/cli.md` | `cli` |
 | `docs/public/repository-scripts.md` | `repository-scripts` |
+| `docs/public/workload-identity.md` | `workload-identity` |
 
 All relative manual links target another allowlisted page, and every page
 under `docs/public/` is allowlisted; the exporter's tests

@@ -17,10 +17,14 @@ import (
 
 type Service struct {
 	store *store.Store
+	// revoked is told when a peer is revoked, so what the peer holds open
+	// ends now rather than at the admission gate's next re-check. Nil when
+	// the server does not listen on iroh.
+	revoked func()
 }
 
-func NewService(store *store.Store) *Service {
-	return &Service{store: store}
+func NewService(store *store.Store, revoked func()) *Service {
+	return &Service{store: store, revoked: revoked}
 }
 
 func (s *Service) ListPeers(ctx context.Context) ([]model.Peer, error) {
@@ -67,6 +71,9 @@ func (s *Service) CreatePeer(ctx context.Context, input services.CreatePeerBody)
 func (s *Service) DeletePeer(ctx context.Context, idOrPrefix string) error {
 	if err := s.store.DeletePeer(ctx, endpoint.NormalizePeerID(idOrPrefix)); err != nil {
 		return apperrors.NotFound(err, "no enrolled peer matches "+idOrPrefix)
+	}
+	if s.revoked != nil {
+		s.revoked()
 	}
 	return nil
 }

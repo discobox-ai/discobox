@@ -1202,6 +1202,124 @@ func (s *CreateHarnessConfigBody) SetSlug(val OptString) {
 	s.Slug = val
 }
 
+// Ref: #/components/schemas/CreateOIDCIssuerBody
+type CreateOIDCIssuerBody struct {
+	URL        string    `json:"url"`
+	Audience   string    `json:"audience"`
+	Algorithms []string  `json:"algorithms"`
+	Jwks       OptString `json:"jwks"`
+	Label      OptString `json:"label"`
+}
+
+// GetURL returns the value of URL.
+func (s *CreateOIDCIssuerBody) GetURL() string {
+	return s.URL
+}
+
+// GetAudience returns the value of Audience.
+func (s *CreateOIDCIssuerBody) GetAudience() string {
+	return s.Audience
+}
+
+// GetAlgorithms returns the value of Algorithms.
+func (s *CreateOIDCIssuerBody) GetAlgorithms() []string {
+	return s.Algorithms
+}
+
+// GetJwks returns the value of Jwks.
+func (s *CreateOIDCIssuerBody) GetJwks() OptString {
+	return s.Jwks
+}
+
+// GetLabel returns the value of Label.
+func (s *CreateOIDCIssuerBody) GetLabel() OptString {
+	return s.Label
+}
+
+// SetURL sets the value of URL.
+func (s *CreateOIDCIssuerBody) SetURL(val string) {
+	s.URL = val
+}
+
+// SetAudience sets the value of Audience.
+func (s *CreateOIDCIssuerBody) SetAudience(val string) {
+	s.Audience = val
+}
+
+// SetAlgorithms sets the value of Algorithms.
+func (s *CreateOIDCIssuerBody) SetAlgorithms(val []string) {
+	s.Algorithms = val
+}
+
+// SetJwks sets the value of Jwks.
+func (s *CreateOIDCIssuerBody) SetJwks(val OptString) {
+	s.Jwks = val
+}
+
+// SetLabel sets the value of Label.
+func (s *CreateOIDCIssuerBody) SetLabel(val OptString) {
+	s.Label = val
+}
+
+// Ref: #/components/schemas/CreateOIDCRuleBody
+type CreateOIDCRuleBody struct {
+	IssuerId  string                   `json:"issuerId"`
+	ProjectId string                   `json:"projectId"`
+	Claims    CreateOIDCRuleBodyClaims `json:"claims"`
+	Label     OptString                `json:"label"`
+}
+
+// GetIssuerId returns the value of IssuerId.
+func (s *CreateOIDCRuleBody) GetIssuerId() string {
+	return s.IssuerId
+}
+
+// GetProjectId returns the value of ProjectId.
+func (s *CreateOIDCRuleBody) GetProjectId() string {
+	return s.ProjectId
+}
+
+// GetClaims returns the value of Claims.
+func (s *CreateOIDCRuleBody) GetClaims() CreateOIDCRuleBodyClaims {
+	return s.Claims
+}
+
+// GetLabel returns the value of Label.
+func (s *CreateOIDCRuleBody) GetLabel() OptString {
+	return s.Label
+}
+
+// SetIssuerId sets the value of IssuerId.
+func (s *CreateOIDCRuleBody) SetIssuerId(val string) {
+	s.IssuerId = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *CreateOIDCRuleBody) SetProjectId(val string) {
+	s.ProjectId = val
+}
+
+// SetClaims sets the value of Claims.
+func (s *CreateOIDCRuleBody) SetClaims(val CreateOIDCRuleBodyClaims) {
+	s.Claims = val
+}
+
+// SetLabel sets the value of Label.
+func (s *CreateOIDCRuleBody) SetLabel(val OptString) {
+	s.Label = val
+}
+
+type CreateOIDCRuleBodyClaims map[string]string
+
+func (s *CreateOIDCRuleBodyClaims) init() CreateOIDCRuleBodyClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
 // Ref: #/components/schemas/CreatePeerBody
 type CreatePeerBody struct {
 	// A URL to the JSON Schema for this object.
@@ -1774,9 +1892,9 @@ type CreateSandboxCredentialRequestBody struct {
 	// a route to that exact host and no host beneath it.
 	Hosts []string `json:"hosts"`
 	// Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][
-	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]` (ADR 26-10-27-880 §4),
-	// such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that
-	// does not parse refuses the request.
+	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]` (ADR 26-10-27-880 §4), such as `GET
+	// api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not
+	// parse refuses the request.
 	Routes []string `json:"routes"`
 	// Credential policy files naming the use part's routes (ADR 26-11-02-022 §2), exclusive with hosts
 	// and routes. The server resolves each document; a request over its limits, or with a document that
@@ -1902,7 +2020,7 @@ func (s *CreateSandboxCredentialRequestBody) SetSandboxId(val string) {
 }
 
 // Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or
-// harnessId (with optional args) to run a harness in terminal mode.
+// harnessId (with an optional prompt) to run a harness in terminal mode.
 // Ref: #/components/schemas/CreateSandboxExecRequest
 type CreateSandboxExecRequest struct {
 	// Command argv to execute in the sandbox. Mutually exclusive with harnessId and shell.
@@ -1919,8 +2037,10 @@ type CreateSandboxExecRequest struct {
 	// Harness CLI to start in terminal mode. Defaults to the sandbox configured harness when omitted.
 	// Mutually exclusive with command and shell.
 	HarnessId OptString `json:"harnessId"`
-	// Additional command arguments appended to the resolved harness command in terminal mode.
-	Args []string `json:"args"`
+	// The prompt the harness starts on, in terminal mode, as its first message. The terminal takes
+	// nothing else after its harness command; run a command with arguments as a plain exec instead.
+	// Mutually exclusive with command and shell.
+	Prompt OptString `json:"prompt"`
 	// Working directory for the exec process. Defaults to the sandbox's primary source directory. A
 	// leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
 	Workdir OptString `json:"workdir"`
@@ -1958,9 +2078,9 @@ func (s *CreateSandboxExecRequest) GetHarnessId() OptString {
 	return s.HarnessId
 }
 
-// GetArgs returns the value of Args.
-func (s *CreateSandboxExecRequest) GetArgs() []string {
-	return s.Args
+// GetPrompt returns the value of Prompt.
+func (s *CreateSandboxExecRequest) GetPrompt() OptString {
+	return s.Prompt
 }
 
 // GetWorkdir returns the value of Workdir.
@@ -2018,9 +2138,9 @@ func (s *CreateSandboxExecRequest) SetHarnessId(val OptString) {
 	s.HarnessId = val
 }
 
-// SetArgs sets the value of Args.
-func (s *CreateSandboxExecRequest) SetArgs(val []string) {
-	s.Args = val
+// SetPrompt sets the value of Prompt.
+func (s *CreateSandboxExecRequest) SetPrompt(val OptString) {
+	s.Prompt = val
 }
 
 // SetWorkdir sets the value of Workdir.
@@ -2186,7 +2306,8 @@ func (s *CreateSandboxProviderInstanceBody) SetType(val string) {
 	s.Type = val
 }
 
-// Grant sentinel use to the discobox addressed by the path, within the calling lead's delegation.
+// Grant use to the discobox addressed by the path, within the calling lead's delegation; the value
+// itself only when a person let that delegation pass the value on raw.
 // Ref: #/components/schemas/CreateSandboxSecretBindingBody
 type CreateSandboxSecretBindingBody struct {
 	// A URL to the JSON Schema for this object.
@@ -2196,9 +2317,9 @@ type CreateSandboxSecretBindingBody struct {
 	Delegate OptBool `json:"delegate"`
 	// Environment variable to deliver the credential's sentinel in; required with use.
 	EnvVar OptString `json:"envVar"`
-	// Reserved for a person; sandbox callers cannot hand the discobox the value itself: env in envVar,
-	// or file, the path of a file holding it in envVar. Needs use and a secret that allows raw. Absent
-	// is a sentinel.
+	// Hand the discobox the value itself: env in envVar, or file, the path of a file holding it in
+	// envVar. Needs use, a secret that allows raw, and a delegation the caller holds that passes the
+	// value on raw (delegateRaw). Absent is a sentinel.
 	Raw OptCreateSandboxSecretBindingBodyRaw `json:"raw"`
 	// Routes within the lead's delegation; omitted or empty inherits its effective limits.
 	Routes []SecretRouteInput `json:"routes"`
@@ -2291,9 +2412,9 @@ func (s *CreateSandboxSecretBindingBody) SetUse(val OptBool) {
 	s.Use = val
 }
 
-// Reserved for a person; sandbox callers cannot hand the discobox the value itself: env in envVar,
-// or file, the path of a file holding it in envVar. Needs use and a secret that allows raw. Absent
-// is a sentinel.
+// Hand the discobox the value itself: env in envVar, or file, the path of a file holding it in
+// envVar. Needs use, a secret that allows raw, and a delegation the caller holds that passes the
+// value on raw (delegateRaw). Absent is a sentinel.
 type CreateSandboxSecretBindingBodyRaw string
 
 const (
@@ -2431,6 +2552,9 @@ type CreateSecretBindingBody struct {
 	// Let a discobox the binding covers give the credential to the discoboxes it leads. Only a person
 	// binds with delegate.
 	Delegate OptBool `json:"delegate"`
+	// Let a discobox the binding covers hand the value itself on to the discoboxes it leads, whether or
+	// not it holds the value raw itself. Needs delegate and a secret that allows raw.
+	DelegateRaw OptBool `json:"delegateRaw"`
 	// Environment variable to deliver the credential's sentinel in; required with use.
 	EnvVar OptString `json:"envVar"`
 	// Hand the discobox the value itself (ADR 26-10-27-840): env in envVar, or file, the path of a file
@@ -2466,6 +2590,11 @@ func (s *CreateSecretBindingBody) GetSchema() OptURI {
 // GetDelegate returns the value of Delegate.
 func (s *CreateSecretBindingBody) GetDelegate() OptBool {
 	return s.Delegate
+}
+
+// GetDelegateRaw returns the value of DelegateRaw.
+func (s *CreateSecretBindingBody) GetDelegateRaw() OptBool {
+	return s.DelegateRaw
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -2521,6 +2650,11 @@ func (s *CreateSecretBindingBody) SetSchema(val OptURI) {
 // SetDelegate sets the value of Delegate.
 func (s *CreateSecretBindingBody) SetDelegate(val OptBool) {
 	s.Delegate = val
+}
+
+// SetDelegateRaw sets the value of DelegateRaw.
+func (s *CreateSecretBindingBody) SetDelegateRaw(val OptBool) {
+	s.DelegateRaw = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -2663,9 +2797,14 @@ func (s *CreateSecretBindingBodyTargetKind) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/CreateSecretBody
 type CreateSecretBody struct {
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1). Off by default.
+	// Let the value itself be bound raw to a discobox, by a person or by a lead under a delegation that
+	// passes it on raw. Off by default.
 	AllowRaw OptBool `json:"allowRaw"`
 	// Template the sentinels for this secret are minted from: literal text with {charset:length} tokens,
 	// such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62,
@@ -2682,9 +2821,9 @@ type CreateSecretBody struct {
 	// How long a value is good for after it is written, in seconds; 0 never goes stale. Token secrets
 	// only.
 	TtlSeconds OptInt64 `json:"ttlSeconds"`
-	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in
-	// must fall on an open one and on no blocked one, since a blocked route refuses every request it
-	// matches. `*` covers any host (ADR 26-10-27-939). Omitted or empty sends it nowhere.
+	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request carrying the
+	// credential must match a route in each required list. `*` covers any host (ADR 26-10-27-939).
+	// Omitted or empty sends it nowhere.
 	Routes OptNilSecretRouteInputArray `json:"routes"`
 	// When this value goes stale, for a value that knows its own lifetime; overrides ttlSeconds for this
 	// value only. Token secrets only, and only with a value.
@@ -2694,6 +2833,16 @@ type CreateSecretBody struct {
 	// Secret type.
 	Type  CreateSecretBodyType `json:"type"`
 	Value SecretValue          `json:"value"`
+}
+
+// GetAccount returns the value of Account.
+func (s *CreateSecretBody) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *CreateSecretBody) GetPlan() OptString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -2749,6 +2898,16 @@ func (s *CreateSecretBody) GetType() CreateSecretBodyType {
 // GetValue returns the value of Value.
 func (s *CreateSecretBody) GetValue() SecretValue {
 	return s.Value
+}
+
+// SetAccount sets the value of Account.
+func (s *CreateSecretBody) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *CreateSecretBody) SetPlan(val OptString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -2993,6 +3152,16 @@ func (s *DNSAuditQuery) SetType(val string) {
 type DeleteHarnessConfigNoContent struct{}
 
 func (*DeleteHarnessConfigNoContent) deleteHarnessConfigRes() {}
+
+// DeleteOidcIssuerNoContent is response for DeleteOidcIssuer operation.
+type DeleteOidcIssuerNoContent struct{}
+
+func (*DeleteOidcIssuerNoContent) deleteOidcIssuerRes() {}
+
+// DeleteOidcRuleNoContent is response for DeleteOidcRule operation.
+type DeleteOidcRuleNoContent struct{}
+
+func (*DeleteOidcRuleNoContent) deleteOidcRuleRes() {}
 
 // DeletePeerNoContent is response for DeletePeer operation.
 type DeletePeerNoContent struct{}
@@ -3332,6 +3501,8 @@ func (*ErrorModelStatusCode) completeSandboxSourcePushRes()             {}
 func (*ErrorModelStatusCode) createAPIAccessRequestRes()                {}
 func (*ErrorModelStatusCode) createAdoptionRequestRes()                 {}
 func (*ErrorModelStatusCode) createHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) createOidcIssuerRes()                      {}
+func (*ErrorModelStatusCode) createOidcRuleRes()                        {}
 func (*ErrorModelStatusCode) createPeerRes()                            {}
 func (*ErrorModelStatusCode) createPoolRes()                            {}
 func (*ErrorModelStatusCode) createProjectRes()                         {}
@@ -3345,6 +3516,8 @@ func (*ErrorModelStatusCode) createSandboxTrustRequestRes()             {}
 func (*ErrorModelStatusCode) createSecretBindingRes()                   {}
 func (*ErrorModelStatusCode) createSecretRes()                          {}
 func (*ErrorModelStatusCode) deleteHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) deleteOidcIssuerRes()                      {}
+func (*ErrorModelStatusCode) deleteOidcRuleRes()                        {}
 func (*ErrorModelStatusCode) deletePeerRes()                            {}
 func (*ErrorModelStatusCode) deletePoolRes()                            {}
 func (*ErrorModelStatusCode) deleteProjectGatewayRes()                  {}
@@ -3370,12 +3543,15 @@ func (*ErrorModelStatusCode) getJobRes()                                {}
 func (*ErrorModelStatusCode) getPoolAssetBlobRes()                      {}
 func (*ErrorModelStatusCode) getPoolAssetManifestRes()                  {}
 func (*ErrorModelStatusCode) getPoolRes()                               {}
+func (*ErrorModelStatusCode) getPoolSandboxRuntimeIntentRes()           {}
 func (*ErrorModelStatusCode) getProjectGatewayRes()                     {}
 func (*ErrorModelStatusCode) getProjectRes()                            {}
 func (*ErrorModelStatusCode) getSSHIngressRes()                         {}
 func (*ErrorModelStatusCode) getSandboxCredentialRequestRes()           {}
 func (*ErrorModelStatusCode) getSandboxProviderInstanceRes()            {}
 func (*ErrorModelStatusCode) getSandboxRes()                            {}
+func (*ErrorModelStatusCode) getSandboxSkillsRes()                      {}
+func (*ErrorModelStatusCode) getSandboxSourceResetRes()                 {}
 func (*ErrorModelStatusCode) getSandboxTrustRequestRes()                {}
 func (*ErrorModelStatusCode) getSecretBindingRes()                      {}
 func (*ErrorModelStatusCode) getSecretRequestRes()                      {}
@@ -3391,6 +3567,8 @@ func (*ErrorModelStatusCode) listDNSAuditRes()                          {}
 func (*ErrorModelStatusCode) listHTTPAuditRes()                         {}
 func (*ErrorModelStatusCode) listHarnessConfigsRes()                    {}
 func (*ErrorModelStatusCode) listJobsRes()                              {}
+func (*ErrorModelStatusCode) listOidcIssuersRes()                       {}
+func (*ErrorModelStatusCode) listOidcRulesRes()                         {}
 func (*ErrorModelStatusCode) listPeersRes()                             {}
 func (*ErrorModelStatusCode) listPoolHeldSandboxesRes()                 {}
 func (*ErrorModelStatusCode) listPoolHostTrustsRes()                    {}
@@ -3413,6 +3591,8 @@ func (*ErrorModelStatusCode) listSecretRequestsRes()                    {}
 func (*ErrorModelStatusCode) listSecretsRes()                           {}
 func (*ErrorModelStatusCode) listTrustRequestsRes()                     {}
 func (*ErrorModelStatusCode) mintSandboxAgentStatusTokensRes()          {}
+func (*ErrorModelStatusCode) mutateSandboxSkillsRes()                   {}
+func (*ErrorModelStatusCode) postSandboxSourceResetRes()                {}
 func (*ErrorModelStatusCode) pullSandboxSourceRes()                     {}
 func (*ErrorModelStatusCode) purgeSandboxRes()                          {}
 func (*ErrorModelStatusCode) putProjectGatewayRes()                     {}
@@ -3446,6 +3626,7 @@ func (*ErrorModelStatusCode) unarchiveSandboxRes()                      {}
 func (*ErrorModelStatusCode) unsetDefaultHarnessConfigRes()             {}
 func (*ErrorModelStatusCode) unsetDefaultPoolRes()                      {}
 func (*ErrorModelStatusCode) updateHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) updateOidcIssuerRes()                      {}
 func (*ErrorModelStatusCode) updatePoolRes()                            {}
 func (*ErrorModelStatusCode) updatePoolStatusRes()                      {}
 func (*ErrorModelStatusCode) updateProjectRes()                         {}
@@ -3535,6 +3716,7 @@ func (*ErrorResponseStatusCode) statSandboxFileRes()                    {}
 func (*ErrorResponseStatusCode) stopSandboxServiceRes()                 {}
 func (*ErrorResponseStatusCode) streamSandboxEventsRes()                {}
 func (*ErrorResponseStatusCode) streamSandboxExecResourcesRes()         {}
+func (*ErrorResponseStatusCode) streamSandboxProvisionLogsRes()         {}
 func (*ErrorResponseStatusCode) waitSandboxExecRes()                    {}
 func (*ErrorResponseStatusCode) writeSandboxFileRes()                   {}
 
@@ -3924,6 +4106,11 @@ func (s *GetPoolAssetManifestOKApplicationVndOciImageManifestV1JSONHeaders) SetR
 }
 
 func (*GetPoolAssetManifestOKApplicationVndOciImageManifestV1JSONHeaders) getPoolAssetManifestRes() {}
+
+// GetPoolSandboxRuntimeIntentNotModified is response for GetPoolSandboxRuntimeIntent operation.
+type GetPoolSandboxRuntimeIntentNotModified struct{}
+
+func (*GetPoolSandboxRuntimeIntentNotModified) getPoolSandboxRuntimeIntentRes() {}
 
 // Ref: #/components/schemas/GitSource
 type GitSource struct {
@@ -4423,6 +4610,7 @@ func (s *GitSourceWorkspaceMode) UnmarshalText(data []byte) error {
 // cannot alter the row.
 // Ref: #/components/schemas/HTTPAuditExchange
 type HTTPAuditExchange struct {
+	Usage OptHTTPAuditUsage `json:"usage"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// True when the proxy refused the request itself and never sent it -- by its destination policy, by
@@ -4472,6 +4660,11 @@ type HTTPAuditExchange struct {
 	UpgradeType OptString `json:"upgradeType"`
 	// Request URL, with any swapped query value left as its sentinel.
 	URL string `json:"url"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *HTTPAuditExchange) GetUsage() OptHTTPAuditUsage {
+	return s.Usage
 }
 
 // GetSchema returns the value of Schema.
@@ -4572,6 +4765,11 @@ func (s *HTTPAuditExchange) GetUpgradeType() OptString {
 // GetURL returns the value of URL.
 func (s *HTTPAuditExchange) GetURL() string {
 	return s.URL
+}
+
+// SetUsage sets the value of Usage.
+func (s *HTTPAuditExchange) SetUsage(val OptHTTPAuditUsage) {
+	s.Usage = val
 }
 
 // SetSchema sets the value of Schema.
@@ -4679,6 +4877,9 @@ func (s *HTTPAuditExchange) SetURL(val string) {
 // and the upgraded stream themselves stay on the pool and are read through the recording route.
 // Ref: #/components/schemas/HTTPAuditExchangeDetail
 type HTTPAuditExchangeDetail struct {
+	Usage OptHTTPAuditUsage `json:"usage"`
+	// The model responses a WebSocket connection carried, in the order they came.
+	Responses []HTTPAuditWebSocketResponse `json:"responses"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Header names the gateway removed, set, or added; their values are redacted from requestHeaders.
@@ -4783,6 +4984,16 @@ type HTTPAuditExchangeDetail struct {
 	URL string `json:"url"`
 	// When the recorder wrote the row, which is when it became readable.
 	WrittenAt OptDateTime `json:"writtenAt"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *HTTPAuditExchangeDetail) GetUsage() OptHTTPAuditUsage {
+	return s.Usage
+}
+
+// GetResponses returns the value of Responses.
+func (s *HTTPAuditExchangeDetail) GetResponses() []HTTPAuditWebSocketResponse {
+	return s.Responses
 }
 
 // GetSchema returns the value of Schema.
@@ -5013,6 +5224,16 @@ func (s *HTTPAuditExchangeDetail) GetURL() string {
 // GetWrittenAt returns the value of WrittenAt.
 func (s *HTTPAuditExchangeDetail) GetWrittenAt() OptDateTime {
 	return s.WrittenAt
+}
+
+// SetUsage sets the value of Usage.
+func (s *HTTPAuditExchangeDetail) SetUsage(val OptHTTPAuditUsage) {
+	s.Usage = val
+}
+
+// SetResponses sets the value of Responses.
+func (s *HTTPAuditExchangeDetail) SetResponses(val []HTTPAuditWebSocketResponse) {
+	s.Responses = val
 }
 
 // SetSchema sets the value of Schema.
@@ -5449,6 +5670,172 @@ func (s *HTTPAuditTunnel) SetUpstreamProxy(val OptString) {
 	s.UpstreamProxy = val
 }
 
+// The model response's tokens, read from its recording by the pool proxy, for an exchange on a route
+// a harness declared a usage format for. Absent for any other exchange. A WebSocket connection's own
+// row carries none: each response it carried is listed in its detail.
+// Ref: #/components/schemas/HTTPAuditUsage
+type HTTPAuditUsage struct {
+	// Pending (not read yet), recorded, none (the response carried no usage, or could not be read;
+	// reason says why), unavailable (its recording was reclaimed before it was read), or connection (a
+	// WebSocket connection's own row once its recording was read: no response itself, so never counted).
+	State string `json:"state"`
+	// The usage format the response was read in.
+	Format OptString `json:"format"`
+	// Why the response's usage could not be read.
+	Reason OptString `json:"reason"`
+	// The model the response names.
+	Model OptString `json:"model"`
+	// The response's own ID.
+	ResponseId OptString `json:"responseId"`
+	// Fresh input tokens, apart from cache reads and writes.
+	InputTokens      OptInt64 `json:"inputTokens"`
+	CacheReadTokens  OptInt64 `json:"cacheReadTokens"`
+	CacheWriteTokens OptInt64 `json:"cacheWriteTokens"`
+	OutputTokens     OptInt64 `json:"outputTokens"`
+	// The part of outputTokens the provider reports as reasoning, already counted in it.
+	ReasoningTokens OptInt64 `json:"reasoningTokens"`
+}
+
+// GetState returns the value of State.
+func (s *HTTPAuditUsage) GetState() string {
+	return s.State
+}
+
+// GetFormat returns the value of Format.
+func (s *HTTPAuditUsage) GetFormat() OptString {
+	return s.Format
+}
+
+// GetReason returns the value of Reason.
+func (s *HTTPAuditUsage) GetReason() OptString {
+	return s.Reason
+}
+
+// GetModel returns the value of Model.
+func (s *HTTPAuditUsage) GetModel() OptString {
+	return s.Model
+}
+
+// GetResponseId returns the value of ResponseId.
+func (s *HTTPAuditUsage) GetResponseId() OptString {
+	return s.ResponseId
+}
+
+// GetInputTokens returns the value of InputTokens.
+func (s *HTTPAuditUsage) GetInputTokens() OptInt64 {
+	return s.InputTokens
+}
+
+// GetCacheReadTokens returns the value of CacheReadTokens.
+func (s *HTTPAuditUsage) GetCacheReadTokens() OptInt64 {
+	return s.CacheReadTokens
+}
+
+// GetCacheWriteTokens returns the value of CacheWriteTokens.
+func (s *HTTPAuditUsage) GetCacheWriteTokens() OptInt64 {
+	return s.CacheWriteTokens
+}
+
+// GetOutputTokens returns the value of OutputTokens.
+func (s *HTTPAuditUsage) GetOutputTokens() OptInt64 {
+	return s.OutputTokens
+}
+
+// GetReasoningTokens returns the value of ReasoningTokens.
+func (s *HTTPAuditUsage) GetReasoningTokens() OptInt64 {
+	return s.ReasoningTokens
+}
+
+// SetState sets the value of State.
+func (s *HTTPAuditUsage) SetState(val string) {
+	s.State = val
+}
+
+// SetFormat sets the value of Format.
+func (s *HTTPAuditUsage) SetFormat(val OptString) {
+	s.Format = val
+}
+
+// SetReason sets the value of Reason.
+func (s *HTTPAuditUsage) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetModel sets the value of Model.
+func (s *HTTPAuditUsage) SetModel(val OptString) {
+	s.Model = val
+}
+
+// SetResponseId sets the value of ResponseId.
+func (s *HTTPAuditUsage) SetResponseId(val OptString) {
+	s.ResponseId = val
+}
+
+// SetInputTokens sets the value of InputTokens.
+func (s *HTTPAuditUsage) SetInputTokens(val OptInt64) {
+	s.InputTokens = val
+}
+
+// SetCacheReadTokens sets the value of CacheReadTokens.
+func (s *HTTPAuditUsage) SetCacheReadTokens(val OptInt64) {
+	s.CacheReadTokens = val
+}
+
+// SetCacheWriteTokens sets the value of CacheWriteTokens.
+func (s *HTTPAuditUsage) SetCacheWriteTokens(val OptInt64) {
+	s.CacheWriteTokens = val
+}
+
+// SetOutputTokens sets the value of OutputTokens.
+func (s *HTTPAuditUsage) SetOutputTokens(val OptInt64) {
+	s.OutputTokens = val
+}
+
+// SetReasoningTokens sets the value of ReasoningTokens.
+func (s *HTTPAuditUsage) SetReasoningTokens(val OptInt64) {
+	s.ReasoningTokens = val
+}
+
+// One model response a WebSocket connection carried, read from the message that ended it.
+// Ref: #/components/schemas/HTTPAuditWebSocketResponse
+type HTTPAuditWebSocketResponse struct {
+	// When the message was observed.
+	CreatedAt time.Time `json:"createdAt"`
+	// The message's position in the connection's recording.
+	Position int64          `json:"position"`
+	Usage    HTTPAuditUsage `json:"usage"`
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *HTTPAuditWebSocketResponse) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetPosition returns the value of Position.
+func (s *HTTPAuditWebSocketResponse) GetPosition() int64 {
+	return s.Position
+}
+
+// GetUsage returns the value of Usage.
+func (s *HTTPAuditWebSocketResponse) GetUsage() HTTPAuditUsage {
+	return s.Usage
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *HTTPAuditWebSocketResponse) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetPosition sets the value of Position.
+func (s *HTTPAuditWebSocketResponse) SetPosition(val int64) {
+	s.Position = val
+}
+
+// SetUsage sets the value of Usage.
+func (s *HTTPAuditWebSocketResponse) SetUsage(val HTTPAuditUsage) {
+	s.Usage = val
+}
+
 // Ref: #/components/schemas/HarnessCaptureCredentialPreview
 type HarnessCaptureCredentialPreview struct {
 	Account  OptString `json:"account"`
@@ -5801,37 +6188,22 @@ func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRout
 	return m
 }
 
-// A route a harness's captured secret is bound with, in SecretRoute's shape.
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/HarnessCaptureRoute
 type HarnessCaptureRoute struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool               `json:"blocked"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
+	// every port of it. An empty host list matches nowhere.
 	Hosts []string          `json:"hosts"`
 	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths []string `json:"paths"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *HarnessCaptureRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetGraphql returns the value of Graphql.
@@ -5857,11 +6229,6 @@ func (s *HarnessCaptureRoute) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *HarnessCaptureRoute) GetPaths() []string {
 	return s.Paths
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *HarnessCaptureRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetGraphql sets the value of Graphql.
@@ -6199,6 +6566,9 @@ type HarnessConfig struct {
 	// or its canonical one. Null when the bundle declares no list, and then nothing is checked; empty
 	// for a harness that publishes no hook, such as shell.
 	HookEvents OptNilHarnessHookEventArray `json:"hookEvents"`
+	// Routes on which the registered bundle's model traffic carries a provider's token usage,
+	// snapshotted from its label. A discobox on the harness has its model tokens counted on them.
+	ImageUsageRoutes OptNilUsageRouteArray `json:"imageUsageRoutes"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Supplementary OS groups (already present in the image, e.g. "docker") the sandbox user is added to
@@ -6312,6 +6682,11 @@ func (s *HarnessConfig) GetImageEgressHosts() OptNilStringArray {
 // GetHookEvents returns the value of HookEvents.
 func (s *HarnessConfig) GetHookEvents() OptNilHarnessHookEventArray {
 	return s.HookEvents
+}
+
+// GetImageUsageRoutes returns the value of ImageUsageRoutes.
+func (s *HarnessConfig) GetImageUsageRoutes() OptNilUsageRouteArray {
+	return s.ImageUsageRoutes
 }
 
 // GetSchema returns the value of Schema.
@@ -6472,6 +6847,11 @@ func (s *HarnessConfig) SetImageEgressHosts(val OptNilStringArray) {
 // SetHookEvents sets the value of HookEvents.
 func (s *HarnessConfig) SetHookEvents(val OptNilHarnessHookEventArray) {
 	s.HookEvents = val
+}
+
+// SetImageUsageRoutes sets the value of ImageUsageRoutes.
+func (s *HarnessConfig) SetImageUsageRoutes(val OptNilUsageRouteArray) {
+	s.ImageUsageRoutes = val
 }
 
 // SetSchema sets the value of Schema.
@@ -8629,6 +9009,40 @@ func (s *ListJobsBody) SetJobs(val []Job) {
 
 func (*ListJobsBody) listJobsRes() {}
 
+// Ref: #/components/schemas/ListOIDCIssuersBody
+type ListOIDCIssuersBody struct {
+	Items []OIDCIssuer `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *ListOIDCIssuersBody) GetItems() []OIDCIssuer {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *ListOIDCIssuersBody) SetItems(val []OIDCIssuer) {
+	s.Items = val
+}
+
+func (*ListOIDCIssuersBody) listOidcIssuersRes() {}
+
+// Ref: #/components/schemas/ListOIDCRulesBody
+type ListOIDCRulesBody struct {
+	Items []OIDCRule `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *ListOIDCRulesBody) GetItems() []OIDCRule {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *ListOIDCRulesBody) SetItems(val []OIDCRule) {
+	s.Items = val
+}
+
+func (*ListOIDCRulesBody) listOidcRulesRes() {}
+
 // Ref: #/components/schemas/ListPeersBody
 type ListPeersBody struct {
 	// A URL to the JSON Schema for this object.
@@ -8926,6 +9340,47 @@ func (s *ListSandboxesBody) SetSandboxes(val []Sandbox) {
 }
 
 func (*ListSandboxesBody) listSandboxesRes() {}
+
+type ListSandboxesView string
+
+const (
+	ListSandboxesViewFull    ListSandboxesView = "full"
+	ListSandboxesViewSummary ListSandboxesView = "summary"
+)
+
+// AllValues returns all ListSandboxesView values.
+func (ListSandboxesView) AllValues() []ListSandboxesView {
+	return []ListSandboxesView{
+		ListSandboxesViewFull,
+		ListSandboxesViewSummary,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ListSandboxesView) MarshalText() ([]byte, error) {
+	switch s {
+	case ListSandboxesViewFull:
+		return []byte(s), nil
+	case ListSandboxesViewSummary:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ListSandboxesView) UnmarshalText(data []byte) error {
+	switch ListSandboxesView(data) {
+	case ListSandboxesViewFull:
+		*s = ListSandboxesViewFull
+		return nil
+	case ListSandboxesViewSummary:
+		*s = ListSandboxesViewSummary
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/ListSecretBindingEventsBody
 type ListSecretBindingEventsBody struct {
@@ -9454,6 +9909,237 @@ func (s *MintSandboxAgentStatusTokensResponseBody) SetTokens(val []SandboxAgentS
 }
 
 func (*MintSandboxAgentStatusTokensResponseBody) mintSandboxAgentStatusTokensRes() {}
+
+// The tokens of one model's responses, summed as the pool proxy read them from what crossed the wire.
+// Ref: #/components/schemas/ModelTokenCounts
+type ModelTokenCounts struct {
+	// The model the responses name; empty for responses that named none.
+	Model string `json:"model"`
+	// Responses read, whether or not they carried tokens.
+	Requests int64 `json:"requests"`
+	// Fresh input tokens, apart from cache reads and writes.
+	InputTokens      int64 `json:"inputTokens"`
+	CacheReadTokens  int64 `json:"cacheReadTokens"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+	OutputTokens     int64 `json:"outputTokens"`
+	// The part of outputTokens the provider reports as reasoning, already counted in it.
+	ReasoningTokens int64 `json:"reasoningTokens"`
+}
+
+// GetModel returns the value of Model.
+func (s *ModelTokenCounts) GetModel() string {
+	return s.Model
+}
+
+// GetRequests returns the value of Requests.
+func (s *ModelTokenCounts) GetRequests() int64 {
+	return s.Requests
+}
+
+// GetInputTokens returns the value of InputTokens.
+func (s *ModelTokenCounts) GetInputTokens() int64 {
+	return s.InputTokens
+}
+
+// GetCacheReadTokens returns the value of CacheReadTokens.
+func (s *ModelTokenCounts) GetCacheReadTokens() int64 {
+	return s.CacheReadTokens
+}
+
+// GetCacheWriteTokens returns the value of CacheWriteTokens.
+func (s *ModelTokenCounts) GetCacheWriteTokens() int64 {
+	return s.CacheWriteTokens
+}
+
+// GetOutputTokens returns the value of OutputTokens.
+func (s *ModelTokenCounts) GetOutputTokens() int64 {
+	return s.OutputTokens
+}
+
+// GetReasoningTokens returns the value of ReasoningTokens.
+func (s *ModelTokenCounts) GetReasoningTokens() int64 {
+	return s.ReasoningTokens
+}
+
+// SetModel sets the value of Model.
+func (s *ModelTokenCounts) SetModel(val string) {
+	s.Model = val
+}
+
+// SetRequests sets the value of Requests.
+func (s *ModelTokenCounts) SetRequests(val int64) {
+	s.Requests = val
+}
+
+// SetInputTokens sets the value of InputTokens.
+func (s *ModelTokenCounts) SetInputTokens(val int64) {
+	s.InputTokens = val
+}
+
+// SetCacheReadTokens sets the value of CacheReadTokens.
+func (s *ModelTokenCounts) SetCacheReadTokens(val int64) {
+	s.CacheReadTokens = val
+}
+
+// SetCacheWriteTokens sets the value of CacheWriteTokens.
+func (s *ModelTokenCounts) SetCacheWriteTokens(val int64) {
+	s.CacheWriteTokens = val
+}
+
+// SetOutputTokens sets the value of OutputTokens.
+func (s *ModelTokenCounts) SetOutputTokens(val int64) {
+	s.OutputTokens = val
+}
+
+// SetReasoningTokens sets the value of ReasoningTokens.
+func (s *ModelTokenCounts) SetReasoningTokens(val int64) {
+	s.ReasoningTokens = val
+}
+
+// Ref: #/components/schemas/OIDCIssuer
+type OIDCIssuer struct {
+	ID         string    `json:"id"`
+	URL        string    `json:"url"`
+	Audience   string    `json:"audience"`
+	Algorithms []string  `json:"algorithms"`
+	Jwks       OptString `json:"jwks"`
+	Label      OptString `json:"label"`
+}
+
+// GetID returns the value of ID.
+func (s *OIDCIssuer) GetID() string {
+	return s.ID
+}
+
+// GetURL returns the value of URL.
+func (s *OIDCIssuer) GetURL() string {
+	return s.URL
+}
+
+// GetAudience returns the value of Audience.
+func (s *OIDCIssuer) GetAudience() string {
+	return s.Audience
+}
+
+// GetAlgorithms returns the value of Algorithms.
+func (s *OIDCIssuer) GetAlgorithms() []string {
+	return s.Algorithms
+}
+
+// GetJwks returns the value of Jwks.
+func (s *OIDCIssuer) GetJwks() OptString {
+	return s.Jwks
+}
+
+// GetLabel returns the value of Label.
+func (s *OIDCIssuer) GetLabel() OptString {
+	return s.Label
+}
+
+// SetID sets the value of ID.
+func (s *OIDCIssuer) SetID(val string) {
+	s.ID = val
+}
+
+// SetURL sets the value of URL.
+func (s *OIDCIssuer) SetURL(val string) {
+	s.URL = val
+}
+
+// SetAudience sets the value of Audience.
+func (s *OIDCIssuer) SetAudience(val string) {
+	s.Audience = val
+}
+
+// SetAlgorithms sets the value of Algorithms.
+func (s *OIDCIssuer) SetAlgorithms(val []string) {
+	s.Algorithms = val
+}
+
+// SetJwks sets the value of Jwks.
+func (s *OIDCIssuer) SetJwks(val OptString) {
+	s.Jwks = val
+}
+
+// SetLabel sets the value of Label.
+func (s *OIDCIssuer) SetLabel(val OptString) {
+	s.Label = val
+}
+
+func (*OIDCIssuer) createOidcIssuerRes() {}
+func (*OIDCIssuer) updateOidcIssuerRes() {}
+
+// Ref: #/components/schemas/OIDCRule
+type OIDCRule struct {
+	ID        string         `json:"id"`
+	IssuerId  string         `json:"issuerId"`
+	ProjectId string         `json:"projectId"`
+	Claims    OIDCRuleClaims `json:"claims"`
+	Label     OptString      `json:"label"`
+}
+
+// GetID returns the value of ID.
+func (s *OIDCRule) GetID() string {
+	return s.ID
+}
+
+// GetIssuerId returns the value of IssuerId.
+func (s *OIDCRule) GetIssuerId() string {
+	return s.IssuerId
+}
+
+// GetProjectId returns the value of ProjectId.
+func (s *OIDCRule) GetProjectId() string {
+	return s.ProjectId
+}
+
+// GetClaims returns the value of Claims.
+func (s *OIDCRule) GetClaims() OIDCRuleClaims {
+	return s.Claims
+}
+
+// GetLabel returns the value of Label.
+func (s *OIDCRule) GetLabel() OptString {
+	return s.Label
+}
+
+// SetID sets the value of ID.
+func (s *OIDCRule) SetID(val string) {
+	s.ID = val
+}
+
+// SetIssuerId sets the value of IssuerId.
+func (s *OIDCRule) SetIssuerId(val string) {
+	s.IssuerId = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *OIDCRule) SetProjectId(val string) {
+	s.ProjectId = val
+}
+
+// SetClaims sets the value of Claims.
+func (s *OIDCRule) SetClaims(val OIDCRuleClaims) {
+	s.Claims = val
+}
+
+// SetLabel sets the value of Label.
+func (s *OIDCRule) SetLabel(val OptString) {
+	s.Label = val
+}
+
+func (*OIDCRule) createOidcRuleRes() {}
+
+type OIDCRuleClaims map[string]string
+
+func (s *OIDCRuleClaims) init() OIDCRuleClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
 
 // One certificate a host presented to the pool's egress, as a person reads it to decide whether to
 // trust the host. Public material only.
@@ -10651,6 +11337,52 @@ func (o OptHTTPAuditTunnel) Or(d HTTPAuditTunnel) HTTPAuditTunnel {
 	return d
 }
 
+// NewOptHTTPAuditUsage returns new OptHTTPAuditUsage with value set to v.
+func NewOptHTTPAuditUsage(v HTTPAuditUsage) OptHTTPAuditUsage {
+	return OptHTTPAuditUsage{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptHTTPAuditUsage is optional HTTPAuditUsage.
+type OptHTTPAuditUsage struct {
+	Value HTTPAuditUsage
+	Set   bool
+}
+
+// IsSet returns true if OptHTTPAuditUsage was set.
+func (o OptHTTPAuditUsage) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptHTTPAuditUsage) Reset() {
+	var v HTTPAuditUsage
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptHTTPAuditUsage) SetTo(v HTTPAuditUsage) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptHTTPAuditUsage) Get() (v HTTPAuditUsage, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptHTTPAuditUsage) Or(d HTTPAuditUsage) HTTPAuditUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptHarnessCaptureFile returns new OptHarnessCaptureFile with value set to v.
 func NewOptHarnessCaptureFile(v HarnessCaptureFile) OptHarnessCaptureFile {
 	return OptHarnessCaptureFile{
@@ -11519,6 +12251,52 @@ func (o OptListHarnessHooksOrder) Get() (v ListHarnessHooksOrder, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptListHarnessHooksOrder) Or(d ListHarnessHooksOrder) ListHarnessHooksOrder {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptListSandboxesView returns new OptListSandboxesView with value set to v.
+func NewOptListSandboxesView(v ListSandboxesView) OptListSandboxesView {
+	return OptListSandboxesView{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptListSandboxesView is optional ListSandboxesView.
+type OptListSandboxesView struct {
+	Value ListSandboxesView
+	Set   bool
+}
+
+// IsSet returns true if OptListSandboxesView was set.
+func (o OptListSandboxesView) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptListSandboxesView) Reset() {
+	var v ListSandboxesView
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptListSandboxesView) SetTo(v ListSandboxesView) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptListSandboxesView) Get() (v ListSandboxesView, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptListSandboxesView) Or(d ListSandboxesView) ListSandboxesView {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -13204,6 +13982,69 @@ func (o OptNilSecretRouteInputArray) Or(d []SecretRouteInput) []SecretRouteInput
 	return d
 }
 
+// NewOptNilString returns new OptNilString with value set to v.
+func NewOptNilString(v string) OptNilString {
+	return OptNilString{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilString is optional nullable string.
+type OptNilString struct {
+	Value string
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilString was set.
+func (o OptNilString) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilString) Reset() {
+	var v string
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilString) SetTo(v string) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilString) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilString) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v string
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilString) Get() (v string, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilString) Or(d string) string {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptNilStringArray returns new OptNilStringArray with value set to v.
 func NewOptNilStringArray(v []string) OptNilStringArray {
 	return OptNilStringArray{
@@ -13261,6 +14102,69 @@ func (o OptNilStringArray) Get() (v []string, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilStringArray) Or(d []string) []string {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilUsageRouteArray returns new OptNilUsageRouteArray with value set to v.
+func NewOptNilUsageRouteArray(v []UsageRoute) OptNilUsageRouteArray {
+	return OptNilUsageRouteArray{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilUsageRouteArray is optional nullable []UsageRoute.
+type OptNilUsageRouteArray struct {
+	Value []UsageRoute
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilUsageRouteArray was set.
+func (o OptNilUsageRouteArray) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilUsageRouteArray) Reset() {
+	var v []UsageRoute
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilUsageRouteArray) SetTo(v []UsageRoute) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilUsageRouteArray) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilUsageRouteArray) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v []UsageRoute
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilUsageRouteArray) Get() (v []UsageRoute, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilUsageRouteArray) Or(d []UsageRoute) []UsageRoute {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -13405,6 +14309,52 @@ func (o OptPool) Or(d Pool) Pool {
 	return d
 }
 
+// NewOptPoolApplyFailure returns new OptPoolApplyFailure with value set to v.
+func NewOptPoolApplyFailure(v PoolApplyFailure) OptPoolApplyFailure {
+	return OptPoolApplyFailure{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolApplyFailure is optional PoolApplyFailure.
+type OptPoolApplyFailure struct {
+	Value PoolApplyFailure
+	Set   bool
+}
+
+// IsSet returns true if OptPoolApplyFailure was set.
+func (o OptPoolApplyFailure) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolApplyFailure) Reset() {
+	var v PoolApplyFailure
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolApplyFailure) SetTo(v PoolApplyFailure) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolApplyFailure) Get() (v PoolApplyFailure, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolApplyFailure) Or(d PoolApplyFailure) PoolApplyFailure {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolHealth returns new OptPoolHealth with value set to v.
 func NewOptPoolHealth(v PoolHealth) OptPoolHealth {
 	return OptPoolHealth{
@@ -13537,6 +14487,52 @@ func (o OptPoolHostCredentialKey) Get() (v PoolHostCredentialKey, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptPoolHostCredentialKey) Or(d PoolHostCredentialKey) PoolHostCredentialKey {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolHostMemoryPressure returns new OptPoolHostMemoryPressure with value set to v.
+func NewOptPoolHostMemoryPressure(v PoolHostMemoryPressure) OptPoolHostMemoryPressure {
+	return OptPoolHostMemoryPressure{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolHostMemoryPressure is optional PoolHostMemoryPressure.
+type OptPoolHostMemoryPressure struct {
+	Value PoolHostMemoryPressure
+	Set   bool
+}
+
+// IsSet returns true if OptPoolHostMemoryPressure was set.
+func (o OptPoolHostMemoryPressure) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolHostMemoryPressure) Reset() {
+	var v PoolHostMemoryPressure
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolHostMemoryPressure) SetTo(v PoolHostMemoryPressure) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolHostMemoryPressure) Get() (v PoolHostMemoryPressure, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolHostMemoryPressure) Or(d PoolHostMemoryPressure) PoolHostMemoryPressure {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -13997,6 +14993,98 @@ func (o OptPoolSandboxPullProgress) Get() (v PoolSandboxPullProgress, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptPoolSandboxPullProgress) Or(d PoolSandboxPullProgress) PoolSandboxPullProgress {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolSandboxRuntimeIntentSkills returns new OptPoolSandboxRuntimeIntentSkills with value set to v.
+func NewOptPoolSandboxRuntimeIntentSkills(v PoolSandboxRuntimeIntentSkills) OptPoolSandboxRuntimeIntentSkills {
+	return OptPoolSandboxRuntimeIntentSkills{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolSandboxRuntimeIntentSkills is optional PoolSandboxRuntimeIntentSkills.
+type OptPoolSandboxRuntimeIntentSkills struct {
+	Value PoolSandboxRuntimeIntentSkills
+	Set   bool
+}
+
+// IsSet returns true if OptPoolSandboxRuntimeIntentSkills was set.
+func (o OptPoolSandboxRuntimeIntentSkills) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolSandboxRuntimeIntentSkills) Reset() {
+	var v PoolSandboxRuntimeIntentSkills
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolSandboxRuntimeIntentSkills) SetTo(v PoolSandboxRuntimeIntentSkills) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolSandboxRuntimeIntentSkills) Get() (v PoolSandboxRuntimeIntentSkills, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolSandboxRuntimeIntentSkills) Or(d PoolSandboxRuntimeIntentSkills) PoolSandboxRuntimeIntentSkills {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolSandboxRuntimeIntentSourceResets returns new OptPoolSandboxRuntimeIntentSourceResets with value set to v.
+func NewOptPoolSandboxRuntimeIntentSourceResets(v PoolSandboxRuntimeIntentSourceResets) OptPoolSandboxRuntimeIntentSourceResets {
+	return OptPoolSandboxRuntimeIntentSourceResets{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolSandboxRuntimeIntentSourceResets is optional PoolSandboxRuntimeIntentSourceResets.
+type OptPoolSandboxRuntimeIntentSourceResets struct {
+	Value PoolSandboxRuntimeIntentSourceResets
+	Set   bool
+}
+
+// IsSet returns true if OptPoolSandboxRuntimeIntentSourceResets was set.
+func (o OptPoolSandboxRuntimeIntentSourceResets) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolSandboxRuntimeIntentSourceResets) Reset() {
+	var v PoolSandboxRuntimeIntentSourceResets
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolSandboxRuntimeIntentSourceResets) SetTo(v PoolSandboxRuntimeIntentSourceResets) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolSandboxRuntimeIntentSourceResets) Get() (v PoolSandboxRuntimeIntentSourceResets, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolSandboxRuntimeIntentSourceResets) Or(d PoolSandboxRuntimeIntentSourceResets) PoolSandboxRuntimeIntentSourceResets {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -14641,6 +15729,190 @@ func (o OptSandboxAgentStatusEntryStatus) Get() (v SandboxAgentStatusEntryStatus
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAgentStatusEntryStatus) Or(d SandboxAgentStatusEntryStatus) SandboxAgentStatusEntryStatus {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummary returns new OptSandboxAgentSummary with value set to v.
+func NewOptSandboxAgentSummary(v SandboxAgentSummary) OptSandboxAgentSummary {
+	return OptSandboxAgentSummary{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummary is optional SandboxAgentSummary.
+type OptSandboxAgentSummary struct {
+	Value SandboxAgentSummary
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummary was set.
+func (o OptSandboxAgentSummary) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummary) Reset() {
+	var v SandboxAgentSummary
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummary) SetTo(v SandboxAgentSummary) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummary) Get() (v SandboxAgentSummary, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummary) Or(d SandboxAgentSummary) SandboxAgentSummary {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryDiff returns new OptSandboxAgentSummaryDiff with value set to v.
+func NewOptSandboxAgentSummaryDiff(v SandboxAgentSummaryDiff) OptSandboxAgentSummaryDiff {
+	return OptSandboxAgentSummaryDiff{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryDiff is optional SandboxAgentSummaryDiff.
+type OptSandboxAgentSummaryDiff struct {
+	Value SandboxAgentSummaryDiff
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryDiff was set.
+func (o OptSandboxAgentSummaryDiff) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryDiff) Reset() {
+	var v SandboxAgentSummaryDiff
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryDiff) SetTo(v SandboxAgentSummaryDiff) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryDiff) Get() (v SandboxAgentSummaryDiff, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryDiff) Or(d SandboxAgentSummaryDiff) SandboxAgentSummaryDiff {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryGit returns new OptSandboxAgentSummaryGit with value set to v.
+func NewOptSandboxAgentSummaryGit(v SandboxAgentSummaryGit) OptSandboxAgentSummaryGit {
+	return OptSandboxAgentSummaryGit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryGit is optional SandboxAgentSummaryGit.
+type OptSandboxAgentSummaryGit struct {
+	Value SandboxAgentSummaryGit
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryGit was set.
+func (o OptSandboxAgentSummaryGit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryGit) Reset() {
+	var v SandboxAgentSummaryGit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryGit) SetTo(v SandboxAgentSummaryGit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryGit) Get() (v SandboxAgentSummaryGit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryGit) Or(d SandboxAgentSummaryGit) SandboxAgentSummaryGit {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryProgram returns new OptSandboxAgentSummaryProgram with value set to v.
+func NewOptSandboxAgentSummaryProgram(v SandboxAgentSummaryProgram) OptSandboxAgentSummaryProgram {
+	return OptSandboxAgentSummaryProgram{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryProgram is optional SandboxAgentSummaryProgram.
+type OptSandboxAgentSummaryProgram struct {
+	Value SandboxAgentSummaryProgram
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryProgram was set.
+func (o OptSandboxAgentSummaryProgram) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryProgram) Reset() {
+	var v SandboxAgentSummaryProgram
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryProgram) SetTo(v SandboxAgentSummaryProgram) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryProgram) Get() (v SandboxAgentSummaryProgram, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryProgram) Or(d SandboxAgentSummaryProgram) SandboxAgentSummaryProgram {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -15705,6 +16977,98 @@ func (o OptSandboxExecWaitProgramStateKind) Or(d SandboxExecWaitProgramStateKind
 	return d
 }
 
+// NewOptSandboxFollowedSkills returns new OptSandboxFollowedSkills with value set to v.
+func NewOptSandboxFollowedSkills(v SandboxFollowedSkills) OptSandboxFollowedSkills {
+	return OptSandboxFollowedSkills{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxFollowedSkills is optional SandboxFollowedSkills.
+type OptSandboxFollowedSkills struct {
+	Value SandboxFollowedSkills
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxFollowedSkills was set.
+func (o OptSandboxFollowedSkills) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxFollowedSkills) Reset() {
+	var v SandboxFollowedSkills
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxFollowedSkills) SetTo(v SandboxFollowedSkills) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxFollowedSkills) Get() (v SandboxFollowedSkills, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxFollowedSkills) Or(d SandboxFollowedSkills) SandboxFollowedSkills {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxFollowedSkillsSkills returns new OptSandboxFollowedSkillsSkills with value set to v.
+func NewOptSandboxFollowedSkillsSkills(v SandboxFollowedSkillsSkills) OptSandboxFollowedSkillsSkills {
+	return OptSandboxFollowedSkillsSkills{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxFollowedSkillsSkills is optional SandboxFollowedSkillsSkills.
+type OptSandboxFollowedSkillsSkills struct {
+	Value SandboxFollowedSkillsSkills
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxFollowedSkillsSkills was set.
+func (o OptSandboxFollowedSkillsSkills) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxFollowedSkillsSkills) Reset() {
+	var v SandboxFollowedSkillsSkills
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxFollowedSkillsSkills) SetTo(v SandboxFollowedSkillsSkills) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxFollowedSkillsSkills) Get() (v SandboxFollowedSkillsSkills, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxFollowedSkillsSkills) Or(d SandboxFollowedSkillsSkills) SandboxFollowedSkillsSkills {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxGitIdentity returns new OptSandboxGitIdentity with value set to v.
 func NewOptSandboxGitIdentity(v SandboxGitIdentity) OptSandboxGitIdentity {
 	return OptSandboxGitIdentity{
@@ -15929,6 +17293,98 @@ func (o OptSandboxMetaTags) Get() (v SandboxMetaTags, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxMetaTags) Or(d SandboxMetaTags) SandboxMetaTags {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxModelUsage returns new OptSandboxModelUsage with value set to v.
+func NewOptSandboxModelUsage(v SandboxModelUsage) OptSandboxModelUsage {
+	return OptSandboxModelUsage{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxModelUsage is optional SandboxModelUsage.
+type OptSandboxModelUsage struct {
+	Value SandboxModelUsage
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxModelUsage was set.
+func (o OptSandboxModelUsage) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxModelUsage) Reset() {
+	var v SandboxModelUsage
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxModelUsage) SetTo(v SandboxModelUsage) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxModelUsage) Get() (v SandboxModelUsage, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxModelUsage) Or(d SandboxModelUsage) SandboxModelUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxModelUsageReport returns new OptSandboxModelUsageReport with value set to v.
+func NewOptSandboxModelUsageReport(v SandboxModelUsageReport) OptSandboxModelUsageReport {
+	return OptSandboxModelUsageReport{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxModelUsageReport is optional SandboxModelUsageReport.
+type OptSandboxModelUsageReport struct {
+	Value SandboxModelUsageReport
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxModelUsageReport was set.
+func (o OptSandboxModelUsageReport) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxModelUsageReport) Reset() {
+	var v SandboxModelUsageReport
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxModelUsageReport) SetTo(v SandboxModelUsageReport) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxModelUsageReport) Get() (v SandboxModelUsageReport, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxModelUsageReport) Or(d SandboxModelUsageReport) SandboxModelUsageReport {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -16533,6 +17989,236 @@ func (o OptSandboxServicePortProtocol) Or(d SandboxServicePortProtocol) SandboxS
 	return d
 }
 
+// NewOptSandboxSkillMutationSkills returns new OptSandboxSkillMutationSkills with value set to v.
+func NewOptSandboxSkillMutationSkills(v SandboxSkillMutationSkills) OptSandboxSkillMutationSkills {
+	return OptSandboxSkillMutationSkills{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSkillMutationSkills is optional SandboxSkillMutationSkills.
+type OptSandboxSkillMutationSkills struct {
+	Value SandboxSkillMutationSkills
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSkillMutationSkills was set.
+func (o OptSandboxSkillMutationSkills) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSkillMutationSkills) Reset() {
+	var v SandboxSkillMutationSkills
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSkillMutationSkills) SetTo(v SandboxSkillMutationSkills) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSkillMutationSkills) Get() (v SandboxSkillMutationSkills, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSkillMutationSkills) Or(d SandboxSkillMutationSkills) SandboxSkillMutationSkills {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxSkillOrigin returns new OptSandboxSkillOrigin with value set to v.
+func NewOptSandboxSkillOrigin(v SandboxSkillOrigin) OptSandboxSkillOrigin {
+	return OptSandboxSkillOrigin{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSkillOrigin is optional SandboxSkillOrigin.
+type OptSandboxSkillOrigin struct {
+	Value SandboxSkillOrigin
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSkillOrigin was set.
+func (o OptSandboxSkillOrigin) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSkillOrigin) Reset() {
+	var v SandboxSkillOrigin
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSkillOrigin) SetTo(v SandboxSkillOrigin) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSkillOrigin) Get() (v SandboxSkillOrigin, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSkillOrigin) Or(d SandboxSkillOrigin) SandboxSkillOrigin {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxSkillsInventoryDesired returns new OptSandboxSkillsInventoryDesired with value set to v.
+func NewOptSandboxSkillsInventoryDesired(v SandboxSkillsInventoryDesired) OptSandboxSkillsInventoryDesired {
+	return OptSandboxSkillsInventoryDesired{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSkillsInventoryDesired is optional SandboxSkillsInventoryDesired.
+type OptSandboxSkillsInventoryDesired struct {
+	Value SandboxSkillsInventoryDesired
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSkillsInventoryDesired was set.
+func (o OptSandboxSkillsInventoryDesired) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSkillsInventoryDesired) Reset() {
+	var v SandboxSkillsInventoryDesired
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSkillsInventoryDesired) SetTo(v SandboxSkillsInventoryDesired) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSkillsInventoryDesired) Get() (v SandboxSkillsInventoryDesired, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSkillsInventoryDesired) Or(d SandboxSkillsInventoryDesired) SandboxSkillsInventoryDesired {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxSkillsInventoryInstalled returns new OptSandboxSkillsInventoryInstalled with value set to v.
+func NewOptSandboxSkillsInventoryInstalled(v SandboxSkillsInventoryInstalled) OptSandboxSkillsInventoryInstalled {
+	return OptSandboxSkillsInventoryInstalled{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSkillsInventoryInstalled is optional SandboxSkillsInventoryInstalled.
+type OptSandboxSkillsInventoryInstalled struct {
+	Value SandboxSkillsInventoryInstalled
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSkillsInventoryInstalled was set.
+func (o OptSandboxSkillsInventoryInstalled) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSkillsInventoryInstalled) Reset() {
+	var v SandboxSkillsInventoryInstalled
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSkillsInventoryInstalled) SetTo(v SandboxSkillsInventoryInstalled) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSkillsInventoryInstalled) Get() (v SandboxSkillsInventoryInstalled, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSkillsInventoryInstalled) Or(d SandboxSkillsInventoryInstalled) SandboxSkillsInventoryInstalled {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxSkillsInventorySources returns new OptSandboxSkillsInventorySources with value set to v.
+func NewOptSandboxSkillsInventorySources(v SandboxSkillsInventorySources) OptSandboxSkillsInventorySources {
+	return OptSandboxSkillsInventorySources{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSkillsInventorySources is optional SandboxSkillsInventorySources.
+type OptSandboxSkillsInventorySources struct {
+	Value SandboxSkillsInventorySources
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSkillsInventorySources was set.
+func (o OptSandboxSkillsInventorySources) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSkillsInventorySources) Reset() {
+	var v SandboxSkillsInventorySources
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSkillsInventorySources) SetTo(v SandboxSkillsInventorySources) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSkillsInventorySources) Get() (v SandboxSkillsInventorySources, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSkillsInventorySources) Or(d SandboxSkillsInventorySources) SandboxSkillsInventorySources {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxStartedFrom returns new OptSandboxStartedFrom with value set to v.
 func NewOptSandboxStartedFrom(v SandboxStartedFrom) OptSandboxStartedFrom {
 	return OptSandboxStartedFrom{
@@ -16619,6 +18305,98 @@ func (o OptSandboxStorageUsage) Get() (v SandboxStorageUsage, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxStorageUsage) Or(d SandboxStorageUsage) SandboxStorageUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxTaskUsage returns new OptSandboxTaskUsage with value set to v.
+func NewOptSandboxTaskUsage(v SandboxTaskUsage) OptSandboxTaskUsage {
+	return OptSandboxTaskUsage{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxTaskUsage is optional SandboxTaskUsage.
+type OptSandboxTaskUsage struct {
+	Value SandboxTaskUsage
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxTaskUsage was set.
+func (o OptSandboxTaskUsage) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxTaskUsage) Reset() {
+	var v SandboxTaskUsage
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxTaskUsage) SetTo(v SandboxTaskUsage) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxTaskUsage) Get() (v SandboxTaskUsage, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxTaskUsage) Or(d SandboxTaskUsage) SandboxTaskUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxTaskUsageReport returns new OptSandboxTaskUsageReport with value set to v.
+func NewOptSandboxTaskUsageReport(v SandboxTaskUsageReport) OptSandboxTaskUsageReport {
+	return OptSandboxTaskUsageReport{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxTaskUsageReport is optional SandboxTaskUsageReport.
+type OptSandboxTaskUsageReport struct {
+	Value SandboxTaskUsageReport
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxTaskUsageReport was set.
+func (o OptSandboxTaskUsageReport) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxTaskUsageReport) Reset() {
+	var v SandboxTaskUsageReport
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxTaskUsageReport) SetTo(v SandboxTaskUsageReport) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxTaskUsageReport) Get() (v SandboxTaskUsageReport, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxTaskUsageReport) Or(d SandboxTaskUsageReport) SandboxTaskUsageReport {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -16947,6 +18725,52 @@ func (o OptSecretGrantReceipt) Or(d SecretGrantReceipt) SecretGrantReceipt {
 	return d
 }
 
+// NewOptSecretGrantReceiptRaw returns new OptSecretGrantReceiptRaw with value set to v.
+func NewOptSecretGrantReceiptRaw(v SecretGrantReceiptRaw) OptSecretGrantReceiptRaw {
+	return OptSecretGrantReceiptRaw{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretGrantReceiptRaw is optional SecretGrantReceiptRaw.
+type OptSecretGrantReceiptRaw struct {
+	Value SecretGrantReceiptRaw
+	Set   bool
+}
+
+// IsSet returns true if OptSecretGrantReceiptRaw was set.
+func (o OptSecretGrantReceiptRaw) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretGrantReceiptRaw) Reset() {
+	var v SecretGrantReceiptRaw
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretGrantReceiptRaw) SetTo(v SecretGrantReceiptRaw) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretGrantReceiptRaw) Get() (v SecretGrantReceiptRaw, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretGrantReceiptRaw) Or(d SecretGrantReceiptRaw) SecretGrantReceiptRaw {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSecretOAuth returns new OptSecretOAuth with value set to v.
 func NewOptSecretOAuth(v SecretOAuth) OptSecretOAuth {
 	return OptSecretOAuth{
@@ -16987,6 +18811,52 @@ func (o OptSecretOAuth) Get() (v SecretOAuth, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSecretOAuth) Or(d SecretOAuth) SecretOAuth {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSecretPlan returns new OptSecretPlan with value set to v.
+func NewOptSecretPlan(v SecretPlan) OptSecretPlan {
+	return OptSecretPlan{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretPlan is optional SecretPlan.
+type OptSecretPlan struct {
+	Value SecretPlan
+	Set   bool
+}
+
+// IsSet returns true if OptSecretPlan was set.
+func (o OptSecretPlan) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretPlan) Reset() {
+	var v SecretPlan
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretPlan) SetTo(v SecretPlan) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretPlan) Get() (v SecretPlan, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretPlan) Or(d SecretPlan) SecretPlan {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -18529,6 +20399,59 @@ func (s *Peer) SetUpdatedAt(val time.Time) {
 
 func (*Peer) createPeerRes() {}
 
+// One window of a subscription plan, as a response on its login reported it.
+// Ref: #/components/schemas/PlanWindow
+type PlanWindow struct {
+	// The window, as the provider names it, such as 5h or 7d.
+	Name string `json:"name"`
+	// The share of the window used, from 0 to 1.
+	Utilization float64 `json:"utilization"`
+	// When the window resets.
+	ResetsAt OptDateTime `json:"resetsAt"`
+	// The provider's status for the window, such as allowed.
+	Status OptString `json:"status"`
+}
+
+// GetName returns the value of Name.
+func (s *PlanWindow) GetName() string {
+	return s.Name
+}
+
+// GetUtilization returns the value of Utilization.
+func (s *PlanWindow) GetUtilization() float64 {
+	return s.Utilization
+}
+
+// GetResetsAt returns the value of ResetsAt.
+func (s *PlanWindow) GetResetsAt() OptDateTime {
+	return s.ResetsAt
+}
+
+// GetStatus returns the value of Status.
+func (s *PlanWindow) GetStatus() OptString {
+	return s.Status
+}
+
+// SetName sets the value of Name.
+func (s *PlanWindow) SetName(val string) {
+	s.Name = val
+}
+
+// SetUtilization sets the value of Utilization.
+func (s *PlanWindow) SetUtilization(val float64) {
+	s.Utilization = val
+}
+
+// SetResetsAt sets the value of ResetsAt.
+func (s *PlanWindow) SetResetsAt(val OptDateTime) {
+	s.ResetsAt = val
+}
+
+// SetStatus sets the value of Status.
+func (s *PlanWindow) SetStatus(val OptString) {
+	s.Status = val
+}
+
 // Ref: #/components/schemas/Pool
 type Pool struct {
 	// Configured override with proxy credentials omitted.
@@ -18637,6 +20560,7 @@ type Pool struct {
 	Degraded          bool                     `json:"degraded"`
 	HostCredential    OptPoolHostCredential    `json:"hostCredential"`
 	LastRestart       OptPoolRestart           `json:"lastRestart"`
+	ApplyFailure      OptPoolApplyFailure      `json:"applyFailure"`
 	ProvisionProgress OptPoolProvisionProgress `json:"provisionProgress"`
 	// When provisionProgress was observed.
 	ProvisionProgressAt OptDateTime `json:"provisionProgressAt"`
@@ -18646,6 +20570,10 @@ type Pool struct {
 	AvailableMemoryBytes int64 `json:"availableMemoryBytes"`
 	// Agent-reported available storage capacity in bytes.
 	AvailableStorageBytes int64 `json:"availableStorageBytes"`
+	// Present while the machine running the pool's VM, which is the server's own, is critically short of
+	// memory, so the pool's boxes may stall and its VM restart. Only a pool whose provider runs its VM
+	// on the server's machine carries it; it clears about a minute after the shortage ends.
+	HostMemoryPressure OptPoolHostMemoryPressure `json:"hostMemoryPressure"`
 	// Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent
 	// checked of its own host is healthConditions.
 	Conditions jx.Raw `json:"conditions"`
@@ -18832,6 +20760,11 @@ func (s *Pool) GetLastRestart() OptPoolRestart {
 	return s.LastRestart
 }
 
+// GetApplyFailure returns the value of ApplyFailure.
+func (s *Pool) GetApplyFailure() OptPoolApplyFailure {
+	return s.ApplyFailure
+}
+
 // GetProvisionProgress returns the value of ProvisionProgress.
 func (s *Pool) GetProvisionProgress() OptPoolProvisionProgress {
 	return s.ProvisionProgress
@@ -18855,6 +20788,11 @@ func (s *Pool) GetAvailableMemoryBytes() int64 {
 // GetAvailableStorageBytes returns the value of AvailableStorageBytes.
 func (s *Pool) GetAvailableStorageBytes() int64 {
 	return s.AvailableStorageBytes
+}
+
+// GetHostMemoryPressure returns the value of HostMemoryPressure.
+func (s *Pool) GetHostMemoryPressure() OptPoolHostMemoryPressure {
+	return s.HostMemoryPressure
 }
 
 // GetConditions returns the value of Conditions.
@@ -19077,6 +21015,11 @@ func (s *Pool) SetLastRestart(val OptPoolRestart) {
 	s.LastRestart = val
 }
 
+// SetApplyFailure sets the value of ApplyFailure.
+func (s *Pool) SetApplyFailure(val OptPoolApplyFailure) {
+	s.ApplyFailure = val
+}
+
 // SetProvisionProgress sets the value of ProvisionProgress.
 func (s *Pool) SetProvisionProgress(val OptPoolProvisionProgress) {
 	s.ProvisionProgress = val
@@ -19100,6 +21043,11 @@ func (s *Pool) SetAvailableMemoryBytes(val int64) {
 // SetAvailableStorageBytes sets the value of AvailableStorageBytes.
 func (s *Pool) SetAvailableStorageBytes(val int64) {
 	s.AvailableStorageBytes = val
+}
+
+// SetHostMemoryPressure sets the value of HostMemoryPressure.
+func (s *Pool) SetHostMemoryPressure(val OptPoolHostMemoryPressure) {
+	s.HostMemoryPressure = val
 }
 
 // SetConditions sets the value of Conditions.
@@ -19182,6 +21130,98 @@ func (*Pool) getPoolRes()          {}
 func (*Pool) reconcilePoolRes()    {}
 func (*Pool) updatePoolRes()       {}
 func (*Pool) updatePoolStatusRes() {}
+
+// An update of the pool's box in place that has failed on every reconcile since it
+// began: its moved bundles, or its settings, did not apply. The pool keeps running
+// what it last provisioned, and stays in placement; the next reconcile tries again.
+// Absent once one applies. A failure the pool's host caused (hostSince) has the pool
+// repaired.
+// Ref: #/components/schemas/PoolApplyFailure
+type PoolApplyFailure struct {
+	// When the first reconcile of the run failed.
+	Since time.Time `json:"since"`
+	// How many reconciles in a row failed.
+	Failures int `json:"failures"`
+	// Why the latest reconcile failed, as the server observed it.
+	Reason string `json:"reason"`
+	// While the latest failure is the pool host's own (a filesystem in its box refused the
+	// box's own files), since when the failures have been. Such a pool is repaired.
+	HostSince OptDateTime `json:"hostSince"`
+	// When the pool was last repaired while this failure stood.
+	RepairedAt      OptDateTime `json:"repairedAt"`
+	AdditionalProps PoolApplyFailureAdditional
+}
+
+// GetSince returns the value of Since.
+func (s *PoolApplyFailure) GetSince() time.Time {
+	return s.Since
+}
+
+// GetFailures returns the value of Failures.
+func (s *PoolApplyFailure) GetFailures() int {
+	return s.Failures
+}
+
+// GetReason returns the value of Reason.
+func (s *PoolApplyFailure) GetReason() string {
+	return s.Reason
+}
+
+// GetHostSince returns the value of HostSince.
+func (s *PoolApplyFailure) GetHostSince() OptDateTime {
+	return s.HostSince
+}
+
+// GetRepairedAt returns the value of RepairedAt.
+func (s *PoolApplyFailure) GetRepairedAt() OptDateTime {
+	return s.RepairedAt
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolApplyFailure) GetAdditionalProps() PoolApplyFailureAdditional {
+	return s.AdditionalProps
+}
+
+// SetSince sets the value of Since.
+func (s *PoolApplyFailure) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetFailures sets the value of Failures.
+func (s *PoolApplyFailure) SetFailures(val int) {
+	s.Failures = val
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolApplyFailure) SetReason(val string) {
+	s.Reason = val
+}
+
+// SetHostSince sets the value of HostSince.
+func (s *PoolApplyFailure) SetHostSince(val OptDateTime) {
+	s.HostSince = val
+}
+
+// SetRepairedAt sets the value of RepairedAt.
+func (s *PoolApplyFailure) SetRepairedAt(val OptDateTime) {
+	s.RepairedAt = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolApplyFailure) SetAdditionalProps(val PoolApplyFailureAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolApplyFailureAdditional map[string]jx.Raw
+
+func (s *PoolApplyFailureAdditional) init() PoolApplyFailureAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
 
 // What the pool's own services cost: the pool agent, the shared BuildKit
 // builder, the pool registry and the proxy, measured from the pool container's
@@ -19457,11 +21497,14 @@ func (s *PoolHealth) UnmarshalText(data []byte) error {
 // Ref: #/components/schemas/PoolHealthCondition
 type PoolHealthCondition struct {
 	// What was checked: disk, the free space on the disk the pool's data is on, which holds the pool
-	// unschedulable while nearly full; or host, whether the host can write its disk, which fails the
-	// pool and has it repaired.
+	// unschedulable while nearly full; host, whether the host can write its disk, which fails the pool
+	// and has it repaired; or gitCache, whether the pool's Git cache keeps its refs packed, which
+	// reports the pool impaired while it keeps failing to and still lets it take sandboxes.
 	Type string `json:"type"`
 	// Ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for
-	// a nearly full disk; or failed, for a host that cannot write.
+	// a nearly full disk; failed, for a host that cannot write; or impaired, for a part of the pool
+	// working worse than it should, such as a Git cache that keeps failing to pack, which does not keep
+	// the pool from scheduling either.
 	Status string `json:"status"`
 	// What is wrong, in words for a person. Set on a condition that is not ok.
 	Message OptString `json:"message"`
@@ -19674,6 +21717,59 @@ func (s *PoolHostCredentialKey) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// The server's machine critically short of memory while a pool's VM runs on it.
+// Ref: #/components/schemas/PoolHostMemoryPressure
+type PoolHostMemoryPressure struct {
+	// The machine's latest figures, for a person, each whole and joined by "; " - such as how much
+	// memory is available, and how much swap is in use - so a client short of room can drop whole
+	// figures from the end rather than cut one.
+	Reason string `json:"reason"`
+	// When the shortage was first seen.
+	Since           time.Time `json:"since"`
+	AdditionalProps PoolHostMemoryPressureAdditional
+}
+
+// GetReason returns the value of Reason.
+func (s *PoolHostMemoryPressure) GetReason() string {
+	return s.Reason
+}
+
+// GetSince returns the value of Since.
+func (s *PoolHostMemoryPressure) GetSince() time.Time {
+	return s.Since
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolHostMemoryPressure) GetAdditionalProps() PoolHostMemoryPressureAdditional {
+	return s.AdditionalProps
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolHostMemoryPressure) SetReason(val string) {
+	s.Reason = val
+}
+
+// SetSince sets the value of Since.
+func (s *PoolHostMemoryPressure) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolHostMemoryPressure) SetAdditionalProps(val PoolHostMemoryPressureAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolHostMemoryPressureAdditional map[string]jx.Raw
+
+func (s *PoolHostMemoryPressureAdditional) init() PoolHostMemoryPressureAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // The size of a pool's own machine, made at or asked.
@@ -20650,6 +22746,7 @@ const (
 	PoolSandboxProvisionPhaseCreatingContainer   PoolSandboxProvisionPhase = "creating_container"
 	PoolSandboxProvisionPhaseStartingContainer   PoolSandboxProvisionPhase = "starting_container"
 	PoolSandboxProvisionPhaseWaitingForAgent     PoolSandboxProvisionPhase = "waiting_for_agent"
+	PoolSandboxProvisionPhaseWaitingForSnapshot  PoolSandboxProvisionPhase = "waiting_for_snapshot"
 )
 
 // AllValues returns all PoolSandboxProvisionPhase values.
@@ -20662,6 +22759,7 @@ func (PoolSandboxProvisionPhase) AllValues() []PoolSandboxProvisionPhase {
 		PoolSandboxProvisionPhaseCreatingContainer,
 		PoolSandboxProvisionPhaseStartingContainer,
 		PoolSandboxProvisionPhaseWaitingForAgent,
+		PoolSandboxProvisionPhaseWaitingForSnapshot,
 	}
 }
 
@@ -20681,6 +22779,8 @@ func (s PoolSandboxProvisionPhase) MarshalText() ([]byte, error) {
 	case PoolSandboxProvisionPhaseStartingContainer:
 		return []byte(s), nil
 	case PoolSandboxProvisionPhaseWaitingForAgent:
+		return []byte(s), nil
+	case PoolSandboxProvisionPhaseWaitingForSnapshot:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -20710,6 +22810,9 @@ func (s *PoolSandboxProvisionPhase) UnmarshalText(data []byte) error {
 		return nil
 	case PoolSandboxProvisionPhaseWaitingForAgent:
 		*s = PoolSandboxProvisionPhaseWaitingForAgent
+		return nil
+	case PoolSandboxProvisionPhaseWaitingForSnapshot:
+		*s = PoolSandboxProvisionPhaseWaitingForSnapshot
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -20795,6 +22898,67 @@ func (s *PoolSandboxPullProgress) SetTotal(val OptInt64) {
 	s.Total = val
 }
 
+// Ref: #/components/schemas/PoolSandboxRuntimeIntent
+type PoolSandboxRuntimeIntent struct {
+	Revision     int64                                   `json:"revision"`
+	Skills       OptPoolSandboxRuntimeIntentSkills       `json:"skills"`
+	SourceResets OptPoolSandboxRuntimeIntentSourceResets `json:"sourceResets"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *PoolSandboxRuntimeIntent) GetRevision() int64 {
+	return s.Revision
+}
+
+// GetSkills returns the value of Skills.
+func (s *PoolSandboxRuntimeIntent) GetSkills() OptPoolSandboxRuntimeIntentSkills {
+	return s.Skills
+}
+
+// GetSourceResets returns the value of SourceResets.
+func (s *PoolSandboxRuntimeIntent) GetSourceResets() OptPoolSandboxRuntimeIntentSourceResets {
+	return s.SourceResets
+}
+
+// SetRevision sets the value of Revision.
+func (s *PoolSandboxRuntimeIntent) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SetSkills sets the value of Skills.
+func (s *PoolSandboxRuntimeIntent) SetSkills(val OptPoolSandboxRuntimeIntentSkills) {
+	s.Skills = val
+}
+
+// SetSourceResets sets the value of SourceResets.
+func (s *PoolSandboxRuntimeIntent) SetSourceResets(val OptPoolSandboxRuntimeIntentSourceResets) {
+	s.SourceResets = val
+}
+
+func (*PoolSandboxRuntimeIntent) getPoolSandboxRuntimeIntentRes() {}
+
+type PoolSandboxRuntimeIntentSkills map[string]SandboxSkill
+
+func (s *PoolSandboxRuntimeIntentSkills) init() PoolSandboxRuntimeIntentSkills {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkill{}
+		*s = m
+	}
+	return m
+}
+
+type PoolSandboxRuntimeIntentSourceResets map[string]SandboxSourceReset
+
+func (s *PoolSandboxRuntimeIntentSourceResets) init() PoolSandboxRuntimeIntentSourceResets {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSourceReset{}
+		*s = m
+	}
+	return m
+}
+
 // What the sandbox's current container or machine was made from, as the pool
 // recorded when it made it. It is the agent-facing twin of SandboxStartedFrom.
 // Absent when the pool cannot say: a container made before pools recorded it,
@@ -20805,6 +22969,9 @@ type PoolSandboxStartedFrom struct {
 	From PoolSandboxStartedFromFrom `json:"from"`
 	// The key of the snapshot it was made from, when from is snapshot.
 	Snapshot OptString `json:"snapshot"`
+	// Why it was not made from its plan's snapshot, when from is base and the sandbox's own egress
+	// restricts it. Absent otherwise.
+	Reason OptString `json:"reason"`
 }
 
 // GetFrom returns the value of From.
@@ -20817,6 +22984,11 @@ func (s *PoolSandboxStartedFrom) GetSnapshot() OptString {
 	return s.Snapshot
 }
 
+// GetReason returns the value of Reason.
+func (s *PoolSandboxStartedFrom) GetReason() OptString {
+	return s.Reason
+}
+
 // SetFrom sets the value of From.
 func (s *PoolSandboxStartedFrom) SetFrom(val PoolSandboxStartedFromFrom) {
 	s.From = val
@@ -20825,6 +22997,11 @@ func (s *PoolSandboxStartedFrom) SetFrom(val PoolSandboxStartedFromFrom) {
 // SetSnapshot sets the value of Snapshot.
 func (s *PoolSandboxStartedFrom) SetSnapshot(val OptString) {
 	s.Snapshot = val
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolSandboxStartedFrom) SetReason(val OptString) {
+	s.Reason = val
 }
 
 type PoolSandboxStartedFromFrom string
@@ -24728,6 +26905,11 @@ func (*SSHKey) createSSHKeyRes() {}
 
 // Ref: #/components/schemas/Sandbox
 type Sandbox struct {
+	// The discobox's model tokens, as its pool's proxy read them from each model response that crossed
+	// the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has
+	// reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds
+	// names the secrets they are on (Secret.planUsage).
+	Usage OptSandboxModelUsage `json:"usage"`
 	// The discobox may call the discobox API through its pool, in the sandbox role, acting only on the
 	// discoboxes it leads (ADR 26-10-27-880 §9).
 	DiscoboxApi OptBool `json:"discoboxApi"`
@@ -24751,14 +26933,22 @@ type Sandbox struct {
 	CreatedBySandboxId OptString `json:"createdBySandboxId"`
 	// Creating user ID.
 	CreatedByUserId string `json:"createdByUserId"`
-	// Name to show for this sandbox in a listing, computed by the server so every
-	// client shows the same one, as "title: msg". The title is the name in the
-	// sandbox's meta when one is set (meta.name), else the window title the
-	// primary terminal last set, else the sandbox's configured name, else its ID.
-	// While the sandbox is running and the primary terminal's program has
-	// reported a msg over OSC 7501, the msg follows it; with none, the title
-	// stands alone. A set name is what a person or the agent chose to call the
-	// sandbox and replaces the harness's title; the msg says what it is doing.
+	// What the sandbox is called, computed by the server so every client shows
+	// the same one, and never empty: the name in the sandbox's meta when one is
+	// set (meta.name), else the window title the primary terminal last set, else
+	// the sandbox's configured name (config.name), else its ID. A set name is what
+	// a person or the agent chose to call the sandbox and replaces the harness's
+	// title. It never holds what the sandbox's program is doing, which is
+	// activity, so it changes only on a rename or a new window title. Names need
+	// not be unique.
+	Name OptString `json:"name"`
+	// What the sandbox's program is doing now: the message the primary terminal's
+	// program last reported over OSC 7501, made displayable. Present only while
+	// the sandbox is running and its program has one. It is never part of name.
+	Activity OptString `json:"activity"`
+	// The name, followed by ": " and the activity while there is one, as one
+	// string. Kept for readers of that joined form; read name and activity
+	// instead.
 	DisplayName string `json:"displayName"`
 	// Stable sandbox ID.
 	ID string `json:"id"`
@@ -24791,6 +26981,11 @@ type Sandbox struct {
 	MetaObservedAt OptDateTime `json:"metaObservedAt"`
 	// Last update timestamp.
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *Sandbox) GetUsage() OptSandboxModelUsage {
+	return s.Usage
 }
 
 // GetDiscoboxApi returns the value of DiscoboxApi.
@@ -24841,6 +27036,16 @@ func (s *Sandbox) GetCreatedBySandboxId() OptString {
 // GetCreatedByUserId returns the value of CreatedByUserId.
 func (s *Sandbox) GetCreatedByUserId() string {
 	return s.CreatedByUserId
+}
+
+// GetName returns the value of Name.
+func (s *Sandbox) GetName() OptString {
+	return s.Name
+}
+
+// GetActivity returns the value of Activity.
+func (s *Sandbox) GetActivity() OptString {
+	return s.Activity
 }
 
 // GetDisplayName returns the value of DisplayName.
@@ -24903,6 +27108,11 @@ func (s *Sandbox) GetUpdatedAt() time.Time {
 	return s.UpdatedAt
 }
 
+// SetUsage sets the value of Usage.
+func (s *Sandbox) SetUsage(val OptSandboxModelUsage) {
+	s.Usage = val
+}
+
 // SetDiscoboxApi sets the value of DiscoboxApi.
 func (s *Sandbox) SetDiscoboxApi(val OptBool) {
 	s.DiscoboxApi = val
@@ -24951,6 +27161,16 @@ func (s *Sandbox) SetCreatedBySandboxId(val OptString) {
 // SetCreatedByUserId sets the value of CreatedByUserId.
 func (s *Sandbox) SetCreatedByUserId(val string) {
 	s.CreatedByUserId = val
+}
+
+// SetName sets the value of Name.
+func (s *Sandbox) SetName(val OptString) {
+	s.Name = val
+}
+
+// SetActivity sets the value of Activity.
+func (s *Sandbox) SetActivity(val OptString) {
+	s.Activity = val
 }
 
 // SetDisplayName sets the value of DisplayName.
@@ -25274,6 +27494,16 @@ type SandboxAgentProvisionFeature struct {
 	// Why the feature failed.
 	Error    OptString                        `json:"error"`
 	Progress OptSandboxAgentProvisionProgress `json:"progress"`
+	// When the feature's first step started in the run named by run. Absent while it is pending or off,
+	// and for a feature that run found ready.
+	StartedAt OptDateTime `json:"startedAt"`
+	// When the feature became ready or failed in the run named by run. A done feature keeps its times
+	// until a later run provisions it again.
+	EndedAt OptDateTime `json:"endedAt"`
+	// When the step named by step started. Absent when no step is being applied.
+	StepStartedAt OptDateTime `json:"stepStartedAt"`
+	// The provisioning run startedAt and endedAt belong to.
+	Run OptInt `json:"run"`
 }
 
 // GetState returns the value of State.
@@ -25321,6 +27551,26 @@ func (s *SandboxAgentProvisionFeature) GetProgress() OptSandboxAgentProvisionPro
 	return s.Progress
 }
 
+// GetStartedAt returns the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
+// GetEndedAt returns the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) GetEndedAt() OptDateTime {
+	return s.EndedAt
+}
+
+// GetStepStartedAt returns the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) GetStepStartedAt() OptDateTime {
+	return s.StepStartedAt
+}
+
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionFeature) GetRun() OptInt {
+	return s.Run
+}
+
 // SetState sets the value of State.
 func (s *SandboxAgentProvisionFeature) SetState(val SandboxAgentProvisionFeatureState) {
 	s.State = val
@@ -25364,6 +27614,26 @@ func (s *SandboxAgentProvisionFeature) SetError(val OptString) {
 // SetProgress sets the value of Progress.
 func (s *SandboxAgentProvisionFeature) SetProgress(val OptSandboxAgentProvisionProgress) {
 	s.Progress = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
+// SetEndedAt sets the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) SetEndedAt(val OptDateTime) {
+	s.EndedAt = val
+}
+
+// SetStepStartedAt sets the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) SetStepStartedAt(val OptDateTime) {
+	s.StepStartedAt = val
+}
+
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionFeature) SetRun(val OptInt) {
+	s.Run = val
 }
 
 // Where a ready feature came from. installed - this boot installed or wired some of it; adopted -
@@ -25620,6 +27890,11 @@ type SandboxAgentProvisionStatus struct {
 	Retry     OptSandboxAgentProvisionRetry `json:"retry"`
 	// Each feature the sandbox provisions, by name. A tool the sandbox's image came with is not one.
 	Features SandboxAgentProvisionStatusFeatures `json:"features"`
+	// The number of the provisioning run this reports. Every line the run writes to a feature's log
+	// carries it. Absent from a sandbox that numbers none.
+	Run OptInt `json:"run"`
+	// When that run started.
+	RunStartedAt OptDateTime `json:"runStartedAt"`
 }
 
 // GetState returns the value of State.
@@ -25652,6 +27927,16 @@ func (s *SandboxAgentProvisionStatus) GetFeatures() SandboxAgentProvisionStatusF
 	return s.Features
 }
 
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionStatus) GetRun() OptInt {
+	return s.Run
+}
+
+// GetRunStartedAt returns the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) GetRunStartedAt() OptDateTime {
+	return s.RunStartedAt
+}
+
 // SetState sets the value of State.
 func (s *SandboxAgentProvisionStatus) SetState(val SandboxAgentProvisionStatusState) {
 	s.State = val
@@ -25680,6 +27965,16 @@ func (s *SandboxAgentProvisionStatus) SetRetry(val OptSandboxAgentProvisionRetry
 // SetFeatures sets the value of Features.
 func (s *SandboxAgentProvisionStatus) SetFeatures(val SandboxAgentProvisionStatusFeatures) {
 	s.Features = val
+}
+
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionStatus) SetRun(val OptInt) {
+	s.Run = val
+}
+
+// SetRunStartedAt sets the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) SetRunStartedAt(val OptDateTime) {
+	s.RunStartedAt = val
 }
 
 func (*SandboxAgentProvisionStatus) reprovisionSandboxRes() {}
@@ -25856,6 +28151,190 @@ func (s *SandboxAgentStatusToken) SetToken(val string) {
 	s.Token = val
 }
 
+// What a sandbox listing row shows of the sandbox's latest agent report, served by
+// a summary listing in place of agentStatus. Its fields are fixed: a field the agent
+// adds to its report does not appear here. An observation the report does not carry,
+// or carries unreadably, is absent.
+// Ref: #/components/schemas/SandboxAgentSummary
+type SandboxAgentSummary struct {
+	Program OptSandboxAgentSummaryProgram `json:"program"`
+	Git     OptSandboxAgentSummaryGit     `json:"git"`
+	// Whether a running sandbox's provisioning has failed with no retry to come.
+	ProvisionFailed OptBool `json:"provisionFailed"`
+	// The harness config change candidate the sandbox's agent last recorded.
+	HarnessConfigCandidate OptString `json:"harnessConfigCandidate"`
+}
+
+// GetProgram returns the value of Program.
+func (s *SandboxAgentSummary) GetProgram() OptSandboxAgentSummaryProgram {
+	return s.Program
+}
+
+// GetGit returns the value of Git.
+func (s *SandboxAgentSummary) GetGit() OptSandboxAgentSummaryGit {
+	return s.Git
+}
+
+// GetProvisionFailed returns the value of ProvisionFailed.
+func (s *SandboxAgentSummary) GetProvisionFailed() OptBool {
+	return s.ProvisionFailed
+}
+
+// GetHarnessConfigCandidate returns the value of HarnessConfigCandidate.
+func (s *SandboxAgentSummary) GetHarnessConfigCandidate() OptString {
+	return s.HarnessConfigCandidate
+}
+
+// SetProgram sets the value of Program.
+func (s *SandboxAgentSummary) SetProgram(val OptSandboxAgentSummaryProgram) {
+	s.Program = val
+}
+
+// SetGit sets the value of Git.
+func (s *SandboxAgentSummary) SetGit(val OptSandboxAgentSummaryGit) {
+	s.Git = val
+}
+
+// SetProvisionFailed sets the value of ProvisionFailed.
+func (s *SandboxAgentSummary) SetProvisionFailed(val OptBool) {
+	s.ProvisionFailed = val
+}
+
+// SetHarnessConfigCandidate sets the value of HarnessConfigCandidate.
+func (s *SandboxAgentSummary) SetHarnessConfigCandidate(val OptString) {
+	s.HarnessConfigCandidate = val
+}
+
+// The source's changes against the commit the sandbox was created at, absent when
+// that base is unknown. All zero is a known empty diff.
+// Ref: #/components/schemas/SandboxAgentSummaryDiff
+type SandboxAgentSummaryDiff struct {
+	Files   int64 `json:"files"`
+	Added   int64 `json:"added"`
+	Deleted int64 `json:"deleted"`
+}
+
+// GetFiles returns the value of Files.
+func (s *SandboxAgentSummaryDiff) GetFiles() int64 {
+	return s.Files
+}
+
+// GetAdded returns the value of Added.
+func (s *SandboxAgentSummaryDiff) GetAdded() int64 {
+	return s.Added
+}
+
+// GetDeleted returns the value of Deleted.
+func (s *SandboxAgentSummaryDiff) GetDeleted() int64 {
+	return s.Deleted
+}
+
+// SetFiles sets the value of Files.
+func (s *SandboxAgentSummaryDiff) SetFiles(val int64) {
+	s.Files = val
+}
+
+// SetAdded sets the value of Added.
+func (s *SandboxAgentSummaryDiff) SetAdded(val int64) {
+	s.Added = val
+}
+
+// SetDeleted sets the value of Deleted.
+func (s *SandboxAgentSummaryDiff) SetDeleted(val int64) {
+	s.Deleted = val
+}
+
+// The last Git observation of the sandbox's primary source.
+// Ref: #/components/schemas/SandboxAgentSummaryGit
+type SandboxAgentSummaryGit struct {
+	Branch     OptString `json:"branch"`
+	HeadCommit OptString `json:"headCommit"`
+	// Whether the working tree has no uncommitted changes.
+	Clean bool `json:"clean"`
+	// Whether submodules the checkout left uninitialized are missing from the sandbox.
+	SubmodulesMissing OptBool                    `json:"submodulesMissing"`
+	Diff              OptSandboxAgentSummaryDiff `json:"diff"`
+}
+
+// GetBranch returns the value of Branch.
+func (s *SandboxAgentSummaryGit) GetBranch() OptString {
+	return s.Branch
+}
+
+// GetHeadCommit returns the value of HeadCommit.
+func (s *SandboxAgentSummaryGit) GetHeadCommit() OptString {
+	return s.HeadCommit
+}
+
+// GetClean returns the value of Clean.
+func (s *SandboxAgentSummaryGit) GetClean() bool {
+	return s.Clean
+}
+
+// GetSubmodulesMissing returns the value of SubmodulesMissing.
+func (s *SandboxAgentSummaryGit) GetSubmodulesMissing() OptBool {
+	return s.SubmodulesMissing
+}
+
+// GetDiff returns the value of Diff.
+func (s *SandboxAgentSummaryGit) GetDiff() OptSandboxAgentSummaryDiff {
+	return s.Diff
+}
+
+// SetBranch sets the value of Branch.
+func (s *SandboxAgentSummaryGit) SetBranch(val OptString) {
+	s.Branch = val
+}
+
+// SetHeadCommit sets the value of HeadCommit.
+func (s *SandboxAgentSummaryGit) SetHeadCommit(val OptString) {
+	s.HeadCommit = val
+}
+
+// SetClean sets the value of Clean.
+func (s *SandboxAgentSummaryGit) SetClean(val bool) {
+	s.Clean = val
+}
+
+// SetSubmodulesMissing sets the value of SubmodulesMissing.
+func (s *SandboxAgentSummaryGit) SetSubmodulesMissing(val OptBool) {
+	s.SubmodulesMissing = val
+}
+
+// SetDiff sets the value of Diff.
+func (s *SandboxAgentSummaryGit) SetDiff(val OptSandboxAgentSummaryDiff) {
+	s.Diff = val
+}
+
+// What the program in a running sandbox's primary terminal last reported of itself.
+// Ref: #/components/schemas/SandboxAgentSummaryProgram
+type SandboxAgentSummaryProgram struct {
+	// The program's state, such as working, blocked or idle.
+	State string `json:"state"`
+	// What a blocked program is blocked on.
+	Kind OptString `json:"kind"`
+}
+
+// GetState returns the value of State.
+func (s *SandboxAgentSummaryProgram) GetState() string {
+	return s.State
+}
+
+// GetKind returns the value of Kind.
+func (s *SandboxAgentSummaryProgram) GetKind() OptString {
+	return s.Kind
+}
+
+// SetState sets the value of State.
+func (s *SandboxAgentSummaryProgram) SetState(val string) {
+	s.State = val
+}
+
+// SetKind sets the value of Kind.
+func (s *SandboxAgentSummaryProgram) SetKind(val OptString) {
+	s.Kind = val
+}
+
 // What archiving a sandbox answers: how long its project keeps an archived sandbox,
 // and when this one is purged automatically unless it is unarchived first.
 // Ref: #/components/schemas/SandboxArchive
@@ -25972,8 +28451,8 @@ type SandboxBindingInput struct {
 	Delegate OptBool `json:"delegate"`
 	// Environment variable the credential's sentinel is delivered in; required with use.
 	EnvVar OptString `json:"envVar"`
-	// Hand the new discobox the value itself (ADR 26-10-27-840). Only a person may; a discobox creating
-	// a discobox gives sentinels alone.
+	// Hand the new discobox the value itself. A discobox creating a discobox may hand it over only under
+	// a delegation that passes the value on raw (delegateRaw).
 	Raw OptSandboxBindingInputRaw `json:"raw"`
 	// Routes that narrow the secret's for this binding; omitted inherits them.
 	Routes []SecretRouteInput `json:"routes"`
@@ -26056,8 +28535,8 @@ func (s *SandboxBindingInput) SetUse(val OptBool) {
 	s.Use = val
 }
 
-// Hand the new discobox the value itself (ADR 26-10-27-840). Only a person may; a discobox creating
-// a discobox gives sentinels alone.
+// Hand the new discobox the value itself. A discobox creating a discobox may hand it over only under
+// a delegation that passes the value on raw (delegateRaw).
 type SandboxBindingInputRaw string
 
 const (
@@ -26611,6 +29090,8 @@ type SandboxCreateConfig struct {
 	// discobox's size refuses it, and on a provider that sizes one VM per pool it may not exceed the
 	// pool's memoryBytes where the pool sets one.
 	MemoryBytes OptInt64 `json:"memoryBytes"`
+	// A publisher-resolved skills snapshot for the box to follow.
+	FollowedSkills OptSandboxFollowedSkills `json:"followedSkills"`
 	// The new discobox's own egress policy level. A discobox creating another may not make one that can
 	// reach anything it cannot.
 	Egress OptEgressPolicy `json:"egress"`
@@ -26642,8 +29123,9 @@ type SandboxCreateConfig struct {
 	// least once.
 	SkillsSources []SandboxSkillsSource `json:"skillsSources"`
 	// The repository's features by name, from its .discobox/settings.json. The sandbox provisions every
-	// feature but those whose enabled is false; a feature the harness requires cannot be turned off
-	// unless the box already has a usable one. Fixed at create.
+	// feature but those whose enabled is false, except that rex is provisioned only when named with
+	// enabled true; a feature the harness requires cannot be turned off unless the box already has a
+	// usable one. Fixed at create.
 	Features OptSandboxCreateConfigFeatures `json:"features"`
 	// The sandbox's first name, the one a listing shows it by, checked as a meta change's name is. It is
 	// recorded with the sandbox from its creation and seeds the meta file inside it before its harness
@@ -26681,6 +29163,11 @@ func (s *SandboxCreateConfig) GetCpuVcpus() OptFloat64 {
 // GetMemoryBytes returns the value of MemoryBytes.
 func (s *SandboxCreateConfig) GetMemoryBytes() OptInt64 {
 	return s.MemoryBytes
+}
+
+// GetFollowedSkills returns the value of FollowedSkills.
+func (s *SandboxCreateConfig) GetFollowedSkills() OptSandboxFollowedSkills {
+	return s.FollowedSkills
 }
 
 // GetEgress returns the value of Egress.
@@ -26786,6 +29273,11 @@ func (s *SandboxCreateConfig) SetCpuVcpus(val OptFloat64) {
 // SetMemoryBytes sets the value of MemoryBytes.
 func (s *SandboxCreateConfig) SetMemoryBytes(val OptInt64) {
 	s.MemoryBytes = val
+}
+
+// SetFollowedSkills sets the value of FollowedSkills.
+func (s *SandboxCreateConfig) SetFollowedSkills(val OptSandboxFollowedSkills) {
+	s.FollowedSkills = val
 }
 
 // SetEgress sets the value of Egress.
@@ -26896,8 +29388,9 @@ func (s *SandboxCreateConfigEnv) init() SandboxCreateConfigEnv {
 }
 
 // The repository's features by name, from its .discobox/settings.json. The sandbox provisions every
-// feature but those whose enabled is false; a feature the harness requires cannot be turned off
-// unless the box already has a usable one. Fixed at create.
+// feature but those whose enabled is false, except that rex is provisioned only when named with
+// enabled true; a feature the harness requires cannot be turned off unless the box already has a
+// usable one. Fixed at create.
 type SandboxCreateConfigFeatures map[string]SandboxFeature
 
 func (s *SandboxCreateConfigFeatures) init() SandboxCreateConfigFeatures {
@@ -27438,8 +29931,8 @@ type SandboxCredentialRequestPartStatus struct {
 	Hosts []string `json:"hosts"`
 	// The credential, once granted.
 	Name OptString `json:"name"`
-	// Once the use part is granted, the person approving handed over the value itself rather than a
-	// sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file).
+	// Once the use part is granted, the approver handed over the value itself rather than a sentinel: in
+	// envVar (env), or the path of a file holding it there (file).
 	Raw OptSandboxCredentialRequestPartStatusRaw `json:"raw"`
 	// Once the use part is granted, the binding that delivers it. With bindingRevision, what the pool
 	// looks for in what its proxy holds before it reports the part as delivered in the sandbox.
@@ -27588,8 +30081,8 @@ func (s *SandboxCredentialRequestPartStatusGrantedAs) UnmarshalText(data []byte)
 	}
 }
 
-// Once the use part is granted, the person approving handed over the value itself rather than a
-// sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file).
+// Once the use part is granted, the approver handed over the value itself rather than a sentinel: in
+// envVar (env), or the path of a file holding it there (file).
 type SandboxCredentialRequestPartStatusRaw string
 
 const (
@@ -29438,6 +31931,43 @@ func (s *SandboxFileType) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/SandboxFollowedSkills
+type SandboxFollowedSkills struct {
+	Origin SandboxSkillOrigin             `json:"origin"`
+	Skills OptSandboxFollowedSkillsSkills `json:"skills"`
+}
+
+// GetOrigin returns the value of Origin.
+func (s *SandboxFollowedSkills) GetOrigin() SandboxSkillOrigin {
+	return s.Origin
+}
+
+// GetSkills returns the value of Skills.
+func (s *SandboxFollowedSkills) GetSkills() OptSandboxFollowedSkillsSkills {
+	return s.Skills
+}
+
+// SetOrigin sets the value of Origin.
+func (s *SandboxFollowedSkills) SetOrigin(val SandboxSkillOrigin) {
+	s.Origin = val
+}
+
+// SetSkills sets the value of Skills.
+func (s *SandboxFollowedSkills) SetSkills(val OptSandboxFollowedSkillsSkills) {
+	s.Skills = val
+}
+
+type SandboxFollowedSkillsSkills map[string]SandboxSkill
+
+func (s *SandboxFollowedSkillsSkills) init() SandboxFollowedSkillsSkills {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkill{}
+		*s = m
+	}
+	return m
+}
+
 // Git authorship identity for work done inside the sandbox. Both fields are
 // optional; omitting the whole object leaves the sandbox's git identity
 // unconfigured, exactly as an image ships it.
@@ -29698,9 +32228,8 @@ func (s *SandboxMemoryConsumptionAdditional) init() SandboxMemoryConsumptionAddi
 // optional, and an absent one is unset.
 // Ref: #/components/schemas/SandboxMeta
 type SandboxMeta struct {
-	// What a person or the agent calls the sandbox, on one line. When set it is the title of the
-	// sandbox's displayName, in place of the title its harness set, and the program's msg follows it. It
-	// identifies nothing, and two sandboxes may share one.
+	// What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in
+	// place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
 	Name OptString `json:"name"`
 	// What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing
 	// shows the first.
@@ -29749,6 +32278,150 @@ func (s *SandboxMetaTags) init() SandboxMetaTags {
 		*s = m
 	}
 	return m
+}
+
+// A discobox's model tokens, as its pool's proxy read them from each model response that crossed the
+// wire: tokens, not money, and only on the routes its harness declares. Open to fields a later
+// server adds, so an older client still reads the discobox carrying them.
+// Ref: #/components/schemas/SandboxModelUsage
+type SandboxModelUsage struct {
+	// The running total per model.
+	Models []ModelTokenCounts `json:"models"`
+	// The running total over every model.
+	Total TokenTotals `json:"total"`
+	// The tokens since the discobox's latest send. Absent before its first.
+	Task OptSandboxTaskUsage `json:"task"`
+	// The secrets the discobox's responses reported subscription plan windows for: its logins. The
+	// windows are the account's and are on each secret (Secret.planUsage), never on the discobox.
+	PlanSecretIds []string `json:"planSecretIds"`
+	// When a pool last reported them.
+	ReportedAt      time.Time `json:"reportedAt"`
+	AdditionalProps SandboxModelUsageAdditional
+}
+
+// GetModels returns the value of Models.
+func (s *SandboxModelUsage) GetModels() []ModelTokenCounts {
+	return s.Models
+}
+
+// GetTotal returns the value of Total.
+func (s *SandboxModelUsage) GetTotal() TokenTotals {
+	return s.Total
+}
+
+// GetTask returns the value of Task.
+func (s *SandboxModelUsage) GetTask() OptSandboxTaskUsage {
+	return s.Task
+}
+
+// GetPlanSecretIds returns the value of PlanSecretIds.
+func (s *SandboxModelUsage) GetPlanSecretIds() []string {
+	return s.PlanSecretIds
+}
+
+// GetReportedAt returns the value of ReportedAt.
+func (s *SandboxModelUsage) GetReportedAt() time.Time {
+	return s.ReportedAt
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *SandboxModelUsage) GetAdditionalProps() SandboxModelUsageAdditional {
+	return s.AdditionalProps
+}
+
+// SetModels sets the value of Models.
+func (s *SandboxModelUsage) SetModels(val []ModelTokenCounts) {
+	s.Models = val
+}
+
+// SetTotal sets the value of Total.
+func (s *SandboxModelUsage) SetTotal(val TokenTotals) {
+	s.Total = val
+}
+
+// SetTask sets the value of Task.
+func (s *SandboxModelUsage) SetTask(val OptSandboxTaskUsage) {
+	s.Task = val
+}
+
+// SetPlanSecretIds sets the value of PlanSecretIds.
+func (s *SandboxModelUsage) SetPlanSecretIds(val []string) {
+	s.PlanSecretIds = val
+}
+
+// SetReportedAt sets the value of ReportedAt.
+func (s *SandboxModelUsage) SetReportedAt(val time.Time) {
+	s.ReportedAt = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *SandboxModelUsage) SetAdditionalProps(val SandboxModelUsageAdditional) {
+	s.AdditionalProps = val
+}
+
+type SandboxModelUsageAdditional map[string]jx.Raw
+
+func (s *SandboxModelUsageAdditional) init() SandboxModelUsageAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// A sandbox's model tokens as its pool's proxy counted them, and the plan windows its responses
+// carried.
+// Ref: #/components/schemas/SandboxModelUsageReport
+type SandboxModelUsageReport struct {
+	// Names the pool's running total. A total that starts again on a pool, rebuilt or purged, is a new
+	// series rather than a decrease.
+	SeriesId OptString `json:"seriesId"`
+	// The running total per model.
+	Models []ModelTokenCounts        `json:"models"`
+	Task   OptSandboxTaskUsageReport `json:"task"`
+	// Per secret its responses spent, the newest plan windows they reported.
+	Plans []SandboxPlanReport `json:"plans"`
+}
+
+// GetSeriesId returns the value of SeriesId.
+func (s *SandboxModelUsageReport) GetSeriesId() OptString {
+	return s.SeriesId
+}
+
+// GetModels returns the value of Models.
+func (s *SandboxModelUsageReport) GetModels() []ModelTokenCounts {
+	return s.Models
+}
+
+// GetTask returns the value of Task.
+func (s *SandboxModelUsageReport) GetTask() OptSandboxTaskUsageReport {
+	return s.Task
+}
+
+// GetPlans returns the value of Plans.
+func (s *SandboxModelUsageReport) GetPlans() []SandboxPlanReport {
+	return s.Plans
+}
+
+// SetSeriesId sets the value of SeriesId.
+func (s *SandboxModelUsageReport) SetSeriesId(val OptString) {
+	s.SeriesId = val
+}
+
+// SetModels sets the value of Models.
+func (s *SandboxModelUsageReport) SetModels(val []ModelTokenCounts) {
+	s.Models = val
+}
+
+// SetTask sets the value of Task.
+func (s *SandboxModelUsageReport) SetTask(val OptSandboxTaskUsageReport) {
+	s.Task = val
+}
+
+// SetPlans sets the value of Plans.
+func (s *SandboxModelUsageReport) SetPlans(val []SandboxPlanReport) {
+	s.Plans = val
 }
 
 // The last out-of-memory kill in a sandbox, in its current or last boot. A kill changes neither the
@@ -29890,6 +32563,43 @@ func (s *SandboxOOMKillLimit) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// Ref: #/components/schemas/SandboxPlanReport
+type SandboxPlanReport struct {
+	SecretId   string       `json:"secretId"`
+	ObservedAt time.Time    `json:"observedAt"`
+	Windows    []PlanWindow `json:"windows"`
+}
+
+// GetSecretId returns the value of SecretId.
+func (s *SandboxPlanReport) GetSecretId() string {
+	return s.SecretId
+}
+
+// GetObservedAt returns the value of ObservedAt.
+func (s *SandboxPlanReport) GetObservedAt() time.Time {
+	return s.ObservedAt
+}
+
+// GetWindows returns the value of Windows.
+func (s *SandboxPlanReport) GetWindows() []PlanWindow {
+	return s.Windows
+}
+
+// SetSecretId sets the value of SecretId.
+func (s *SandboxPlanReport) SetSecretId(val string) {
+	s.SecretId = val
+}
+
+// SetObservedAt sets the value of ObservedAt.
+func (s *SandboxPlanReport) SetObservedAt(val time.Time) {
+	s.ObservedAt = val
+}
+
+// SetWindows sets the value of Windows.
+func (s *SandboxPlanReport) SetWindows(val []PlanWindow) {
+	s.Windows = val
 }
 
 // A restart of the sandbox's pool's host that stopped it: the pool's VM stopped
@@ -30249,7 +32959,10 @@ func (*SandboxProviderInstance) updateSandboxProviderInstanceRes() {}
 // pool fetching a remote into its cache; materializing_source reports the sandbox
 // checking out a source. Both Git phases carry clone progress. waiting_for_agent
 // reports the sandbox coming up: its agent starting, and after its sources are
-// checked out, the sandbox finishing its own provisioning.
+// checked out, the sandbox finishing its own provisioning. waiting_for_snapshot is a
+// sandbox whose own egress restricts it, which is not made until its pool has built
+// its plan's snapshot, so its features are never provisioned under that restriction;
+// reason says why it waits.
 // Ref: #/components/schemas/SandboxProvisionPhase
 type SandboxProvisionPhase string
 
@@ -30261,6 +32974,7 @@ const (
 	SandboxProvisionPhaseCreatingContainer   SandboxProvisionPhase = "creating_container"
 	SandboxProvisionPhaseStartingContainer   SandboxProvisionPhase = "starting_container"
 	SandboxProvisionPhaseWaitingForAgent     SandboxProvisionPhase = "waiting_for_agent"
+	SandboxProvisionPhaseWaitingForSnapshot  SandboxProvisionPhase = "waiting_for_snapshot"
 )
 
 // AllValues returns all SandboxProvisionPhase values.
@@ -30273,6 +32987,7 @@ func (SandboxProvisionPhase) AllValues() []SandboxProvisionPhase {
 		SandboxProvisionPhaseCreatingContainer,
 		SandboxProvisionPhaseStartingContainer,
 		SandboxProvisionPhaseWaitingForAgent,
+		SandboxProvisionPhaseWaitingForSnapshot,
 	}
 }
 
@@ -30292,6 +33007,8 @@ func (s SandboxProvisionPhase) MarshalText() ([]byte, error) {
 	case SandboxProvisionPhaseStartingContainer:
 		return []byte(s), nil
 	case SandboxProvisionPhaseWaitingForAgent:
+		return []byte(s), nil
+	case SandboxProvisionPhaseWaitingForSnapshot:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -30322,6 +33039,9 @@ func (s *SandboxProvisionPhase) UnmarshalText(data []byte) error {
 	case SandboxProvisionPhaseWaitingForAgent:
 		*s = SandboxProvisionPhaseWaitingForAgent
 		return nil
+	case SandboxProvisionPhaseWaitingForSnapshot:
+		*s = SandboxProvisionPhaseWaitingForSnapshot
+		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
@@ -30339,6 +33059,8 @@ type SandboxProvisionProgress struct {
 	Phase SandboxProvisionPhase   `json:"phase"`
 	Pull  OptSandboxPullProgress  `json:"pull"`
 	Clone OptSandboxCloneProgress `json:"clone"`
+	// Why the sandbox waits, for a person to read, when phase is waiting_for_snapshot.
+	Reason OptString `json:"reason"`
 }
 
 // GetPhase returns the value of Phase.
@@ -30356,6 +33078,11 @@ func (s *SandboxProvisionProgress) GetClone() OptSandboxCloneProgress {
 	return s.Clone
 }
 
+// GetReason returns the value of Reason.
+func (s *SandboxProvisionProgress) GetReason() OptString {
+	return s.Reason
+}
+
 // SetPhase sets the value of Phase.
 func (s *SandboxProvisionProgress) SetPhase(val SandboxProvisionPhase) {
 	s.Phase = val
@@ -30369,6 +33096,11 @@ func (s *SandboxProvisionProgress) SetPull(val OptSandboxPullProgress) {
 // SetClone sets the value of Clone.
 func (s *SandboxProvisionProgress) SetClone(val OptSandboxCloneProgress) {
 	s.Clone = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxProvisionProgress) SetReason(val OptString) {
+	s.Reason = val
 }
 
 // An image pull as a status line wants it. Both totals grow while the manifest is
@@ -30534,7 +33266,9 @@ func (s *SandboxPullRetry) SetKept(val OptInt64) {
 // One sandbox's consumption, as the pool agent computed it from the counters that sandbox reported.
 // Ref: #/components/schemas/SandboxResourceConsumption
 type SandboxResourceConsumption struct {
-	SandboxId string `json:"sandboxId"`
+	// The sandbox's model tokens, counted by the pool's proxy. Absent from a pool that counts none.
+	Models    OptSandboxModelUsageReport `json:"models"`
+	SandboxId string                     `json:"sandboxId"`
 	// When the sandbox took the sample behind these figures. Rates are computed against this rather than
 	// the reporting tick, so poll skew cannot distort one. Zero when the sandbox reported no counters at
 	// all, in which case only storage below is meaningful.
@@ -30552,6 +33286,11 @@ type SandboxResourceConsumption struct {
 	// but still holds its disk, so it is reported with storage alone rather than dropped.
 	Storage         OptSandboxStorageUsage `json:"storage"`
 	AdditionalProps SandboxResourceConsumptionAdditional
+}
+
+// GetModels returns the value of Models.
+func (s *SandboxResourceConsumption) GetModels() OptSandboxModelUsageReport {
+	return s.Models
 }
 
 // GetSandboxId returns the value of SandboxId.
@@ -30597,6 +33336,11 @@ func (s *SandboxResourceConsumption) GetStorage() OptSandboxStorageUsage {
 // GetAdditionalProps returns the value of AdditionalProps.
 func (s *SandboxResourceConsumption) GetAdditionalProps() SandboxResourceConsumptionAdditional {
 	return s.AdditionalProps
+}
+
+// SetModels sets the value of Models.
+func (s *SandboxResourceConsumption) SetModels(val OptSandboxModelUsageReport) {
+	s.Models = val
 }
 
 // SetSandboxId sets the value of SandboxId.
@@ -30662,7 +33406,8 @@ type SandboxRuntime struct {
 	// pool-agent.
 	AgentStatus OptNilSandboxRuntimeAgentStatus `json:"agentStatus"`
 	// When agentStatus was observed by sandbox-agent.
-	AgentStatusObservedAt OptDateTime `json:"agentStatusObservedAt"`
+	AgentStatusObservedAt OptDateTime            `json:"agentStatusObservedAt"`
+	AgentSummary          OptSandboxAgentSummary `json:"agentSummary"`
 	// What this sandbox is consuming, computed by the hosting pool agent (see
 	// SandboxResourceConsumption for the shape). Its cpu.vcpus is comparable
 	// with the other sandboxes in the same pool, which were differenced over
@@ -30752,6 +33497,11 @@ func (s *SandboxRuntime) GetAgentStatus() OptNilSandboxRuntimeAgentStatus {
 // GetAgentStatusObservedAt returns the value of AgentStatusObservedAt.
 func (s *SandboxRuntime) GetAgentStatusObservedAt() OptDateTime {
 	return s.AgentStatusObservedAt
+}
+
+// GetAgentSummary returns the value of AgentSummary.
+func (s *SandboxRuntime) GetAgentSummary() OptSandboxAgentSummary {
+	return s.AgentSummary
 }
 
 // GetResources returns the value of Resources.
@@ -30892,6 +33642,11 @@ func (s *SandboxRuntime) SetAgentStatus(val OptNilSandboxRuntimeAgentStatus) {
 // SetAgentStatusObservedAt sets the value of AgentStatusObservedAt.
 func (s *SandboxRuntime) SetAgentStatusObservedAt(val OptDateTime) {
 	s.AgentStatusObservedAt = val
+}
+
+// SetAgentSummary sets the value of AgentSummary.
+func (s *SandboxRuntime) SetAgentSummary(val OptSandboxAgentSummary) {
+	s.AgentSummary = val
 }
 
 // SetResources sets the value of Resources.
@@ -31940,6 +34695,308 @@ func (s *SandboxSkillFile) SetPath(val string) {
 	s.Path = val
 }
 
+// Ref: #/components/schemas/SandboxSkillMutation
+type SandboxSkillMutation struct {
+	Operation        SandboxSkillMutationOperation `json:"operation"`
+	ExpectedRevision OptInt64                      `json:"expectedRevision"`
+	Origin           OptSandboxSkillOrigin         `json:"origin"`
+	Name             OptString                     `json:"name"`
+	Skills           OptSandboxSkillMutationSkills `json:"skills"`
+}
+
+// GetOperation returns the value of Operation.
+func (s *SandboxSkillMutation) GetOperation() SandboxSkillMutationOperation {
+	return s.Operation
+}
+
+// GetExpectedRevision returns the value of ExpectedRevision.
+func (s *SandboxSkillMutation) GetExpectedRevision() OptInt64 {
+	return s.ExpectedRevision
+}
+
+// GetOrigin returns the value of Origin.
+func (s *SandboxSkillMutation) GetOrigin() OptSandboxSkillOrigin {
+	return s.Origin
+}
+
+// GetName returns the value of Name.
+func (s *SandboxSkillMutation) GetName() OptString {
+	return s.Name
+}
+
+// GetSkills returns the value of Skills.
+func (s *SandboxSkillMutation) GetSkills() OptSandboxSkillMutationSkills {
+	return s.Skills
+}
+
+// SetOperation sets the value of Operation.
+func (s *SandboxSkillMutation) SetOperation(val SandboxSkillMutationOperation) {
+	s.Operation = val
+}
+
+// SetExpectedRevision sets the value of ExpectedRevision.
+func (s *SandboxSkillMutation) SetExpectedRevision(val OptInt64) {
+	s.ExpectedRevision = val
+}
+
+// SetOrigin sets the value of Origin.
+func (s *SandboxSkillMutation) SetOrigin(val OptSandboxSkillOrigin) {
+	s.Origin = val
+}
+
+// SetName sets the value of Name.
+func (s *SandboxSkillMutation) SetName(val OptString) {
+	s.Name = val
+}
+
+// SetSkills sets the value of Skills.
+func (s *SandboxSkillMutation) SetSkills(val OptSandboxSkillMutationSkills) {
+	s.Skills = val
+}
+
+type SandboxSkillMutationOperation string
+
+const (
+	SandboxSkillMutationOperationSet    SandboxSkillMutationOperation = "set"
+	SandboxSkillMutationOperationAdd    SandboxSkillMutationOperation = "add"
+	SandboxSkillMutationOperationRm     SandboxSkillMutationOperation = "rm"
+	SandboxSkillMutationOperationFollow SandboxSkillMutationOperation = "follow"
+	SandboxSkillMutationOperationSync   SandboxSkillMutationOperation = "sync"
+)
+
+// AllValues returns all SandboxSkillMutationOperation values.
+func (SandboxSkillMutationOperation) AllValues() []SandboxSkillMutationOperation {
+	return []SandboxSkillMutationOperation{
+		SandboxSkillMutationOperationSet,
+		SandboxSkillMutationOperationAdd,
+		SandboxSkillMutationOperationRm,
+		SandboxSkillMutationOperationFollow,
+		SandboxSkillMutationOperationSync,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxSkillMutationOperation) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxSkillMutationOperationSet:
+		return []byte(s), nil
+	case SandboxSkillMutationOperationAdd:
+		return []byte(s), nil
+	case SandboxSkillMutationOperationRm:
+		return []byte(s), nil
+	case SandboxSkillMutationOperationFollow:
+		return []byte(s), nil
+	case SandboxSkillMutationOperationSync:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxSkillMutationOperation) UnmarshalText(data []byte) error {
+	switch SandboxSkillMutationOperation(data) {
+	case SandboxSkillMutationOperationSet:
+		*s = SandboxSkillMutationOperationSet
+		return nil
+	case SandboxSkillMutationOperationAdd:
+		*s = SandboxSkillMutationOperationAdd
+		return nil
+	case SandboxSkillMutationOperationRm:
+		*s = SandboxSkillMutationOperationRm
+		return nil
+	case SandboxSkillMutationOperationFollow:
+		*s = SandboxSkillMutationOperationFollow
+		return nil
+	case SandboxSkillMutationOperationSync:
+		*s = SandboxSkillMutationOperationSync
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type SandboxSkillMutationSkills map[string]SandboxSkill
+
+func (s *SandboxSkillMutationSkills) init() SandboxSkillMutationSkills {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkill{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/SandboxSkillOrigin
+type SandboxSkillOrigin struct {
+	SourceId string    `json:"sourceId"`
+	Commit   OptString `json:"commit"`
+}
+
+// GetSourceId returns the value of SourceId.
+func (s *SandboxSkillOrigin) GetSourceId() string {
+	return s.SourceId
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxSkillOrigin) GetCommit() OptString {
+	return s.Commit
+}
+
+// SetSourceId sets the value of SourceId.
+func (s *SandboxSkillOrigin) SetSourceId(val string) {
+	s.SourceId = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxSkillOrigin) SetCommit(val OptString) {
+	s.Commit = val
+}
+
+// Ref: #/components/schemas/SandboxSkillVersion
+type SandboxSkillVersion struct {
+	SourceId string    `json:"sourceId"`
+	Commit   OptString `json:"commit"`
+	Digest   string    `json:"digest"`
+}
+
+// GetSourceId returns the value of SourceId.
+func (s *SandboxSkillVersion) GetSourceId() string {
+	return s.SourceId
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxSkillVersion) GetCommit() OptString {
+	return s.Commit
+}
+
+// GetDigest returns the value of Digest.
+func (s *SandboxSkillVersion) GetDigest() string {
+	return s.Digest
+}
+
+// SetSourceId sets the value of SourceId.
+func (s *SandboxSkillVersion) SetSourceId(val string) {
+	s.SourceId = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxSkillVersion) SetCommit(val OptString) {
+	s.Commit = val
+}
+
+// SetDigest sets the value of Digest.
+func (s *SandboxSkillVersion) SetDigest(val string) {
+	s.Digest = val
+}
+
+// Ref: #/components/schemas/SandboxSkillsInventory
+type SandboxSkillsInventory struct {
+	DesiredRevision int64                              `json:"desiredRevision"`
+	AppliedRevision int64                              `json:"appliedRevision"`
+	Installed       OptSandboxSkillsInventoryInstalled `json:"installed"`
+	// Whether the desired revision is applied, pending, or unsupported by the running agent.
+	Application OptString                        `json:"application"`
+	Desired     OptSandboxSkillsInventoryDesired `json:"desired"`
+	Sources     OptSandboxSkillsInventorySources `json:"sources"`
+}
+
+// GetDesiredRevision returns the value of DesiredRevision.
+func (s *SandboxSkillsInventory) GetDesiredRevision() int64 {
+	return s.DesiredRevision
+}
+
+// GetAppliedRevision returns the value of AppliedRevision.
+func (s *SandboxSkillsInventory) GetAppliedRevision() int64 {
+	return s.AppliedRevision
+}
+
+// GetInstalled returns the value of Installed.
+func (s *SandboxSkillsInventory) GetInstalled() OptSandboxSkillsInventoryInstalled {
+	return s.Installed
+}
+
+// GetApplication returns the value of Application.
+func (s *SandboxSkillsInventory) GetApplication() OptString {
+	return s.Application
+}
+
+// GetDesired returns the value of Desired.
+func (s *SandboxSkillsInventory) GetDesired() OptSandboxSkillsInventoryDesired {
+	return s.Desired
+}
+
+// GetSources returns the value of Sources.
+func (s *SandboxSkillsInventory) GetSources() OptSandboxSkillsInventorySources {
+	return s.Sources
+}
+
+// SetDesiredRevision sets the value of DesiredRevision.
+func (s *SandboxSkillsInventory) SetDesiredRevision(val int64) {
+	s.DesiredRevision = val
+}
+
+// SetAppliedRevision sets the value of AppliedRevision.
+func (s *SandboxSkillsInventory) SetAppliedRevision(val int64) {
+	s.AppliedRevision = val
+}
+
+// SetInstalled sets the value of Installed.
+func (s *SandboxSkillsInventory) SetInstalled(val OptSandboxSkillsInventoryInstalled) {
+	s.Installed = val
+}
+
+// SetApplication sets the value of Application.
+func (s *SandboxSkillsInventory) SetApplication(val OptString) {
+	s.Application = val
+}
+
+// SetDesired sets the value of Desired.
+func (s *SandboxSkillsInventory) SetDesired(val OptSandboxSkillsInventoryDesired) {
+	s.Desired = val
+}
+
+// SetSources sets the value of Sources.
+func (s *SandboxSkillsInventory) SetSources(val OptSandboxSkillsInventorySources) {
+	s.Sources = val
+}
+
+func (*SandboxSkillsInventory) getSandboxSkillsRes()    {}
+func (*SandboxSkillsInventory) mutateSandboxSkillsRes() {}
+
+type SandboxSkillsInventoryDesired map[string]SandboxSkillVersion
+
+func (s *SandboxSkillsInventoryDesired) init() SandboxSkillsInventoryDesired {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkillVersion{}
+		*s = m
+	}
+	return m
+}
+
+type SandboxSkillsInventoryInstalled map[string]SandboxSkillVersion
+
+func (s *SandboxSkillsInventoryInstalled) init() SandboxSkillsInventoryInstalled {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkillVersion{}
+		*s = m
+	}
+	return m
+}
+
+type SandboxSkillsInventorySources map[string]SandboxSkillOrigin
+
+func (s *SandboxSkillsInventorySources) init() SandboxSkillsInventorySources {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSkillOrigin{}
+		*s = m
+	}
+	return m
+}
+
 // One directory of a skills source whose skills are linked into the harness's skill directories.
 // Ref: #/components/schemas/SandboxSkillsSource
 type SandboxSkillsSource struct {
@@ -31970,6 +35027,98 @@ func (s *SandboxSkillsSource) SetSource(val string) {
 	s.Source = val
 }
 
+// Ref: #/components/schemas/SandboxSourceReset
+type SandboxSourceReset struct {
+	Revision int64  `json:"revision"`
+	Commit   string `json:"commit"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *SandboxSourceReset) GetRevision() int64 {
+	return s.Revision
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxSourceReset) GetCommit() string {
+	return s.Commit
+}
+
+// SetRevision sets the value of Revision.
+func (s *SandboxSourceReset) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxSourceReset) SetCommit(val string) {
+	s.Commit = val
+}
+
+// Ref: #/components/schemas/SandboxSourceResetRequest
+type SandboxSourceResetRequest struct {
+	ExpectedRevision int64  `json:"expectedRevision"`
+	Commit           string `json:"commit"`
+}
+
+// GetExpectedRevision returns the value of ExpectedRevision.
+func (s *SandboxSourceResetRequest) GetExpectedRevision() int64 {
+	return s.ExpectedRevision
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxSourceResetRequest) GetCommit() string {
+	return s.Commit
+}
+
+// SetExpectedRevision sets the value of ExpectedRevision.
+func (s *SandboxSourceResetRequest) SetExpectedRevision(val int64) {
+	s.ExpectedRevision = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxSourceResetRequest) SetCommit(val string) {
+	s.Commit = val
+}
+
+// Ref: #/components/schemas/SandboxSourceResetStatus
+type SandboxSourceResetStatus struct {
+	Revision        int64     `json:"revision"`
+	AppliedRevision int64     `json:"appliedRevision"`
+	Commit          OptString `json:"commit"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *SandboxSourceResetStatus) GetRevision() int64 {
+	return s.Revision
+}
+
+// GetAppliedRevision returns the value of AppliedRevision.
+func (s *SandboxSourceResetStatus) GetAppliedRevision() int64 {
+	return s.AppliedRevision
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxSourceResetStatus) GetCommit() OptString {
+	return s.Commit
+}
+
+// SetRevision sets the value of Revision.
+func (s *SandboxSourceResetStatus) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SetAppliedRevision sets the value of AppliedRevision.
+func (s *SandboxSourceResetStatus) SetAppliedRevision(val int64) {
+	s.AppliedRevision = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxSourceResetStatus) SetCommit(val OptString) {
+	s.Commit = val
+}
+
+func (*SandboxSourceResetStatus) getSandboxSourceResetRes()  {}
+func (*SandboxSourceResetStatus) postSandboxSourceResetRes() {}
+
 // What the sandbox's current container or machine was made from, as its pool
 // recorded when it made it: one of the pool's snapshots, named by the key its
 // pool's resources.snapshots.held lists it under, or the sandbox base image,
@@ -31981,6 +35130,11 @@ type SandboxStartedFrom struct {
 	From SandboxStartedFromFrom `json:"from"`
 	// The key of the snapshot, when from is snapshot.
 	Snapshot OptString `json:"snapshot"`
+	// Why the sandbox was not made from its plan's snapshot, when from is base and the
+	// sandbox's own egress restricts it, so its features were to come from one. Its
+	// features were then provisioned in place under that restriction and may have failed.
+	// Absent for every other sandbox.
+	Reason OptString `json:"reason"`
 }
 
 // GetFrom returns the value of From.
@@ -31993,6 +35147,11 @@ func (s *SandboxStartedFrom) GetSnapshot() OptString {
 	return s.Snapshot
 }
 
+// GetReason returns the value of Reason.
+func (s *SandboxStartedFrom) GetReason() OptString {
+	return s.Reason
+}
+
 // SetFrom sets the value of From.
 func (s *SandboxStartedFrom) SetFrom(val SandboxStartedFromFrom) {
 	s.From = val
@@ -32001,6 +35160,11 @@ func (s *SandboxStartedFrom) SetFrom(val SandboxStartedFromFrom) {
 // SetSnapshot sets the value of Snapshot.
 func (s *SandboxStartedFrom) SetSnapshot(val OptString) {
 	s.Snapshot = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxStartedFrom) SetReason(val OptString) {
+	s.Reason = val
 }
 
 type SandboxStartedFromFrom string
@@ -32183,6 +35347,119 @@ func (s *SandboxStorageUsageAdditional) init() SandboxStorageUsageAdditional {
 		*s = m
 	}
 	return m
+}
+
+// The tokens of a discobox's responses since its latest send.
+// Ref: #/components/schemas/SandboxTaskUsage
+type SandboxTaskUsage struct {
+	// The latest send.
+	Since time.Time `json:"since"`
+	// Where the range summed begins. Later than since when the responses before it are no longer kept.
+	Start           time.Time          `json:"start"`
+	Models          []ModelTokenCounts `json:"models"`
+	Total           TokenTotals        `json:"total"`
+	AdditionalProps SandboxTaskUsageAdditional
+}
+
+// GetSince returns the value of Since.
+func (s *SandboxTaskUsage) GetSince() time.Time {
+	return s.Since
+}
+
+// GetStart returns the value of Start.
+func (s *SandboxTaskUsage) GetStart() time.Time {
+	return s.Start
+}
+
+// GetModels returns the value of Models.
+func (s *SandboxTaskUsage) GetModels() []ModelTokenCounts {
+	return s.Models
+}
+
+// GetTotal returns the value of Total.
+func (s *SandboxTaskUsage) GetTotal() TokenTotals {
+	return s.Total
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *SandboxTaskUsage) GetAdditionalProps() SandboxTaskUsageAdditional {
+	return s.AdditionalProps
+}
+
+// SetSince sets the value of Since.
+func (s *SandboxTaskUsage) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetStart sets the value of Start.
+func (s *SandboxTaskUsage) SetStart(val time.Time) {
+	s.Start = val
+}
+
+// SetModels sets the value of Models.
+func (s *SandboxTaskUsage) SetModels(val []ModelTokenCounts) {
+	s.Models = val
+}
+
+// SetTotal sets the value of Total.
+func (s *SandboxTaskUsage) SetTotal(val TokenTotals) {
+	s.Total = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *SandboxTaskUsage) SetAdditionalProps(val SandboxTaskUsageAdditional) {
+	s.AdditionalProps = val
+}
+
+type SandboxTaskUsageAdditional map[string]jx.Raw
+
+func (s *SandboxTaskUsageAdditional) init() SandboxTaskUsageAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// The tokens of a sandbox's responses since its latest send.
+// Ref: #/components/schemas/SandboxTaskUsageReport
+type SandboxTaskUsageReport struct {
+	// The latest send.
+	Since time.Time `json:"since"`
+	// Where the range summed begins. Later than since when the responses before it are no longer kept.
+	Start  time.Time          `json:"start"`
+	Models []ModelTokenCounts `json:"models"`
+}
+
+// GetSince returns the value of Since.
+func (s *SandboxTaskUsageReport) GetSince() time.Time {
+	return s.Since
+}
+
+// GetStart returns the value of Start.
+func (s *SandboxTaskUsageReport) GetStart() time.Time {
+	return s.Start
+}
+
+// GetModels returns the value of Models.
+func (s *SandboxTaskUsageReport) GetModels() []ModelTokenCounts {
+	return s.Models
+}
+
+// SetSince sets the value of Since.
+func (s *SandboxTaskUsageReport) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetStart sets the value of Start.
+func (s *SandboxTaskUsageReport) SetStart(val time.Time) {
+	s.Start = val
+}
+
+// SetModels sets the value of Models.
+func (s *SandboxTaskUsageReport) SetModels(val []ModelTokenCounts) {
+	s.Models = val
 }
 
 // A tool declared by the sandbox's image under /usr/local/share/discobox/tools or by its primary
@@ -32988,10 +36265,18 @@ func (s *SandboxUser) SetUID(val OptInt64) {
 
 // Ref: #/components/schemas/Secret
 type Secret struct {
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
+	// The subscription plan windows the newest response that spent this secret reported; absent for a
+	// secret no response reported any for.
+	PlanUsage OptSecretPlan `json:"planUsage"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// The value itself may be handed to a discobox by a raw binding a person makes (ADR 26-10-27-840
-	// §1); clearing it deletes those bindings.
+	// The value itself may be handed to a discobox by a raw binding, which a person makes or a lead
+	// hands on under a delegation that passes it on raw; clearing it deletes those bindings and stops
+	// those delegations passing it on raw.
 	AllowRaw OptBool `json:"allowRaw"`
 	// Sandbox-managed secret created from an inline value; referenced only by ID.
 	Anonymous OptBool `json:"anonymous"`
@@ -33031,6 +36316,21 @@ type Secret struct {
 	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924); every request it is sent in
 	// must fall on one.
 	Routes OptNilSecretRouteArray `json:"routes"`
+}
+
+// GetAccount returns the value of Account.
+func (s *Secret) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *Secret) GetPlan() OptString {
+	return s.Plan
+}
+
+// GetPlanUsage returns the value of PlanUsage.
+func (s *Secret) GetPlanUsage() OptSecretPlan {
+	return s.PlanUsage
 }
 
 // GetSchema returns the value of Schema.
@@ -33126,6 +36426,21 @@ func (s *Secret) GetRouteConstraints() [][]SecretRoute {
 // GetRoutes returns the value of Routes.
 func (s *Secret) GetRoutes() OptNilSecretRouteArray {
 	return s.Routes
+}
+
+// SetAccount sets the value of Account.
+func (s *Secret) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *Secret) SetPlan(val OptString) {
+	s.Plan = val
+}
+
+// SetPlanUsage sets the value of PlanUsage.
+func (s *Secret) SetPlanUsage(val OptSecretPlan) {
+	s.PlanUsage = val
 }
 
 // SetSchema sets the value of Schema.
@@ -33247,6 +36562,9 @@ type SecretBinding struct {
 	// A discobox the binding covers may give the credential, to use, to the discoboxes it leads (ADR
 	// 26-10-27-880 §3).
 	Delegate bool `json:"delegate"`
+	// A discobox the binding covers may hand the value itself on to the discoboxes it leads, whether or
+	// not it holds the value raw itself.
+	DelegateRaw OptBool `json:"delegateRaw"`
 	// Environment variable the credential's sentinel is delivered in; set when use is.
 	EnvVar OptString `json:"envVar"`
 	// When the binding lapses; absent never.
@@ -33310,6 +36628,11 @@ func (s *SecretBinding) GetCreatedBy() OptString {
 // GetDelegate returns the value of Delegate.
 func (s *SecretBinding) GetDelegate() bool {
 	return s.Delegate
+}
+
+// GetDelegateRaw returns the value of DelegateRaw.
+func (s *SecretBinding) GetDelegateRaw() OptBool {
+	return s.DelegateRaw
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -33410,6 +36733,11 @@ func (s *SecretBinding) SetCreatedBy(val OptString) {
 // SetDelegate sets the value of Delegate.
 func (s *SecretBinding) SetDelegate(val bool) {
 	s.Delegate = val
+}
+
+// SetDelegateRaw sets the value of DelegateRaw.
+func (s *SecretBinding) SetDelegateRaw(val OptBool) {
+	s.DelegateRaw = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -33782,17 +37110,20 @@ func (s *SecretBindingTargetKind) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/SecretGrantReceipt
 type SecretGrantReceipt struct {
-	BindingId  string          `json:"bindingId"`
-	RequestId  OptString       `json:"requestId"`
-	SecretId   string          `json:"secretId"`
-	SecretName string          `json:"secretName"`
-	SandboxId  string          `json:"sandboxId"`
-	EnvVar     string          `json:"envVar"`
-	ParentId   string          `json:"parentId"`
-	Actor      string          `json:"actor"`
-	At         time.Time       `json:"at"`
-	ExpiresAt  OptDateTime     `json:"expiresAt"`
-	RouteLists [][]SecretRoute `json:"routeLists"`
+	BindingId  string    `json:"bindingId"`
+	RequestId  OptString `json:"requestId"`
+	SecretId   string    `json:"secretId"`
+	SecretName string    `json:"secretName"`
+	SandboxId  string    `json:"sandboxId"`
+	EnvVar     string    `json:"envVar"`
+	// The grant handed over the value itself: in envVar (env), or the path of a file holding it there
+	// (file). Absent is a sentinel.
+	Raw        OptSecretGrantReceiptRaw `json:"raw"`
+	ParentId   string                   `json:"parentId"`
+	Actor      string                   `json:"actor"`
+	At         time.Time                `json:"at"`
+	ExpiresAt  OptDateTime              `json:"expiresAt"`
+	RouteLists [][]SecretRoute          `json:"routeLists"`
 }
 
 // GetBindingId returns the value of BindingId.
@@ -33823,6 +37154,11 @@ func (s *SecretGrantReceipt) GetSandboxId() string {
 // GetEnvVar returns the value of EnvVar.
 func (s *SecretGrantReceipt) GetEnvVar() string {
 	return s.EnvVar
+}
+
+// GetRaw returns the value of Raw.
+func (s *SecretGrantReceipt) GetRaw() OptSecretGrantReceiptRaw {
+	return s.Raw
 }
 
 // GetParentId returns the value of ParentId.
@@ -33880,6 +37216,11 @@ func (s *SecretGrantReceipt) SetEnvVar(val string) {
 	s.EnvVar = val
 }
 
+// SetRaw sets the value of Raw.
+func (s *SecretGrantReceipt) SetRaw(val OptSecretGrantReceiptRaw) {
+	s.Raw = val
+}
+
 // SetParentId sets the value of ParentId.
 func (s *SecretGrantReceipt) SetParentId(val string) {
 	s.ParentId = val
@@ -33906,6 +37247,49 @@ func (s *SecretGrantReceipt) SetRouteLists(val [][]SecretRoute) {
 }
 
 func (*SecretGrantReceipt) createSandboxSecretBindingRes() {}
+
+// The grant handed over the value itself: in envVar (env), or the path of a file holding it there
+// (file). Absent is a sentinel.
+type SecretGrantReceiptRaw string
+
+const (
+	SecretGrantReceiptRawEnv  SecretGrantReceiptRaw = "env"
+	SecretGrantReceiptRawFile SecretGrantReceiptRaw = "file"
+)
+
+// AllValues returns all SecretGrantReceiptRaw values.
+func (SecretGrantReceiptRaw) AllValues() []SecretGrantReceiptRaw {
+	return []SecretGrantReceiptRaw{
+		SecretGrantReceiptRawEnv,
+		SecretGrantReceiptRawFile,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SecretGrantReceiptRaw) MarshalText() ([]byte, error) {
+	switch s {
+	case SecretGrantReceiptRawEnv:
+		return []byte(s), nil
+	case SecretGrantReceiptRawFile:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SecretGrantReceiptRaw) UnmarshalText(data []byte) error {
+	switch SecretGrantReceiptRaw(data) {
+	case SecretGrantReceiptRawEnv:
+		*s = SecretGrantReceiptRawEnv
+		return nil
+	case SecretGrantReceiptRawFile:
+		*s = SecretGrantReceiptRawFile
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // What an OAuth credential is, without being it. Never the access token and never the refresh token.
 // Ref: #/components/schemas/SecretOAuth
@@ -33982,6 +37366,36 @@ func (s *SecretOAuth) SetSubscriptionType(val OptString) {
 // SetTokenUrl sets the value of TokenUrl.
 func (s *SecretOAuth) SetTokenUrl(val OptString) {
 	s.TokenUrl = val
+}
+
+// The newest plan windows a response that spent the secret reported. They are the account's, which
+// every discobox signed in with it shares, so they are shown on the secret, never divided among
+// discoboxes. As fresh as the last response that carried them.
+// Ref: #/components/schemas/SecretPlan
+type SecretPlan struct {
+	// When the response that carried them was exchanged.
+	ObservedAt time.Time    `json:"observedAt"`
+	Windows    []PlanWindow `json:"windows"`
+}
+
+// GetObservedAt returns the value of ObservedAt.
+func (s *SecretPlan) GetObservedAt() time.Time {
+	return s.ObservedAt
+}
+
+// GetWindows returns the value of Windows.
+func (s *SecretPlan) GetWindows() []PlanWindow {
+	return s.Windows
+}
+
+// SetObservedAt sets the value of ObservedAt.
+func (s *SecretPlan) SetObservedAt(val time.Time) {
+	s.ObservedAt = val
+}
+
+// SetWindows sets the value of Windows.
+func (s *SecretPlan) SetWindows(val []PlanWindow) {
+	s.Windows = val
 }
 
 // How a refresh request was answered, as the answering client reported it (ADR 26-09-25-122 §6).
@@ -35461,9 +38875,10 @@ type SecretRequestPartDecision struct {
 	// live credential and parent delegation. Omitted means routes. Wider scopes cannot include route
 	// overrides.
 	Scope OptSecretRequestPartDecisionScope `json:"scope"`
-	// Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the
-	// variable the request named, file the path of a file holding it there. A person's choice alone, and
-	// only of a secret that allows raw. Absent grants a sentinel.
+	// Use part only: grant the value itself rather than a sentinel: env in the variable the request
+	// named, file the path of a file holding it there. The approver's choice, never the request's, and
+	// only of a secret that allows raw; a discobox approving grants it only under a delegation that
+	// passes the value on raw (delegateRaw). Absent grants a sentinel.
 	Raw OptSecretRequestPartDecisionRaw `json:"raw"`
 	// Use part only, granted as replace, and a person's answer only: the ID of the discobox's own
 	// binding, of another secret, that delivers the request's variable now, to rebind the variable to
@@ -35638,9 +39053,10 @@ func (s *SecretRequestPartDecisionDecision) UnmarshalText(data []byte) error {
 	}
 }
 
-// Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the
-// variable the request named, file the path of a file holding it there. A person's choice alone, and
-// only of a secret that allows raw. Absent grants a sentinel.
+// Use part only: grant the value itself rather than a sentinel: env in the variable the request
+// named, file the path of a file holding it there. The approver's choice, never the request's, and
+// only of a secret that allows raw; a discobox approving grants it only under a delegation that
+// passes the value on raw (delegateRaw). Absent grants a sentinel.
 type SecretRequestPartDecisionRaw string
 
 const (
@@ -35926,42 +39342,24 @@ func (s *SecretRequestStatus) UnmarshalText(data []byte) error {
 	}
 }
 
-// Where a secret may be sent (ADR 26-10-27-880 §4). A request falls on the route when its host,
-// method, path and protocol block all match; a list allows only what an open route matches, and a
-// blocked route refuses every request it matches, whatever else the list allows.
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/SecretRoute
 type SecretRoute struct {
-	// Refuse every request this route matches, whatever else the list allows. A route a judge used to
-	// read became one, so removing the judge widened nothing (ADR 26-10-27-880).
-	Blocked OptBool               `json:"blocked"`
 	Body    OptSecretRouteBody    `json:"body"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
+	// every port of it. An empty host list matches nowhere.
 	Hosts []string          `json:"hosts"`
 	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *SecretRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetBody returns the value of Body.
@@ -35997,11 +39395,6 @@ func (s *SecretRoute) GetPaths() []string {
 // GetWebsocket returns the value of Websocket.
 func (s *SecretRoute) GetWebsocket() OptSecretRouteWebSocket {
 	return s.Websocket
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *SecretRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetBody sets the value of Body.
@@ -36043,16 +39436,14 @@ func (s *SecretRoute) SetWebsocket(val OptSecretRouteWebSocket) {
 // the whole of the JSON string at a JSON pointer, or the whole decoded value of a URL-encoded form
 // field, at one of places, and nowhere else in the request. A route with a body block allows the
 // credential at the places it names and nowhere else, not in the headers or query; a route without
-// one allows it in the headers or query and at no body place. A blocked body route refuses the
-// credential at its places; a blocked route without a body block refuses it in the body as well. The
-// proxy reads the body only for a request a route names places for: for JSON pointers when its
-// Content-Type says JSON (/json or +json), for form fields when every Content-Type it carries is
-// application/x-www-form-urlencoded; any other body is sent unread, with nothing in it swapped. A
-// body it cannot read for them is refused, unsent: too large, of undeclared length, holding the
-// credential under a Content-Encoding, not JSON with each member named once, or a form naming a
-// field a place names twice, in any case, or holding a pair that does not decode or holds a ;. The
-// request is recorded as sent, with the placeholder, and the answer to it is recorded without its
-// body.
+// one allows it in the headers or query and at no body place. The proxy reads the body only for a
+// request a route names places for: for JSON pointers when its Content-Type says JSON (/json or
+// +json), for form fields when every Content-Type it carries is application/x-www-form-urlencoded;
+// any other body is sent unread, with nothing in it swapped. A body it cannot read for them is
+// refused, unsent: too large, of undeclared length, holding the credential under a Content-Encoding,
+// not JSON with each member named once, or a form naming a field a place names twice, in any case,
+// or holding a pair that does not decode or holds a ;. The request is recorded as sent, with the
+// placeholder, and the answer to it is recorded without its body.
 // Ref: #/components/schemas/SecretRouteBody
 type SecretRouteBody struct {
 	// Where in the body the credential may be, at least one: JSON pointers (RFC 6901) into a JSON body,
@@ -36074,14 +39465,10 @@ func (s *SecretRouteBody) SetPlaces(val []string) {
 
 // Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's,
 // a JSON object {query, ...} or a batch of them, and any query in the URL's query string;
-// operationName is never read, and root fragment spreads are expanded. Matching is asymmetric, so a
-// carve-out cannot be stepped around. An open route matches only when every operation is readable
-// and matches, its type among operations and every root field among fields; a persisted query with
-// no document, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode,
-// or on an upgraded connection, does not match. A blocked route matches when any one operation
-// matches, its type among operations and any root field among fields, or when the documents cannot
-// be read for any of those reasons: a blocked GraphQL route refuses every request on its hosts and
-// paths whose body cannot be read.
+// operationName is never read, and root fragment spreads are expanded. A route matches only when
+// every operation is readable and matches, its type among operations and every root field among
+// fields; a persisted query with no document, or a body past the capture limit, unparsable, in an
+// encoding the proxy cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SecretRouteGraphQL
 type SecretRouteGraphQL struct {
 	// Root field names every operation's root fields must be among, aliases resolved and root fragment
@@ -36159,43 +39546,24 @@ func (s *SecretRouteGraphQLOperationsItem) UnmarshalText(data []byte) error {
 	}
 }
 
-// Where a secret may be sent, as written (ADR 26-10-27-880 §4). A request falls on the route when
-// its host, method, path and protocol block all match; a list allows only what an open route matches,
-//
-//	and a blocked route refuses every request it matches, whatever else the list allows.
-//
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/SecretRouteInput
 type SecretRouteInput struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool               `json:"blocked"`
 	Body    OptSecretRouteBody    `json:"body"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
+	// every port of it. An empty host list matches nowhere.
 	Hosts []string          `json:"hosts"`
 	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *SecretRouteInput) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetBody returns the value of Body.
@@ -36231,11 +39599,6 @@ func (s *SecretRouteInput) GetPaths() []string {
 // GetWebsocket returns the value of Websocket.
 func (s *SecretRouteInput) GetWebsocket() OptSecretRouteWebSocket {
 	return s.Websocket
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *SecretRouteInput) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetBody sets the value of Body.
@@ -36274,15 +39637,12 @@ func (s *SecretRouteInput) SetWebsocket(val OptSecretRouteWebSocket) {
 }
 
 // Narrows a route to MCP JSON-RPC requests (ADR 26-10-27-880 §4): the body, one JSON-RPC 2.0
-// message or a batch of them. Matching is asymmetric, so a carve-out cannot be stepped around. An
-// open route matches only when every message is readable and is a tools/call whose params.name is
-// among tools, a protocol method (initialize, ping, tools/list, notifications/*), or a response to a
-// request of the server's; a GET that opens the server's stream or a DELETE that ends the session,
-// each with an empty body, matches too, since neither calls a tool. Any other method, or a body past
-// the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded
-// connection, does not match. A blocked route matches when any one message is a tools/call of a tool
-// among tools, or when the body cannot be read for any of those reasons: a blocked MCP route refuses
-// every request on its hosts and paths whose body cannot be read.
+// message or a batch of them. A route matches only when every message is readable and is a
+// tools/call whose params.name is among tools, a protocol method (initialize, ping, tools/list,
+// notifications/*), or a response to a request of the server's; a GET that opens the server's stream
+// or a DELETE that ends the session, each with an empty body, matches too, since neither calls a
+// tool. Any other method, or a body past the capture limit, unparsable, in an encoding the proxy
+// cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SecretRouteMCP
 type SecretRouteMCP struct {
 	// Tool names a tools/call may name; a name may end in one `*`. Empty is any tool.
@@ -36352,10 +39712,9 @@ func (s *SecretRouteMessagePlaceWhen) init() SecretRouteMessagePlaceWhen {
 // JSON string at one of places, and nowhere else. A route with a WebSocket block allows the
 // credential at the places it names and nowhere else, not in the handshake's headers, query or body;
 // a route without one, any host included, allows it in no message. Hosts, methods and paths match
-// the upgrade request. A blocked WebSocket route refuses the credential at its places. Only a client
-// message that is exactly one JSON object, valid UTF-8 with each member named once, is read for
-// places; a credential anywhere else in a message, in another kind of message, or past 64 KiB closes
-// the connection without sending it.
+// the upgrade request. Only a client message that is exactly one JSON object, valid UTF-8 with each
+// member named once, is read for places; a credential anywhere else in a message, in another kind of
+// message, or past 64 KiB closes the connection without sending it.
 // Ref: #/components/schemas/SecretRouteWebSocket
 type SecretRouteWebSocket struct {
 	// Where in a message the credential may be. At least one.
@@ -36951,6 +40310,22 @@ func (s StreamSandboxExecResourcesOK) Read(p []byte) (n int, err error) {
 
 func (*StreamSandboxExecResourcesOK) streamSandboxExecResourcesRes() {}
 
+type StreamSandboxProvisionLogsOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s StreamSandboxProvisionLogsOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+func (*StreamSandboxProvisionLogsOK) streamSandboxProvisionLogsRes() {}
+
 // Ref: #/components/schemas/SuspendSandboxBody
 type SuspendSandboxBody struct {
 	// A URL to the JSON Schema for this object.
@@ -36965,6 +40340,102 @@ func (s *SuspendSandboxBody) GetSchema() OptURI {
 // SetSchema sets the value of Schema.
 func (s *SuspendSandboxBody) SetSchema(val OptURI) {
 	s.Schema = val
+}
+
+// The tokens of several models' responses, summed.
+// Ref: #/components/schemas/TokenTotals
+type TokenTotals struct {
+	// Responses read, whether or not they carried tokens.
+	Requests int64 `json:"requests"`
+	// Fresh input tokens, apart from cache reads and writes.
+	InputTokens      int64 `json:"inputTokens"`
+	CacheReadTokens  int64 `json:"cacheReadTokens"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens"`
+	OutputTokens     int64 `json:"outputTokens"`
+	// The part of outputTokens the provider reports as reasoning, already counted in it.
+	ReasoningTokens int64 `json:"reasoningTokens"`
+	AdditionalProps TokenTotalsAdditional
+}
+
+// GetRequests returns the value of Requests.
+func (s *TokenTotals) GetRequests() int64 {
+	return s.Requests
+}
+
+// GetInputTokens returns the value of InputTokens.
+func (s *TokenTotals) GetInputTokens() int64 {
+	return s.InputTokens
+}
+
+// GetCacheReadTokens returns the value of CacheReadTokens.
+func (s *TokenTotals) GetCacheReadTokens() int64 {
+	return s.CacheReadTokens
+}
+
+// GetCacheWriteTokens returns the value of CacheWriteTokens.
+func (s *TokenTotals) GetCacheWriteTokens() int64 {
+	return s.CacheWriteTokens
+}
+
+// GetOutputTokens returns the value of OutputTokens.
+func (s *TokenTotals) GetOutputTokens() int64 {
+	return s.OutputTokens
+}
+
+// GetReasoningTokens returns the value of ReasoningTokens.
+func (s *TokenTotals) GetReasoningTokens() int64 {
+	return s.ReasoningTokens
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *TokenTotals) GetAdditionalProps() TokenTotalsAdditional {
+	return s.AdditionalProps
+}
+
+// SetRequests sets the value of Requests.
+func (s *TokenTotals) SetRequests(val int64) {
+	s.Requests = val
+}
+
+// SetInputTokens sets the value of InputTokens.
+func (s *TokenTotals) SetInputTokens(val int64) {
+	s.InputTokens = val
+}
+
+// SetCacheReadTokens sets the value of CacheReadTokens.
+func (s *TokenTotals) SetCacheReadTokens(val int64) {
+	s.CacheReadTokens = val
+}
+
+// SetCacheWriteTokens sets the value of CacheWriteTokens.
+func (s *TokenTotals) SetCacheWriteTokens(val int64) {
+	s.CacheWriteTokens = val
+}
+
+// SetOutputTokens sets the value of OutputTokens.
+func (s *TokenTotals) SetOutputTokens(val int64) {
+	s.OutputTokens = val
+}
+
+// SetReasoningTokens sets the value of ReasoningTokens.
+func (s *TokenTotals) SetReasoningTokens(val int64) {
+	s.ReasoningTokens = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *TokenTotals) SetAdditionalProps(val TokenTotalsAdditional) {
+	s.AdditionalProps = val
+}
+
+type TokenTotalsAdditional map[string]jx.Raw
+
+func (s *TokenTotalsAdditional) init() TokenTotalsAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // The certificate a host trust verifies the host against. ca pins a CA the chain must verify to,
@@ -37192,6 +40663,54 @@ func (s *UpdateHarnessConfigBody) SetName(val OptString) {
 	s.Name = val
 }
 
+// Ref: #/components/schemas/UpdateOIDCIssuerBody
+type UpdateOIDCIssuerBody struct {
+	Audience   string    `json:"audience"`
+	Algorithms []string  `json:"algorithms"`
+	Jwks       OptString `json:"jwks"`
+	Label      OptString `json:"label"`
+}
+
+// GetAudience returns the value of Audience.
+func (s *UpdateOIDCIssuerBody) GetAudience() string {
+	return s.Audience
+}
+
+// GetAlgorithms returns the value of Algorithms.
+func (s *UpdateOIDCIssuerBody) GetAlgorithms() []string {
+	return s.Algorithms
+}
+
+// GetJwks returns the value of Jwks.
+func (s *UpdateOIDCIssuerBody) GetJwks() OptString {
+	return s.Jwks
+}
+
+// GetLabel returns the value of Label.
+func (s *UpdateOIDCIssuerBody) GetLabel() OptString {
+	return s.Label
+}
+
+// SetAudience sets the value of Audience.
+func (s *UpdateOIDCIssuerBody) SetAudience(val string) {
+	s.Audience = val
+}
+
+// SetAlgorithms sets the value of Algorithms.
+func (s *UpdateOIDCIssuerBody) SetAlgorithms(val []string) {
+	s.Algorithms = val
+}
+
+// SetJwks sets the value of Jwks.
+func (s *UpdateOIDCIssuerBody) SetJwks(val OptString) {
+	s.Jwks = val
+}
+
+// SetLabel sets the value of Label.
+func (s *UpdateOIDCIssuerBody) SetLabel(val OptString) {
+	s.Label = val
+}
+
 // Ref: #/components/schemas/UpdatePoolBody
 type UpdatePoolBody struct {
 	// Whole-object pool outbound override. On create omitted or null uses server defaults; on update
@@ -37395,6 +40914,8 @@ type UpdatePoolStatusBody struct {
 	// places it names. Declared on every report; an agent from before message places sends none, and is
 	// sent no route with a WebSocket block.
 	SentinelWebSocket OptBool `json:"sentinelWebSocket"`
+	// The pool proxy requires readable overrides for method-scoped POST routes.
+	SentinelStrictMethods OptBool `json:"sentinelStrictMethods"`
 	// The agent takes a sentinel route's body places that name a form field (form:NAME), and its proxy
 	// swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from
 	// before form places sends none, and is sent its body routes without them.
@@ -37426,6 +40947,9 @@ type UpdatePoolStatusBody struct {
 	// control plane read the pool set. Declared on every report; an agent from before it sends none, and
 	// is sent the bare set.
 	PoolSyncListAge OptBool `json:"poolSyncListAge"`
+	// The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on
+	// them. Declared on every report; an agent from before it sends none, and is sent no usage routes.
+	UsageRoutes OptBool `json:"usageRoutes"`
 }
 
 // GetSchema returns the value of Schema.
@@ -37498,6 +41022,11 @@ func (s *UpdatePoolStatusBody) GetSentinelWebSocket() OptBool {
 	return s.SentinelWebSocket
 }
 
+// GetSentinelStrictMethods returns the value of SentinelStrictMethods.
+func (s *UpdatePoolStatusBody) GetSentinelStrictMethods() OptBool {
+	return s.SentinelStrictMethods
+}
+
 // GetSentinelFormPlaces returns the value of SentinelFormPlaces.
 func (s *UpdatePoolStatusBody) GetSentinelFormPlaces() OptBool {
 	return s.SentinelFormPlaces
@@ -37536,6 +41065,11 @@ func (s *UpdatePoolStatusBody) GetSourceDefaultBranch() OptBool {
 // GetPoolSyncListAge returns the value of PoolSyncListAge.
 func (s *UpdatePoolStatusBody) GetPoolSyncListAge() OptBool {
 	return s.PoolSyncListAge
+}
+
+// GetUsageRoutes returns the value of UsageRoutes.
+func (s *UpdatePoolStatusBody) GetUsageRoutes() OptBool {
+	return s.UsageRoutes
 }
 
 // SetSchema sets the value of Schema.
@@ -37608,6 +41142,11 @@ func (s *UpdatePoolStatusBody) SetSentinelWebSocket(val OptBool) {
 	s.SentinelWebSocket = val
 }
 
+// SetSentinelStrictMethods sets the value of SentinelStrictMethods.
+func (s *UpdatePoolStatusBody) SetSentinelStrictMethods(val OptBool) {
+	s.SentinelStrictMethods = val
+}
+
 // SetSentinelFormPlaces sets the value of SentinelFormPlaces.
 func (s *UpdatePoolStatusBody) SetSentinelFormPlaces(val OptBool) {
 	s.SentinelFormPlaces = val
@@ -37646,6 +41185,11 @@ func (s *UpdatePoolStatusBody) SetSourceDefaultBranch(val OptBool) {
 // SetPoolSyncListAge sets the value of PoolSyncListAge.
 func (s *UpdatePoolStatusBody) SetPoolSyncListAge(val OptBool) {
 	s.PoolSyncListAge = val
+}
+
+// SetUsageRoutes sets the value of UsageRoutes.
+func (s *UpdatePoolStatusBody) SetUsageRoutes(val OptBool) {
+	s.UsageRoutes = val
 }
 
 // Ref: #/components/schemas/UpdateProjectBody
@@ -37956,6 +41500,10 @@ type UpdateSecretBindingBody struct {
 	// Whether a discobox the binding covers may give the credential to the discoboxes it leads. Only a
 	// person sets it; turning it off removes every binding handed on under this one.
 	Delegate OptBool `json:"delegate"`
+	// Whether a discobox the binding covers may hand the value itself on to the discoboxes it leads.
+	// Needs delegate and a secret that allows raw; turning it off removes the raw bindings handed on
+	// under this one.
+	DelegateRaw OptBool `json:"delegateRaw"`
 	// A new environment variable for a use binding.
 	EnvVar OptString `json:"envVar"`
 	// Replace the delivery: env or file hands over the value itself (ADR 26-10-27-840), none delivers a
@@ -37979,6 +41527,11 @@ func (s *UpdateSecretBindingBody) GetSchema() OptURI {
 // GetDelegate returns the value of Delegate.
 func (s *UpdateSecretBindingBody) GetDelegate() OptBool {
 	return s.Delegate
+}
+
+// GetDelegateRaw returns the value of DelegateRaw.
+func (s *UpdateSecretBindingBody) GetDelegateRaw() OptBool {
+	return s.DelegateRaw
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -38014,6 +41567,11 @@ func (s *UpdateSecretBindingBody) SetSchema(val OptURI) {
 // SetDelegate sets the value of Delegate.
 func (s *UpdateSecretBindingBody) SetDelegate(val OptBool) {
 	s.Delegate = val
+}
+
+// SetDelegateRaw sets the value of DelegateRaw.
+func (s *UpdateSecretBindingBody) SetDelegateRaw(val OptBool) {
+	s.DelegateRaw = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -38093,10 +41651,15 @@ func (s *UpdateSecretBindingBodyRaw) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/UpdateSecretBody
 type UpdateSecretBody struct {
+	// Display identifier for the account.
+	Account OptNilString `json:"account"`
+	// Display name for the account tier.
+	Plan OptNilString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1); false deletes the
-	// raw bindings that stand, absent leaves it as it is.
+	// Let the value itself be bound raw to a discobox, by a person or by a lead under a delegation that
+	// passes it on raw; false deletes the raw bindings that stand and stops every delegation passing it
+	// on raw, absent leaves it as it is.
 	AllowRaw OptBool `json:"allowRaw"`
 	// Template the sentinels for this secret are minted from: literal text with {charset:length} tokens,
 	// such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62,
@@ -38114,12 +41677,11 @@ type UpdateSecretBody struct {
 	// How long a value is good for after it is written, in seconds; 0 never goes stale. Token secrets
 	// only.
 	TtlSeconds OptInt64 `json:"ttlSeconds"`
-	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in
-	// must fall on an open one and on no blocked one, since a blocked route refuses every request it
-	// matches. Set replaces them; an empty array removes them, and the credential is then sent nowhere.
-	// A set that leaves a body place a standing binding names allowed by no route, where the routes it
-	// replaces allowed it, is refused (409) naming each such binding, since that binding would never be
-	// sent the credential.
+	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request carrying the
+	// credential must match a route in each required list. Set replaces them; an empty array removes
+	// them, and the credential is then sent nowhere. A set that leaves a body place a standing binding
+	// names allowed by no route, where the routes it replaces allowed it, is refused (409) naming each
+	// such binding, since that binding would never be sent the credential.
 	Routes OptNilSecretRouteInputArray `json:"routes"`
 	// When this value goes stale, for a value that knows its own lifetime; overrides ttlSeconds for this
 	// value only. Token secrets only, and only with a value.
@@ -38127,6 +41689,16 @@ type UpdateSecretBody struct {
 	// Secret name.
 	Name  OptString      `json:"name"`
 	Value OptSecretValue `json:"value"`
+}
+
+// GetAccount returns the value of Account.
+func (s *UpdateSecretBody) GetAccount() OptNilString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *UpdateSecretBody) GetPlan() OptNilString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -38177,6 +41749,16 @@ func (s *UpdateSecretBody) GetName() OptString {
 // GetValue returns the value of Value.
 func (s *UpdateSecretBody) GetValue() OptSecretValue {
 	return s.Value
+}
+
+// SetAccount sets the value of Account.
+func (s *UpdateSecretBody) SetAccount(val OptNilString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *UpdateSecretBody) SetPlan(val OptNilString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -38247,6 +41829,46 @@ func (s *UpgradeSandboxBody) GetSchema() OptURI {
 // SetSchema sets the value of Schema.
 func (s *UpgradeSandboxBody) SetSchema(val OptURI) {
 	s.Schema = val
+}
+
+// Where a model provider's usage format applies: the requests to one of hosts whose path matches one
+// of paths, each read as a secret route's are.
+// Ref: #/components/schemas/UsageRoute
+type UsageRoute struct {
+	// The usage format, a provider's wire format: anthropic-messages or openai-responses.
+	Format string            `json:"format"`
+	Hosts  []string          `json:"hosts"`
+	Paths  OptNilStringArray `json:"paths"`
+}
+
+// GetFormat returns the value of Format.
+func (s *UsageRoute) GetFormat() string {
+	return s.Format
+}
+
+// GetHosts returns the value of Hosts.
+func (s *UsageRoute) GetHosts() []string {
+	return s.Hosts
+}
+
+// GetPaths returns the value of Paths.
+func (s *UsageRoute) GetPaths() OptNilStringArray {
+	return s.Paths
+}
+
+// SetFormat sets the value of Format.
+func (s *UsageRoute) SetFormat(val string) {
+	s.Format = val
+}
+
+// SetHosts sets the value of Hosts.
+func (s *UsageRoute) SetHosts(val []string) {
+	s.Hosts = val
+}
+
+// SetPaths sets the value of Paths.
+func (s *UsageRoute) SetPaths(val OptNilStringArray) {
+	s.Paths = val
 }
 
 // Ref: #/components/schemas/User

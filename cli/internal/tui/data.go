@@ -11,7 +11,9 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/discobox/termpane"
@@ -109,6 +111,26 @@ type Usage struct {
 	DiskPercent   int
 }
 
+// Tokens is a discobox's model tokens, as its pool's proxy read them from each
+// model response that crossed the wire: tokens, not money (ADR 26-12-01-953
+// §7). They reach the console on the resource report's cadence.
+//
+// Known is false until a pool has reported a count, and the row draws a dot
+// rather than a zero then: zero would claim the discobox used nothing.
+type Tokens struct {
+	Known bool
+	Total modelusage.Counts
+	// Task is the tokens since the discobox's latest send, nil when nothing
+	// was sent to it.
+	Task *modelusage.Counts
+	// LoginIDs are the secrets its responses reported plan windows for, and
+	// Plans each one's windows as the secret holds them (ADR 26-12-01-953
+	// §8): the account's, shared by every discobox signed in with it, so the
+	// banner shows them beside the tokens and never as this discobox's share.
+	LoginIDs []string
+	Plans    []SecretPlan
+}
+
 // Resources is what Discobox has on this machine and what it is using of it.
 //
 // It is deliberately not called a pool. A pool is how the system is built —
@@ -152,6 +174,11 @@ type Resources struct {
 	// you can reclaim.
 	DiskCacheBytes int64
 	DiskKnown      bool
+	// HostMemory is the server's sentence of its machine's figures while a
+	// pool VM runs on it and it is critically short of memory, "" otherwise
+	// (ADR 26-12-02-595 §3). It is drawn whether or not the figures above
+	// are known: it is the server's reading, not the agent's.
+	HostMemory string
 }
 
 // DiffStat is what a sandbox has changed: committed and uncommitted tracked
@@ -220,7 +247,11 @@ type Port struct {
 // Where it came from — source, branch and commit — is what tells two sandboxes
 // with similar names apart, so it is on the row rather than behind a key.
 type Sandbox struct {
-	ID    string
+	ID string
+	// Name is what the box is called, as the server names it (ADR
+	// 26-11-19-075 §2): the name it was given, else its primary terminal's
+	// window title, else its configured name, else its ID. It never holds
+	// what the box's program is doing, which is Activity.
 	Name  string
 	State State
 
@@ -258,8 +289,8 @@ type Sandbox struct {
 	HasRuntime bool
 
 	// ConfigName is the name the sandbox is configured with, which is not
-	// usually what Name shows: the server names a row by its primary
-	// terminal's window title as soon as there is one, because what the
+	// usually what Name shows: the server names a row by the name it was
+	// given, else its primary terminal's window title as soon as there is one, because what the
 	// harness says the work is about tells two boxes apart better than two
 	// generated names do. It is empty when the box was never named, and the
 	// display name is then the id.
@@ -270,18 +301,17 @@ type Sandbox struct {
 	// in the box's meta, which Name then shows (ADR 26-10-12-026).
 	ConfigName string
 
+	// Activity is what the box's program last said it was doing, as the
+	// server sends it beside the name (ADR 26-11-19-075 §3): present only
+	// while the box runs and its program has said something. The row draws
+	// it after the name, dim, and never as part of it.
+	Activity string
+
 	// GivenName is the name in the discobox's meta, the one rename sets, and
 	// empty when nobody has named it. Name is it whenever it is set, so the
 	// row does not draw it; it is here so rename can tell a name that can be
 	// cleared from a title that cannot.
 	GivenName string
-
-	// TerminalTitle is the window title the primary terminal last set, as
-	// the box last reported it (programstatus.PrimaryTitleAndMsg). The
-	// workspace names the box by its pane's own title, which is newer; this
-	// is what it is named by until the pane has drawn one, as the listing
-	// names it (sandboxmeta.Title).
-	TerminalTitle string
 
 	// Tags are the discobox's tags as it last reported them, spelled `key` or
 	// `key=value` in key order, and Description is the first line of its
@@ -385,6 +415,7 @@ type Sandbox struct {
 	Ports []Port
 
 	Usage   Usage
+	Tokens  Tokens
 	Diff    DiffStat
 	Created time.Time // when the sandbox was created
 	Upgrade bool      // running an image older than its harness config resolves to
@@ -411,6 +442,13 @@ type Sandbox struct {
 	// it: what names the occurrence the harness-changes band is about, so
 	// dismissing it holds only until the box captures a different change.
 	HarnessConfigCandidate string
+
+	// Summary is a row a summary listing served without the box's agent
+	// report: it carries the program's state and kind, Git, a final
+	// provisioning failure and the candidate, but no title, ports, program
+	// text or provisioning text, which a read of the box (DataSource.Detail)
+	// supplies (ADR 26-12-07-683 §2). Any other row is all there is to read.
+	Summary bool
 
 	// Repaired is the last automatic repair of this box, once it is over. It is
 	// carried because a repair that works clears the failure it answered, and
@@ -1235,6 +1273,22 @@ type Addresses struct {
 // has stopped — so the workspace never has to know its concrete id.
 const ExecPrimary = "primary"
 
+// mergeDetail takes onto s what only the box's whole agent report carries,
+// from detail, a read of the same box. The rest of the row stays the
+// listing's: what the window has stamped on it (a pending harness change,
+// an archive in progress) is not the read's to undo.
+func (s *Sandbox) mergeDetail(detail Sandbox) {
+	s.Agent = detail.Agent
+	s.AgentObservedAt = detail.AgentObservedAt
+	// The warning a running box's row draws defers to its provisioning and
+	// names its primary terminal, both of which only the report says.
+	s.Message = detail.Message
+	s.Ports = detail.Ports
+	s.Provisioning, s.ProvisionFailed = detail.Provisioning, detail.ProvisionFailed
+	s.Git, s.Diff = detail.Git, detail.Diff
+	s.Summary = false
+}
+
 // ListFocus names the one box List reads afresh: the box the window is
 // looking at, on the server Sandbox.Server names.
 type ListFocus struct {
@@ -1734,6 +1788,12 @@ type Secret struct {
 	// and never the tokens themselves.
 	OAuth *SecretOAuth
 
+	// Plan is the subscription plan windows the newest response that spent
+	// it reported (ADR 26-12-01-953 §8): the account's, shared by every
+	// discobox signed in with it, so shown here and never on a discobox. Nil
+	// when no response reported any.
+	Plan *SecretPlan
+
 	// RefreshCommand is the command a token suggests for its own renewal,
 	// run only on a person's say-so (ADR 26-09-25-122). ValueTTL is how long a
 	// value lasts, and StaleAt when the current one stops being trusted; zero
@@ -1747,6 +1807,13 @@ type Secret struct {
 	// from the value. A chosen one outlives the value it was set against.
 	Format    string
 	FormatSet bool
+}
+
+// SecretPlan is a secret's plan windows and when the response that carried
+// them was exchanged: they are only as fresh as that.
+type SecretPlan struct {
+	ObservedAt time.Time
+	Windows    []modelusage.PlanWindow
 }
 
 // SecretOAuth is the half of an OAuth credential that can be shown: where it
@@ -2213,6 +2280,11 @@ type DataSource interface {
 	// title, its diff stat, its ports — is current for the box on screen
 	// (ADR 26-12-03-793 §2). The zero focus reads none.
 	List(ctx context.Context, focus ListFocus) (Listing, error)
+	// Detail reads one box with its whole agent report, for a row the
+	// listing served as a summary: false when its server has it no longer.
+	// It is read when the focus moves onto such a row (readFocusDetail), so a
+	// row nobody looks at is never read.
+	Detail(ctx context.Context, box ListFocus) (Sandbox, bool, error)
 
 	// ListingChanged is told, without content, each time the listing has
 	// moved since it was last read: a box's event arrived on a server's
@@ -2253,7 +2325,20 @@ type DataSource interface {
 	//
 	// It reports nothing for a sandbox with nothing left to provision, so a
 	// window that starts one against a running discobox draws no line at all.
-	WatchProvisioning(ctx context.Context, sandboxID string, report func(string))
+	// Once the discobox serves its provisioning log, ui is given the items the
+	// wait is on and the log of those running, as the CLI's wait draws them.
+	WatchProvisioning(ctx context.Context, sandboxID string, report func(string), ui ProvisionWaitUI)
+
+	// ProvisionLogs reads a discobox's provisioning log, of items or, with
+	// none, of every item: onStatus is given its status first and again
+	// whenever it changes, and onLine each line, the items' merged in time
+	// order, the newest tail of them all before the rest. With follow it
+	// reads on until ctx ends, and a stream cut or gone quiet before then is
+	// an error; without, it returns once the tail is read. Every string it gives was written by the discobox, as it
+	// wrote it, by exception to escaping in the mapping (DESIGN.md): drawn
+	// only through sandboxcreate, which escapes it. A discobox that cannot
+	// serve its log gives what it last reported to onStatus and returns why.
+	ProvisionLogs(ctx context.Context, sandboxID string, items []string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error
 
 	// DeliverSource delivers the source a discobox is still waiting for, when
 	// this machine can, and does nothing otherwise: the delivery `discobox push`
@@ -2762,3 +2847,18 @@ var ErrDenyMessageNotKept = errors.New("the server did not keep the message (it 
 // request was denied but reading it back to check the message failed. The
 // denial stands; whether the box got the message is not known.
 var ErrDenyMessageUnconfirmed = errors.New("the request could not be read back to check that the message was kept")
+
+// ProvisionWaitUI is what a window waiting on a discobox's provisioning draws
+// under its report (ADR 26-11-25-752 §8). Each is called from the watch's own
+// goroutine.
+type ProvisionWaitUI struct {
+	// Rows is given the rows to draw: the items the wait is on and the last
+	// lines of their log, escaped; nil once there is nothing to draw.
+	Rows func(rows []string)
+	// Pick is given the items whose log may be picked, and answers the one
+	// picked, "" for every running one.
+	Pick func(items []string) string
+	// Failed is told of an item readiness waited for that failed: its error,
+	// then its last lines.
+	Failed func(lines []string)
+}

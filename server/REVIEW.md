@@ -48,6 +48,41 @@
 - Validate a WebSocket handshake and Origin before executing query-supplied
   commands. Rejecting an upgrade after opening the provider is too late: an
   ordinary or cross-origin request can already have run a command on the host.
+- A route that serves `pkg/execstream/client.Session` with a `Console` and no
+  terminal must deliver `frame.Signal`: in cooked mode a client's Ctrl-C
+  reaches the remote only as that frame, and dropping it leaves `journalctl -f`
+  unstoppable and the client's interrupt escape unable to fire, since any
+  output counts as an answer. Its stdin writes run apart from its frame reads
+  (`pumpPoolConsole`), and a failed one drops later input rather than ending
+  the reads: otherwise a write that blocks behind a command not reading its
+  stdin, or fails, leaves Signal frames and the client's departure unread, and
+  a quiet command runs on as root on the host. Reads wait only once the
+  bounded stdin queue is full: dropping input there would cut a large piped
+  stdin short. That wait must still end on the command ending and on the
+  request's context ending (`ctx.Done`, closing the console): a revoked peer's
+  streams are canceled through the context, and a quiet command with nothing
+  reading its frames would otherwise keep running as root.
+- A pool console terminal (`relayPoolConsoleTerminal`) reads its client apart
+  from its writes to the helper, never waiting on one, and closes the console
+  on the client leaving, the request's context ending, the helper's output
+  ending and its input bound being passed (closing is also what releases a
+  write held on it). Its first cut read the client only on the goroutine
+  writing to the helper, so a helper not reading its stdin hid the client
+  leaving and left a root shell running: the third time a console's stdin
+  path held up its reads, after the pipe pump's stdin write and its full input
+  queue (whose wait, above, is deliberate and bounded by the context and the
+  command's end instead). The helper, for its part, queues typed input apart
+  from reading frames, so the bound is reached only by a transport that stopped
+  taking writes, never by a program that paused. Neither end ever drops typed
+  input to keep reading: a paste into a root shell that silently loses its
+  middle runs a different script. Past a bound the console ends, and says why
+  where it can (the helper, which owns the frames).
+- A pool console terminal's frames belong to the agent's helper and the
+  client: the route relays them unread, and must never write a frame of its
+  own once the helper has written anything, which would land inside the
+  helper's stream. Its one frame is the error for a helper that never ran.
+  Nothing may run the helper under a shell that prints (a login shell's
+  profile): those bytes would precede the first frame.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.
@@ -67,7 +102,7 @@
   Desktop forwards `host.docker.internal` to the host's `127.0.0.1`, and the
   pool proxy refuses only destinations that resolve to loopback, so a Docker
   Desktop pool's sandbox reaches the host's loopback ports through it
-  (`hostGatewayURL` relies on the same forwarding). The pprof listener's first
+  (a Docker provider's `controlPlaneUrl` through `host.docker.internal`, which `controlPlaneURLUsesHostGateway` maps, relies on the same forwarding). The pprof listener's first
   draft trusted loopback alone, which handed a sandbox the server's command
   line, every goroutine's stack, and profiles and traces long enough to stall
   it.
@@ -103,3 +138,39 @@
   Check a change to either's import, re-seal or create path against the
   other. Why: ADRs 26-11-24-664 and 26-12-01-961 decided them alike, and a
   fix to the iroh key's import once landed without the host key's.
+- A handler that hijacks its connection, or serves it on a context detached
+  from its request's (`context.WithoutCancel`), still ends the connection when
+  its request's context ends: `httputil.ReverseProxy` does for an upgrade,
+  `websocket.NetConn(r.Context(), …)` does, and the SSH connect route closes
+  its websocket with `context.AfterFunc`. Why: revoking an enrolled peer ends
+  what it holds open by canceling its requests' contexts
+  (`auth.HoldIrohPeerRequests`), and a hijacked connection that ignores that
+  stays open to a peer that is no longer authorized.
+- A path that deletes one of a project's SSH keys by itself calls the
+  `SSHKeyRevoked` hook (`sshd.Grants.Recheck`) after the delete commits, as
+  the SSH keys service's `DeleteSSHKey` does. Deleting a whole project does
+  not: its keys go with it, and the connections they admitted end on the next
+  15-second re-check (ADR 26-12-10-628 §3). Why: the connections a deleted key
+  admitted end at once only on that hook; a path that skips it leaves them to
+  the interval.
+- `sshd.Grants` and `irohd.Admission` run one recipe: a set of what is held
+  open, an enforcer started on the first hold and stopped when nothing is
+  held, a one-slot re-check channel, a 15-second interval, a 10-second check
+  timeout, a check that cannot answer ending nothing, and the managed layer
+  read through the current-read store. Check a change to either's loop or
+  store against the other. Why: ADRs 26-12-10-585 and 26-12-10-628 decided
+  them alike, and the peer re-check once moved to the current-read store
+  after the fact (e622cc89f).
+- A document the server stores whole and serves under a typed schema
+  (`Sandbox.usage`, from `sandboxes.model_usage`) is decoded into its current
+  Go type and encoded again as it is served (`servedModelUsage`), and one that
+  cannot be decoded is served as absent. Why: the API conversion decodes every
+  field through the generated type, so a stored row missing a field a later
+  schema requires would fail the listing that carries it, the failure the
+  open `resources` objects are kept open against.
+- A field added to a model served through `services.Convert` (a harness
+  config, a secret) with a JSON name is added to its schema in
+  `api/openapi/server.yaml` in the same change, or tagged `json:"-"`. Why:
+  the conversion decodes through the generated type, which refuses a field
+  the schema does not name, so the snapshot `imageUsageRoutes` made every
+  harness listing answer 500 until the schema named it.

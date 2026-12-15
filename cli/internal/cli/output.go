@@ -26,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
@@ -55,12 +56,13 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 	}
 	message, _ := sandboxErrorColumn(*sandbox)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
-	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tACTIVITY\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
+	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 		sandbox.ID,
-		truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth),
+		truncateTableValue(terminalSafe(sandboxName(*sandbox)), sandboxNameColumnWidth),
 		sandboxDisplayState(*sandbox),
 		programStatusColumn(*sandbox),
+		truncateTableValue(sandboxActivityColumn(*sandbox), sandboxActivityColumnWidth),
 		sandboxHarness(*sandbox),
 		sandboxGitColumn(*sandbox),
 		sandboxGitStatus(*sandbox).changes(sandboxSpawnCommit(*sandbox)),
@@ -85,7 +87,9 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 // SOURCE is where each was cut from, the one column telling two discoboxes of
 // a name apart in a list that crosses directories.
 //
-// DISK is what each holds on its pool's disk (sandboxDiskColumn).
+// DISK is what each holds on its pool's disk (sandboxDiskColumn), and TOKENS
+// and TASK the model tokens its pool's proxy counted, in all and since its
+// latest send (sandboxTokensColumn).
 func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, serverOf map[string]string) error {
 	sandboxes = sortedByRecency(sandboxes, func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt })
 	if a.quiet {
@@ -110,23 +114,26 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 	if serverOf != nil {
 		header = append(header, "SERVER")
 	}
-	header = append(header, "STATE", "AGENT", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
+	header = append(header, "STATE", "AGENT", "ACTIVITY", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "TOKENS", "TASK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
 	fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, sandbox := range sandboxes {
 		git := sandboxGitStatus(sandbox)
-		fmt.Fprintf(tw, "%s\t%s\t", sandbox.ID, truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth))
+		fmt.Fprintf(tw, "%s\t%s\t", sandbox.ID, truncateTableValue(terminalSafe(sandboxName(sandbox)), sandboxNameColumnWidth))
 		if serverOf != nil {
 			fmt.Fprintf(tw, "%s\t", serverOf[sandbox.ID])
 		}
 		message, _ := sandboxErrorColumn(sandbox)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			sandboxDisplayState(sandbox),
 			programStatusColumn(sandbox),
+			truncateTableValue(sandboxActivityColumn(sandbox), sandboxActivityColumnWidth),
 			sandboxHarness(sandbox),
 			sandboxGitColumn(sandbox),
 			git.changes(sandboxSpawnCommit(sandbox)),
 			git.diffColumn(),
 			sandboxDiskColumn(sandbox),
+			sandboxTokensColumn(sandbox),
+			sandboxTaskColumn(sandbox),
 			sandboxUpgradeState(sandbox),
 			truncateTableValue(sandboxTagsColumn(sandbox), 40),
 			truncateTableValue(message, 80),
@@ -191,6 +198,47 @@ func sandboxTags(sandbox apimodel.Sandbox) map[string]string {
 	}
 	return meta.Tags.Or(nil)
 }
+
+// sandboxName is what the discobox is called: the server's name, which never
+// holds what its program is doing (ADR 26-11-19-075 §2). A server from before
+// that field sends none, and the name is worked out here by the server's own
+// rule (sandboxmeta.Name) from what such a server does send: the given name,
+// else the primary terminal's window title, else the configured name, else
+// the ID. Never displayName, which such a server ends with the program's msg:
+// this is read back as a name, prefilled into the console's rename dialog, and
+// matched against an argument.
+func sandboxName(sandbox apimodel.Sandbox) string {
+	if name, ok := sandbox.Name.Get(); ok {
+		return name
+	}
+	var given, title string
+	if meta, ok := sandbox.Meta.Get(); ok {
+		given = meta.Name.Or("")
+	}
+	if status, ok := sandbox.Runtime.AgentStatus.Get(); ok {
+		title, _ = programstatus.PrimaryTitleAndMsg(status["sessions"])
+	}
+	fallback := strings.TrimSpace(sandbox.Config.Name)
+	if fallback == "" {
+		fallback = sandbox.ID
+	}
+	return sandboxmeta.Name(given, title, fallback)
+}
+
+// sandboxActivityColumn is the ACTIVITY column of `discobox ls`: what the
+// discobox's program says it is doing, which the server sends only while the
+// discobox runs and its program has said something, and "-" otherwise. It is
+// beside the NAME, never in it (ADR 26-11-19-075 §3).
+func sandboxActivityColumn(sandbox apimodel.Sandbox) string {
+	if activity := terminalSafe(sandbox.Activity.Or("")); activity != "" {
+		return activity
+	}
+	return "-"
+}
+
+// sandboxActivityColumnWidth is how much of a discobox's activity the listing
+// prints. Nothing resolves by it, so it is cut wherever reads best.
+const sandboxActivityColumnWidth = 40
 
 // sandboxTagsColumn is the tags as one column spells them, "-" for none.
 func sandboxTagsColumn(sandbox apimodel.Sandbox) string {
@@ -637,8 +685,11 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	if restart, ok := pool.LastRestart.Get(); ok {
 		fmt.Fprintf(tw, "LAST RESTART\t%s\n", truncateTableValue(formatPoolRestart(restart, time.Now()), 160))
 	}
+	if failure, ok := pool.ApplyFailure.Get(); ok {
+		fmt.Fprintf(tw, "APPLY FAILING\t%s\n", truncateTableValue(formatPoolApplyFailure(failure, time.Now()), 160))
+	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(pool.UpdatedAt))
-	for _, condition := range poolUnhealthyConditions(*pool) {
+	for _, condition := range poolWrongConditions(*pool) {
 		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
 	}
 	if message := poolStateMessage(*pool); message != "" {
@@ -731,6 +782,21 @@ func formatPoolHostCredential(credential apimodel.PoolHostCredential, now time.T
 	return strings.Join(parts, "; and ")
 }
 
+// formatPoolApplyFailure says since when, and how many times, the pool's
+// box has failed to take what moved in it, since when its host has been the
+// cause, and why the latest attempt failed (ADR 26-12-08-241 §§1–2).
+func formatPoolApplyFailure(failure apimodel.PoolApplyFailure, now time.Time) string {
+	text := "since " + formatClockTime(failure.Since) + " (" + formatRelativeTime(now, failure.Since) + "), " +
+		pluralCount(int64(failure.Failures), "attempt", "attempts")
+	if hostSince, ok := failure.HostSince.Get(); ok {
+		text += ", on its host since " + formatClockTime(hostSince)
+	}
+	if reason := sandboxcreate.OneLine(failure.Reason); reason != "" {
+		text += ": " + reason
+	}
+	return text
+}
+
 // formatPoolRestart is the last restart of a pool's host that stopped its
 // discoboxes (ADR 26-12-02-200 §5): when, why, and how many it stopped.
 func formatPoolRestart(restart apimodel.PoolRestart, now time.Time) string {
@@ -816,16 +882,23 @@ func formatPoolCapacity(pool apimodel.Pool) string {
 
 // poolMessage surfaces the most relevant human-readable detail on the pool.
 //
-// It is the error, or a condition the pool is held in: not yet up, or its
-// agent taking no new boxes for a reason it gives, such as a nearly full disk. A status message
+// It is the error, or a condition the pool is held in: not yet up, its box
+// not taking what moved in it, or its agent taking no new boxes for a reason
+// it gives, such as a nearly full disk, or saying what it is impaired by. A status message
 // would be narration of an operation in flight, and operations are not a thing
 // the control plane records (ADR 0017 §2).
 func poolMessage(pool apimodel.Pool) string {
 	if message := poolStateMessage(pool); message != "" {
 		return message
 	}
-	if unhealthy := poolUnhealthyConditions(pool); len(unhealthy) > 0 {
-		c := unhealthy[0]
+	// A box that keeps what it last provisioned, because what moved did not
+	// apply: the pool still serves, and says why it has not moved (ADR
+	// 26-12-08-241 §2).
+	if failure, ok := pool.ApplyFailure.Get(); ok {
+		return "not updated: " + sandboxcreate.OneLine(failure.Reason)
+	}
+	if wrong := poolWrongConditions(pool); len(wrong) > 0 {
+		c := wrong[0]
 		return terminalSafe(poolhealth.Text(c.Type, c.Status, c.Message.Or("")))
 	}
 	return ""
@@ -846,17 +919,22 @@ func poolStateMessage(pool apimodel.Pool) string {
 	return ""
 }
 
-// poolUnhealthyConditions is the health conditions the pool's agent reports
-// that keep it from taking boxes (ADR 26-11-26-003): each says its own
-// message. Ok and unmeasured ones are left out.
-func poolUnhealthyConditions(pool apimodel.Pool) []apimodel.PoolHealthCondition {
-	var out []apimodel.PoolHealthCondition
+// poolWrongConditions is the health conditions the pool's agent reports that
+// say something is wrong (ADR 26-11-26-003, ADR 26-12-10-928): first those
+// that keep it from taking boxes, then those it is impaired by and still
+// takes them, each saying its own message. Ok and unmeasured ones are left
+// out.
+func poolWrongConditions(pool apimodel.Pool) []apimodel.PoolHealthCondition {
+	var holding, impaired []apimodel.PoolHealthCondition
 	for _, c := range pool.HealthConditions {
-		if !poolhealth.HealthyStatus(c.Status) {
-			out = append(out, c)
+		switch {
+		case !poolhealth.HealthyStatus(c.Status):
+			holding = append(holding, c)
+		case poolhealth.Wrong(c.Status):
+			impaired = append(impaired, c)
 		}
 	}
-	return out
+	return append(holding, impaired...)
 }
 
 // formatPoolHealthCondition is one condition as `pool get` prints it: its
@@ -888,7 +966,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 	fmt.Fprintf(tw, "SENT TO\t%s\n", routesText(secret.Routes.Or(nil)))
 	fmt.Fprintf(tw, "MAX BINDING TTL\t%s\n", formatBindingLimit(secret.MaxBindingTTLSeconds))
 	if secret.AllowRaw.Or(false) {
-		fmt.Fprintf(tw, "RAW\tallowed: a person may hand a discobox the value itself\n")
+		fmt.Fprintf(tw, "RAW\tallowed: a person, or a lead under a delegation passing it on raw, may hand a discobox the value itself\n")
 	}
 	// The sentinel shape, and whether somebody chose it: a set one is kept
 	// when the value changes, a read one is re-read.
@@ -921,6 +999,11 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 		// is one that will expire and stay expired.
 		fmt.Fprintf(tw, "REFRESHABLE\t%t\n", oauth.Refreshable.Or(false))
 	}
+	// The account's plan windows, as the newest response that spent the
+	// secret reported them.
+	if _, ok := secret.PlanUsage.Get(); ok {
+		fmt.Fprintf(tw, "PLAN USAGE\t%s\n", secretPlanColumn(*secret, time.Now()))
+	}
 	// A token's lifetime and how it is renewed (ADR 26-09-25-122): the
 	// command is advice to whoever renews it, shown as they would type it.
 	if command, ok := secret.RefreshCommand.Get(); ok && len(command) > 0 {
@@ -946,14 +1029,16 @@ func (a *App) writeSecrets(cmd *cobra.Command, secrets []apimodel.Secret) error 
 		return writeJSON(cmd.OutOrStdout(), map[string]any{"secrets": secrets})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tUPDATED")
+	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tSENT TO\tMAX BINDING TTL\tPLAN USAGE\tUPDATED")
+	now := time.Now()
 	for _, secret := range secrets {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			secret.ID,
 			secret.Name,
 			secret.Type,
 			routesText(secret.Routes.Or(nil)),
 			formatBindingLimit(secret.MaxBindingTTLSeconds),
+			secretPlanColumn(secret, now),
 			formatTime(secret.UpdatedAt),
 		)
 	}
@@ -1689,6 +1774,18 @@ func terminalWidth(w io.Writer) int {
 		return 0
 	}
 	return width
+}
+
+func terminalHeight(w io.Writer) int {
+	file, ok := w.(*os.File)
+	if !ok {
+		return 0
+	}
+	_, height, err := term.GetSize(int(file.Fd()))
+	if err != nil || height <= 0 {
+		return 0
+	}
+	return height
 }
 
 // formatRawJSON is a JSON value on one line.

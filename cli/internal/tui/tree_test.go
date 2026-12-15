@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -332,7 +333,7 @@ func TestACursorMovedDuringTheArchiveKeepsItsRow(t *testing.T) {
 		// archived one has left the list.
 		boxes := testSandboxes()
 		third := boxes[1]
-		third.ID, third.Name, third.TerminalTitle = "sbx_five", "another in the folder", "another in the folder"
+		third.ID, third.Name = "sbx_five", "another in the folder"
 		third.Created = third.Created.Add(-time.Minute)
 		ds := newFakeSource(append(boxes[:2:2], append([]Sandbox{third}, boxes[2:]...)...)...)
 		ds.doGate = make(chan struct{})
@@ -1180,7 +1181,7 @@ func boxMenuLabels(t *testing.T, m *Model) []string {
 
 // The leader's . opens the box's actions: everything the list's menu offers
 // for it but attach, which it already is, with the workspace's own tools and
-// services and audit after shell.
+// services, provisioning and audit after shell.
 func TestTheBoxMenuOffersTheWorkspacesOwnActions(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1198,8 +1199,8 @@ func TestTheBoxMenuOffersTheWorkspacesOwnActions(t *testing.T) {
 				at = i
 			}
 		}
-		if at < 0 || at+3 >= len(labels) || labels[at+1] != "services" || labels[at+2] != "tools" || labels[at+3] != "audit" {
-			t.Fatalf("menu = %q, want services, tools and audit right after shell", labels)
+		if at < 0 || at+4 >= len(labels) || labels[at+1] != "services" || labels[at+2] != "provisioning" || labels[at+3] != "tools" || labels[at+4] != "audit" {
+			t.Fatalf("menu = %q, want services, provisioning, tools and audit right after shell", labels)
 		}
 		if labels[len(labels)-1] == "all discoboxes" {
 			t.Fatalf("menu = %q, want all discoboxes only in a window opened on one box", labels)
@@ -1223,6 +1224,9 @@ func TestAllDiscoboxesTurnsAnAttachIntoTheConsole(t *testing.T) {
 		ds := newFakeSource(testSandboxes()...)
 		box := testSandboxes()[1]
 		d, m := openAttached(t, ds, box)
+		// The terminal is told to reopen the console once the window is it.
+		var resumed atomic.Int32
+		m.consoleResume = func() string { resumed.Add(1); return "\x1b]7577;console\x1b\\" }
 		d.wait("the primary terminal", func() bool { return m.primary() != nil && m.dialog == nil })
 		d.wait("the listing", func() bool { return len(m.list.all) > 0 })
 		if m.treeShown() {
@@ -1246,6 +1250,9 @@ func TestAllDiscoboxesTurnsAnAttachIntoTheConsole(t *testing.T) {
 			t.Fatalf("window %d of %d, want the tree's cells taken", m.width, m.screenWidth)
 		}
 		treeRow(t, m, "exec/terminal cons")
+		if got := resumed.Load(); got != 1 {
+			t.Fatalf("the console's resume was made %d times, want once, as the window became it", got)
+		}
 
 		d.leader(paneQuitKey)
 		if !m.quit {

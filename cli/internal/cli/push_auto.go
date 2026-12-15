@@ -241,7 +241,7 @@ func (a *App) pushSandboxSources(ctx context.Context, client *apiclientgen.Clien
 	// exactly the one a deadline would cut in half. git is asked to give up on
 	// a connection that has stopped moving instead, and not to ask anyone for
 	// anything, since the terminal it would ask on is the one the caller is
-	// taking back (sandboxgit.PushArgs, sandboxgit.NoPromptEnv).
+	// taking back (sandboxgit.PushConfig, sandboxgit.NoPromptEnv).
 	sending := context.WithoutCancel(ctx)
 	gitServerURL, releaseGitServerURL, err := a.gitServerURL(sending)
 	if err != nil {
@@ -249,7 +249,11 @@ func (a *App) pushSandboxSources(ctx context.Context, client *apiclientgen.Clien
 	}
 	defer releaseGitServerURL()
 	for _, entry := range pending {
-		result, err := sandboxpush.Push(sending, targets.roots[entry.slug], gitServerURL, projectID, sandboxID, a.token, entry.source, sandboxpush.Options{})
+		token, err := readBearerToken(a.token, a.tokenFile)
+		if err != nil {
+			return pushes, err
+		}
+		result, err := sandboxpush.Push(sending, targets.roots[entry.slug], gitServerURL, projectID, sandboxID, token, entry.source, sandboxpush.Options{})
 		pushes = append(pushes, sourcePush{
 			Slug:   entry.slug,
 			Branch: result.Branch,

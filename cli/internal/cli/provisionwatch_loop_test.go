@@ -74,7 +74,7 @@ func TestWatchProvisioningReportsEachPhaseOnce(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	lines := make(chan string, 8)
 	go func() {
-		app.watchProvisioning(ctx, "project-1", "sbx_1", func(line string) { lines <- line })
+		app.watchProvisioning(ctx, "project-1", "sbx_1", provisionWait{line: func(line string) { lines <- line }})
 		close(lines)
 	}()
 
@@ -102,9 +102,9 @@ func TestWatchProvisioningReadsNothingForAFastAttach(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		app.watchProvisioning(ctx, "project-1", "sbx_1", func(line string) {
+		app.watchProvisioning(ctx, "project-1", "sbx_1", provisionWait{line: func(line string) {
 			t.Errorf("reported %q for a discobox with nothing to provision", line)
-		})
+		}})
 	}()
 	// The attach connects immediately, which is what takes the watch down.
 	cancel()
@@ -122,7 +122,7 @@ func TestWatchProvisioningStaysSilentForAUsableSandbox(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*provisionPollInterval)
 	defer cancel()
-	app.watchProvisioning(ctx, "project-1", "sbx_1", func(line string) {
+	app.watchProvisioning(ctx, "project-1", "sbx_1", provisionWait{line: func(line string) {
 		t.Errorf("reported %q for a discobox that is already up", line)
-	})
+	}})
 }

@@ -410,7 +410,7 @@ func agentCredentialPartStatus(req *model.SecretRequest, part model.SecretReques
 	if len(routes) == 0 && secret != nil {
 		routes = secret.Routes
 	}
-	hosts := secretroute.OpenRouteHosts(routes)
+	hosts := secretroute.RouteHosts(routes)
 	if hosts == nil {
 		hosts = []string{}
 	}

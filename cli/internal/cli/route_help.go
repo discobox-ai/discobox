@@ -34,20 +34,16 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.`
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.`

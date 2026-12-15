@@ -438,6 +438,14 @@ func dockerImageSpecs(ctx context.Context, repoRoot, builder string) ([]imageSpe
 	if err := addTree(filepath.Join(repoRoot, baseDir), baseSeen); err != nil {
 		return nil, err
 	}
+	// The Ubuntu apt setup every stage on the Ubuntu pin runs from a bind
+	// mount of the repository-root context: the base's, the pool bundle's and
+	// the sandbox agent's builds all read it.
+	ubuntuAptDir := filepath.Join(repoRoot, "scripts", "ubuntu-apt")
+	if err := addTree(ubuntuAptDir, baseSeen); err != nil {
+		return nil, err
+	}
+	addFile(repoRoot, ".dockerignore", baseSeen)
 	poolAgentRoot := filepath.Join(repoRoot, "pool-agent")
 	poolAgentFiles, err := goModuleFiles(ctx, poolAgentRoot, repoRoot, "./cmd/discobox-pool-agent")
 	if err != nil {
@@ -464,6 +472,9 @@ func dockerImageSpecs(ctx context.Context, repoRoot, builder string) ([]imageSpe
 	if err := addTree(filepath.Join(poolAgentRoot, "bundle", "features"), poolAgentBundleSeen); err != nil {
 		return nil, err
 	}
+	if err := addTree(ubuntuAptDir, poolAgentBundleSeen); err != nil {
+		return nil, err
+	}
 	sandboxRoot := filepath.Join(repoRoot, "sandbox-agent")
 	sandboxSeen := map[string]struct{}{}
 	// The whole tree, so non-Go assets (image scripts, unit files) count too.
@@ -485,6 +496,12 @@ func dockerImageSpecs(ctx context.Context, repoRoot, builder string) ([]imageSpe
 	}
 	for _, rel := range []string{".dockerignore", "go.mod", "go.sum", filepath.Join("sandbox-agent", "Dockerfile")} {
 		addFile(repoRoot, rel, agentSeen)
+	}
+	if err := addTree(ubuntuAptDir, agentSeen); err != nil {
+		return nil, err
+	}
+	if err := addTree(ubuntuAptDir, sandboxSeen); err != nil {
+		return nil, err
 	}
 	for _, rel := range []string{
 		".dockerignore",
@@ -519,9 +536,9 @@ func dockerImageSpecs(ctx context.Context, repoRoot, builder string) ([]imageSpe
 			devPrefix:   "discobox-sandbox-base:dev-",
 			envImageKey: "DISCOBOX_DOCKER_SANDBOX_BASE_IMAGE",
 			buildDir:    repoRoot,
-			buildArgs:   []string{"build", "-f", filepath.Join(baseDir, "Dockerfile"), "-t", "discobox-sandbox-base:local", baseDir},
-			contextDir:  filepath.Join(repoRoot, baseDir),
-			dockerfile:  "Dockerfile",
+			buildArgs:   []string{"build", "-f", filepath.Join(baseDir, "Dockerfile"), "-t", "discobox-sandbox-base:local", "."},
+			contextDir:  repoRoot,
+			dockerfile:  filepath.Join(baseDir, "Dockerfile"),
 			files:       sortedFiles(baseSeen),
 		},
 		{

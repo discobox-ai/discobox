@@ -114,6 +114,18 @@ type Handler interface {
 	//
 	// POST /projects/{projectId}/harness-configs
 	CreateHarnessConfig(ctx context.Context, req *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error)
+	// CreateOidcIssuer implements create-oidc-issuer operation.
+	//
+	// Create an OIDCIssuer.
+	//
+	// POST /oidc-issuers
+	CreateOidcIssuer(ctx context.Context, req *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error)
+	// CreateOidcRule implements create-oidc-rule operation.
+	//
+	// Create an OIDCRule.
+	//
+	// POST /oidc-rules
+	CreateOidcRule(ctx context.Context, req *CreateOIDCRuleBody) (CreateOidcRuleRes, error)
 	// CreatePeer implements create-peer operation.
 	//
 	// Enroll a peer.
@@ -170,7 +182,7 @@ type Handler interface {
 	CreateSandboxProviderInstance(ctx context.Context, req *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error)
 	// CreateSandboxSecretBinding implements create-sandbox-secret-binding operation.
 	//
-	// Grant sentinel use of a secret to a led discobox.
+	// Grant use of a secret to a led discobox.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 	CreateSandboxSecretBinding(ctx context.Context, req *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error)
@@ -198,6 +210,18 @@ type Handler interface {
 	//
 	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
 	DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error)
+	// DeleteOidcIssuer implements delete-oidc-issuer operation.
+	//
+	// Remove an OIDCIssuer.
+	//
+	// DELETE /oidc-issuers/{issuerId}
+	DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error)
+	// DeleteOidcRule implements delete-oidc-rule operation.
+	//
+	// Remove an OIDCRule.
+	//
+	// DELETE /oidc-rules/{ruleId}
+	DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error)
 	// DeletePeer implements delete-peer operation.
 	//
 	// Revoke an enrolled peer.
@@ -370,6 +394,12 @@ type Handler interface {
 	//
 	// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
 	GetPoolAssetManifest(ctx context.Context, params GetPoolAssetManifestParams) (GetPoolAssetManifestRes, error)
+	// GetPoolSandboxRuntimeIntent implements get-pool-sandbox-runtime-intent operation.
+	//
+	// Read pending runtime changes for a hosted sandbox.
+	//
+	// GET /pool-agent/{poolId}/runtime-intent
+	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
 	// GetProject implements get-project operation.
 	//
 	// Get a project.
@@ -439,6 +469,18 @@ type Handler interface {
 	//
 	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 	GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (GetSandboxServiceRes, error)
+	// GetSandboxSkills implements get-sandbox-skills operation.
+	//
+	// List a sandbox's skills.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+	GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (GetSandboxSkillsRes, error)
+	// GetSandboxSourceReset implements get-sandbox-source-reset operation.
+	//
+	// Read a sandbox source's reset state.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (GetSandboxSourceResetRes, error)
 	// GetSandboxTrustRequest implements get-sandbox-trust-request operation.
 	//
 	// Poll an agent host trust request.
@@ -555,6 +597,18 @@ type Handler interface {
 	//
 	// GET /projects/{projectId}/jobs
 	ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error)
+	// ListOidcIssuers implements list-oidc-issuers operation.
+	//
+	// List trusted OIDCIssuers.
+	//
+	// GET /oidc-issuers
+	ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error)
+	// ListOidcRules implements list-oidc-rules operation.
+	//
+	// List trusted OIDCRules.
+	//
+	// GET /oidc-rules
+	ListOidcRules(ctx context.Context) (ListOidcRulesRes, error)
 	// ListPeers implements list-peers operation.
 	//
 	// List the peers enrolled on this server.
@@ -758,6 +812,18 @@ type Handler interface {
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 	MoveSandboxFile(ctx context.Context, req *SandboxFileTransferRequest, params MoveSandboxFileParams) (MoveSandboxFileRes, error)
+	// MutateSandboxSkills implements mutate-sandbox-skills operation.
+	//
+	// Publish a change to a sandbox's managed skills.
+	//
+	// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+	MutateSandboxSkills(ctx context.Context, req *SandboxSkillMutation, params MutateSandboxSkillsParams) (MutateSandboxSkillsRes, error)
+	// PostSandboxSourceReset implements post-sandbox-source-reset operation.
+	//
+	// Reset a materialized source to a published commit.
+	//
+	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	PostSandboxSourceReset(ctx context.Context, req *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error)
 	// PullSandboxSource implements pull-sandbox-source operation.
 	//
 	// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -850,7 +916,9 @@ type Handler interface {
 	// driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 	// in the background, stopped, starting on first use. A sandbox still owed its client's source
 	// delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-	// Conflicts if the sandbox is archived or being deleted.
+	// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
+	// waiting for its pool to come back after a restart or handover, which it goes on doing in the
+	// background.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
 	RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error)
@@ -1048,13 +1116,12 @@ type Handler interface {
 	StopSandboxService(ctx context.Context, params StopSandboxServiceParams) (StopSandboxServiceRes, error)
 	// StreamSandboxEvents implements stream-sandbox-events operation.
 	//
-	// The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
-	// when a sandbox is created or deleted, and when its existence, its power state, its display state,
-	// the state of the program in its primary session, its tags, its name, the requests it waits on a
-	// person for, the refused credentials shown on it or the harness change it offers change; its data
-	// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
-	// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
-	// credentials.
+	// The project's sandbox changes as server-sent events. Each event carries a complete
+	// SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on
+	// create and update, and remove them on delete. An event is sent when any of those fields change,
+	// including the requests the sandbox waits on a person for, the refused credentials shown on it and
+	// the harness change it offers. A sandbox allowed to call the API reads its whole project's stream,
+	// as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 	// Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 	// the order the changes committed, and reset. With no cursor the stream begins with the latest event
 	// of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -1075,6 +1142,29 @@ type Handler interface {
 	//
 	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 	StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesRes, error)
+	// StreamSandboxProvisionLogs implements stream-sandbox-provision-logs operation.
+	//
+	// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+	// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+	// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+	// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+	// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+	// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+	// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+	// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+	// event each time the provisioning changes, until the client leaves; it does not end when
+	// provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
+	// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+	// the values of URL query and fragment parameters named like a credential (token, sig, signature,
+	// key, secret, password, auth, and their common spellings), a URL's password, and a user name long
+	// enough to be a token given in a password's place are replaced with REDACTED. That is best effort:
+	// a credential printed any other way is served as it was, so the log is not safe to share.
+	// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+	// not running, which this never starts: starting it would begin a new run. Its last reported
+	// provisioning is in its status.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+	StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsRes, error)
 	// SuspendSandbox implements suspend-sandbox operation.
 	//
 	// Freezes a running sandbox whole, keeping its memory and every process, until a start or
@@ -1109,6 +1199,12 @@ type Handler interface {
 	//
 	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
+	// UpdateOidcIssuer implements update-oidc-issuer operation.
+	//
+	// Replace trust settings for an existing OIDC issuer.
+	//
+	// PUT /oidc-issuers/{issuerId}
+	UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool implements update-pool operation.
 	//
 	// Update a pool.

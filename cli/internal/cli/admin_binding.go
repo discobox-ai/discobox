@@ -205,6 +205,7 @@ func (a *App) writeSecretBinding(cmd *cobra.Command, b *apimodel.SecretBinding) 
 		{"TARGET", secretBindingTarget(*b)},
 		{"USE", fmt.Sprint(b.Use)},
 		{"DELEGATE", fmt.Sprint(b.Delegate)},
+		{"DELEGATE RAW", fmt.Sprint(b.DelegateRaw.Or(false))},
 		{"VARIABLE", orDash(terminalSafe(b.EnvVar.Or("")))},
 		{"RAW", orDash(string(b.Raw.Or("")))},
 		{"ROUTES", bindingRoutesText(b.Routes)},
@@ -222,19 +223,21 @@ func (a *App) writeSecretBinding(cmd *cobra.Command, b *apimodel.SecretBinding) 
 func (a *App) newAdminBindingCreateCommand() *cobra.Command {
 	var secret, targetKind, target, envVar, replaces string
 	var raw rawFlag
-	var use, delegate, dryRun bool
+	var use, delegate, delegateRaw, dryRun bool
 	var routes []string
 	var policies credentialpolicy.References
 	ttl := lifetime.NewFlag()
 	cmd := &cobra.Command{
-		Use:   "create --secret SECRET --target-kind KIND [--target ID] [--as VAR] [--raw env|file] [--delegate]",
+		Use:   "create --secret SECRET --target-kind KIND [--target ID] [--as VAR] [--raw env|file] [--delegate] [--delegate-raw]",
 		Short: "Create a secret binding",
 		Long: `Create a secret binding, as the API takes one: a secret by name or ID, a
 target kind (project, harnessConfig or sandbox) and, for any but the project, its
 ID. --as names the variable a use binding is delivered in, and --raw hands over
 the value itself there (env) or a file holding it (file) rather than a
 sentinel; --delegate makes it a binding to give on, and --use=false one only
-given on. --route narrows the
+given on. --delegate-raw (with --delegate) lets the target hand the value
+itself on to the discoboxes it leads, whether or not it holds it raw itself.
+--route narrows the
 secret's routes for this binding; left out, it goes where the secret's go.
 
 --replaces rebinds a discobox's variable from the discobox's own binding of
@@ -277,8 +280,11 @@ binding. What the rebind does is said first; --dry-run says it and stops.
 			if cmd.Flags().Changed("use") {
 				body.SetUse(apiclientgen.NewOptBool(use))
 			}
-			if delegate {
+			if delegate || delegateRaw {
 				body.SetDelegate(apiclientgen.NewOptBool(true))
+			}
+			if delegateRaw {
+				body.SetDelegateRaw(apiclientgen.NewOptBool(true))
 			}
 			if envVar != "" {
 				body.SetEnvVar(apiclientgen.NewOptString(envVar))
@@ -328,6 +334,7 @@ binding. What the rebind does is said first; --dry-run says it and stops.
 	cmd.Flags().Var(&raw, "raw", "Hand over the value itself: env, or file for a file whose path is in the variable; left out, a sentinel")
 	cmd.Flags().BoolVar(&use, "use", true, "Deliver it to use (default true unless --delegate)")
 	cmd.Flags().BoolVar(&delegate, "delegate", false, "Let the target give it to the discoboxes it leads")
+	cmd.Flags().BoolVar(&delegateRaw, "delegate-raw", false, "Let the target hand the value itself on to the discoboxes it leads (implies --delegate)")
 	cmd.Flags().Var(&policyValue{references: &policies}, "policy", "A credential policy FILE; repeat to merge routes. Following --policy-arg flags belong to this file")
 	cmd.Flags().Var(&policyValue{references: &policies, argument: true}, "policy-arg", "An argument NAME=VALUE for the preceding --policy; repeat for more")
 	cmd.Flags().StringArrayVar(&routes, "route", nil, "A route narrowing the secret's, as "+secretroute.Syntax+"; one per flag, repeat for more")
@@ -344,10 +351,10 @@ func (a *App) newAdminBindingUpdateCommand() *cobra.Command {
 	raw := rawFlag{canClear: true}
 	var routes []string
 	var policies credentialpolicy.References
-	var clearRoutes, use, delegate bool
+	var clearRoutes, use, delegate, delegateRaw bool
 	ttl := lifetime.NewFlag()
 	cmd := &cobra.Command{
-		Use:   "update BINDING_ID [--route ROUTE]... [--clear-route] [--for LIFETIME] [--as VAR] [--raw env|file|none] [--use=BOOL] [--delegate=BOOL]",
+		Use:   "update BINDING_ID [--route ROUTE]... [--clear-route] [--for LIFETIME] [--as VAR] [--raw env|file|none] [--use=BOOL] [--delegate=BOOL] [--delegate-raw=BOOL]",
 		Short: "Change a secret binding's routes, lifetime, variable, delivery or purpose",
 		Long: `Change a secret binding by ID. --route replaces its routes, and --clear-route
 removes them, so it goes where its secret's go.
@@ -397,12 +404,16 @@ removes them, so it goes where its secret's go.
 				body.SetDelegate(apiclientgen.NewOptBool(delegate))
 				changed = true
 			}
+			if cmd.Flags().Changed("delegate-raw") {
+				body.SetDelegateRaw(apiclientgen.NewOptBool(delegateRaw))
+				changed = true
+			}
 			if raw.set {
 				body.SetRaw(apiclientgen.NewOptUpdateSecretBindingBodyRaw(apiclientgen.UpdateSecretBindingBodyRaw(raw.value)))
 				changed = true
 			}
 			if !changed {
-				return fmt.Errorf("nothing to change: give --policy, --route, --clear-route, --for, --as, --raw, --use or --delegate")
+				return fmt.Errorf("nothing to change: give --policy, --route, --clear-route, --for, --as, --raw, --use, --delegate or --delegate-raw")
 			}
 			projectID, client, err := a.adminBindingClient()
 			if err != nil {
@@ -428,6 +439,7 @@ removes them, so it goes where its secret's go.
 	cmd.Flags().Var(&raw, "raw", "Hand over the value itself (env, or file), or a sentinel again (none)")
 	cmd.Flags().BoolVar(&use, "use", false, "Whether it is delivered to use; --use=false stops that, keeping the delegation")
 	cmd.Flags().BoolVar(&delegate, "delegate", false, "Whether it may be given on; --delegate=false stops that, keeping the variable")
+	cmd.Flags().BoolVar(&delegateRaw, "delegate-raw", false, "Whether the value itself may be handed on; --delegate-raw=false stops that and removes the raw bindings handed on under it")
 	return cmd
 }
 

@@ -1,0 +1,26 @@
+# This box's rex-server (ADR 26-12-08-817 §2): one, as root, on a socket only
+# root can open, with restore off. Not the rex package's rex.service, which
+# serves the rex account and is left disabled.
+[Unit]
+Description=Discobox rex-server
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=root
+# As rex's own unit has it: a GODEBUG from the host can stop rex starting.
+Environment=GODEBUG=
+ExecStart=/usr/bin/rex server run --listen unix:///run/discobox/rex/server.sock --socket-mode 0600 --state-dir /var/lib/discobox/rex --restore=false --log-format text
+RuntimeDirectory=discobox/rex
+RuntimeDirectoryMode=0700
+StateDirectory=discobox/rex
+StateDirectoryMode=0700
+# SIGTERM to the server alone, which closes its terminals itself.
+KillMode=mixed
+# An out-of-memory kill of one program must not take every terminal with it.
+OOMPolicy=continue
+Restart=on-failure
+RestartSec=1s
+
+[Install]
+WantedBy=multi-user.target

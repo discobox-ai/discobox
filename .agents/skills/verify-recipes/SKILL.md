@@ -329,7 +329,7 @@ and that the process started after the build (no `ps` in the image: walk
   box approved from outside (below); a command started after the binding
   carries it in its variable. Nothing judges it; its secret's routes
   (`d secret update --route ROUTE`, one per flag: `[METHODS ]HOSTS[PATHS][
-  graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]`, a host exact, `*.h` beneath
+  graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]`, a host exact, `*.h` beneath
   it, `*` any host; `d secret create --help` explains it) and the
   binding's (`--route`) are what refuse it — every list must allow a request.
 - A harness credential's 401 (the refused-credential band, a harness secret's
@@ -367,7 +367,7 @@ and that the process started after the build (no `ps` in the image: walk
   `docker build` command from `/proc/<pid>/cmdline` and run it under a
   throwaway tag to see the error.
 - A secret's routes (ADR 26-10-02-924): `d secret create --token X --route
-  172.17.0.1 --route 172.17.0.1/PATH=blocked`, `d secret bind <secret>
+  172.17.0.1/ALLOWED/**`, `d secret bind <secret>
   --harness shell --as ENV` (a binding's own `--route` narrows further), then
   `d run -d -H shell --no-source -p x`. `d secret bound <box>` shows every
   route list a variable is held to. A plain-HTTP origin on `0.0.0.0` echoing the
@@ -397,7 +397,14 @@ and that the process started after the build (no `ps` in the image: walk
     at; trust the MITM CA with `--cacert` (curl) or `PERL_LWP_SSL_CA_FILE`
     (LWP, extrepo). An origin on loopback is dialed directly (trust its CA
     through the process's `SSL_CERT_FILE`); anything else chains through the
-    outer proxy, which the proxy picks up from the environment.
+    outer proxy, which the proxy picks up from the environment. To drive it
+    with `gh` or another Go client, put the origin on this box's own IP
+    (`hostname -I`, listed in the allowlist), not loopback: Go never proxies
+    a loopback URL, and this box's `no_proxy` covers 127.0.0.1 for curl
+    (`NO_PROXY= no_proxy=`). The box's IP is in the outer `NO_PROXY`, so the
+    proxy dials it directly; this is how an untrusted origin's 502 is
+    reached, which a dev pool box cannot show (the outer proxy refuses the
+    certificate first, and its own 502 comes back as an exchange).
   - or serve `ControlHandler()` on a port and drive it over mTLS with
     `curl --noproxy '' --proxy https://127.0.0.1:<port> --proxy-cert/--proxy-key/--proxy-cacert`
     (the box's `NO_PROXY` covers 127.0.0.1) — the route for audit, cache, or
@@ -1690,8 +1697,8 @@ a small fake on loopback and watch what the server asks of it.
   reads no key, and `go test ./test/liverun`, which runs it against
   stand-in `discobox`, `disco-vm` and `curl` commands. A stand-in's answer
   is copied from what the real component sends (the proxy answers a denied
-  CONNECT and a denied plain-HTTP request alike with 403 "blocked by proxy:
-  host denied: …", and closes the CONNECT's connection after it), never
+  CONNECT and a denied plain-HTTP request alike with 403 and a JSON body,
+  `{"message":"blocked by proxy: host denied: …"}`, and closes the CONNECT's connection after it), never
   written from what the script expects.
   The run's own server reaches the provider's API through this box's proxy,
   so one started under `env -i` (the isolated server, above) needs this

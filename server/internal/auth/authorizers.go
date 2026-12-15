@@ -146,6 +146,10 @@ const (
 // behind authorizeDiscoboxAPI, is where a sandbox without DiscoboxAPI is
 // refused.
 var sandboxRole = []sandboxRoleRoute{
+	{method: http.MethodGet, path: "sandboxes/*/sources/*/reset", names: childDiscobox},
+	{method: http.MethodPost, path: "sandboxes/*/sources/*/reset", names: withinCaller},
+	{method: http.MethodGet, path: "sandboxes/*/skills", names: childDiscobox},
+	{method: http.MethodPost, path: "sandboxes/*/skills", names: withinCaller},
 	{method: http.MethodGet, path: "sandboxes"},
 	{method: http.MethodPost, path: "sandboxes"},
 	// The project's sandbox event stream, whole, as the listing above is,
@@ -209,6 +213,8 @@ var sandboxRole = []sandboxRoleRoute{
 	// Running a discobox's failed provisioning again, in place (ADR
 	// 26-11-11-560 §5). It applies only bundles the discobox is pinned to.
 	{method: http.MethodPost, path: "sandboxes/*/agent/reprovision", names: withinCaller},
+	// Reading a discobox's provisioning log, as its terminals' output is read.
+	{method: http.MethodGet, path: "sandboxes/*/agent/provision/logs", names: childDiscobox},
 	// Archiving a discobox, which keeps its data for the project's retention
 	// (ADR 26-11-03-724 §1). Purge, which destroys the data at once, and
 	// unarchive, how a person takes an archive back, stay a person's and are
@@ -506,8 +512,7 @@ func (SSHConnectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if r.URL.Path != SSHConnectPath {
 		return false, nil
 	}
-	principal, ok := PrincipalFromContext(r.Context())
-	if !ok || principal.Type != PrincipalTypeUser || principal.UserID == "" || principal.Asserted() {
+	if _, ok := DirectUser(r.Context()); !ok {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("SSH is reached by the CLI's own user")}
 	}
 	return true, nil
@@ -554,6 +559,10 @@ func (e authorizationError) StatusCode() int {
 }
 
 var authenticatedAllowedPaths = []string{
+	"/oidc-issuers",
+	"/oidc-issuers/",
+	"/oidc-rules",
+	"/oidc-rules/",
 	"/harness-definitions",
 	"/harness-definitions/",
 	// Enrolling and revoking peers (ADR 0095 §1, enrolled iroh IDs). There is no

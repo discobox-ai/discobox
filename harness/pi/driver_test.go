@@ -154,36 +154,27 @@ func TestImagePolicy(t *testing.T) {
 	}
 }
 
-// TestLaunchJoinsThePromptWords covers the wrapper's half of the harness-run
-// convention (ADR 0086 §3). pi sends each positional argument as a message of
-// its own, so the joined prompt is one argument after `--`; and it reads an
-// @-led argument as a file to attach even after `--`, so such a prompt leads
-// with a space.
-func TestLaunchJoinsThePromptWords(t *testing.T) {
-	policy := []string{"--approve"}
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--", "fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--", "fix the failing tests"}},
-		{"a dash-led prompt stays a prompt", []string{"-v", "explain this flag"}, []string{"--", "-v explain this flag"}},
-		{"an @-led prompt is not a file", []string{"@main.go", "explain"}, []string{"--", " @main.go explain"}},
-		{"an @ later on is left alone", []string{"explain", "@main.go"}, []string{"--", "explain @main.go"}},
-		{"no prompt passes none", nil, nil},
-		// A resumed session already carries the prompt (ADR 0086 §4).
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--continue"}},
+// TestLaunchDeliversThePrompt covers the wrapper's half of the harness-run
+// convention (ADR 26-12-01-209 §3). pi sends each positional argument as a
+// message of its own, so the prompt is one argument after `--`; and it reads
+// an @-led argument as a file to attach even after `--`, so such a prompt
+// leads with a space.
+func TestLaunchDeliversThePrompt(t *testing.T) {
+	agentDir := withAgentDir(t)
+	writeSession(t, defaultSessionDir(agentDir, launchDir(t)), launchDir(t))
+	launchertest.TestDelivery(t, launchertest.Delivery{
+		Agent:  "pi",
+		Flags:  []string{"--approve"},
+		Prompt: func(prompt string) []string { return []string{"--", prompt} },
+		Resume: []string{"--continue"},
+	})
+	for prompt, want := range map[string]string{
+		"@main.go explain": " @main.go explain",
+		"explain @main.go": "explain @main.go",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// A session to continue, so a resume is one.
-			agentDir := withAgentDir(t)
-			writeSession(t, defaultSessionDir(agentDir, launchDir(t)), launchDir(t))
-			got := launchertest.RunLauncher(t, "pi", nil, tc.args)
-			if want := append(slices.Clone(policy), tc.want...); !slices.Equal(got, want) {
-				t.Fatalf("pi argv = %#v, want %#v", got, want)
-			}
-		})
+		if got := launchertest.RunLauncher(t, "pi", nil, prompt); !slices.Equal(got, []string{"--approve", "--", want}) {
+			t.Fatalf("pi argv for %q = %#v, want the prompt %q", prompt, got, want)
+		}
 	}
 }
 
@@ -248,7 +239,7 @@ func writeSession(t *testing.T, dir, cwd string) {
 func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
-	got := launchertest.RunLauncher(t, "pi", nil, []string{harness.ResumeFlag, "fix", "the", "failing", "tests"})
+	got := launchertest.RunLauncher(t, "pi", nil, "fix the failing tests", harness.ResumeFlag)
 	if !slices.Contains(got, "fix the failing tests") {
 		t.Fatalf("pi ran with %q, want the prompt %q: with no session to resume it is dropped", got, "fix the failing tests")
 	}
@@ -260,14 +251,14 @@ func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 // other is no session to continue here, and the resume starts fresh with the
 // prompt.
 func TestLaunchResumeContinuesOnlyThisDirectorysSession(t *testing.T) {
-	resume := []string{harness.ResumeFlag, "fix", "the", "tests"}
+	prompt := "fix the tests"
 	fresh := []string{"--approve", "--", "fix the tests"}
 	continued := []string{"--approve", "--continue"}
 	other := filepath.Join(launchDir(t), "sub")
 
 	agentDir := withAgentDir(t)
 	writeSession(t, defaultSessionDir(agentDir, other), other)
-	if got := launchertest.RunLauncher(t, "pi", nil, resume); !slices.Equal(got, fresh) {
+	if got := launchertest.RunLauncher(t, "pi", nil, prompt, harness.ResumeFlag); !slices.Equal(got, fresh) {
 		t.Fatalf("with another directory's session pi argv = %#v, want %#v", got, fresh)
 	}
 
@@ -276,14 +267,14 @@ func TestLaunchResumeContinuesOnlyThisDirectorysSession(t *testing.T) {
 	// The default directory no longer counts once another is named.
 	writeSession(t, defaultSessionDir(agentDir, launchDir(t)), launchDir(t))
 	writeSession(t, sessionDir, other)
-	if got := launchertest.RunLauncher(t, "pi", nil, resume); !slices.Equal(got, fresh) {
+	if got := launchertest.RunLauncher(t, "pi", nil, prompt, harness.ResumeFlag); !slices.Equal(got, fresh) {
 		t.Fatalf("with a named session directory holding another directory's session pi argv = %#v, want %#v", got, fresh)
 	}
 	if err := os.Remove(filepath.Join(sessionDir, "2026-12-08T13-02-53-218Z_01a255bf-f522-75f4-b79d-edc7cbbf60b2.jsonl")); err != nil {
 		t.Fatal(err)
 	}
 	writeSession(t, sessionDir, launchDir(t))
-	if got := launchertest.RunLauncher(t, "pi", nil, resume); !slices.Equal(got, continued) {
+	if got := launchertest.RunLauncher(t, "pi", nil, prompt, harness.ResumeFlag); !slices.Equal(got, continued) {
 		t.Fatalf("with a named session directory holding this directory's session pi argv = %#v, want %#v", got, continued)
 	}
 }

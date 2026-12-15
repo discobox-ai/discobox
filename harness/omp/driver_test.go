@@ -171,32 +171,20 @@ func TestImagePolicy(t *testing.T) {
 	}
 }
 
-// TestLaunchJoinsThePromptWords covers the wrapper's half of the harness-run
-// convention (ADR 0086 §3). omp sends each positional argument as a message of
-// its own and reads an @-led one as a file, so the joined prompt follows `--`.
-func TestLaunchJoinsThePromptWords(t *testing.T) {
-	policy := []string{"--auto-approve", "--allow-home"}
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--", "fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--", "fix the failing tests"}},
-		{"a dash-led prompt stays a prompt", []string{"-v", "explain this flag"}, []string{"--", "-v explain this flag"}},
-		{"an @-led prompt is not a file", []string{"@main.go", "explain"}, []string{"--", "@main.go explain"}},
-		{"no prompt passes none", nil, nil},
-		// A resumed session already carries the prompt (ADR 0086 §4).
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--continue"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// A session to continue, so a resume is one.
-			writeSession(t, withAgentDir(t), "--workspace-project--", launchDir(t))
-			got := launchertest.RunLauncher(t, "omp", nil, tc.args)
-			if want := append(slices.Clone(policy), tc.want...); !slices.Equal(got, want) {
-				t.Fatalf("omp argv = %#v, want %#v", got, want)
-			}
-		})
+// TestLaunchDeliversThePrompt covers the wrapper's half of the harness-run
+// convention (ADR 26-12-01-209 §3). omp sends each positional argument as a
+// message of its own and reads an @-led one as a file, so the prompt follows
+// `--`.
+func TestLaunchDeliversThePrompt(t *testing.T) {
+	writeSession(t, withAgentDir(t), "--workspace-project--", launchDir(t))
+	launchertest.TestDelivery(t, launchertest.Delivery{
+		Agent:  "omp",
+		Flags:  []string{"--auto-approve", "--allow-home"},
+		Prompt: func(prompt string) []string { return []string{"--", prompt} },
+		Resume: []string{"--continue"},
+	})
+	if got, want := launchertest.RunLauncher(t, "omp", nil, "@main.go explain"), []string{"--auto-approve", "--allow-home", "--", "@main.go explain"}; !slices.Equal(got, want) {
+		t.Fatalf("omp argv = %#v, want %#v: an @-led prompt is not a file", got, want)
 	}
 }
 
@@ -242,7 +230,15 @@ func TestLaunchImportsTheCredentials(t *testing.T) {
 			writeExecutable(t, launcher, strings.ReplaceAll(readFile(t, "launch.sh"), "/usr/local/libexec/discobox/omp-capture", "true"))
 			cmd := exec.CommandContext(t.Context(), "sh", launcher) //nolint:gosec // The launcher under test.
 			log := filepath.Join(dir, "log")
-			cmd.Env = append(os.Environ(), "HOME="+home, "LOG="+log, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			// The launcher reads the box's prompt, session directory and data
+			// home from the environment; none of the caller's may reach it.
+			cmd.Env = []string{"HOME=" + home, "LOG=" + log, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(kv, "DISCOBOX_") && !strings.HasPrefix(kv, "XDG_") && !strings.HasPrefix(kv, "PI_") &&
+					!strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "LOG=") && !strings.HasPrefix(kv, "PATH=") {
+					cmd.Env = append(cmd.Env, kv)
+				}
+			}
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("launch.sh: %v\n%s", err, out)
@@ -378,7 +374,7 @@ func writeRecords(t *testing.T, agentDir, bucket string, records ...map[string]a
 func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("XDG_DATA_HOME", "")
-	got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "failing", "tests"})
+	got := launchertest.RunLauncher(t, "omp", nil, "fix the failing tests", harness.ResumeFlag)
 	if !slices.Contains(got, "fix the failing tests") {
 		t.Fatalf("omp ran with %q, want the prompt %q: with no session to resume it is dropped", got, "fix the failing tests")
 	}
@@ -390,7 +386,7 @@ func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 func TestLaunchResumeContinuesOnlyThisDirectorysSession(t *testing.T) {
 	other := filepath.Join(launchDir(t), "sub")
 	writeSession(t, withAgentDir(t), "--workspace-other--", other)
-	got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+	got := launchertest.RunLauncher(t, "omp", nil, "fix the tests", harness.ResumeFlag)
 	if want := []string{"--auto-approve", "--allow-home", "--", "fix the tests"}; !slices.Equal(got, want) {
 		t.Fatalf("omp argv = %#v, want a fresh start given the prompt %#v", got, want)
 	}
@@ -421,7 +417,7 @@ func TestLaunchResumeContinuesOnlyASessionOmpWouldResume(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeRecords(t, withAgentDir(t), "--workspace-project--", tc.records...)
-			got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+			got := launchertest.RunLauncher(t, "omp", nil, "fix the tests", harness.ResumeFlag)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("omp argv = %#v, want %#v", got, tc.want)
 			}
@@ -436,7 +432,7 @@ func TestLaunchResumeFindsSessionsUnderXDGData(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("XDG_DATA_HOME", data)
 	writeSession(t, filepath.Join(data, "omp"), "-project", launchDir(t))
-	got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+	got := launchertest.RunLauncher(t, "omp", nil, "fix the tests", harness.ResumeFlag)
 	if want := []string{"--auto-approve", "--allow-home", "--continue"}; !slices.Equal(got, want) {
 		t.Fatalf("omp argv = %#v, want %#v", got, want)
 	}

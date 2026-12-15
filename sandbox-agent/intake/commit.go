@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
+	"github.com/discobox-ai/discobox/sandbox-agent/sharedfile"
 )
 
 // op is one file a document replaces or removes.
@@ -147,29 +148,34 @@ func (o *op) stage() error {
 	return nil
 }
 
-// replace puts the staged file in place, or removes the target.
+// replace puts the staged file in place, or removes the target. A reader
+// such as secretswatch may hold the target mid-read, which on Windows refuses
+// the rename or remove for a moment: sharedfile.Retry waits that out rather
+// than failing the delivery. A Commit that failed at its rename can be
+// called again.
 func (o *op) replace() error {
 	if o.remove {
-		if err := fsdurable.Remove(o.path); err != nil {
+		if err := sharedfile.Retry(func() error { return fsdurable.Remove(o.path) }, 0); err != nil {
 			return fmt.Errorf("remove %s: %w", o.path, err)
 		}
 		return nil
 	}
-	if err := o.staged.Commit(); err != nil {
+	if err := sharedfile.Retry(o.staged.Commit, 0); err != nil {
 		return fmt.Errorf("replace %s: %w", o.path, err)
 	}
 	return nil
 }
 
-// restore puts back what stage found at path.
+// restore puts back what stage found at path, waiting out a reader as
+// replace does.
 func (o *op) restore() error {
 	if o.prior == nil {
-		if err := fsdurable.Remove(o.path); err != nil {
+		if err := sharedfile.Retry(func() error { return fsdurable.Remove(o.path) }, 0); err != nil {
 			return fmt.Errorf("restore %s: %w", o.path, err)
 		}
 		return nil
 	}
-	if err := fsdurable.WriteFile(o.path, o.held, *o.prior); err != nil {
+	if err := sharedfile.Retry(func() error { return fsdurable.WriteFile(o.path, o.held, *o.prior) }, 0); err != nil {
 		return fmt.Errorf("restore %s: %w", o.path, err)
 	}
 	return nil

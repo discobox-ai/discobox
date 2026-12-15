@@ -60,7 +60,7 @@ func (r *Runner) usable(ctx context.Context, feature provisionspec.Feature) (str
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	if err := r.command(ctx, &out, "/", nil, path, adopt.Version.VersionArgs()...); err != nil {
+	if err := r.command(ctx, outputTo(&out), "/", nil, path, adopt.Version.VersionArgs()...); err != nil {
 		return "", nil, fmt.Errorf("%s: %w", adopt.Version.Command, err)
 	}
 	version := versionNumber.FindString(out.String())

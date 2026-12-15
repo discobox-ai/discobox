@@ -46,9 +46,7 @@ func Input(route secretroute.Route) apimodel.SecretRouteInput {
 		}
 		in.Websocket = apiclientgen.NewOptSecretRouteWebSocket(ws)
 	}
-	if route.Blocked {
-		in.Blocked = apiclientgen.NewOptBool(true)
-	}
+
 	return in
 }
 
@@ -66,7 +64,7 @@ func Inputs(routes []secretroute.Route) []apimodel.SecretRouteInput {
 // as written, not normalized: the server normalized it when it was stored,
 // and what is printed is what is enforced.
 func Route(route apimodel.SecretRoute) secretroute.Route {
-	out := secretroute.Route{Hosts: route.Hosts, Methods: route.Methods, Paths: route.Paths, Blocked: route.Blocked.Or(false)}
+	out := secretroute.Route{Hosts: route.Hosts, Methods: route.Methods, Paths: route.Paths}
 	if graphql, ok := route.Graphql.Get(); ok {
 		out.GraphQL = &secretroute.GraphQL{Fields: graphql.Fields}
 		for _, operation := range graphql.Operations {

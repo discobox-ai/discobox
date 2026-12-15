@@ -342,6 +342,8 @@ func terminalError(err error) error {
 		return statusError{status: http.StatusConflict, message: execs.ExecEndedMessage}
 	case errors.Is(err, execs.ErrNotUp):
 		return statusError{status: http.StatusConflict, message: execs.ErrNotUp.Error()}
+	case errors.Is(err, shimruntime.ErrInvalidInput):
+		return statusError{status: http.StatusBadRequest, message: err.Error()}
 	case errors.As(err, &shimErr):
 		return statusError{status: shimErr.Status, message: shimErr.Message}
 	default:

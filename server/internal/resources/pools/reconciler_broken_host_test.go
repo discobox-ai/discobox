@@ -25,6 +25,9 @@ type brokenHostProvider struct {
 	// host for, which it says before begin, as a provider does once it has
 	// stopped the host and before a new one comes up.
 	stoppedFor string
+	// repairErr is, when set, what each repair fails with once it has
+	// closed placement.
+	repairErr error
 }
 
 func (p *brokenHostProvider) ReconcilePool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, func(context.Context) error) error {
@@ -36,7 +39,10 @@ func (p *brokenHostProvider) RepairPool(ctx context.Context, _ sandbox.PoolManag
 	if p.stoppedFor != "" {
 		hostStopped(ctx, p.stoppedFor)
 	}
-	return begin(ctx)
+	if err := begin(ctx); err != nil {
+		return err
+	}
+	return p.repairErr
 }
 
 // brokenHostPool is a registered pool, active since long ago, whose agent

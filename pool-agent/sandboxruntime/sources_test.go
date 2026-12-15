@@ -1,13 +1,16 @@
 package sandboxruntime
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -640,5 +643,71 @@ func TestPushedOriginsHeadAtTheirBranchOrWhatArrived(t *testing.T) {
 	}
 	if got := gitOutput(t, unnamed, "rev-parse", "HEAD"); got != pushed {
 		t.Fatalf("an unnamed branch's origin HEAD = %q, want what was pushed %q", got, pushed)
+	}
+}
+
+// The wait logs each source as the sandbox reports it somewhere new, not on
+// every poll, and how long it waited in all, so a create slow to settle is
+// read from the pool's journal (#2261).
+func TestAwaitSourcesMaterializedLogsEachSourceStateOnce(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	_, stop := watchProgress(t, r)
+	defer stop()
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	at := time.Now()
+	_, dial := newFakeSourcesAgent(t, r, "",
+		[]sourceState{{Slug: "primary", State: "waiting", WaitingOn: "origin", UpdatedAt: at}},
+		// Text the sandbox changes, in the same state, is no new line.
+		[]sourceState{{Slug: "primary", State: "waiting", WaitingOn: "origin", Error: "changed", UpdatedAt: at}},
+		[]sourceState{{Slug: "primary", State: "failed", Error: strings.Repeat("x", 4096), UpdatedAt: at.Add(time.Second)}},
+		[]sourceState{{Slug: "primary", State: strings.Repeat("s", 4096), WaitingOn: strings.Repeat("w", 4096), UpdatedAt: at.Add(time.Second)}},
+		[]sourceState{{Slug: "primary", State: "cloning", UpdatedAt: at.Add(time.Second)}},
+		[]sourceState{{Slug: "primary", State: "materialized", UpdatedAt: at.Add(2 * time.Second)}},
+	)
+	if err := r.awaitSourcesMaterialized(context.Background(), dial, "sbx_1", []sandboxconfig.RuntimeSource{{Slug: "primary"}}, nil); err != nil {
+		t.Fatalf("await = %v", err)
+	}
+	var states []string
+	ended := false
+	for _, line := range strings.Split(strings.TrimSpace(logged.String()), "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if record["sandboxId"] != "sbx_1" {
+			continue
+		}
+		switch record["msg"] {
+		case "sandbox source state":
+			if record["slug"] != "primary" || record["waited"] == nil {
+				t.Errorf("state line: %v", record)
+			}
+			// Every field the sandbox reports is cut to a bound before it is
+			// logged.
+			state, _ := record["state"].(string)
+			waitingOn, _ := record["waitingOn"].(string)
+			text, _ := record["error"].(string)
+			if len(state) > sandboxLogWordLimit || len(waitingOn) > sandboxLogWordLimit || len(text) > sandboxLogErrorLimit {
+				t.Errorf("logged %d, %d and %d bytes of the sandbox's state, waitingOn and error", len(state), len(waitingOn), len(text))
+			}
+			if strings.HasPrefix(state, "sss") {
+				state = "<long>"
+			}
+			if strings.HasPrefix(waitingOn, "www") {
+				waitingOn = "<long>"
+			}
+			states = append(states, state+"/"+waitingOn)
+		case "sandbox materialized its sources":
+			ended = record["waited"] != nil && record["sources"] == float64(1)
+		}
+	}
+	if want := []string{"waiting/origin", "failed/", "<long>/<long>", "cloning/", "materialized/"}; !slices.Equal(states, want) {
+		t.Errorf("logged states %v, want %v", states, want)
+	}
+	if !ended {
+		t.Errorf("the end of the wait was not logged: %s", logged.String())
 	}
 }

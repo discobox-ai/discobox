@@ -124,6 +124,18 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   order, before writing: `DenySandboxOpenRequestsTx` and
   `clearSandboxChildrenTx` lock the adoption requesters they note together
   with the archived or purged sandbox.
+- Each snapshot carries the listing's creation time, primary source, origin,
+  given name and description, and compact pool and harness references
+  ([ADR 26-12-07-186](../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).
+  On Postgres, inserts acquire key-share locks through their foreign keys.
+  Reference renames lock the reference row exclusively before finding and
+  locking associated boxes in ID order. A box changing an association
+  requests the same key-share lock without waiting, so it can fail with
+  a retryable conflict while holding a box the rename might need. SQLite
+  serializes writers.
+  Ordinary reports hold only the sandbox row and read reference labels
+  without locking them. A rename that follows such a report projects its
+  committed box state after acquiring that box lock.
 - `Store.Transaction` records the batch just before the outermost transaction
   commits. Each noted sandbox is projected from the row as committed
   (`sandboxEventData`) and compared with its latest event, so a write that moved
@@ -165,9 +177,12 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `ErrGenerationConflict` the same way.
 - A secret's `revision` advances in SQL on every write that moves `updated_at`
   (`UpdateSecret`, `UpdateSecretValueIfUnchanged`), and so does a binding's
-  (`UpdateSecretBinding`), which marks the grants a pool holds. Checks
-  compare it, never a timestamp: a coarse clock (Windows) stamps two writes in
-  one tick alike.
+  (`UpdateSecretBinding`), which marks the grants a pool holds. So does a
+  provider instance's, on every write that changes what it resolves to
+  (`saveSandboxProviderInstance`, and the migrations' column updates; not a
+  key rotation's re-seal of the same values): it is the version the servers
+  sharing a database poll for an instance another changed. Checks compare it, never a timestamp: a coarse clock (Windows)
+  stamps two writes in one tick alike.
 - A binding's events carry a per-history `seq` beside their clock time `at`,
   and listings order by `at`, then `seq`: one binding's history stays in order
   when a coarse clock stamps two of its changes alike. A history includes the
@@ -218,6 +233,15 @@ save silently replays a stale value.
   to detect missing runtimes and clear archived observations. Progress,
   resource accounting and the last known started-from value stay in place
   unless their owning report supplies a new value.
+- A sandbox's model tokens (`model_usage`, `sandboxModelUsageColumn`) are
+  written only by `RecordSandboxModelUsage`, summed from the
+  `sandbox_model_usages` rows it writes in the same transaction, and
+  `UpdateSandbox` omits them. They are not an observed column: a state
+  report writes those back from the row it loaded, which would put an older
+  sum back. It locks the sandbox row before it writes a usage row, as
+  `DeleteSandbox` does before it deletes them, so a report racing the delete
+  leaves no rows behind and the two take their locks in one order. A report
+  that leaves no series and no task clears `model_usage`.
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,
@@ -250,19 +274,29 @@ save silently replays a stale value.
   `running` and is a transition or was made at or after the restart began:
   the restart is recorded when the repair returns, which can be after the
   new agent already reported the box running again.
+- A sandbox's wait for a pool coming back (`pool_wait_since`,
+  `pool_wait_generation`, #2281) is written by `RecordSandboxPoolWait` alone,
+  once per generation and cleared when a create lands, and `UpdateSandbox`
+  omits it: the reconcile retrying the create holds a copy read before it
+  wrote, and a save of that copy would restart the wait's 30-minute cap.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.
 - Agent telemetry is written as narrow column updates, never a row `Save`:
   `UpdateSandboxAgentStatus`, `UpdateSandboxResources`,
   `RecordPoolProvisionProgress`, `RecordPoolResources`.
+- `RecordHostMemoryPressure` is the one writer of a pool's
+  `host_memory_pressure`: one narrow update over every pool of the providers
+  that run their VM on the server's machine, writing only rows whose value
+  differs, and leaving `updated_at` alone (ADR 26-12-02-595 §2).
 - Pool status ownership is split between the pool's maker (`EnrollPool`, its
   key alone; `RecordPoolHost`, the provider's runtime state, host
   credential and pool machine size alone, while its reconcile still runs, with no generation
   guard, so new intent is written without them:
   `UpdatePoolIntentWithGeneration`), the agent (`UpdatePoolStatus`), the reconciler, and
   `RecordPoolRestart` (`last_restart` alone, which `UpdatePoolWithGeneration` and the intent
-  writer leave out); see
+  writer leave out). `apply_failure` is the reconciler's alone: `UpdatePoolWithGeneration`
+  writes it and the intent writer leaves it out; see
   [`resources/pools/DESIGN.md`](../resources/pools/DESIGN.md).
 
 When a new field gains a second writer, narrow the write rather than relying on
@@ -323,6 +357,12 @@ sealed by an earlier release; a write seals it again. Deleting secrets
   data keys left on a previous provider or retired key, gives every project
   and the `server` scope its key, and re-seals in batches every value not
   sealed in the current format. A value it cannot open stops the start.
+- `CheckSealed` opens, writing nothing, every value of the columns
+  `PrepareEncryption` covers, and counts those stored sealed apart from those
+  stored in the clear. The move to PostgreSQL runs it on the copy before
+  committing (ADR 26-12-09-704 §4); the server's keys in `server_state` are
+  checked there by their owners. It lists a column's keys before opening any
+  value, since the keyring reads data keys on the same database.
 
 A provider instance's `encrypted_config` is a JSON object of the fields its
 definition types `secret` (ADR 26-10-31-694). The caller puts them there in the
@@ -363,7 +403,7 @@ Keep files split by resource area:
 | File area | Responsibility |
 | --- | --- |
 | `store.go` | `Store`, `New`, `WithKeyring`, handle resolution, error aliases. |
-| `encryption.go`, `encryption_keys.go` | `PrepareEncryption`, the startup rewrap and re-seal; `EncryptionKeys`, the keyring's store of wrapped data keys. |
+| `encryption.go`, `encryption_keys.go` | `PrepareEncryption`, the startup rewrap and re-seal; `CheckSealed`, the read-only check that every sealed value opens; `EncryptionKeys`, the keyring's store of wrapped data keys. |
 | `transactions.go` | `Store.Transaction`. |
 | `id_lookup.go` | `firstByID`: exact or unique-prefix ID lookup. |
 | `projects.go`, `users.go` | Projects, members, per-user defaults, users, project user keys. |
@@ -447,9 +487,9 @@ service owns registration, revalidation and cancellation of transport bodies.
 ## Harness bundle relationships
 
 Harness bundle relationships use nullable indexed `harness_configs.extends_id`.
-Existing rows remain standalone. `HarnessConfigsTransaction` takes the project
-row lock before reading parent snapshots, serializing publication, conversion,
-child creation and deletion. Deletion refuses dependent variants before any
+Existing rows remain standalone. `HarnessConfigsTransaction` takes a
+`NO KEY UPDATE` lock on the project row before reading parent snapshots,
+serializing publication, conversion, child creation and deletion. Deletion refuses dependent variants before any
 mutation. Revisions fence concurrent personal edits during snapshot publication.
 
 ## Credential handoff locks
@@ -529,6 +569,24 @@ observations cannot extend or revive an attempt.
 The pool status channel stores sustained transport errors beside the last
 successful agent payload. An owned running box with that error displays as
 degraded. A successful sample or a power-state transition clears the error.
+A transition out of `running` marks the stored payload as an earlier run's
+(`agent_status_earlier_run`), and the next successful sample clears the mark;
+the power reconcile acts on no power-down a marked payload asks for.
 Reachability writes participate in event projection. An unanswered archive or
 repair teardown records its latest message against the still-pending
 generation. This keeps retry notices out of settled lifecycle failures.
+
+## Managed skills
+
+A separate per-sandbox row stores the desired snapshot, its revision and
+the last observed applied revision. Ordinary sandbox rows and bulk reads
+exclude its content. Mutations lock the sandbox, check authority in that
+transaction and append metadata-only audit events through the sandbox
+event batch. Application records use the same transaction and event
+sequence. The pool can check its cached revision with a narrow query
+before the store reads a newer snapshot.
+
+Work-source resets use a separate per-source row with a desired revision,
+the published commit and an applied acknowledgement. The sandbox row lock
+serializes admission and live authorization. The hosting pool reads resets
+with runtime intent and reports the applied revisions with agent status.

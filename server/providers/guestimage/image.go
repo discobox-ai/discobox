@@ -19,4 +19,4 @@ package guestimage
 // called a pool image: that means the image a pool's container runs, the
 // sandbox base image (dockerworker.DefaultSandboxBaseImage), which runs on the
 // guest this boots.
-const DefaultVMImage = "ghcr.io/discobox-ai/discobox-vm@sha256:6855f83138c7c2bdcc40ac355bf02ef908dde09130c580c2d30c1d43f661f8a3"
+const DefaultVMImage = "ghcr.io/discobox-ai/discobox-vm@sha256:a60f5624484d7d7620f7b1bb5329c7f757c1a4353e46d56b28ad3a1663793d65"

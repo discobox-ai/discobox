@@ -215,7 +215,7 @@ func TestChangingAParentReachesItsChildren(t *testing.T) {
 	parent := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: leadID, Delegate: true})
 	child := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Use: true, EnvName: "GH", ParentID: parent.ID})
 	if _, err := svc.UpdateSecretBinding(ctx, "project-1", parent.ID, services.UpdateSecretBindingBody{
-		Routes: []serverapi.SecretRouteInput{{Hosts: []string{"github.com"}, Paths: []string{"/admin"}, Blocked: serverapi.NewOptBool(true)}, {Hosts: []string{"github.com"}}},
+		Routes: []serverapi.SecretRouteInput{{Hosts: []string{"github.com"}, Paths: []string{"/public/**"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

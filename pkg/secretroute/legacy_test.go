@@ -8,57 +8,6 @@ import (
 // A legacy route FromLegacy refuses is read without widening: an open one
 // goes, a blocked one blocks its path cut back before the segment no path
 // can spell, and a blocked one whose host does not read refuses its list.
-func TestFromLegacyClosed(t *testing.T) {
-	hosts := []string{"*.github.com", "github.com"}
-	for _, tc := range []struct {
-		host, path        string
-		blocked           bool
-		want              Route
-		wantOK, wantRefus bool
-	}{
-		{host: "github.com", path: "/repos", want: Route{Hosts: hosts, Paths: []string{"/repos/**"}}, wantOK: true},
-		{host: "github.com", path: "/repos/a*b"},
-		{host: "github.com", path: "/repos/acme/we*b/x", blocked: true, want: Route{Hosts: hosts, Paths: []string{"/repos/acme/**"}, Blocked: true}, wantOK: true},
-		{host: "github.com", path: "/a=b/c", blocked: true, want: Route{Hosts: hosts, Blocked: true}, wantOK: true},
-		{host: "github.com", path: "/x,/y", blocked: true, want: Route{Hosts: hosts, Blocked: true}, wantOK: true},
-		{host: "git,hub.com", path: "/x", blocked: true, wantRefus: true},
-		{host: "git,hub.com", path: "/x"},
-	} {
-		got, ok, refuse := fromLegacyClosed(tc.host, tc.path, tc.blocked)
-		if ok != tc.wantOK || refuse != tc.wantRefus || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("fromLegacyClosed(%q, %q, %v) = %+v, %v, %v; want %+v, %v, %v", tc.host, tc.path, tc.blocked, got, ok, refuse, tc.want, tc.wantOK, tc.wantRefus)
-		}
-	}
-}
-
-// The cut-back block still refuses everything the legacy block did, with the
-// open routes beside it that FromLegacy converts.
-func TestFromLegacyClosedRefusesWhatTheBlockDid(t *testing.T) {
-	var list []Route
-	for _, legacy := range []struct {
-		path    string
-		blocked bool
-	}{{"", false}, {"/a/m", false}, {"/a/m/x*y", true}, {"/a/m/x*y/z", false}} {
-		if route, ok, _ := fromLegacyClosed("h.example", legacy.path, legacy.blocked); ok {
-			list = append(list, route)
-		}
-	}
-	for _, tc := range []struct {
-		url     string
-		allowed bool
-	}{
-		{"https://h.example/a/m/x*y", false},
-		{"https://h.example/a/m/x*y/z", false},
-		{"https://h.example/a/m/x*y/z/w", false},
-		{"https://h.example/a", true},
-		{"https://h.example/b", true},
-	} {
-		if allowed, reason := Decide([][]Route{list}, Request{Method: "GET", Host: "h.example", URL: tc.url}); allowed != tc.allowed {
-			t.Errorf("%s: allowed = %v (%s), want %v", tc.url, allowed, reason, tc.allowed)
-		}
-	}
-}
-
 func TestFromLegacyList(t *testing.T) {
 	hosts := []string{"*.github.com", "github.com"}
 	for _, tc := range []struct {
@@ -70,9 +19,9 @@ func TestFromLegacyList(t *testing.T) {
 	}{
 		{name: "empty stays empty", in: nil, want: nil},
 		{
-			name: "exact conversions, repeats collapsed",
+			name: "blocked list refuses every request",
 			in:   []LegacyRoute{{Host: "github.com"}, {Host: "GitHub.com"}, {Host: "github.com", Path: "/admin", Blocked: true}},
-			want: []Route{{Hosts: hosts}, {Hosts: hosts, Paths: []string{"/admin/**"}, Blocked: true}},
+			want: RefusingList(), wantNotes: 1,
 		},
 		{
 			name:      "an unreadable open route is dropped",
@@ -81,9 +30,9 @@ func TestFromLegacyList(t *testing.T) {
 			wantNotes: 1,
 		},
 		{
-			name:      "an unreadable blocked path is cut back",
+			name:      "an unreadable blocked path refuses the list",
 			in:        []LegacyRoute{{Host: "github.com"}, {Host: "github.com", Path: "/repos/a*b/x", Blocked: true}},
-			want:      []Route{{Hosts: hosts}, {Hosts: hosts, Paths: []string{"/repos/**"}, Blocked: true}},
+			want:      RefusingList(),
 			wantNotes: 1,
 		},
 		{

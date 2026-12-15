@@ -11,7 +11,7 @@ import (
 
 // ProveContained proves that every request allowed by grant under secret is
 // allowed by limit under secret. It is deliberately incomplete: identical
-// normalized lists (including exceptions) and restrictions of open-only lists
+// normalized lists and restrictions of allow lists
 // are supported. Other expressions fail closed, rather than using samples.
 // Inputs fit the credential-request route and byte bounds; pattern comparisons
 // are bounded separately so large policy unions stay cheap to prove.
@@ -76,15 +76,8 @@ func ProveContained(secret, grant, limit []Route) error {
 	if containmentWork(g)*containmentWork(d) > 64<<20 {
 		return fmt.Errorf("route containment proof exceeds its comparison limit")
 	}
-	// Blocks match unknown bodies, and a proof that subtracts them is not
-	// built (ADR 26-11-23-665 §4). Refuse any parent holding one.
-	for _, r := range d {
-		if r.Blocked {
-			return fmt.Errorf("containment against blocked delegation route %s cannot be proved", Safe(Format(r)))
-		}
-	}
 	for _, r := range g {
-		if r.Blocked {
+		if len(r.Hosts) == 0 {
 			continue
 		}
 		fits := false
@@ -102,7 +95,7 @@ func ProveContained(secret, grant, limit []Route) error {
 }
 
 func openContained(g, d Route) bool {
-	if !patternsContained(g.Hosts, d.Hosts, hostContained) || !patternsContained(g.Methods, d.Methods, func(a, b string) bool { return a == b }) || !patternsContained(g.Paths, d.Paths, pathContained) {
+	if len(d.Hosts) == 0 || !patternsContained(g.Hosts, d.Hosts, hostContained) || !patternsContained(g.Methods, d.Methods, func(a, b string) bool { return a == b }) || !patternsContained(g.Paths, d.Paths, pathContained) {
 		return false
 	}
 	if d.GraphQL != nil {

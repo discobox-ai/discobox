@@ -161,8 +161,9 @@ func TestADelegatedBodyPlaceGrantSwapsAtItsPlaceAndAReplacementLeavesNothingWide
 		t.Fatalf("grants = %+v, want the replacement's alone", grants["SENT-BOXD"])
 	}
 	json := http.Header{"Content-Type": {"application/json"}}
+	body := func() ([]byte, bool) { return []byte("{}"), true }
 	exchange := func(at ...string) secretroute.Request {
-		return secretroute.Request{Method: http.MethodPost, Host: "app.boxd.sh", URL: "https://app.boxd.sh/api/v1/auth/token", Header: json, At: at}
+		return secretroute.Request{Method: http.MethodPost, Host: "app.boxd.sh", URL: "https://app.boxd.sh/api/v1/auth/token", Header: json, Body: body, At: at}
 	}
 	for name, tc := range map[string]struct {
 		req     secretroute.Request
@@ -171,9 +172,9 @@ func TestADelegatedBodyPlaceGrantSwapsAtItsPlaceAndAReplacementLeavesNothingWide
 		"the exchange at its body place":      {exchange("/api_key"), true},
 		"the exchange at another body place":  {exchange("/token"), false},
 		"the exchange in the headers":         {exchange(), false},
-		"the boxd API in the headers":         {secretroute.Request{Method: http.MethodPost, Host: "fra.boxd.sh", URL: "https://fra.boxd.sh/boxd.api.v1.BoxdApi/ListBoxes", Header: json}, true},
+		"the boxd API in the headers":         {secretroute.Request{Method: http.MethodPost, Host: "fra.boxd.sh", URL: "https://fra.boxd.sh/boxd.api.v1.BoxdApi/ListBoxes", Header: json, Body: body}, true},
 		"another host the wide grant allowed": {secretroute.Request{Method: http.MethodGet, Host: "api.github.com", URL: "https://api.github.com/user"}, false},
-		"the body place on another host":      {secretroute.Request{Method: http.MethodPost, Host: "evil.example", URL: "https://evil.example/api/v1/auth/token", Header: json, At: []string{"/api_key"}}, false},
+		"the body place on another host":      {secretroute.Request{Method: http.MethodPost, Host: "evil.example", URL: "https://evil.example/api/v1/auth/token", Header: json, Body: body, At: []string{"/api_key"}}, false},
 	} {
 		if allowed, reason := secretroute.DecideGrants(grants["SENT-BOXD"], time.Now(), tc.req); allowed != tc.allowed {
 			t.Errorf("%s: allowed = %v (%s), want %v", name, allowed, reason, tc.allowed)

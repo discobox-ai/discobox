@@ -26,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/agenttls"
 	"github.com/discobox-ai/discobox/sandbox-agent/boot"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
+	"github.com/discobox-ai/discobox/sandbox-agent/consolepty"
 	"github.com/discobox-ai/discobox/sandbox-agent/desktop"
 	"github.com/discobox-ai/discobox/sandbox-agent/dnsstub"
 	"github.com/discobox-ai/discobox/sandbox-agent/dockercache"
@@ -39,6 +40,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/proxyenv"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/server"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourcesready"
@@ -90,8 +92,19 @@ func run(name string, args []string) int {
 	if len(args) > 0 && args[0] == builtin.Command {
 		return runMonitorBuiltin(args[1:])
 	}
+	// The pool console's terminal, made here because the exec that runs it
+	// has none (ADR 26-12-11-469 §1).
+	if len(args) > 0 && args[0] == agentlayer.ConsolePTYCommand {
+		return consolepty.Run(args[1:], os.Stdin, os.Stdout, os.Stderr)
+	}
 	if len(args) > 0 && args[0] == "exec-shim" {
 		return runExecShim(args[1:])
+	}
+	// A rex block's program for one exec run (ADR 26-12-08-817 §4).
+	if len(args) == 3 && args[0] == rexexec.LauncherCommand {
+		return execs.RunRexLauncher(args[1], args[2], func(ctx context.Context, path string) (execs.RexLauncherStore, error) {
+			return agentstore.Open(ctx, path)
+		})
 	}
 	// One files API operation, as the user the agent started it as (ADR
 	// 26-10-22-499 §2).

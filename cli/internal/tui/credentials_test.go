@@ -109,6 +109,141 @@ func TestTheRowKeyAsksWhatWasRequested(t *testing.T) {
 	}
 }
 
+// The row's mark says a person is being waited on, and the key line under the
+// list says which key answers it: a mark whose answer only F1 names is a mark
+// people attach to the box to deal with.
+func TestTheKeyLineOffersTheAnswerOnAMarkedRow(t *testing.T) {
+	t.Parallel()
+	m, _ := sourceWithRequest(t)
+
+	send(t, m, keyPress("tab"))
+	if hints := hintLine(m.hints()); !strings.Contains(hints, credentialsKey+" ") {
+		t.Fatalf("hints = %q, want %s offered on the row with a request waiting", hints, credentialsKey)
+	}
+	send(t, m, keyPress("down"))
+	if hints := hintLine(m.hints()); strings.Contains(hints, credentialsKey+" ") {
+		t.Fatalf("hints = %q, want %s not offered on a row with nothing waiting", hints, credentialsKey)
+	}
+}
+
+// The action menu is every action, so it carries the answer too, and choosing
+// it there asks the same question the row key does.
+func TestTheActionMenuAnswersTheMarkedRow(t *testing.T) {
+	t.Parallel()
+	m, _ := sourceWithRequest(t)
+
+	send(t, m, keyPress("tab"), keyPress("."))
+	var offered *action
+	for i, a := range m.dialog.items {
+		if a.key == credentialsKey {
+			offered = &m.dialog.items[i]
+		}
+	}
+	if offered == nil || !offered.enabled {
+		t.Fatalf("menu = %+v, want %s offered and enabled on the marked row", m.dialog.items, credentialsKey)
+	}
+	send(t, m, keyPress(credentialsKey))
+	if !onRequestCard(m) {
+		t.Fatalf("dialog = %s, want the request card", describe(m.dialog))
+	}
+}
+
+// With boxes waiting on several rows, the mark's own key walks them in list
+// order and wraps, so they are answered one after another rather than hunted
+// for.
+func TestTheNextRequestKeyWalksTheMarkedRows(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource(testSandboxes()...)
+	second := waitingRequest()
+	second.ID, second.SandboxID = "sreq_2", "sbx_three"
+	ds.requests = []CredentialRequest{waitingRequest(), second}
+	m := newTestModel(t, ds)
+	showAllFolders(t, m)
+
+	if hints := hintLine(m.hints()); !strings.Contains(hints, nextRequestKey+" next request") {
+		t.Fatalf("hints = %q, want %s offered while another row is waiting", hints, nextRequestKey)
+	}
+	// The key line is cut from its tail to fit the window, so an offer behind
+	// every action is one nobody sees at an ordinary width.
+	send(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	if !strings.Contains(plainFrame(m), nextRequestKey+" next request") {
+		t.Fatalf("frame at 120 columns does not show %s:\n%s", nextRequestKey, plainFrame(m))
+	}
+	// And on a waiting row while another waits, both compete for a narrower
+	// line: the answer comes first, because it is what the row is marked for.
+	send(t, m, tea.WindowSizeMsg{Width: 110, Height: 30})
+	for i := 0; m.list.current().PendingRequests == 0 && i < 10; i++ {
+		send(t, m, keyPress(nextRequestKey))
+	}
+	frame := plainFrame(m)
+	for _, want := range []string{credentialsKey + " answer request", nextRequestKey + " next request"} {
+		if !strings.Contains(frame, want) {
+			t.Fatalf("frame at 110 columns on a waiting row does not show %q:\n%s", want, frame)
+		}
+	}
+	var walked []string
+	for range 3 {
+		send(t, m, keyPress(nextRequestKey))
+		cur := m.list.current()
+		if cur == nil || cur.PendingRequests == 0 {
+			t.Fatalf("cursor on %v, want a row with a request waiting", cur)
+		}
+		walked = append(walked, cur.ID)
+	}
+	if walked[0] == walked[1] || walked[2] != walked[0] {
+		t.Fatalf("walked %v, want both waiting rows in turn and then a wrap", walked)
+	}
+}
+
+// From the filter, the palette's next request lands on the list, where the
+// row it moved to is answered; over a workspace the list is not drawn, and it
+// says so rather than moving a cursor nobody can see.
+func TestTheNextRequestCommandGoesToTheList(t *testing.T) {
+	t.Parallel()
+	m, _ := sourceWithRequest(t)
+	send(t, m, keyPress("tab"), keyPress("up"))
+	if m.focus != focusFilter {
+		t.Fatalf("focus = %v, want the filter", m.focus)
+	}
+	if cmd := m.dispatchConsoleCommand("next request", Sandbox{}); cmd != nil {
+		t.Fatalf("next request answered %v, want it to move the cursor quietly", cmd())
+	}
+	if m.focus != focusList {
+		t.Fatalf("focus = %v, want the list", m.focus)
+	}
+	if cur := m.list.current(); cur == nil || cur.ID != "sbx_one" {
+		t.Fatalf("cursor on %v, want the row with the request", cur)
+	}
+
+	m.paneBox = Sandbox{ID: "sbx_one"}
+	m.wsOpening = true
+	for _, c := range m.consoleCommands(nil) {
+		if c.id == "next request" && c.enabled {
+			t.Fatal("next request offered over a workspace whose list does not have the keys")
+		}
+	}
+}
+
+// With one row waiting and the cursor on it, there is nowhere for the key to
+// go, so the key line does not offer it.
+func TestTheNextRequestKeyIsOfferedOnlyWhereItGoes(t *testing.T) {
+	t.Parallel()
+	m, _ := sourceWithRequest(t)
+
+	send(t, m, keyPress("tab"))
+	if hints := hintLine(m.hints()); strings.Contains(hints, nextRequestKey+" ") {
+		t.Fatalf("hints = %q, want %s not offered on the only waiting row", hints, nextRequestKey)
+	}
+	send(t, m, keyPress("down"))
+	if hints := hintLine(m.hints()); !strings.Contains(hints, nextRequestKey+" next request") {
+		t.Fatalf("hints = %q, want %s offered away from the waiting row", hints, nextRequestKey)
+	}
+	send(t, m, keyPress(nextRequestKey))
+	if cur := m.list.current(); cur == nil || cur.ID != "sbx_one" {
+		t.Fatalf("cursor on %v, want the row with the request", cur)
+	}
+}
+
 // An ask to delegate reads like an ask to use in every field but one, so the
 // card says it before anything else about the credential.
 func TestAnAskToDelegateSaysWhatItIs(t *testing.T) {
@@ -150,8 +285,177 @@ func TestTheLikeliestSecretIsOfferedFirst(t *testing.T) {
 	for _, option := range m.dialog.form.rows[0].choices {
 		order = append(order, option.key)
 	}
-	if strings.Join(order, ",") != "sec_gh,sec_loose" {
+	if strings.Join(order, ",") != "sec_gh,sec_loose,sec_openai" {
 		t.Fatalf("order = %v, want those that can answer first, the one named github first among them", order)
+	}
+}
+
+// The secret named what the request asks for, with routes that do not cover
+// it, is on the picker and picked: the card says why it is not accepted, and
+// the others are a step away.
+func TestTheAskedForSecretThatCannotAnswerSaysWhy(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource(testSandboxes()...)
+	req := waitingRequest()
+	req.Use = &RequestPart{Routes: []secretroute.Route{{Hosts: []string{"github.com", "api.github.com"}}}}
+	ds.requests = []CredentialRequest{req}
+	ds.projectSecrets = []Secret{
+		{ID: "sec_license", Name: "obot-license", Type: "bearer", Routes: []secretroute.Route{{Hosts: []string{"*"}}}},
+		{ID: "sec_openai", Name: "openai", Type: "bearer", Routes: []secretroute.Route{{Hosts: []string{"api.openai.com"}}}},
+		{ID: "sec_gh", Name: "github", Type: "bearer", Routes: []secretroute.Route{{Hosts: []string{"api.github.com"}}}},
+	}
+	m := newTestModel(t, ds)
+
+	send(t, m, keyPress("tab"), keyPress(credentialsKey))
+	var offered []string
+	for _, option := range m.dialog.form.rows[0].choices {
+		offered = append(offered, option.label)
+	}
+	if got := strings.Join(offered, ","); got != "github ✗,obot-license,openai ✗" {
+		t.Fatalf("picker = %q, want every secret, the asked-for one first and the other unusable one last", got)
+	}
+	check := func(picked string, accepts bool, why string) {
+		t.Helper()
+		if got := m.dialog.form.chosen("credential"); got != picked {
+			t.Fatalf("picked = %q, want %q", got, picked)
+		}
+		body := dialogText(m)
+		if got := m.dialog.formActions[0].enabled; got != accepts {
+			t.Errorf("%s: Accept enabled = %v, want %v:\n%s", picked, got, accepts, body)
+		}
+		if why == "" && strings.Contains(body, "is not accepted") {
+			t.Errorf("%s: card refuses it:\n%s", picked, body)
+		}
+		if !strings.Contains(body, why) {
+			t.Errorf("%s: card does not say %q:\n%s", picked, why, body)
+		}
+	}
+	// A card longer than its window is read to its end before its pickers
+	// move.
+	next := func() {
+		t.Helper()
+		readRequestEnd(t, m, "pgdown")
+		send(t, m, keyPress("right"))
+	}
+	check("sec_gh", false, "why “github” is not accepted")
+	// A wider scope still previews where the refused secret may be sent.
+	m.dialog.form.choose("use-scope", "anywhere")
+	_, anywhere, _ := strings.Cut(dialogText(m), "may be sent")
+	if !strings.Contains(anywhere, "api.github.com") {
+		t.Errorf("no routes under the anywhere scope:\n%s", dialogText(m))
+	}
+	m.dialog.form.choose("use-scope", "routes")
+	next()
+	check("sec_license", true, "")
+	next()
+	check("sec_openai", false, "why “openai” is not accepted")
+}
+
+// What the card says of a picked secret that cannot answer follows what keeps
+// it from answering.
+func TestWhyAPickedSecretIsNotAccepted(t *testing.T) {
+	t.Parallel()
+	hosts := func(h ...string) []secretroute.Route { return []secretroute.Route{{Hosts: h}} }
+	held := []HeldGrant{{BindingID: "sbd_base", SecretID: "sec_other", SecretName: "other token", From: BindingProject}, {BindingID: "sbd_add", SecretID: "sec_other", SecretName: "other token", From: BindingSandbox, Adds: true}}
+	for _, tc := range []struct {
+		name          string
+		secret        Secret
+		held          []HeldGrant
+		holder        *Secret
+		asked         []secretroute.Route
+		want, without []string
+		// notBeyond is covered, so it is not listed as asked beyond.
+		notBeyond string
+	}{
+		{
+			name:      "its routes",
+			secret:    Secret{Routes: hosts("api.github.com")},
+			want:      []string{"is not accepted", "secrets screen (F4)", "only if every discobox holding it", "beyond “github”"},
+			without:   []string{"harness"},
+			notBeyond: "api.github.com",
+		},
+		{
+			name:      "one of its paths",
+			secret:    Secret{Routes: []secretroute.Route{{Hosts: []string{"api.github.com"}, Paths: []string{"/user"}}}},
+			asked:     []secretroute.Route{{Hosts: []string{"api.github.com"}, Paths: []string{"/user", "/repos/**"}}},
+			want:      []string{"beyond “github”", "/repos/**"},
+			notBeyond: "/user",
+		},
+		{
+			name:    "a harness's route limits",
+			secret:  Secret{Routes: hosts("*"), RouteConstraints: [][]secretroute.Route{hosts("api.github.com")}},
+			want:    []string{"is not accepted", "harness's route limits", "beyond “github”"},
+			without: []string{"F4"},
+		},
+		{
+			name:    "the variable's holder",
+			secret:  Secret{Routes: hosts("*")},
+			held:    held,
+			want:    []string{"is not accepted", "$GH_TOKEN is held by “other token”", "so only “other token” can answer"},
+			without: []string{"F4", "beyond"},
+		},
+		{
+			name:    "a holder that cannot answer either",
+			secret:  Secret{Routes: hosts("*")},
+			holder:  &Secret{ID: "sec_other", Name: "other token", Type: "bearer", Routes: hosts("api.github.com")},
+			held:    held,
+			want:    []string{"so no saved credential can"},
+			without: []string{"so only"},
+		},
+		{
+			name:    "nothing, so it is accepted",
+			secret:  Secret{Routes: hosts("*")},
+			without: []string{"is not accepted", "beyond"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ds := newFakeSource(testSandboxes()...)
+			req := waitingRequest()
+			req.Use = &RequestPart{Routes: hosts("api.github.com", "github.com")}
+			if tc.asked != nil {
+				req.Use = &RequestPart{Routes: tc.asked}
+			}
+			ds.requests = []CredentialRequest{req}
+			tc.secret.ID, tc.secret.Name, tc.secret.Type = "sec_gh", "github", "bearer"
+			ds.projectSecrets = []Secret{tc.secret}
+			if tc.holder != nil {
+				ds.projectSecrets = append(ds.projectSecrets, *tc.holder)
+			}
+			ds.heldGrants = tc.held
+			m := newTestModel(t, ds)
+
+			openApproval(t, m, "sec_gh")
+			// The sentences wrap at the card's width.
+			body := strings.Join(strings.Fields(strings.ReplaceAll(dialogText(m), "│", " ")), " ")
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("card does not say %q:\n%s", want, dialogText(m))
+				}
+			}
+			for _, without := range tc.without {
+				if strings.Contains(body, without) {
+					t.Errorf("card says %q:\n%s", without, dialogText(m))
+				}
+			}
+			if tc.notBeyond != "" {
+				_, beyond, _ := strings.Cut(body, "beyond “github”")
+				beyond, _, _ = strings.Cut(beyond, "Access for this box")
+				if strings.Contains(beyond, tc.notBeyond) {
+					t.Errorf("listed as beyond it: %q, which it covers: %q", tc.notBeyond, beyond)
+				}
+			}
+		})
+	}
+}
+
+// F4 shows the header's server, so a request from another names it.
+func TestARefusedSecretOnAnotherServerNamesIt(t *testing.T) {
+	t.Parallel()
+	req := CredentialRequest{Use: &RequestPart{Routes: []secretroute.Route{{Hosts: []string{"github.com"}}}}}
+	why := uncoveredSections(Secret{Name: "github"}, req, "beta")[0].lines[0].text
+	if !strings.Contains(why, "server “beta”'s secrets screen") {
+		t.Errorf("why = %q, want the request's server named", why)
 	}
 }
 

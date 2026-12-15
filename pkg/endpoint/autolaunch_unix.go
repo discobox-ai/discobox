@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +37,49 @@ func endProcessHint(pid int) string {
 
 func unknownLockHolderHint(path string) string {
 	return fmt.Sprintf("find what has it open with `fuser -v %s` or `lsof %s`, and end it if it is stuck", path, path)
+}
+
+// unwritableLockError is the launch lock's failure to open its file at path
+// for lack of permission. It names what this user cannot write, the directory
+// or the lock file itself, whose it is, and the command that gives it back,
+// rather than a bare "open …: permission denied".
+//
+// Its usual cause is Docker Desktop's WSL integration recreating a bind source
+// that a WSL restart wiped as an empty root-owned directory (#1544); a lock file
+// left by a run as root is the other. The CLI never repairs either itself (ADR
+// 26-12-02-625 §4): something else made it, and taking it back is the user's
+// call.
+func unwritableLockError(path string, err error) error {
+	const wOK = 0x2 // W_OK, which package syscall does not name
+	dir := filepath.Dir(path)
+	what, target := "directory", dir
+	if syscall.Access(dir, wOK) == nil {
+		what, target = "file", path
+	}
+	self := os.Getuid()
+	var stat *syscall.Stat_t
+	info, statErr := os.Stat(target)
+	if statErr == nil {
+		stat, _ = info.Sys().(*syscall.Stat_t)
+	}
+	if stat == nil {
+		return fmt.Errorf("the server startup lock's %s %s is not writable by this user (uid %d): %w", what, target, self, err)
+	}
+	owner := int(stat.Uid)
+	if owner == self {
+		return fmt.Errorf("the server startup lock's %s %s is not writable: it is owned by uid %d, this user, without write permission (mode %s); give it back with `chmod u+w %s` and try again: %w",
+			what, target, owner, info.Mode().Perm(), target, err)
+	}
+	name := strconv.Itoa(self)
+	if u, lookupErr := user.LookupId(name); lookupErr == nil && u.Username != "" {
+		name = u.Username
+	}
+	fix := fmt.Sprintf("`sudo chown %s %s`", name, target)
+	if distro := os.Getenv("WSL_DISTRO_NAME"); distro != "" {
+		fix += fmt.Sprintf(", or from Windows `wsl -d %s -u root -- chown %s %s`", distro, name, target)
+	}
+	return fmt.Errorf("the server startup lock's %s %s is not writable: it is owned by uid %d, not this user (uid %d); give it back with %s and try again: %w",
+		what, target, owner, self, fix, err)
 }
 
 func setDetachedProcess(cmd *exec.Cmd) {

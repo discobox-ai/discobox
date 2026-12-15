@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
@@ -136,11 +139,22 @@ func (f *fakeSandboxService) AssignSandboxHarnessSecrets(context.Context, string
 type testHarness struct {
 	t         *testing.T
 	server    *Server
+	grants    *Grants
 	sandboxes *fakeSandboxService
 	url       string
+	// ends receives, for each connection, what ends the request that
+	// carries it, as revoking the peer that opened it does.
+	ends chan context.CancelFunc
 }
 
 func newTestHarness(t *testing.T) *testHarness {
+	t.Helper()
+	return newTestHarnessRecheckingEvery(t, 0)
+}
+
+// newTestHarnessRecheckingEvery is newTestHarness with the interval its
+// grants are re-checked on; zero keeps the server's.
+func newTestHarnessRecheckingEvery(t *testing.T, interval time.Duration) *testHarness {
 	t.Helper()
 	dataDir := t.TempDir()
 
@@ -151,24 +165,40 @@ func newTestHarness(t *testing.T) *testHarness {
 	}
 	sandboxes := &fakeSandboxService{acquireErr: errors.New("stub: attach not exercised by this test")}
 
+	grants := NewGrants(GrantsOptions{DataDir: dataDir, Keys: db, RecheckInterval: interval})
 	srv, err := NewServer(Options{
 		HostKey:       hostKey,
 		DataDir:       dataDir,
 		Store:         db,
 		Sandboxes:     sandboxes,
 		DefaultUserID: "user_default",
+		Grants:        grants,
 	})
 	if err != nil {
 		t.Fatalf("new server: %v", err)
 	}
 
+	ends := make(chan context.CancelFunc, 16)
 	router := chi.NewRouter()
+	router.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, end := context.WithCancel(r.Context())
+			defer end()
+			select {
+			case ends <- end:
+			default:
+				// Only a test that reads ends reads them; the rest send
+				// as many requests as they like.
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	})
 	RegisterConnectRoute(router, srv)
 	httpServer := httptest.NewServer(router)
 	t.Cleanup(httpServer.Close)
 
 	return &testHarness{
-		t: t, server: srv, sandboxes: sandboxes,
+		t: t, server: srv, grants: grants, sandboxes: sandboxes, ends: ends,
 		url: "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/ssh/connect",
 	}
 }
@@ -429,4 +459,44 @@ func (*fakeSandboxService) ApproveAPIAccessRequest(context.Context, string, stri
 
 func (*fakeSandboxService) DenyAPIAccessRequest(context.Context, string, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
+}
+
+// An SSH connection ends with the request that carried it in, although its
+// session does not take that request's context: ending the request is how
+// revoking the enrolled peer that opened it ends it.
+func TestConnectionEndsWithItsRequest(t *testing.T) {
+	h := newTestHarness(t)
+	signer := newTestSigner(t)
+	writeAuthorizedKeys(t, h.server.dataDir, signer)
+	acme := createRouteFixtureProject(t, h.server.store, "proj_acme00000000", "Acme")
+	sandbox := createRouteFixtureSandbox(t, h.server.store, acme, "devbox")
+
+	client, err := h.dial(sandbox.ID, signer)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer client.Close()
+
+	(<-h.ends)()
+	closed := make(chan error, 1)
+	go func() { closed <- client.Wait() }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the SSH connection is still open after its request ended")
+	}
+}
+
+func (*fakeSandboxService) GetSandboxSkills(context.Context, string, string) (model.SandboxManagedSkills, error) {
+	panic("unexpected GetSandboxSkills")
+}
+func (*fakeSandboxService) MutateSandboxSkills(context.Context, string, string, sandboxconfig.SkillMutation) (model.SandboxManagedSkills, error) {
+	panic("unexpected MutateSandboxSkills")
+}
+
+func (*fakeSandboxService) GetSandboxSourceReset(context.Context, string, string, string) (model.SandboxSourceReset, error) {
+	return model.SandboxSourceReset{}, nil
+}
+func (*fakeSandboxService) PostSandboxSourceReset(context.Context, string, string, string, int64, string) (model.SandboxSourceReset, error) {
+	return model.SandboxSourceReset{}, nil
 }

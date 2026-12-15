@@ -113,8 +113,7 @@ func TestASentinelIsHeldToItsRoutesOnRealTraffic(t *testing.T) {
 	defer controlPlane.Close()
 
 	server, material := startRoutedProxy(ctx, t, controlPlane.URL, sentinel, [][]secretroute.Route{{
-		{Hosts: []string{originHost}},
-		{Hosts: []string{originHost}, Paths: []string{"/admin/**"}, Blocked: true},
+		{Hosts: []string{originHost}, Paths: []string{"/repos"}},
 	}}, nil)
 	client := proxyClient(t, server, material)
 	get := func(path string) int {
@@ -206,8 +205,7 @@ func holdSpellingsToABlock(t *testing.T, blocked string, spellings []string, all
 	defer controlPlane.Close()
 
 	server, material := startRoutedProxy(ctx, t, controlPlane.URL, sentinel, [][]secretroute.Route{{
-		{Hosts: []string{secretroute.AnyHost}},
-		{Hosts: []string{blocked}, Paths: []string{"/admin/**"}, Blocked: true},
+		{Hosts: []string{blocked}, Paths: []string{"/repos"}},
 	}}, nil)
 	client := proxyClient(t, server, material)
 	get := func(host, path string) int {

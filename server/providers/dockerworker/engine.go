@@ -125,8 +125,12 @@ type Config struct {
 	//
 	// It is bound at the same path rather than under the host-mount root
 	// because the agent only dials it; there is no daemon-side path to
-	// translate. Empty for backends whose agent dials the control plane
-	// directly.
+	// translate. Only wslc sets it, for the relay it runs inside its own
+	// guest. A pool on a Docker daemon of the user's own machine never binds a
+	// host directory for transport: one in the user's runtime directory is
+	// recreated root-owned by Docker Desktop after a WSL restart, and such a
+	// pool reaches its control plane over the channel instead (ADR
+	// 26-12-02-625 §2).
 	RelaySocketDir string
 	// DedicatedDaemon says the Docker daemon hosting each pool is that pool's
 	// own, in its own VM, with its data on the same disk as the pool's state:
@@ -393,8 +397,13 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 			return err
 		}
 		if answerErr != nil {
-			slog.WarnContext(ctx, "restarting pool VM whose Docker daemon does not answer",
-				"pool_id", pool.ID, "error", answerErr)
+			attrs := []any{"pool_id", pool.ID, "error", answerErr}
+			// A guest that stalled for want of memory on the machine
+			// under it says so beside the restart (ADR 26-12-02-595 §4).
+			if pressure := pool.HostMemoryPressure; pressure != nil {
+				attrs = append(attrs, "host_memory_pressure", pressure.Reason, "host_memory_pressure_since", pressure.Since)
+			}
+			slog.WarnContext(ctx, "restarting pool VM whose Docker daemon does not answer", attrs...)
 			cause = fmt.Sprintf("the pool's VM did not answer: its Docker daemon did not answer within %s", dockerAnswerWait)
 			replaceVM = true
 		} else {
@@ -530,6 +539,23 @@ func (e *Engine) AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) (
 		return nil, errors.New("pool is required")
 	}
 	lease, err := e.driver.AcquirePoolAgentClient(ctx, pool.ID)
+	return hostNotRunning(pool, lease, err)
+}
+
+// AcquirePoolAgentChannelClient reaches the agent of a pool to dial its
+// control-plane channel, ready or not, and answers a host the driver cannot
+// find as AcquirePoolAgentClient does.
+func (e *Engine) AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	if pool == nil || strings.TrimSpace(pool.ID) == "" {
+		return nil, errors.New("pool is required")
+	}
+	lease, err := e.driver.AcquirePoolAgentChannelClient(ctx, pool.ID)
+	return hostNotRunning(pool, lease, err)
+}
+
+// hostNotRunning is a driver's acquire of pool's agent, with a host it found
+// none of answered as not reachable (AcquirePoolAgentClient).
+func hostNotRunning(pool *model.Pool, lease *transport.HTTPClientLease, err error) (*transport.HTTPClientLease, error) {
 	if errors.Is(err, sandbox.ErrNotFound) {
 		// The driver's error is kept as text, not wrapped: still matching
 		// ErrNotFound, it would read as the sandbox having no runtime again.
@@ -1060,8 +1086,8 @@ func recordedBox(pool *model.Pool) poolruntime.BoxRecord {
 }
 
 // resolvePoolImage resolves the image to run a pool's container from, given
-// whatever container is already there: the sandbox base image. Both the pool's
-// container and the console run it, and both resolve it the same way.
+// whatever container is already there: the sandbox base image. (The console
+// runs it too, in a container of its own each time, so it asks ensureImage.)
 //
 // A container already on the configured image settles it without touching the
 // daemon's images at all, which keeps the steady-state reconcile as free as it
@@ -1363,9 +1389,9 @@ func (e *Engine) RemovePoolRuntime(ctx context.Context, cli *client.Client, pool
 	if _, err := cli.ContainerRemove(ctx, ContainerName(poolID), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return err
 	}
-	// The console is engine-created but reconcile-free, so pool teardown is the
-	// only thing that would ever remove it.
-	if err := e.removeConsoleContainer(ctx, cli, poolID); err != nil {
+	// Console containers are engine-created but reconcile-free, so pool
+	// teardown is the only thing that would ever remove one left behind.
+	if err := e.removeConsoleContainers(ctx, cli, poolID); err != nil {
 		return err
 	}
 	if err := e.removeSandboxNetwork(ctx, cli, poolID); err != nil {
@@ -1725,6 +1751,19 @@ func containerReadyError(inspect container.InspectResponse) error {
 // and a caller that can wait, such as an attach, must wait rather than fail.
 func PoolAgentUnreachable(inspect container.InspectResponse) error {
 	if inspect.State != nil && inspect.State.Running && !containerHealthStarting(inspect) {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, containerReadyError(inspect))
+}
+
+// PoolContainerNotRunning is PoolAgentUnreachable without the healthcheck:
+// the verdict for the control-plane channel's lease, which must reach an
+// agent its healthcheck does not pass yet. An agent reached over the channel
+// answers the check only once the channel is open, so a lease that waited for
+// it would never be handed out (#2265). A container that is not running
+// publishes nothing, channel or not.
+func PoolContainerNotRunning(inspect container.InspectResponse) error {
+	if inspect.State != nil && inspect.State.Running {
 		return nil
 	}
 	return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, containerReadyError(inspect))

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/hostport"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 	"github.com/elazarl/goproxy"
@@ -118,14 +119,17 @@ func parsePEMCertificate(value string) (*x509.Certificate, error) {
 }
 
 // trustEndpoint is the key a trust is held and looked up under: lowercase
-// host:port, with 443 filled in. It returns "" for a value that is not one.
+// host:port, with 443 filled in and the port written as its number. It
+// returns "" for a value that is not one.
 func trustEndpoint(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	host, port, err := net.SplitHostPort(value)
 	if err != nil {
 		host, port = strings.Trim(value, "[]"), "443"
 	}
-	if host == "" || port == "" {
+	// A port as its number, so a pin written h:0443 holds h:443's connections.
+	port, ok := hostport.Port(port)
+	if host == "" || !ok {
 		return ""
 	}
 	return net.JoinHostPort(host, port)
@@ -167,7 +171,7 @@ type trustTable struct {
 }
 
 // trustKey says whether two trusts can share a transport: the same client,
-// endpoint, and pin. Uses and expiry do not change a connection.
+// endpoint, and pin. Expiry does not change a connection.
 func trustKey(t HostTrust) string {
 	return t.ClientID + "\x00" + t.Host + "\x00" + t.Pin.Kind + "\x00" + t.Pin.SHA256
 }
@@ -301,7 +305,8 @@ func (h *httpProxy) trustTable() *trustTable {
 // roundTrip sends every outbound request: on the client's pinned transport
 // when it holds a trust for the endpoint, on the proxy's own otherwise. An
 // upstream certificate that is refused either way is answered here, as a 502
-// that names the host, instead of the connection being dropped.
+// that names the host, instead of goproxy dropping a MITM'd connection or
+// answering a plain request with a bare 500.
 func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response, error) {
 	meta, _ := ctx.UserData.(*requestMeta)
 	// A client's "Connection: close" is about its connection to this proxy,
@@ -344,6 +349,14 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 		return resp, err
 	case errors.Is(err, errOwnLoopback):
 		return h.refuseOwnLoopback(req, outbound, meta, err), nil
+	case errors.Is(err, errRawRefused):
+		// The body watch recorded this refusal as it failed the read. The
+		// sandbox gets the 403 the row says, not an upstream failure.
+		resp := refusalResponse(req, http.StatusForbidden, err.Error())
+		meta.answered = true
+		meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+		meta.span.End()
+		return resp, nil
 	case untrustedCertificate(err):
 		return h.refuseUntrusted(req, outbound, meta, err), nil
 	default:
@@ -353,15 +366,16 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 
 // upstreamFailed answers a request the upstream never answered: the host was
 // unreachable, or it — or the upstream proxy between this proxy and it — closed
-// the connection. goproxy would drop the client's connection, which a sandbox
-// sees as an empty reply and nothing else; a 502 that says what failed, and
-// which upstream proxy it failed behind, is something an agent can act on.
+// the connection. goproxy would drop a MITM'd client's connection, which a
+// sandbox sees as an empty reply and nothing else, or answer a plain request
+// with a bare 500; a 502 that says what failed, and which upstream proxy it
+// failed behind, is something an agent can act on.
 //
 // It is not a refusal. The request may have gone out and been acted on, so it
 // is recorded by the response path as an ordinary exchange the upstream
 // failed, as the gate's is.
 func upstreamFailed(req *http.Request, transport *http.Transport, cause error) *http.Response {
-	body := fmt.Sprintf("upstream failed: %s did not answer: %v\n", req.Host, cause)
+	message := fmt.Sprintf("upstream failed: %s did not answer: %v", req.Host, cause)
 	var via string
 	if transport.Proxy != nil {
 		if upstream, err := transport.Proxy(req); err == nil && upstream != nil {
@@ -369,10 +383,10 @@ func upstreamFailed(req *http.Request, transport *http.Transport, cause error) *
 		}
 	}
 	if via != "" {
-		body += fmt.Sprintf("This proxy reaches %s through the upstream proxy %s, which checks the host itself.\n"+
-			"If that proxy refused the host's certificate, the host has to be trusted where that proxy runs.\n", req.Host, via)
+		message += fmt.Sprintf("\nThis proxy reaches %s through the upstream proxy %s, which checks the host itself.\n"+
+			"If that proxy refused the host's certificate, the host has to be trusted where that proxy runs.", req.Host, via)
 	}
-	resp := goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusBadGateway, body)
+	resp := proxyAnswer(req, http.StatusBadGateway, message)
 	if via != "" {
 		resp.Header.Set(UpstreamProxyHeader, via)
 	}
@@ -390,8 +404,13 @@ func (h *httpProxy) refuseUntrusted(req, outbound *http.Request, meta *requestMe
 	if meta.trust != nil {
 		reason = "upstream certificate does not match the pin this sandbox trusts it by"
 	}
+	resp := refusalResponse(req, http.StatusBadGateway, fmt.Sprintf("blocked by proxy: %s for %s (%v).\n"+
+		"If this sandbox should reach %s, ask for it to be trusted:\n"+
+		"  discobox-access trust %s --justification \"...\"",
+		reason, endpoint, cause, endpoint, endpoint))
+	resp.Header.Set(UntrustedHostHeader, endpoint)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", http.StatusBadGateway))
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:              meta.ctx,
 		Time:                 time.Now().UTC(),
@@ -401,7 +420,7 @@ func (h *httpProxy) refuseUntrusted(req, outbound *http.Request, meta *requestMe
 		Method:               req.Method,
 		URL:                  meta.url(req),
 		Host:                 req.Host,
-		Status:               http.StatusBadGateway,
+		Status:               resp.StatusCode,
 		Blocked:              true,
 		BlockedReason:        reason + ": " + cause.Error(),
 		AppliedRuleID:        meta.appliedRuleID,
@@ -414,12 +433,6 @@ func (h *httpProxy) refuseUntrusted(req, outbound *http.Request, meta *requestMe
 		RequestHeaders:       req.Header,
 	})
 	meta.span.End()
-	body := fmt.Sprintf("blocked by proxy: %s for %s (%v).\n"+
-		"If this sandbox should reach %s, ask for it to be trusted:\n"+
-		"  discobox-access trust %s --justification \"...\"\n",
-		reason, endpoint, cause, endpoint, endpoint)
-	resp := goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusBadGateway, body)
-	resp.Header.Set(UntrustedHostHeader, endpoint)
 	return resp
 }
 

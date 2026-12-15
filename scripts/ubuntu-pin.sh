@@ -109,6 +109,71 @@ same_copies() {
   fi
 }
 
+# setup_script fails unless the Ubuntu apt setup every stage on the pin runs
+# (scripts/ubuntu-apt) holds to what the Dockerfiles are held to. Every file in
+# it, apt-get-retry included, is read: resolute alone, no source but the mirror
+# list written anywhere, no https mirror, and nothing that lets apt take an
+# unsigned or expired index (Trusted, AllowInsecureRepositories,
+# Check-Valid-Until and the like), a snapshot, an apt pin or a PPA. setup
+# itself must also age the moving pockets out through Valid-Until-Max and
+# install apt-get-retry.
+setup_script() {
+  local dir=scripts/ubuntu-apt bad files=()
+  # NUL-separated into an array, so no file name can split into others, and
+  # the check refuses rather than passes when it has nothing to read or awk
+  # fails: a check that read nothing has checked nothing.
+  mapfile -d '' -t files < <(find "$dir" -type f -print0 | sort -z)
+  if [ "${#files[@]}" -eq 0 ]; then
+    echo "$dir: no files to check" >&2
+    return 1
+  fi
+  # The awk program is awk's, not the shell's: nothing in it is meant to expand.
+  # shellcheck disable=SC2016
+  if ! bad=$(awk -v setup="$dir/setup" '
+    FNR == 1 { file = FILENAME }
+    /^[[:space:]]*#/ { next }
+    file == setup && /Suites: resolute-updates resolute-security/ { moving = FNR }
+    file == setup && moving && FNR <= moving + 2 && /Valid-Until-Max: [0-9]+/ { aged = 1 }
+    file == setup && /install -m 0755 "[$]here\/apt-get-retry" \/usr\/local\/sbin\/apt-get-retry/ { retry = 1 }
+    /URIs: / && !/URIs: mirror\+file:\/etc\/apt\/mirrors\/ubuntu\.list/ {
+      printf "%s:%d: an apt source that is not the mirror list: %s\n", FILENAME, FNR, $0
+    }
+    /(^|[^A-Za-z_])deb(-src)? (\[|[a-z]+:)/ {
+      printf "%s:%d: an apt source that is not the mirror list: %s\n", FILENAME, FNR, $0
+    }
+    />+ *\/etc\/apt\/sources\.list/ && !(file == setup && />+ *\/etc\/apt\/sources\.list\.d\/ubuntu\.sources$/) {
+      printf "%s:%d: an apt source written other than as the mirror list: %s\n", FILENAME, FNR, $0
+    }
+    /[Tt]rusted(: | *=)|allow-insecure|allow-unauthenticated|AllowUnauthenticated|AllowInsecureRepositories|AllowDowngradeToInsecure|AllowWeakRepositories/ {
+      printf "%s:%d: an apt source trusted without its signature: %s\n", FILENAME, FNR, $0
+    }
+    /(^|[^A-Za-z_])(sid|trixie|bookworm|forky|noble|jammy|focal|oracular|plucky|questing|stonking)([^A-Za-z_-]|$)/ {
+      printf "%s:%d: names a release other than resolute: %s\n", FILENAME, FNR, $0
+    }
+    /snapshot\.(ubuntu|debian)\.(com|org)|Check-Valid-Until|Max-ValidTime|preferences\.d|Pin-Priority|Pin:|APT::Default-Release|-backports|add-apt-repository|ppa\.launchpad|ppa:/ {
+      printf "%s:%d: a snapshot, an index allowed past its age, an apt pin or a PPA: %s\n", FILENAME, FNR, $0
+    }
+    /https:\/\// {
+      printf "%s:%d: an https mirror; the bare image cannot check TLS: %s\n", FILENAME, FNR, $0
+    }
+    END {
+      if (!aged) printf "%s: gives the -updates and -security pockets no Valid-Until-Max\n", setup
+      if (!retry) printf "%s: does not install apt-get-retry\n", setup
+    }
+  ' "${files[@]}"); then
+    echo "$dir: the check could not read every file" >&2
+    return 1
+  fi
+  if [ ! -f "$dir/apt-get-retry" ]; then
+    bad="${bad:+$bad
+}$dir/apt-get-retry: missing"
+  fi
+  if [ -n "$bad" ]; then
+    printf '%s\n' "$bad" >&2
+    return 1
+  fi
+}
+
 check() {
   local failed=0 re
 
@@ -180,36 +245,37 @@ check() {
         }
         if (stage != "") { stages[stage] = listed; current = stage } else current = ""
       }
-      # The mirror list, and the Ubuntu sources, are written by the one setup
-      # block every copy shares (compared below), and nowhere else; the
-      # moving pockets age out through Valid-Until-Max inside it.
-      /case "[$][(]dpkg --print-architecture[)]" in/ { block = 1; aged = 0 }
-      block && /Valid-Until-Max: [0-9]+/ { aged = 1 }
-      block && /echo "apt reads / {
-        block = 0
-        if (!aged) printf "%s:%d: the mirror list setup gives the -updates and -security pockets no Valid-Until-Max\n", FILENAME, FNR
+      # The mirror list, the Ubuntu sources and apt-get-retry are written by
+      # the one setup every stage on the pin runs, scripts/ubuntu-apt/setup
+      # from a bind mount of its directory (checked on its own below), and
+      # nowhere else.
+      /^RUN --mount=type=bind,source=scripts\/ubuntu-apt,target=\/tmp\/ubuntu-apt \\$/ { mount = FNR; next }
+      /^[[:space:]]+sh \/tmp\/ubuntu-apt\/setup "[$]UBUNTU_MIRROR_AMD64" "[$]UBUNTU_MIRROR_ARM64"$/ && mount == FNR - 1 {
         listed = 1
         if (current != "") stages[current] = 1
         next
       }
-      /^(RUN|[[:space:]]+&&) cat \/etc\/apt\/mirrors\/ubuntu\.list \\$/ { next }
-      !block && /\/etc\/apt\/mirrors\/|\/etc\/apt\/sources\.list\.d\/ubuntu\.sources/ {
-        printf "%s:%d: the mirror list or Ubuntu'"'"'s sources written outside the mirror list setup: %s\n", FILENAME, FNR, $0
+      /ubuntu-apt/ {
+        printf "%s:%d: run the Ubuntu apt setup as every stage does (RUN --mount=type=bind,source=scripts/ubuntu-apt,target=/tmp/ubuntu-apt, then sh /tmp/ubuntu-apt/setup \"$UBUNTU_MIRROR_AMD64\" \"$UBUNTU_MIRROR_ARM64\"): %s\n", FILENAME, FNR, $0
       }
-      !block && />+ *\/etc\/apt\/sources\.list/ && !/\/etc\/apt\/sources\.list\.d\/(docker\.sources|github-cli\.list|nodesource\.sources)/ {
-        printf "%s:%d: an apt source written outside the mirror list setup: %s\n", FILENAME, FNR, $0
+      /^(RUN|[[:space:]]+&&) cat \/etc\/apt\/mirrors\/ubuntu\.list \\$/ { next }
+      /\/etc\/apt\/mirrors\/|\/etc\/apt\/sources\.list\.d\/ubuntu\.sources|\/usr\/local\/sbin\/apt-get-retry/ {
+        printf "%s:%d: the mirror list, Ubuntu'"'"'s sources or apt-get-retry written outside scripts/ubuntu-apt/setup: %s\n", FILENAME, FNR, $0
+      }
+      />+ *\/etc\/apt\/sources\.list/ && !/\/etc\/apt\/sources\.list\.d\/(docker\.sources|github-cli\.list|nodesource\.sources)/ {
+        printf "%s:%d: an apt source written outside scripts/ubuntu-apt/setup: %s\n", FILENAME, FNR, $0
       }
       /[Tt]rusted(: | *=)|allow-insecure|allow-unauthenticated|AllowInsecureRepositories|AllowDowngradeToInsecure|AllowWeakRepositories/ {
         printf "%s:%d: an apt source trusted without its signature: %s\n", FILENAME, FNR, $0
       }
-      # The setup block writes apt-get-retry, and every apt step past it reads
+      # The setup installs apt-get-retry, and every apt step past it reads
       # the network through it, so a mirror that is down or mid-sync costs a
       # retry rather than the build (#1753).
-      !block && /apt-get-retry (update|install)/ && !listed {
+      /apt-get-retry (update|install)/ && !listed {
         printf "%s:%d: apt-get before the stage writes the mirror list\n", FILENAME, FNR
         listed = 1
       }
-      !block && /apt-get (update|install)/ {
+      /apt-get (update|install)/ {
         printf "%s:%d: apt-get update or install outside apt-get-retry: %s\n", FILENAME, FNR, $0
       }
       /(^|[^A-Za-z_])(sid|trixie|bookworm|forky|noble|jammy|focal|oracular|plucky|questing|stonking)([^A-Za-z_-]|$)/ {
@@ -265,8 +331,9 @@ check() {
     fi
   done < <(dockerfiles)
 
-  # The mirror list and the Go install are written out wherever they are used.
-  same_copies "the apt mirror setup" 'case "[$][(]dpkg --print-architecture[)]" in' 'echo "apt reads ' || failed=1
+  setup_script || failed=1
+
+  # The Go install is written out wherever it is used.
   same_copies "the Go install" 'go_sha=[$]GO_SHA256_AMD64' '/usr/local/go/bin/go version' || failed=1
 
   # The lines that turn Docker's pin into the suite's package versions, and the

@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
@@ -41,6 +42,10 @@ type SandboxStateReporter interface {
 	// sandbox down when it reports itself idle or asks to sleep
 	// (ADR 26-10-16-337 §5).
 	SandboxAgentStatusReported(ctx context.Context, projectID, sandboxID string, status json.RawMessage) error
+	// SandboxAgentUnreachableReported is told each sandbox the pool reports
+	// its agent unreachable on, as the row stood before the report, for the
+	// power-down the status still stored asks for (ADR 26-12-09-943 §1).
+	SandboxAgentUnreachableReported(ctx context.Context, sb *model.Sandbox) error
 }
 
 // SetSandboxStateReporter wires the sandbox service dependency for
@@ -112,10 +117,12 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			WebSocket:           input.SentinelWebSocket.Or(false),
 			FormPlaces:          input.SentinelFormPlaces.Or(false),
 			GrantMarks:          input.SentinelGrantMarks.Or(false),
+			StrictMethods:       input.SentinelStrictMethods.Or(false),
 			SourceDefaultBranch: input.SourceDefaultBranch.Or(false),
 			PoolSyncListAge:     input.PoolSyncListAge.Or(false),
 			WakeStarts:          input.WakeStarts.Or(false),
 			SecretMetadata:      input.SecretMetadata.Or(false),
+			UsageRoutes:         input.UsageRoutes.Or(false),
 		}, input.Ready, input.Schedulable, healthConditions(input.HealthConditions), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
 			return err
@@ -126,6 +133,14 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 		}
 		if sentinelsChanged {
 			if err := s.sandboxes.MarkPoolSentinelsTx(ctx, txStore, txDB, pool.ProjectID, pool.ID); err != nil {
+				return err
+			}
+		}
+		// An agent that now takes usage routes is sent each sandbox's with
+		// its proxy policy, so the boxes it already hosts are counted too
+		// (ADR 26-12-01-953 §3).
+		if before.UsageRoutes != pool.UsageRoutes {
+			if err := s.sandboxes.MarkPoolProxyPolicyTx(ctx, txStore, txDB, pool.ProjectID, pool.ID); err != nil {
 				return err
 			}
 		}
@@ -285,7 +300,26 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 			return err
 		}
 		if message != "" {
+			if s.sandboxReporter != nil {
+				if err := s.sandboxReporter.SandboxAgentUnreachableReported(ctx, sandboxModel); err != nil {
+					return err
+				}
+			}
 			continue
+		}
+		var skillsRevision int64
+		if raw, supported := sample["managedSkillsRevision"]; supported && json.Unmarshal(raw, &skillsRevision) == nil {
+			if err := s.store.ObserveSandboxSkills(ctx, pool.ProjectID, poolID, sandboxID, skillsRevision); err != nil {
+				return err
+			}
+		}
+		if raw, supported := sample["appliedSourceResets"]; supported {
+			var resets map[string]int64
+			if json.Unmarshal(raw, &resets) == nil {
+				if err := s.store.ObserveSourceResets(ctx, pool.ProjectID, poolID, sandboxID, resets); err != nil {
+					return err
+				}
+			}
 		}
 		if meta, ok := reportedMeta(sample); ok {
 			if err := s.store.UpdateSandboxMeta(ctx, pool.ProjectID, sandboxID, meta, entry.ObservedAt); err != nil {
@@ -454,6 +488,19 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
 			continue
 		}
+		// The model tokens are not resources: they are summed over the
+		// sandbox's series into a record of their own, which outlives any
+		// one pool's report (ADR 26-12-01-953 §5).
+		// A usage write that fails (a lock timeout, say) is logged and
+		// skipped like a sandbox that cannot be read: it must not discard
+		// this sandbox's resources, or any later sandbox's in the report.
+		if usage, ok := entry.Models.Get(); ok {
+			if err := s.recordModelUsage(ctx, pool.ProjectID, poolID, sandboxID, usage, reportedAt); err != nil {
+				slog.WarnContext(ctx, "pool resource report: storing a sandbox's model usage or plan windows failed; its resources are stored regardless",
+					"poolId", poolID, "sandboxId", sandboxID, "error", err)
+			}
+			entry.Models.Reset()
+		}
 		// Encoded through the generated encoder rather than encoding/json:
 		// an ogen optional field writes nothing at all when it is unset, which
 		// encoding/json rejects as truncated output. The entry is stored as the
@@ -474,6 +521,75 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		}
 	}
 	return nil
+}
+
+// recordModelUsage stores the tokens a pool's proxy counted for one of its
+// sandboxes, and the plan windows its responses carried, which are kept on
+// the secrets that spent them (ADR 26-12-01-953 §§5, 8). A sandbox the pool
+// no longer hosts by the time the row is written is skipped, as the resource
+// entry is.
+//
+// Only secrets delivered to the sandbox take a plan or are named as its
+// logins: the store holds that rule, in the transaction of each write.
+func (s *Service) recordModelUsage(ctx context.Context, projectID, poolID, sandboxID string, usage serverapi.SandboxModelUsageReport, reportedAt time.Time) error {
+	report := store.SandboxModelUsageReport{
+		SeriesID:   usage.SeriesId.Or(""),
+		Models:     modelCounts(usage.Models),
+		ReportedAt: reportedAt,
+	}
+	if task, ok := usage.Task.Get(); ok {
+		report.Task = &modelusage.Task{Since: task.Since, Start: task.Start, Models: modelCounts(task.Models)}
+	}
+	var plans []modelusage.Plan
+	for _, plan := range usage.Plans {
+		if len(plan.Windows) == 0 {
+			continue
+		}
+		windows := make([]modelusage.PlanWindow, 0, len(plan.Windows))
+		for _, window := range plan.Windows {
+			windows = append(windows, modelusage.PlanWindow{
+				Name:        window.Name,
+				Utilization: window.Utilization,
+				ResetsAt:    window.ResetsAt.Or(time.Time{}),
+				Status:      window.Status.Or(""),
+			})
+		}
+		plans = append(plans, modelusage.Plan{SecretID: plan.SecretId, ObservedAt: plan.ObservedAt, Windows: windows})
+		report.PlanSecretIDs = append(report.PlanSecretIDs, plan.SecretId)
+	}
+	if err := s.store.RecordSandboxModelUsage(ctx, projectID, poolID, sandboxID, report); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	var errs []error
+	for _, plan := range plans {
+		// Each secret's windows are their own write: one that fails leaves
+		// the others, and the usage already stored, as they are.
+		if err := s.store.RecordSecretPlan(ctx, projectID, sandboxID, plan); err != nil {
+			errs = append(errs, fmt.Errorf("plan windows of secret %s: %w", plan.SecretID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func modelCounts(models []serverapi.ModelTokenCounts) []modelusage.ModelCounts {
+	counts := make([]modelusage.ModelCounts, 0, len(models))
+	for _, m := range models {
+		counts = append(counts, modelusage.ModelCounts{
+			Model:    m.Model,
+			Requests: m.Requests,
+			Counts: modelusage.Counts{
+				Input:      m.InputTokens,
+				CacheRead:  m.CacheReadTokens,
+				CacheWrite: m.CacheWriteTokens,
+				Output:     m.OutputTokens,
+				Reasoning:  m.ReasoningTokens,
+			},
+		})
+	}
+	return counts
 }
 
 // encodePoolResourceReport is the pool's half of a resource report as it is
@@ -573,6 +689,7 @@ func (s *Service) ReportPoolSandboxStates(ctx context.Context, poolID string, in
 			observed := serverapi.SandboxStartedFrom{
 				From:     serverapi.SandboxStartedFromFrom(from.From),
 				Snapshot: from.Snapshot,
+				Reason:   from.Reason,
 			}
 			payload, err := observed.MarshalJSON()
 			if err != nil {

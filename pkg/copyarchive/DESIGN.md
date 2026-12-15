@@ -25,10 +25,11 @@ durable restore format lives in `sandboxtree`. See ADRs 26-11-04-684 and
   creates the reparse point relative to a directory handle, using the target
   text directly instead of probing its destination.
 - The importer validates decoded names, rejects collisions and requires
-  each parent to be an earlier directory member. Destination directories
-  are pinned and checked for replacement. Files and links publish through
-  rooted rename. Archive files and links can replace earlier links at the
-  same name. A destination directory link is a type conflict.
+  each parent to be an earlier directory member. Windows rejects colons in
+  path components. Other platforms allow names such as `x:y.txt`. Destination
+  directories are pinned and checked for replacement. Files and links publish
+  through rooted rename. Archive files and links can replace earlier links
+  at the same name. A destination directory link is a type conflict.
 - Special source files produce zero-byte `skipped/<path>` members covered
   by `SHA256SUMS`. A receiver without symlink support reports the skipped
   name the same way. The CLI reads skipped paths from local import or the

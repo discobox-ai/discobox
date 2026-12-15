@@ -45,11 +45,13 @@ flowchart LR
   not a spec that can drift, and adding it to the manifest would have moved
   every sandbox's fingerprint. The kind is not recorded on the sandbox: it is
   its pool's.
-- Import takes a tree only onto a pool that runs OCI images: an archive holds a
-  container discobox's tree, and machine export and import are deferred (ADR
-  26-10-09-106). The pool's kind is the refusal — `refuseMachinePool` before
-  the tree is read, for a pool that has declared one, and
-  `poolruntime.Provider.ImportTree` once a pool still coming up has.
+- Import takes a tree onto a pool of either kind: an archive holds a
+  container discobox's tree, and a machine pool stages it and places it in the
+  machine its create makes (ADR 26-12-08-382 §§1–2; `pool-agent/DESIGN.md`).
+  Only a pool that has not said what it runs is refused, by
+  `poolruntime.Provider.ImportTree`, which waits for a schedulable one first.
+  Machine export stays deferred, so a box moved onto a machine pool moves no
+  further.
 - The account a create names is checked by the ids its pool's guest gives
   accounts (`sandboxuser.ValidateAccount`, ADR 0141, ADR 26-11-12-060), and,
   before the pool declares a platform, as Linux, unlike a source's placement
@@ -246,7 +248,8 @@ a dirty row no other reconcile returns over.
   while waiting on a person,
   [ADR 26-12-02-054](../../../../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)),
   which wins over `idle` — for a sandbox observed
-  running. The stored status
+  running, and only on a status from its current run: one sampled before it
+  last left `running` (`AgentStatusEarlierRun`) asks for nothing. The stored status
   is corroborated at the pool: the runtime asks the sandbox to confirm under
   its power lock, and `ErrPowerDownRefused` is the instruction having nothing
   to do. So is `ErrNotFound`: no pool holds anything by the sandbox's id to
@@ -254,8 +257,14 @@ a dirty row no other reconcile returns over.
   reconcile ends rather than retrying for as long as the stored status reads
   idle. The runtime state is corrected only by the pool's next complete sync,
   which omits a sandbox it does not hold. Exit and idle always stop the sandbox.
-  A sustained transport failure can corroborate an idle request for the same
-  run and complete it while preserving the stored wake. A confirmed sleep or
+  A pool whose status poll has found the agent unreachable for long enough
+  can complete any of the four without a confirmation (`Wake.Unconfirmed`);
+  that is always a stop, and the recorded wake is the earliest of the one
+  held and the stored status's `autostop.wakeAt`. A report that the agent is
+  unreachable marks the reconcile again for what the stored status asks, as a
+  good status does, since a request refused before the agent died has nothing
+  else to retry it
+  ([ADR 26-12-09-943](../../../../docs/adr/26-12-09-943-a-box-that-asked-to-power-down-is-put-down-without-its-agent.md)). A confirmed sleep or
   blocked power-down can freeze the sandbox on a Docker pool or on a machine
   driver that supports freezing
   ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)).
@@ -379,7 +388,7 @@ that mark.
 | --- | --- | --- | --- | --- |
 | action | exec attach, create, input, start, delete; service start, stop, restart; HTTP, tcp and udp; ssh; the worktree's git; save harness configuration; meta write | the pool is asked to start it before the lease is handed out | waited for | repaired, once |
 | read | exec logs, events, resources; service logs; a source's origin, and what the pool's cache holds of it | started by the pool agent when the request arrives | answered at once | answered at once |
-| inspect | exec list and get; service list and get; tools; reprovision | never started: the pool agent waits out a boot under way and refuses it otherwise, and the refusal is answered from the sandbox's last inventory ([below](#a-sandbox-that-is-not-running-is-read-from-its-inventory)), or for reprovision, which acts only in a running sandbox, with a 409 ([ADR 26-11-11-560](../../../../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §5) | answered at once | answered at once |
+| inspect | exec list and get; service list and get; tools; reprovision; the provisioning log | never started: the pool agent waits out a boot under way and refuses it otherwise, and the refusal is answered from the sandbox's last inventory ([below](#a-sandbox-that-is-not-running-is-read-from-its-inventory)), or for reprovision, which acts only in a running sandbox, and the provisioning log, which is read only from one, with a 409 ([ADR 26-11-11-560](../../../../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §5, [ADR 26-11-25-752](../../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §5) | answered at once | answered at once |
 | observe | terminal screen, exec wait, exec-events, harness-hooks | refused by the pool agent, a boot under way included; the screen is answered from the inventory | answered at once | answered at once |
 
 A sandbox principal may acquire exec and files scopes only for a current direct
@@ -542,7 +551,7 @@ container (ADR 0022 §1). See [ADR 0022](../../../../docs/adr/0022-sandbox-delet
 | `DELETE /sandboxes/{id}` | `archived` | orchestrated, 202 + the retention and purge time |
 | `POST .../unarchive` | `present` | orchestrated, 202 |
 | `POST .../purge` | `deleted` | **converges in the request**, 204 |
-| `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2) |
+| `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2); 409 while its pool has not answered, which goes on (below) |
 | an action on a failed sandbox with no container | `present` | the same repair intent, recorded once and waited for by the action ([above](#an-action-starts-the-sandbox-and-repairs-it-once)) |
 
 Delete archives, because getting a sandbox out of the way is the common request
@@ -573,6 +582,17 @@ server restart, which is when an archive accepted just before a shutdown is
 retried. The pool's own refusal settles, as any failure does, and
 `ErrNotFound` from the pool counts as done. A delete never settles at all
 (below).
+
+A repair runs its reconcile in the request, so a pool that did not answer it
+reaches the caller: a teardown it left unanswered, or a create waiting on an
+older agent, answers a 409 naming the pool and saying the repair goes on in
+the background once the pool is back or its agent upgraded (`waitingOnPool`),
+not a 500. So does a create whose pool, one that has served before, is coming
+back, which the engine retries ([below](#creation-while-pool-health-is-unknown)).
+A create that met any other away pool settles the sandbox failed instead; the
+reconcile returns no error for a settled failure (`reconcileLoaded`), so that
+is answered as the failed repair it is. An ended context is the caller gone,
+with no one to answer.
 
 Purge is the one existence change that is not fire-and-forget. Its whole content
 is a destructive side effect on a machine the control plane does not own, and a
@@ -732,6 +752,24 @@ Observed state arrives on the agent's reporting channel and lands in
   omitted, so it is not "no container", and nothing of it is written (runtime
   state, `startedFrom` and watermark stand; ADR 26-12-05-569 §2).
 
+## A create the pool is not making yet
+
+A pool answers a create `ErrSnapshotPending` when the box's own egress alone
+restricts it and the snapshot of its plan, which holds the features it must
+not provision under that restriction, is not built (ADR 26-11-25-133). It is
+a wait, not a failure: `ensure` records the pool's reason as the sandbox's
+provisioning progress (`waiting_for_snapshot`, `RecordSandboxProvisionProgress`,
+outside the generation contract like any observation), settles nothing, keeps
+the state and the generation unobserved, and requeues the create every
+`snapshotPendingRetry`. The progress stamp restarts an attach's stall budget,
+so the wait is bounded by the pool's ceiling and not by that budget. The
+ceiling is the pool agent's, kept in its durable state, so it survives a
+restart of the pool agent or the server. The stamp is written only for a sandbox still wanted at the
+generation reconciled, and a pool's own progress report may replace it, as it
+replaces any progress; the next retry stamps it again. This is
+unlike `ErrPoolAgentUnsupported`, which records an error and retries with the
+engine's backoff.
+
 ## Two state fields, one writer each
 
 A sandbox's existence and its power are decided by different components, so
@@ -838,21 +876,18 @@ this package owns where a client stands in them (`events.go`):
   next event to come due. Nothing else marks it, so once nothing is due its
   scan is what finds the next event that is.
 
-An event's data is the projection of the sandbox, and nothing else:
-`desiredState`, `state`, `runtimeState` (none from the archive on: a pool
-stops reporting on an archived sandbox, so until its next complete sync puts
-it down the row's last value is from before it), and the primary session's program state (`state`, `kind`, `app`),
-while the sandbox is running, chosen by the
-rule `discobox ls` uses (`programstatus.PrimaryPosted`), its `tags`, and
-`createdBySandboxId` and `parentSandboxId`
-([ADR 26-11-01-560](../../../../docs/adr/26-11-01-560-discobox-box-watches-other-boxes-through-the-sandbox-event-stream.md)
-§2), and `displayState`, the row's display state by the one rule
-(`Sandbox.DisplayState`), so no client combines the axes itself. The name is the configured handle, not the display name, which moves
-with the program's title. A box with the discobox API reads the whole
-project's stream, as it lists the project's sandboxes, and narrows it
-itself (§1). What is in it is
-the contract, `SandboxEventData` in `server.yaml`. A new field changes what
-every write is compared on, so it is an ADR's decision, not a convenience.
+Each event carries the sandbox's listing projection
+([ADR 26-12-07-186](../../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).
+An event's `name` is the listed name, the one `discobox ls` prints, never
+with the activity (see Name and activity below). A client seeds rows from the replay, replaces a row on create or update,
+and removes it on delete. Reset clears the cache before replay. The ID-only
+frame marks the end of that replay, including for an empty project. A
+historical event can lack `createdAt`. A current snapshot includes it.
+A sandbox with project API access sees the same listing fields as on the
+project's list route, on both replay and live events. Event snapshots strip credential-bearing Git URL userinfo
+and omit individual provenance fields over 128 KiB encoded so existing SSE
+readers can consume them. The OpenAPI
+`SandboxEventData` schema documents the fields.
 
 ## A discobox is portable
 
@@ -892,14 +927,14 @@ and is answered as a 400 about the archive rather than an error about the pool
 - **A transfer stays on its platform** (ADR 0145 §8). The manifest records the
   sandbox's platform — its pool's, for one not placed since platforms were
   recorded. Import refuses, with 409 and before the upload, a destination pool
-  of another platform — its harness rules none out — or one that runs
-  anything but OCI images (the import-kind bullet above), and passes the
-  platform to
+  of another platform — its harness rules none out, and a darwin or windows
+  machine pool is one — and passes the platform to
   `Provider.ImportTree`, whose placement checks the pool it lands on — waiting
   for one that has not reported yet, and refusing one that never declares a
   platform — before the tree is read. An archive
-  from before platforms names none and is not guessed at: nothing refuses it,
-  and the sandbox it becomes takes its pool's platform when it is placed.
+  from before platforms names none: it is a Linux container's tree, so a pool
+  of another OS refuses it, and the sandbox it becomes takes its Linux pool's
+  platform, of whatever architecture, when it is placed.
 - **`Origin` travels beside the manifest.** It is a fact about the client, not
   the server, and a move does not change which machine's checkout the discobox
   belongs to. Two things need it: `OriginKey` is re-derived from it, which is
@@ -946,7 +981,16 @@ and is answered as a 400 about the archive rather than an error about the pool
 `transfer` is a client-side pipe between two servers' routes, not a
 server-to-server copy; the CLI holds both credentials and the reachability
 (ADR 0123 §6). A completed move archives the source (ADR 0022 §2), so it is
-recoverable and collected by the project's ordinary retention.
+recoverable and collected by the project's ordinary retention; it is complete
+once the new discobox is running, and one that does not start leaves the
+source stopped, since a machine pool refuses some trees only when it places
+them. A transfer to
+the server the discobox is on is the same pipe, between two pools of its
+project (ADR 26-12-08-382 §6): it needs `--pool` naming another pool, and
+`--name`, since the archived source keeps its name until purged and the name
+index counts it. The CLI refuses both, and a name the project holds, before it
+stops the discobox. The moved discobox is a new one — a new ID, and no parent
+link, which an archive does not carry — so a parent adopts it again.
 
 ## Created by a discobox
 
@@ -1057,12 +1101,22 @@ one a discobox created (`CreatedBySandboxID`), restricted or not
   are none, so one removed is taken away. It is separate from the sandbox's own reconcile on
   purpose: it reaches a settled failure, which ensure skips, and an
   unreachable pool is the engine's retry, never a failure recorded on the
-  sandbox. A sandbox never built settles it: its create carries the policy.
+  sandbox. A sandbox its pool does not hold yet settles it: its create
+  carries the policy. One with no runtime state is still asked of its row's
+  pool, which holds it when a create made it but lost its answer.
 - **Delivery slots are shared across pools.** Proxy policy and sentinel
   delivery each cap a pool at two concurrent updates per server node. The
   engine looks up the sandbox's pool assignment when claiming either job,
   including marks persisted before the cap was introduced. Failed updates
   use the engine's per-row retry schedule.
+- **Usage routes ride the same push.** The routes the sandbox's harness
+  config declares for counting model tokens (`ImageUsageRoutes`, ADR
+  26-12-01-953 §3) are sent with the create and every policy push, always as
+  a list so a removed route is taken away, and only to a pool whose agent
+  declared `usageRoutes` (`poolAgentClient.takesUsage`); one that predates
+  them is sent none. A pool's declaration flipping marks the push of its
+  sandboxes (`MarkPoolProxyPolicyTx`); a harness re-snapshot that changes the
+  routes marks it as an egress-host change does.
 - **Every create is followed by a push.** `updateAfterCreate`, the write
   that ends each create attempt, failed ones included, marks the delivery in
   its own transaction, so a push merged before the create, and taken by the
@@ -1102,27 +1156,38 @@ naming it, the provider instance and its type, and on a provider whose boxes
 share one pool VM a field larger than the pool's own (§§6, 7). See
 [Box Size](../../../providers/DESIGN.md#box-size).
 
-## Display name
+## Name and activity
 
-`Sandbox.displayName` is what a listing calls a sandbox, computed on the server
-(`model.Sandbox.DisplayName`) so `discobox ls`, the console, and any other
-client agree. It is `title: msg` (`sandboxmeta.Title`, shared with the console;
-[ADR 26-10-31-618](../../../../docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)).
-The title is the name in the sandbox's meta when one is set
+`Sandbox.name` is what a sandbox is called, computed on the server
+(`model.Sandbox.ListedName`, `sandboxmeta.Name`) so `discobox ls`, the console,
+and any other client agree
+([ADR 26-11-19-075](../../../../docs/adr/26-11-19-075-a-boxs-name-never-holds-what-its-program-is-doing.md)
+§2). It is the name in the sandbox's meta when one is set
 ([ADR 26-10-12-026](../../../../docs/adr/26-10-12-026-a-sandboxs-name-is-meta-and-renaming-it-is-a-meta-write.md)),
 else the window title the primary terminal last set, else the configured name,
-else the sandbox ID. The `msg` is what the primary terminal's program last
-reported over OSC 7501; with none, the title stands alone. Both are read from
-the newest primary session (`programstatus.PrimaryTitleAndMsg`). The title says
-what the box is or is about (Claude Code's is the session's title); a set name
-is what a person or the agent chose, and replaces it. The msg says what the work
-is doing (a harness reports one while it works or waits on a person, none while
-idle), and only ever follows the title. It counts only while the sandbox is
-running: a stopped one's row keeps the last report, which describes nothing
-happening. The title alone, without the msg (`model.Sandbox.ListedName`,
-`sandboxmeta.Name`), is the `name` a sandbox event carries, so `discobox
+else the sandbox ID. The window title says what the box is or is about (Claude
+Code's is the session's title); a set name is what a person or the agent chose,
+and replaces it. The same name is what a sandbox event carries, so `discobox
 events` and `discobox ls` call a box the same thing
 ([ADR 26-12-01-572](../../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)).
+
+`Sandbox.activity` is what the work is doing (`model.Sandbox.Activity`,
+`sandboxmeta.Activity`; 075 §3): the msg the primary terminal's program last
+reported over OSC 7501. A harness reports one while it works or waits on a
+person, none while idle. It is sent only while the sandbox is running: a
+stopped one's row keeps the last report, which describes nothing happening. It
+is never part of `name`, so a name copied from a listing keeps resolving while
+the program works. Title and msg are both read from the newest primary session
+(`programstatus.PrimaryTitleAndMsg`).
+
+`Sandbox.displayName` (`model.Sandbox.DisplayName`) is the two joined as
+`name: msg` (`sandboxmeta.Title`;
+[ADR 26-10-31-618](../../../../docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)),
+kept on the wire for a deprecation window (075 §5), for readers of the joined
+form, such as a script reading the JSON. Not for the CLIs from before `name`: they decode responses
+strictly and refuse the new fields before reading it. Nothing in this
+repository reads it; the console's adoption card names its boxes by `ListedName`
+too.
 
 It reads the name from the `meta_name` column and the title and msg out of the
 newest primary session in the last agent-status report already on the row
@@ -1144,7 +1209,7 @@ write lands only when newer, and both are observed columns `UpdateSandbox`
 omits. A create's meta name (`config.metaName`, never `config.name`, the
 handle; ADR 26-11-16-207), description and tags are checked as a meta change
 is, the name normalized, and written to the row unobserved, so its first
-listing carries all three (the name as `displayName`) and its created event
+listing carries all three (the name as `name`) and its created event
 the name and the tags (an event carries no description, ADR 26-10-29-316 §1,
 ADR 26-12-01-572 §2);
 until the first report they are the create-time ones, which the reconciler
@@ -1417,11 +1482,19 @@ answers not found, which settles the delivery: the create carries the set.
 A delivery the pool does not take is returned and
 retried with backoff, and shows in the jobs API. It is not a mark on the
 sandbox, because a sandbox reconcile failing on a settled generation records
-the sandbox as failed. A sandbox no pool holds yet is skipped. Every send of a
-sentinel set — `ensure`'s create, a live push, this delivery — re-reads the
-routes once its pool has answered and marks the delivery again if they moved
-(`markSentinelsIfStale`), so a create that read the routes before a change and
-landed after its delivery cannot leave the old ones in place.
+the sandbox as failed. A sandbox with no runtime state is still sent to its
+row's pool, since a create whose answer was lost leaves it running there with
+none; one its pool does not hold yet answers not found, as above. Every send of a
+sentinel set — `ensure`'s create, a live push, this delivery — re-reads
+everything a send carries (`readSentinelSend`: the sentinels, the secret
+environment, the raw bindings, the grants, the value generations and the
+metadata) once its pool has answered, failed or not, and marks the delivery
+again if any of it moved (`markSentinelsIfStale`). So a create that read the
+bindings before a change and landed after its delivery cannot leave the old
+ones in place: a pool takes a push while a replacing create holds the
+sandbox's power lock, and the create's staging writes over it, even when a
+later step of the create fails and the old box keeps running
+(ADR 26-12-10-861 §5).
 
 ## The Sandbox's Own Address
 
@@ -1452,6 +1525,37 @@ for the pool agent to become ready". Fresh health resumes creation, even while
 the pool lifecycle verdict still reflects a previous server run. Concrete pool
 failures and a silent startup timeout propagate to the sandbox error.
 
+A wait that runs out on a pool that has served before
+(`sandbox.PoolComingBack`) is not settled (#2281). Every server restart closes
+placement on its pools while their agents are handed over or their boxes
+re-applied, so a create in flight across one spent its wait in that window
+and was settled `failed`. Its intent is durable and the pool still holds its
+machine, so `ensure` (`retryPoolComingBack`) records no failure, keeps the
+sandbox's state and observes nothing new (a first create's generation stays
+unobserved; a rebuild's was already observed), and returns the error for the
+engine to retry the create with backoff. The retry is capped at
+`createPoolWaitCap` (30m) from the generation's first such wait,
+`PoolWaitSince`, which `store.RecordSandboxPoolWait` writes once per
+generation, so a server restart keeps the clock. Past the cap the create settles `failed` with the last
+attempt's error. Each retry, and the settle, is logged with the sandbox's ID.
+A create that lands clears the record, whether it converges or parks for the
+client's push, so the generation's next create (the push's re-run, a lost
+container rebuilt) is capped from its own start. A wait that another reconcile
+of the generation (a repair's own) records after the landing stays, and that
+next create's cap runs from that earlier start: at worst it settles after one
+wait, as a create did before the retry. A request that runs the
+reconcile itself and finds its create retried this way, a repair or a harness
+change, answers 409 (`waitingOnPool`), saying it waits for its pool and goes
+on in the background, not a 500: the work is not over and nothing failed.
+
+Each retry is a whole create, so it spends the provider's pool wait (2m of
+silence, at most 5m) in a `sandbox` reconcile slot. The slot is free between
+attempts under the engine's backoff, which grows to 5m. A create on an away
+pool can therefore hold a slot for most of 30 minutes, not one wait, and as
+many creates as are in flight on away pools at once hold that many slots.
+[ADR 26-11-24-783](../../../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)'s
+bound on how long a new box waits for a slot does not hold while they do.
+
 ## Changing the selected harness
 
 `UpdateSandbox` accepts a harness selector or explicit config ID (ADR
@@ -1467,12 +1571,20 @@ the pool to reserve its stopped runtime using that proposal's ID. A runtime
 refusal clears the proposal and records the refusal without changing the
 selected harness. A transient connection failure keeps the proposal retryable,
 and so does an agent older than the server (`ErrPoolAgentUnsupported`), which
-is an upgrade in progress rather than the pool's answer.
+is an upgrade in progress rather than the pool's answer. The request runs the
+reservation inline, and answers either of those as a 409 naming the pool and
+saying the change goes on in the background (`waitingOnPool`), not a 500; the
+engine's retry applies it once the pool answers.
 The pool's durable fence blocks starts and stale creates across process restarts.
 
 Once reserved, a transaction applies the whole target manifest and harness-owned
 secret assignments, advances the generation, clears the proposal and marks it
-dirty. Reconciliation sends the matching fence ID with its create; the pool
+dirty. The mark is for the request's inline promotion, so the engine picks up
+an ensure that fails after it commits. The engine's own retry promotes inside
+the sandbox's reconcile, where that mark is refused
+([self-marking rule](../../reconcile/DESIGN.md#self-marking)) and not needed:
+a failed ensure fails the reconcile, which the engine retries, so the
+promotion skips it there. Reconciliation sends the matching fence ID with its create; the pool
 releases starts only after that spec is applied. The replacement stays stopped;
 boot-time provisioning and readiness run on the next start. Archive/delete
 cancel a pending proposal and archive clears the pool fence. Promotion
@@ -1511,6 +1623,7 @@ person may approve or deny. Approval enables the existing `DiscoboxAPI` setting
 and grants no credential or new role. Settings still changes access directly.
 The fixed role, direct-parent authority, egress limits and credential delegation
 checks apply on every subsequent call. Consent records outlive sandbox purge.
+See ADR 26-12-01-790.
 
 A person's denial of an API access or adoption request may carry a message to
 the box that asked, from the deny route's optional body; it is stored on the
@@ -1528,3 +1641,13 @@ A settled pool failure reaches actions before the sandbox's reconcile records
 it. First registration switches back to ordinary readiness and recovery policy.
 Explicit starts (including repair's final start) keep their existing ceiling.
 See ADR 26-11-07-306.
+
+## Managed skills
+
+A sandbox's owner or live direct parent can publish its managed skills.
+Parent writes also require egress coverage. Create can include an initial
+followed snapshot in the same transaction as the sandbox. A hosting pool
+fetches desired revisions at boot and during status convergence. The
+agent reports installation independently of the intake revision. The
+skills inventory combines observed names with managed provenance and
+the current desired state.

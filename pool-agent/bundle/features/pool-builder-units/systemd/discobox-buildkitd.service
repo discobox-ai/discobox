@@ -25,15 +25,20 @@ Environment=PATH=/opt/discobox/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr
 Environment=DISCOBOX_POOL_BOOTSTRAP_FILE=/etc/discobox/pool-agent/bootstrap.json
 ExecStartPre=/usr/local/bin/discobox-pool-agent in-machine-fence
 ExecStartPre=/usr/bin/install -d -m 0700 ${DISCOBOX_BUILDKIT_ROOT}
-# Discard the previous run's network namespaces, keeping the build cache beside
-# them. A netns is a bind mount of nsfs; once this container restarts the mount
-# is gone and only an empty file is left on the state volume, which is ext4. CNI
-# refuses to release those ("unknown FS magic ... ef53") and buildkitd comes up
-# degraded — the symptom is that it stops honouring HTTPS_PROXY and dials
-# registries directly, which in a pool means every build fails to resolve its
-# base image. Nothing of value is lost: a namespace cannot outlive the boot that
-# created it, so this state is never worth persisting.
-ExecStartPre=/bin/sh -c 'rm -rf "${DISCOBOX_BUILDKIT_ROOT}/net"'
+# Discard the previous boot's dead network namespaces, keeping the build cache
+# beside them. A netns is a bind mount of nsfs at net/cni/<id>. Across a boot
+# the mount is gone and only an empty file is left on the state volume, which
+# is ext4. CNI refuses to release those ("unknown FS magic ... ef53") and
+# buildkitd comes up degraded — the symptom is that it stops honouring
+# HTTPS_PROXY and dials registries directly, which in a pool means every build
+# fails to resolve its base image. Within a boot (a bundle or unit change
+# restarting this unit, or Restart= after a crash), a buildkitd that was killed
+# rather than stopped leaves its namespaces still mounted. Those are left for
+# buildkitd, which releases each on start (its CNI address and firewall rules
+# with it); removing one would fail with EBUSY and keep the builder down, and
+# unmounting it first would leak what that release frees. So only an entry that
+# is not a mount point is removed.
+ExecStartPre=/bin/sh -c 'for ns in "${DISCOBOX_BUILDKIT_ROOT}"/net/cni/*; do mountpoint -q "$$ns" || rm -f "$$ns"; done'
 ExecStart=/usr/local/bin/buildkitd \
     --config /etc/discobox/buildkitd.toml \
     --root ${DISCOBOX_BUILDKIT_ROOT} \

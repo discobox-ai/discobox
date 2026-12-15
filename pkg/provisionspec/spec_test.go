@@ -83,6 +83,8 @@ func TestParseRefuses(t *testing.T) {
 	const head = "apiVersion: discobox.ai/provision/v1\nsteps:\n"
 	cases := map[string]string{
 		"wrong version":       "apiVersion: discobox.ai/provision/v2\nsteps: []\n",
+		"blocking opt-in":     "apiVersion: discobox.ai/provision/v1\noptIn: true\nsnapshot: false\nsteps: []\n",
+		"snapshotted opt-in":  "apiVersion: discobox.ai/provision/v1\nasync: true\noptIn: true\nsteps: []\n",
 		"unknown field":       head + "  - name: a\n    run: a.sh\n    sudo: true\n",
 		"no kind":             head + "  - name: a\n",
 		"two kinds":           head + "  - name: a\n    run: a.sh\n    group: {name: g}\n",

@@ -17,8 +17,9 @@ import (
 // again whenever they change. The pool renews a running sandbox's certificate
 // by delivering a new runtime-config document (ADR 0126 §7, ADR 26-10-08-127),
 // which replaces these files under whatever already holds them, so every
-// handshake starts from the files as they are now: a renewed certificate or a
-// new CA is presented from the next connection, with nothing restarted.
+// handshake starts from the files as they are now: a renewed certificate is
+// presented, and a new CA trusted, from the next connection, with nothing
+// restarted.
 //
 // The intake replaces the files one at a time, so a handshake can find a new
 // certificate beside the old key. A set that does not load keeps the last one

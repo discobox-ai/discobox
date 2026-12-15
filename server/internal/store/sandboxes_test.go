@@ -106,6 +106,37 @@ func TestListSandboxesFiltersBySourceRoot(t *testing.T) {
 	}
 }
 
+// Sandboxes created at the same moment list in ID order, on every database, so
+// the API answers one order however the rows were written.
+func TestListSandboxesBreaksCreationTiesByID(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+
+	createdAt := time.Date(2026, 12, 9, 23, 55, 25, 0, time.UTC)
+	for _, id := range []string{"sandbox-c", "sandbox-a", "sandbox-b"} {
+		sandbox := &model.Sandbox{
+			ID:              id,
+			ProjectID:       "project-1",
+			PoolID:          "pool-1",
+			CreatedByUserID: "user-1",
+			Name:            id,
+			CreatedAt:       createdAt,
+		}
+		if err := s.CreateSandbox(ctx, sandbox); err != nil {
+			t.Fatalf("create sandbox %s: %v", id, err)
+		}
+	}
+
+	listed, err := s.ListSandboxes(ctx, "project-1", "", nil, "")
+	if err != nil {
+		t.Fatalf("list sandboxes: %v", err)
+	}
+	if got, want := sandboxIDs(listed), []string{"sandbox-a", "sandbox-b", "sandbox-c"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("sandboxes = %v, want %v", got, want)
+	}
+}
+
 // The origin key files a sandbox under its host and where its source came from
 // (ADR 0111): the same directory on two machines is two places, and a listing
 // may ask for several at once — which is how `discobox ls` takes this

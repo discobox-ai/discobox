@@ -13,6 +13,45 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
+// newPostgresTestStore is a store on a schema of its own in the Postgres
+// DISCOBOX_TEST_POSTGRES_DSN names, dropped when the test ends, with an admin
+// handle outside that schema (to read pg_stat_activity) and the schema's name.
+// It skips the test when the variable is unset.
+func newPostgresTestStore(t *testing.T) (*store.Store, *database.DB, string) {
+	t.Helper()
+	dsn := os.Getenv("DISCOBOX_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set DISCOBOX_TEST_POSTGRES_DSN to run on Postgres")
+	}
+	ctx := context.Background()
+	admin, err := database.New(database.Config{DSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Close() })
+	schema := fmt.Sprintf("wake_%d", time.Now().UnixNano())
+	if err := admin.Write.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Write.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	db, err := database.New(database.Config{DSN: dsn + sep + "search_path=" + schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return store.New(db.Write, db.Read), admin, schema
+}
+
 // wakeStores is the store each wake test runs on: SQLite always, and the
 // Postgres DISCOBOX_TEST_POSTGRES_DSN names when it is set, on a schema of its
 // own. A wake is spent on the time it was read as, so the time has to come
@@ -21,37 +60,8 @@ func wakeStores() map[string]func(t *testing.T) *store.Store {
 	stores := map[string]func(t *testing.T) *store.Store{"sqlite": newTestStore}
 	stores["postgres"] = func(t *testing.T) *store.Store {
 		t.Helper()
-		dsn := os.Getenv("DISCOBOX_TEST_POSTGRES_DSN")
-		if dsn == "" {
-			t.Skip("set DISCOBOX_TEST_POSTGRES_DSN to run on Postgres")
-		}
-		ctx := context.Background()
-		admin, err := database.New(database.Config{DSN: dsn})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = admin.Close() })
-		schema := fmt.Sprintf("wake_%d", time.Now().UnixNano())
-		if err := admin.Write.Exec("CREATE SCHEMA " + schema).Error; err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { admin.Write.Exec("DROP SCHEMA " + schema + " CASCADE") })
-		sep := "?"
-		if strings.Contains(dsn, "?") {
-			sep = "&"
-		}
-		db, err := database.New(database.Config{DSN: dsn + sep + "search_path=" + schema})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = db.Close() })
-		if err := db.Migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.Write.Create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"}).Error; err != nil {
-			t.Fatal(err)
-		}
-		return store.New(db.Write, db.Read)
+		s, _, _ := newPostgresTestStore(t)
+		return s
 	}
 	return stores
 }

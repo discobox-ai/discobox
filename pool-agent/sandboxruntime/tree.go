@@ -29,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
+	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 )
 
 // A sandbox's durable tree is the half of it that outlives its container: the
@@ -47,6 +48,10 @@ import (
 // Overwriting would merge two sandboxes' data into one tree, and there is no
 // reading of "import" that means that.
 var ErrTreeExists = errors.New("sandbox data already exists on this pool")
+
+// ErrTreeRefused refuses an import of a tree this pool cannot make a box
+// of, before anything of it is kept.
+var ErrTreeRefused = errors.New("this pool cannot import the tree")
 
 // ErrSandboxRunning refuses to read a tree out from under a running container.
 // A tar of a live tree can catch a git index mid-write or a sqlite file between
@@ -424,15 +429,21 @@ func (b *tailBuffer) message() string {
 }
 
 // ImportTree restores a durable tree for a sandbox this pool does not yet hold.
+// It is both runtimes' one restore.
 //
-// It writes the tree and nothing else: no container, no proxy material, no
-// marker. What it leaves behind is exactly the shape an archived sandbox has,
-// which is what lets the ordinary create that follows adopt it (ADR 0123 §3).
+// It writes the tree and nothing else: no container or machine, no proxy
+// material, no marker. On a container pool what it leaves behind is exactly
+// the shape an archived sandbox has, which is what lets the ordinary create
+// that follows adopt it (ADR 0123 §3). On a machine pool `origins` is where
+// the pool serves a machine's origins from already, and `data` and `sources`
+// are staged: they belong inside a machine, which the create makes, and its
+// first placement in an instance copies them in (placeImportedTree, ADR
+// 26-12-08-382 §2).
 //
 // A restore that fails part way removes what it wrote. Half a tree is worse
 // than none: it would be adopted by a create just as readily as a whole one,
 // and the sandbox would come up with a workspace missing files nobody can name.
-func (r *DockerSandboxRuntime) ImportTree(ctx context.Context, sandboxID string, tree io.Reader) (err error) {
+func (r *sandboxCore) ImportTree(ctx context.Context, sandboxID string, tree io.Reader) (err error) {
 	unlock, err := r.lockPower(ctx, sandboxID, "tree import")
 	if err != nil {
 		return err
@@ -456,7 +467,7 @@ func (r *DockerSandboxRuntime) ImportTree(ctx context.Context, sandboxID string,
 			}
 		}
 	}()
-	if err := readTree(ctx, tree, root); err != nil {
+	if err := readTree(ctx, tree, root, r.placedTreeOwners); err != nil {
 		return fmt.Errorf("import sandbox %s: %w", sandboxID, err)
 	}
 	return nil
@@ -481,7 +492,10 @@ func (r *DockerSandboxRuntime) ImportTree(ctx context.Context, sandboxID string,
 // because holding a workspace back until it had been checked would mean holding
 // it. A tree that fails the check is an error like any other, and ImportTree
 // removes it.
-func readTree(ctx context.Context, r io.Reader, rootPath string) error {
+//
+// A tree whose `data` and `sources` state more than maxOwners owners other
+// than root is refused (ErrTreeRefused) as the next is read; 0 is no limit.
+func readTree(ctx context.Context, r io.Reader, rootPath string, maxOwners int) error {
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return err
@@ -493,6 +507,7 @@ func readTree(ctx context.Context, r io.Reader, rootPath string) error {
 	// updates that directory's mtime, and restoring a read-only directory
 	// before its contents makes the contents unwritable.
 	var dirs []*tar.Header
+	owners := map[string]struct{}{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -507,6 +522,18 @@ func readTree(ctx context.Context, r io.Reader, rootPath string) error {
 		name, err := sandboxtree.EntryName(header.Name)
 		if err != nil {
 			return err
+		}
+		if header.Typeflag != tar.TypeDir && openedByPath(name) {
+			return fmt.Errorf("archive entry %q must be a directory", header.Name)
+		}
+		// What a placement copies, counted as it counts owners.
+		if top, _, _ := strings.Cut(name, "/"); maxOwners > 0 && (top == sandboxtree.Data || top == sandboxtree.Sources) {
+			if owner, ok := provisioner.TreeOwner(header); ok {
+				owners[owner] = struct{}{}
+				if len(owners) > maxOwners {
+					return fmt.Errorf("%w: its files have more than %d owners other than root, the most this pool gives back when it places a tree", ErrTreeRefused, maxOwners)
+				}
+			}
 		}
 		if err := readTreeEntry(reader, header, root, name); err != nil {
 			return err
@@ -526,6 +553,19 @@ func readTree(ctx context.Context, r io.Reader, rootPath string) error {
 		}
 	}
 	return nil
+}
+
+// openedByPath reports whether name, a tree entry's clean name, is one the
+// pool opens by its path on the host, outside the os.Root a restore writes
+// through: a subtree itself, a source's checkout a container binds and a
+// machine's placement reads (sources/<slug>), and an origin the Git route
+// serves (origins/<slug>.git). Each must be a directory, never a link the
+// restore wrote: the pool is root on its host, and would follow it out of
+// the tree. Anything below them is read through the sandbox, or archived as
+// what it is, and may be a link.
+func openedByPath(name string) bool {
+	top, rest, _ := strings.Cut(name, "/")
+	return rest == "" || (top != sandboxtree.Data && !strings.Contains(rest, "/"))
 }
 
 func readTreeEntry(reader io.Reader, header *tar.Header, root *os.Root, name string) error {

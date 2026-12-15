@@ -78,7 +78,7 @@ func Problem(status provisionspec.Status, name string) error {
 	feature := status.Features[name]
 	switch feature.State {
 	case provisionspec.StateOff:
-		return fmt.Errorf("the %s feature is off (%s): that was this project's choice, so do not install it by hand", name, feature.Reason)
+		return fmt.Errorf("the %s feature is off (%s): do not install it by hand to get around that", name, feature.Reason)
 	case provisionspec.StateFailed:
 		if feature.Log != "" {
 			return fmt.Errorf("the %s feature failed to provision: %s (log: %s)", name, feature.Error, feature.Log)

@@ -199,3 +199,83 @@ func (s *Store) resealValue(ctx context.Context, tx *gorm.DB, col sealedColumn, 
 	}
 	return tx.Table(col.table).Where(cond, args...).UpdateColumn(col.column, sealed).Error
 }
+
+// SealedCheck is what CheckSealed found.
+type SealedCheck struct {
+	// Sealed counts values stored sealed, each opened.
+	Sealed int
+	// Unsealed counts values stored in the clear, as a server with no
+	// encryption.provider keeps them.
+	Unsealed int
+}
+
+// CheckSealed opens every value of the columns the store keeps sealed with
+// the store's keyring, writing nothing. The pool-agent issuer key, the SSH
+// host key and the iroh endpoint key are their owners' to check. Moving the
+// database to PostgreSQL runs it on the copy before committing (ADR
+// 26-12-09-704 §4): a copy whose values the configured provider cannot open
+// is not reported as done.
+func (s *Store) CheckSealed(ctx context.Context) (SealedCheck, error) {
+	read, err := s.getWrite(ctx)
+	if err != nil {
+		return SealedCheck{}, err
+	}
+	var opened SealedCheck
+	for _, col := range sealedColumns {
+		// The keys first, then each value: a value is opened with no cursor
+		// open, since the keyring reads data keys on the same database, and
+		// SQLite's write handle has one connection.
+		keyList := strings.Join(col.keys, ", ")
+		var all [][]string
+		rows, err := read.Raw(fmt.Sprintf("SELECT %s FROM %s WHERE %s IS NOT NULL ORDER BY %s",
+			keyList, col.table, col.column, keyList)).Rows()
+		if err != nil {
+			return opened, fmt.Errorf("read %s.%s: %w", col.table, col.column, err)
+		}
+		for rows.Next() {
+			keys := make([]string, len(col.keys))
+			dest := make([]any, len(keys))
+			for i := range keys {
+				dest[i] = &keys[i]
+			}
+			if err := rows.Scan(dest...); err != nil {
+				_ = rows.Close()
+				return opened, err
+			}
+			all = append(all, keys)
+		}
+		if err := rows.Close(); err != nil {
+			return opened, err
+		}
+		if err := rows.Err(); err != nil {
+			return opened, err
+		}
+		where := make([]string, len(col.keys))
+		for i, k := range col.keys {
+			where[i] = k + " = ?"
+		}
+		query := fmt.Sprintf("SELECT %s FROM %s WHERE %s", col.column, col.table, strings.Join(where, " AND "))
+		for _, keys := range all {
+			args := make([]any, len(keys))
+			for i, k := range keys {
+				args[i] = k
+			}
+			var value []byte
+			if err := read.Raw(query, args...).Row().Scan(&value); err != nil {
+				return opened, fmt.Errorf("read %s %s: %w", col.table, strings.Join(keys, "/"), err)
+			}
+			if len(value) == 0 {
+				continue
+			}
+			if _, err := s.keyring.Open(s.keyContext(ctx), col.field(keys), value); err != nil {
+				return opened, fmt.Errorf("open %s %s: %w", col.table, strings.Join(keys, "/"), err)
+			}
+			if encryption.Sealed(value) || encryption.Legacy(value) {
+				opened.Sealed++
+			} else {
+				opened.Unsealed++
+			}
+		}
+	}
+	return opened, nil
+}

@@ -33,15 +33,26 @@ type Options struct {
 	// and stderr are merged by the kernel onto the PTY, so Stderr is nil.
 	TTY     bool
 	Winsize *pty.Winsize
+	// Terminal starts the process on a terminal the caller already holds,
+	// as its controlling terminal and the foreground of a session of its
+	// own, instead of on pipes or a new PTY. The caller keeps the terminal:
+	// it is neither read nor closed here, and its output is the terminal's
+	// owner's to read. A rex launcher starts its program on the terminal rex
+	// gave the launcher (ADR 26-12-08-817 §4); the launcher must have given
+	// that terminal up as its own controlling terminal first.
+	Terminal *os.File
 }
 
 // Process is a started process and the descriptors the parent holds for it.
 type Process struct {
-	cmd    *exec.Cmd
-	tty    *os.File
-	stdin  io.WriteCloser
-	stdout *os.File
-	stderr *os.File
+	cmd *exec.Cmd
+	tty *os.File
+	// borrowed marks a tty the caller holds (Options.Terminal): Hangup and
+	// Close leave it open.
+	borrowed bool
+	stdin    io.WriteCloser
+	stdout   *os.File
+	stderr   *os.File
 
 	// handleMu guards handle, which Signal uses while Close may release it.
 	handleMu sync.Mutex
@@ -64,12 +75,15 @@ func Start(opts Options) (*Process, error) {
 	cmd.SysProcAttr = opts.SysProcAttr
 
 	start := startPipes
-	if opts.TTY {
+	switch {
+	case opts.Terminal != nil:
+		start = func(cmd *exec.Cmd) (*Process, error) { return startOnTerminal(cmd, opts.Terminal) }
+	case opts.TTY:
 		start = func(cmd *exec.Cmd) (*Process, error) { return startTTY(cmd, opts.Winsize) }
 	}
 	proc, err := start(cmd)
 	if err != nil {
-		return nil, err
+		return nil, notRunnable(opts, err)
 	}
 	// Taken now, before anyone can Wait: until then os/exec holds the process
 	// open, so its PID still names this child and nothing else.
@@ -83,6 +97,29 @@ func Start(opts Options) (*Process, error) {
 	proc.handle = handle
 	return proc, nil
 }
+
+// NotRunnableError is a start that failed because the program itself could
+// not be run: it is not there, or it is there and cannot be executed. Every
+// other start failure (the working directory, the terminal, the process
+// handle) is returned as it came.
+type NotRunnableError struct {
+	// Code is the exit status a shell gives a command it could not run: 127
+	// for one that is not there, 126 for one that cannot be executed.
+	Code int64
+	// Reason says why, as a shell's message does after the command's name.
+	Reason string
+	Err    error
+}
+
+func (e *NotRunnableError) Error() string { return e.Reason + ": " + e.Err.Error() }
+
+func (e *NotRunnableError) Unwrap() error { return e.Err }
+
+// The exit statuses of a NotRunnableError.
+const (
+	NotFoundExit      = 127
+	NotExecutableExit = 126
+)
 
 func startTTY(cmd *exec.Cmd, winsize *pty.Winsize) (*Process, error) {
 	tty, err := pty.StartWithSize(cmd, winsize)
@@ -169,7 +206,7 @@ func (p *Process) CloseInput() {
 // pending on it returns: the hangup lands with the next output the program
 // writes, or at once when nothing is reading.
 func (p *Process) Hangup() {
-	if p.tty == nil {
+	if p.tty == nil || p.borrowed {
 		return
 	}
 	_ = p.tty.Close()
@@ -183,7 +220,9 @@ func (p *Process) Close() {
 	p.handle = processHandle{}
 	p.handleMu.Unlock()
 	if p.tty != nil {
-		closeAll(p.tty)
+		if !p.borrowed {
+			closeAll(p.tty)
+		}
 		return
 	}
 	if p.stdin != nil {
@@ -200,6 +239,8 @@ type Status struct {
 	// Err is the error Wait reported, if any. A non-zero exit is an error here
 	// as well as a code.
 	Err error
+	// Signal is the signal that killed the process, or 0 when it exited.
+	Signal syscall.Signal
 }
 
 // Wait blocks until the process exits.
@@ -208,6 +249,9 @@ func (p *Process) Wait() Status {
 	status := Status{Err: err}
 	if state := p.cmd.ProcessState; state != nil {
 		status.ExitCode = exitCodeFromState(state)
+		if wait, ok := state.Sys().(syscall.WaitStatus); ok && wait.Signaled() {
+			status.Signal = wait.Signal()
+		}
 	}
 	return status
 }
@@ -222,7 +266,17 @@ func (p *Process) Wait() Status {
 func (p *Process) Signal(name string) (Delivery, error) {
 	p.handleMu.Lock()
 	defer p.handleMu.Unlock()
-	return signalProcessGroup(p.cmd, p.handle, p.tty, name)
+	return signalProcessGroup(p.cmd, p.handle, p.foregroundGroup, name)
+}
+
+// foregroundGroup is the group in front on the process's terminal, or zero. A
+// borrowed terminal is one this process does not control, which only the
+// program's own view of it tells.
+func (p *Process) foregroundGroup() int {
+	if p.borrowed {
+		return foregroundGroupOf(int(p.PID()))
+	}
+	return ForegroundGroup(p.tty)
 }
 
 // Terminate asks the process group to stop.

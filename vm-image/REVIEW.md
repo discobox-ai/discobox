@@ -71,8 +71,9 @@ together, where before it broke one".
   build fails if it doesn't, and `vm:verify-kernel` fails on a `vmlinux`
   without the handler. That check finds it by its symbol, `krun_power_off`, so
   renaming the function in the patch means changing the Taskfile check too.
-- **Guest image changes are a separate release.** Editing this directory does
-  not ship with the server; it ships when a `vm/v*` tag is cut and
+- **Guest image changes are a separate release.** Editing this directory, or
+  the apt setup its stages run (`scripts/ubuntu-apt`), does not ship with the
+  server; it ships when a `vm/v*` tag is cut and
   `guestimage.DefaultVMImage` is re-pinned to the new `discobox-vm` digest.
   `kernel/` ships on its own line the same way: a `vm-kernel/v*` tag, then
   libkrun's `DefaultKernelImage` is re-pinned to the new `discobox-vm-kernel`
@@ -81,8 +82,8 @@ together, where before it broke one".
 - **A build input is listed twice; change both.** The paths filter of
   `vm-image.yml` (or `vm-kernel.yml`) and the pin's `Paths` in
   `internal/cmd/discobox-vm-pins` must name the same inputs: a `COPY` of a new
-  directory into either Dockerfile goes in both, or the release passes a pin
-  that lacks it. A new pinned VM release line, or a moved or renamed pin
+  directory into either Dockerfile, or a `RUN --mount=type=bind` of one,
+  goes in both, or the release passes a pin that lacks it. A new pinned VM release line, or a moved or renamed pin
   constant (`vm:publish`'s `PUSH_FILE`/`PUSH_CONST`), goes in that tool's
   `pins` table too: it fails on a constant it cannot find, but never learns
   of a line it was not told about.
@@ -123,12 +124,12 @@ together, where before it broke one".
   other way (a `.deb` by URL, a tarball): that is still review's to catch.
   Bumping the image is a guest release: `vm:verify` on both architectures and
   a boot on each backend.
-- **The mirror list is what makes a fast mirror safe; keep every copy one.**
+- **The mirror list is what makes a fast mirror safe; keep its one setup.**
   Every entry is plain http, so trust is the archive's signature and the
   index's age. Ubuntu's Release files carry no `Valid-Until`, so
   `Check-Valid-Until` alone protects nothing: the `-updates`/`-security`
   stanza's `Valid-Until-Max` is what refuses a replayed old index. Never drop
   it, never turn `Check-Valid-Until` off, and never add an https entry the
-  bare image cannot verify before `ca-certificates` is installed. The list's
-  setup is written out in every stage on the pin; `check:ubuntu` fails when a
-  copy differs, so a fix goes into all of them.
+  bare image cannot verify before `ca-certificates` is installed. The list is
+  written by `scripts/ubuntu-apt/setup`, which every stage on the pin runs;
+  `check:ubuntu` fails a stage that writes it any other way.

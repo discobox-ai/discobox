@@ -154,6 +154,8 @@ func TestControlAuthSandboxTokenNarrowsEveryUnscopedRoute(t *testing.T) {
 		"/audit/http/7/response-body",
 		"/audit/http/7/stream",
 		"/audit/dropped",
+		"/usage",
+		"/usage?task_since=2026-01-01T00:00:00Z",
 	} {
 		var got string
 		handler := auth.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

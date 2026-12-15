@@ -442,6 +442,168 @@ func TestHTTPProxyRecordsAHostItRefusesOnce(t *testing.T) {
 	}
 }
 
+// A host not written in ASCII is refused before any policy reads it, in an
+// absolute-form request line and in a CONNECT, whatever the allow list holds.
+// Policy reads one as Go's transport maps it for a direct dial (`１２７.0.0.1`
+// is 127.0.0.1, `ｅxample.com` is example.com), but net/http hands an upstream
+// proxy its plain punycode (`xn--xample-hy68a.com`, a name anyone can
+// register), so an entry for example.com would admit a request that reaches
+// another host. net/http takes the host of an absolute-form request or a
+// CONNECT from its request line, not from the ASCII Host header (#2491).
+func TestHTTPProxyRefusesAHostNotWrittenInASCII(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var reached atomic.Int32
+	origin := newOrigin(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		_, _ = io.WriteString(w, "origin")
+	})
+	defer origin.Close()
+	originURL, _ := url.Parse(origin.URL)
+	port := originURL.Port()
+
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1", "localhost"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatalf("PrepareCertificates() error = %v", err)
+	}
+	dbPath := filepath.Join(dir, "audit.db")
+	server, err := NewServer(ctx, Config{
+		ListenAddress:             "127.0.0.1:0",
+		AllowLoopbackDestinations: true,
+		CertDir:                   prepared.Bundle.Dir,
+		DatabaseDSN:               dbPath,
+		Recording:                 RecordingConfig{Enabled: true, QueueSize: 16},
+		Allowlist: AllowlistConfig{Clients: map[string][]string{
+			"sandbox-1": {"*", "127.0.0.1", "example.com"},
+		}},
+	}, prepared.Bundle, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	addr := waitForAddr(t, server)
+
+	send := func(method, line, host string) int {
+		t.Helper()
+		conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", method, line, host); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: method})
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, line, err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := send(http.MethodGet, "http://127.0.0.1:"+port+"/x", "127.0.0.1:"+port); status != http.StatusOK {
+		t.Fatalf("GET http://127.0.0.1:%s = %d, want 200 from the origin", port, status)
+	}
+	spellings := []string{"１２７.0.0.1", "127。0。0。1", "127.0.0.１", "ｅxample.com", "ＥＸＡＭＰＬＥ.com", "example。com", "bücher.example.com"}
+	for _, host := range spellings {
+		if status := send(http.MethodGet, "http://"+host+":"+port+"/x", "127.0.0.1:"+port); status != http.StatusBadRequest {
+			t.Errorf("GET http://%s:%s = %d, want 400", host, port, status)
+		}
+		if status := send(http.MethodConnect, host+":"+port, "127.0.0.1:"+port); status != http.StatusBadRequest {
+			t.Errorf("CONNECT %s:%s = %d, want 400", host, port, status)
+		}
+	}
+	if n := reached.Load(); n != 1 {
+		t.Fatalf("origin reached %d times, want once, by the ASCII request", n)
+	}
+
+	if err := server.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("ListenAndServe() error = %v", err)
+	}
+	pools, err := gormdb.Open(gormdb.Config{DSN: dbPath})
+	if err != nil {
+		t.Fatalf("open audit db: %v", err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+	var refused int64
+	if err := pools.Read.Model(&audit.HTTPExchange{}).Where("client_id = ? AND blocked AND blocked_reason = ?", "sandbox-1", nonASCIIHostReason).Count(&refused).Error; err != nil {
+		t.Fatalf("read audit exchanges: %v", err)
+	}
+	if want := int64(2 * len(spellings)); refused != want {
+		t.Fatalf("%d refusals audited as %q, want %d", refused, nonASCIIHostReason, want)
+	}
+}
+
+func TestHTTPProxyAnswersADeniedHostWithAJSONMessageNamingIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	origin := newOrigin(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+	defer origin.Close()
+
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1", "localhost"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatalf("PrepareCertificates() error = %v", err)
+	}
+	server, err := NewServer(ctx, Config{
+		ListenAddress:             "127.0.0.1:0",
+		AllowLoopbackDestinations: true,
+		CertDir:                   prepared.Bundle.Dir,
+		DatabaseDSN:               filepath.Join(dir, "audit.db"),
+		Allowlist:                 AllowlistConfig{Clients: map[string][]string{"sandbox-1": {"only.allowed.example.com"}}},
+	}, prepared.Bundle, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	defer func() {
+		_ = server.Close()
+		<-errCh
+	}()
+	addr := waitForAddr(t, server)
+
+	client := mtlsHTTPClient(t, addr.String(), prepared.Clients["sandbox-1"])
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("client.Do() error = %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	// A JSON client (gh) shows an error's message field, never a text body.
+	var refusal struct {
+		Message string `json:"message"`
+	}
+	// The policy judges a host by its name, so the refusal names that, not
+	// the port.
+	host := req.URL.Hostname()
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Content-Type") != "application/json" ||
+		json.Unmarshal(body, &refusal) != nil || !strings.HasPrefix(refusal.Message, "blocked by proxy: host denied: ") ||
+		!strings.Contains(refusal.Message, host) {
+		t.Fatalf("response = %d %s %q, want 403 with a JSON message naming the refused host %s and why", resp.StatusCode, resp.Header.Get("Content-Type"), body, host)
+	}
+}
+
 func TestHTTPProxySecretSentinelDeniedForOtherHost(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1012,10 +1174,10 @@ const portProbeUserAgent = "discobox-sandbox-agent (port probe)"
 // same write as its upgrade request.
 //
 // net/http parses the request with a bufio.Reader, so anything that arrives in
-// the same segment is already in that buffer when the handler runs. goproxy
-// hijacks the connection and throws that reader away (hijackConnection in
-// websocket.go), then relays from the raw connection — so without the wrapper
-// this proxy puts in front of it, those bytes reach nobody: the origin waits
+// the same segment is already in that buffer when the handler runs. Upstream
+// goproxy before v1.9.2 hijacks the connection and throws that reader away, then relays from
+// the raw connection — so without the replay the discobox-ai/goproxy fork adds
+// to hijackConnection (websocket.go), those bytes reach nobody: the origin waits
 // for a request it will never see and the client waits for an answer to it.
 //
 // TestHTTPProxyUpgradeAudit exercises the same path but writes after reading
@@ -1083,7 +1245,7 @@ func TestHTTPProxyUpgradeEarlyClientBytes(t *testing.T) {
 	conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
 	// A deadline rather than the package timeout: the failure this pins is a
 	// hang, and a hang that waits for `go test` to give up costs ten minutes
-	// and reports a panic rather than this test's name.
+	// and ends in a panic for the whole test binary.
 	if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		t.Fatalf("set deadline: %v", err)
 	}
@@ -1311,10 +1473,9 @@ func dialProxyMTLS(ctx context.Context, t *testing.T, addr string, material Clie
 
 func TestHTTPProxySecretSwapOverMITM(t *testing.T) {
 	// The assertion needs the request to reach the handler, which writes the
-	// audit row, even when goproxy's verifying MITM transport then rejects the
-	// self-signed test origin (see the comment on client.Do below). On Windows
-	// the MITM leg fails earlier than that, so no row is written and there is
-	// nothing to assert against. The proxy itself only ever runs on Linux.
+	// audit row. On Windows the MITM leg fails before that, so no row is
+	// written and there is nothing to assert against. The proxy itself only
+	// ever runs on Linux.
 	if runtime.GOOS == "windows" {
 		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")
 	}
@@ -1402,9 +1563,9 @@ func TestHTTPProxySecretSwapOverMITM(t *testing.T) {
 	}
 	req.Header.Set("Authorization", "Bearer "+sentinel)
 	// The swap runs in the request handler before the upstream send, so it is
-	// verified through the audit trail even if goproxy's verifying MITM transport
-	// rejects the self-signed test origin. If the request does complete, the
-	// origin must have received the swapped real value.
+	// verified through the audit trail even if the round trip fails. If the
+	// request does complete, the origin must have received the swapped real
+	// value.
 	if resp, doErr := client.Do(req); doErr == nil {
 		_ = resp.Body.Close()
 		if sawAuth != "Bearer "+realValue {
@@ -1567,7 +1728,7 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 		case "/no-content":
 			w.WriteHeader(http.StatusNoContent)
 		case "/not-modified-chunked", "/no-content-chunked":
-			// RFC 9110 lets a 304 carry the Transfer-Encoding its 200 would
+			// RFC 9112 §6.1 lets a 304 carry the Transfer-Encoding its 200 would
 			// have, still with no body; net/http will not write one, so the
 			// head goes out by hand.
 			status := "304 Not Modified"
@@ -2061,6 +2222,7 @@ func TestConnectTunnelUpgradesOnlyPort443(t *testing.T) {
 		upgraded bool
 	}{
 		{url: "http://deps.example.test:443/pkg", upgraded: true},
+		{url: "http://deps.example.test:0443/pkg", upgraded: true},
 		{url: "http://deps.example.test/pkg", upgraded: true},
 		{url: "http://deps.example.test:80/pkg"},
 		{url: "https://deps.example.test:443/pkg"},
@@ -2073,6 +2235,105 @@ func TestConnectTunnelUpgradesOnlyPort443(t *testing.T) {
 		if got := tunnel.upgrade(req); got != tc.upgraded {
 			t.Errorf("%s: upgraded = %v, want %v", tc.url, got, tc.upgraded)
 		}
+	}
+}
+
+// A port that is not written as its number is refused before any policy
+// reads it: in the CONNECT that opens a tunnel, and in a tunneled request's
+// Host or absolute URL. Go dials h:0443 as h:443, so a rule comparing the
+// string (a gateway's origin, a trust pin, the tunnel's TLS upgrade) would
+// read another port and be stepped around, with the credential swapped in.
+func TestProxyRefusesAPortNotWrittenAsItsNumber(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")
+	}
+	const sentinel = "ghp_SENTINELVALUE0000000000000000000000"
+	const realValue = "ghp_REALVALUE11111111111111111111111111"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var origin tunnelOrigin
+	server := newTLSOrigin(origin.handler)
+	defer server.Close()
+	originURL, _ := url.Parse(server.URL)
+	addr, material := startTunnelProxy(ctx, t, originURL, stubResolver{value: realValue, host: "github.example.test"}, sentinel)
+
+	for _, authority := range []string{"github.example.test:0443", "github.example.test:00443", "github.example.test:+443", "github.example.test:"} {
+		conn := dialProxyMTLS(ctx, t, addr.String(), material)
+		if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", authority, authority); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+		_ = conn.Close()
+		if err != nil {
+			t.Fatalf("CONNECT %s: %v", authority, err)
+		}
+		_ = resp.Body.Close()
+		// net/http answers a CONNECT line whose URL does not parse (`:+443`)
+		// itself, before the handler: refused either way.
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("CONNECT %s = %d, want 400", authority, resp.StatusCode)
+		}
+	}
+
+	for _, raw := range []string{
+		"GET /user HTTP/1.1\r\nHost: github.example.test:0443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+		"GET /user HTTP/1.1\r\nHost: github.example.test:\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+		"GET /user HTTP/1.1\r\nHost: github.example.test:+443\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+		"GET http://github.example.test:0443/user HTTP/1.1\r\nHost: github.example.test\r\nAuthorization: Bearer " + sentinel + "\r\n\r\n",
+	} {
+		conn := openTunnel(ctx, t, addr, material, "github.example.test:443")
+		x := tunnelExchange{conn: conn, reader: bufio.NewReader(conn)}
+		if status, _ := x.do(t, http.MethodGet, raw); status != http.StatusBadRequest {
+			t.Errorf("%q in a tunnel to :443 = %d, want 400", raw, status)
+		}
+	}
+	// Over HTTP/2 the authority is the :authority pseudo-header, which goproxy
+	// makes the request's URL host and Host before the same handler.
+	tunnel := openTunnel(ctx, t, addr, material, "github.example.test:443")
+	mitmCA, err := os.ReadFile(material.MITMCAPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(mitmCA) {
+		t.Fatal("parse MITM CA")
+	}
+	tlsConn := tls.Client(tunnel, &tls.Config{RootCAs: roots, ServerName: "github.example.test", MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"}})
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if proto := tlsConn.ConnectionState().NegotiatedProtocol; proto != "h2" {
+		t.Fatalf("negotiated %q, want h2", proto)
+	}
+	var h2Only http.Protocols
+	h2Only.SetHTTP2(true)
+	h2 := &http.Transport{
+		Protocols: &h2Only,
+		DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
+			return tlsConn, nil
+		},
+	}
+	defer h2.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://github.example.test:0443/user", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+sentinel)
+	resp, err := h2.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("h2 request: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf(":authority github.example.test:0443 over h2 = %d, want 400", resp.StatusCode)
+	}
+
+	if seen := origin.requests(); len(seen) != 0 {
+		t.Fatalf("origin saw %+v, want nothing", seen)
 	}
 }
 

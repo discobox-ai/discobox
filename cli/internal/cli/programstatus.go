@@ -26,6 +26,8 @@ import (
 // refuses the fields a newer agent adds. A state or kind this client does not
 // know reads as none.
 //
+// A summary row carries the state and kind alone (summaryProgramStatus).
+//
 // Its text is the program's, made displayable here: control characters,
 // bidirectional overrides and invisible formatting never reach a terminal.
 func sandboxProgramStatus(sb apimodel.Sandbox) (programstatus.Status, bool) {
@@ -37,7 +39,7 @@ func sandboxProgramStatus(sb apimodel.Sandbox) (programstatus.Status, bool) {
 	}
 	agentStatus, ok := sb.Runtime.AgentStatus.Get()
 	if !ok {
-		return programstatus.Status{}, false
+		return summaryProgramStatus(sb)
 	}
 	raw, ok := agentStatus["sessions"]
 	if !ok {
@@ -50,6 +52,25 @@ func sandboxProgramStatus(sb apimodel.Sandbox) (programstatus.Status, bool) {
 	status.App = terminalSafe(status.App)
 	status.Title = terminalSafe(programstatus.Displayable(status.Title, programstatus.MaxTitle))
 	status.Msg = terminalSafe(programstatus.Displayable(status.Msg, programstatus.MaxMsg))
+	return status, true
+}
+
+// summaryProgramStatus is the program's state and kind from a summary row,
+// which carries no text (ADR 26-12-07-683 §1). The server sent them, so they
+// are held to what this client knows, as a posted status is.
+func summaryProgramStatus(sb apimodel.Sandbox) (programstatus.Status, bool) {
+	summary, ok := sb.Runtime.AgentSummary.Get()
+	if !ok {
+		return programstatus.Status{}, false
+	}
+	program, ok := summary.Program.Get()
+	if !ok || !programstatus.KnownState(programstatus.State(program.State)) {
+		return programstatus.Status{}, false
+	}
+	status := programstatus.Status{State: programstatus.State(program.State)}
+	if kind := programstatus.Kind(program.Kind.Or("")); programstatus.KnownKind(kind) || programstatus.WaitingTagKind(kind) {
+		status.Kind = kind
+	}
 	return status, true
 }
 

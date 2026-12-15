@@ -292,6 +292,23 @@
 
 ## The list
 
+- **A row a summary listing served has no ports, program text or
+  provisioning text** (`Sandbox.Summary`, ADR 26-12-07-683). Code that reads
+  `Ports`, `Agent.Msg`/`Title` or `Provisioning` of a box that need not be
+  the focus — a marked row, a dialog's target — reads it empty and falls
+  back silently. Read the box's detail first (`DataSource.Detail`), or say
+  why the fallback is right. The name, given name and activity are the
+  server's own fields and are on every row.
+
+- **A row's key and the window's key differ in a one-server window.** The
+  list indexes rows by their own `Server`, which is `""` there
+  (`sandboxList.index`, `setDetail`), while `boxByRef` and `m.boxRef` name it
+  by the primary (`Session.serverName`). Look a row up through `m.boxRef`; a
+  raw `boxRef{s.Server, s.ID}` handed to `boxByRef` misses and returns a
+  blank box, silently. The focus's detail read did that, and its tests passed
+  only because the fake session named no primary: give a test's session a
+  `PrimaryServer`.
+
 - **A change to the list's rows reads the cursor's box before it changes
   anything** (`sandboxList.keepingCursor`). The cursor is a row number, kept
   on its box by finding the box again after the change; a change made in
@@ -423,6 +440,20 @@
   covers the panes but still draws the band. The harness-changes band's H was
   added to the first and not the second, and over the audit it typed into the
   search.
+- **Moving a command into `actions()` moves its dispatch too.** An action's
+  leader key arrives as `paneActionMsg`, which a tool's screen holds back
+  (`underScreen`), not as `consoleCommandMsg`, which it does not; and the
+  list reaches it through `act`, on the selection. When the request answer
+  became an action, its band's leader key went dead over a tool, and its
+  old `updateList` case kept answering the cursor's row while the key line
+  and the menu, on the selection, refused it. Delete the special case, and
+  check every band that names the key.
+- **A key line's order is its priority.** It is cut whole offers from the
+  tail (`fitHints`), so where an offer sits decides at which widths it exists.
+  `! next request` sat behind every action and never showed at 140 columns;
+  moved ahead of them, it pushed `C answer request` off at about 100. Moving
+  an offer forward is checked against what it pushes out, on a rendered
+  frame at the width where they compete.
 - **Nothing unprompted that answers to single letters takes a key typed
   before it came up.** A card that opens unasked over a focused terminal or the
   composer holds its keys until the keyboard is quiet
@@ -475,9 +506,8 @@
   card that decides what it receives.
 
 - **A credential's own routes taken from a request are the exact hosts its
-  open routes name, never a blocked one and never a pattern**
-  (`newCredentialHosts`, ADR 26-11-11-857). A box can add `* =blocked`, or a
-  harmless-looking `GET *.com/favicon.ico`, to a narrow ask; stored from every
+  allow routes name. Exclude host patterns.**
+  (`newCredentialHosts`, ADR 26-11-11-857). A box can add a harmless-looking `GET *.com/favicon.ico`, to a narrow ask; stored from every
   host it named, the typed-in token had no ceiling of its own, or nearly none.
 
 - Returning from the route editor restores the same approval card and
@@ -532,12 +562,20 @@
   sends neither scope nor override routes. A scope wider than the request
   requires a deliberate selection, and requested roles only describe the
   original ask.
+- **The approval card lists every saved credential and explains the one it
+  will not accept; it never drops one.** Filtered out, the secret the request
+  named vanished without a word, leaving an unrelated `*`-routed one
+  preselected as if it were the answer.
+- **A consent card never advises raising a credential's ceiling to fit a
+  request.** The routes are the asking box's, and a secret's own routes bound
+  every box holding it: say what is asked beyond them, and leave widening to
+  the person's judgement.
 - **A card points back to a choice only when that choice can be taken.**
   The new-credential card's notice of a taken name (`takenNameNotice`)
   offers the secret holding it only when `cannotAnswer` passes it, the test
-  the approval card's credential picker lists by. A person is often on that
-  card because that very secret cannot answer, and "go back and choose it"
-  sent them looking for a credential the picker does not offer.
+  the approval card accepts a credential by. A person is often on that card
+  because that very secret cannot answer, and "go back and choose it" sent
+  them after a credential they could not use.
 - **An add/replace line names the scope `bindingplan` replaces, never just
   the asked variable** (`useMode`, `delegateMode`). A use part's replacement
   is the box's whole use of the credential, in every variable

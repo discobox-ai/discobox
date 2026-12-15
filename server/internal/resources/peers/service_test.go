@@ -64,7 +64,7 @@ func statusOf(t *testing.T, err error) int {
 // and a truncated ID is a different identity rather than a prefix of this one.
 // Prefixes are for naming a row, which is what revocation does.
 func TestCreateRejectsAnythingThatIsNotAPeerID(t *testing.T) {
-	svc := peers.NewService(newStore(t))
+	svc := peers.NewService(newStore(t), nil)
 
 	for _, bad := range []string{"", "   ", "d1", "not-a-peer", compactID + "zz", "%",
 		"aa11223344556677889900aabbccddeeff00112233445566778899aabbccddee"} {
@@ -83,7 +83,7 @@ func TestCreateRejectsAnythingThatIsNotAPeerID(t *testing.T) {
 // rather than at every point of comparison — dashes and case wash out.
 func TestCreateNormalizesThePeerID(t *testing.T) {
 	store := newStore(t)
-	svc := peers.NewService(store)
+	svc := peers.NewService(store, nil)
 
 	enrolled, err := svc.CreatePeer(context.Background(), apimodel.CreatePeerBody{
 		PeerId: "  " + shoutingID + "  ",
@@ -115,7 +115,7 @@ func TestCreateNormalizesThePeerID(t *testing.T) {
 // one identity would make revoking it look like it worked while the other
 // still admits the peer.
 func TestCreateRefusesADuplicate(t *testing.T) {
-	svc := peers.NewService(newStore(t))
+	svc := peers.NewService(newStore(t), nil)
 	ctx := context.Background()
 
 	if _, err := svc.CreatePeer(ctx, apimodel.CreatePeerBody{PeerId: displayID}); err != nil {
@@ -131,7 +131,7 @@ func TestCreateRefusesADuplicate(t *testing.T) {
 }
 
 func TestDeleteReportsWhatItCouldNotFind(t *testing.T) {
-	svc := peers.NewService(newStore(t))
+	svc := peers.NewService(newStore(t), nil)
 
 	err := svc.DeletePeer(context.Background(), "d1zzzzz")
 	if err == nil {
@@ -149,7 +149,7 @@ func TestDeleteReportsWhatItCouldNotFind(t *testing.T) {
 // store's not-found sentinel, so an in-process caller can tolerate "already
 // gone" with errors.Is.
 func TestDeleteMissingPeerKeepsNotFoundSentinel(t *testing.T) {
-	svc := peers.NewService(newStore(t))
+	svc := peers.NewService(newStore(t), nil)
 	err := svc.DeletePeer(context.Background(), displayID)
 	if got := statusOf(t, err); got != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", got, http.StatusNotFound)

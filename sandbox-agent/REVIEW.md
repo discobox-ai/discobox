@@ -59,6 +59,18 @@
   way out until the next boot. A drop-in restarts its own unit; a plain
   `file` step (`daemon.json`) has to say which units read it.
 
+- **A feature that `enabled: true` changes stays out of every snapshot.** A
+  snapshot is keyed by what a plan turns off, not by what it turns on, so a
+  create that asked for the feature and one that did not share one, and `off`
+  uninstalls nothing: the second box would run what the first asked for.
+  `optIn` is refused without `snapshot: false`; keep that, or put the names
+  turned on into `snapshotPlan.Key`.
+
+- **A change to a feature's default changes what two descriptions say.**
+  `Settings.Features`' doc (`pkg/sandboxconfig`, which `settings.schema.json`
+  is generated from) and the create request's `features` in
+  `api/openapi/server.yaml` say what a box gets unasked.
+
 - **A step that must be each box's own says `snapshot: false`.** A snapshot
   is shared by every box of its plan (ADR 26-10-16-423 §8), so a step that
   writes something keyed to one machine — a host key, an ID, a generated
@@ -177,6 +189,13 @@
   the agent's `Tracker`), and treats a feature the box does not report as its
   image's. Probing for a binary instead disagrees with an `off` feature still
   on disk.
+- **The exception: a feature a box asks for is absent only once a plan says
+  so** (`provision.Tracker.Feature`). Code that decides at boot whether the
+  box asked for an opt-in feature (the rex runtime) reads one the plan does
+  not name as not wanted, not as the image's; and before any plan, or after a
+  run that failed before it had one, the feature reads pending. Reading
+  "absent" before a plan as "not wanted" gives up for the agent's whole life,
+  as the rex runtime once did on every box.
 - **Every string in `provision.json` is the box's.** Feature names, steps,
   errors and logs come from bundle trees and scripts; a reader outside the box
   escapes them as it does all text a discobox wrote (`cli/REVIEW.md`).
@@ -216,7 +235,19 @@
   harness starts after a reboot before what it requires is back. A terminal
   still running, or a launch already in flight (which the caller joins), skips
   the wait: an agent restart provisions again under a live harness, and an
-  attach to it must not wait on that run or fail with it.
+  attach to it must not wait on that run or fail with it. The rex feature,
+  when the box asked for it, is part of this wait (the server composes
+  `rexexec.Runtime.AwaitFeature` into `AwaitProvision`), never a wait inside
+  `execs`' placement: placement runs under the launch's detached context,
+  where nobody can cut a stalled install short. That wait is bounded
+  (`rexexec.featureWait`), by one deadline for every call, since a launch waits
+  more than once: a download that stalls never fails, so an unbounded
+  wait is a box with no primary terminal. Keep it under `terminalReadyTimeout`,
+  or an attach made during a stall fails before the shim terminal starts.
+- **A step keeps what a later step reads.** Each step is skipped or run again
+  on its own record and check, so a file a `download` leaves for the next step
+  is not fetched again just because that step runs again: deleting it there
+  fails the feature.
 - **A step that reads what it then writes takes a lock.** Background
   features run in parallel, so a read-modify-write of a file two features
   touch — a `merge: json` file step into `daemon.json` — loses one's change
@@ -283,6 +314,16 @@
   recorded, where the transient error is retried. A tree's group waits for
   its layers and cancels nothing; only `Apply`'s cancels, after it holds the
   first real error.
+
+- **A machine's name is its agent's to keep, at every wiring, and never
+  fails it.** The pool places no name: `nameMachine` writes `/etc/hostname`
+  where it differs, replaces `/etc/hosts`' `127.0.1.1` line, and names the
+  running kernel. Never append the name to `/etc/hosts`: a machine made from
+  another's snapshot carries the other's name line, and an append leaves it
+  resolving both. Never rewrite the rest of the file either: a provider or
+  base may resolve its own hosts there. And never return a naming failure
+  from the wiring: a failed wiring powers the machine off at every boot,
+  while a misnamed one works.
 
 ## Run identity
 
@@ -470,6 +511,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   where its next terminal read stops it again: only the shell's `fg` puts it
   back in front. A test of a suspend that reaches a job uses a job that reads
   its terminal; a `sleep` reads `S` whether it is in front or not.
+- **A process that starts another catches the signals it must outlive,
+  never ignores them.** An ignored signal stays ignored across `exec` in the
+  program it starts; a caught one is reset. The rex launcher catches SIGHUP,
+  SIGINT, SIGTERM, SIGQUIT, job control and SIGPIPE for this reason.
 
 ## Supervision
 
@@ -503,9 +548,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   have the kernel identity the shim recorded (`Exec.ProcessIdentity`), and
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
-- **A lock that cannot be waited on is not a shim that ended.** Reading an
-  error as "gone" demotes the exec to lost, and the terminal layer relaunches
-  a lost terminal over the shim still running.
+- **An error reaching a run's own process is not its end.** A lock that
+  cannot be waited on is not a shim that ended, and a rex run's launcher
+  whose watch stream cannot be dialed or broke off has not exited: only a
+  socket that is gone or refuses (`rexexec.launcherGone`), or the stream's
+  own `Exited`, says so. Reading an error as "gone" demotes the exec to lost,
+  or ends its waits and refuses its input, and the terminal layer relaunches
+  a lost terminal over the run still going.
 - **Write a runtime file only through `writeRuntime`/`writeRuntimeIfChanged`,
   and read it only through `readRuntime`/`readRuntimeFile`, never
   `os.ReadFile`.** The shim and the agent write it without a common lock;
@@ -515,6 +564,117 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   exit the same way; `readRuntimeFile` waits it out. Anything staged in the
   runtime directory must not end in `.json`, or the watcher takes it for an
   exec.
+- **Two stops of one systemd unit are one job; only one of them may listen
+  for it.** systemd merges a stop into the one already queued and answers
+  with that job's path, and go-systemd keeps a single listener per path, so
+  a second `StopUnit` takes the result from the first, which then waits out
+  its context. `SystemdRunner.Stop` joins a stop in flight instead; any new
+  call that starts a job on a unit something else may also act on goes
+  through the same kind of join. A rex run's end (`retireRex`) and a
+  caller's stop or delete meet on one scope every time a stop ends a run.
+- **A rex data stream lives only as long as the client that opened it.**
+  rex cancels a stream ("data provider canceled") when the control client
+  that took its ticket leaves the server, or detaches from the block's
+  session. A run's transcript stream is therefore opened on a client the
+  launcher holds itself (`rexexec.OpenRunData`), never on a ticket from the
+  agent's client, which leaves with every agent restart; on the agent's, the
+  transcript would stop at the restart, leaving a hole. rex keeps a client
+  whose connection merely dropped for about a minute, so a test of this has
+  to make the client leave with a close frame (`control.close`).
+- **rex refuses a client a second data connection to one block.** Every
+  data connection (a launcher's transcript, each attach) is opened on a rex
+  client of its own (`rexexec.OpenRunData`, `Runtime.OpenData`). On the
+  agent's one client, the first attach works and the second never does.
+- **A failed write to rex is a transport error, never an acknowledgement.**
+  Return `host.ErrRetry` from `OnFrame`: the client keeps the input and sends
+  it again, as over any lost connection. Acknowledging and dropping it loses
+  keystrokes, and an `Error` frame stops a resumable client for good. A write
+  rex refused (`rexexec.IsRefused`) is the exception: it would be refused
+  again, so it is a plain error. A fault of rex's own (a 500) is not a refusal.
+- **Only a send is timed short.** A request that cannot be sent holds the
+  control connection's write lock, and every other call in the box with it, so
+  `control.call` bounds the send by `callTimeout` however long the caller
+  waits for the answer.
+- **A write rex has been sent is not timed out short.** Waiting for its answer
+  is not the send. A timeout leaves
+  unknown whether it arrived, and every resend behind a slow rex is queued too,
+  so the program reads it many times.
+- **What an attach acknowledges must outlive the agent.** A rex run lives
+  through an agent restart, and the agent is its resume host: anything a
+  client was told arrived, or that resuming needs, goes in the run's kept
+  state (`rexRunState`) before the acknowledgement. State held only in memory
+  drops a client's buffered input at every restart. Kept state that has fallen
+  behind is worse than none, because the host rejects its clients for good, so
+  a failed save removes it.
+- **What rex does with a terminal's output, a client must not do again.**
+  rex answers terminal queries and still sends them on. Every byte an attach
+  sends a client, the rendered snapshot and its continuation included, goes
+  through `rexexec.QueryFilter`. A query rex starts answering in a new
+  release is added there, with a case in its test.
+- **An attach opens no second connection for output it already has.** One
+  made before the start is fed by the connection `Launch` opened. Opening
+  another once the run is recorded drops what the program wrote meanwhile,
+  which for a short command is all of it.
+- **The program's terminal is not the launcher's to read.** The launcher
+  gave it up before starting the program, so `TIOCGPGRP` on it fails there.
+  `procio` reads a borrowed terminal's foreground group from the program's
+  `/proc` stat, without which a client's signal reaches the shell and not
+  what it runs.
+- **"No output yet" is not "output has gone quiet".** A rex data connection
+  says nothing until it is past its snapshot, which for long scrollback takes
+  longer than the pause taken for the end of an ended run's output. A wait for
+  quiet starts counting only once the connection has got that far.
+- **A repaint says every mode off before any on, and says off as well as on.**
+  A reattaching client may still hold what the program has since turned off.
+  A terminal keeps one mouse tracking mode and one encoding, so turning any of
+  them off after another is on turns that one off.
+- **Every buffer `QueryFilter` or `apcFilter` holds a program's output in is
+  bounded.** A program that never ends a sequence must not grow the agent.
+- **Every writer of a run's record (a start, a stop, a relaunch) writes
+  over the record as it is, under its lock, never over what it read before
+  a slow step.** A rex
+  launch runs for up to half a minute (the line-editor wait). A stop in
+  that time finds no program, records the end and retires the unit, and the
+  launch wrote `running` over it, leaving a program no stop would end; so a
+  start records itself only over a record still `starting`, and otherwise
+  ends what it made. A stop whose scope stop outlasted the launch wrote its
+  earlier read over the recorded run, dropping the block it had to close;
+  so a stop re-reads the record before writing. A relaunch onto the shim
+  wrote `starting` back after starting its unit, over a stop that landed
+  meanwhile, and a stop that a relaunch outlasted marked the new unit's run
+  stopped without stopping it; each now yields to, or stops, what the other
+  made.
+- **A rex run's startup command failing to be typed never fails the run.**
+  The shim fails such a start, but a rex run's start is already recorded by
+  then: ending it reads as the program's own end, which powers a primary's
+  box down, and can overwrite a stop. Typing is bounded and runs after the
+  launcher is released, so a rex that never comes back cannot hold the
+  run's end or its terminal's next launch.
+- **Whether rex went away is asked of rex, never read from how the program
+  exited or from what happened to be seen.** The launcher, once the program
+  has exited, asks rex on its own client (`RunData.Answers`): an exit status
+  of 129 misses a shell that exits cleanly on the hangup, recording `exited`
+  and powering the box down; a data stream's end is not rex's end; and
+  anything "not seen yet" is a race a loaded box or a crashed rex loses. A
+  rex that does not answer within `rexAnswerWait` reads as gone on purpose:
+  a terminal wrongly lost revives, one wrongly exited powers the box down.
+  Do not make an unanswered call fall back to `exited`.
+- **An end a run's own process wrote is never overwritten by its unit's
+  state.** `settled` covers every ended status, `lost` included: a rex run's
+  launcher writes `lost` while it is still in the run's scope, and an
+  observation that then read the live scope rewrote it as `running`, over a
+  dead launcher, or as `exited` once the scope went inactive. `lost` is the
+  end of the run's keeper, not of its command: anything that ends a command
+  its keeper left (the Supervisor's `endOrphanedCommand`) skips only
+  `exited` and `failed`. Skipping every `settled` record left a shim killed
+  outright with its command running, and the terminal layer's revive started
+  a second one beside it.
+- **An observation's write-back yields to any record that moved on since it
+  was read** (`supersedes`): a relaunch, an end, or a start recorded since.
+  A rex run's start is recorded by the agent after `Adopt` makes the scope
+  appear, and that appearance is what wakes the Watcher, so an observation
+  of the still-starting record routinely lands after the start; writing it
+  back pinned the primary at `starting` with no block, for good.
 - **A unit manager is required and complete.** Add behavior to `UnitManager`
   and to every implementation, including the test fakes; run the shared
   contract (`testUnitManagerContract`) against each.
@@ -547,6 +707,11 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   it from the exec's runtime record (`--runtime`, owner-only, written by the
   `Manager` before every start) and gives it to the command alone, so the
   command is looked up on the command's PATH (`lookPath`), not the shim's.
+- **Nor does an exec's command or startup command** (ADR 26-12-01-209 §4).
+  The shim reads both from the same runtime record. A command is whatever a
+  caller typed, and one argument over the kernel's 128 KiB cap fails the
+  shim's own `execve` with `E2BIG` before it can say why: the start then
+  reports only that its socket is missing.
 - A new way to start a process goes through `execs.Manager` (or calls its
   `awaitRawSecrets` first). The hold for raw secrets lives there, so a start
   path of its own would launch before the pool has answered for the raw
@@ -789,7 +954,17 @@ user waits on every single start.
   process holds refuses an open, a rename or a remove for a moment, and only
   that — `ERROR_SHARING_VIOLATION`, `ERROR_ACCESS_DENIED` — is waited out; a
   loop retrying every error reports a full disk as a busy file. The exec
-  runtime records and the monitors' queue each had their own once.
+  runtime records and the monitors' queue each had their own once, and the
+  primary's prompt file (`terminal/prompt.go`) was first written without
+  one: any file a harness or another process may hold open while the agent
+  replaces it counts, not only the ones that look like records. Tests too: a
+  read on a rename's notification can land before `MoveFileEx` lets go of
+  the file, the likely way the capture watch test lost a notification
+  (#2297). Both sides, every time: giving a reader the retry
+  does not spare its writer, which is refused while the reader holds the
+  file (the intake's replacements of the secrets files were, once
+  `secretswatch` read them through it, #2369), and the reverse. A read goes
+  through `sharedfile.ReadFile`.
 - **An in-box command that prints text a third party wrote escapes its
   control characters**, as `cli/REVIEW.md` requires of text a discobox wrote.
   A monitor's events carry issue titles, comments and fetched pages verbatim,
@@ -858,6 +1033,21 @@ user waits on every single start.
   missing socket is not an exit by itself: a terminal not up yet has none
   either, and a primary lost with an earlier boot is revived in place, so
   only an exited or failed status answers exit (`liveSocket`).
+- **What a rex run's live state held outlives it for its ended screen.**
+  The `fromLastInput` wait reads the screen's `SentAt` to choose its point,
+  and an ended run's screen is read through the block's linger. A screen
+  served without the input time a shim's would have counts from the run's
+  start, and the wait answers a hook from a turn before the last input. So
+  `CloseBlock` keeps the title, output and input times (`retiredRun`), and a
+  run the agent holds nothing of is refused its ended screen, not served
+  without them. Change what `Manager.Screen` returns for an ended exec and
+  the wait route's point changes with it.
+- **A rex wait ends on the run's end however the agent hears it, and a lost
+  run's never as an exit.** Anything that forgets a rex run's live state
+  (`Run.close`, from `CloseBlock`) ends the waits on it, since the
+  launcher's last watch line can be lost; and a wait whose run ended lost is
+  refused as lost (`awaitRex`), as a shim's lost meanwhile fails. A review
+  found a rex wait outliving its run's end twice.
 
 ## Platform observation
 
@@ -966,12 +1156,13 @@ user waits on every single start.
   keeps every sandbox up forever.
 - **Add a field or enum value to the git status only with its cost named.**
   `SandboxAgentGitSourceStatus` is strict (`additionalProperties: false`, ADR
-  0118), and the CLI's `agentGitSourceStatus` (`cli/internal/cli/gitstate.go`)
-  treats a decode failure as no report: every older CLI shows that box's git
+  0118), and CLIs from before the summary listing decoded it with that type
+  and treat a failure as no report: every such CLI shows that box's git
   columns as `-`, with no error — `explainUndecodable` never runs, so nobody
   is told to upgrade. Name that skew in the change's ADR or `DESIGN.md` and
-  weigh it, until the CLI's read is tolerant (`uninitializedSubmodules` did,
-  in ADR 26-12-01-215 §6).
+  weigh it while those CLIs are in use (`uninitializedSubmodules` did, in ADR
+  26-12-01-215 §6). The server's summary listing and current CLIs read it
+  through `pkg/agentsummary`, which tolerates a new field.
 - **A status read never takes a git lock.** Every git command `agentstatus`
   runs goes through `gitCommand`, which passes `--no-optional-locks`. The poll
   is SIGKILLed at its deadline, and a killed `git status` leaves

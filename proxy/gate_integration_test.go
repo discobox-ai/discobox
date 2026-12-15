@@ -1,11 +1,13 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -115,7 +117,7 @@ func TestHTTPProxyGateHostIsAnsweredByTheGateAlone(t *testing.T) {
 	if status, body := call(""); status != http.StatusOK || body != "admitted sandbox-1" {
 		t.Fatalf("admitted call = %d %q, want the gate's answer for sandbox-1", status, body)
 	}
-	if status, body := call("refuse"); status != http.StatusForbidden || body != "blocked by proxy: this pool cannot reach the control plane yet" {
+	if status, body := call("refuse"); status != http.StatusForbidden || body != `{"message":"blocked by proxy: this pool cannot reach the control plane yet"}`+"\n" {
 		t.Fatalf("refused call = %d %q, want a 403 carrying the gate's reason alone", status, body)
 	}
 	if status, body := call("fail"); status != http.StatusBadGateway || !strings.Contains(body, "unreachable") {
@@ -203,4 +205,69 @@ func gateClient(t *testing.T, addr string, material ClientMaterial) *http.Client
 // ResolveRaw: gateResolver holds no raw secrets.
 func (r *gateResolver) ResolveRaw(context.Context, secrets.RawRequest) (secrets.RawResult, error) {
 	return secrets.RawResult{}, secrets.ErrDenied
+}
+
+// A spelling of the gate host not written in ASCII, which Go's transport
+// would dial as the gate host, is refused before anything reads it, though `*`
+// admits every name: it is neither answered by the gate nor sent out (#2491).
+func TestHTTPProxyRefusesANonASCIISpellingOfTheGateHost(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1", "localhost"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatalf("PrepareCertificates() error = %v", err)
+	}
+	resolver := &gateResolver{}
+	server, err := NewServer(ctx, Config{
+		ListenAddress:             "127.0.0.1:0",
+		AllowLoopbackDestinations: true,
+		CertDir:                   prepared.Bundle.Dir,
+		DatabaseDSN:               filepath.Join(dir, "audit.db"),
+		Allowlist:                 AllowlistConfig{Clients: map[string][]string{"sandbox-1": {"*"}}},
+		Secrets:                   SecretsConfig{GateHost: testGateHost},
+	}, prepared.Bundle, resolver)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	defer func() {
+		_ = server.Close()
+		<-errCh
+	}()
+	addr := waitForAddr(t, server)
+
+	spellings := []string{"ａpi.discobox.internal", "ＡＰＩ.discobox.internal", "api。discobox。internal"}
+	for _, host := range spellings {
+		conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
+		if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(conn, "GET http://%s/projects/default/sandboxes HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n", host, testGateHost); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodGet})
+		if err != nil {
+			t.Fatalf("GET %s: %v", host, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		_ = conn.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("GET http://%s = %d %q, want 400", host, resp.StatusCode, body)
+		}
+	}
+	resolver.mu.Lock()
+	seen := len(resolver.seen)
+	resolver.mu.Unlock()
+	if seen != 0 {
+		t.Fatalf("gate saw %d requests, want none", seen)
+	}
 }

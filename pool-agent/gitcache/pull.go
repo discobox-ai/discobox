@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -21,11 +22,17 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 )
 
-// Pull fills a remote cache over HTTPS and pins only objects obtained from
-// this pull. Temporary refs keep a sandbox caller from inheriting another
+// Pull fills a remote cache over HTTPS and pins only objects its remote
+// supplied: to this pull's own request, or to an anonymous one it waited on
+// (fetchFlight). Temporary refs keep a sandbox caller from inheriting another
 // caller's private objects just because they share a cache key.
-func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, report func(gitprogress.Progress)) (sourcecache.Delivery, error) {
+//
+// Every pull is logged as it starts and ends, with its lock waits and the
+// time each step took (pullTrace).
+func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, report func(gitprogress.Progress)) (result sourcecache.Delivery, err error) {
 	key, remote, sandboxID, slug, commit, branch, snapshot, credential := request.Key, request.Remote, request.SandboxID, request.Slug, request.Commit, request.Branch, request.Snapshot, request.Credential
+	trace := startPullTrace(ctx, "pull", key, sandboxID, slug)
+	defer func() { trace.finish(ctx, result.Status, err) }()
 	u, result, ok := remoteURL(key, remote)
 	if !ok {
 		return result, nil
@@ -37,32 +44,76 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 	if err != nil {
 		return result, err
 	}
-	defer release()
+	// A fetch this pull gave up waiting for may run on (fetchFlight): the
+	// cache stays held until it ends, so the sweep never prunes under it.
+	var left *fetchFlight
+	defer func() {
+		if left == nil {
+			release()
+			return
+		}
+		go func() {
+			<-left.done
+			release()
+		}()
+	}()
+	trace.step("cacheWait")
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	tmp, prefix, done, err := s.pullScratch(ctx, path)
+	flight, joined, err := s.fetchRemote(ctx, path, u, credential, true, trace, report)
 	if err != nil {
+		left = flight
 		return result, err
 	}
-	defer done()
-	env, args, err := pullArgs(tmp, u, credential)
-	if err != nil {
-		return result, err
+	trace.shared(joined)
+	if joined && flight.fetchErr == nil && !reachable(ctx, path, commit, []string{flight.prefix}) {
+		// The fetch this pull joined began before it asked, and the remote
+		// may have moved since. It fetches again, shared with every other
+		// pull in its place, which brings only what moved; a commit still
+		// missing after that is fetched alone below.
+		flight.leave()
+		if flight, _, err = s.fetchRemote(ctx, path, u, credential, true, trace, report); err != nil {
+			left = flight
+			return result, err
+		}
 	}
-	challenged, err := fetch(ctx, path, env, report, append(args, "+refs/heads/*:"+prefix+"heads/*", "+refs/tags/*:"+prefix+"tags/*")...)
-	if err != nil {
-		if needsCredential(challenged, err) {
+	// The pull's scratch goes before its delivery packs the cache's refs
+	// (Delivered), so the pack does not write it into packed-refs only for
+	// its delete to rewrite them all again.
+	scratch := []func(){func() {
+		flight.leave()
+		trace.step("cleanup")
+	}}
+	leave := func() {
+		for i := len(scratch) - 1; i >= 0; i-- {
+			scratch[i]()
+		}
+		scratch = nil
+	}
+	defer leave()
+	if flight.fetchErr != nil {
+		trace.fetchFailed(flight.fetchErr)
+		if needsCredential(flight.challenged, flight.fetchErr) {
 			result.Status = sourcecache.NeedsCredential
 		}
 		return result, nil
 	}
-	if err := s.recordFetched(ctx, path, prefix); err != nil {
-		return result, err
-	}
+	prefix := flight.prefix
 	if !reachable(ctx, path, commit, []string{prefix}) {
 		// Fetch an unadvertised commit into an empty repository first. Fetching
 		// its ID directly into a cache that already holds it can be a local no-op,
-		// which would falsely vouch that this anonymous remote supplied it.
+		// which would falsely vouch that this anonymous remote supplied it. Its
+		// scratch is this pull's own: a credential it lends, and the commit it
+		// brings, are nobody else's.
+		tmp, probePrefix, done, err := s.pullScratch(ctx, path, trace)
+		if err != nil {
+			return result, err
+		}
+		scratch = append(scratch, done)
+		env, args, err := pullArgs(tmp, u, credential)
+		if err != nil {
+			return result, err
+		}
 		probe := filepath.Join(tmp, "checkout.git")
 		if _, err = git(ctx, "", nil, nil, "init", "--quiet", "--bare", probe); err != nil {
 			return result, err
@@ -74,13 +125,16 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 				return result, err
 			}
 		}
-		if _, err = fetch(ctx, probe, env, report, append(args, commit+":refs/heads/checkout")...); err != nil {
+		if _, err = fetch(ctx, probe, env, trace.progress(report), append(args, commit+":refs/heads/checkout")...); err != nil {
+			trace.step("fetchCommit")
+			trace.fetchFailed(err)
 			result.Status = sourcecache.MissingCommit
 			return result, nil
 		}
-		if _, err = git(ctx, path, nil, nil, "-c", "gc.auto=0", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", probe, commit+":"+prefix+"checkout"); err != nil {
+		if _, err = git(ctx, path, nil, nil, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", probe, commit+":"+probePrefix+"checkout"); err != nil {
 			return result, err
 		}
+		trace.step("fetchCommit")
 	}
 	commit, err = git(ctx, path, nil, nil, "rev-parse", "--verify", commit+"^{commit}")
 	if err != nil {
@@ -109,7 +163,9 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 	if err = s.markNamespace(path, namespace, sandboxID); err != nil {
 		return result, err
 	}
+	trace.step("readFetched")
 	defer s.lockNamespace(path, namespace)()
+	trace.step("namespaceWait")
 	var updates bytes.Buffer
 	// Do not overwrite a branch a concurrent client has already delivered.
 	target := namespaceRef(namespace, "refs/heads/"+branch)
@@ -137,9 +193,11 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 			continue
 		}
 	}
+	trace.count("namespaceRefs", strings.Count(updates.String(), "\n")+len(creates))
 	// One a push created since it was read above is judged the same way: a
 	// delivery of this commit already made, or a branch that holds another.
 	lost, err := createRefs(ctx, path, updates.Bytes(), creates, func(want, current string) bool { return current == want })
+	trace.step("writeNamespace")
 	if err != nil {
 		return result, fmt.Errorf("deliver branch %s of source %q into namespace %s: %w", branch, slug, namespace, err)
 	}
@@ -151,7 +209,10 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 		return result, err
 	}
 	result.Status = sourcecache.Delivered
-	return result, s.Delivered(ctx, path, sandboxID, slug, false, "")
+	leave()
+	err = s.Delivered(ctx, path, sandboxID, slug, false, "")
+	trace.step("delivered")
+	return result, err
 }
 
 // remoteURL is the HTTPS URL a cache keyed by key pulls from, and the
@@ -180,13 +241,16 @@ func remoteURL(key, remote string) (*url.URL, sourcecache.Delivery, bool) {
 
 // pullScratch makes a pull's private directory inside the cache and the
 // prefix of its temporary refs, and done removes both. A pull fetches into
-// those refs first, so that it writes only what it fetched itself.
-func (s *Store) pullScratch(ctx context.Context, path string) (tmp, prefix string, done func(), err error) {
+// those refs first, so that it writes only what its remote supplied, to it or
+// to the shared fetch it waited on (fetchFlight).
+//
+// done is a step of trace's of its own, cleanup.
+func (s *Store) pullScratch(ctx context.Context, path string, trace *pullTrace) (tmp, prefix string, done func(), err error) {
 	tmp, err = os.MkdirTemp(path, "pull-")
 	if err != nil {
 		return "", "", nil, err
 	}
-	prefix = "refs/discobox-pulls/" + filepath.Base(tmp) + "/"
+	prefix = pullRefPrefix + filepath.Base(tmp) + "/"
 	return tmp, prefix, func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
@@ -198,14 +262,24 @@ func (s *Store) pullScratch(ctx context.Context, path string) (tmp, prefix strin
 		if deletes.Len() > 0 {
 			// One transaction: a delete takes packed-refs.lock, which every
 			// user of the cache shares.
-			_ = s.writeShared(path, func() error {
+			// One that fails is left to the next pack
+			// (removeFinishedScratch), which finds this pull's directory
+			// gone.
+			if err := s.writeShared(path, trace, func() error {
 				_, err := git(cleanup, path, deletes.Bytes(), nil, "update-ref", "--stdin")
 				return err
-			})
+			}); err != nil {
+				slog.Warn("remove a git cache pull's scratch refs; the next pack of the cache removes them", "cache", path, "prefix", prefix, "error", err)
+			}
 		}
 		_ = os.RemoveAll(tmp)
+		trace.step("cleanup")
 	}, nil
 }
+
+// pullRefPrefix is where a pull or refresh fetches to, each under a prefix of
+// its own (pullScratch), before anything is written where a box reads it.
+const pullRefPrefix = "refs/discobox-pulls/"
 
 // pullArgs are the environment and leading arguments of a fetch from u: no
 // prompt, no helper, HTTPS only, and a low-speed bound on silence that lets a
@@ -221,7 +295,14 @@ func pullArgs(tmp string, u *url.URL, credential *sourcecache.Credential) (env, 
 		}
 		env = []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=" + helper, "DISCOBOX_PULL_USERNAME=" + credential.Username, "DISCOBOX_PULL_PASSWORD=" + credential.Password}
 	}
-	args = []string{"-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "fetch", "--progress", "--no-tags", "--no-write-fetch-head", u.String()}
+	// The connectivity walk after the fetch stops at the cache's own record
+	// of its remote: every namespace's copy of it, and every other pull's
+	// scratch, are hidden from it (a git that predates fetch.hideRefs walks
+	// them all, as before). Git's own maintenance stays off: it would pack
+	// the cache's refs outside writeShared, and Delivered packs them inside.
+	args = []string{"-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=60", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+		"-c", "fetch.hideRefs=refs/namespaces/", "-c", "fetch.hideRefs=" + pullRefPrefix,
+		"fetch", "--progress", "--no-tags", "--no-write-fetch-head", u.String()}
 	if credential != nil {
 		args = append([]string{"-c", "http.proactiveAuth=basic"}, args...)
 	}
@@ -238,7 +319,7 @@ func needsCredential(challenged bool, err error) bool {
 
 // recordFetched points the cache's shared record of its remote at what the
 // fetch into prefix brought, as every pull does (ADR 26-10-23-948 §1).
-func (s *Store) recordFetched(ctx context.Context, path, prefix string) error {
+func (s *Store) recordFetched(ctx context.Context, path, prefix string, trace *pullTrace) error {
 	fetched, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
 	if err != nil {
 		return err
@@ -250,10 +331,11 @@ func (s *Store) recordFetched(ctx context.Context, path, prefix string) error {
 			fmt.Fprintf(&remoteUpdates, "update %s %s\n", RemoteRefPrefix+strings.TrimPrefix(ref, prefix), object)
 		}
 	}
+	trace.count("fetchedRefs", strings.Count(remoteUpdates.String(), "\n"))
 	if remoteUpdates.Len() == 0 {
 		return nil
 	}
-	return s.writeShared(path, func() error {
+	return s.writeShared(path, trace, func() error {
 		_, err := git(ctx, path, remoteUpdates.Bytes(), nil, "update-ref", "--stdin")
 		return err
 	})
@@ -263,6 +345,7 @@ func (s *Store) recordFetched(ctx context.Context, path, prefix string) error {
 func fetch(ctx context.Context, path string, env []string, report func(gitprogress.Progress), args ...string) (bool, error) {
 	//nolint:gosec // Fixed executable; HTTPS URL and refspecs are validated by Pull.
 	cmd := exec.CommandContext(ctx, "git", args...)
+	stopGently(cmd)
 	cmd.Env = append(gitbackend.BaseEnv(), env...)
 	cmd.Env = append(cmd.Env, "GIT_DIR="+path, "LC_ALL=C")
 	stderr := &gitprogress.Writer{Report: report}

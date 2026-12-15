@@ -87,6 +87,10 @@ type narrationLine struct {
 	process  *credentialProcess
 	text     string
 	warning  bool
+	// rows, with drawRows, are what a provisioning wait draws under its
+	// line (watchProvisioning); nil takes them down.
+	rows     []string
+	drawRows bool
 }
 
 // report delivers one step, dropping it when the window is not keeping up. The
@@ -116,6 +120,8 @@ type narrationMsg struct {
 	source   narration
 	text     string
 	warning  bool
+	rows     []string
+	drawRows bool
 }
 
 // narrationCapacity is how many reports may be in flight. Two would do — the
@@ -145,7 +151,7 @@ func (m *Model) nextNarration(feed narration) tea.Cmd {
 			// nothing to re-arm, which is also what stops this goroutine.
 			return nil
 		}
-		return narrationMsg{source: feed, text: line.text, warning: line.warning, question: line.question, process: line.process}
+		return narrationMsg{source: feed, text: line.text, warning: line.warning, question: line.question, process: line.process, rows: line.rows, drawRows: line.drawRows}
 	})
 }
 
@@ -173,6 +179,13 @@ func (m *Model) narrated(msg narrationMsg) tea.Cmd {
 	// generation says whose step the line shows; a warning is about the
 	// discobox, not the line, and a create's is usually read after the attach
 	// that follows it has taken the line over.
+	if msg.drawRows {
+		if msg.source.gen == m.busyGen {
+			m.provisionWait.rows = msg.rows
+			m.showWait()
+		}
+		return m.nextNarration(msg.source)
+	}
 	if msg.warning {
 		m.status, m.statusE, m.statusW = msg.text, false, true
 		m.statusGen++
@@ -195,8 +208,21 @@ func (m *Model) narrated(msg narrationMsg) tea.Cmd {
 // the two are written together rather than in each of the places that report.
 func (m *Model) waiting(text string) {
 	m.busy = text + "…"
-	if m.windowWaiting() {
-		m.dialog.body = text
+	m.provisionWait.text = text
+	m.showWait()
+}
+
+// showWait writes the waiting dialog's body: the report, and under it what a
+// provisioning wait draws (watchProvisioning). Its key for picking an item's
+// log is offered only while there is more than one to pick from.
+func (m *Model) showWait() {
+	if !m.windowWaiting() {
+		return
+	}
+	m.dialog.body = m.provisionWait.body()
+	m.dialog.keys = []hint{pressing("Esc closes this window", "esc"), says("the discobox carries on")}
+	if len(m.provisionWait.pick.choices()) > 1 {
+		m.dialog.keys = append([]hint{pressing(provisionItemKey+" picks the log", provisionItemKey)}, m.dialog.keys...)
 	}
 }
 
@@ -208,6 +234,7 @@ func (m *Model) waiting(text string) {
 func (m *Model) endNarration() {
 	m.busyGen++
 	m.createNarrating = false
+	m.provisionWait = provisionWaitView{}
 	if m.stopNarrating != nil {
 		m.stopNarrating()
 		m.stopNarrating = nil
@@ -224,9 +251,18 @@ func (m *Model) watchProvisioning(box Sandbox) tea.Cmd {
 	feed, next := m.narrate()
 	ctx, stop := context.WithCancel(m.ctx)
 	m.stopNarrating = stop
+	pick := &provisionPick{}
+	m.provisionWait.pick = pick
+	ui := ProvisionWaitUI{
+		Rows: func(rows []string) { feed.send(narrationLine{rows: rows, drawRows: true}) },
+		Pick: pick.offer,
+		// The attach reports the failure it ends on; this says which item
+		// it was, on a line that stays.
+		Failed: func(lines []string) { feed.warn(lines[0]) },
+	}
 	watch := func() tea.Msg {
 		defer feed.close()
-		m.ds.ForServer(box.Server).WatchProvisioning(ctx, box.ID, feed.report)
+		m.ds.ForServer(box.Server).WatchProvisioning(ctx, box.ID, feed.report, ui)
 		// The watch returns when the discobox has nothing left to report,
 		// which is the same moment the attach it runs beside can finish. That
 		// is the signal the waiting dialog takes itself down on.

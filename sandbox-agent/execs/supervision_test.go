@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -270,6 +271,55 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		}
 	})
 
+	// A process started outside the manager — a rex run's launcher — is
+	// adopted into a unit the manager then stops like its own, everything in
+	// it included. A manager with no rex runs says so.
+	t.Run("Adopt", func(t *testing.T) {
+		units := newUnits(t, contractRuntimeDir(t))
+		// It ignores the polite signals, so its stop takes the scope's whole
+		// grace and two stops meet on one job.
+		//nolint:gosec // G204: a fixed script this test wrote.
+		cmd := osexec.CommandContext(t.Context(), "/bin/sh", "-c", "trap '' TERM HUP; sleep 600 & wait")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waited := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(waited)
+		}()
+		unit := "discobox-exec-ex_adopt" + strconv.Itoa(os.Getpid())
+		err := units.Adopt(t.Context(), AdoptRequest{ID: "ex_adopt", Unit: unit, PID: cmd.Process.Pid})
+		if errors.Is(err, errors.ErrUnsupported) {
+			t.Skip("this unit manager has no rex runs")
+		}
+		if err != nil {
+			t.Fatalf("adopt: %v", err)
+		}
+		status, err := units.Status(t.Context(), unit+scopeType)
+		if err != nil || !status.Loaded || !status.Active {
+			t.Fatalf("adopted unit: %+v, %v", status, err)
+		}
+		// A run's end and a caller's stop meet on one scope: systemd merges
+		// them into one job, and both stops return when it ends.
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		stopped := make(chan error, 2)
+		for range 2 {
+			go func() { stopped <- units.Stop(ctx, unit+scopeType) }()
+		}
+		for range 2 {
+			if err := <-stopped; err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+		}
+		select {
+		case <-waited:
+		case <-time.After(15 * time.Second):
+			t.Fatal("the adopted process outlived its unit's stop")
+		}
+	})
+
 	t.Run("ConvergesAfterAgentRestart", func(t *testing.T) {
 		runtimeDir := contractRuntimeDir(t)
 		audit := newContractAudit()
@@ -372,14 +422,18 @@ func TestOrphanedCommandIsEndedOnlyWhileItIsStillThatCommand(t *testing.T) {
 		}
 		return id
 	}
-	orphan := func(t *testing.T, pid int, identity string) unitState {
+	orphanAs := func(t *testing.T, status Status, pid int, identity string) unitState {
 		t.Helper()
 		started := time.Now().UTC()
 		runtimePath := filepath.Join(dir, fmt.Sprintf("%d.json", pid))
-		if err := writeRuntime(runtimePath, Exec{ID: "ex", Status: StatusRunning, PID: int64(pid), ProcessIdentity: identity, StartedAt: &started}); err != nil {
+		if err := writeRuntime(runtimePath, Exec{ID: "ex", Status: status, PID: int64(pid), ProcessIdentity: identity, StartedAt: &started}); err != nil {
 			t.Fatal(err)
 		}
 		return unitState{RuntimePath: runtimePath}
+	}
+	orphan := func(t *testing.T, pid int, identity string) unitState {
+		t.Helper()
+		return orphanAs(t, StatusRunning, pid, identity)
 	}
 
 	other := start(t)
@@ -424,6 +478,23 @@ func TestOrphanedCommandIsEndedOnlyWhileItIsStillThatCommand(t *testing.T) {
 	waitUntil(t, "the orphaned command to be killed", func() bool {
 		return sessionGone(command.Process.Pid)
 	})
+
+	// A record the agent already demoted to lost, the shim having gone first:
+	// lost is the shim's end, not the command's, which is still to be ended.
+	lost := start(t)
+	endOrphanedCommand(orphanAs(t, StatusLost, lost.Process.Pid, identity(t, lost.Process.Pid)))
+	waitUntil(t, "the lost record's command to be killed", func() bool {
+		return sessionGone(lost.Process.Pid)
+	})
+
+	// One whose command recorded its own end is left alone: its pid may be
+	// someone else's by now.
+	exited := start(t)
+	endOrphanedCommand(orphanAs(t, StatusExited, exited.Process.Pid, identity(t, exited.Process.Pid)))
+	time.Sleep(100 * time.Millisecond)
+	if sessionGone(exited.Process.Pid) {
+		t.Fatal("the session of a command that recorded its own exit was killed")
+	}
 }
 
 // contractAgent is one lifetime of an agent: a unit manager, the exec manager

@@ -169,8 +169,8 @@ func drainRecorder(t *testing.T, recorder *Recorder) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if len(recorder.ch) == 0 {
-			// The last event may still be mid-write; a short settle is enough
-			// because the writer holds no locks between rows.
+			// The last batch may still be mid-commit; a short settle is
+			// enough.
 			time.Sleep(20 * time.Millisecond)
 			return
 		}

@@ -1094,3 +1094,165 @@ func TestOriginHeadIsUnsetWhenTheDefaultBranchIsNotThere(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishedResetDiscardsTrackedChangesOnlyOnce(t *testing.T) {
+	o := newOrigin(t)
+	first := o.commit("README.md", "first\n")
+	target := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, sandboxconfig.Source{Slug: "primary", Target: target, RefName: "main", RefType: "branch"})
+	h.c.cfg.ResetStatePath = filepath.Join(t.TempDir(), "source-resets.json")
+	h.c.cfg.ResetOwner = "project/box"
+	source := sandboxconfig.RuntimeSource{Slug: "primary", Target: target, OriginURL: o.url, OriginToken: testToken, Commit: first}
+	if state := h.pass(t, document(1, source), "primary"); state.State != StateMaterialized {
+		t.Fatalf("materialize: %+v", state)
+	}
+
+	second := o.commit("README.md", "published\n")
+	reset := sandboxconfig.SourceReset{Revision: 1, Commit: second}
+	gitT(t, o.work, "push", o.bare, second+":"+reset.Ref())
+	track := filepath.Join(target, "README.md")
+	untracked := filepath.Join(target, "untracked.txt")
+	for path, data := range map[string]string{track: "tracked edit", untracked: "untracked text"} {
+		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := document(2, source)
+	doc.SourceResets = map[string]sandboxconfig.SourceReset{"primary": reset}
+	lock := filepath.Join(target, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state := h.pass(t, doc, "primary"); state.State != StateFailed {
+		t.Fatalf("reset with locked index: %+v", state)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		// The wrapper takes the lock after the agent has saved the fence,
+		// then runs real Git so the test exercises its lock diagnostic.
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := t.TempDir()
+		wrapper := "#!/bin/sh\nif [ \"$1\" = reset ] && [ \"$2\" = --hard ]; then : > .git/index.lock; fi\nexec " + ("'" + strings.ReplaceAll(git, "'", "'\"'\"'") + "'") + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(tools, "git"), []byte(wrapper), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := os.Getenv("PATH")
+		t.Setenv("PATH", tools+string(os.PathListSeparator)+path)
+		if state := h.pass(t, doc, "primary"); state.State != StateFailed {
+			t.Fatalf("reset rejected by Git: %+v", state)
+		}
+		t.Setenv("PATH", path)
+		if err := os.Remove(lock); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state := h.pass(t, doc, "primary"); state.State != StateMaterialized || state.Commit != second {
+		t.Fatalf("reset: %+v", state)
+	}
+	if got := h.c.AppliedResets()["primary"]; got != 1 {
+		t.Fatalf("applied revision = %d", got)
+	}
+	if content, err := os.ReadFile(track); err != nil || string(content) != "published\n" {
+		t.Fatalf("tracked file = %q, %v", content, err)
+	}
+	if content, err := os.ReadFile(untracked); err != nil || string(content) != "untracked text" {
+		t.Fatalf("untracked file = %q, %v", content, err)
+	}
+	if err := os.WriteFile(track, []byte("new edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc.Revision++
+	h.pass(t, doc, "primary")
+	if content, err := os.ReadFile(track); err != nil || string(content) != "new edit" {
+		t.Fatalf("retry affected a later edit: %q, %v", content, err)
+	}
+}
+
+func TestAmbiguousResetFailureKeepsTheFence(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell wrapper around Git")
+	}
+	o := newOrigin(t)
+	first := o.commit("README.md", "first\n")
+	target := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, sandboxconfig.Source{Slug: "primary", Target: target, RefName: "main", RefType: "branch"})
+	h.c.cfg.ResetStatePath = filepath.Join(t.TempDir(), "source-resets.json")
+	h.c.cfg.ResetOwner = "project/box"
+	source := sandboxconfig.RuntimeSource{Slug: "primary", Target: target, OriginURL: o.url, OriginToken: testToken, Commit: first}
+	if state := h.pass(t, document(1, source), "primary"); state.State != StateMaterialized {
+		t.Fatalf("materialize: %+v", state)
+	}
+
+	second := o.commit("README.md", "published\n")
+	reset := sandboxconfig.SourceReset{Revision: 1, Commit: second}
+	gitT(t, o.work, "push", o.bare, second+":"+reset.Ref())
+	doc := document(2, source)
+	doc.SourceResets = map[string]sandboxconfig.SourceReset{"primary": reset}
+
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git = "'" + strings.ReplaceAll(git, "'", "'\"'\"'") + "'"
+	tools := t.TempDir()
+	wrapper := `#!/bin/sh
+if [ "$1" = reset ] && [ "$2" = --hard ]; then
+    : > .git/index.lock
+    printf '%s\n' 'additional checkout failure' >&2
+fi
+exec ` + git + ` "$@"
+`
+	if err := os.WriteFile(filepath.Join(tools, "git"), []byte(wrapper), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+path)
+	if state := h.pass(t, doc, "primary"); state.State != StateFailed ||
+		!strings.Contains(state.Error, "additional checkout failure") ||
+		!strings.Contains(state.Error, "index.lock") {
+		t.Fatalf("reset with ambiguous Git failure: %+v", state)
+	}
+	t.Setenv("PATH", path)
+	if err := os.Remove(filepath.Join(target, ".git", "index.lock")); err != nil {
+		t.Fatal(err)
+	}
+
+	track := filepath.Join(target, "README.md")
+	if err := os.WriteFile(track, []byte("later edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The runtime document can advance without a fresh explicit reset.
+	doc.Revision++
+	if state := h.pass(t, doc, "primary"); state.State != StateFailed ||
+		!strings.Contains(state.Error, "an earlier reset was interrupted") {
+		t.Fatalf("retry of fenced reset: %+v", state)
+	}
+	if content, err := os.ReadFile(track); err != nil || string(content) != "later edit\n" {
+		t.Fatalf("retry affected a later edit: %q, %v", content, err)
+	}
+
+	reset.Revision++
+	gitT(t, o.work, "push", o.bare, second+":"+reset.Ref())
+	doc.Revision++
+	doc.SourceResets["primary"] = reset
+	if state := h.pass(t, doc, "primary"); state.State != StateMaterialized || state.Commit != second {
+		t.Fatalf("new reset revision: %+v", state)
+	}
+	if got := h.c.AppliedResets()["primary"]; got != reset.Revision {
+		t.Fatalf("applied reset revision = %d, want %d", got, reset.Revision)
+	}
+	if content, err := os.ReadFile(track); err != nil || string(content) != "published\n" {
+		t.Fatalf("new reset left tracked file = %q, %v", content, err)
+	}
+}

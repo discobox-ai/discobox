@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -15,6 +16,10 @@ func Authentication(authenticators ...Authenticator) func(http.Handler) http.Han
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if IsPublicPath(r.URL.Path) {
 				next.ServeHTTP(w, r)
+				return
+			}
+			if len(r.Header.Values(discobot.AssertionHeader)) > 0 && hasBearer(r) {
+				http.Error(w, "ambiguous workload credentials", http.StatusUnauthorized)
 				return
 			}
 			for _, authenticator := range authenticators {
@@ -29,6 +34,29 @@ func Authentication(authenticators ...Authenticator) func(http.Handler) http.Han
 				}
 			}
 			http.Error(w, "authentication required", http.StatusUnauthorized)
+		})
+	}
+}
+
+// HoldIrohPeerRequests serves each request an enrolled iroh peer was
+// authenticated as (IrohPeerAuthenticator) with a context its admission gate
+// ends once the peer is no longer authorized (IrohAdmission.Hold). That is
+// what ends an event stream, attach or tunnel the peer already has open when
+// it is revoked, rather than only refusing its next request. A request
+// another authenticator claimed is not the peer's access, and is served as
+// it is.
+func HoldIrohPeerRequests(admission IrohAdmission) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			principal, authenticated := PrincipalFromContext(r.Context())
+			peer, onIroh := irohPeerFromContext(r.Context())
+			if admission == nil || !authenticated || !onIroh || principal.IrohPeer != peer.String() {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ctx, release := admission.Hold(r.Context(), peer)
+			defer release()
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

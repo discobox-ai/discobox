@@ -4,6 +4,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/hostport"
 )
 
 // Host trust: the protocol's second verb (ADR 0149). An agent asks for a host
@@ -118,9 +120,12 @@ type TrustListResponse struct {
 }
 
 // TrustHost normalizes a host a trust is asked for or matched against:
-// lowercased, trimmed, with :443 filled in when no port is named. A trust
-// covers exactly one endpoint, so two spellings of it must be one string. It
-// returns "" for a value that names no host.
+// lowercased, trimmed, with :443 filled in when no port is named and the port
+// written as its number (hostport.Port: `0443` is 443, as it is dialed). A
+// trust covers exactly one endpoint, so two spellings of it must be one
+// string: the pool proxy keys its pins the same way, and refuses a trust
+// spelled any other. It returns "" for a value that names no host, or a port
+// that is not a number.
 func TrustHost(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = strings.TrimPrefix(value, "https://")
@@ -133,7 +138,8 @@ func TrustHost(value string) string {
 		// No port, or an IPv6 literal written without brackets.
 		host, port = strings.Trim(value, "[]"), "443"
 	}
-	if host == "" || port == "" {
+	port, ok := hostport.Port(port)
+	if host == "" || !ok {
 		return ""
 	}
 	return net.JoinHostPort(host, port)

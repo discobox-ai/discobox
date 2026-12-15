@@ -35,7 +35,8 @@ beside itself, so the digest covers them), each selected by `os`, `arch` and os-
 `ID`/`ID_LIKE`. On a booted box (`Runner.Booted`, systemd running: a box's
 boot and a snapshot's, never an image's build) an enabled unit is started, and
 a unit a step places a drop-in for, or a file names in `restart`, is restarted
-if it is running (`systemctl try-restart`), once, after the feature's steps,
+if it is running (`daemon-reload`, then `systemctl try-restart`), once, after
+the feature's steps,
 all in one call so systemd orders them (`Step.Restarts`): it read them as it started, and the
 box may have started it before the feature was provisioned — containerd and a
 socket-activated dockerd are up before the `docker` feature lays their drop-ins
@@ -73,8 +74,8 @@ features after an earlier one's, and what blocks is each feature's own
 `async`. A step that lays a binary the build made links it from the tree
 rather than copying it, so a new agent is a new file and no step applied
 again. A box with no trees has no features: `provision.json` lists none, and
-its tools are its image's. Opt-outs are the bootstrap's `features`
-(`sandbox.json`), which the client read from the repository's
+its tools are its image's. What is turned off, or on, is the bootstrap's
+`features` (`sandbox.json`), which the client read from the repository's
 `.discobox/settings.json`.
 
 Core's steps never lay the agent's own units: they boot a box before any
@@ -100,7 +101,9 @@ flowchart TD
   requires, is refused when turned off, naming both — unless its `adopt`
   check passes.
   Core (`provisionspec.Core`) is never off: the server refuses it in a
-  create's `features`, and a run refuses it outright.
+  create's `features`, and a run refuses it outright. A feature whose
+  `provision.yaml` says `optIn` (only an `async` one with `snapshot: false`
+  may) is off unless the box's `features` turn it on (`BootPlan`).
 - **Adopted.** `adopt` is checked by the agent, not a script: each command on
   `SystemPath`, run by every user, never in a home directory, never the
   agent's own personality or a placeholder; the version floor; the writable
@@ -134,7 +137,16 @@ flowchart TD
   what it cannot read, the lists (all but `lock`) and the binary caches
   built from them are removed for the step's own update to fetch whole (an
   apt-marked script runs its own `apt-get update`, as every bundled one
-  does). Any other failure is the step's own apt's to report.
+  does). Any other failure is the step's own apt's to report. When `configure
+  -a` fails (a stop mid-unpack left a package half-installed or needing
+  reinstalling, which only a reinstall repairs), apt repairs it: the lists are
+  updated once for the run, `apt-get install --fix-broken --no-remove
+  --reinstall` names each package selected `install` or `hold` that
+  dpkg-query shows `half-installed` or `reinstreq` (apt asked only to fix
+  what is broken fetches such a package but does not reinstall it; one cut
+  off mid-removal is not brought back; a repair that would remove a package
+  fails rather than lose it), and a second `configure -a` decides. Only its failure fails the
+  step; the update's or apt's is logged.
   Recovery failure fails the step without recording it. A
   `file` step with `merge: json` takes another across its read and its write,
   so features merging into one file in parallel keep each other's keys.
@@ -229,12 +241,65 @@ and is what the agent's gates and status report read. Terminals use
 `AwaitReady`; declared services use `AwaitFeatures`, waiting for either their
 named features or, by default, the full run, including async features. Status
 updates wake feature waiters without polling. A required feature's failure or
-explicit opt-out prevents launch; the default ignores opt-outs. Each feature's
-steps write to
-`/var/log/discobox/provision/<feature>.log`. `Tracker.Changes` moves when the
+explicit opt-out prevents launch; the default ignores opt-outs.
+`Tracker.Changes` moves when the
 document's state, its readiness or a feature's state does, never a step, and
 with a step's progress at most once per `ProgressSpacing` ([Progress](#progress)),
 and is what the agent's status wait holds the pool on.
+
+Each run is numbered (`Records.NextRun`, a counter beside the records), and
+the document carries the run and when it started. A boot is one run: its
+first wiring (`Runner.Wire`, which a boot runs more than once: its wire unit,
+the agent's start, the pass once its bundles are here) takes the number and
+marks it with the boot (`Records.markWired`); its later wirings and its
+provisioning go on in that run (`Records.takeWired`), while the mark's run is
+still the latest. A run taken since — a reprovision — leaves the mark stale,
+and the next pass takes a number of its own; where the boot cannot be named,
+each pass does. A feature carries its run, when it started and ended, and
+when its current step started
+([ADR 26-11-25-752](../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §§2, 6).
+A configuration does not start a run: it writes under the current one.
+
+## The log
+
+Each feature writes `/var/log/discobox/provision/<feature>.log`
+([ADR 26-11-25-752](../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md)).
+
+- **Stamped.** Every line is `TIME RUN STEP MARK text`: UTC to the
+  millisecond, the run, the step (`-` for none), and `|` stdout, `!` stderr
+  or `#` the agent's own line (`featurelog.go`). The prefix is written by the
+  agent, before the line's text, so a script cannot forge another step's,
+  run's or the agent's line. A feature's first line of a run is a `#` marker
+  saying why it ran (boot, reprovision, retry k/n, snapshot) and the boot.
+- **Where a step writes** is an `Output`: stdout, stderr and notes, kept
+  apart. A command's streams come through pipes of the agent's own
+  (`commandOutput`), so a daemon a script leaves holding its stdout does not
+  hold the step up: its output is waited for `drainWait` after the command
+  exits. Each command's streams are pinned to its step, so what such a
+  daemon writes later is still that step's line, while the log is open. The
+  agent is the pipe's reader: a daemon still writing to it when the agent
+  exits gets SIGPIPE ([REVIEW.md](REVIEW.md)). A partial line (a progress meter's
+  `\r`) is written after `partialWait` without more; a line past
+  `maxLogLine` is split (`lineCut`): after a space in its second half if it
+  has one, so a URL keeps to one piece for redaction where it fits, never
+  inside a UTF-8 character. Without a log directory a step's stdout and stderr
+  go to the agent's stderr, and its notes nowhere.
+- **Rotated between runs, never in one.** A log past `maxLogSize` (4 MiB), or
+  one written before lines were stamped, becomes `<feature>.log.1` as the run
+  opens it, replacing the older; a log the run has already written in (its
+  last line is the run's) is neither rotated nor marked again.
+- **Read back** by `LogReader` (`logread.go`): the older log then the
+  current, each item's last lines, merged in time order (ties by item), its
+  rotation followed by file identity, and only whole lines. Its memory is
+  bounded by the tail (at most `provisionspec.MaxLogTail`) and a chunk per
+  item: every line (tail 0) is merged as it is read, and one follow poll
+  (`Next`) reads at most `maxFollowRead` of each log. `Add` joins an item
+  to a follow, read from its run on. It redacts what it serves
+  (`RedactLine`: a URL's credential-like query and fragment values, its
+  password, and a token given as its user name), so a reader's copy can
+  differ from the file in the box. The
+  sandbox agent serves it on `GET …/provision/logs`
+  ([sandbox-agent/server](../server)).
 
 ## Progress
 

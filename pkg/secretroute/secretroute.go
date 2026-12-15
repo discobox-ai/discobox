@@ -1,44 +1,9 @@
-// Package secretroute answers where a secret may be sent (ADR 26-10-02-924,
-// ADR 26-10-27-880 §4): which of the routes a secret carries a request falls
-// on, if any, and whether that route refuses it.
-//
-// A route names hosts — exact names, `*.suffix` for the hosts strictly beneath
-// a suffix, or `*` alone for any host (ADR 26-10-27-939) — and, optionally,
-// the methods, the paths (segment globs) and the GraphQL operations or MCP
-// tools it allows, or the places in a JSON or URL-encoded form request body a
-// credential is swapped at (a body block, #1012, #1577; ADR 26-11-11-080 §9),
-// or the places in the
-// messages a client sends on the WebSocket connection it upgrades (a
-// WebSocket block, ADR 26-11-06-442). A list allows only what an open route
-// matches, and a blocked route refuses every request it matches, whatever
-// else the list allows (ADR 26-11-23-665): routes never rank against one
-// another. A blocked route is also what a route a judge used to read became,
-// so that removing the judge sent nothing on it unjudged. A credential is held to several lists at once — its
-// secret's, its binding's and each parent's — and every one must allow a
-// request.
-//
-// Matching is asymmetric on purpose, so a carve-out cannot be stepped around.
-// An open route matches a request only when every item of what it constrains
-// is readable and matches: every method the request names (its request line,
-// its method-override headers, `_method` in its URL, and on a POST `_method`
-// in a URL-encoded form, untyped or JSON body), every GraphQL operation and
-// root field, every MCP message. A blocked route matches when any one item
-// does, or when what it constrains cannot be read — a body past the capture
-// limit, in an encoding the proxy cannot decode, or one that does not parse.
-// One exception keeps large requests working, and it is "unreadable, never
-// unparsable": an open method route ignores a POST body that could not be
-// read at all when it is JSON, or multipart, so a `_method` hidden there is
-// caught only by a blocked method route. A form or untyped body that could
-// not be read, and any body read that does not parse, refuses an open
-// method route like every other unknown.
-//
-// The control plane normalizes the routes a person, an agent or a
-// harness image writes, and the pool proxy decides every request a secret is
-// swapped into against them. Both go through this package so the route a
-// person wrote is the route that is enforced.
+// Package secretroute determines where a credential may be sent.
+// Each required list must positively match every reading and placement of a request.
 package secretroute
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,8 +17,8 @@ import (
 // an absent part allows anything: no methods is any method, no paths is any
 // path, and no protocol block is any body. The one exception is a WebSocket
 // message: only a route with a WebSocket block names a place in one, so no
-// WebSocket block is no message place (ADR 26-11-06-442 §2). A blocked route
-// refuses every request it matches.
+// WebSocket block is no message place (ADR 26-11-06-442 §2). An explicit
+// empty Hosts field matches nowhere and represents a required empty list.
 type Route struct {
 	Hosts     []string   `json:"hosts"`
 	Methods   []string   `json:"methods,omitempty"`
@@ -62,7 +27,28 @@ type Route struct {
 	MCP       *MCP       `json:"mcp,omitempty"`
 	Body      *Body      `json:"body,omitempty"`
 	WebSocket *WebSocket `json:"websocket,omitempty"`
-	Blocked   bool       `json:"blocked,omitempty"`
+}
+
+// UnmarshalJSON rejects retired policy fields and unknown route attributes.
+func (r *Route) UnmarshalJSON(data []byte) error {
+	type route Route
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for name := range fields {
+		switch name {
+		case "hosts", "methods", "paths", "graphql", "mcp", "body", "websocket":
+		default:
+			return fmt.Errorf("unexpected route field %q", name)
+		}
+	}
+	var next route
+	if err := json.Unmarshal(data, &next); err != nil {
+		return err
+	}
+	*r = Route(next)
+	return nil
 }
 
 // Body holds a route to places in a request body: the credential is carried
@@ -71,7 +57,7 @@ type Route struct {
 // route for a credential in the headers, and a route without one is no route
 // for a credential in the body. An open body route allows a credential at a
 // place it names, and only as the whole of the value there — the JSON string
-// at a pointer, or the form field's value; a blocked one refuses it there.
+// at a pointer, or the form field's value.
 type Body struct {
 	// Places are RFC 6901 JSON pointers into a JSON body, such as
 	// "/api_key", and form fields of a URL-encoded form body, each
@@ -122,14 +108,9 @@ func (r Route) HostWide() bool {
 // AnyHost is the route host that covers every host (ADR 26-10-27-939).
 const AnyHost = "*"
 
-// BlockedSuffix marks a blocked route in the form a person types.
-const BlockedSuffix = "=blocked"
+// Syntax is the typed form of a credential route.
+const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]"
 
-// Syntax is the typed form of a route, as Parse reads it and Format writes it,
-// for help text and errors to show.
-const Syntax = "[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][" + BlockedSuffix + "]"
-
-// The GraphQL operation types a route may name.
 var graphqlOperations = []string{"query", "mutation", "subscription"}
 
 // Normalize is the one reading of a route: it validates every part, lower-cases
@@ -140,8 +121,12 @@ var graphqlOperations = []string{"query", "mutation", "subscription"}
 // and a body or WebSocket block names where a credential goes, not what a
 // request does.
 func Normalize(r Route) (Route, error) {
-	out := Route{Blocked: r.Blocked}
+	out := Route{}
 	if len(r.Hosts) == 0 {
+		if r.Hosts != nil && len(r.Methods) == 0 && len(r.Paths) == 0 &&
+			r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil {
+			return Route{Hosts: []string{}}, nil
+		}
 		return Route{}, fmt.Errorf("a route must name a host")
 	}
 	for _, host := range r.Hosts {
@@ -268,7 +253,7 @@ func normalizeMethod(method string) (string, error) {
 // normalizePath reads one path pattern: it starts with "/", loses a trailing
 // "/", and its segments are literal but for `*`, exactly one segment, and
 // `**`, any number of segments and only last. It holds no query, fragment,
-// space, "=" (the blocked suffix) or ",/" (the separator between paths).
+// space, "=" or ",/" (the separator between paths).
 func normalizePath(routePath string) (string, error) {
 	routePath = strings.TrimSpace(routePath)
 	if !strings.HasPrefix(routePath, "/") {
@@ -299,7 +284,7 @@ func normalizePath(routePath string) (string, error) {
 
 // validatePlace checks one body place. A form place is FormPlacePrefix and a
 // field name of at least one rune, with no space or control character, no
-// "=" (the blocked suffix and the form's own separator) and no "," (the
+// "=" and no "," (the
 // separator between places). Any other is an RFC 6901 JSON pointer to a
 // member or element, so it starts with "/", and every "~" in it is "~0" or
 // "~1". It holds no space or control character, no "=", and no ",/" or
@@ -365,7 +350,7 @@ func sortedSet(list []string) []string {
 
 // Parse reads a route as a person types it (Syntax):
 //
-//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]
+//	[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
 //
 // METHODS is an optional first word of upper-case methods joined by commas.
 // HOSTS is a comma list up to the first "/", and PATHS from it, several
@@ -376,29 +361,21 @@ func sortedSet(list []string) []string {
 // with "/", and form fields of a URL-encoded form body, each form:NAME. A
 // comma followed by anything else is part of the pointer before it. The ws= PLACES
 // are one JSON array of message places, {"at": POINTER, "when": {NAME:
-// SCALAR}}, read as one JSON value whatever whitespace is inside it. The `=blocked` suffix
-// on the whole text blocks the route. The route is normalized. Any other word
-// is refused: an "=" anywhere else is the use a route once carried, which
-// nothing reads any more.
+// SCALAR}}, read as one JSON value. The explicit empty route is [].
 func Parse(text string) (Route, error) {
 	text = strings.TrimSpace(text)
 	if meant, ok := urlTyped(text); ok {
 		return Route{}, fmt.Errorf("route %q: a route takes a host and path, not a URL: %q", text, meant)
 	}
 	if rest, ok := strings.CutSuffix(text, "blocked"); ok {
-		if rest, ok := strings.CutSuffix(strings.TrimSpace(rest), "="); ok {
-			route, err := parseOpen(rest)
-			if err == nil {
-				route.Blocked = true
-				return route, nil
+		if prefix, ok := strings.CutSuffix(strings.TrimSpace(rest), "="); ok {
+			if _, err := parseOpen(prefix); err == nil {
+				return Route{}, fmt.Errorf("route %q: blocked routes have been removed", text)
 			}
-			// A route whose last tool is named "blocked" reads as written:
-			// stripping the suffix left a bare `mcp`, which is not a route.
-			if again, againErr := parseOpen(text); againErr == nil {
-				return again, nil
-			}
-			return Route{}, fmt.Errorf("route %q: %w", text, err)
 		}
+	}
+	if text == "[]" {
+		return RefusingList()[0], nil
 	}
 	route, err := parseOpen(text)
 	if err != nil {
@@ -407,7 +384,7 @@ func Parse(text string) (Route, error) {
 	return route, nil
 }
 
-// parseOpen reads a route without its blocked suffix.
+// parseOpen reads a route naming at least one host.
 func parseOpen(text string) (Route, error) {
 	text, ws, err := cutWebSocket(text)
 	if err != nil {
@@ -608,6 +585,9 @@ func splitList(what, value string) ([]string, error) {
 
 // Format is a route as Parse reads it, canonical when the route is normalized.
 func Format(r Route) string {
+	if r.Hosts != nil && len(r.Hosts) == 0 {
+		return "[]"
+	}
 	var b strings.Builder
 	if len(r.Methods) > 0 {
 		b.WriteString(strings.Join(r.Methods, ","))
@@ -641,9 +621,6 @@ func Format(r Route) string {
 		b.WriteString(" ws=")
 		b.Write(marshalPlaces(r.WebSocket.Places))
 	}
-	if r.Blocked {
-		b.WriteString(BlockedSuffix)
-	}
 	return b.String()
 }
 
@@ -653,9 +630,9 @@ func Format(r Route) string {
 // a path was a prefix on whole segments, so p becomes p/**, and no path (or
 // "/") stays no path. A legacy path holding `*` was literal and would now be
 // a glob, so it is refused rather than widened.
-func FromLegacy(host, path string, blocked bool) (Route, error) {
+func FromLegacy(host, path string) (Route, error) {
 	host = hostscope.Normalize(host)
-	route := Route{Hosts: []string{host}, Blocked: blocked}
+	route := Route{Hosts: []string{host}}
 	if host != AnyHost {
 		if strings.Contains(host, "*") {
 			return Route{}, fmt.Errorf("legacy route host %q is not a host name", host)
@@ -686,7 +663,7 @@ func isURL(word string) bool {
 
 // urlTyped reports whether a typed route's host word is a URL, and if so the
 // route it meant: the typed text with only that word changed (urlRoute), so
-// its methods, its blocks and its =blocked all stand. A suggestion never
+// its methods and constraints stand. A suggestion never
 // allows more than what was typed.
 func urlTyped(text string) (string, bool) {
 	words := strings.Fields(text)
@@ -702,9 +679,8 @@ func urlTyped(text string) (string, bool) {
 
 // urlRoute is the route a URL typed in a route's place meant: its scheme
 // and any user and password removed, its query and fragment dropped, and its
-// host lower-cased. A =blocked the word ends in is kept.
+// host lower-cased.
 func urlRoute(url string) string {
-	url, blocked := strings.CutSuffix(url, BlockedSuffix)
 	_, rest, _ := strings.Cut(url, "://")
 	if i := strings.IndexAny(rest, "?#"); i >= 0 {
 		rest = rest[:i]
@@ -716,9 +692,6 @@ func urlRoute(url string) string {
 	if path != "" {
 		path = "/" + path
 	}
-	if blocked {
-		path += BlockedSuffix
-	}
 	return strings.ToLower(host) + path
 }
 
@@ -729,15 +702,12 @@ func hasControl(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) })
 }
 
-// OpenRouteHosts are the host patterns the open routes of a list name, in
+// RouteHosts are the host patterns the routes of a list name, in
 // order, each once: where a credential held to the list may be sent, as the
 // agent credentials protocol speaks of it.
-func OpenRouteHosts(routes []Route) []string {
+func RouteHosts(routes []Route) []string {
 	var out []string
 	for _, route := range routes {
-		if route.Blocked {
-			continue
-		}
 		for _, host := range route.Hosts {
 			if !slices.Contains(out, host) {
 				out = append(out, host)

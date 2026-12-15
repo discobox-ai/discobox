@@ -658,7 +658,7 @@ func TestWaitSaysAGrantIsTheValueItself(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit = %d, stderr %s", code, stderr)
 	}
-	for _, want := range []string{"AWS_KEY_FILE, the path of a file holding the value", "a person handed over the value itself: AWS_KEY_FILE holds the path of a file with it"} {
+	for _, want := range []string{"AWS_KEY_FILE, the path of a file holding the value", "the value itself was handed over: AWS_KEY_FILE holds the path of a file with it"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
 		}
@@ -709,7 +709,7 @@ func TestAGrantOfTheValueWithNoFileVariableSaysWhatToDoInstead(t *testing.T) {
 	if strings.Contains(stdout, "PG_FILE") {
 		t.Fatalf("a grant names PG_FILE, which env does not set for it:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "have the person restart the harness, or bind it to you in a file instead") {
+	if !strings.Contains(stdout, "have whoever granted it restart the harness, or bind it to you in a file instead") {
 		t.Fatalf("a grant with no file variable does not say what to do instead:\n%s", stdout)
 	}
 }

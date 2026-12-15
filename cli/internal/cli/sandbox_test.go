@@ -365,8 +365,8 @@ func TestTerminalInputEndDetachesOnlyWhenAsked(t *testing.T) {
 	for _, detach := range []bool{false, true} {
 		s := client.New(client.Options{Conn: &recordingConn{}, Stdin: bytes.NewReader(nil)})
 		err := copyTerminalInput(context.Background(), s, newDetachFilter("ctrl+a"), detach)
-		if got := errors.Is(err, errTerminalDetached); got != detach {
-			t.Fatalf("detachAtInputEnd=%t: copyTerminalInput = %v, want detached %t", detach, err, detach)
+		if got := errors.Is(err, errInputEnded); got != detach {
+			t.Fatalf("detachAtInputEnd=%t: copyTerminalInput = %v, want input ended %t", detach, err, detach)
 		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -446,12 +447,27 @@ type installResult struct {
 	version string
 }
 
+// terminalVars are what the installers read to decide how their output looks:
+// whether to color it, how many colors, whether to draw block characters and
+// arrows, and whether the mark fits. clean drops them, so a test names its
+// whole terminal and a discobox's COLORTERM=truecolor, a developer's LC_ALL, or
+// a narrow pane's COLUMNS cannot change it.
+// PowerShell also turns its own ANSI rendering off when NO_COLOR merely exists,
+// even empty.
+var terminalVars = []string{
+	"NO_COLOR", "CLICOLOR_FORCE", "FORCE_COLOR",
+	"TERM", "COLORTERM", "WT_SESSION",
+	"LANG", "LC_ALL", "LC_CTYPE",
+	"COLUMNS",
+}
+
 // clean is the environment with nothing an installer reads, so a developer's
-// own DISCOBOX_CHANNEL cannot decide a test.
+// own DISCOBOX_CHANNEL or terminal cannot decide a test.
 func clean() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "DISCOBOX_") {
+		name, _, _ := strings.Cut(kv, "=")
+		if !strings.HasPrefix(name, "DISCOBOX_") && !slices.Contains(terminalVars, name) {
 			env = append(env, kv)
 		}
 	}
@@ -906,7 +922,6 @@ const (
 
 func TestShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
 	requireShell(t)
-	t.Setenv("NO_COLOR", "")
 	s := newServer(t, ladder)
 	script := s.script(t, "v1.1.0", ShellName)
 
@@ -953,13 +968,30 @@ func TestShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
 	}
 }
 
-func TestPowerShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
-	// PowerShell disables ANSI rendering when NO_COLOR exists, even empty.
-	// Setenv registers restoration before removing it for the styled run.
+func TestShellStyleCasesIgnoreTheCallersTerminal(t *testing.T) {
+	requireShell(t)
 	t.Setenv("NO_COLOR", "")
-	if err := os.Unsetenv("NO_COLOR"); err != nil {
-		t.Fatal(err)
+	// What a discobox's own shell, or a developer's, hands the test process.
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("LC_ALL", "C")
+	t.Setenv("COLUMNS", "20")
+	s := newServer(t, ladder)
+	script := s.script(t, "v1.1.0", ShellName)
+
+	styled := runShell(t, s, script, styleEnv)
+	if !strings.Contains(styled.output, "→") {
+		t.Errorf("a UTF-8 terminal got no arrows; the caller's LC_ALL leaked in:\n%q", styled.output)
 	}
+	if !strings.Contains(styled.output, shadowPurple) {
+		t.Errorf("a terminal that shows everything got no mark; the caller's COLUMNS leaked in:\n%q", styled.output)
+	}
+	sixteen := runShell(t, s, script, []string{"CLICOLOR_FORCE=1", "TERM=xterm", "LANG=C.UTF-8"})
+	if strings.Contains(sixteen.output, markPurple) {
+		t.Errorf("a 16-color terminal was sent the mark; the caller's COLORTERM leaked in:\n%q", sixteen.output)
+	}
+}
+
+func TestPowerShellDrawsTheMarkOnlyWhereItShows(t *testing.T) {
 	for _, shell := range powerShells(t) {
 		t.Run(filepath.Base(shell), func(t *testing.T) {
 			s := newServer(t, ladder)
@@ -1476,6 +1508,79 @@ exec /bin/sh "$@"
 				false, []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "LD_LIBRARY_PATH=" + bin}, "")
 			if got.err != nil || got.version != "v1.1.0" {
 				t.Fatalf("PowerShell handoff: installed %q, err %v:\n%s", got.version, got.err, got.output)
+			}
+		})
+	}
+}
+
+// An Application Control block cannot happen off Windows, so this lifts
+// install.ps1's message for one out of the script and calls it with the
+// exception PowerShell raises, the policy state and the signature stubbed: it
+// is what decides whether turning Smart App Control off is the advice.
+func TestPowerShellSaysWhatBlockedTheBinary(t *testing.T) {
+	const prelude = `
+$ast = [System.Management.Automation.Language.Parser]::ParseInput($env:SCRIPT, [ref]$null, [ref]$null)
+$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-DiscoboxBlockedMessage' }, $true)
+. ([scriptblock]::Create($fn.Extent.Text))
+$release = 'v1.2.3'
+function Get-ItemProperty {
+    if ($env:SAC -ne 'on') { throw 'no such key' }
+    [pscustomobject]@{ VerifiedAndReputablePolicyState = 1 }
+}
+function Get-AuthenticodeSignature { [pscustomobject]@{ Status = $env:SIGNATURE } }
+$inner = if ($env:CODE) { [ComponentModel.Win32Exception]::new([int]$env:CODE) }
+$ex = [System.Management.Automation.ApplicationFailedException]::new($env:MESSAGE, $inner)
+$got = Get-DiscoboxBlockedMessage $ex 'discobox.exe'
+if ($got) { $got } else { '<none>' }
+`
+	const localized = "Das Programm discobox.exe konnte nicht ausgefuehrt werden"
+	for _, shell := range powerShells(t) {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			for name, tc := range map[string]struct {
+				code, message, sac, signature string
+				want, not                     []string
+			}{
+				"smart app control and unsigned": {
+					"4551", localized, "on", "NotSigned",
+					[]string{"Smart App Control blocked discobox.exe", "not code-signed", "turn Smart App Control off", "removed it again"}, nil,
+				},
+				"matched by its text without the code": {
+					"", "Program 'discobox.exe' failed to run: An Application Control policy has blocked this file", "on", "NotSigned",
+					[]string{"turn Smart App Control off"}, nil,
+				},
+				"signed, so another policy": {
+					"4551", localized, "on", "Valid",
+					[]string{"an Application Control policy on this machine", "administrator", "v1.2.3"}, []string{"turn Smart App Control off"},
+				},
+				"smart app control off": {
+					"4551", localized, "off", "NotSigned",
+					[]string{"an Application Control policy on this machine"}, []string{"turn Smart App Control off"},
+				},
+				"any other failure": {
+					"2", localized, "on", "NotSigned",
+					[]string{"<none>"}, nil,
+				},
+			} {
+				t.Run(name, func(t *testing.T) {
+					//nolint:gosec // A PowerShell this test found on PATH, running the installer's own function.
+					cmd := exec.CommandContext(t.Context(), shell, "-NoProfile", "-NonInteractive", "-Command", prelude)
+					cmd.Env = append(clean(), "SCRIPT="+string(powerShellScript), "CODE="+tc.code,
+						"MESSAGE="+tc.message, "SAC="+tc.sac, "SIGNATURE="+tc.signature)
+					out, err := cmd.CombinedOutput()
+					if err != nil {
+						t.Fatalf("%v:\n%s", err, out)
+					}
+					for _, want := range tc.want {
+						if !strings.Contains(string(out), want) {
+							t.Errorf("says %q, which lacks %q", out, want)
+						}
+					}
+					for _, not := range tc.not {
+						if strings.Contains(string(out), not) {
+							t.Errorf("says %q, which should not contain %q", out, not)
+						}
+					}
+				})
 			}
 		})
 	}

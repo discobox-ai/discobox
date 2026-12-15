@@ -155,6 +155,28 @@ flowchart LR
   sandbox's half on that sandbox's row; the pool's snapshots ride the
   pool-wide half, stored as reported and read by nothing on the server
   ([ADR 26-11-17-316](../../../../docs/adr/26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md) §4).
+  A sandbox entry's `models` is not stored with its resources
+  ([ADR 26-12-01-953](../../../../docs/adr/26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md)
+  §5): `store.RecordSandboxModelUsage` keeps the pool's latest running
+  total per series and model (`SandboxModelUsage`) and writes the sandbox's
+  `model_usage`, every series summed with the reported task, which the API
+  serves as `Sandbox.usage`. A report is its series' whole total, so a model
+  it no longer names leaves that series. A usage or plan write that fails
+  is logged and skipped: it never discards the report's resources, the
+  sandbox's or any later one's. A plan is taken, and a login named,
+  only for a secret delivered to the reporting sandbox (its `SandboxSecret`
+  rows, the sentinels its proxy can swap), checked by the store in each
+  write's transaction: a pool may not write another secret's figures, the
+  project's or not. Each reported plan lands on its
+  secret alone, newest observation winning (`store.RecordSecretPlan`), an
+  observation dated more than a minute ahead of the server's clock skipped,
+  since a pool sends its last one again each report and it would otherwise
+  win until that time came: it is
+  the account's, never a sandbox's. The sandbox's usage only names those
+  secrets (`planSecretIds`, the delivered ones), so a reader takes the
+  account's newest windows from each. A pool
+  whose `usageRoutes` declaration flips has its sandboxes' proxy policy
+  re-delivered (`MarkPoolProxyPolicyTx`), so their usage routes reach it.
   A state observation's `startedFrom` (§5) is stored in the client-facing
   `SandboxStartedFrom` shape, and one that omits it hands on nothing, so
   the recorded value stands. `ReconcilePool` (a manual reconcile
@@ -168,7 +190,9 @@ flowchart LR
   (`PoolBox`, through `PoolBoxes`, the assets service), agent token minting,
   the schedulable-pool
   placement gate, drift marks (`SchedulePoolReconciliation`, via
-  `MarkDirtyDrift`, so it never shortens a failure backoff), intent
+  `MarkDirtyDrift`, so it never shortens a failure backoff), the server
+  start's mark (`SchedulePoolStartupPass`, via `MarkDirty`: once a run it
+  cuts a backoff the last run left, keeping `attempts`; ADR 26-12-08-903), intent
   (`SubmitPoolDelete`, and `SchedulePoolRepair`: generation bump + mark, so
   schedulers can tell a pending retry from a settled failure;
   `MarkPoolTx`, a mark in the caller's transaction for a write that changes
@@ -220,15 +244,21 @@ flowchart LR
   (`loading_pool_image`), and a sandbox finds it there.
   The provider calls the reconciler's `begin` callback before replacing a runtime,
   which records `registering` and closes placement even if old heartbeats still
-  report ready. There is no background image reconciler or staging condition.
+  report ready. A pass whose box moved nothing because its last handover still
+  drains (`sandbox.ErrPoolSlotDraining`) reopens it (`reopenUnmoved`): the
+  agent that was serving still serves, so a registered pool left `registering`,
+  by this pass or one stopped mid-move, is put back to the state its agent's
+  reports give it (`deriveServingState`, the settle's own derivation). There is no background image reconciler or staging condition.
 
 ## Health is independent of runtime reconciliation
 
 The API's `health` is derived by `model.Pool.Health` at the point of use:
 `unknown` until a status report arrives in the current server run, `ready` or
-`not_ready` from a fresh report, and `offline` after 90s without one. Startup
+`not_ready` from a fresh report, and `offline` after 90s without one. A server
+starting with no other server live on the database (ADR 26-12-08-417 §4)
 stamps `HealthCheckStartedAt` on every pool before workers start, preserving
-registration, identity, lifecycle, and the previous observations. The startup
+registration, identity, lifecycle, and the previous observations; one joining
+running servers stamps nothing, since their observations still stand. The startup
 stamp gives a pool 90s to report before unknown becomes offline. New pools use
 their creation time for that deadline.
 
@@ -268,7 +298,15 @@ held-back upgrade from a stuck one. A box whose last handover's new agent
 never took over is no drain: discovm returns `sandbox.ErrPoolTakeOverStalled`
 under `ErrPoolConfigApply`, a recorded failure that replaces nothing. At startup, after `BeginPoolHealthChecks`, it
 fixes the pools to wait on: every present pool already registered, each
-pending until a pass reads it. Startup then marks every pool for a reconcile.
+pending until a pass reads it. Only a server that starts alone does: one
+joining running servers (ADR 26-12-08-417 §4) watches no pool, since which
+server reconciles a pool is the engine's choice, so a rolling upgrade of
+several servers does not wait for the pools. Startup then marks every pool for
+a reconcile, eligible at once even when its row is backing off from a failure
+the last run recorded, so a failing pool's error reaches health within
+seconds. Only that one pass: it keeps `attempts`, so a pool that fails it again
+waits its full backoff (up to `reconcile.DefaultBackoffMax`), which the drift
+scan does not cut.
 A watched pool is upgraded once `ReconciledAt` is at or after its
 `HealthCheckStartedAt`, with no `ErrorMessage` and its generation observed;
 its provider did not keep the previous box in that pass; and its agent has
@@ -298,6 +336,25 @@ resolve or apply (ADR 26-10-24-953 §5) and the pass still settles cleanly, so
 it says so with `sandbox.ReportBoxKept`; the reconciler hands that to the
 watch with the settle's time, and a later settle supersedes it. These records
 are in memory only, as the run they describe is.
+
+## A kept box is counted on the pool
+
+The pool's `ApplyFailure` is the run of passes that kept its box
+([ADR 26-12-08-241](../../../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)):
+since when, how many, the latest reason (bounded), since when its latest
+stretch of failures has been the host's (`HostSince`,
+`sandbox.ErrPoolHostFilesystem`; nil while the latest is not), and the last
+repair while it stood. The reconciler writes it with whatever write its pass ends with
+(`keptBoxFailure`): a pass that kept the box adds to it, settled or failed;
+a settle that kept nothing clears it, and so does a settle whose repair
+provisioned the box anew; a failed pass that kept nothing leaves it.
+
+It is never the pool's `ErrorMessage`, which says a reconcile failed and is
+read so (the upgrade watch, a create's expired wait): a pass that kept the
+box settled. The pool stays `active` and in placement: it runs what it last
+provisioned, and only its agent says whether it takes sandboxes. Clients
+show the record itself. One that is the host's is a host failure, and is
+repaired (below).
 
 A pool deleted, or on a removed provider instance or one whose type this
 server cannot build (`convergedProvider`, which the reconciler decides the
@@ -419,7 +476,10 @@ body route without them, and none that names nothing else; and whether it
 takes each grant's binding and revision (`sentinelGrantMarks`,
 `Pool.SentinelGrantMarks`, ADR 26-12-04-514 §2), without which its sandboxes
 are sent grants unmarked and its broker reports a grant as the control plane
-answers it.
+answers it; and whether it enforces a route's methods strictly
+(`sentinelStrictMethods`, `Pool.SentinelStrictMethods`, ADR 26-12-08-015),
+without which `poolRouteLists` drops POST from each method-scoped route, and
+upgrade redelivers the sentinels of such pools once.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
@@ -447,11 +507,9 @@ writes in the same way (`PoolReconciler.settle`).
 
 The kind is the pool's alone: a harness names none (ADR 26-11-01-122), so a
 sandbox is whatever kind of box its pool runs, and placement checks no kind.
-The one thing refused for it is an import onto a pool that runs anything but
-OCI images — an archive holds a container's tree — with a
-`*platform.NotOCIError` naming the pool's kind
-(`poolruntime.Provider.ImportTree`, and `sandboxes.refuseMachinePool` before
-the tree is read).
+An import takes a pool of either kind: a machine pool places a container's
+tree in the machine its create makes (ADR 26-12-08-382 §1). Only a pool that
+has declared no kind is refused one (`poolruntime.Provider.ImportTree`).
 
 ## Who owns which status field
 
@@ -460,15 +518,17 @@ field its owner saves by more than one path names each:
 
 | Fields | Owner | Written by |
 | --- | --- | --- |
-| `HealthCheckStartedAt` | server startup | `Store.BeginPoolHealthChecks`, before workers/listeners |
+| `HealthCheckStartedAt` | the start of a server with no other live | `Store.BeginPoolHealthChecks`, before workers/listeners |
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
-| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
+| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SentinelStrictMethods`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
 | `Ready`, `Schedulable`, `HealthConditions`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
+| `HostMemoryPressure` | the server's host memory watch | `Service.WatchHostMemory` through `Store.RecordHostMemoryPressure`, on every pool whose provider declares `PoolVMOnServerHost` (see [The machine under a local pool VM](#the-machine-under-a-local-pool-vm)) |
 | `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), the pass may end waiting on a machine it just made, or a repair's count must outlive a pass that dies part way (a disco-vm repair, ADR 26-12-01-848 §1) |
+| `ApplyFailure` | reconciler | `PoolReconciler`, with the write its pass ends with (`UpdatePoolWithGeneration`, which the intent writer leaves out); a repair stamps `RepairedAt` before `begin` (ADR 26-12-08-241) |
 | `LastRestart`, and each stopped box's `PoolRestart` | reconciler, after a repair that stopped the boxes | `Store.RecordPoolRestart`, a narrow write; `UpdatePoolWithGeneration` and the intent writer leave the column out, and a box's record is cleared only by the state report that sees it running (ADR 26-12-02-200 §§2–3) |
 
 Health answers "can this host take work right now"; `State`/`ErrorMessage` are
@@ -503,6 +563,32 @@ Two rules follow from it:
   state forward. The create reconcile converges the generation before the agent
   registers, so a drift re-check that preserved `State` would strand a
   registered pool in `registering`.
+
+## The machine under a local pool VM
+
+A pool whose provider runs its VM on the server's own machine (vz, libkrun,
+wslc: `ProviderDefinition.PoolVMOnServerHost`) can stall when that machine
+runs out of memory, and the pool agent, inside the guest, can't see it. The
+server reads the machine itself (ADR 26-12-02-595):
+
+```mermaid
+flowchart LR
+    probe["hostmemory.Watch<br/>every 10 s, per-OS rule"] -->|"first reading, on change,<br/>once a minute"| record["Store.RecordHostMemoryPressure"]
+    record --> pools[("every local pool's<br/>hostMemoryPressure")]
+    pools --> reads["pool and sandbox reads"]
+    reads --> ls["ls: a stderr warning per pool"]
+    reads --> console["console: the machine row"]
+```
+
+- `server/internal/hostmemory` judges each OS by its own measure and holds a
+  raised warning until a minute after the last critical reading. Swap in use
+  never raises it by itself.
+- The first report writes whatever it reads, so a warning a previous server
+  process left behind clears within one reading of start.
+- It is the person's machine, not the pool's room, so a discobox's read of
+  its pool leaves it out (`sandboxPoolView`).
+- `Engine.RepairPool` names it in the log line of a VM restart for a Docker
+  daemon that does not answer.
 
 ## Explicit start authorization
 
@@ -556,6 +642,16 @@ There are two cases:
   A `disk` condition that is `low` is a hold, not a failure, and is never
   repaired: a restart frees no space. Such a pool already takes no new sandbox,
   since it reports itself unschedulable.
+- **Its apply says so.** With no such condition, `Pool.HostFailure` is the
+  pool's `ApplyFailure` with a `HostSince`: its filesystem refused the box's
+  own tree on every apply since then
+  ([ADR 26-12-08-241](../../../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)
+  §§3–4). It is the server's own evidence, for an agent too old to check its
+  host, which the read-only root keeps from being upgraded. Its bound runs
+  from the later of its `HostSince` and its `RepairedAt`, and
+  `HealthCheckStartedAt`, never the run's `Since` (a run that failed
+  otherwise first has not failed on the host as long) nor `StateChangedAt`: every failed apply closes
+  and reopens placement, which moves it.
 
 A plain `ErrPoolNotReachable` (a provider that doesn't answer, a container
 still coming up, a machine this pass started that is still booting) is

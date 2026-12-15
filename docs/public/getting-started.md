@@ -27,6 +27,16 @@ On Windows 11, run this in PowerShell:
 irm https://discobox.ai/install.ps1 | iex
 ```
 
+Windows 11's Smart App Control blocks a program that is neither code-signed
+nor already known to Microsoft. If it blocks `discobox.exe`, the installer says
+so and removes the file again. For a build that is not code-signed, the way to
+run it is to turn Smart App Control off in Windows Security > App & browser
+control > Smart App Control settings, then run the installer again. That turns
+it off for every program on the machine, and on some Windows builds it can't be
+turned back on without reinstalling Windows. If the installer says an
+Application Control policy blocked it instead, your organisation's policy is
+the cause: ask its administrator to allow Discobox.
+
 Some network resolvers block newly registered domains. If `discobox.ai` does
 not resolve on your network, use Homebrew, which downloads from GitHub. Or
 fetch the same stable installer from the GitHub release:
@@ -109,8 +119,9 @@ Replace `TAG` with the tag of the release you meant to install, taken from
 GitHub rather than from the file you are checking, which could name any tag.
 The newest stable release's is
 `gh release view --repo discobox-ai/discobox --json tagName --jq .tagName`. A
-release republished by hand is signed from `main` rather than its tag: if its
-tag finds no attestation, check it with `--source-ref refs/heads/main`.
+release republished by hand is signed from its tag too. Before that, one was
+signed from `main`: if a release's tag finds no attestation, check it with
+`--source-ref refs/heads/main`.
 
 To check a binary you already have, such as one installed by Homebrew or an
 installer:

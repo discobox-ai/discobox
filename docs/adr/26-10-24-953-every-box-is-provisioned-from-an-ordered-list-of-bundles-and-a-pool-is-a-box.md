@@ -3,7 +3,9 @@
 - **Status**: Accepted (its deferral of a pool that turns its features off
   superseded by [26-10-27-767](26-10-27-767-a-machine-pool-runs-what-every-pool-runs.md);
   §§2–4's pool `apply` fetching its bundles from the asset routes superseded by
-  [26-10-30-875](26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md))
+  [26-10-30-875](26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md);
+  §5 amended by [26-12-08-241](26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md): a kept box is counted and shown on the pool,
+  and one kept because its host refused the box's tree is repaired)
 - **Narrowed by**: [26-11-11-963](26-11-11-963-one-vm-provider-type-every-pool-runs-a-linux-pool-agent-in-a-machine-its-driver-makes.md) — §2, for a pool machine's network fenced first
 - **Date**: 2026-10-24
 - **Supersedes**:

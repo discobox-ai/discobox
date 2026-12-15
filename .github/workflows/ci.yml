@@ -3,7 +3,7 @@
 # and runs the same way in a terminal.
 name: CI
 
-# Runners are Depot's. The sizes below match what the GitHub-hosted equivalents
+# Runners are Depot's, but for `rex`. The sizes below match what the GitHub-hosted equivalents
 # gave us (4 CPU / 16 GB) rather than Depot's 2-CPU default; raise the suffix to
 # -8 or -16 to trade money for wall-clock. Windows is -4: -8 was 165s against
 # 223s on -4 with Depot Cache warm, but bills twice the rate, so -4 costs about
@@ -76,8 +76,9 @@ jobs:
     outputs:
       code: ${{ steps.changes.outputs.code }}
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          persist-credentials: false
           # The merge commit and its parents: HEAD^1 is the base branch.
           fetch-depth: 2
       - id: changes
@@ -93,7 +94,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:docs
@@ -106,7 +109,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:check
@@ -117,7 +122,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:test
@@ -132,10 +139,29 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: test:server-container
+
+  # The server's tests that need a real PostgreSQL: the move of a SQLite
+  # database into one (ADR 26-12-09-704 §7), which fails when a schema change
+  # adds a table or column it cannot carry, and the row-lock races. The
+  # target starts its own PostgreSQL in Docker, as it does in a terminal.
+  test-postgres:
+    needs: changes
+    if: *code-check
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/task
+        with:
+          target: test:postgres
 
   # Every module's tests under the race detector, so a data race fails CI
   # rather than waiting for someone to run -race by hand (#26 and #27 were
@@ -147,10 +173,30 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: test:race
+
+  # The live Rex conformance tests, against the rex a box's rex feature
+  # installs: the newest release, unpinned (ADR 26-12-08-817 §8), so this job
+  # is also where a rex release that breaks Discobox shows.
+  # GitHub-hosted, not Depot's: it runs rex's unpinned installer as root, and
+  # root on a Depot runner can write the Go cache other jobs trust.
+  rex:
+    needs: changes
+    if: *code-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/task
+        with:
+          target: ci:rex
 
   codex-trust:
     needs: changes
@@ -158,7 +204,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: test:codex-trust
@@ -169,11 +217,13 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:ux-smoke
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()
         with:
           name: ux-smoke
@@ -191,7 +241,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: test:image-reclaim
@@ -202,7 +254,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: verify
@@ -216,7 +270,9 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: release:build
@@ -236,7 +292,9 @@ jobs:
     runs-on: depot-macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:darwin
@@ -250,7 +308,9 @@ jobs:
     runs-on: depot-macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:test:darwin
@@ -266,7 +326,9 @@ jobs:
     runs-on: depot-windows-2025-4
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/task
         with:
           target: ci:test

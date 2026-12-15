@@ -243,6 +243,7 @@ func useMachineRoots(t *testing.T, b *booter) *[]string {
 		dataMountPath, cacheMountPath = savedData, savedCache
 		machineWiredPath, machineDataWiredFile, machineDataVolume, machineMountsPath = savedWired, savedDataWired, savedVolume, savedMounts
 	})
+	useMachineName(t, dir)
 	dataMountPath, cacheMountPath = filepath.Join(dir, "data"), filepath.Join(dir, "cache")
 	machineWiredPath, machineDataWiredFile = filepath.Join(dir, "run", "machine-wired"), filepath.Join(dir, "data-wired")
 	machineMountsPath = filepath.Join(dir, "run", "machine-mounts.json")

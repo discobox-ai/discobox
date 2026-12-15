@@ -551,6 +551,12 @@ func (d *Driver) AcquirePoolAgentClient(_ context.Context, poolID string) (*tran
 	return transport.NewHTTPClientLeaseWithBaseURL(client, "http://pool.local", nil), nil
 }
 
+// AcquirePoolAgentChannelClient is AcquirePoolAgentClient's lease, which does
+// not wait for the agent to be ready.
+func (d *Driver) AcquirePoolAgentChannelClient(ctx context.Context, poolID string) (*transport.HTTPClientLease, error) {
+	return d.AcquirePoolAgentClient(ctx, poolID)
+}
+
 // PoolLogs reads the guest's serial console, which the launcher appends to a
 // file in the pool's runtime directory.
 //

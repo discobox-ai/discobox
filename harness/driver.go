@@ -10,6 +10,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 )
 
 const (
@@ -36,12 +37,11 @@ const (
 	// (ADR 0027): the shell reports what it could not find and hands back a
 	// live prompt, so a wrong guess costs a line of output, not the terminal.
 	//
-	// Being typed is also why the prompt reaches the wrapper as words rather
-	// than as one argument: the shell splits the line before the wrapper runs.
-	// Rejoining everything after the flags with single spaces, and handing the
-	// agent that one string, is the wrapper's half of the convention — an
-	// agent CLI reads its prompt as a single positional and would otherwise
-	// see only the first word.
+	// Nothing follows it on the typed line but ResumeFlag: the box's prompt
+	// is a file the agent writes and names in DISCOBOX_PROMPT_FILE, which a
+	// wrapper reads with discobox-harness-prompt (ADR 26-12-01-209). An
+	// argument is capped at 128 KiB, and a prompt is whatever a person
+	// pasted.
 	RunCommand = "discobox-harness-run"
 
 	// ResumeFlag marks a relaunch — a terminal returning after its sandbox
@@ -73,6 +73,11 @@ type Image struct {
 	// restricted discobox on it, and never restrict anything themselves
 	// (ADR 26-10-01-032 §3).
 	EgressHosts []string `json:"egressHosts,omitempty"`
+	// Usage is where the harness's model traffic carries a provider's usage,
+	// and in which format (ADR 26-12-01-953 §3): the routes on which the pool
+	// proxy reads what each response consumed. A harness that declares none
+	// shows no tokens.
+	Usage []modelusage.Route `json:"usage,omitempty"`
 	// Hooks is what the image's own hook wiring publishes (ADR 26-12-01-879
 	// §1). nil is undeclared — a bundle from before the field, or one
 	// Discobox did not build — and `wait --until` checks nothing against it.
@@ -165,8 +170,8 @@ func (f *File) UnmarshalJSON(data []byte) error {
 // request.
 //
 // Routes are where the harness itself sends this credential (ADR
-// 26-10-02-924, ADR 26-10-27-880 §4): a request carrying it must fall on an
-// open one and on no blocked one (ADR 26-11-23-665). A route declared in
+// 26-10-02-924, ADR 26-10-27-880 §4): a request carrying it must fall on
+// one; routes only allow (ADR 26-12-08-015). A route declared in
 // the shape before host patterns reads as it was meant (harnesscapture.Route).
 // Saving a harness change writes them onto the secret it creates; they are the
 // image's alone, and a save cannot add to them or change them.

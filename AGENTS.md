@@ -47,6 +47,8 @@
   `discobox-docker-image-watch` (local sandbox base image, and agent, pool,
   platform and harness bundle, rebuild watcher), `discobox-dev-lock` (one `task dev` loop per checkout),
   `discobox-dev-server` (the `task dev` run step that keeps the server's output in its log),
+  `discobox-dev-ha` (`task dev:ha`'s HA manager: PostgreSQL, two or three servers
+  behind the local socket, and their rolling restart on a rebuild),
   `discobox-gzip` (portable file compression for the build),
   `discobox-server-manifest` (the server manifest a release CLI is linked with),
   `discobox-installers` (stamps the install scripts a release uploads with that
@@ -60,7 +62,8 @@
   `discobox-adr-index` (the ADR index, printed from `docs/adr`'s files, and the
   check that each ADR has the heading and Status line it reads, a heading ID
   matching its file name and unique, and no dead relative links).
-- `scripts`: shell and Node helpers the Taskfile and hooks run.
+- `scripts`: shell and Node helpers the Taskfile and hooks run, and
+  `scripts/ubuntu-apt`, the apt setup every Ubuntu image stage runs.
 - `.agents/skills` (`.claude/skills` links to it): this repository's own skills
   (`add-harness`, `release`, `verify-recipes`). The shared SDLC skills
   (`commit`, `develop`, `deliver-issue`, `triage-issue`, `orchestrate-issues`,
@@ -79,6 +82,12 @@
   consumer.
 - `test`: Bats integration tests, the test-only harness stub image, and terminal performance tests.
 - `DESIGN.md` / `REVIEW.md`: package-local design and review notes. Read the closest files in the current package and its parents before making design-sensitive changes.
+
+## Shared Libraries
+
+Reuse `github.com/discobox-ai/x` packages when applicable instead of writing
+local equivalents (`go get github.com/discobox-ai/x@main`). If a generic
+helper would be useful beyond discobox, it belongs in `x`, not here.
 
 ## Git Workflow
 
@@ -128,6 +137,11 @@ reported failure names code you have already fixed, run
 `go tool task rerun-hooks` and check again. The hooks are this repository's;
 what runs them is the `discobox-hooks` tool from `discobox-ai/hooks`,
 declared in the root `go.mod`.
+
+`go tool task dev:ha` runs two or three servers on one PostgreSQL (in Docker)
+behind the local socket, and restarts them one at a time on a rebuild, so the
+API stays up through it; see `server/DESIGN.md` "Several Servers on One
+Database".
 
 `go tool task dev:pprof` profiles the running dev server (`DISCOBOX_PPROF_LISTEN=off
 go tool task dev` turns its listener off); see `server/DESIGN.md` "Runtime

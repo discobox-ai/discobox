@@ -91,7 +91,7 @@ func TestPoolProviderTeardownThePoolDoesNotAnswerInTimeIsThePoolNotReachable(t *
 			t.Parallel()
 			runtimeProvider, abandoned := newHangingRuntimeProvider(t, "project-1", "pool-1", tc.route)
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -116,7 +116,7 @@ func TestPoolProviderTeardownThePoolDoesNotAnswerInTimeIsThePoolNotReachable(t *
 func TestPoolProviderTeardownCanceledByItsCallerIsNotTheDeadline(t *testing.T) {
 	runtimeProvider, _ := newHangingRuntimeProvider(t, "project-1", "pool-1", "/archive")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
@@ -178,7 +178,7 @@ func testUnansweredTeardownsDoNotStarveANewSandbox(t *testing.T, route string, t
 	shortCallDeadline(t)
 	runtimeProvider, _ := newHangingRuntimeProvider(t, "project-1", "pool-1", route)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	r := &tearingDownReconciler{
 		provider: provider,
 		teardown: teardown,

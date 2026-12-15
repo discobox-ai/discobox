@@ -138,6 +138,34 @@ Tables show PARENT; JSON preserves the creator beside it.
 provisioning watcher as attach. Canceling ends the request and the watcher;
 the status row is cleared before terminal output begins.
 
+## Provisioning log
+
+`provision DISCOBOX` (`provision.go`) reads the sandbox agent's provisioning
+log stream (`.../agent/provision/logs`, server-sent events: a `status`, then
+`line`s) with raw HTTP and `pkg/sse`, since the generated client buffers the
+body ([ADR 26-11-25-752](../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §7).
+It lists the items, and prints lines when asked for (`-f`, `--item`, `--tail`,
+`--run`), escaped (`sandboxcreate.ProvisionLogText`). A discobox that cannot
+serve it (not running, or older) lists what it last posted and says why. A
+follow ends only when its reader stops: the agent pings a quiet one, so a
+stream that ends, or reads nothing for `sse.QuietAfter` (`idleReader`, its
+clock stopped while a line is handled, so a pager not scrolled is not
+quiet), was cut, and is an error (`-f` exits non-zero). Unlike `events` it
+does not reconnect: the log has no cursor to resume from.
+
+The provisioning watcher of `run`, `attach`, `exec` and the console
+(`watchProvisioning`) follows the same stream once the record shows a wait
+on provisioning, and on a terminal draws `sandboxcreate.ProvisionWait`'s rows
+under its line (`statusLine.setDetail`, as many as the terminal's height
+allows): the items readiness waits for and the last lines of those running.
+Each row is cut to the terminal's cells as it is drawn, and a terminal of
+unknown width gets no rows: a row that wraps cannot be erased. A blocking
+item's failure is printed with its last lines, in lines that stay. Readiness
+fails at once while the follow polls, so `exec` and `attach` join the watch
+before clearing the line, and on an error tell each failed blocking item the
+follow had not (`tellProvisionFailure`, reading that item's tail) ahead of
+the error. Off a terminal the line alone is written, as before.
+
 ## Serving the API to a local program
 
 `admin api serve` (`api_serve.go`, ADR 26-11-17-264) puts every server's API
@@ -277,3 +305,23 @@ read one figure: `runtime.resources.storage.totalBytes`, the pool agent's last
 sweep of what the box alone holds (ADR 26-11-14-896 §1). Shared cache and
 images stay pool figures (ADR 0071 §5). Unmeasured is `-` (`ls`) or `·`
 (console), never `0B`; a stopped box keeps its figure.
+
+## Model tokens per box
+
+`ls`'s TOKENS and TASK columns, the console's `tokens` cell and banner read
+one object: `Sandbox.usage` (`SandboxModelUsage`, decoded as the generated
+type), the server's sum of what each pool's proxy counted (ADR 26-12-01-953
+§§5–7). A figure is every token processed — fresh
+input, cache reads and writes, output — in decimal units, followed in `ls`
+by the share that were cache reads: `41.2M (93% cached)` (`formatTokens`).
+TASK is since the box's latest send. Nothing counted is `-` (`ls`) or `·`
+(console), never `0`. `-o json` carries `usage` whole. They are tokens, not
+money.
+
+`secret ls`'s and `secret get`'s PLAN USAGE are the plan
+windows the newest response that spent the secret reported, with their age
+(`secretPlanColumn`): the account's, never divided among boxes.
+`admin audit http`'s TOKENS column and `audit get`'s `tokens` and
+`responses` fields show each record's own tokens, or its state while it has
+none (`pending`, `none`, `unavailable`, or `connection` for a WebSocket
+connection's own row, whose responses are listed under it).

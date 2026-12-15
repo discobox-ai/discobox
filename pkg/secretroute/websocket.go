@@ -281,7 +281,7 @@ func WebSocketCandidate(grants []Grant, now time.Time, req Request) bool {
 		}
 		for _, routes := range grant.Lists {
 			for _, route := range routes {
-				if route.Blocked || route.WebSocket == nil {
+				if route.WebSocket == nil {
 					continue
 				}
 				if _, ok := hostScore(route.Hosts, host); !ok {

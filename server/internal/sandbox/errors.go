@@ -65,6 +65,13 @@ var (
 	// 26-12-01-798 §§1–2).
 	ErrPoolHostUnresponsive = errors.New("the pool's host is up but does not answer")
 
+	// ErrPoolHostFilesystem marks a failure to place a pool box's own tree
+	// into it on a filesystem that refuses the write, read-only or failing
+	// with I/O errors: the host's failure, not its bundles'. A pool whose
+	// in-place apply keeps failing so is repaired, as one whose agent
+	// reports its host failed is (ADR 26-12-08-241 §§3–4).
+	ErrPoolHostFilesystem = errors.New("the pool's host refuses writes to its box")
+
 	// ErrPoolEdgeRefused is a call to a pool's agent that an edge in front
 	// of it (a driver whose URLs answer only a credential) refused, the
 	// server's credential with it, before the agent saw it. Like an agent
@@ -95,6 +102,14 @@ var (
 	// when it is reconciled, so it is a condition of an upgrade in progress,
 	// not an answer about the request.
 	ErrPoolAgentUnsupported = errors.New("the pool agent does not support this operation")
+
+	// ErrSnapshotPending indicates the pool did not make the sandbox because
+	// its own egress restricts it and the snapshot of its plan, which holds
+	// the features it must not provision under that restriction, is not
+	// built yet. It is a wait, not a failure: nothing was changed, and the
+	// create is asked again until the pool has the snapshot or says the
+	// sandbox starts from the base after all. See SnapshotPendingError.
+	ErrSnapshotPending = errors.New("the sandbox is waiting for its pool to build its snapshot")
 
 	// ErrNoSandboxCapacity indicates no provider capacity is available for sandbox placement.
 	ErrNoSandboxCapacity = errors.New("no sandbox capacity")
@@ -131,6 +146,17 @@ var (
 	// shell to be on.
 	ErrPoolConsoleUnsupported = errors.New("this backend has no pool host console to open")
 
+	// ErrPoolConsoleNoAgent is an interactive console asked of a pool host
+	// that has no discobox agent to make its terminal (ADR 26-12-11-469 §4):
+	// the provisioning that places it never ran, or never finished. A command
+	// run without a terminal does not need the agent, and still runs there;
+	// one run on a terminal (-t) is refused as a shell is.
+	ErrPoolConsoleNoAgent = errors.New("the interactive console needs the discobox agent on the pool's host, and it is not there (the pool was never provisioned, or its provisioning did not finish); a command run without a terminal (no -t) still runs without it")
+
+	// ErrPoolConsoleAgentTooOld is an interactive console asked of a pool host
+	// whose agent predates the console's terminal helper.
+	ErrPoolConsoleAgentTooOld = errors.New("the discobox agent on the pool's host is older than this server and has no interactive console until the pool takes this server's agent; a command run without a terminal (no -t) still runs meanwhile")
+
 	// ErrDriverKeyRefused is a pool asking for its provider's key in the
 	// place of a sentinel when it is not given it (ADR 26-11-11-080 §9):
 	// its host holds no sentinel for the key, not that one, or the driver
@@ -157,6 +183,21 @@ func (e *PoolFailure) Error() string {
 }
 
 func (e *PoolFailure) Unwrap() error { return ErrNoSandboxCapacity }
+
+// PoolComingBack is a create whose wait on its pool ran out while the pool, one
+// that has served before, was away: its agent being handed over, its box
+// re-applied, the server that drives it restarted. Its intent is durable and
+// the pool still holds its runtime, so the caller retries the create rather
+// than settling it failed, for as long as it is willing to wait (#2281). Err
+// is the wait's own account, which the create settles with once that is
+// over; the error reads as it does.
+type PoolComingBack struct {
+	PoolID string
+	Err    error
+}
+
+func (e *PoolComingBack) Error() string { return e.Err.Error() }
+func (e *PoolComingBack) Unwrap() error { return e.Err }
 
 // PoolUnschedulable is a pool whose agent, ready, takes no new sandboxes for
 // the health conditions it reports (ADR 26-11-26-003 §4): a nearly full disk,
@@ -189,6 +230,21 @@ func (e *ImageUnavailableError) Error() string {
 }
 
 func (e *ImageUnavailableError) Is(target error) bool { return target == ErrImageUnavailable }
+
+// SnapshotPendingError is ErrSnapshotPending with why the pool waits, which is
+// what a person watching the sandbox start reads.
+type SnapshotPendingError struct {
+	Reason string
+}
+
+func (e *SnapshotPendingError) Error() string {
+	if e.Reason == "" {
+		return ErrSnapshotPending.Error()
+	}
+	return ErrSnapshotPending.Error() + ": " + e.Reason
+}
+
+func (e *SnapshotPendingError) Is(target error) bool { return target == ErrSnapshotPending }
 
 // ErrPoolConfigApply is a retryable configuration failure that must not replace a running pool.
 var ErrPoolConfigApply = errors.New("pool configuration apply failed")

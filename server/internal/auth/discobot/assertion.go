@@ -89,6 +89,9 @@ func Verify(publicKey ed25519.PublicKey, token string) (Claims, error) {
 		return Claims{}, errors.New("the assertion has no ID")
 	}
 	claims := Claims{UserID: strings.TrimSpace(subject), ID: jti}
+	if strings.HasPrefix(claims.UserID, "oidc:") {
+		return Claims{}, fmt.Errorf("asserted user ID uses the workload namespace")
+	}
 	// The name and project are optional claims; a present one must be a string.
 	if err := optionalString(parsed, "name", &claims.Name); err != nil {
 		return Claims{}, err

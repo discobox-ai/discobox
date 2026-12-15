@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/x/id"
 
@@ -34,6 +36,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
 	poolbundle "github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/childproc"
+	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/poolunits"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
@@ -232,6 +235,9 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = active.Release() }()
+	if err := proxyagent.UpgradeStoredPolicies(root, bootstrap.ProjectID, bootstrap.PoolID); err != nil {
+		return fmt.Errorf("upgrade stored proxy policies: %w", err)
+	}
 	// The agent's own profiling listener, on a pool that asked for one (ADR
 	// 26-11-24-418 §2), held by the active agent alone: its address and token
 	// file are fixed, so an agent taking over binds them only once this one
@@ -285,6 +291,9 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// 26-10-23-551 §3), opened before the first report: the pool's status is
 	// its driver's.
 	status := dockerPoolStatus()
+	// The pool's Git cache, made before the first report: the runtime uses
+	// it, and every report says whether it keeps its refs packed.
+	gitCache := gitcache.New(root.PoolGitCache(bootstrap.ProjectID, bootstrap.PoolID))
 	var machines *engine.Engine
 	var sandboxEdge *poolEdge
 	if runtimeKind == RuntimeMachine {
@@ -325,7 +334,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 				return err
 			}
 		}
-		if err := startStatusReporter(loops, logger, root, bootstrap, identity, client, status, filesystemUsage, statusReportInterval); err != nil {
+		if err := startStatusReporter(loops, logger, root, bootstrap, identity, client, status, gitCache, filesystemUsage, statusReportInterval); err != nil {
 			return err
 		}
 		startResolveTokenRefresher(loops, logger, root, bootstrap, identity)
@@ -364,11 +373,11 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	}
 	var runtime sandboxruntime.Runtime
 	if machines != nil {
-		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, sandboxEdge, identity.PrivateKey, assets, client, audit); err != nil {
+		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, sandboxEdge, identity.PrivateKey, assets, client, audit, gitCache); err != nil {
 			return err
 		}
 	} else {
-		docker, err := newDockerSandboxRuntime(root, bootstrap, hop, identity.PrivateKey, assets, client, audit)
+		docker, err := newDockerSandboxRuntime(root, bootstrap, hop, identity.PrivateKey, assets, client, audit, gitCache)
 		if err != nil {
 			return err
 		}
@@ -397,12 +406,15 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 // is why the runtime is built only once the key is known to be this pool's.
 // Its asset cache is where the agent layer it places in a delivered sandbox
 // comes from.
-func newDockerSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger) (*sandboxruntime.DockerSandboxRuntime, error) {
+func newDockerSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger, gitCache *gitcache.Store) (*sandboxruntime.DockerSandboxRuntime, error) {
 	idleTimeout, err := sandboxruntime.ConfiguredSandboxIdleTimeout()
 	if err != nil {
 		return nil, err
 	}
 	return sandboxruntime.NewDockerSandboxRuntime(sandboxruntime.DockerSandboxRuntimeConfig{
+		GetRuntimeIntent: func(ctx context.Context, id string, known int64) (sandboxconfig.PublishedSandboxRuntime, error) {
+			return client.GetRuntimeIntent(ctx, bootstrap.ProjectID, bootstrap.PoolID, identityKey, id, known)
+		},
 		CompleteSuspend: func(ctx context.Context, id, requestID string, epoch int64) error {
 			return client.CompleteSuspend(ctx, bootstrap.ProjectID, bootstrap.PoolID, identityKey, id, requestID, epoch)
 		},
@@ -423,6 +435,7 @@ func newDockerSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop,
 		SandboxBaseImage:      os.Getenv(sandboxruntime.EnvSandboxBaseImage),
 		AgentLayers:           assets,
 		Audit:                 audit,
+		GitCache:              gitCache,
 		DedicatedDaemon:       bootstrap.DedicatedDaemon,
 	})
 }
@@ -498,8 +511,10 @@ func dockerPoolStatus() poolStatus {
 // the pool is unschedulable and degraded, and the server repairs it. A
 // nearly full disk holds the pool: unschedulable until space is freed, and
 // not degraded, since nothing is broken. Either way the pool stays ready, so
-// the boxes already on it can still be reached.
-func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, client StatusClient, status poolStatus, measureDisk func(path string) (FilesystemUsage, bool), interval time.Duration) error {
+// the boxes already on it can still be reached. A third, `gitCache`, says
+// whether gitCache keeps its refs packed: a cache that keeps failing to is
+// impaired, which is reported and holds nothing (ADR 26-12-10-928).
+func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, client StatusClient, status poolStatus, gitCache *gitcache.Store, measureDisk func(path string) (FilesystemUsage, bool), interval time.Duration) error {
 	conditions := map[string]any{
 		"agent": map[string]any{
 			"version": "dev",
@@ -534,7 +549,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 		// A pool whose capacity is its host's runs its boxes as containers
 		// here, so their trees are on this disk.
 		diskCondition, diskFigures := diskCondition(usage, measured, status.hostCapacity)
-		healthConditions := health.observe(now, hostCondition, diskCondition)
+		healthConditions := health.observe(now, hostCondition, diskCondition, gitCacheCondition(gitCache.PackFailures()))
 		reported := maps.Clone(conditions)
 		if status.sandboxEdge != nil {
 			if edge := status.sandboxEdge.condition(); edge != nil {
@@ -554,29 +569,31 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			cpus, memory = availableCPUVCPUs(), availableMemoryBytes()
 		}
 		return client.UpdatePoolStatus(ctx, StatusRequest{
-			ControlPlaneURL:      bootstrap.ControlPlaneURL,
-			ProjectID:            bootstrap.ProjectID,
-			PoolID:               bootstrap.PoolID,
-			PrivateKey:           identity.PrivateKey,
-			Platform:             bootstrap.HostedPlatform(),
-			ImageKind:            status.imageKind,
-			SentinelGrants:       true,
-			SentinelGenerations:  true,
-			SentinelBodyPlaces:   true,
-			SourceDefaultBranch:  true,
-			PoolSyncListAge:      true,
-			SentinelWebSocket:    true,
-			SentinelFormPlaces:   true,
-			SecretMetadata:       true,
-			WakeStarts:           true,
-			SentinelGrantMarks:   true,
-			FirstReport:          first,
-			Ready:                true,
-			Schedulable:          status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
-			Degraded:             !hostCondition.Healthy(),
-			HealthConditions:     healthConditions,
-			AvailableCPUVCPUs:    cpus,
-			AvailableMemoryBytes: memory,
+			ControlPlaneURL:       bootstrap.ControlPlaneURL,
+			ProjectID:             bootstrap.ProjectID,
+			PoolID:                bootstrap.PoolID,
+			PrivateKey:            identity.PrivateKey,
+			Platform:              bootstrap.HostedPlatform(),
+			ImageKind:             status.imageKind,
+			SentinelGrants:        true,
+			SentinelGenerations:   true,
+			SentinelBodyPlaces:    true,
+			SourceDefaultBranch:   true,
+			PoolSyncListAge:       true,
+			UsageRoutes:           true,
+			SentinelWebSocket:     true,
+			SentinelFormPlaces:    true,
+			SentinelStrictMethods: true,
+			SecretMetadata:        true,
+			WakeStarts:            true,
+			SentinelGrantMarks:    true,
+			FirstReport:           first,
+			Ready:                 true,
+			Schedulable:           status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
+			Degraded:              !hostCondition.Healthy(),
+			HealthConditions:      healthConditions,
+			AvailableCPUVCPUs:     cpus,
+			AvailableMemoryBytes:  memory,
 			// The space an unprivileged writer can still use, for display:
 			// nothing places against it (ADR 0029 §2), and the disk check
 			// above reads its own measurement. What the pool holds, broken
@@ -811,7 +828,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 			// collected rather than polling every sandbox a second time, so it
 			// only runs where the poller does (ADR 0071 resource accounting §2).
 			if resourceClient, ok := reporter.(PoolResourceClient); ok {
-				startPoolResourceReporter(ctx, logger, root, bootstrap, identity, runtime, poller, resourceClient)
+				startPoolResourceReporter(ctx, logger, root, bootstrap, identity, runtime, poller, resourceClient, audit)
 			}
 		}
 	}
@@ -1113,7 +1130,7 @@ func sandboxStartedFrom(from *sandboxruntime.StartedFrom) *SandboxStartedFrom {
 	case from == nil:
 		return nil
 	case from.Snapshot == "":
-		return &SandboxStartedFrom{From: "base"}
+		return &SandboxStartedFrom{From: "base", Reason: from.Reason}
 	default:
 		return &SandboxStartedFrom{From: "snapshot", Snapshot: from.Snapshot}
 	}

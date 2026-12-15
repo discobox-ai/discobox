@@ -29,7 +29,7 @@ runs:
   steps:
     - name: Install Nix
       if: runner.os == 'Linux'
-      uses: cachix/install-nix-action@v31.11.1
+      uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
       with:
         extra_nix_config: |
           experimental-features = nix-command flakes
@@ -40,7 +40,7 @@ runs:
     # reason above.
     - name: Install Go
       if: runner.os != 'Linux'
-      uses: actions/setup-go@v7.0.0
+      uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
       with:
         go-version-file: go.mod
         cache: false
@@ -64,9 +64,10 @@ runs:
     # Only for a pull request or a push to a branch. Go trusts whatever the
     # cache returns for a key, and a pull request's code can write that cache,
     # so every other run turns it off for the rest of the job and compiles from
-    # scratch: a tag's release binaries, images, VM guest and kernel, and a
-    # release dispatched by hand, which runs off a branch. Choosing by event,
-    # not by which job publishes, keeps a trigger added later off it too.
+    # scratch: a tag's release binaries, images, VM guest and kernel, whether
+    # the tag was pushed or its release dispatched by hand, and a main build,
+    # whose run's ref is main. Choosing by event, not by ref or by which job
+    # publishes, keeps a trigger added later off it too.
     #
     # golangci-lint reads its own GOLANGCI_LINT_CACHEPROG, which Depot's Linux
     # runner sets too; the step names it when it is there.
@@ -76,6 +77,7 @@ runs:
         SHARED: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
         FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        HOSTED: ${{ runner.environment == 'github-hosted' }}
       run: |
         if [ "$RUNNER_OS" != Linux ]; then go=go; else go='nix develop -c go'; fi
         if [ "$SHARED" != true ]; then
@@ -105,6 +107,8 @@ runs:
           else
             echo "golangci-lint's cache is local to this job."
           fi
+        elif [ "$HOSTED" = true ]; then
+          echo "A GitHub-hosted runner has no Depot Cache, so Go builds from a cold cache. A job runs on one to keep away from that cache."
         elif [ "$FORK" = true ]; then
           echo "A pull request from the fork $HEAD_REPO: Depot gives a fork's run no cache, so Go builds from a cold cache. That is expected, not a runner fault."
         else

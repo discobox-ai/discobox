@@ -212,6 +212,10 @@ func (b *booter) provisionMachine(logger *slog.Logger, manifest string, when mac
 	if bootstrap.SandboxID == "" {
 		return fmt.Errorf("bootstrap %s names no sandbox", manifest)
 	}
+	// Named at every wiring, a sandbox already provisioned too: its machine
+	// may have booted on its base's name, or been made from another's
+	// snapshot. A failure is only logged (nameMachine).
+	nameMachine(logger, bootstrap.SandboxID)
 	records := provision.Records{Dir: recordsDir}
 	if records.Sandbox() != bootstrap.SandboxID && provisionedFor(legacyProvisionedPath) == bootstrap.SandboxID {
 		// A disk provisioned before the records were kept says so with the

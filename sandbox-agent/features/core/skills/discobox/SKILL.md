@@ -70,7 +70,10 @@ jq '.features | map_values({state, how, step, progress, log, reason, error})' /r
 ```
 
 - `state` is `pending`, `provisioning`, `ready`, `failed` or `off`. `log` is
-  the feature's log; read it when one failed.
+  the feature's log; read it when one failed. Each line starts with when it
+  was written (UTC), the provisioning run, the step (`-` for none), and `|`
+  for its output, `!` for its errors or `#` for discobox's own note; the log
+  of the run before a large one is `<log>.1`.
 - `progress`, while a feature provisions, is how far its step has got: what
   the step says it is doing (`detail`, with `done`/`total` bytes or a
   `percent`), and what the whole box has `received` since the step started,
@@ -84,9 +87,10 @@ jq '.features | map_values({state, how, step, progress, log, reason, error})' /r
   failed again.
 - A command of a feature still installing is a placeholder: run it and it says
   so on stderr, waits, then runs the real one. You need not wait first.
-- **`off` was the project's choice**, in its `.discobox/settings.json`
-  `features`. Do not install that tool by hand to get around it; say it is
-  off, and let the user turn it on.
+- **`off` is not yours to change.** Either the project turned it off in its
+  `.discobox/settings.json` `features`, or it is one that stays off until
+  that file turns it on; the feature's reason says which. Do not install that
+  tool by hand to get around it; say it is off, and let the user turn it on.
 - A tool the file does not list came with the box's image, and is there.
 
 ## What you cannot reach
@@ -120,8 +124,10 @@ To get a credential you were not given, use the **discobox-access** skill.
 to a pool proxy under this box's own mTLS identity. Every request is recorded —
 method, destination, headers, bodies — and retained after the box is deleted.
 
-`403 blocked by proxy` is a policy decision, not a network fault. Do not retry
-it or route around it; report what was blocked.
+A 403 whose message (a JSON body, `{"message": "blocked by proxy: …"}`) starts
+`blocked by proxy` is a policy decision, not a network fault: the message says
+what was refused and why. Do not retry it or route around it; report what was
+blocked.
 
 `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `PIP_CERT`
 already point at the MITM CA. A TLS verification failure means a tool with its
@@ -273,13 +279,13 @@ the change is written into this same file.
 }
 ```
 
-- `name` — what the box is called: one line, at most 128 bytes. The NAME the
-  user's `discobox ls` and window show is `title: doing` — what the box is
-  called, then what you are doing while you work. When `name` is set it is
-  that title, and your session's title is not shown. This is how you rename
-  the box when asked to; a session title (`/rename` and the like) changes
-  nothing while a name is set. Leave it out, or empty, and your session's title
-  is the title.
+- `name` — what the box is called: one line, at most 128 bytes. It is the
+  NAME the user's `discobox ls` shows, and what you are doing while you work
+  is shown beside it, in its own ACTIVITY column, never in the name. When `name`
+  is set your session's title is not shown. This is how you rename the box
+  when asked to; a session title (`/rename` and the like) changes nothing
+  while a name is set. Leave it out, or empty, and your session's title is the
+  name.
 - `description` — what the box is for. The listing shows its first line, so
   make that line stand on its own; more lines are for detail.
 - `tags` — key to value. An empty value makes a plain label (`"wip": ""`).
@@ -614,7 +620,9 @@ may run commands and login shells (`discobox exec`), copy files both ways
 what you last sent, and exits 1 saying why when the agent reports an error or
 its harness ends with a failure) and read their logs (`admin terminal logs`); start, stop, and restart them (`discobox
 start`, `stop`, `restart`); repair and upgrade them (`admin box repair`,
-`upgrade`), and run their failed provisioning again (`admin box reprovision`); archive them once their work is done (`discobox rm`), which keeps
+`upgrade`), and run their failed provisioning again (`admin box reprovision`), after
+reading what it provisions and why one failed (`discobox provision`, `-f` to
+follow its log); archive them once their work is done (`discobox rm`), which keeps
 their data for the project's retention so a person can still bring one back;
 list, start, stop, and restart their services and read their logs
 (`admin service`); reach their ports over HTTP, at

@@ -19,7 +19,7 @@ func TestApprovalScopesKeepLiveCeilingsAndHistoricalConsent(t *testing.T) {
 			ctx := testPrincipalContext()
 			svc, st := newAgentCredentialService(t)
 			secret := createBearerSecret(ctx, t, svc)
-			secret.Routes = []model.SecretRoute{{Hosts: []string{"api.github.com", "github.com"}}, {Hosts: []string{"api.github.com"}, Paths: []string{"/blocked"}, Blocked: true}}
+			secret.Routes = []model.SecretRoute{{Hosts: []string{"api.github.com", "github.com"}, Paths: []string{"/one", "/two", "/three", "/other"}}}
 			if err := st.UpdateSecret(ctx, secret); err != nil {
 				t.Fatal(err)
 			}
@@ -137,13 +137,13 @@ func TestWiderScopeStaysUnderParentDelegation(t *testing.T) {
 			ctx := testPrincipalContext()
 			svc, st := newAgentCredentialService(t)
 			secret := createBearerSecret(ctx, t, svc)
-			parent := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: leadID, Delegate: true, Routes: []model.SecretRoute{{Hosts: []string{"github.com"}, Methods: []string{"GET"}}, {Hosts: []string{"github.com"}, Paths: []string{"/private"}, Blocked: true}}})
+			parent := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: leadID, Delegate: true, Routes: []model.SecretRoute{{Hosts: []string{"github.com"}, Methods: []string{"GET"}, Paths: []string{"/public/**"}}}})
 			end := time.Now().Add(time.Hour)
 			parent.ExpiresAt = &end
 			if err := st.UpdateSecretBinding(ctx, parent, store.BindingChange{Actor: "user-1"}); err != nil {
 				t.Fatal(err)
 			}
-			req, err := svc.CreateSandboxCredentialRequest(ctx, testPoolID, services.CreateSandboxCredentialRequestBody{SandboxId: testSandboxID, Name: "github", EnvVar: api.NewOptString("GH_TOKEN"), Routes: []string{"GET github.com", "github.com/private=blocked"}})
+			req, err := svc.CreateSandboxCredentialRequest(ctx, testPoolID, services.CreateSandboxCredentialRequestBody{SandboxId: testSandboxID, Name: "github", EnvVar: api.NewOptString("GH_TOKEN"), Routes: []string{"GET github.com/public/**"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,8 +186,8 @@ func TestRequestedHostsPreservePatternsAndExcludeBlockedOnlyHosts(t *testing.T) 
 		routes []string
 		want   []string
 	}{
-		{[]string{"GET api.github.com/one", "POST *.example.com/mcp mcp=read*", "denied.example.com=blocked"}, []string{"api.github.com", "*.example.com"}},
-		{[]string{"denied.example.com=blocked"}, nil},
+		{[]string{"GET api.github.com/one", "POST *.example.com/mcp mcp=read*", "[]"}, []string{"api.github.com", "*.example.com"}},
+		{[]string{"[]"}, nil},
 	} {
 		req, err := svc.CreateSandboxCredentialRequest(ctx, testPoolID, services.CreateSandboxCredentialRequestBody{SandboxId: testSandboxID, Name: "github", EnvVar: api.NewOptString("GH_TOKEN"), Routes: tc.routes})
 		if err != nil {

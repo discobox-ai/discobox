@@ -1,20 +1,24 @@
 package cli
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/agentsummary"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
@@ -27,7 +31,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/internal/hostid"
 	"github.com/discobox-ai/discobox/internal/originkey"
-	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/discobox/pkg/tools"
@@ -76,6 +80,11 @@ bundle's defaults. A discobox whose harness changed its settings or signed in
 shows a green band; saving that change shares it with every discobox on the
 harness.
 
+In a terminal that resumes programs (OSC 7577), the console tells it the
+command that opens it again, with the server, project and leader chosen for
+this one and never a credential, so restarting that terminal brings the console back.
+Quitting takes it back.
+
 The window takes the whole terminal while it is up, and puts back what was on
 screen when it exits. Press F1 for the keys, and Ctrl-C to quit once no
 discobox terminal is up.`,
@@ -85,7 +94,7 @@ discobox terminal is up.`,
   DISCOBOX_LEADER=b discobox console`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.runConsole(cmd, leaderFlag)
+			return a.runConsole(cmd, leaderFlag, a.consoleResumeArgv(cmd, leaderFlag))
 		},
 	}
 	cmd.Flags().StringVarP(&leaderFlag, "leader", "l", "",
@@ -102,12 +111,19 @@ discobox terminal is up.`,
 // leaderFlag is --leader, empty when it was not given: the environment's leader
 // is already resolved on the App, and only an explicit flag displaces it.
 //
+// resume is the command that opens this window again, told to a terminal
+// that resumes programs (OSC 7577, programresume.go), or nil for a window
+// that is not resumed: `run`'s, which would make another discobox, and
+// `configure`'s. A window opened on one box that becomes the whole console
+// tells the terminal the console's instead. Leaving the window takes it back;
+// a window ended by a signal, or by its terminal going away, leaves it.
+//
 // The window needs a terminal on stdin and stdout. Without one (a script, CI,
 // `ssh host discobox console`) it refuses plainly, before asking the server
 // anything, rather than leaving Bubble Tea to try /dev/tty and fail with its
 // own error. `run` and `attach` check this themselves and fall back to their
 // byte stream, so only `console` and `configure` ever reach this refusal.
-func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.Option) error {
+func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, resumeArgv []string, options ...tui.Option) error {
 	if !canOpenWindow(cmd) {
 		return fmt.Errorf("%s needs a terminal on stdin and stdout", cmd.CommandPath())
 	}
@@ -134,7 +150,12 @@ func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.O
 	// What the command line named, which a folder with no saved filters opens
 	// narrowed to (tui.Session.ServerChosen).
 	ds.serverChosen = cmd.Flags().Changed("server")
-	options = append([]tui.Option{tui.WithLeader(leaderKey)}, options...)
+	resume := a.programResume(cmd.OutOrStdout())
+	consoleArgv := a.consoleResumeArgv(cmd, leaderFlag)
+	options = append([]tui.Option{
+		tui.WithLeader(leaderKey),
+		tui.WithConsoleResume(func() string { return resume.sequence(consoleArgv) }),
+	}, options...)
 
 	// Read the once-per-project harness explainer state before the first listing.
 	project, err := a.getProject(cmd.Context(), client, projectID)
@@ -154,12 +175,27 @@ func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.O
 	// saves the terminal's state as it finds it, and a crash before this
 	// point leaves nothing to put back.
 	guard := startConsoleGuard()
+	terminated, stopWatching := resume.watchTerminate()
+	resume.report(resumeArgv)
 	made, err := tui.Run(cmd.Context(), ds, options...)
+	stopWatching()
+	resume.settleWindow(err, terminated())
 	guard.Release()
 	if made != nil {
 		reportRunSandbox(cmd.ErrOrStderr(), made.ID, made.Name)
 	}
 	return err
+}
+
+// settleWindow clears what the window reported once it has closed with err,
+// when the person closed it. A window terminated (SIGTERM, which it turns into
+// a quit like the person's own), killed or interrupted keeps the record: that
+// is the terminal or the system ending it, not the person.
+func (r *programResume) settleWindow(err error, terminated bool) {
+	if terminated || errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted) {
+		return
+	}
+	r.clear()
 }
 
 // canOpenWindow reports whether this invocation can put a full-screen window
@@ -774,7 +810,14 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 	if err != nil {
 		return nil, err
 	}
-	sandboxes = sortedByRecency(sandboxes, func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt })
+	// Newest first, ties by ID. Not sortedByRecency, whose stable sort keeps
+	// the input's order for ties: a beat read from what the event stream keeps
+	// (sandboxFollow) arrives in map order, and the API's times are whole
+	// seconds, so boxes created in the same second would swap rows from beat
+	// to beat, and a whole listing and a followed beat would disagree.
+	sandboxes = slices.SortedFunc(slices.Values(sandboxes), func(a, b apimodel.Sandbox) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	// This machine's identity, resolved once for the listing rather than per
 	// row: it is what decides whether a discobox's origin is this window's to
 	// push into. A machine that cannot resolve one pushes nothing (pushable).
@@ -784,6 +827,7 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 		out = append(out, toTUISandbox(sb, hostID))
 	}
 	d.refreshHarnessChanges(ctx, out, read)
+	d.attachLoginPlans(ctx, out, read)
 	return out, nil
 }
 
@@ -791,11 +835,18 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 // read from the server just now: nil when all of them were. With no stream
 // to follow that is every time; with one, it is the boxes the stream marked
 // and the focus, or a whole listing when one is due (ADR 26-12-03-793 §2).
+//
+// A whole listing is a summary one, which carries no box's agent report; the
+// focus's detail is read beside it, so the box somebody is reading keeps its
+// title, ports and program text (ADR 26-12-07-683 §2).
 func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimodel.Sandbox, map[string]bool, error) {
 	f := d.follow
 	if f == nil {
 		sandboxes, err := d.listSandboxes(ctx)
-		return sandboxes, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		return d.withFocusDetail(ctx, sandboxes, focus), nil, nil
 	}
 	whole, ids := f.read(time.Now(), focus)
 	if whole {
@@ -805,6 +856,7 @@ func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimod
 			f.failed(true, nil)
 			return nil, nil, err
 		}
+		sandboxes = d.withFocusDetail(ctx, sandboxes, focus)
 		f.listed(sandboxes, at)
 		return sandboxes, nil, nil
 	}
@@ -821,10 +873,34 @@ func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimod
 	return f.sandboxes(), read, nil
 }
 
+// withFocusDetail is a whole listing with the focus's row replaced by its
+// detail, read with the single-sandbox GET. One read, of one box, whatever
+// the listing's size: a row nobody has focused keeps its summary. A row that
+// already carries its agent report, from a server older than summary
+// listings, needs no read. A read that fails keeps the summary row, which is
+// still a row to draw, and the next poll asks again.
+func (d *apiDataSource) withFocusDetail(ctx context.Context, sandboxes []apimodel.Sandbox, focus string) []apimodel.Sandbox {
+	if focus == "" {
+		return sandboxes
+	}
+	i := slices.IndexFunc(sandboxes, func(sb apimodel.Sandbox) bool { return sb.ID == focus })
+	if i < 0 || sandboxes[i].Runtime.AgentStatus.IsSet() {
+		return sandboxes
+	}
+	sb, err := d.readSandbox(ctx, focus)
+	if err != nil || sb == nil {
+		return sandboxes
+	}
+	sandboxes[i] = *sb
+	return sandboxes
+}
+
 // listSandboxes is one whole listing of the project, each record taken as the
-// server's confirmation of what it says (CleanupConfirmedSources).
+// server's confirmation of what it says (CleanupConfirmedSources). It is a
+// summary listing: a row's agent report is the focus's to read
+// (withFocusDetail), and a server older than the view serves it anyway.
 func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, error) {
-	res, err := d.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: d.projectID})
+	res, err := d.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: d.projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return nil, err
 	}
@@ -839,6 +915,25 @@ func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, 
 		}
 	}
 	return sandboxes, nil
+}
+
+// Detail is one box read with its whole agent report, from the server the
+// window lists it on, on the listing's leash.
+func (d *apiDataSource) Detail(ctx context.Context, box tui.ListFocus) (tui.Sandbox, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	source, err := d.on(ctx, box.Server)
+	if err != nil {
+		return tui.Sandbox{}, false, err
+	}
+	sb, err := source.readSandbox(ctx, box.ID)
+	if err != nil || sb == nil {
+		return tui.Sandbox{}, false, err
+	}
+	hostID, _ := hostid.Get()
+	row := toTUISandbox(*sb, hostID)
+	row.Server = box.Server
+	return row, true, nil
 }
 
 // readSandbox is one box as the server has it now, nil when it has it no
@@ -859,6 +954,124 @@ func (d *apiDataSource) readSandbox(ctx context.Context, id string) (*apimodel.S
 		return nil, err
 	}
 	return sb, nil
+}
+
+// attachLoginPlans adds to each discobox the plan windows of its logins, as
+// their secrets hold them: the account's newest, whichever discobox's response
+// reported them. Only when a row names a login.
+//
+// read is the boxes this listing read from the server, nil when it read them
+// all. A whole listing reads every secret in one listing. A followed beat
+// reads only the logins of the rows it read, a secret each, as
+// refreshHarnessChanges reads their harness changes (one deadline, a few at
+// a time), and every other login keeps the plan last read for it. Nothing
+// marks a box when its usage is reported (usage is not on the event stream),
+// so a login only boxes out of focus spend lags as their other unmarked
+// fields do, until the next whole listing (relistEvery). A read that fails
+// leaves what was kept, or, with none kept, the plans out this beat.
+func (d *apiDataSource) attachLoginPlans(ctx context.Context, sandboxes []tui.Sandbox, read map[string]bool) {
+	if !slices.ContainsFunc(sandboxes, func(sb tui.Sandbox) bool { return len(sb.Tokens.LoginIDs) > 0 }) {
+		return
+	}
+	var plans map[string]tui.SecretPlan
+	switch {
+	case read == nil || d.follow == nil:
+		listed, ok := d.listLoginPlans(ctx)
+		switch {
+		case ok && d.follow != nil:
+			d.follow.keepPlans(listed)
+		case !ok && d.follow != nil:
+			listed = d.follow.keepLoginPlans(nil)
+		case !ok:
+			return
+		}
+		plans = listed
+	default:
+		plans = d.follow.keepLoginPlans(d.readLoginPlans(ctx, sandboxes, read))
+	}
+	for i := range sandboxes {
+		for _, id := range sandboxes[i].Tokens.LoginIDs {
+			if plan, ok := plans[id]; ok {
+				sandboxes[i].Tokens.Plans = append(sandboxes[i].Tokens.Plans, plan)
+			}
+		}
+	}
+}
+
+// readLoginPlans reads the logins of the rows this beat read, each once, under
+// one 3s deadline and at most 8 at a time. A login whose read failed or did
+// not finish is nil.
+func (d *apiDataSource) readLoginPlans(ctx context.Context, sandboxes []tui.Sandbox, read map[string]bool) map[string]*tui.SecretPlan {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	slots := make(chan struct{}, 8)
+	var (
+		asked sync.WaitGroup
+		mu    sync.Mutex
+		fresh = map[string]*tui.SecretPlan{}
+	)
+	for _, sb := range sandboxes {
+		if read[sb.ID] {
+			for _, id := range sb.Tokens.LoginIDs {
+				fresh[id] = nil
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(fresh)) {
+		asked.Add(1)
+		go func() {
+			defer asked.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
+			}
+			plan := d.readLoginPlan(ctx, id)
+			mu.Lock()
+			fresh[id] = plan
+			mu.Unlock()
+		}()
+	}
+	asked.Wait()
+	return fresh
+}
+
+// listLoginPlans is every secret's plan windows, by secret ID, in one listing.
+func (d *apiDataSource) listLoginPlans(ctx context.Context) (map[string]tui.SecretPlan, bool) {
+	res, err := d.client.ListSecrets(ctx, apiclientgen.ListSecretsParams{ProjectId: d.projectID})
+	if err != nil {
+		return nil, false
+	}
+	body, err := expectResponse[apimodel.ListSecretsBody](res)
+	if err != nil {
+		return nil, false
+	}
+	plans := map[string]tui.SecretPlan{}
+	for _, secret := range body.GetSecrets() {
+		if plan, ok := tuiSecretPlan(secret); ok {
+			plans[secret.ID] = plan
+		}
+	}
+	return plans, true
+}
+
+// readLoginPlan is one secret's plan windows: nil when the read failed, and
+// an empty plan when the secret holds none (or is gone).
+func (d *apiDataSource) readLoginPlan(ctx context.Context, secretID string) *tui.SecretPlan {
+	res, err := d.client.GetSecret(ctx, apiclientgen.GetSecretParams{ProjectId: d.projectID, SecretId: secretID})
+	if err != nil {
+		return nil
+	}
+	if problem, ok := res.(*apiclientgen.ErrorModelStatusCode); ok && problem.StatusCode == http.StatusNotFound {
+		return &tui.SecretPlan{}
+	}
+	secret, err := expectResponse[apimodel.Secret](res)
+	if err != nil {
+		return nil
+	}
+	plan, _ := tuiSecretPlan(*secret)
+	return &plan
 }
 
 // Resources is what Discobox has on this machine and what it is using of it.
@@ -886,7 +1099,7 @@ func (d *apiDataSource) Resources(ctx context.Context) (tui.Resources, error) {
 	if err != nil {
 		return tui.Resources{}, err
 	}
-	var out tui.Resources
+	out := tui.Resources{HostMemory: hostMemoryReason(body.GetPools())}
 	for _, pool := range body.GetPools() {
 		report, ok := poolResourceReport(&pool)
 		if !ok {
@@ -996,6 +1209,21 @@ func toTUIUsage(sb apimodel.Sandbox) tui.Usage {
 	return usage
 }
 
+// toTUITokens is a discobox's model tokens for its row and banner, unknown
+// until a pool has reported a count.
+func toTUITokens(sb apimodel.Sandbox) tui.Tokens {
+	usage, ok := sandboxModelUsage(sb)
+	if !ok {
+		return tui.Tokens{}
+	}
+	tokens := tui.Tokens{Known: true, Total: tokenTotals(usage.Total), LoginIDs: usage.PlanSecretIds}
+	if task, ok := usage.Task.Get(); ok {
+		counts := tokenTotals(task.Total)
+		tokens.Task = &counts
+	}
+	return tokens
+}
+
 // percentOf rounds a share to whole percent and clamps it to 0..100. A rate
 // sampled a moment apart from its denominator can exceed it slightly, and a
 // row reading "103%" is a measurement artifact rather than a finding.
@@ -1008,11 +1236,13 @@ func percentOf(value, of float64) int {
 
 func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	row := tui.Sandbox{
-		ID:   sb.ID,
-		Name: sb.DisplayName,
+		ID:       sb.ID,
+		Name:     terminalSafe(sandboxName(sb)),
+		Activity: terminalSafe(sb.Activity.Or("")),
 		// The name the box is configured with, beside the name the server
-		// says to show — which is the primary terminal's title once there is
-		// one, and the id when there is no name at all. Trimmed the way the
+		// says it is called — which is the name it was given, else the
+		// primary terminal's title once there is one, and the id when there
+		// is no name at all. Trimmed the way the
 		// server trims it before falling back, so blank and unset are the
 		// same answer on both ends.
 		ConfigName: strings.TrimSpace(sb.Config.Name),
@@ -1082,6 +1312,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	}
 	row.ImageUnavailable = sb.Runtime.ErrorReason.Or("") == apiclientgen.SandboxRuntimeErrorReasonImageUnavailable
 	row.Usage = toTUIUsage(sb)
+	row.Tokens = toTUITokens(sb)
 	if source, ok := sb.Config.Source.Get(); ok {
 		// What the run options offer to cut a new discobox from, spelled the
 		// way SOURCE takes it. A remote source is the URL the discobox clones; a
@@ -1127,28 +1358,27 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	// A running box's last out-of-memory kill is drawn as its warning, when
 	// the ERROR column would say it (ADR 26-12-01-242 §4). A stopped box's is
 	// not: its row says why it is down, and a box that cannot start is
-	// offered what it needs, not an old kill as the reason.
+	// offered what it needs, not an old kill as the reason. A summary row
+	// has no provisioning text to defer to and no sessions to find the
+	// primary terminal in, so its warning is the kill in rougher words; the
+	// focus's detail read replaces it (Sandbox.mergeDetail).
 	if text, oomKill := sandboxErrorColumn(sb); oomKill && sb.Runtime.RuntimeState.Or("") == apiclientgen.SandboxRuntimeRuntimeStateRunning {
 		row.Message = text
 	}
-	if status, ok := sb.Runtime.AgentStatus.Get(); ok {
-		var candidate string
-		if json.Unmarshal(status["harnessConfigCandidate"], &candidate) == nil {
-			row.HarnessConfigCandidate = terminalSafe(strings.TrimSpace(candidate))
-		}
+	if summary, ok := agentsummary.Of(sb); ok {
+		row.HarnessConfigCandidate = terminalSafe(summary.HarnessConfigCandidate.Or(""))
 	}
 	row.AgentObservedAt = sb.Runtime.AgentStatusObservedAt.Or(time.Time{})
-	if status, ok := sb.Runtime.AgentStatus.Get(); ok {
-		title, _ := programstatus.PrimaryTitleAndMsg(status["sessions"])
-		row.TerminalTitle = terminalSafe(title)
-	}
+	// A summary listing's row carries agentSummary in place of the report
+	// whenever the box has one; any other row is all there is to read.
+	row.Summary = sb.Runtime.AgentSummary.IsSet()
 	if git := sandboxGitStatus(sb); git.Known {
 		row.Git = tui.GitState{
 			Known:   true,
 			Branch:  git.Branch,
 			Commit:  shortCommit(git.Commit),
 			Dirty:   !git.Clean,
-			Partial: git.UninitializedSubmodules > 0,
+			Partial: git.Partial,
 		}
 		if git.DiffKnown {
 			row.Diff = tui.DiffStat{
@@ -1491,7 +1721,10 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 	if err != nil {
 		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID), err)
 	}
-	err = sandboxcreate.DeliverSource(ctx, d.client, projectID, sandbox, local, gitServerURL, d.app.token, step, tuiCredentialDeliveryOptions(ctx, req.Credentials))
+	token, err := readBearerToken(d.app.token, d.app.tokenFile)
+	if err == nil {
+		err = sandboxcreate.DeliverSource(ctx, d.client, projectID, sandbox, local, gitServerURL, token, step, tuiCredentialDeliveryOptions(ctx, req.Credentials))
+	}
 	releaseGitServerURL()
 	local.Close()
 	if err != nil {
@@ -1524,8 +1757,36 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 
 // WatchProvisioning says what a discobox that is not usable yet is being made
 // to do, on the same reading of the same record `discobox run` narrates from.
-func (d *apiDataSource) WatchProvisioning(ctx context.Context, sandboxID string, report func(string)) {
-	d.app.watchProvisioning(ctx, d.projectID, sandboxID, report)
+func (d *apiDataSource) WatchProvisioning(ctx context.Context, sandboxID string, report func(string), ui tui.ProvisionWaitUI) {
+	wait := provisionWait{line: report, detail: ui.Rows, pick: ui.Pick}
+	if ui.Failed != nil {
+		wait.print = func(format string, args ...any) { ui.Failed(strings.Split(fmt.Sprintf(format, args...), "\n")) }
+	}
+	d.app.watchProvisioning(ctx, d.projectID, sandboxID, wait)
+}
+
+// ProvisionLogs reads a discobox's provisioning log stream, the one
+// `discobox provision` reads. A discobox that cannot serve it, stopped or
+// older, gives what it last reported in its place, and why there is no log.
+func (d *apiDataSource) ProvisionLogs(ctx context.Context, sandboxID string, items []string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
+	err := d.app.readProvisionLogs(ctx, d.projectID, sandboxID, provisionLogQuery{items: items, tail: tail, follow: follow}, func(status provisionspec.Status) error {
+		onStatus(status)
+		return nil
+	}, func(record provisionspec.LogRecord) error {
+		onLine(record)
+		return nil
+	})
+	if !provisionLogsUnavailable(err) {
+		return err
+	}
+	client, clientErr := d.app.apiClient()
+	if clientErr != nil {
+		return err
+	}
+	if status, ok, readErr := recordedProvision(ctx, client, d.projectID, sandboxID); readErr == nil && ok {
+		onStatus(status)
+	}
+	return err
 }
 
 // DeliverSource delivers the source a parked discobox is waiting for before

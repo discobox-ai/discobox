@@ -65,6 +65,14 @@ type CreateHarnessConfigRes interface {
 	createHarnessConfigRes()
 }
 
+type CreateOidcIssuerRes interface {
+	createOidcIssuerRes()
+}
+
+type CreateOidcRuleRes interface {
+	createOidcRuleRes()
+}
+
 type CreatePeerRes interface {
 	createPeerRes()
 }
@@ -119,6 +127,14 @@ type CreateSecretRes interface {
 
 type DeleteHarnessConfigRes interface {
 	deleteHarnessConfigRes()
+}
+
+type DeleteOidcIssuerRes interface {
+	deleteOidcIssuerRes()
+}
+
+type DeleteOidcRuleRes interface {
+	deleteOidcRuleRes()
 }
 
 type DeletePeerRes interface {
@@ -233,6 +249,10 @@ type GetPoolRes interface {
 	getPoolRes()
 }
 
+type GetPoolSandboxRuntimeIntentRes interface {
+	getPoolSandboxRuntimeIntentRes()
+}
+
 type GetProjectGatewayRes interface {
 	getProjectGatewayRes()
 }
@@ -275,6 +295,14 @@ type GetSandboxRes interface {
 
 type GetSandboxServiceRes interface {
 	getSandboxServiceRes()
+}
+
+type GetSandboxSkillsRes interface {
+	getSandboxSkillsRes()
+}
+
+type GetSandboxSourceResetRes interface {
+	getSandboxSourceResetRes()
 }
 
 type GetSandboxTrustRequestRes interface {
@@ -347,6 +375,14 @@ type ListHarnessHooksRes interface {
 
 type ListJobsRes interface {
 	listJobsRes()
+}
+
+type ListOidcIssuersRes interface {
+	listOidcIssuersRes()
+}
+
+type ListOidcRulesRes interface {
+	listOidcRulesRes()
 }
 
 type ListPeersRes interface {
@@ -475,6 +511,14 @@ type MintSandboxAgentStatusTokensRes interface {
 
 type MoveSandboxFileRes interface {
 	moveSandboxFileRes()
+}
+
+type MutateSandboxSkillsRes interface {
+	mutateSandboxSkillsRes()
+}
+
+type PostSandboxSourceResetRes interface {
+	postSandboxSourceResetRes()
 }
 
 type PullSandboxSourceRes interface {
@@ -637,6 +681,10 @@ type StreamSandboxExecResourcesRes interface {
 	streamSandboxExecResourcesRes()
 }
 
+type StreamSandboxProvisionLogsRes interface {
+	streamSandboxProvisionLogsRes()
+}
+
 type SuspendSandboxRes interface {
 	suspendSandboxRes()
 }
@@ -655,6 +703,10 @@ type UnsetDefaultPoolRes interface {
 
 type UpdateHarnessConfigRes interface {
 	updateHarnessConfigRes()
+}
+
+type UpdateOidcIssuerRes interface {
+	updateOidcIssuerRes()
 }
 
 type UpdatePoolRes interface {

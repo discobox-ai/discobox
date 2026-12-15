@@ -9,10 +9,12 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/engine"
@@ -20,6 +22,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
@@ -71,6 +74,9 @@ type poolMachine struct {
 	keys   poolKeys
 	// shell is the console's command in the machine.
 	shell []string
+	// agent is where the console's terminal helper is in the machine: the
+	// agent provisioning placed (agentlayer.AgentPath).
+	agent string
 	// logs is the command that prints the machine's log, and logSource names
 	// what it prints for the operator reading it.
 	logs      func(sandbox.PoolLogOptions) []string
@@ -109,6 +115,7 @@ func newPoolMachine(e *engine.Engine, cfg settings, scopeEngine func(scope strin
 		policy:          cfg.Env(),
 		keys:            newPoolKeys(e.Driver, cfg),
 		shell:           []string{"/bin/bash", "-l"},
+		agent:           agentlayer.AgentPath,
 		logs:            journalCommand,
 		logSource:       "pool machine journal",
 		limitInterval:   machineLimitInterval,
@@ -170,6 +177,14 @@ type poolRuntimeState struct {
 	// Repair is the repairs of the machine since its pool last reported a
 	// working host (ADR 26-12-01-848 §1): absent once one held.
 	Repair *poolRepairRecord `json:"repair,omitempty"`
+	// IngressURL is the machine's ingress URL as the last placement read it,
+	// where the pool's control-plane channel is dialed when the driver's
+	// service cannot say where the machine is (acquireChannelClient): on a
+	// driver whose URLs need no credential of the driver's (boxd), and absent
+	// on one whose URLs answer only a credential (archil), which is never
+	// written here. Absent too in a record from before it was kept, until a
+	// pass places it, and once a repair removes the machine to make it again.
+	IngressURL string `json:"ingressUrl,omitempty"`
 }
 
 // poolRepairRecord is a run of repairs of the pool's machine, none of which
@@ -320,6 +335,11 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 		count = record.Repair.Count + 1
 	}
 	record.Repair = &poolRepairRecord{At: now, Count: count}
+	if recreate {
+		// The machine is removed below: no channel is dialed at its address
+		// after it is gone.
+		record.IngressURL = ""
+	}
 	if err := h.writeState(pool, record); err != nil {
 		return err
 	}
@@ -525,6 +545,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		if rerr := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); rerr != nil {
 			return errors.Join(err, fmt.Errorf("save pool %s's key record: %w", pool.ID, rerr))
 		}
+		saved = slices.Clone(pool.RuntimeState)
 	}
 	if err != nil {
 		return err
@@ -544,6 +565,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		}
 		return err
 	}
+	record.IngressURL = recordedIngressURL(h.engine.Driver.Capabilities(), placement.Bootstrap.IngressURL)
 	// The sandboxes' credential is no part of the placement: the agent reads
 	// it as it decides each sandbox's document, so a renewal restarts nothing.
 	err = h.ensureSandboxEdge(ctx, pool, inst, guest, &record, force)
@@ -569,6 +591,33 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		// A pass that applied the in-machine placement and stopped before
 		// its old key was retired retires it now.
 		return h.retireKey(ctx, pool, guest, &record)
+	}
+	// A running box that hands over, while the old slot of its last handover
+	// still drains, is not moved until that slot has exited: its units step
+	// refuses any move that would hand over, which is nearly every move (a
+	// release moves the agent; the bootstrap and environment are what it
+	// starts with), and the agent that serves serves on. Asked first, the
+	// pass refuses before it closes placement or places anything, so the pool
+	// takes sandboxes for the whole drain rather than going out of service on
+	// every pass over it (poolruntime.SlotDraining). A box that cannot be
+	// asked is moved as it would have been, and its units step judges.
+	if provisioned && !force && !made && !started && placement.HandOver {
+		slot, err := poolruntime.SlotDraining(ctx, guest)
+		if err != nil {
+			slog.WarnContext(ctx, "cannot ask the pool's box whether its last handover still drains; moving it, and its units step judges", "pool", pool.ID, "error", err)
+		} else if slot != "" {
+			// This pass ends before begin, whose write of the row would have
+			// saved what it recorded above (the machine limit's check, the
+			// sandboxes' credential placed in the box), and the reconciler
+			// settles nothing over a drain: saved here, or every pass of the
+			// drain checks and places them again.
+			if !bytes.Equal(pool.RuntimeState, saved) {
+				if err := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); err != nil {
+					return fmt.Errorf("save pool %s's runtime record: %w", pool.ID, err)
+				}
+			}
+			return fmt.Errorf("%w: slot %s still drains, and the pool's box moves once it has exited", sandbox.ErrPoolSlotDraining, slot)
+		}
 	}
 	// The apply restarts the agent the moved bundles carry, so placement is
 	// closed first, as it is before any agent is replaced.
@@ -893,6 +942,42 @@ func (h *poolMachine) acquireAgentClient(ctx context.Context, pool *model.Pool) 
 	return transport.NewHTTPClientLeaseWithBaseURL(client, strings.TrimRight(url.URL, "/"), nil), nil
 }
 
+// recordedIngressURL is what a pool's record keeps of its machine's ingress
+// URL: the URL on a driver whose URLs need no credential, and nothing on one
+// whose URLs answer only a credential the driver mints (archil), which is
+// never written to the pool's row and is minted again through the driver.
+func recordedIngressURL(caps machine.Capabilities, url string) string {
+	if caps.URLs.Credential {
+		return ""
+	}
+	return strings.TrimRight(url, "/")
+}
+
+// acquireChannelClient is the lease the pool's control-plane channel is
+// dialed on: acquireAgentClient's, and, when the driver's service cannot say
+// where the machine is (any error but the machine being gone: boxd's key
+// exchange answering 504 is not even read as a service that does not
+// answer), the URL the pool's record holds (IngressURL), so the channel to a
+// running pool reopens after a restart, or any drop, while the provider's API
+// is down (#2346). An address not had from the driver is taken on this path
+// alone: the channel's TLS pins the pool's enrolled key (cpchannel.Dial), so
+// whatever else answers there, a machine that took the pool machine's name
+// after it was gone included, opens no channel. Every other call to the
+// agent carries what the pool's own agent alone may see, and is made only at
+// the URL the driver gives.
+func (h *poolMachine) acquireChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	lease, err := h.acquireAgentClient(ctx, pool)
+	if err == nil || errors.Is(err, errNoPoolMachine) {
+		return lease, err
+	}
+	url := recordedIngressURL(h.engine.Driver.Capabilities(), decodeRuntimeState(pool).IngressURL)
+	if url == "" {
+		return nil, err
+	}
+	slog.DebugContext(ctx, "the pool's machine cannot be looked up; dialing its channel at its recorded ingress URL", "pool", pool.ID, "error", err)
+	return transport.NewHTTPClientLeaseWithBaseURL(http.DefaultClient, url, nil), nil
+}
+
 // removePoolHost removes the pool's machine, then the pool's keys, then
 // everything in the pool's own scope. The machine and the keys go first, so
 // neither its agent nor anything holding a copy of its key is left to make
@@ -1114,7 +1199,14 @@ func (h *poolMachine) running(ctx context.Context, pool *model.Pool) (engine.Ins
 	return inst, nil
 }
 
+// openConsole runs the console's one command in the pool's machine, through
+// the machine's login shell, over pipes: disco-vm's exec has no terminal (ADR
+// 26-12-04-307). A terminal is the agent's console helper, which makes one in
+// the machine (terminalArgv).
 func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error) {
+	if len(opts.Command) == 0 && !opts.Terminal {
+		return nil, errors.New("a pool console runs a command: none was given")
+	}
 	inst, err := h.running(ctx, pool)
 	if err != nil {
 		return nil, err
@@ -1123,24 +1215,27 @@ func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sa
 	if err != nil {
 		return nil, err
 	}
-	argv := h.shell
-	if len(opts.Command) > 0 {
-		argv = append(slices.Clone(h.shell), "-c", `exec "$@"`, "discobox-console")
-		argv = append(argv, opts.Command...)
+	argv := append(slices.Clone(h.shell), "-c", `exec "$@"`, "discobox-console")
+	argv = append(argv, opts.Command...)
+	if opts.Terminal {
+		argv = h.terminalArgv(opts)
 	}
-	process, err := client.Exec(ctx, machine.ExecRequest{
-		Argv: argv,
-		// A login environment has no TERM: without one, clear, less, top and
-		// vim refuse or degrade.
-		Env:  []string{"TERM=xterm-256color"},
-		TTY:  len(opts.Command) == 0 || opts.TTY,
-		Rows: terminalSize(opts.Rows),
-		Cols: terminalSize(opts.Cols),
-	})
+	process, err := client.Exec(ctx, machine.ExecRequest{Argv: argv})
 	if err != nil {
-		return nil, fmt.Errorf("open a shell in pool %s's machine: %w", pool.ID, err)
+		return nil, fmt.Errorf("run the console's command in pool %s's machine: %w", pool.ID, err)
 	}
 	return newGuestProcess(process, true), nil
+}
+
+// terminalArgv runs the agent's console helper (ADR 26-12-11-469 §3) behind a
+// guard that exits agentlayer.ConsolePTYNoAgentExit, writing nothing, when provisioning never placed the
+// agent, which the console route reads as that. It runs under sh, not the
+// login shell: whatever a profile prints would land among the helper's
+// frames. The helper starts the login shell itself, on its terminal.
+func (h *poolMachine) terminalArgv(opts sandbox.ConsoleOptions) []string {
+	guard := `[ -x "$1" ] || exit ` + strconv.Itoa(agentlayer.ConsolePTYNoAgentExit) + `; exec "$@"`
+	argv := []string{"/bin/sh", "-c", guard, "discobox-console"}
+	return append(argv, agentlayer.ConsolePTYArgs(h.agent, opts.Rows, opts.Cols, opts.Command)...)
 }
 
 // resolveDriverKey is what the pool's proxy puts in place of the sentinel
@@ -1171,16 +1266,9 @@ func (h *poolMachine) openLogs(ctx context.Context, pool *model.Pool, opts sandb
 	return &sandbox.PoolLogStream{Source: h.logSource, ReadCloser: newGuestProcess(process, false)}, nil
 }
 
-func terminalSize(n int) uint16 {
-	if n <= 0 || n > 0xffff {
-		return 0
-	}
-	return uint16(n)
-}
-
-// guestProcess is a process in a machine, read as one stream: a TTY carries
-// stderr in its output anyway, and a log command explains itself on stderr,
-// which is part of what the operator asked to read. Closing it kills the
+// guestProcess is a process in a machine, read as a stream: a console's
+// command with its stderr apart, or a log command as one stream, since it
+// explains itself on stderr, which is part of what the operator asked to read. Closing it kills the
 // process, which is the only way a followed log ends. The output passes through
 // an unbuffered pipe, so Wait returns only once the stream has been read to its
 // end (or closed): read it out, as the console handler does, before waiting.
@@ -1193,11 +1281,23 @@ type guestProcess struct {
 	code     int
 	err      error
 	closeOne sync.Once
+	// ended is the signal number Signal ended the process with, or zero.
+	ended atomic.Int32
+	// killed is closed once Signal's kill has returned, with its error in
+	// killErr: a kill that failed (archil's is a request that can fail or
+	// time out) may leave the command running.
+	killed  chan struct{}
+	killErr error
 }
+
+// endingSignals are the signals Signal ends a process on, by number: disco-vm's
+// exec delivers no signal, so the process is killed instead, and its status is
+// the shell's for one killed by that signal (128+n).
+var endingSignals = map[string]int32{"HUP": 1, "INT": 2, "QUIT": 3, "TERM": 15}
 
 func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	reader, writer := io.Pipe()
-	p := &guestProcess{process: process, reader: reader, done: make(chan struct{})}
+	p := &guestProcess{process: process, reader: reader, done: make(chan struct{}), killed: make(chan struct{})}
 	var stderrWriter *io.PipeWriter
 	var errOutput io.Writer = writer
 	if separate {
@@ -1207,6 +1307,20 @@ func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	go func() {
 		defer close(p.done)
 		p.code, p.err = process.Wait(writer, errOutput)
+		if n := p.ended.Load(); n != 0 && p.err != nil {
+			// What Wait reports for a process Close killed is how the
+			// session ended, not how the command did: it is the signal's
+			// status once the driver's kill says it worked. A failed kill is
+			// said, never reported as the command having ended. A command
+			// that exited on its own as the kill went out keeps the exit
+			// Wait read, whatever the kill answered.
+			<-p.killed
+			if p.killErr == nil {
+				p.code, p.err = 128+int(n), nil
+			} else {
+				p.code, p.err = -1, fmt.Errorf("the command was not killed, and may still be running in the pool's machine: %w", p.killErr)
+			}
+		}
 		if stderrWriter != nil {
 			_ = stderrWriter.CloseWithError(p.err)
 		}
@@ -1230,8 +1344,19 @@ func (p *guestProcess) CloseWrite() error { return p.process.CloseStdin() }
 func (p *guestProcess) Read(b []byte) (int, error)  { return p.reader.Read(b) }
 func (p *guestProcess) Write(b []byte) (int, error) { return p.process.Write(b) }
 
-func (p *guestProcess) Resize(_ context.Context, rows, cols int) error {
-	return p.process.Resize(terminalSize(rows), terminalSize(cols))
+// Signal ends the process on a signal that ends one (endingSignals), and
+// refuses any other: disco-vm's exec carries no signal to deliver.
+func (p *guestProcess) Signal(_ context.Context, name string) error {
+	n, ok := endingSignals[name]
+	if !ok {
+		return fmt.Errorf("a pool machine's command takes no %s signal", name)
+	}
+	if p.ended.CompareAndSwap(0, n) {
+		p.killErr = p.process.Close()
+		close(p.killed)
+		return p.killErr
+	}
+	return nil
 }
 
 func (p *guestProcess) Wait(ctx context.Context) (int, error) {

@@ -48,6 +48,9 @@ func (nopDriver) AcquireDockerClient(context.Context, string) (*DockerClientLeas
 func (nopDriver) AcquirePoolAgentClient(context.Context, string) (*transport.HTTPClientLease, error) {
 	return nil, errors.New("no worker agent in unit tests")
 }
+func (nopDriver) AcquirePoolAgentChannelClient(context.Context, string) (*transport.HTTPClientLease, error) {
+	return nil, errors.New("no worker agent in unit tests")
+}
 func (nopDriver) GuestImageBuildSpec() (GuestImageBuildSpec, error) {
 	return GuestImageBuildSpec{}, sandbox.ErrGuestImageBuildUnsupported
 }
@@ -971,6 +974,11 @@ func TestRemovePoolRemovesItsInnerDockerVolume(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json") {
+			// The pool's console containers: none left behind.
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"message":"not found"}`))
 	}))
@@ -1038,6 +1046,9 @@ func (d *poolRemovalDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"Id":"state-removal"}`))
 	case r.Method == http.MethodPost && path == "/containers/state-removal/wait":
 		_, _ = w.Write([]byte(`{"StatusCode":0}`))
+	case r.Method == http.MethodGet && path == "/containers/json" && strings.Contains(r.URL.Query().Get("filters"), LabelPoolConsole):
+		// The pool's console containers: none left behind.
+		_, _ = w.Write([]byte(`[]`))
 	case r.Method == http.MethodGet && path == "/containers/json":
 		w.Header().Set("Content-Type", "application/json")
 		if d.containers == "" {

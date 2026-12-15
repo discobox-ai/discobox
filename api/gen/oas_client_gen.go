@@ -133,6 +133,18 @@ type Invoker interface {
 	//
 	// POST /projects/{projectId}/harness-configs
 	CreateHarnessConfig(ctx context.Context, request *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error)
+	// CreateOidcIssuer invokes create-oidc-issuer operation.
+	//
+	// Create an OIDCIssuer.
+	//
+	// POST /oidc-issuers
+	CreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error)
+	// CreateOidcRule invokes create-oidc-rule operation.
+	//
+	// Create an OIDCRule.
+	//
+	// POST /oidc-rules
+	CreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (CreateOidcRuleRes, error)
 	// CreatePeer invokes create-peer operation.
 	//
 	// Enroll a peer.
@@ -189,7 +201,7 @@ type Invoker interface {
 	CreateSandboxProviderInstance(ctx context.Context, request *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error)
 	// CreateSandboxSecretBinding invokes create-sandbox-secret-binding operation.
 	//
-	// Grant sentinel use of a secret to a led discobox.
+	// Grant use of a secret to a led discobox.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 	CreateSandboxSecretBinding(ctx context.Context, request *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error)
@@ -217,6 +229,18 @@ type Invoker interface {
 	//
 	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
 	DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error)
+	// DeleteOidcIssuer invokes delete-oidc-issuer operation.
+	//
+	// Remove an OIDCIssuer.
+	//
+	// DELETE /oidc-issuers/{issuerId}
+	DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error)
+	// DeleteOidcRule invokes delete-oidc-rule operation.
+	//
+	// Remove an OIDCRule.
+	//
+	// DELETE /oidc-rules/{ruleId}
+	DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error)
 	// DeletePeer invokes delete-peer operation.
 	//
 	// Revoke an enrolled peer.
@@ -389,6 +413,12 @@ type Invoker interface {
 	//
 	// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
 	GetPoolAssetManifest(ctx context.Context, params GetPoolAssetManifestParams) (GetPoolAssetManifestRes, error)
+	// GetPoolSandboxRuntimeIntent invokes get-pool-sandbox-runtime-intent operation.
+	//
+	// Read pending runtime changes for a hosted sandbox.
+	//
+	// GET /pool-agent/{poolId}/runtime-intent
+	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
 	// GetProject invokes get-project operation.
 	//
 	// Get a project.
@@ -458,6 +488,18 @@ type Invoker interface {
 	//
 	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 	GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (GetSandboxServiceRes, error)
+	// GetSandboxSkills invokes get-sandbox-skills operation.
+	//
+	// List a sandbox's skills.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+	GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (GetSandboxSkillsRes, error)
+	// GetSandboxSourceReset invokes get-sandbox-source-reset operation.
+	//
+	// Read a sandbox source's reset state.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (GetSandboxSourceResetRes, error)
 	// GetSandboxTrustRequest invokes get-sandbox-trust-request operation.
 	//
 	// Poll an agent host trust request.
@@ -574,6 +616,18 @@ type Invoker interface {
 	//
 	// GET /projects/{projectId}/jobs
 	ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error)
+	// ListOidcIssuers invokes list-oidc-issuers operation.
+	//
+	// List trusted OIDCIssuers.
+	//
+	// GET /oidc-issuers
+	ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error)
+	// ListOidcRules invokes list-oidc-rules operation.
+	//
+	// List trusted OIDCRules.
+	//
+	// GET /oidc-rules
+	ListOidcRules(ctx context.Context) (ListOidcRulesRes, error)
 	// ListPeers invokes list-peers operation.
 	//
 	// List the peers enrolled on this server.
@@ -777,6 +831,18 @@ type Invoker interface {
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 	MoveSandboxFile(ctx context.Context, request *SandboxFileTransferRequest, params MoveSandboxFileParams) (MoveSandboxFileRes, error)
+	// MutateSandboxSkills invokes mutate-sandbox-skills operation.
+	//
+	// Publish a change to a sandbox's managed skills.
+	//
+	// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+	MutateSandboxSkills(ctx context.Context, request *SandboxSkillMutation, params MutateSandboxSkillsParams) (MutateSandboxSkillsRes, error)
+	// PostSandboxSourceReset invokes post-sandbox-source-reset operation.
+	//
+	// Reset a materialized source to a published commit.
+	//
+	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	PostSandboxSourceReset(ctx context.Context, request *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error)
 	// PullSandboxSource invokes pull-sandbox-source operation.
 	//
 	// Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -869,7 +935,9 @@ type Invoker interface {
 	// driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 	// in the background, stopped, starting on first use. A sandbox still owed its client's source
 	// delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-	// Conflicts if the sandbox is archived or being deleted.
+	// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
+	// waiting for its pool to come back after a restart or handover, which it goes on doing in the
+	// background.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
 	RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error)
@@ -1067,13 +1135,12 @@ type Invoker interface {
 	StopSandboxService(ctx context.Context, params StopSandboxServiceParams) (StopSandboxServiceRes, error)
 	// StreamSandboxEvents invokes stream-sandbox-events operation.
 	//
-	// The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
-	// when a sandbox is created or deleted, and when its existence, its power state, its display state,
-	// the state of the program in its primary session, its tags, its name, the requests it waits on a
-	// person for, the refused credentials shown on it or the harness change it offers change; its data
-	// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
-	// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
-	// credentials.
+	// The project's sandbox changes as server-sent events. Each event carries a complete
+	// SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on
+	// create and update, and remove them on delete. An event is sent when any of those fields change,
+	// including the requests the sandbox waits on a person for, the refused credentials shown on it and
+	// the harness change it offers. A sandbox allowed to call the API reads its whole project's stream,
+	// as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 	// Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 	// the order the changes committed, and reset. With no cursor the stream begins with the latest event
 	// of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -1094,6 +1161,29 @@ type Invoker interface {
 	//
 	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 	StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesRes, error)
+	// StreamSandboxProvisionLogs invokes stream-sandbox-provision-logs operation.
+	//
+	// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+	// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+	// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+	// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+	// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+	// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+	// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+	// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+	// event each time the provisioning changes, until the client leaves; it does not end when
+	// provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
+	// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+	// the values of URL query and fragment parameters named like a credential (token, sig, signature,
+	// key, secret, password, auth, and their common spellings), a URL's password, and a user name long
+	// enough to be a token given in a password's place are replaced with REDACTED. That is best effort:
+	// a credential printed any other way is served as it was, so the log is not safe to share.
+	// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+	// not running, which this never starts: starting it would begin a new run. Its last reported
+	// provisioning is in its status.
+	//
+	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+	StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsRes, error)
 	// SuspendSandbox invokes suspend-sandbox operation.
 	//
 	// Freezes a running sandbox whole, keeping its memory and every process, until a start or
@@ -1128,6 +1218,12 @@ type Invoker interface {
 	//
 	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, request *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
+	// UpdateOidcIssuer invokes update-oidc-issuer operation.
+	//
+	// Replace trust settings for an existing OIDC issuer.
+	//
+	// PUT /oidc-issuers/{issuerId}
+	UpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool invokes update-pool operation.
 	//
 	// Update a pool.
@@ -3096,6 +3192,160 @@ func (c *Client) sendCreateHarnessConfig(ctx context.Context, request *CreateHar
 	return result, nil
 }
 
+// CreateOidcIssuer invokes create-oidc-issuer operation.
+//
+// Create an OIDCIssuer.
+//
+// POST /oidc-issuers
+func (c *Client) CreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error) {
+	res, err := c.sendCreateOidcIssuer(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendCreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (res CreateOidcIssuerRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("create-oidc-issuer"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/oidc-issuers"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, CreateOidcIssuerOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-issuers"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeCreateOidcIssuerRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeCreateOidcIssuerResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// CreateOidcRule invokes create-oidc-rule operation.
+//
+// Create an OIDCRule.
+//
+// POST /oidc-rules
+func (c *Client) CreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (CreateOidcRuleRes, error) {
+	res, err := c.sendCreateOidcRule(ctx, request)
+	return res, err
+}
+
+func (c *Client) sendCreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (res CreateOidcRuleRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("create-oidc-rule"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/oidc-rules"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, CreateOidcRuleOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-rules"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeCreateOidcRuleRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeCreateOidcRuleResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // CreatePeer invokes create-peer operation.
 //
 // Enroll a peer.
@@ -3964,7 +4214,7 @@ func (c *Client) sendCreateSandboxProviderInstance(ctx context.Context, request 
 
 // CreateSandboxSecretBinding invokes create-sandbox-secret-binding operation.
 //
-// Grant sentinel use of a secret to a led discobox.
+// Grant use of a secret to a led discobox.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (c *Client) CreateSandboxSecretBinding(ctx context.Context, request *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error) {
@@ -4469,6 +4719,190 @@ func (c *Client) sendDeleteHarnessConfig(ctx context.Context, params DeleteHarne
 
 	stage = "DecodeResponse"
 	result, err := decodeDeleteHarnessConfigResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// DeleteOidcIssuer invokes delete-oidc-issuer operation.
+//
+// Remove an OIDCIssuer.
+//
+// DELETE /oidc-issuers/{issuerId}
+func (c *Client) DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error) {
+	res, err := c.sendDeleteOidcIssuer(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendDeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (res DeleteOidcIssuerRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("delete-oidc-issuer"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/oidc-issuers/{issuerId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, DeleteOidcIssuerOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/oidc-issuers/"
+	{
+		// Encode "issuerId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "issuerId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.IssuerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeDeleteOidcIssuerResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// DeleteOidcRule invokes delete-oidc-rule operation.
+//
+// Remove an OIDCRule.
+//
+// DELETE /oidc-rules/{ruleId}
+func (c *Client) DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error) {
+	res, err := c.sendDeleteOidcRule(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendDeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (res DeleteOidcRuleRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("delete-oidc-rule"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/oidc-rules/{ruleId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, DeleteOidcRuleOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/oidc-rules/"
+	{
+		// Encode "ruleId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "ruleId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.RuleId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeDeleteOidcRuleResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -7705,6 +8139,134 @@ func (c *Client) sendGetPoolAssetManifest(ctx context.Context, params GetPoolAss
 	return result, nil
 }
 
+// GetPoolSandboxRuntimeIntent invokes get-pool-sandbox-runtime-intent operation.
+//
+// Read pending runtime changes for a hosted sandbox.
+//
+// GET /pool-agent/{poolId}/runtime-intent
+func (c *Client) GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error) {
+	res, err := c.sendGetPoolSandboxRuntimeIntent(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (res GetPoolSandboxRuntimeIntentRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-pool-sandbox-runtime-intent"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/pool-agent/{poolId}/runtime-intent"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetPoolSandboxRuntimeIntentOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/pool-agent/"
+	{
+		// Encode "poolId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "poolId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.PoolId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/runtime-intent"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "sandboxId" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "sandboxId",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "knownRevision" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "knownRevision",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.KnownRevision.Get(); ok {
+				return e.EncodeValue(conv.Int64ToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetPoolSandboxRuntimeIntentResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // GetProject invokes get-project operation.
 //
 // Get a project.
@@ -8984,6 +9546,249 @@ func (c *Client) sendGetSandboxService(ctx context.Context, params GetSandboxSer
 
 	stage = "DecodeResponse"
 	result, err := decodeGetSandboxServiceResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// GetSandboxSkills invokes get-sandbox-skills operation.
+//
+// List a sandbox's skills.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+func (c *Client) GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (GetSandboxSkillsRes, error) {
+	res, err := c.sendGetSandboxSkills(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (res GetSandboxSkillsRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-sandbox-skills"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/skills"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetSandboxSkillsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/skills"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetSandboxSkillsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// GetSandboxSourceReset invokes get-sandbox-source-reset operation.
+//
+// Read a sandbox source's reset state.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+func (c *Client) GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (GetSandboxSourceResetRes, error) {
+	res, err := c.sendGetSandboxSourceReset(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (res GetSandboxSourceResetRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("get-sandbox-source-reset"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetSandboxSourceResetOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [7]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/sources/"
+	{
+		// Encode "slug" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "slug",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.Slug))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[5] = encoded
+	}
+	pathParts[6] = "/reset"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetSandboxSourceResetResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -11567,6 +12372,154 @@ func (c *Client) sendListJobs(ctx context.Context, params ListJobsParams) (res L
 	return result, nil
 }
 
+// ListOidcIssuers invokes list-oidc-issuers operation.
+//
+// List trusted OIDCIssuers.
+//
+// GET /oidc-issuers
+func (c *Client) ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error) {
+	res, err := c.sendListOidcIssuers(ctx)
+	return res, err
+}
+
+func (c *Client) sendListOidcIssuers(ctx context.Context) (res ListOidcIssuersRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-oidc-issuers"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/oidc-issuers"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListOidcIssuersOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-issuers"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListOidcIssuersResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ListOidcRules invokes list-oidc-rules operation.
+//
+// List trusted OIDCRules.
+//
+// GET /oidc-rules
+func (c *Client) ListOidcRules(ctx context.Context) (ListOidcRulesRes, error) {
+	res, err := c.sendListOidcRules(ctx)
+	return res, err
+}
+
+func (c *Client) sendListOidcRules(ctx context.Context) (res ListOidcRulesRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("list-oidc-rules"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/oidc-rules"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ListOidcRulesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [1]string
+	pathParts[0] = "/oidc-rules"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeListOidcRulesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // ListPeers invokes list-peers operation.
 //
 // List the peers enrolled on this server.
@@ -13859,6 +14812,23 @@ func (c *Client) sendListSandboxes(ctx context.Context, params ListSandboxesPara
 			return res, errors.Wrap(err, "encode query")
 		}
 	}
+	{
+		// Encode "view" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "view",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.View.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
 	u.RawQuery = q.Values().Encode()
 
 	stage = "EncodeRequest"
@@ -15289,6 +16259,255 @@ func (c *Client) sendMoveSandboxFile(ctx context.Context, request *SandboxFileTr
 	return result, nil
 }
 
+// MutateSandboxSkills invokes mutate-sandbox-skills operation.
+//
+// Publish a change to a sandbox's managed skills.
+//
+// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+func (c *Client) MutateSandboxSkills(ctx context.Context, request *SandboxSkillMutation, params MutateSandboxSkillsParams) (MutateSandboxSkillsRes, error) {
+	res, err := c.sendMutateSandboxSkills(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendMutateSandboxSkills(ctx context.Context, request *SandboxSkillMutation, params MutateSandboxSkillsParams) (res MutateSandboxSkillsRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("mutate-sandbox-skills"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/skills"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, MutateSandboxSkillsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/skills"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeMutateSandboxSkillsRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeMutateSandboxSkillsResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// PostSandboxSourceReset invokes post-sandbox-source-reset operation.
+//
+// Reset a materialized source to a published commit.
+//
+// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+func (c *Client) PostSandboxSourceReset(ctx context.Context, request *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error) {
+	res, err := c.sendPostSandboxSourceReset(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendPostSandboxSourceReset(ctx context.Context, request *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (res PostSandboxSourceResetRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("post-sandbox-source-reset"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, PostSandboxSourceResetOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [7]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/sources/"
+	{
+		// Encode "slug" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "slug",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.Slug))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[5] = encoded
+	}
+	pathParts[6] = "/reset"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodePostSandboxSourceResetRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodePostSandboxSourceResetResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
 // PullSandboxSource invokes pull-sandbox-source operation.
 //
 // Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -16632,7 +17851,9 @@ func (c *Client) sendRemoveSandboxFile(ctx context.Context, request *SandboxFile
 // driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 // in the background, stopped, starting on first use. A sandbox still owed its client's source
 // delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-// Conflicts if the sandbox is archived or being deleted.
+// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
+// waiting for its pool to come back after a restart or handover, which it goes on doing in the
+// background.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/repair
 func (c *Client) RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error) {
@@ -19699,13 +20920,12 @@ func (c *Client) sendStopSandboxService(ctx context.Context, params StopSandboxS
 
 // StreamSandboxEvents invokes stream-sandbox-events operation.
 //
-// The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
-// when a sandbox is created or deleted, and when its existence, its power state, its display state,
-// the state of the program in its primary session, its tags, its name, the requests it waits on a
-// person for, the refused credentials shown on it or the harness change it offers change; its data
-// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
-// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
-// credentials.
+// The project's sandbox changes as server-sent events. Each event carries a complete
+// SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on
+// create and update, and remove them on delete. An event is sent when any of those fields change,
+// including the requests the sandbox waits on a person for, the refused credentials shown on it and
+// the harness change it offers. A sandbox allowed to call the API reads its whole project's stream,
+// as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 // the order the changes committed, and reset. With no cursor the stream begins with the latest event
 // of every sandbox in the project - its current state - and goes on with each change. With a cursor
@@ -19969,6 +21189,216 @@ func (c *Client) sendStreamSandboxExecResources(ctx context.Context, params Stre
 
 	stage = "DecodeResponse"
 	result, err := decodeStreamSandboxExecResourcesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// StreamSandboxProvisionLogs invokes stream-sandbox-provision-logs operation.
+//
+// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+// event each time the provisioning changes, until the client leaves; it does not end when
+// provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
+// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+// the values of URL query and fragment parameters named like a credential (token, sig, signature,
+// key, secret, password, auth, and their common spellings), a URL's password, and a user name long
+// enough to be a token given in a password's place are replaced with REDACTED. That is best effort:
+// a credential printed any other way is served as it was, so the log is not safe to share.
+// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+// not running, which this never starts: starting it would begin a new run. Its last reported
+// provisioning is in its status.
+//
+// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+func (c *Client) StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsRes, error) {
+	res, err := c.sendStreamSandboxProvisionLogs(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendStreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (res StreamSandboxProvisionLogsRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("stream-sandbox-provision-logs"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, StreamSandboxProvisionLogsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/agent/provision/logs"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "item" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "item",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if params.Item != nil {
+				return e.EncodeArray(func(e uri.Encoder) error {
+					for i, item := range params.Item {
+						if err := func() error {
+							return e.EncodeValue(conv.StringToString(item))
+						}(); err != nil {
+							return errors.Wrapf(err, "[%d]", i)
+						}
+					}
+					return nil
+				})
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "tail" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "tail",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Tail.Get(); ok {
+				return e.EncodeValue(conv.IntToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "run" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "run",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Run.Get(); ok {
+				return e.EncodeValue(conv.IntToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "follow" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "follow",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Follow.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeStreamSandboxProvisionLogsResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -20538,6 +21968,101 @@ func (c *Client) sendUpdateHarnessConfig(ctx context.Context, request *UpdateHar
 
 	stage = "DecodeResponse"
 	result, err := decodeUpdateHarnessConfigResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// UpdateOidcIssuer invokes update-oidc-issuer operation.
+//
+// Replace trust settings for an existing OIDC issuer.
+//
+// PUT /oidc-issuers/{issuerId}
+func (c *Client) UpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error) {
+	res, err := c.sendUpdateOidcIssuer(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendUpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (res UpdateOidcIssuerRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("update-oidc-issuer"),
+		semconv.HTTPRequestMethodKey.String("PUT"),
+		semconv.URLTemplateKey.String("/oidc-issuers/{issuerId}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, UpdateOidcIssuerOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [2]string
+	pathParts[0] = "/oidc-issuers/"
+	{
+		// Encode "issuerId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "issuerId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.IssuerId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "PUT", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeUpdateOidcIssuerRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeUpdateOidcIssuerResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

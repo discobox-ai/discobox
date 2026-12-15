@@ -85,8 +85,9 @@ jobs:
       # The whole history and every tag: the version counts main's
       # first-parent commits and follows the highest vX.Y.Z tag.
       - if: steps.token.outputs.skip != 'yes'
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          persist-credentials: false
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           fetch-tags: true
@@ -114,45 +115,73 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          persist-credentials: false
           ref: ${{ needs.version.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
       - uses: ./.github/actions/task
         with:
           target: release:check-vm-pins
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-notes
           path: build/release/notes
           if-no-files-found: error
 
-  binaries:
+  # Linux also cross-compiles the Windows executables (ADR 0066 §4). Unlike
+  # release.yml's, this job never signs them and never runs where the signing
+  # identity can be minted: no windows-signing environment, no id-token, no
+  # Azure login, and no AZURE_* value, set or not, reaches the build.
+  # A main build starts itself whenever CI goes green on main, and only a
+  # release tag, which someone has to push, may sign (ADR 26-12-09-275). The
+  # Taskfile keeps a main build unsigned on its own as well, and says so.
+  binaries-linux:
     needs: version
     if: needs.version.outputs.tag != ''
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runs-on: depot-ubuntu-24.04-4
-            artifact: linux
-          - runs-on: depot-macos-15
-            artifact: darwin
-    runs-on: ${{ matrix.runs-on }}
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 45
     env:
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
+      # A main build is ours too, so its Windows executables name the same
+      # publisher a release's do; unset, they name nobody. Repository
+      # variables, not the signing environment's.
+      RELEASE_PUBLISHER: ${{ vars.RELEASE_PUBLISHER }}
+      RELEASE_COPYRIGHT: ${{ vars.RELEASE_COPYRIGHT }}
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          persist-credentials: false
           ref: ${{ needs.version.outputs.sha }}
       - uses: ./.github/actions/task
         with:
           target: release:build
-      - uses: actions/upload-artifact@v7.0.1
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: release-bin-${{ matrix.artifact }}
+          name: release-bin-linux
+          path: build/release/bin
+          if-no-files-found: error
+
+  # darwin because cgo, the macOS SDK, and codesigning are native-only.
+  binaries-darwin:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: depot-macos-15
+    timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: ./.github/actions/task
+        with:
+          target: release:build
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-bin-darwin
           path: build/release/bin
           if-no-files-found: error
 
@@ -172,12 +201,13 @@ jobs:
       DEPOT_PROJECT_ID: ${{ vars.DEPOT_PROJECT_ID }}
       DEPOT_TOKEN: ${{ secrets.DEPOT_TOKEN }}
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          persist-credentials: false
           ref: ${{ needs.version.outputs.sha }}
-      - uses: depot/setup-action@v1.7.2
+      - uses: depot/setup-action@91bc8495a33ebfc504ffc89e5674379ccf23c29c # v1.7.2
         if: vars.DEPOT_PROJECT_ID != ''
-      - uses: docker/login-action@v3.6.0
+      - uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -192,7 +222,7 @@ jobs:
   # releases and tags with that token, their ghcr tags with this repository's
   # own.
   publish:
-    needs: [version, vm-pins, binaries, images]
+    needs: [version, vm-pins, binaries-linux, binaries-darwin, images]
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     permissions:
@@ -206,15 +236,16 @@ jobs:
       GH_TOKEN: ${{ secrets.MAIN_RELEASE_TOKEN }}
       PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          persist-credentials: false
           ref: ${{ needs.version.outputs.sha }}
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           pattern: release-bin-*
           merge-multiple: true
           path: build/release/bin
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release-notes
           path: build/release/notes
@@ -230,7 +261,7 @@ jobs:
       # (ADR 26-11-23-787 §1). It writes with this job's own token, so a main
       # build's attestations live with discobox-ai/discobox, not the
       # repository it publishes to (§2).
-      - uses: actions/attest-build-provenance@v4.2.2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: build/release/bin/*
           github-token: ${{ secrets.GITHUB_TOKEN }}

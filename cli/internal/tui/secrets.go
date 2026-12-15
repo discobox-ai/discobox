@@ -742,12 +742,9 @@ func describeSecret(secret Secret, now time.Time) []section {
 		if i > 0 {
 			label = "or route"
 		}
-		open := route
-		open.Blocked = false
-		where := secretroute.Format(open)
-		value, tone := where+" · allowed", toneDim
-		if route.Blocked {
-			value, tone = where+" · blocked", toneAccent
+		value, tone := secretroute.Format(route), toneDim
+		if len(route.Hosts) == 0 {
+			value, tone = "nowhere", toneAlert
 		}
 		credential.fields = append(credential.fields, field{label: label, value: value, tone: tone})
 		if warning := secretroute.MethodWarning(route); warning != "" {
@@ -777,6 +774,9 @@ func describeSecret(secret Secret, now time.Time) []section {
 			stale = "stale at " + secret.StaleAt.Local().Format("15:04")
 		}
 		credential.fields = append(credential.fields, field{label: "value", value: stale, tone: toneDim})
+	}
+	if plan := secret.Plan; plan != nil && len(plan.Windows) > 0 {
+		credential.fields = append(credential.fields, planField(*plan, now))
 	}
 	if secret.OAuth == nil {
 		return []section{credential}
@@ -1288,7 +1288,7 @@ func secretRouteRows(section string, routes []secretroute.Route) []formRow {
 		}
 		row := textRow(secretRouteKey+strconv.Itoa(i), label, "e.g. GET api.github.com/repos/*/*/pulls/**", value)
 		row.section = section
-		row.hint = secretroute.Syntax + " · a host is exact, *.h is beneath h, * for any host · =blocked refuses · with none it is sent nowhere"
+		row.hint = secretroute.Syntax + " · a host is exact, *.h is beneath h, * for any host · with none it is sent nowhere"
 		row.note = routeNote
 		if i == len(routes) && i > 0 {
 			row.input.Placeholder = "another route (optional)"
@@ -1872,4 +1872,25 @@ func (m *Model) showBindingDecision(e BindingDecision, back func() tea.Cmd) tea.
 	}
 	m.dialog = d
 	return nil
+}
+
+// planField is a secret's plan windows, each window's share used and when it
+// resets, then how old they are: "5h 42% resets 2h · 7d 90% · 4m ago". A
+// window nearly spent is said as an alert.
+func planField(plan SecretPlan, now time.Time) field {
+	windows := make([]string, 0, len(plan.Windows)+1)
+	f := field{label: "plan usage", tone: toneDim}
+	for _, window := range plan.Windows {
+		text := fmt.Sprintf("%s %d%%", window.Name, int(window.Utilization*100+0.5))
+		if window.ResetsAt.After(now) {
+			text += " resets " + shortDuration(window.ResetsAt.Sub(now))
+		}
+		windows = append(windows, text)
+		if window.Utilization >= 0.9 {
+			f.tone = toneAlert
+		}
+	}
+	windows = append(windows, ago(plan.ObservedAt, now))
+	f.value = strings.Join(windows, " · ")
+	return f
 }

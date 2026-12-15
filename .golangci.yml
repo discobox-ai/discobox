@@ -1,3 +1,5 @@
+# Managed by repostd (go tool repocheck sync). Edit only inside the
+# "repostd:local" blocks; everything else is rewritten from the standard.
 version: "2"
 
 run:
@@ -9,24 +11,36 @@ linters:
   enable:
     - bidichk
     - bodyclose
+    - depguard
     - errcheck
     - errchkjson
     - errorlint
     - godoclint
     - godot
     - gosec
+    - loggercheck
     - misspell
+    - modernize
     - nilerr
     - noctx
     - nolintlint
-    - rowserrcheck
     - revive
-    - loggercheck
+    - rowserrcheck
     - sloglint
     - sqlclosecheck
+    - thelper
     - unconvert
+    - usestdlibvars
     - wastedassign
+    # repostd:local enable
+    # repostd:end
   settings:
+    depguard:
+      rules:
+        testify:
+          deny:
+            - pkg: github.com/stretchr/testify
+              desc: tests use the standard testing package (repostd)
     errcheck:
       check-type-assertions: true
     govet:
@@ -36,43 +50,41 @@ linters:
         - shadow
     misspell:
       locale: US
+      # The standard's own name, which every conforming repo references.
+      ignore-rules:
+        - repostd
     nolintlint:
       require-explanation: true
       require-specific: true
-      # Whether a nolint directive is "used" varies with the golangci/gosec
-      # version, so unused directives cannot be reported stably across
-      # environments.
+      # Whether a directive is "used" varies across golangci/gosec versions,
+      # so unused directives cannot be reported stably.
       allow-unused: true
     revive:
       enable-default-rules: true
       rules:
         - name: exported
           disabled: true
+    # repostd:local settings
+    # repostd:end
   exclusions:
     generated: lax
-    # Agent worktrees are throwaway checkouts of this same repo. Linting them
-    # duplicates every finding, and a worktree deleted between runs leaves the
-    # cache pointing at files that no longer exist, which breaks the
-    # generated-file filter (see .discobox/hooks/90-review-lint.sh).
-    # Matches any agent following the convention (.claude, .codex, .cursor, ...);
-    # scoped to dot-directories so a real "worktrees" package is still linted.
+    # Agent worktrees (.claude/worktrees, .codex/worktrees, ...) are throwaway
+    # checkouts of this repo; linting them duplicates every finding.
     paths:
       - (^|/)\.[^/]+/worktrees/
+      # repostd:local exclusion-paths
+      # repostd:end
     presets:
       - comments
       - common-false-positives
       - legacy
       - std-error-handling
     rules:
-      # Explicit: the common-false-positives preset excludes G115 in newer
-      # golangci-lint versions but not in all older ones; pin the behavior so
-      # local and CI lint agree regardless of version.
+      # G115 and the G70x taint family fire only in some gosec versions;
+      # excluded so local and CI lint agree regardless of version.
       - text: "G115:"
         linters:
           - gosec
-      # The G70x taint-analysis family (path traversal, SSRF, ...) only fires
-      # in some gosec versions; excluded for the same cross-version parity
-      # reason.
       - text: "G70[0-9]:"
         linters:
           - gosec
@@ -83,12 +95,21 @@ linters:
         text: "G306:"
         linters:
           - gosec
+      # repostd:local exclusion-rules
       # A test builds the cookie a client sends, whose attributes a request
       # never carries.
       - path: _test\.go
         text: "G124:"
         linters:
           - gosec
+      # Pre-existing across discobox prior to adopting repostd's managed
+      # .golangci.yml; drop these one linter at a time as the tree is cleaned up.
+      - path: \.go$
+        linters:
+          - modernize
+          - thelper
+          - usestdlibvars
+      # repostd:end
 
 formatters:
   enable:

@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
-	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -58,28 +57,6 @@ func TestARawBindingNeedsTheSecretsLeaveAndAPerson(t *testing.T) {
 	updated, err := svc.UpdateSecretBinding(ctx, "project-1", binding.ID, services.UpdateSecretBindingBody{Raw: serverapi.NewOptUpdateSecretBindingBodyRaw(serverapi.UpdateSecretBindingBodyRawNone)})
 	if err != nil || updated.Raw != "" {
 		t.Fatalf("back to a sentinel = %+v, %v", updated, err)
-	}
-}
-
-// A discobox never hands a value on raw: not at a create, and nothing it
-// approves is raw, since no request asks for the value (ADR 26-10-27-840 §2).
-func TestADiscoboxNeverHandsAValueOnRaw(t *testing.T) {
-	ctx := testPrincipalContext()
-	svc, st := newAgentCredentialService(t)
-	secret := createBearerSecret(ctx, t, svc)
-	allowRaw(ctx, t, svc, secret)
-	mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: leadID, Delegate: true})
-	newBox := &model.Sandbox{ID: "sbx-new", ProjectID: "project-1"}
-	if _, err := svc.PrepareSandboxBindings(asLead(), "project-1", newBox, []apimodel.SandboxBindingInput{{
-		Secret: "github", EnvVar: serverapi.NewOptString("GH"), Raw: serverapi.NewOptSandboxBindingInputRaw(serverapi.SandboxBindingInputRawEnv),
-	}}); !isStatus(err, http.StatusForbidden) {
-		t.Fatalf("a discobox binding raw at a create = %v, want 403", err)
-	}
-	prepared, err := svc.PrepareSandboxBindings(ctx, "project-1", newBox, []apimodel.SandboxBindingInput{{
-		Secret: "github", EnvVar: serverapi.NewOptString("GH"), Raw: serverapi.NewOptSandboxBindingInputRaw(serverapi.SandboxBindingInputRawEnv),
-	}})
-	if err != nil || len(prepared.Bindings) != 1 || prepared.Bindings[0].Raw != "env" {
-		t.Fatalf("a person binding raw at a create = %+v, %v", prepared.Bindings, err)
 	}
 }
 
@@ -207,8 +184,8 @@ func TestARawDeliveryIsRecordedOnlyWhileTheRowIsRaw(t *testing.T) {
 }
 
 // A person may grant a request the value itself, of a secret that allows it
-// (ADR 26-10-27-840 §2); a discobox may not, and granting it raw again renews
-// a raw binding.
+// (ADR 26-10-27-840 §2); a discobox delegated it only as a sentinel may not
+// (ADR 26-12-09-907), and granting it raw again renews a raw binding.
 func TestAPersonMayGrantARequestRaw(t *testing.T) {
 	ctx := testPrincipalContext()
 	svc, st := newAgentCredentialService(t)

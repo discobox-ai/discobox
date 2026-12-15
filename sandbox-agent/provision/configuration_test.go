@@ -3,7 +3,6 @@ package provision
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +34,7 @@ func TestConfigurationNeverWaitsForOrRestartsDaemon(t *testing.T) {
 	b := newBox(t)
 	features := configurationFeature(t, b)
 	b.runner.Booted = true
-	b.runner.Command = func(_ context.Context, _ io.Writer, _ string, _ []string, _ string, args ...string) error {
+	b.runner.Command = func(_ context.Context, _ Output, _ string, _ []string, _ string, args ...string) error {
 		command := strings.Join(args, " ")
 		if slices.Contains(args, "start") || slices.Contains(args, "try-restart") || slices.Contains(args, "restart") || slices.Contains(args, "enable") {
 			t.Fatalf("configuration lifecycle action: %s", command)
@@ -59,7 +58,7 @@ func TestConfigurationFailureRetriesAndDoesNotPublishReadiness(t *testing.T) {
 	features := configurationFeature(t, b)
 	b.runner.Booted = true
 	fail := true
-	b.runner.Command = func(_ context.Context, _ io.Writer, _ string, _ []string, _ string, args ...string) error {
+	b.runner.Command = func(_ context.Context, _ Output, _ string, _ []string, _ string, args ...string) error {
 		if fail && args[len(args)-1] == "daemon-reload" {
 			return errors.New("reload failed")
 		}
@@ -80,7 +79,7 @@ func TestConfigurationSerializesIndependentRunners(t *testing.T) {
 	var reloading atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})
 	b.runner.Booted = true
-	b.runner.Command = func(_ context.Context, _ io.Writer, _ string, _ []string, _ string, args ...string) error {
+	b.runner.Command = func(_ context.Context, _ Output, _ string, _ []string, _ string, args ...string) error {
 		if args[len(args)-1] == "daemon-reload" && reloading.Add(1) == 1 {
 			close(entered)
 			<-release
@@ -171,7 +170,7 @@ func TestConfigurationDoesNotProbeAdoptionOrPruneProfiles(t *testing.T) {
 	b := newBox(t)
 	features := configurationFeature(t, b)
 	features = append(features, provisionspec.Feature{Name: "unrelated", Spec: provisionspec.Spec{APIVersion: provisionspec.APIVersion, Adopt: &provisionspec.Adopt{Commands: []string{"docker"}}}})
-	b.runner.Command = func(context.Context, io.Writer, string, []string, string, ...string) error {
+	b.runner.Command = func(context.Context, Output, string, []string, string, ...string) error {
 		t.Fatal("configuration probed a command")
 		return nil
 	}
@@ -218,7 +217,7 @@ func TestDockerReopensFailedSocketOnMatchingRecords(t *testing.T) {
 	copyTestTree(t, "../features/docker", filepath.Join(b.tree, provisionspec.FeaturesDir, "docker"))
 	setups := 0
 	listening := true
-	b.runner.Command = func(ctx context.Context, _ io.Writer, _ string, _ []string, name string, args ...string) error {
+	b.runner.Command = func(ctx context.Context, _ Output, _ string, _ []string, name string, args ...string) error {
 		for _, arg := range append([]string{name}, args...) {
 			switch filepath.Base(arg) {
 			case "socket-activation.sh":

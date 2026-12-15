@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -33,6 +34,7 @@ type Config struct {
 	Passthrough   PassthroughConfig
 	Gateways      GatewaysConfig
 	Secrets       SecretsConfig
+	Usage         UsageConfig
 	// PoolHosts are the hosts the pool serves its sandboxes itself — its Git
 	// origins and its bundle assets — which the proxy answers by forwarding to
 	// the pool rather than sending to the internet. Fixed for the life of the
@@ -44,10 +46,10 @@ type Config struct {
 
 	// UpstreamProxy forwards this proxy's own egress through another proxy.
 	// Empty means direct, and falls back to the standard proxy environment
-	// variables (see UpstreamProxyEnvVars). It exists for the nested case: a
-	// pool proxy running inside a Discobox sandbox has no route off-box, so it
-	// must hand traffic to the sandbox's own forwarder instead of dialing
-	// origins itself.
+	// variables (read as pooloutbound's inherit mode). It exists for the
+	// nested case: a pool proxy running inside a Discobox sandbox has no route
+	// off-box, so it must hand traffic to the sandbox's own forwarder instead
+	// of dialing origins itself.
 	UpstreamProxy string
 
 	// UpstreamNoProxy exempts destinations from UpstreamProxy, using the same
@@ -72,7 +74,8 @@ type SecretsConfig struct {
 	// regardless of what the resolver says. A resolver may return an earlier
 	// expiry and always wins; this bounds the case where it returns none at all
 	// — a grant that never expires — so a resolved credential is never cached
-	// indefinitely by a process that is not the one authorizing it.
+	// indefinitely by a process that is not the one authorizing it. Zero sets
+	// no ceiling.
 	PositiveTTLSeconds     int64
 	NegativeTTLSeconds     int64
 	RefreshIntervalSeconds int64
@@ -140,17 +143,21 @@ type CacheConfig struct {
 
 // RecordingConfig controls audit persistence.
 //
-// Both queues are bounded and drop rather than block, so their depth is the
+// The queues are bounded and drop rather than block, so their depth is the
 // burst the proxy can absorb before the audit log develops holes. QueueSize
-// buffers small metadata rows shared by the whole proxy and is sized
-// generously. StreamQueueSize is per upgraded stream and buffers raw payload
-// chunks, so its depth multiplies by both chunk size and concurrent streams.
+// buffers the HTTP and SOCKS rows shared by the whole proxy, and sizes the
+// DNS lookups' own queue alike, and is sized generously. StreamQueueSize is
+// per upgraded stream and buffers raw payload chunks, so its depth multiplies
+// by both chunk size and concurrent streams.
 type RecordingConfig struct {
 	// SweepGate, when set, is waited on before the retention sweeper's first
 	// pass, and before the columns this schema retired are dropped, until it
 	// returns nil: a pool proxy taking over from one still draining sweeps
 	// nothing of the trees that one still writes, and drops no column its
 	// inserts still name. Nil sweeps at once, and drops them before serving.
+	// Set, it also records each purge until it returns, and then runs those
+	// purges again, since the draining proxy writes a purged client's rows
+	// until it exits.
 	SweepGate func(context.Context) error `json:"-" yaml:"-"`
 
 	Enabled         bool
@@ -182,6 +189,15 @@ type RecordingConfig struct {
 	// (pool-agent/proxyagent.EngineClientID): its polls of its driver's
 	// service are the pool's own bookkeeping, not a sandbox's traffic.
 	UnauditedClients []string
+}
+
+// UsageConfig is each client's usage routes (ADR 26-12-01-953 §3), keyed by
+// client ID (the sandbox ID): which of its requests carry a model provider's
+// usage, and in which format. A client absent has none declared, and keeps
+// the records it has. Runtime policy: ApplyConfig replaces it whole, and a
+// client whose routes changed has its records still in retention read again.
+type UsageConfig struct {
+	Clients map[string][]modelusage.Route
 }
 
 // AllowlistConfig is the destination policy (ADR 26-10-01-032 §6): each
@@ -239,7 +255,7 @@ const (
 // It is derived rather than configured for the same reason imagereap derives
 // its own: the two are useless apart. Half the window bounds how far past the
 // retention a row can survive at 1.5x, and the clamps stop a very short window
-// becoming a busy loop or a very long one leaving the first pass days away.
+// becoming a busy loop or a very long one leaving the next pass days away.
 func SweepInterval(retention time.Duration) time.Duration {
 	interval := retention / 2
 	if interval < minSweepInterval {
@@ -354,6 +370,16 @@ func (c Config) Validate() error {
 	for _, client := range c.Secrets.Clients {
 		if err := validateSecretClient(client); err != nil {
 			return err
+		}
+	}
+	for clientID, routes := range c.Usage.Clients {
+		if strings.TrimSpace(clientID) == "" {
+			return errors.New("usage routes have an empty client ID")
+		}
+		for _, route := range routes {
+			if _, err := modelusage.Normalize(route); err != nil {
+				return fmt.Errorf("usage route for client %q: %w", clientID, err)
+			}
 		}
 	}
 	return nil

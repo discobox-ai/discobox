@@ -262,11 +262,7 @@ func TestARoutePersistedWithAUseReadsBlocked(t *testing.T) {
 	}
 	// Each host covered the hosts beneath it, and each path the paths
 	// beneath it (secretroute.FromLegacy).
-	want := [][]secretroute.Route{parsedRoutes(t,
-		"githubcopilot.com,*.githubcopilot.com",
-		"githubcopilot.com,*.githubcopilot.com/mcp/**=blocked",
-		"github.com,*.github.com=blocked",
-	)}
+	want := [][]secretroute.Route{secretroute.RefusingList()}
 	if got := doc.Routes["sb-1"]["SENT"]; !reflect.DeepEqual(got, oneGrant(want)) {
 		t.Fatalf("routes = %+v, want %+v", got, want)
 	}
@@ -340,8 +336,7 @@ func TestAuthorizeHoldsARequestToItsSentinelsRouteLists(t *testing.T) {
 	r := &secretResolver{}
 	r.setSentinelRoutes(sandboxGrants(map[string]map[string][][]secretroute.Route{"sb-1": {
 		"SENT-COPILOT": {parsedRoutes(t,
-			"*.githubcopilot.com",
-			"*.githubcopilot.com/mcp/**=blocked",
+			"*.githubcopilot.com/v1/**",
 		)},
 		// A secret open to any host, narrowed by its binding.
 		"SENT-NARROWED": {
@@ -356,7 +351,7 @@ func TestAuthorizeHoldsARequestToItsSentinelsRouteLists(t *testing.T) {
 		allowed   bool
 	}{
 		{"on a route", []string{"SENT-COPILOT"}, "https://api.githubcopilot.com/v1/messages", true},
-		{"on a blocked route", []string{"SENT-COPILOT"}, "https://api.githubcopilot.com/mcp/x", false},
+		{"off the allowed path", []string{"SENT-COPILOT"}, "https://api.githubcopilot.com/mcp/x", false},
 		{"off every route", []string{"SENT-COPILOT"}, "https://api.github.com/user", false},
 		{"on every list", []string{"SENT-NARROWED"}, "https://api.github.com/repos/acme/web", true},
 		{"off the binding's list", []string{"SENT-NARROWED"}, "https://api.github.com/user", false},
@@ -389,7 +384,7 @@ func TestAuthorizeHoldsARequestToItsSentinelsRouteLists(t *testing.T) {
 func TestUpsertSandboxSentinelsKeepsRoutesOfHeldSentinels(t *testing.T) {
 	root := withTestRoot(t)
 	routes := map[string][][]secretroute.Route{
-		"SENT-A":    {parsedRoutes(t, "github.com=blocked"), parsedRoutes(t, "api.github.com")},
+		"SENT-A":    {parsedRoutes(t, "github.com"), parsedRoutes(t, "api.github.com")},
 		"SENT-GONE": {parsedRoutes(t, "example.com")},
 	}
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A", "SENT-B"}, nil, grantsOf(routes), nil); err != nil {
@@ -485,15 +480,12 @@ func TestAVersion2DocumentReadsThroughFromLegacy(t *testing.T) {
 	}
 	want := [][]secretroute.Route{
 		parsedRoutes(t, "*"),
-		parsedRoutes(t,
-			"api.github.com,*.api.github.com/repos/acme/**",
-			"api.github.com,*.api.github.com/repos/acme/web/**=blocked",
-		),
+		secretroute.RefusingList(),
 	}
 	if got := doc.Routes["sb-1"]["SENT"]; !reflect.DeepEqual(got, oneGrant(want)) {
 		t.Fatalf("routes = %+v, want %+v", got, want)
 	}
-	if got := doc.Routes["sb-1"]["SENT-BAD-HOST"]; !reflect.DeepEqual(got, oneGrant([][]secretroute.Route{parsedRoutes(t, "*=blocked")})) {
+	if got := doc.Routes["sb-1"]["SENT-BAD-HOST"]; !reflect.DeepEqual(got, oneGrant([][]secretroute.Route{secretroute.RefusingList()})) {
 		t.Fatalf("a list with an unreadable blocked route = %+v, want one refusing every request", got)
 	}
 
@@ -537,7 +529,7 @@ func TestUpsertSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
 		},
 		{
 			{Hosts: []string{"uploads.github.com"}},
-			{Hosts: []string{"uploads.github.com"}, Paths: []string{"no-slash"}, Blocked: true},
+			{Hosts: []string{"uploads.github.com"}, Paths: []string{"no-slash"}},
 		},
 	}}
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grantsOf(routes), nil); err != nil {
@@ -547,7 +539,7 @@ func TestUpsertSandboxSentinelsHoldsAnUnreadableRouteClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := [][]secretroute.Route{parsedRoutes(t, "GET api.github.com"), parsedRoutes(t, "*=blocked")}
+	want := [][]secretroute.Route{secretroute.RefusingList(), secretroute.RefusingList()}
 	if got := doc.Routes["sb-1"]["SENT"]; !reflect.DeepEqual(got, oneGrant(want)) {
 		t.Fatalf("routes = %+v, want %+v", got, want)
 	}
@@ -596,7 +588,7 @@ func TestAuthorizeMatchesAProtocolBlockOnTheBody(t *testing.T) {
 func TestAuthorizeReadsAMethodOverride(t *testing.T) {
 	r := &secretResolver{}
 	r.setSentinelRoutes(sandboxGrants(map[string]map[string][][]secretroute.Route{"sb-1": {
-		"SENT": {parsedRoutes(t, "api.x.test/**", "DELETE api.x.test/repos/a=blocked")},
+		"SENT": {parsedRoutes(t, "POST api.x.test/**")},
 	}}))
 	authorize := func(header http.Header) bool {
 		t.Helper()
@@ -660,7 +652,7 @@ func TestAuthorizeHoldsASentinelToItsGrantsAndTheirExpiry(t *testing.T) {
 	soon := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	secret := parsedRoutes(t, "api.github.com/**")
 	grants := map[string][]secretroute.Grant{"SENT": {
-		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "GET api.github.com/repos/acme/web/**", "api.github.com/repos/acme/web/pulls=blocked")}},
+		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "GET api.github.com/repos/acme/web/issues/**")}},
 		{Lists: [][]secretroute.Route{secret, parsedRoutes(t, "POST api.github.com/repos/acme/web/pulls")}, ExpiresAt: &soon},
 	}}
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT"}, nil, grants, nil); err != nil {
@@ -966,5 +958,116 @@ func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
 
 	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatalf("remove a sandbox with no policy on an unwritable proxy directory: %v", err)
+	}
+}
+
+// A refusal names its credential by the variables it is delivered in, the
+// name the sandbox knows it by, so whoever ran the refused request can find
+// its routes (#2259). A credential delivered in none keeps the reason alone.
+func TestAuthorizeNamesTheRefusedCredentialsVariables(t *testing.T) {
+	r := &secretResolver{policy: &policyPublisher{applied: secretsDoc{Environment: map[string]map[string]string{
+		"sb-1": {"GH_TOKEN": "SENT-GH", "GITHUB_TOKEN": "SENT-GH"},
+		// Another sandbox's variable for the same sentinel is not this one's.
+		"sb-2": {"OTHER": "SENT-HARNESS"},
+	}}}}
+	r.setSentinelRoutes(sandboxGrants(map[string]map[string][][]secretroute.Route{"sb-1": {
+		"SENT-GH":      {parsedRoutes(t, "api.github.com")},
+		"SENT-HARNESS": {parsedRoutes(t, "api.github.com")},
+	}}))
+	const reason = "this credential has no route to GET github.com/o/r/info/refs"
+	for sentinel, want := range map[string]string{
+		"SENT-GH":      "GH_TOKEN, GITHUB_TOKEN: " + reason,
+		"SENT-HARNESS": reason,
+	} {
+		verdict, err := r.Authorize(context.Background(), proxy.SecretAuthorizeRequest{
+			ClientID: "sb-1", Sentinels: []string{sentinel}, Method: http.MethodGet, Host: "github.com", URL: "https://github.com/o/r/info/refs?service=git-upload-pack",
+		})
+		if err != nil || verdict.Allow || verdict.Reason != want {
+			t.Fatalf("%s: verdict = %+v, %v, want refused with %q", sentinel, verdict, err, want)
+		}
+	}
+	// A WebSocket message's refusal is a close reason, cut at 123 bytes:
+	// it keeps the route and names no variable.
+	verdict, err := r.Authorize(context.Background(), proxy.SecretAuthorizeRequest{
+		ClientID: "sb-1", Sentinels: []string{"SENT-GH"}, Method: http.MethodGet, Host: "github.com", URL: "https://github.com/socket",
+		Message: &secretroute.Message{},
+	})
+	if err != nil || verdict.Allow || strings.Contains(verdict.Reason, "GH_TOKEN") {
+		t.Fatalf("message verdict = %+v, %v, want refused naming no variable", verdict, err)
+	}
+}
+
+func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T) {
+	root := withTestRoot(t)
+	path := root.ProxySecretsFile(testProjectID, testPoolID)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"version":4,"clients":{"box":["SENT"]},"routes":{"box":{"SENT":[
+ {"lists":[[{"hosts":["example.test"]},{"hosts":["example.test"],"paths":["/admin"],"blocked":true}]]},
+ {"lists":[[{"hosts":["example.test"],"methods":["POST"],"blocked":false}]]}
+ ]}}}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpgradeStoredPolicies(root, testProjectID, testPoolID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The previous reader (version 4) reads only "routes", each route with a
+	// "blocked" member it honors and POST read leniently. Read here in that
+	// shape, not the current decoder's: it must find no block, no POST route,
+	// and the retired list as the refusal an older reader drops to nothing,
+	// which refuses, so it allows nothing the new reader would refuse.
+	var old struct {
+		Routes map[string]map[string][]struct {
+			Lists [][]map[string]json.RawMessage `json:"lists"`
+		} `json:"routes"`
+	}
+	if err := json.Unmarshal(stored, &old); err != nil {
+		t.Fatal(err)
+	}
+	oldGrants := old.Routes["box"]["SENT"]
+	if len(oldGrants) != 2 {
+		t.Fatalf("an older reader sees %d grants, want 2: %s", len(oldGrants), stored)
+	}
+	for _, grant := range oldGrants {
+		for _, list := range grant.Lists {
+			for _, route := range list {
+				if _, ok := route["blocked"]; ok {
+					t.Fatalf("an older reader sees a blocked route: %s", stored)
+				}
+				var methods []string
+				if raw, ok := route["methods"]; ok {
+					if err := json.Unmarshal(raw, &methods); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if slices.Contains(methods, "POST") {
+					t.Fatalf("an older reader sees a POST route it would read leniently: %s", stored)
+				}
+			}
+		}
+	}
+	if got := oldGrants[0].Lists; len(got) != 1 || len(got[0]) != 1 || string(got[0][0]["hosts"]) != "[]" || len(got[0][0]) != 1 {
+		t.Fatalf("an older reader sees the retired list as %s, want [{\"hosts\":[]}]", stored)
+	}
+	if got := oldGrants[1].Lists; len(got) != 1 || len(got[0]) != 0 {
+		t.Fatalf("an older reader sees the POST grant as %s, want an empty list it refuses with", stored)
+	}
+	current, err := readSecretsDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := secretroute.Request{Method: "POST", Host: "example.test", URL: "https://example.test/work", Body: func() ([]byte, bool) { return nil, true }}
+	grants := current.Routes["box"]["SENT"]
+	if len(grants) != 2 || !reflect.DeepEqual(grants[0].Lists, [][]secretroute.Route{secretroute.RefusingList()}) {
+		t.Fatalf("the upgraded file lost the explicit refusal: %+v", grants)
+	}
+	if allowed, reason := secretroute.DecideGrants(grants, time.Now(), req); !allowed {
+		t.Fatalf("the independent grant was lost: %s", reason)
 	}
 }

@@ -51,6 +51,10 @@ sequenceDiagram
   output.
 - `ErrRejected` (the host lacks the state to resume safely) and `ErrProtocol`
   are terminal. Other establishment failures redial.
+- An `Error` frame from the host is terminal too. A host that could not apply an
+  action for a reason that passes closes the connection without one
+  (`host.ErrRetry`): the position is not advanced, so the client reconnects and
+  sends the action again. A direct attach cannot, so it is sent the `Error`.
 - An attach that never sends `Session` stays a plain direct attach. Once a
   session exists, the host rejects an unpositioned action frame.
 
@@ -69,13 +73,21 @@ with in every `Session`.
   retained actions instead of retransmitting them into the new process, then
   restores resize and ready and reconnects normally. The replay attach repaints
   the new process's screen.
+- A run under rex has no shim: the sandbox agent is its host, one
+  `resume.Server` per run
+  ([`sandbox-agent/DESIGN.md`](../../../sandbox-agent/DESIGN.md#attach)). The
+  agent restarts under a program that lives on, so it keeps that server's
+  `State`, its instance and each session's applied position, and continues it
+  (`NewKeptServer`). A client resumes across the restart as it does with a
+  shim, which outlives the agent.
 - Abandoned actions count as acknowledged in `Positions`, which stays monotonic,
   and emit no acknowledgement timing or observer events.
 
 ## Wire Compatibility
 
 The handshake is not negotiated: `Session` and `SessionOK` are exact-length, and
-the client and the host must share one format. The host runs in the exec shim
+the client and the host must share one format. The host runs in the exec shim,
+or in the sandbox agent for a run under rex, both
 inside the sandbox image, which stays pinned until the sandbox is upgraded, so a
 CLI and a running sandbox from different releases can disagree. That mismatch is
 unsupported — attach fails until the sandbox is upgraded. The host detects it and
@@ -135,13 +147,17 @@ sandbox-agent WebSocket endpoint. It does not enter the exec shim or the PTY.
 - Action metadata is zero because a heartbeat is not terminal input.
 - A transport without `execstream.Prober` emits no heartbeat samples. Absence
   of that capability is not a probe failure.
+- A probe the transport skipped (`execstream.ErrProbeSkipped`: the CLI's
+  WebSocket while an input write is blocked behind a command not reading its
+  stdin) emits no sample. Nothing was measured, and a ping behind that write
+  could only fail.
 - A result from a physical connection replaced while the probe was in flight is
   discarded because it does not describe the current attach.
 
 `TimingActionAcknowledgement` measures from local acceptance of a positioned
 action until the host acknowledges applying it. For `frame.Input`, the host
 acknowledges only after the sandbox shim's write to the process PTY or stdin
-returns.
+returns, or, for a run under rex, after rex has queued it.
 
 - `Input()` distinguishes input delivery from signal and close-input actions.
 - `Position`, `ActionType`, `PayloadBytes`, and `PendingBytes` describe the

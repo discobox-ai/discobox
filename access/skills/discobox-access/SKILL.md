@@ -121,7 +121,7 @@ discobox-access request \
   anywhere else is refused by the egress (§6). A route is
 
   ```
-  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]
+  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
   ```
 
   - `METHODS`: upper-case, joined by commas (`GET`, `GET,HEAD`). Left out,
@@ -172,11 +172,11 @@ discobox-access request \
     there and in no other message. Send each such message as one JSON
     object of at most 64 KiB; the connection is closed (1008) if the value
     appears anywhere else, and no WebSocket compression is negotiated.
-  - `=blocked` at the end refuses every request the route matches,
-    whatever else the routes allow: `api.github.com/repos/*/*/pulls/*/merge=blocked`
-    beside `api.github.com/repos/acme/web/**` refuses every merge. A
-    request is allowed only where an open route matches it, so to open one
-    path inside a block, name the open paths instead.
+  - Routes only allow: a request is sent only where one matches it, and
+    nothing takes a path back out. To keep one out (merging a pull
+    request), name what to allow instead: `GET api.github.com/repos/acme/web/**`
+    and `POST api.github.com/repos/acme/web/pulls`, not
+    `api.github.com/repos/acme/web/**`.
 
   A route that does not parse is refused by the service as `invalid`, with
   the route named. `--hosts
@@ -438,6 +438,17 @@ discobox secret request deny <request-id> [-m 'why, and what to ask for instead'
   removed, every binding made under it goes too.
 - A request with a delegate part waits for a person, use part and all, as
   does every request when you hold no delegation that covers it.
+- **The value itself only where a person allowed it.** `approve --raw env|file`
+  (and `discobox secret bind <secret> <worker> --raw env|file`) hands the
+  worker the value rather than a placeholder, for a program that signs with
+  it or sends it where the egress cannot exchange it. The server allows it
+  only when a person let the delegation you grant under pass the value on
+  raw; you need not hold the value yourself, and holding it raw does not
+  allow it. `discobox-access list` does not show which delegations do: try
+  it, and the server refuses, naming the delegation, when yours does not.
+  The secret must allow raw, and the grant must fit that delegation's routes
+  and lifetime. Refused, leave it for a person. A value handed over cannot
+  be taken back, so grant it only where a placeholder cannot work.
 
 ### See and talk to what your workers are doing
 

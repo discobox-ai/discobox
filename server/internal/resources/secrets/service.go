@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -38,6 +39,10 @@ type Service struct {
 	// renewing collapses concurrent resolves of the same OAuth secret onto a single upstream renewal, so a rotating refresh token is
 	// spent once.
 	renewing singleflight.Group
+	// members extends that to the servers sharing the database: a renewal
+	// runs only while this server holds the secret's renewal lease (ADR
+	// 26-12-08-417 §3).
+	members *cluster.Member
 	// lifeMu guards stopped; work counts the renewals running detached from
 	// the callers that started them, which Stop waits for. See renew.
 	lifeMu  sync.Mutex
@@ -74,8 +79,11 @@ type SecretHolders interface {
 	MarkRequestAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error
 }
 
-func NewService(store *store.Store) *Service {
-	return &Service{store: store}
+func NewService(store *store.Store, members *cluster.Member) *Service {
+	if members == nil {
+		panic("secrets: a cluster member is required")
+	}
+	return &Service{store: store, members: members}
 }
 
 // SetSecretHolders gives the service what marks a secret's holders for
@@ -126,12 +134,32 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 	if err != nil {
 		return nil, err
 	}
+	plans, err := s.store.SecretPlans(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
 	for i := range secrets {
+		if plan, ok := plans[secrets[i].ID]; ok {
+			describePlanUsage(&secrets[i], &plan)
+		}
 		s.describeOAuth(ctx, &secrets[i])
 		describeStaleness(&secrets[i])
 		withholdRenewalFromSandbox(ctx, &secrets[i])
+		withholdAccountMetadata(ctx, &secrets[i])
 	}
 	return secrets, nil
+}
+
+// describePlanUsage serves the plan windows a response that spent the secret
+// reported, when that response spent its current value. An observation from
+// before the value was replaced describes the login it replaced, which may be
+// another account's, and a pool's proxy sends its newest observation again on
+// every report, so the stale row is passed over here rather than deleted. A
+// renewal in place keeps the value's write time, and the windows with it.
+func describePlanUsage(sec *model.Secret, plan *model.SecretPlan) {
+	if plan != nil && !plan.ObservedAt.Before(sec.ValueWrittenAt()) {
+		sec.PlanUsage = plan
+	}
 }
 
 // describeOAuth fills in what an OAuth credential is, for a caller that may not
@@ -205,7 +233,12 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := guardAllowRaw(ctx, allowRaw); err != nil {
 		return nil, err
 	}
+	if err := guardAccountMetadata(ctx, input.Account.IsSet() || input.Plan.IsSet()); err != nil {
+		return nil, err
+	}
 	sec := &model.Secret{
+		Account:        input.Account.Or(""),
+		Plan:           input.Plan.Or(""),
 		ProjectID:      projectID,
 		Name:           name,
 		Type:           secretType,
@@ -238,9 +271,15 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 	if err != nil {
 		return nil, apperrors.NotFound(err, "secret not found")
 	}
+	plan, err := s.store.SecretPlan(ctx, projectID, secretID)
+	if err != nil {
+		return nil, err
+	}
+	describePlanUsage(sec, plan)
 	s.describeOAuth(ctx, sec)
 	describeStaleness(sec)
 	withholdRenewalFromSandbox(ctx, sec)
+	withholdAccountMetadata(ctx, sec)
 	return sec, nil
 }
 
@@ -304,6 +343,9 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return err
 			}
 		}
+		if err := guardAccountMetadata(ctx, input.Account.IsSet() || input.Plan.IsSet()); err != nil {
+			return err
+		}
 		if valueVal, ok := input.Value.Get(); ok {
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
 				return err
@@ -313,6 +355,22 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
 			}
 			sec.EncryptedValue = valueBytes
+			// A new credential is not labeled with the old one's account and
+			// plan unless the caller says so (ADR 26-11-19-219 §3); the value
+			// already stored, handed back, is no new credential.
+			_, replaced, err := txStore.SecretValueReplaced(ctx, sec)
+			if err != nil {
+				return err
+			}
+			if replaced {
+				sec.Account, sec.Plan = "", ""
+			}
+		}
+		if input.Account.IsSet() {
+			sec.Account = input.Account.Or("")
+		}
+		if input.Plan.IsSet() {
+			sec.Plan = input.Plan.Or("")
 		}
 		// A replaced value retracts what was recorded about the credential it
 		// replaced (ADR 0132 §4). The store does it, for every writer at once —
@@ -384,7 +442,9 @@ func guardAllowRaw(ctx context.Context, allowRaw bool) error {
 
 // deleteRawBindingsTx removes the raw bindings of a secret that no longer
 // allows raw (ADR 26-10-27-840 §1), each recorded as removed by whoever took
-// raw away, and marks their holders, whose pools then drop the value.
+// raw away, and marks their holders, whose pools then drop the value. A
+// delegation that passed the value on raw stays, passing on sentinels only
+// (ADR 26-12-09-907 §3), its change recorded the same way.
 func (s *Service) deleteRawBindingsTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, sec *model.Secret) error {
 	bindings, err := txStore.ListSecretBindings(ctx, sec.ProjectID, store.SecretBindingFilter{SecretID: sec.ID})
 	if err != nil {
@@ -392,6 +452,15 @@ func (s *Service) deleteRawBindingsTx(ctx context.Context, txStore *store.Store,
 	}
 	change := store.BindingChange{Actor: auth.ActorFromContext(ctx), Cause: "raw no longer allowed on " + sec.ID}
 	for _, binding := range bindings {
+		if binding.Raw == "" && binding.DelegateRaw {
+			// A delegation passing the value on raw keeps delegating, by
+			// sentinel: its raw children go below, as any raw binding.
+			binding.DelegateRaw = false
+			if err := txStore.UpdateSecretBinding(ctx, &binding, change); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			continue
+		}
 		if binding.Raw == "" {
 			continue
 		}
@@ -578,7 +647,7 @@ func partDecision(which string, part *model.SecretRequestPart, input apigen.OptS
 	switch scope {
 	case apigen.SecretRequestPartDecisionScopeRoutes:
 	case apigen.SecretRequestPartDecisionScopeHosts:
-		hosts := secretroute.OpenRouteHosts(part.Routes)
+		hosts := secretroute.RouteHosts(part.Routes)
 		if len(hosts) == 0 {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "requested hosts scope requires an open requested host")
 		}
@@ -868,7 +937,7 @@ func (a *approvalWrite) binding(ctx context.Context, txStore *store.Store, secre
 	if err := guardBindingTTL(secret, ttl); err != nil {
 		return nil, err
 	}
-	if err := checkRawBinding(ctx, binding, secret); err != nil {
+	if err := checkRawBinding(binding, secret); err != nil {
 		return nil, err
 	}
 	if a.approverID == "" {
@@ -1152,7 +1221,9 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 // the sandbox, and to watch its requests for. It is the second door cleartext
 // leaves by, and the only one with no host: the value goes to the sandbox
 // itself. It answers only for a row and a binding that are raw, of a secret
-// that still allows raw, from a binding that stands, and records the
+// that still allows raw, from a binding that stands — one handed on, only
+// while its parent still passes the value on raw (ADR 26-12-09-907 §3) —
+// and records the
 // binding's delivered event in the same transaction that reads the row and
 // the binding again: one removed or made a sentinel in between is denied, and
 // the pool drops the value.
@@ -1161,7 +1232,7 @@ func (s *Service) ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID
 	if err != nil {
 		return nil, err
 	}
-	if !r.ok || r.assignment.Raw == "" || r.binding.Raw != r.assignment.Raw || !r.secret.AllowRaw || r.parent != nil {
+	if !r.ok || r.assignment.Raw == "" || r.binding.Raw != r.assignment.Raw || !r.secret.AllowRaw || (r.parent != nil && !r.parent.PassesOnRaw()) {
 		return deniedResolution(), nil
 	}
 	out, err := s.handOut(ctx, r)
@@ -1501,4 +1572,22 @@ func updatedToken(ctx context.Context, txStore *store.Store, sec *model.Secret, 
 func planBinding(binding *model.SecretBinding) bindingplan.Binding {
 	return bindingplan.Binding{ID: binding.ID, Use: binding.Use, Delegate: binding.Delegate, Adds: binding.Adds, EnvName: binding.EnvName, Created: binding.CreatedAt,
 		Parented: binding.ParentID != "", Raw: binding.Raw != ""}
+}
+
+// withholdAccountMetadata limits display fields to directly authenticated
+// users. Every create, update and refresh answers through GetSecret, so this
+// holds for their responses too.
+func withholdAccountMetadata(ctx context.Context, secret *model.Secret) {
+	if _, ok := auth.DirectUser(ctx); !ok {
+		secret.Account, secret.Plan = "", ""
+	}
+}
+
+// guardAccountMetadata refuses account and plan from an audience that may not
+// read them back. Replacing a value still clears them, whoever replaces it.
+func guardAccountMetadata(ctx context.Context, set bool) error {
+	if _, ok := auth.DirectUser(ctx); set && !ok {
+		return apperrors.NewStatusError(http.StatusForbidden, "only a person signed in to this server sets a secret's account and plan")
+	}
+	return nil
 }

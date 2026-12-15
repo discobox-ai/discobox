@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/adrg/xdg"
 
@@ -110,7 +112,33 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	_ = os.RemoveAll(config)
+	if code == 0 && !followersStopped() {
+		code = 1
+	}
 	os.Exit(code)
+}
+
+// followersStopped reports whether every console event follower a test
+// started has stopped. One that outlives its test redials its server's event
+// stream for the rest of the run, and once that server's port is handed to a
+// later test's fake server, that fake gets a request it never expected and
+// fails a test that has nothing to do with it (#2374). A test that makes a
+// data source with newAPIDataSource gives it t.Context().
+func followersStopped() bool {
+	const name = "(*sandboxFollow).run"
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		buf := make([]byte, 1<<24)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		if !strings.Contains(stacks, name) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			fmt.Fprintf(os.Stderr, "an event follower outlived its test: give newAPIDataSource the test's context (t.Context())\n\n%s\n", stacks)
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // fakeEditor points $EDITOR at this test binary. write is the content the

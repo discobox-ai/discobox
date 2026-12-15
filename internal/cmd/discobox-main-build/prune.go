@@ -70,12 +70,26 @@ func pages[T any](ctx context.Context, c *client, path string) ([]T, error) {
 }
 
 type githubRelease struct {
-	ID        int64     `json:"id"`
-	TagName   string    `json:"tag_name"`
+	ID      int64  `json:"id"`
+	TagName string `json:"tag_name"`
+	// CreatedAt is the date of the commit the tag points to, not of the
+	// release: every main build is tagged on discobox-main's one placeholder
+	// commit, so it is the same old date for all of them.
 	CreatedAt time.Time `json:"created_at"`
+	// PublishedAt is when the build was published; null on a draft.
+	PublishedAt *time.Time `json:"published_at"`
 	// Draft is a build whose upload never finished: release:publish makes
 	// one a draft until its assets are up. GitHub creates no tag for it.
 	Draft bool `json:"draft"`
+}
+
+// published is when the build was published, which is its age; a draft,
+// never published, falls back to created_at.
+func (r githubRelease) published() time.Time {
+	if r.PublishedAt != nil {
+		return *r.PublishedAt
+	}
+	return r.CreatedAt
 }
 
 type packageVersion struct {
@@ -101,7 +115,7 @@ type pruner struct {
 	log    io.Writer
 }
 
-// prune deletes the main builds older than the cutoff, the newest published
+// prune deletes the main builds published before the cutoff, the newest published
 // one excepted, and then the image versions that belonged only to main builds
 // that are gone. A draft is a publish that failed partway and is never what
 // the channel serves, so it is never the one kept, and it has no tag to delete.
@@ -125,7 +139,15 @@ func (p pruner) prune(ctx context.Context) error {
 			builds = append(builds, r)
 		}
 	}
-	sort.Slice(builds, func(i, j int) bool { return builds[i].CreatedAt.After(builds[j].CreatedAt) })
+	// Newest published first. The ID breaks a tie, so the build kept as the
+	// newest is never left to an unstable sort.
+	sort.Slice(builds, func(i, j int) bool {
+		a, b := builds[i].published(), builds[j].published()
+		if !a.Equal(b) {
+			return a.After(b)
+		}
+		return builds[i].ID > builds[j].ID
+	})
 	kept := map[string]bool{}
 	newest := true
 	for _, r := range builds {
@@ -134,11 +156,11 @@ func (p pruner) prune(ctx context.Context) error {
 			kept[r.TagName] = true
 			continue
 		}
-		if !r.CreatedAt.Before(p.cutoff) {
+		if !r.published().Before(p.cutoff) {
 			kept[r.TagName] = true
 			continue
 		}
-		fmt.Fprintf(p.log, "deleting main build %s (%s)\n", r.TagName, r.CreatedAt.Format(time.DateOnly))
+		fmt.Fprintf(p.log, "deleting main build %s (%s)\n", r.TagName, r.published().Format(time.DateOnly))
 		if p.dryRun {
 			continue
 		}

@@ -76,11 +76,27 @@ func (s *Store) GetPoolByName(ctx context.Context, projectID, name string) (*mod
 }
 
 func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.Model(pool).Select("proxy_intent", "proxy_bootstrap", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool).Error
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		var previous model.Pool
+		err := tx.Select("name").Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", pool.ID).Take(&previous).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		referenceChanged := err == nil && previous.Name != pool.Name
+		if referenceChanged {
+			if err := lockSandboxReference(tx, &model.Pool{}, pool.ID, "UPDATE", ""); err != nil {
+				return err
+			}
+		}
+		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 0 && referenceChanged {
+			return txStore.sandboxReferenceChanged(tx, pool.ProjectID, "pool_id", pool.ID)
+		}
+		return nil
+	})
 }
 
 func (s *Store) DeletePool(ctx context.Context, projectID, poolID string) error {
@@ -163,6 +179,14 @@ func (s *Store) RecordPoolRestart(ctx context.Context, poolID string, restart mo
 	}
 	ids := slices.Sorted(slices.Values(restart.SandboxIDs))
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// The pool row first: a rename (UpdatePool) locks it before its
+		// boxes, so taking a box first could deadlock with one.
+		if err := tx.Model(&model.Pool{}).
+			Where("id = ?", poolID).
+			Select("last_restart").
+			Updates(&model.Pool{LastRestart: &restart}).Error; err != nil {
+			return err
+		}
 		for _, sandboxID := range ids {
 			result := tx.Model(&model.Sandbox{}).
 				Where("id = ? AND pool_id = ?", sandboxID, poolID).
@@ -174,10 +198,7 @@ func (s *Store) RecordPoolRestart(ctx context.Context, poolID string, restart mo
 				txStore.sandboxChanged(sandboxID)
 			}
 		}
-		return tx.Model(&model.Pool{}).
-			Where("id = ?", poolID).
-			Select("last_restart").
-			Updates(&model.Pool{LastRestart: &restart}).Error
+		return nil
 	})
 }
 
@@ -227,9 +248,11 @@ var poolLifecycleColumns = []string{"desired_state", "state", "state_changed_at"
 // generation matches. Agent observations and other telemetry have separate
 // writers and must survive a reconcile holding an older snapshot. It is the
 // reconciler's: the runtime state, host credential and pool machine size it
-// writes are its own pass's, which RecordPoolHost may have saved already.
+// writes are its own pass's, which RecordPoolHost may have saved already, and
+// the apply failure is its alone (ADR 26-12-08-241 §1), which new intent
+// leaves as it is.
 func (s *Store) UpdatePoolWithGeneration(ctx context.Context, pool *model.Pool, generation int64) error {
-	return s.updatePoolColumns(ctx, pool, generation, append(slices.Clone(poolLifecycleColumns), "runtime_state", "host_credential", "pool_machine_size"))
+	return s.updatePoolColumns(ctx, pool, generation, append(slices.Clone(poolLifecycleColumns), "runtime_state", "host_credential", "pool_machine_size", "apply_failure"))
 }
 
 // UpdatePoolIntentWithGeneration persists new intent (a generation bump, its
@@ -365,10 +388,12 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelWebSocket = takes.WebSocket
 		stored.SentinelFormPlaces = takes.FormPlaces
 		stored.SentinelGrantMarks = takes.GrantMarks
+		stored.SentinelStrictMethods = takes.StrictMethods
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
 		stored.WakeStarts = takes.WakeStarts
+		stored.UsageRoutes = takes.UsageRoutes
 		stored.Ready = ready
 		// A pool whose agent does not declare the OS the pool names takes no
 		// sandbox until it does (ADR 26-11-11-963 §1).
@@ -417,7 +442,8 @@ type AgentDeclarations struct {
 	FormPlaces bool
 	// GrantMarks: it takes each grant's binding and revision, and reports a
 	// grant delivered only once its proxy holds it (ADR 26-12-04-514 §2).
-	GrantMarks bool
+	GrantMarks    bool
+	StrictMethods bool
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
@@ -432,6 +458,9 @@ type AgentDeclarations struct {
 	// (ADR 26-12-05-903 §1). It is read when a wake is sent, so a change of
 	// it resends nothing.
 	WakeStarts bool
+	// UsageRoutes: it takes a sandbox's usage routes (ADR 26-12-01-953 §3).
+	// A change of it has the pool's proxy policy sent again, by its caller.
+	UsageRoutes bool
 }
 
 // sentinelShapeChanged reports whether the agent now takes its sandboxes'
@@ -442,6 +471,7 @@ func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 	return stored.SentinelGrants != d.Grants || stored.SentinelGenerations != d.Generations ||
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
 		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
+		stored.SentinelStrictMethods != d.StrictMethods ||
 		stored.SecretMetadata != d.SecretMetadata
 }
 
@@ -673,4 +703,39 @@ func (s *Store) BeginPoolHealthChecks(ctx context.Context) error {
 	}
 	return write.WithContext(ctx).Model(&model.Pool{}).Where("1 = 1").
 		UpdateColumn("health_check_started_at", time.Now().UTC()).Error
+}
+
+// RecordHostMemoryPressure sets what the server reads of its own machine's
+// memory on every pool whose provider runs its VM on that machine, those of
+// providerTypes, and clears it from every other (ADR 26-12-02-595 §2).
+// Nil is no warning.
+//
+// It writes only the rows whose value differs, so the host memory watch can
+// call it on every report and touch nothing while nothing changed. It is a
+// narrow update of its own column, like the telemetry writers above, and
+// leaves updated_at alone: the pool did not change, the machine under it did.
+func (s *Store) RecordHostMemoryPressure(ctx context.Context, providerTypes []string, pressure *model.PoolHostMemoryPressure) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	local := write.Model(&model.SandboxProviderInstance{}).Select("id").Where("type IN ?", providerTypes)
+	others := write.WithContext(ctx).Model(&model.Pool{}).Where("host_memory_pressure IS NOT NULL")
+	if pressure == nil || len(providerTypes) == 0 {
+		return others.UpdateColumn("host_memory_pressure", nil).Error
+	}
+	encoded, err := json.Marshal(pressure)
+	if err != nil {
+		return err
+	}
+	return write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Pool{}).
+			Where("host_memory_pressure IS NOT NULL AND provider_instance_id NOT IN (?)", local).
+			UpdateColumn("host_memory_pressure", nil).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Pool{}).
+			Where("provider_instance_id IN (?) AND (host_memory_pressure IS NULL OR host_memory_pressure <> ?)", local, string(encoded)).
+			UpdateColumn("host_memory_pressure", string(encoded)).Error
+	})
 }

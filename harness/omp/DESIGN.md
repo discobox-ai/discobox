@@ -93,7 +93,10 @@ way when its port is taken on the user's machine.
   `--allow-home` only keeps omp where Discobox started it, since started in
   `$HOME` it otherwise moves itself to a temporary directory. A launch prompt follows `--` as one
   argument: omp sends each positional argument as its own message and reads
-  an `@`-led one as a file.
+  an `@`-led one as a file. A prompt over an argument's limit goes there as
+  `discobox-harness-prompt`'s pointer to its file (ADR 26-12-01-209 §3): a
+  leading `@path` would attach it, but whether omp puts a file that size whole
+  into the first message is unchecked.
 - **A resume continues only a session there is.** `--continue` with none for
   this directory opens an empty one and the prompt is lost, so the launcher
   continues only when a session file under omp's sessions root

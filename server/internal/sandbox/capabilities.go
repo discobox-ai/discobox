@@ -85,6 +85,11 @@ type ProviderDefinition struct {
 	// one VM sized by the pool's CPU and memory, so no box can be larger
 	// than a size the pool sets (ADR 26-11-23-445 §7).
 	BoxesInPoolVM bool `json:"boxesInPoolVm,omitempty"`
+	// PoolVMOnServerHost reports that the provider runs each pool's VM on
+	// the machine the server runs on (vz, libkrun, wslc), so the server's
+	// own reading of that machine's memory is the pool's to carry
+	// (Pool.HostMemoryPressure, ADR 26-12-02-595 §2).
+	PoolVMOnServerHost bool `json:"poolVmOnServerHost,omitempty"`
 }
 
 // ProviderStatus describes runtime provider availability.

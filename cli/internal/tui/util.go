@@ -8,6 +8,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 )
 
 // pad truncates s to w display cells, padding with spaces when it is shorter.
@@ -175,6 +177,120 @@ func usage(st *styles, s Sandbox) string {
 		cell(s.Usage.DiskPercent, disk, 8), usageWidth)
 }
 
+// tokens is a discobox's model tokens in its row: every token its responses
+// processed, compact, under the "tokens" label. A discobox no pool has counted
+// draws a dot, as an unmeasured usage cell does, never a zero, which would
+// claim it used nothing. Muted, as every figure in the row is.
+//
+// The row carries the count alone. The cached share that `discobox ls`
+// prints beside it would cost the name another six cells on every row; the
+// focused discobox's banner carries it, with the rest of the split.
+func tokens(st *styles, s Sandbox) string {
+	count := "·"
+	if s.Tokens.Known {
+		count = tokenCount(s.Tokens.Total)
+	}
+	return st.dimText.Render(pad(count, tokensWidth))
+}
+
+// tokensHeader labels the cell tokens draws, in its width.
+func tokensHeader(st *styles) string {
+	return st.dimText.Render(pad("tokens", tokensWidth))
+}
+
+// tokensWidth fits "999.9M" and its label.
+const tokensWidth = 6
+
+// tokenCount is the tokens processed in decimal units, as providers count
+// them: 950, 41.2K, 3.0M.
+func tokenCount(c modelusage.Counts) string {
+	value := c.Processed()
+	scaled, exp := float64(value), -1
+	for scaled >= 999.95 && exp < 3 {
+		scaled /= 1000
+		exp++
+	}
+	if exp < 0 {
+		return strconv.FormatInt(value, 10)
+	}
+	return fmt.Sprintf("%.1f%c", scaled, "KMBT"[exp])
+}
+
+// cacheShare is the share of the tokens processed that were cache reads: a
+// conversation re-sent whole shows here, not as fresh input.
+func cacheShare(c modelusage.Counts) string {
+	processed := c.Processed()
+	if processed <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d%%", c.CacheRead*100/processed)
+}
+
+// tokenFields are the focused discobox's tokens in its banner, after its
+// resources: the total with its split, the task since its latest send, and
+// each plan window of its login as the login's secret holds them, the
+// account's and never this discobox's share. They go before the resources
+// do, the plan first, since a narrow banner is read for what the discobox is
+// using now.
+//
+// Split, each figure says what its tokens were; without it, only the cached
+// share, for a banner with less room.
+func tokenFields(st *styles, s Sandbox, now time.Time, split bool) []string {
+	if !s.Tokens.Known {
+		return nil
+	}
+	spell := func(c modelusage.Counts) string {
+		if split {
+			return tokenSplit(c)
+		}
+		if c.Processed() <= 0 {
+			return "0"
+		}
+		return tokenCount(c) + " (" + cacheShare(c) + " cached)"
+	}
+	fields := []string{st.dimText.Render("tokens " + spell(s.Tokens.Total))}
+	if task := s.Tokens.Task; task != nil {
+		fields = append(fields, st.dimText.Render("task "+spell(*task)))
+	}
+	for _, plan := range s.Tokens.Plans {
+		windows := make([]string, 0, len(plan.Windows))
+		for _, window := range plan.Windows {
+			// A window that has reset since it was observed says nothing of
+			// now: it is left out rather than shown as current.
+			if !window.ResetsAt.IsZero() && !window.ResetsAt.After(now) {
+				continue
+			}
+			text := fmt.Sprintf("%s %d%%", window.Name, int(window.Utilization*100+0.5))
+			if window.ResetsAt.After(now) {
+				text += " resets " + shortDuration(window.ResetsAt.Sub(now))
+			}
+			windows = append(windows, shareStyle(st, window.Utilization).Render(text))
+		}
+		if len(windows) > 0 {
+			// Only as fresh as the last response that carried it, so its age
+			// goes with it.
+			windows = append(windows, st.dimText.Render(ago(plan.ObservedAt, now)))
+			fields = append(fields, st.dimText.Render("plan ")+strings.Join(windows, st.dimText.Render(" · ")))
+		}
+	}
+	return fields
+}
+
+// tokenSplit is tokens processed and what they were: "41.2M (93% cached, 1.0M
+// in, 1.5M written, 384.0K out)". Fresh input, cache writes and output are
+// each counted once; reasoning is inside output and not shown again.
+func tokenSplit(c modelusage.Counts) string {
+	if c.Processed() <= 0 {
+		return "0"
+	}
+	parts := []string{cacheShare(c) + " cached", tokenCount(modelusage.Counts{Input: c.Input}) + " in"}
+	if c.CacheWrite > 0 {
+		parts = append(parts, tokenCount(modelusage.Counts{CacheWrite: c.CacheWrite})+" written")
+	}
+	parts = append(parts, tokenCount(modelusage.Counts{Output: c.Output})+" out")
+	return tokenCount(c) + " (" + strings.Join(parts, ", ") + ")"
+}
+
 // resourceGroup is one resource said twice: what this discobox is using of it,
 // and what the machine has of it beside that — "cpu 12% (4.2/24)".
 //
@@ -240,7 +356,7 @@ func resourceGroups(st *styles, s Sandbox, r Resources) []resourceGroup {
 	// has the disk and neither of the others. A row that framed the disk
 	// against the machine while the cpu beside it stood unframed would be
 	// making half the comparison these groups exist to make — and the list's
-	// machine row, which draws nothing at all until the whole report is known,
+	// machine row, which draws no figure until the whole report is known,
 	// cannot produce that shape either.
 	for _, group := range groups {
 		if group.machine != "" {
@@ -689,13 +805,21 @@ func itoa(n int) string { return fmt.Sprintf("%d", n) }
 // "cpu 4.2/2" is a wrong number, where an absent readout is merely an absent
 // one. Parts drop from the right until what is left fits, so a narrow window
 // keeps the cpu and loses the disk.
+//
+// A machine short of memory (Resources.HostMemory) leads, and is the last to
+// give way. It shortens by the same rule: the figures of its reason drop
+// whole, from the right, down to the bare "⚠ short of memory", which is
+// words alone and so the one thing on the row that may be cut.
 func machineText(st *styles, r Resources, avail int) string {
-	if !r.Known || avail <= 0 {
+	if (!r.Known && r.HostMemory == "") || avail <= 0 {
 		return ""
+	}
+	var parts []string
+	if !r.Known {
+		return fitMachineParts(st, parts, r.HostMemory, avail)
 	}
 	// Colored on the same thresholds as the row's usage column (shareStyle), so
 	// a full machine reads the same wherever it is drawn.
-	var parts []string
 	if r.CPUCapacity > 0 {
 		parts = append(parts, shareStyle(st, r.CPUVCPUs/r.CPUCapacity).
 			Render(fmt.Sprintf("cpu %s/%s", trimFloat(r.CPUVCPUs), trimFloat(r.CPUCapacity))))
@@ -721,15 +845,54 @@ func machineText(st *styles, r Resources, avail int) string {
 	// The breakdown is the first thing to give way, before any whole figure
 	// goes: a window too narrow for it still has room to say how much is left,
 	// which is the part somebody is reading this for.
-	if text := strings.Join(parts, st.dimText.Render(" · ")); lipgloss.Width(text) > avail && r.DiskKnown {
+	width := lipgloss.Width(strings.Join(parts, st.dimText.Render(" · ")))
+	if r.HostMemory != "" {
+		width += lipgloss.Width("⚠ short of memory: "+r.HostMemory) + lipgloss.Width(" · ")
+	}
+	if width > avail && r.DiskKnown {
 		parts[len(parts)-1] = st.dimText.Render("disk " + humanBytes(r.DiskFreeBytes) + " free")
 	}
-	for len(parts) > 0 {
-		text := strings.Join(parts, st.dimText.Render(" · "))
-		if lipgloss.Width(text) <= avail {
+	return fitMachineParts(st, parts, r.HostMemory, avail)
+}
+
+// fitMachineParts drops figures from the right until what is left fits
+// behind the warning about hostMemory, when there is one. The warning is the
+// last to give way, and then sheds the figures of its reason whole, from the
+// right; its bare label is words, and is cut rather than dropped, since a cut
+// warning still says what is wrong.
+func fitMachineParts(st *styles, figures []string, hostMemory string, avail int) string {
+	sep := st.dimText.Render(" · ")
+	fits := func(parts []string) (string, bool) {
+		text := strings.Join(parts, sep)
+		return text, lipgloss.Width(text) <= avail
+	}
+	if hostMemory == "" {
+		for len(figures) > 0 {
+			if text, ok := fits(figures); ok {
+				return text
+			}
+			figures = figures[:len(figures)-1]
+		}
+		return ""
+	}
+	// The API promises the reason's figures whole, joined by "; ".
+	reasons := strings.Split(hostMemory, "; ")
+	warning := func(reasons []string) string {
+		if len(reasons) == 0 {
+			return st.statusWA.Render("⚠ short of memory")
+		}
+		return st.statusWA.Render("⚠ short of memory: " + strings.Join(reasons, "; "))
+	}
+	for len(figures) > 0 {
+		if text, ok := fits(append([]string{warning(reasons)}, figures...)); ok {
 			return text
 		}
-		parts = parts[:len(parts)-1]
+		figures = figures[:len(figures)-1]
 	}
-	return ""
+	for ; len(reasons) > 0; reasons = reasons[:len(reasons)-1] {
+		if text, ok := fits([]string{warning(reasons)}); ok {
+			return text
+		}
+	}
+	return ansi.Truncate(warning(nil), avail, "…")
 }

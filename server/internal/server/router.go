@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
@@ -21,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/devimage"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/handlers"
@@ -221,6 +223,9 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if opts.UserID == "" {
 		opts.UserID = service.DefaultUserID
 	}
+	if strings.HasPrefix(strings.TrimSpace(opts.UserID), auth.WorkloadUserPrefix) {
+		return nil, services.Services{}, nil, nil, errors.New("default user ID uses the workload namespace")
+	}
 	appStore := store.New(writeDB, readDB, store.WithKeyring(opts.Keyring))
 	// Before anything the app owns reads a sealed value: every stored one is
 	// brought up to the configured provider (ADR 26-11-02-902 §§4, 5). The
@@ -250,10 +255,43 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("load SSH host key: %w", err)
 	}
+	// This server among those sharing the database (ADR 26-12-08-417): on
+	// SQLite it is the only one, and every claim and lease left in the
+	// database is an earlier run's; on PostgreSQL others may be running, and
+	// their claims and leases are theirs until they expire.
+	singleNode := writeDB.Name() != "postgres"
+	memberID, err := cluster.DataDirID(opts.DataDir)
+	if err != nil {
+		return nil, services.Services{}, nil, nil, err
+	}
+	member, err := cluster.Join(ctx, writeDB, cluster.Options{ID: memberID, SingleNode: singleNode})
+	if err != nil {
+		return nil, services.Services{}, nil, nil, fmt.Errorf("join the servers sharing the database: %w", err)
+	}
+	// A start that fails after this leaves the others' view as it found it:
+	// the services stop first if they started, letting go of their leases,
+	// and the member last.
+	joined, started := false, false
+	var appServices *service.Service
+	defer func() {
+		if joined {
+			return
+		}
+		if started {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			if err := appServices.Stop(stopCtx); err != nil {
+				log.Printf("stop services after a failed start: %v", err)
+			}
+			cancel()
+		}
+		member.Leave()
+	}()
+	if member.OthersLiveAtJoin() {
+		log.Printf("joining the other servers running on this database")
+	}
 	reconcileEngine, err := reconcile.New(writeDB, reconcile.Options{
-		// This deployment is single-process; the engine also supports
-		// lease-based multi-node claiming — flip this when scaling out.
-		SingleNode:   true,
+		WorkerID:     member.RunID(),
+		SingleNode:   singleNode,
 		PollInterval: opts.DispatcherPollInterval,
 	})
 	if err != nil {
@@ -278,7 +316,21 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if config.HasIrohEndpoint(opts.ListenEndpoints) {
 		addressPeerID = opts.ServerPeer.ID
 	}
-	appServices := service.New(appStore, reconcileEngine, service.Options{
+	// Built before the services, like the iroh admission gate: the SSH keys
+	// service asks it to re-check, and the SSH server that holds the
+	// connections it ends is built after them. It reads the keys through
+	// currentReadDB, so the re-check a delete asks for sees the delete
+	// (ADR 26-12-10-628 §3).
+	sshGrants := sshd.NewGrants(sshd.GrantsOptions{
+		DataDir: opts.DataDir,
+		Keys:    store.New(writeDB, currentReadDB),
+	})
+	var peerRevoked func()
+	if opts.IrohAdmission != nil {
+		peerRevoked = opts.IrohAdmission.Recheck
+	}
+	oidcStore := store.New(writeDB, currentReadDB)
+	appServices = service.New(appStore, oidcStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: opts.SandboxPowerReconcileJobConcurrency,
@@ -287,9 +339,12 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		Harnesses:                           opts.Harnesses,
 		ControlPlaneStreams:                 controlPlaneStreams,
 		ListenEndpoints:                     opts.ListenEndpoints,
+		Cluster:                             member,
 		ArchiveRetention:                    opts.ArchiveRetention,
 		DefaultPoolProfiling:                opts.DefaultPoolProfiling,
 		ServerPeerID:                        addressPeerID,
+		PeerRevoked:                         peerRevoked,
+		SSHKeyRevoked:                       sshGrants.Recheck,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
 		PoolOutbound:                        opts.PoolOutbound,
@@ -308,6 +363,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err := appServices.Start(ctx); err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
+	started = true
 	svc := services.Services{
 		SSH:            sshIngress(sshHostKey),
 		ServerPeer:     opts.ServerPeer,
@@ -325,6 +381,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		SkillsSources:  appServices,
 		Gateways:       appServices,
 		Peers:          appServices,
+		OIDC:           appServices,
 		Assets:         appServices.Assets(),
 		PoolUpgrades:   appServices,
 	}
@@ -335,6 +392,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		// Next, so a pool's control-plane stream that neither of those
 		// claimed is refused before anything that answers as the operator.
 		auth.CarrierPoolAuthenticator{},
+		appServices.OIDCAuthenticator(),
 		// Before the default user, so an assertion is never answered as it.
 		auth.DiscobotAuthenticator{PublicKey: opts.DiscobotPublicKey},
 		// Last before the default user: a request over iroh that nothing else
@@ -347,10 +405,14 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	router := chi.NewRouter()
 	router.Use(legacyServerRoutes)
 	router.Use(auth.Authentication(authenticators...))
+	// Once the request is a peer's, so revoking the peer ends it even when it
+	// is already open.
+	router.Use(auth.HoldIrohPeerRequests(opts.IrohAdmission))
 	router.Use(auth.Authorization(
 		// First, so a sandbox is held to its role before any authorizer that
 		// admits every authenticated principal.
 		auth.SandboxRoleAuthorizer{Store: appStore},
+		auth.WorkloadRoleAuthorizer{Store: oidcStore},
 		auth.ProjectAuthorizer{Store: appStore},
 		auth.PoolRouteAuthorizer{},
 		auth.SSHConnectAuthorizer{},
@@ -381,12 +443,22 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	// SSH's only front door, on the same router so SSH is reachable wherever
 	// the API is, which is what both `discobox tools ssh` and a written
 	// ssh_config rely on (ADR 0057).
-	sshServer, err := newSSHServer(opts.DataDir, sshHostKey, svc, appStore)
+	sshServer, err := newSSHServer(opts.DataDir, sshHostKey, svc, appStore, sshGrants)
 	if err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
 	sshd.RegisterConnectRoute(router, sshServer)
-	return router, svc, appStore, appServices.Stop, nil
+	joined = true
+	// It runs once the server has stopped serving. The member drains first,
+	// so the duties that need the server serving (pools' channels) hand over
+	// at once, and leaves last, once the services have let go of the leases
+	// they hold, so the others see this server gone when it is.
+	shutdown := func(ctx context.Context) error {
+		member.Drain()
+		defer member.Leave()
+		return appServices.Stop(ctx)
+	}
+	return router, svc, appStore, shutdown, nil
 }
 
 // logEncryption says what PrepareEncryption did, and how values are sealed.

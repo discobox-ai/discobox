@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
+	"github.com/discobox-ai/discobox/pool-agent/poolunits"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -320,7 +321,7 @@ func ProvisionBox(ctx context.Context, guest machine.Guest, maker PoolMaker, pla
 	if placed.Placement != "" && placed.Placement != record.Placement {
 		moved = "moved"
 	}
-	units, err := provisioner.Run(ctx, guest, machine.ExecRequest{Argv: []string{"sh", "-ec", unitsCommand, "units", moved}, Env: placement.Environment()}, nil)
+	units, err := provisioner.Run(ctx, guest, machine.ExecRequest{Argv: []string{"sh", "-ec", unitsCommand, "units", moved}, Env: placement.Environment()}, nil, nil)
 	if err != nil {
 		return BoxRecord{}, unitsError(placement.Outbound, units, err)
 	}
@@ -338,9 +339,9 @@ func PlaceBoxFiles(ctx context.Context, guest machine.Guest, files ...BoxFile) e
 	if err != nil {
 		return err
 	}
-	if err := provisioner.Place(ctx, guest, "/", tree); err != nil {
+	if err := provisioner.Place(ctx, guest, "/", tree, "", nil); err != nil {
 		if cause := filesystemFailure(err.Error()); cause != "" {
-			return fmt.Errorf("%s: %w", cause, err)
+			return hostFilesystemError{fmt.Errorf("%s: %w", cause, err)}
 		}
 		return err
 	}
@@ -368,6 +369,37 @@ func unitsError(outbound pooloutbound.Resolved, result provisioner.Result, err e
 	return err
 }
 
+// slotDrainingTimeout bounds asking a pool's box whether a slot drains: a
+// handful of systemctl calls, which a wedged guest would otherwise hold for as
+// long as the reconcile, whose context never ends (#1101).
+const slotDrainingTimeout = time.Minute
+
+// SlotDraining asks a running pool's box, one that hands over (BoxPlacement.
+// HandOver), for the slot still draining from a handover its new slot has
+// taken over, "" when none is: poolunits.DrainingAfterTakeOver, judged by the
+// units step's own package over the box's systemctl. While one drains, the
+// units step refuses any apply that would hand over or bind the slots'
+// sockets again; a maker that asks first holds every move of the box until
+// that slot has exited, rather than take the pool out of placement to have it
+// refused. That holds back too a move the units step would have applied
+// mid-drain (one that leaves the agent, its units and what it reads at start
+// as they were), for at most the drain's bound (handover.DrainBound).
+func SlotDraining(ctx context.Context, guest machine.Guest) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, slotDrainingTimeout)
+	defer cancel()
+	return poolunits.DrainingAfterTakeOver(ctx, func(ctx context.Context, args ...string) (string, error) {
+		var stdout, stderr bytes.Buffer
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: append([]string{"systemctl"}, args...)}, nil, &stdout, &stderr)
+		if err != nil {
+			return "", err
+		}
+		if code != 0 {
+			return "", fmt.Errorf("systemctl %s exited with status %d: %s", strings.Join(args, " "), code, strings.TrimSpace(stderr.String()))
+		}
+		return stdout.String(), nil
+	})
+}
+
 // HandOverFailure is what a pool's maker returns for a ProvisionBox failure
 // that is the units step's word on a handover, not a failed apply: a refusal
 // because a slot still drains as it is, which the reconciler asks again on
@@ -388,16 +420,35 @@ func HandOverFailure(err error) error {
 
 // provisionError names what failed with what the command wrote last, which
 // is where it says why, and before it a filesystem that failed under it
-// (filesystemFailure), which the tool's own words seldom name.
+// (filesystemFailure), which the tool's own words seldom name. One that
+// failed placing the box's own tree is the host's, and is marked
+// sandbox.ErrPoolHostFilesystem; a command's output never is, since a step
+// may write to a mount it made read-only itself (ADR 26-12-08-241 §3).
 func provisionError(what string, result provisioner.Result, err error) error {
 	out := lastLines(strings.TrimSpace(string(result.Stderr)), 20)
 	if cause := filesystemFailure(err.Error() + "\n" + out); cause != "" {
 		what += ": " + cause
 	}
 	if out != "" {
-		return fmt.Errorf("%s: %w: %s", what, err, out)
+		err = fmt.Errorf("%s: %w: %s", what, err, out)
+	} else {
+		err = fmt.Errorf("%s: %w", what, err)
 	}
-	return fmt.Errorf("%s: %w", what, err)
+	if place := (*provisioner.PlaceError)(nil); errors.As(err, &place) && filesystemFailure(place.Error()) != "" {
+		return hostFilesystemError{err}
+	}
+	return err
+}
+
+// hostFilesystemError is a failure to place a pool box's own tree on a
+// filesystem that refused it: sandbox.ErrPoolHostFilesystem, reading as the
+// error it wraps.
+type hostFilesystemError struct{ err error }
+
+func (e hostFilesystemError) Error() string { return e.err.Error() }
+func (e hostFilesystemError) Unwrap() error { return e.err }
+func (e hostFilesystemError) Is(target error) bool {
+	return target == sandbox.ErrPoolHostFilesystem
 }
 
 // filesystemFailure names a filesystem of the pool's box that failed under

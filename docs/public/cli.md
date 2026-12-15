@@ -37,6 +37,7 @@ discobox [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --version, -v | bool | false | print the client and server versions Value when passed without an argument: true. |
 
 ## discobox admin
@@ -58,6 +59,7 @@ discobox admin [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin api
 
@@ -78,6 +80,7 @@ discobox admin api [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin api serve
 
@@ -117,6 +120,7 @@ discobox admin api serve [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit
 
@@ -137,6 +141,7 @@ discobox admin audit [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit dns
 
@@ -195,6 +200,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only lookups from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit execs
 
@@ -226,6 +232,7 @@ discobox admin audit execs [DISCOBOX] [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --type | string |  | Only this event type, such as exec.start.failed |
 
 ## discobox admin audit get
@@ -271,6 +278,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit hooks
 
@@ -305,6 +313,7 @@ discobox admin audit hooks [DISCOBOX] [flags]
 | --since | duration&#124;time |  | Only hooks from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --terminal-id | string |  | Only hooks from this terminal (ID or prefix) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit http
 
@@ -364,6 +373,7 @@ Examples:
 | --since | duration&#124;time |  | Only requests from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --status | string |  | Only responses with this status: 404, a class such as 5xx, or a range such as 400-499 |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit ls
 
@@ -420,6 +430,7 @@ Examples:
 | --since | duration&#124;time |  | Only records from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --source | stringSlice | [] | Only these trails: http, dns, refresh, hooks, execs (default all but dns) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin audit refresh
 
@@ -462,6 +473,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin binding
 
@@ -489,6 +501,7 @@ Aliases: bindings.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin binding create
 
@@ -498,7 +511,9 @@ target kind (project, harnessConfig or sandbox) and, for any but the project, it
 ID. --as names the variable a use binding is delivered in, and --raw hands over
 the value itself there (env) or a file holding it (file) rather than a
 sentinel; --delegate makes it a binding to give on, and --use=false one only
-given on. --route narrows the
+given on. --delegate-raw (with --delegate) lets the target hand the value
+itself on to the discoboxes it leads, whether or not it holds it raw itself.
+--route narrows the
 secret's routes for this binding; left out, it goes where the secret's go.
 
 --replaces rebinds a discobox's variable from the discobox's own binding of
@@ -509,7 +524,7 @@ keeps its sentinel unless the two secrets' sentinels have different shapes.
 Without it, a variable another secret holds there is refused, naming the
 binding. What the rebind does is said first; --dry-run says it and stops.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -538,27 +553,23 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.
 ~~~~
 
 ```text
-discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [--as VAR] [--raw env|file] [--delegate] [flags]
+discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [--as VAR] [--raw env|file] [--delegate] [--delegate-raw] [flags]
 ```
 
 | Flag | Type | Default | Description |
@@ -567,6 +578,7 @@ discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Let the target give it to the discoboxes it leads Value when passed without an argument: true. |
+| --delegate-raw | bool | false | Let the target hand the value itself on to the discoboxes it leads (implies --delegate) Value when passed without an argument: true. |
 | --dry-run | bool | false | With --replaces: say what the rebind would do, and change nothing Value when passed without an argument: true. |
 | --for | duration |  | How long it lasts (e.g. 1h, 2w, forever); the secret's limit when omitted |
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
@@ -576,12 +588,13 @@ discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself: env, or file for a file whose path is in the variable; left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
-| --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more |
+| --route | stringArray | [] | A route narrowing the secret's, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more |
 | --secret | string |  | The secret, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --target | string |  | The harness config or discobox, by name or ID; omitted for the project |
 | --target-kind | string |  | What it is bound to: project, harnessConfig or sandbox |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --use | bool | true | Deliver it to use (default true unless --delegate) Value when passed without an argument: true. |
 
 ## discobox admin binding events
@@ -611,6 +624,7 @@ discobox admin binding events [--binding BINDING_ID] [--secret SECRET] [--since 
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --since | duration&#124;time |  | Only events from this long ago (e.g. 1h) or since this RFC 3339 time |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin binding get
 
@@ -631,6 +645,7 @@ discobox admin binding get BINDING_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin binding ls
 
@@ -658,6 +673,7 @@ Aliases: list.
 | --target | string |  | Only bindings on this harness config or discobox, by ID |
 | --target-kind | string |  | Only bindings on this kind of target: project, harnessConfig or sandbox |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin binding rm
 
@@ -680,6 +696,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin binding update
 
@@ -687,7 +704,7 @@ Aliases: delete, remove.
 Change a secret binding by ID. --route replaces its routes, and --clear-route
 removes them, so it goes where its secret's go.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -716,27 +733,23 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.
 ~~~~
 
 ```text
-discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--for LIFETIME] [--as VAR] [--raw env|file|none] [--use=BOOL] [--delegate=BOOL] [flags]
+discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--for LIFETIME] [--as VAR] [--raw env|file|none] [--use=BOOL] [--delegate=BOOL] [--delegate-raw=BOOL] [flags]
 ```
 
 | Flag | Type | Default | Description |
@@ -746,6 +759,7 @@ discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--f
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Whether it may be given on; --delegate=false stops that, keeping the variable Value when passed without an argument: true. |
+| --delegate-raw | bool | false | Whether the value itself may be handed on; --delegate-raw=false stops that and removes the raw bindings handed on under it Value when passed without an argument: true. |
 | --for | duration |  | How long it lasts from now (e.g. 1h, 2w, forever) |
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
@@ -753,9 +767,10 @@ discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--f
 | --policy-arg | NAME=VALUE |  | An argument NAME=VALUE for the preceding --policy; repeat for more |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Hand over the value itself (env, or file), or a sentinel again (none) |
-| --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more |
+| --route | stringArray | [] | Replace its routes with these, each [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --use | bool | false | Whether it is delivered to use; --use=false stops that, keeping the delegation Value when passed without an argument: true. |
 
 ## discobox admin box
@@ -779,6 +794,7 @@ Aliases: boxes.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box create
 
@@ -848,6 +864,7 @@ discobox admin box create [--name NAME] [flags]
 | --source-ref-type | string |  | Source ref type, such as branch, tag, or commit |
 | --source-url | string |  | Source repository or archive URL |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --user-group | stringSlice | [] | Groups for the discobox user, each a name or a numeric GID. The first is the primary group and the rest are supplementary; omit to use the image's own groups |
 | --user-name | string |  | Username to use inside the discobox |
 | --user-skills | bool | false | Install your own skills from ~/.claude/skills and ~/.agents/skills in the discobox, before any --skills Value when passed without an argument: true. |
@@ -907,6 +924,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --stop | bool | false | Stop the discobox first, and leave it stopped Value when passed without an argument: true. |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box get
 
@@ -927,6 +945,7 @@ discobox admin box get DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box import
 
@@ -970,6 +989,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box ls
 
@@ -993,6 +1013,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box pause
 
@@ -1016,6 +1037,7 @@ discobox admin box pause DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box purge
 
@@ -1049,6 +1071,7 @@ discobox admin box purge DISCOBOX_ID... [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box repair
 
@@ -1083,6 +1106,7 @@ discobox admin box repair DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box reprovision
 
@@ -1116,6 +1140,7 @@ discobox admin box reprovision DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box resources
 
@@ -1156,6 +1181,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box restart
 
@@ -1177,6 +1203,7 @@ discobox admin box restart DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box rm
 
@@ -1217,6 +1244,7 @@ Aliases: delete, remove, archive.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box start
 
@@ -1238,6 +1266,7 @@ discobox admin box start DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box stop
 
@@ -1259,16 +1288,19 @@ discobox admin box stop DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box transfer
 
 ~~~~text
-Move a discobox to another registered server.
+Move a discobox to another registered server, or to another pool of the
+server it is on.
 
 The discobox is stopped, its spec and durable data are streamed straight from
 one server to the other through this command, and the source is archived once
-the destination confirms it. The bytes are never written to disk here, so a
-transfer needs no room for a copy.
+the new discobox is running. One that fails to start, or is still not running
+after 15 minutes, leaves the source where it is, stopped. The bytes are never
+written to disk here, so a transfer needs no room for a copy.
 
 Archiving the source keeps its data and drops its container, so a transfer that
 turns out to be wrong is undone with "discobox admin box unarchive". The archive
@@ -1277,6 +1309,11 @@ is collected by the project's ordinary retention once that window passes. Pass
 
 What travels, what does not, and how the harness and secrets are resolved on the
 far side are the same as for "export" and "import"; see those.
+
+A move to another pool of the same server is the same transfer: --to names
+the server it is on, --pool the pool to move it to, and --name a name for the
+new discobox, since the archived source keeps its own until it is purged. The
+new discobox has a new ID and no parent; a parent adopts it again.
 
 "discobox admin remote" lists the servers --to can name.
 ~~~~
@@ -1291,6 +1328,7 @@ Examples:
   discobox admin box transfer my-box --to lab
   discobox admin box transfer my-box --to lab --keep
   discobox admin box transfer my-box --to lab --name my-box-2 --pool big-pool
+  discobox admin box transfer my-box --to local --pool vm-pool --name my-box-vm
 ```
 
 | Flag | Type | Default | Description |
@@ -1307,6 +1345,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --to | string |  | Registered server, or an address, to move the discobox to |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box unarchive
 
@@ -1334,6 +1373,7 @@ discobox admin box unarchive DISCOBOX_ID... [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box update
 
@@ -1393,6 +1433,7 @@ discobox admin box update DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin box upgrade
 
@@ -1423,6 +1464,7 @@ discobox admin box upgrade DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin exec
 
@@ -1445,6 +1487,7 @@ Aliases: execs.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin exec create
 
@@ -1470,6 +1513,7 @@ discobox admin exec create [flags] [DISCOBOX] [--] [COMMAND [ARG...]]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --shell | bool | false | Run the discobox user's login shell instead of a command; the discobox resolves which shell that is Value when passed without an argument: true. |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --tty, -t | bool | false | Allocate a PTY Value when passed without an argument: true. |
 | --uid | string |  | User ID to run as inside the discobox |
 | --user | string |  | User name or UID[:GID] to run as inside the discobox |
@@ -1495,6 +1539,7 @@ discobox admin exec logs DISCOBOX EXEC_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin exec ls
 
@@ -1518,6 +1563,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin gateway
 
@@ -1550,6 +1596,7 @@ Aliases: gateways.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin gateway get
 
@@ -1570,6 +1617,7 @@ discobox admin gateway get NAME [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin gateway ls
 
@@ -1593,6 +1641,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin gateway rm
 
@@ -1619,6 +1668,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin gateway set
 
@@ -1664,6 +1714,7 @@ Examples:
 | --set-header | stringArray | [] | Set a header, replacing the discobox's value: NAME=VALUE (repeatable) |
 | --target | string |  | Where they go: an http(s) URL of an origin and the path that replaces the match's |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness
 
@@ -1686,6 +1737,7 @@ Aliases: harnesses.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness changes
 
@@ -1706,6 +1758,7 @@ discobox admin harness changes DISCOBOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness create
 
@@ -1732,6 +1785,7 @@ discobox admin harness create [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --slug | string |  | Stable, URL-safe identifier used to select this harness (e.g. codex); defaults to the definition ID or a slug derived from the name |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness discard
 
@@ -1752,6 +1806,7 @@ discobox admin harness discard DISCOBOX CANDIDATE [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness edit
 
@@ -1779,6 +1834,7 @@ discobox admin harness edit HARNESS PATH [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness get
 
@@ -1799,6 +1855,7 @@ discobox admin harness get HARNESS [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness ls
 
@@ -1822,6 +1879,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness reconsider
 
@@ -1844,6 +1902,7 @@ discobox admin harness reconsider DISCOBOX CANDIDATE [flags]
 | --replace-credential | stringArray | [] | Credential environment variable whose captured value should be retained (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness refresh
 
@@ -1874,6 +1933,7 @@ Aliases: refresh-image.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness reset
 
@@ -1900,6 +1960,7 @@ discobox admin harness reset HARNESS [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness rm
 
@@ -1926,6 +1987,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness save
 
@@ -1946,6 +2008,7 @@ discobox admin harness save DISCOBOX CANDIDATE [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness secret
 
@@ -1971,6 +2034,7 @@ Aliases: secrets.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness secret ls
 
@@ -1994,6 +2058,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness set-default
 
@@ -2014,6 +2079,7 @@ discobox admin harness set-default HARNESS [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness unset-default
 
@@ -2038,6 +2104,7 @@ discobox admin harness unset-default [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin harness update
 
@@ -2093,6 +2160,7 @@ discobox admin harness update HARNESS [flags]
 | --remove-file | stringArray | [] | Remove the file you added or overrode at PATH, which brings back the harness's own file there, if it has one (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin id
 
@@ -2122,6 +2190,7 @@ discobox admin id [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin job
 
@@ -2145,6 +2214,7 @@ Aliases: jobs.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin job get
 
@@ -2165,6 +2235,7 @@ discobox admin job get JOB_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin job ls
 
@@ -2188,6 +2259,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin job run-now
 
@@ -2210,6 +2282,237 @@ Aliases: force.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc
+
+~~~~text
+Manage workload identity trust
+~~~~
+
+```text
+discobox admin oidc [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for oidc Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc issuer
+
+~~~~text
+Manage OIDC issuers
+~~~~
+
+```text
+discobox admin oidc issuer [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for issuer Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc issuer add
+
+~~~~text
+Add a trusted workload issuer
+~~~~
+
+```text
+discobox admin oidc issuer add URL [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --algorithm | stringSlice | [] | Allowed signing algorithms (default RS256,ES256) |
+| --audience | string |  | Required audience |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for add Value when passed without an argument: true. |
+| --jwks-file | string |  | Use a static public JWKS from this file |
+| --label | string |  | Optional label |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc issuer ls
+
+~~~~text
+List OIDC issuers
+~~~~
+
+```text
+discobox admin oidc issuer ls [flags]
+```
+
+Aliases: list.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for ls Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc issuer rm
+
+~~~~text
+Remove an OIDC issuer
+~~~~
+
+```text
+discobox admin oidc issuer rm ID [flags]
+```
+
+Aliases: remove, delete.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for rm Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc issuer update
+
+~~~~text
+Replace an OIDC issuer's trust settings and keep its rules
+~~~~
+
+```text
+discobox admin oidc issuer update ID [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --algorithm | stringSlice | [] | Allowed signing algorithms (default RS256,ES256) |
+| --audience | string |  | Required audience |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for update Value when passed without an argument: true. |
+| --jwks-file | string |  | Use a static public JWKS from this file (omit to use discovery) |
+| --label | string |  | Optional label |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc rule
+
+~~~~text
+Manage OIDC rules
+~~~~
+
+```text
+discobox admin oidc rule [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for rule Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc rule add
+
+~~~~text
+Add a trusted workload rule
+~~~~
+
+```text
+discobox admin oidc rule add ISSUER_ID PROJECT_ID [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --claim | stringArray | [] | Required claim match as name=value, repeatable |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for add Value when passed without an argument: true. |
+| --label | string |  | Optional label |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc rule ls
+
+~~~~text
+List OIDC rules
+~~~~
+
+```text
+discobox admin oidc rule ls [flags]
+```
+
+Aliases: list.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for ls Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin oidc rule rm
+
+~~~~text
+Remove an OIDC rule
+~~~~
+
+```text
+discobox admin oidc rule rm ID [flags]
+```
+
+Aliases: remove, delete.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for rm Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin peer
 
@@ -2232,6 +2535,7 @@ Aliases: peers.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin peer add
 
@@ -2261,6 +2565,7 @@ discobox admin peer add [PEER_ID] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin peer id
 
@@ -2287,6 +2592,7 @@ discobox admin peer id [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin peer ls
 
@@ -2313,6 +2619,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin peer rm
 
@@ -2343,6 +2650,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool
 
@@ -2365,6 +2673,7 @@ Aliases: pools.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool build-guest
 
@@ -2411,6 +2720,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Checkout to build the guest image from (default: the repository this is run in) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool clear-cache
 
@@ -2451,38 +2761,44 @@ discobox admin pool clear-cache POOL [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool console
 
 ~~~~text
-Open an administrative console on the machine hosting a pool's runtime.
+Open a root shell on the machine hosting a pool's runtime, or run one
+command there as root.
 
-The console is a privileged container in the pool host's PID, IPC, network,
-UTS, and cgroup namespaces, running as root with the host filesystem at /host
-and the host's Docker socket in place. It runs the pool image, so docker, git,
-and curl are already there.
+On a Docker pool the console runs in a privileged container in the pool host's
+PID, IPC, network, UTS, and cgroup namespaces, with the host filesystem at
+/host and the host's Docker socket in place. It runs the pool image, so docker,
+git, and curl are already there. Each console gets a container of its own,
+removed when it ends.
+
+On a vm pool with a remote driver the console runs in the pool's machine. A vm
+pool on a local driver has no console, because the pool agent runs on this
+machine itself: read its log with "discobox admin pool logs" instead.
 
 It is meant for debugging a backend — a WSL or macOS VM that will not boot
 Docker, an agent that never registers — and reaches the host through the
 provider driver rather than through the pool agent, so it still answers when
 the agent does not.
 
-A vm pool has no such container: on a remote driver the console is a login shell
-in the pool's machine, and on a local one there is none to open, because the
-pool agent runs on this machine itself — read its log with "discobox admin pool
-logs" instead.
+Without a command the console is an interactive login shell on a terminal:
+line editing, job control, and full-screen programs (top, vim, less) work, and
+the terminal follows this window's size. The terminal is made on the pool's
+host by the discobox agent placed there, so a host whose provisioning never
+placed the agent has no shell, nor -t; a command without -t still runs there.
+Detaching (the leader key, then d), or losing this terminal, ends the shell:
+nothing is kept to reattach to.
 
-One console container is kept per pool host and reattached, so a capture or a
-trace started in it survives a detach. The shell exits when you type exit, and
-the next console starts a fresh one.
+A command runs over pipes, with no terminal: stdin is attached, stdout and
+stderr stay separate, and the command's exit status is returned. With -t it
+runs on a terminal instead, as the shell does, with its output merged.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
 CLI flags go before POOL; everything after it is passed to the command.
-Stdin is attached, stdout and stderr stay separate without a TTY, and the
-command's exit status is returned.
-A TTY is allocated when stdin is a terminal, or with -t; TTY output is merged.
-One-off commands have the same host access and do not change the persistent shell.
 
 Without POOL the project's default pool is used.
 ~~~~
@@ -2497,7 +2813,8 @@ Examples:
   discobox admin pool console
   discobox admin pool console pool_01hq
   discobox admin pool console -- docker ps -a
-  discobox admin pool console pool_01hq docker ps -a
+  discobox admin pool console pool_01hq df -h
+  discobox admin pool console -t pool_01hq -- top
 ```
 
 | Flag | Type | Default | Description |
@@ -2509,7 +2826,8 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --tty, -t | bool | false | Allocate a TTY for a one-off command Value when passed without an argument: true. |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+| --tty, -t | bool | false | Run the command on a terminal Value when passed without an argument: true. |
 
 ## discobox admin pool create
 
@@ -2544,6 +2862,7 @@ discobox admin pool create NAME [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --storage | size |  | Storage for the pool, such as 100g; no provider accepts it today (0 = unset) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool get
 
@@ -2564,6 +2883,7 @@ discobox admin pool get POOL [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool logs
 
@@ -2610,6 +2930,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --tail | int | 200 | Print only the last N lines (0 for the whole log) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool ls
 
@@ -2633,6 +2954,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool pprof
 
@@ -2686,6 +3008,7 @@ Examples:
 | --seconds | int | 0 | How long a CPU profile or trace samples (the process's default when unset: 30 for a CPU profile, 1 for a trace) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool resources
 
@@ -2742,6 +3065,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool rm
 
@@ -2768,6 +3092,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool set-default
 
@@ -2791,6 +3116,7 @@ discobox admin pool set-default POOL [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool unset-default
 
@@ -2815,6 +3141,7 @@ discobox admin pool unset-default [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin pool update
 
@@ -2870,6 +3197,7 @@ discobox admin pool update POOL [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --storage | size |  | Storage for the pool, such as 100g; no provider accepts it today (0 = unset) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project
 
@@ -2891,6 +3219,7 @@ Aliases: projects.
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project create
 
@@ -2921,6 +3250,7 @@ discobox admin project create NAME [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project get
 
@@ -2940,6 +3270,7 @@ discobox admin project get PROJECT [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project ls
 
@@ -2962,6 +3293,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project rm
 
@@ -2991,6 +3323,7 @@ Aliases: delete, remove.
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project set-default
 
@@ -3014,6 +3347,7 @@ discobox admin project set-default PROJECT [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin project update
 
@@ -3081,6 +3415,7 @@ discobox admin project update PROJECT [flags]
 | --sandbox-upgrade-policy | string |  | Whether stopped and errored discoboxes follow their harness bundle: "automatic" or "manual"; empty restores the server default |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider
 
@@ -3103,6 +3438,7 @@ Aliases: providers.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider catalog
 
@@ -3124,6 +3460,7 @@ discobox admin provider catalog [flags]
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider check
 
@@ -3150,6 +3487,7 @@ discobox admin provider check PROVIDER [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider create
 
@@ -3182,6 +3520,7 @@ discobox admin provider create --type TYPE [flags]
 | --secret | stringArray | [] | Secret field from a file or stdin, as KEY=@path or KEY=- (repeatable); never given on the command line |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --type | string | docker | Provider type |
 
 ## discobox admin provider get
@@ -3203,6 +3542,7 @@ discobox admin provider get PROVIDER [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider ls
 
@@ -3226,6 +3566,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider rm
 
@@ -3252,6 +3593,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin provider update
 
@@ -3286,6 +3628,7 @@ discobox admin provider update PROVIDER [flags]
 | --secret | stringArray | [] | Secret field from a file or stdin, as KEY=@path or KEY=- (repeatable); never given on the command line |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin remote
 
@@ -3331,6 +3674,7 @@ Examples:
   discobox admin remote add discobox://10.0.0.5:8443 --name lab
   discobox admin remote rename lab workstation
   discobox admin remote primary workstation
+  discobox admin remote primary --unset
   discobox admin remote rm workstation
 ```
 
@@ -3343,6 +3687,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin remote add
 
@@ -3377,6 +3722,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin remote ls
 
@@ -3400,15 +3746,21 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin remote primary
 
 ~~~~text
-Print the primary server, or make a registered server the primary.
+Print the primary server, or make a registered server or the local one the
+primary.
 
 The primary is where discoboxes are created unless you choose otherwise, and
 what every command talks to when --server and DISCOBOX_SERVER name no server.
 Both still win for the command they are given to.
+
+--unset clears the recorded primary, so the local server is the primary again,
+as it is when none was ever chosen. The server that was the primary stays
+registered, and "discobox admin remote rm" can then remove it.
 
 The primary being replaced is not registered unless --register-current says
 so: a server only --server named, or the local one, is otherwise no longer
@@ -3417,7 +3769,7 @@ answer to be registered, and nothing is changed when it does not.
 ~~~~
 
 ```text
-discobox admin remote primary [NAME] [flags]
+discobox admin remote primary [NAME | --unset] [flags]
 ```
 
 Examples:
@@ -3425,6 +3777,7 @@ Examples:
 ```text
   discobox admin remote primary
   discobox admin remote primary workstation
+  discobox admin remote primary --unset
   discobox --server discobox://10.0.0.5:8443 admin remote primary workstation --register-current
 ```
 
@@ -3438,6 +3791,8 @@ Examples:
 | --register-current | bool | false | Register the primary being replaced, under the name it offers, when it is not registered already Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+| --unset | bool | false | Clear the recorded primary, so the local server is the primary again Value when passed without an argument: true. |
 
 ## discobox admin remote rename
 
@@ -3458,6 +3813,7 @@ discobox admin remote rename NAME NEW_NAME [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin remote rm
 
@@ -3480,6 +3836,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin server
 
@@ -3516,6 +3873,7 @@ discobox admin server [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin server logs
 
@@ -3545,6 +3903,7 @@ discobox admin server logs [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --tail | int | 0 | Print only the last N lines; 0 prints the whole log |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin server manifest
 
@@ -3576,6 +3935,65 @@ discobox admin server manifest [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin server migrate-database
+
+~~~~text
+Copy the local server's SQLite database into an empty PostgreSQL database,
+once, so the server can run on PostgreSQL with everything it had.
+
+Stop the server first ("discobox admin server shutdown --wait"): the command
+refuses while one runs on the data directory, and no server starts while it
+copies. It reads the server's configuration as the server does (--config-file
+or DISCOBOX_CONFIG_FILE), and runs the server this build resolves.
+
+The SQLite file is never written. A snapshot of it is brought to this
+release's schema by the server's own migrations, so a database any release
+wrote can be moved. Then, in one PostgreSQL transaction, the schema is made,
+every table is copied in foreign-key order with its rows as stored (IDs,
+timestamps to the microsecond, event sequences, and sealed values byte for
+byte), each table's row count is compared, and every sealed value is opened
+with the configured encryption provider. Nothing is committed unless all of
+that succeeds, so a failure leaves the target as it was.
+
+A target that holds any table is refused; --replace drops every table in its
+schema first.
+
+At the end the command prints each table's row count in both databases and
+the databaseDsn and databaseDriver settings to switch the server to
+PostgreSQL. Keep the encryption settings as they are. The SQLite file stays
+where it is as the way back: remove the two settings to run on it again,
+without what was written to PostgreSQL since.
+
+The DSN's password may be left out of --to and given as PGPASSWORD instead,
+which other users of the machine cannot read from the process list.
+~~~~
+
+```text
+discobox admin server migrate-database --to postgres://... [flags]
+```
+
+Examples:
+
+```text
+  discobox admin server shutdown --wait
+  PGPASSWORD=... discobox admin server migrate-database --to 'postgres://discobox@db.internal:5432/discobox?sslmode=require'
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --config-file | string |  | Configuration file the server reads; empty reads none (also DISCOBOX_CONFIG_FILE) |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for migrate-database Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --replace | bool | false | Drop every table the target's schema holds before copying Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --to | string |  | The PostgreSQL database to copy into, as a postgres:// DSN |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin server shutdown
 
@@ -3596,6 +4014,7 @@ discobox admin server shutdown [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --wait | bool | false | Wait until the server stops accepting requests Value when passed without an argument: true. |
 
 ## discobox admin server stage
@@ -3633,6 +4052,7 @@ discobox admin server stage [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin server status
 
@@ -3665,6 +4085,7 @@ discobox admin server status [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --timeout | duration | 45s | How long to spend on the whole check |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin service
 
@@ -3695,6 +4116,7 @@ Aliases: services.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin service logs
 
@@ -3715,6 +4137,7 @@ discobox admin service logs DISCOBOX SERVICE [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin service ls
 
@@ -3738,6 +4161,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin service restart
 
@@ -3758,6 +4182,7 @@ discobox admin service restart DISCOBOX SERVICE [SERVICE...] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin service start
 
@@ -3778,6 +4203,7 @@ discobox admin service start DISCOBOX SERVICE [SERVICE...] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin service stop
 
@@ -3798,6 +4224,7 @@ discobox admin service stop DISCOBOX SERVICE [SERVICE...] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin skills
 
@@ -3829,6 +4256,7 @@ discobox admin skills [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin skills add
 
@@ -3855,6 +4283,7 @@ discobox admin skills add URL[@REF][//PATH]|OWNER/REPO[@REF][//PATH]|DIR... [fla
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin skills ls
 
@@ -3878,6 +4307,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin skills rm
 
@@ -3906,6 +4336,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin ssh-config
 
@@ -3948,6 +4379,7 @@ discobox admin ssh-config [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --write, -w | bool | false | Write the config where ssh will find it, instead of printing it Value when passed without an argument: true. |
 
 ## discobox admin ssh-config disable
@@ -3969,6 +4401,7 @@ discobox admin ssh-config disable [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin ssh-config enable
 
@@ -3989,6 +4422,7 @@ discobox admin ssh-config enable [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin ssh-key
 
@@ -4011,6 +4445,7 @@ Aliases: ssh-keys.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin ssh-key add
 
@@ -4036,6 +4471,7 @@ discobox admin ssh-key add [PUBKEY_FILE|-] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin ssh-key ls
 
@@ -4059,6 +4495,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin ssh-key rm
 
@@ -4085,6 +4522,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal
 
@@ -4107,6 +4545,7 @@ Aliases: terminals.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal attach
 
@@ -4120,6 +4559,12 @@ session, and once that session has ended there is nothing to attach to.
 
 The leader key then d — Ctrl-A d by default, and Ctrl-A Ctrl-D works too —
 detaches without ending the session. Set DISCOBOX_LEADER to change the Ctrl-A.
+
+In a terminal that resumes programs (OSC 7577), the attach tells it the
+command that attaches this same terminal again, by the discobox's and the
+terminal's full IDs asked of the same primary server, and never a credential
+(an attach given --token tells it nothing), so restarting that terminal brings
+the attach back. Detaching, or the terminal's program exiting, takes it back.
 ~~~~
 
 ```text
@@ -4135,6 +4580,7 @@ discobox admin terminal attach DISCOBOX TERMINAL_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal create
 
@@ -4148,7 +4594,6 @@ discobox admin terminal create [DISCOBOX] [flags]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| --arg | stringArray | [] | Additional command argument; repeat for multiple arguments |
 | --attach | bool | false | Attach after creating the terminal Value when passed without an argument: true. |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
@@ -4157,8 +4602,10 @@ discobox admin terminal create [DISCOBOX] [flags]
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --prompt, -p | string |  | Prompt the harness starts on, as its first message; a terminal takes no other arguments (run a command with arguments with exec) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --workdir | string |  | Working directory inside the discobox |
 
 ## discobox admin terminal input
@@ -4200,6 +4647,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal logs
 
@@ -4221,6 +4669,7 @@ discobox admin terminal logs DISCOBOX TERMINAL_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal ls
 
@@ -4244,6 +4693,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal rm
 
@@ -4266,6 +4716,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal screen
 
@@ -4291,6 +4742,7 @@ discobox admin terminal screen DISCOBOX TERMINAL_ID [flags]
 | --scrollback | int64 | 0 | Also print up to this many lines above the screen |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin terminal wait
 
@@ -4341,6 +4793,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --timeout | duration | 1m0s | Give up after this long, at most 60s |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox admin uninstall
 
@@ -4387,6 +4840,7 @@ discobox admin uninstall [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox adopt
 
@@ -4430,6 +4884,7 @@ Examples:
 | --reason | string |  | Why this discobox should lead the child |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox api-access
 
@@ -4450,6 +4905,7 @@ discobox api-access [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox api-access approve
 
@@ -4470,6 +4926,7 @@ discobox api-access approve REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox api-access deny
 
@@ -4492,6 +4949,7 @@ discobox api-access deny REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox api-access get
 
@@ -4512,6 +4970,7 @@ discobox api-access get REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox api-access ls
 
@@ -4535,6 +4994,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox api-access request
 
@@ -4556,6 +5016,7 @@ discobox api-access request [flags]
 | --reason | string |  | Why this box needs API access (shown to the person) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox attach
 
@@ -4584,12 +5045,24 @@ terminal you would rather keep as it is gets the stream and nothing else. Ctrl-A
 d detaches there too. If an interrupt stops getting through — the discobox or
 the server has gone quiet — Ctrl-C again says so, and one more quits. The
 terminal keeps running, exactly as a detach leaves it. The end of stdin detaches
-too, so a script's attach ends when its input does. SIGTERM, SIGINT and SIGHUP
-sent to this command are passed on to the program in front on the primary
-terminal, as a local terminal would deliver them: they end that program, not
-the attach, which stays on the terminal's shell until it detaches or its input
-ends. Without a terminal to
+too, so a script's attach ends when its input does. SIGTERM and SIGINT sent to
+this command are passed on to the program in front on the primary terminal, as
+a local terminal would deliver them: they end that program, not the attach,
+which stays on the terminal's shell until it detaches or its input ends. SIGHUP
+is not passed on: it means the terminal this command runs in went away, so the
+attach detaches and the program in front keeps running. Without a terminal to
 draw a window on, attach is raw whether or not the flag was given.
+
+In a terminal that resumes programs (OSC 7577), attach tells it the command
+that brings this attach back: the same discobox by its full ID, asked of the
+same primary server by its address and project, window or --raw as now.
+Restarting that terminal then reattaches. Detaching, leaving the window, or
+the terminal's program exiting under --raw takes it back. The command never
+carries a credential: a resumed attach authenticates from its environment as
+any command does, so an attach given --token tells the terminal nothing. A
+program in the discobox cannot report for this terminal through a raw
+attach: the terminal signs what it takes with a token the discobox never
+sees.
 ~~~~
 
 ```text
@@ -4615,6 +5088,7 @@ Examples:
 | --raw | bool | false | Attach this terminal straight to the discobox's primary terminal instead of opening the window on the discobox Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox capture
 
@@ -4654,6 +5128,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --trim | bool | false | drop the blank rows below the last line written Value when passed without an argument: true. |
 
 ## discobox completion
@@ -4680,6 +5155,7 @@ discobox completion [bash|zsh|fish|powershell] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox configure
 
@@ -4727,6 +5203,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox console
 
@@ -4761,6 +5238,11 @@ bundle's defaults. A discobox whose harness changed its settings or signed in
 shows a green band; saving that change shares it with every discobox on the
 harness.
 
+In a terminal that resumes programs (OSC 7577), the console tells it the
+command that opens it again, with the server, project and leader chosen for
+this one and never a credential, so restarting that terminal brings the console back.
+Quitting takes it back.
+
 The window takes the whole terminal while it is up, and puts back what was on
 screen when it exits. Press F1 for the keys, and Ctrl-C to quit once no
 discobox terminal is up.
@@ -4792,6 +5274,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox cp
 
@@ -4850,6 +5333,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox events
 
@@ -4916,6 +5400,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox exec
 
@@ -4946,9 +5431,15 @@ it is the discobox user's login shell, from that user's passwd entry.
 
 Stdin is always attached, and a PTY is allocated only when this terminal is one,
 so piping and redirecting behave like a local command. Signals are forwarded to
-the remote process, and exec exits with its exit code. If an interrupt stops
+the remote process, and exec exits with its exit code: 127 for a command the
+discobox does not have and 126 for one it cannot execute, as a shell's. If an interrupt stops
 getting through — the discobox or the server has gone quiet — Ctrl-C again says
 so, and one more quits exec and leaves the command where it is.
+
+A terminal that resumes programs (OSC 7577) is told nothing: exec starts a new
+command or shell each time, so running it again would be another run rather
+than this one resumed. "discobox attach" and "discobox admin terminal attach"
+are the sessions that come back.
 ~~~~
 
 ```text
@@ -4975,6 +5466,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --workdir | string |  | Directory inside the discobox to start in, instead of its source directory; quote a leading ~ so it means the discobox user's home |
 
 ## discobox help
@@ -4997,6 +5489,7 @@ discobox help [command] [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox ls
 
@@ -5057,6 +5550,11 @@ walk rather than from now; "discobox admin pool resources" shows the shared
 figures and when that walk was. DISK is "-" until a walk has measured the
 discobox.
 
+A warning follows the list, on stderr, for each pool whose VM runs on a
+machine that is critically short of memory: the pool's discoboxes may stall,
+and its VM restart, until memory is freed. It goes about a minute after the
+shortage does.
+
 Every server is listed: the primary, and the ones "discobox admin remote"
 registered, with a SERVER column once there is more than one. A registered server that does
 not answer is left out, and says so on stderr.
@@ -5094,6 +5592,7 @@ Examples:
 | --source | string |  | Only list the discoboxes whose SOURCE column is exactly this; - for the ones with no source |
 | --tag | stringArray | [] | Only list discoboxes with this tag: KEY, or KEY=VALUE for that value; repeat to require several |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox notify
 
@@ -5139,6 +5638,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox pause
 
@@ -5178,6 +5678,54 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox provision
+
+~~~~text
+Show what a discobox provisions: each item (a feature such as core, node or
+a harness), its state, how it was provisioned, when it started and how long it
+took, the step it is on, and why it failed.
+
+With -f, then print the items' log, every item's lines merged in time order,
+and follow it until interrupted. --item reads one item's log (repeat it for
+more), --tail says how many lines come before following (at most 10000, or
+0 for every line kept), and --run reads only one provisioning run's lines. --item, --tail or
+--run without -f prints those lines and stops.
+
+The discobox keeps each item's current log and the one before it. A URL's
+password or a token given as its user name, and the values of URL parameters
+named like a credential, are replaced with REDACTED, but a credential printed any other way is shown as it
+was: the log is not safe to share. A discobox that is not running cannot serve
+its log; its last reported items are shown instead.
+~~~~
+
+```text
+discobox provision DISCOBOX [flags]
+```
+
+Examples:
+
+```text
+  discobox provision mybox
+  discobox provision mybox -f
+  discobox provision mybox --item node --tail 0
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --follow, -f | bool | false | Print the log and follow it until interrupted Value when passed without an argument: true. |
+| --help, -h | bool | false | help for provision Value when passed without an argument: true. |
+| --item | stringArray | [] | Read only this &#96;ITEM&#96;'s log; repeat for more |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --run | int | 0 | Read only this provisioning &#96;RUN&#96;'s lines |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --tail | int | 200 | How many &#96;LINES&#96; of the log to print before following; 0 for every line kept |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox proxy
 
@@ -5251,6 +5799,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox pull
 
@@ -5301,14 +5850,16 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox push
 
 ~~~~text
 Send this machine's commits to the pool a discobox fetches from.
 
-Commits only ever move local -> the discobox's pool. Nothing in the discobox
-moves: no branch of its own changes, nothing is rebased, nothing is checked out.
+Plain push sends commits to the pool. With --reset and --source, the
+selected work checkout resets to the published commit and discards tracked
+edits. The command reports the recorded and applied reset revisions.
 Inside the discobox the pool is the remote named discobox, and the new commits
 show up as discobox/<branch>, to be picked up whenever the work there is ready
 for them:
@@ -5393,9 +5944,13 @@ discobox push [DISCOBOX] [flags]
 | --help, -h | bool | false | help for push Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --reset | bool | false | Reset the selected work checkout to the published commit and discard tracked edits Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --skills | string |  | Publish the skills snapshot from DIR or URL[@REF][//PATH] |
+| --skills-source | string |  | Publish to a followed skills source with this identifier |
 | --source | string |  | Push or refresh only the source with this slug, instead of every source on the discobox |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox release
 
@@ -5428,6 +5983,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox rename
 
@@ -5469,6 +6025,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox restart
 
@@ -5506,6 +6063,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox rm
 
@@ -5560,6 +6118,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox run
 
@@ -5701,7 +6260,7 @@ for the hosts beneath it).
 the discobox receives a sentinel in VAR — the secret's name upper-snaked when
 left out, so github is GITHUB — which its pool swaps for the value where the
 secret's routes allow, narrowed by any ROUTE given — each a host, exact,
-'*.suffix' for the hosts beneath suffix or '*' for any, optionally =blocked —
+'*.suffix' for the hosts beneath suffix or '*' for any —
 as Copilot CLI's GitHub token is:
 'github:COPILOT_GITHUB_TOKEN@api.github.com,*.githubcopilot.com'. Policy files supply reusable routes, with their own arguments:
 --bind 'github,policy=issues.json,owner=acme,repo=widget'. Repeat policy=FILE
@@ -5863,6 +6422,8 @@ Examples:
 | --egress-deny-by-default | bool | false | Restrict the discobox's discoboxes to the allow lists of their levels; --egress-deny-by-default=false lifts this level's restriction Value when passed without an argument: true. |
 | --egress-passthrough | stringSlice | [] | Hosts whose HTTPS CONNECT the discobox passes through unread instead of intercepting (repeatable or comma-separated) |
 | --env, -e | stringArray | [] | Environment variable as KEY=VALUE or KEY from the local environment; repeat for multiple variables. A KEY whose name contains KEY, TOKEN, PASS, or SECRET is treated as a secret; use KEY!=VALUE to force it to be a plain environment variable |
+| --follow-skills | string |  | Publish an initial skills snapshot from DIR or URL[@REF][//PATH] |
+| --follow-skills-source | string | followed | Stable identifier for the followed skills source |
 | --from-json | bool | false | Read the request from stdin as one JSON object instead of from flags, create the discobox without attaching, and print it as JSON Value when passed without an argument: true. |
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, or local; overrides git.credentials in client.yaml (default ask) |
 | --harness, -H | string |  | Harness config to run, by slug (e.g. codex), name, or ID; defaults to the project default |
@@ -5885,6 +6446,7 @@ Examples:
 | --skills | stringArray | [] | Skills to install in the discobox: a directory, whose subdirectories holding a SKILL.md are each copied in as a skill, or a repository, URL or GitHub OWNER/REPO, then [@REF][//PATH], checked out under ~/.discobox/skill-sources with each skill in PATH linked in, so an edit can be pushed back; repeat for more than one. A later directory wins on a skill of the same name, and every one wins over --user-skills, but a linked skill wins over a copied one. Given, it replaces client.yaml's run.skills |
 | --tag | stringArray | [] | Tag the new discobox from its creation, as KEY=VALUE, or KEY for a plain label; repeat for more. The same tags "discobox tag" sets and "discobox ls --tag" lists by |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --user-skills | bool | false | Install your own skills from ~/.claude/skills and ~/.agents/skills in the discobox, before any --skills. Defaults to client.yaml's run.userSkills Value when passed without an argument: true. |
 
 ## discobox secret
@@ -5908,6 +6470,7 @@ Aliases: secrets.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret bind
 
@@ -5926,7 +6489,9 @@ the secret's limit.
 --raw hands over the value itself rather than a sentinel, for a program that
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file puts there the path of a file under /run/discobox/raw-secrets
-holding it. The secret must allow it (secret update --allow-raw). The value is
+holding it. The secret must allow it (secret update --allow-raw), and a
+discobox binding one it leads hands the value on only under a delegation a
+person let pass it on raw (--delegate-raw). The value is
 held in memory, never on a disk, and the pool refuses a request carrying it
 off its routes, except on a host the discobox passes through unread, where it
 is not looked for; and a discobox holding a value can send it anywhere, so that
@@ -5935,17 +6500,20 @@ is a guard against mistakes, not a boundary.
 --policy FILE supplies reusable routes instead of --route. Repeat it to merge
 policies into one route list; --policy-arg NAME=VALUE applies to the preceding
 file. Arguments and defaults resolve locally and the binding stores concrete
-routes. Editing a file does not change an existing binding. Blocked routes
-participate across the merged list under the usual specificity rules.
+routes. Editing a file does not change an existing binding. Routes only allow:
+a request is sent only where a route of the merged list matches it.
 
 --delegate lets the discobox give the secret, to use, to the discoboxes it
 leads: by answering their requests, binding directly, or when it creates them. With --as as
 well, it uses the secret too; without, it is delivered nothing itself.
+--delegate-raw lets it hand those discoboxes the value itself (their --raw),
+whether it holds the value raw, as a sentinel, or not at all itself; the
+secret must allow raw.
 
 For one discobox and one variable, the narrowest binding wins: a discobox's own
 over its harness config's, and that over the project's.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -5974,27 +6542,23 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.
 ~~~~
 
 ```text
-discobox secret bind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [--as VAR] [--raw env|file] [flags]
+discobox secret bind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [--as VAR] [--raw env|file] [--delegate] [--delegate-raw] [flags]
 ```
 
 Examples:
@@ -6004,6 +6568,7 @@ Examples:
   discobox secret bind github --harness claude-code --as GH_TOKEN --for forever
   discobox secret bind github --project-wide --as GH_TOKEN --route 'api.github.com/repos/acme/**'
   discobox secret bind github lead --delegate --for 8h
+  discobox secret bind signing-key lead --delegate-raw --for 8h
 ```
 
 | Flag | Type | Default | Description |
@@ -6012,6 +6577,7 @@ Examples:
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Let the discobox give the secret to the discoboxes it leads; a person's to set Value when passed without an argument: true. |
+| --delegate-raw | bool | false | Let the discobox hand the value itself on to the discoboxes it leads (implies --delegate); a person's to set Value when passed without an argument: true. |
 | --for | duration |  | How long the binding lasts: 1h, 90m, 3d, 2w, 1mo, or forever (default: the secret's limit) |
 | --harness | string |  | The harness config to bind it to, by slug, name or ID: every discobox on it |
 | --help, -h | bool | false | help for bind Value when passed without an argument: true. |
@@ -6021,9 +6587,10 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --project-wide | bool | false | The project to bind it to: every discobox of it Value when passed without an argument: true. |
 | --raw | delivery |  | Hand over the value itself: env (in the variable) or file (a file whose path is in it); left out, a sentinel |
-| --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more |
+| --route | stringArray | [] | Where it may be sent for this binding, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret bound
 
@@ -6054,6 +6621,7 @@ discobox secret bound [DISCOBOX] [--harness HARNESS | --project-wide] [flags]
 | --project-wide | bool | false | The project to show: every discobox of it Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret create
 
@@ -6071,7 +6639,7 @@ A sentinel stands in for the secret inside a discobox, shaped like the value so
 a client that checks a key's prefix accepts it. --format sets that shape when
 reading it from the value gets it wrong, and is kept when the value changes.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -6100,23 +6668,19 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.
 ~~~~
 
 ```text
@@ -6126,7 +6690,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
-| --allow-raw | bool | false | Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
+| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead under a delegation passing it on raw (secret bind --delegate-raw), rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
@@ -6138,11 +6702,12 @@ discobox secret create --name NAME --type TYPE [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable) |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route (repeatable) |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
 | --token | string |  | The credential itself, or an OAuth access token |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --token-url | string |  | Where the refresh token is exchanged for a new access token |
 | --ttl | duration |  | How long a value is good for before a new one is asked for: 5m, 1h, or forever (default 5m with --refresh-command) |
 | --type | string |  | Secret type: token or oauth (default token) |
@@ -6167,6 +6732,7 @@ discobox secret get SECRET [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret ls
 
@@ -6190,6 +6756,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret refresh
 
@@ -6219,6 +6786,7 @@ discobox secret refresh SECRET (--run | --value VALUE|- | --dismiss) [flags]
 | --run | bool | false | Run the token's refresh command here and send what it prints Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --value | string |  | The new value, or - to read it from stdin |
 
 ## discobox secret request
@@ -6242,6 +6810,7 @@ Aliases: requests.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret request approve
 
@@ -6280,8 +6849,11 @@ require routes scope. Each part has its own choice.
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file the path of a file in memory holding it. It is yours to choose
 — a request never asks for it — the secret must allow it (secret update
---allow-raw), and only the use part takes it. The discobox can then send the
-value anywhere; its pool only refuses a request carrying it off its routes.
+--allow-raw), and only the use part takes it. A discobox approving one it
+leads grants it only under a delegation a person let pass the value on raw
+(secret bind --delegate-raw), whether or not it holds the value itself. The
+discobox can then send the value anywhere; its pool
+only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
 secret that holds it now, by its ID, as secret request get --replaces
@@ -6292,7 +6864,7 @@ variable held by another secret is refused, naming the binding. A binding
 handed on under a delegation, or one handing over the value itself, is
 rebound with admin binding create --replaces instead.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -6321,23 +6893,19 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.
 ~~~~
 
 ```text
@@ -6357,10 +6925,11 @@ discobox secret request approve REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --raw | delivery |  | Use part only: grant the value itself, env (in the variable) or file (a file whose path is in it); left out, a sentinel |
 | --replaces | string |  | Rebind the variable from the discobox's own binding of another secret that delivers it now, by ID: its use goes, a delegation it also holds stays |
-| --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]; one per flag, repeat for more (default the routes the part named) |
+| --route | stringArray | [] | Where the use part may send it, narrowing the secret's routes, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]; one per flag, repeat for more (default the routes the part named) |
 | --secret | string |  | The secret that answers the request, by name or ID |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --use | answer |  | The use part's answer: approve or deny (required when the request also asks to delegate) |
 | --use-as | add&#124;replace |  | How an approved use part is granted: add (an addition beside what the discobox holds, for its own lifetime) or replace (its whole use of the secret); default what the request asked |
 | --use-scope | routes&#124;hosts&#124;anywhere |  | Grant restriction: routes (requested routes), hosts (any method, path and protocol on requested hosts), anywhere (no grant restriction); still limited by credential and parent scope |
@@ -6392,6 +6961,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret request get
 
@@ -6433,6 +7003,7 @@ discobox secret request get REQUEST_ID [flags]
 | --secret | string |  | On a pending request: show what approving it with this secret, by name or ID, would replace (default the project secret the request names) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret request ls
 
@@ -6457,6 +7028,7 @@ Aliases: list.
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --status | string |  | Filter by status: pending, approved, or denied |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret rm
 
@@ -6483,6 +7055,7 @@ Aliases: delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret unbind
 
@@ -6514,6 +7087,7 @@ discobox secret unbind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [f
 | --project-wide | bool | false | The project to take it back from: every discobox of it Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox secret update
 
@@ -6522,7 +7096,7 @@ Update a secret: its name, value, renewal, sentinel format, binding limit
 or routes. --route replaces every route the secret has; --clear-route leaves
 it none, so it is sent nowhere.
 
-A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked],
+A route is [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES],
 one per --route:
 
   METHODS   upper-case methods joined by commas (GET,HEAD); left out, any
@@ -6551,23 +7125,19 @@ one per --route:
             The credential goes there, as the whole string at the pointer,
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
-            message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses every request the route matches, whatever else the
-            list allows
+            message. The whole array is one JSON value
 
   '*'
   api.github.com
   'GET api.github.com/repos/*/*/pulls/**'
   'api.github.com/graphql graphql=mutation:createPullRequest'
-  'api.github.com/repos/*/*/pulls/*/merge=blocked'
+  'POST api.github.com/repos/acme/web/pulls'
   'POST app.boxd.sh/api/v1/auth/token body=/api_key'
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on an open route of every list it is held to, and on no
-blocked route of any: a list allows only what an open route matches, and a
-blocked route refuses every request it matches, whatever else the list
-allows. Routes never rank against one another.
+Every credential placement and reading of the request must match a route in
+each required list. A method-scoped route requires readable method overrides.
 ~~~~
 
 ```text
@@ -6577,7 +7147,7 @@ discobox secret update SECRET [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
-| --allow-raw | bool | false | Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
+| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead under a delegation passing it on raw (secret bind --delegate-raw), rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
 | --clear-route | bool | false | Remove the secret's routes, so it is sent nowhere until it has some again Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
@@ -6590,11 +7160,12 @@ discobox secret update SECRET [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable); replaces the secret's routes |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request carrying it must match a route (repeatable); replaces the secret's routes |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
 | --token | string |  | The credential itself, or an OAuth access token |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --token-url | string |  | Where the refresh token is exchanged for a new access token |
 | --ttl | duration |  | How long a value is good for before a new one is asked for: 5m, 1h, or forever (default 5m with --refresh-command) |
 | --value-json | string |  | Secret value JSON or @path |
@@ -6632,6 +7203,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox send-key
 
@@ -6668,6 +7240,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox skill
 
@@ -6697,7 +7270,168 @@ discobox skill [flags]
 | --scope | string | user | Skill scope (user or project) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --uninstall | bool | false | Remove the installed skill Value when passed without an argument: true. |
+
+## discobox skills
+
+~~~~text
+Manage a discobox's skills
+~~~~
+
+```text
+discobox skills [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for skills Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox skills add
+
+~~~~text
+Publish skills from a directory or Git repository
+~~~~
+
+```text
+discobox skills add BOX [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for add Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --skills | string |  | Read skills from DIR or URL[@REF][//PATH] |
+| --source | string | local | Stable identifier for this skills source |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox skills follow
+
+~~~~text
+Publish skills from a directory or Git repository
+~~~~
+
+```text
+discobox skills follow BOX [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for follow Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --skills | string |  | Read skills from DIR or URL[@REF][//PATH] |
+| --source | string | followed | Stable identifier for this skills source |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox skills ls
+
+~~~~text
+List the discobox's skill versions
+~~~~
+
+```text
+discobox skills ls BOX [flags]
+```
+
+Aliases: list.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for ls Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox skills rm
+
+~~~~text
+Remove a managed skill
+~~~~
+
+```text
+discobox skills rm BOX NAME [flags]
+```
+
+Aliases: delete, remove.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for rm Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox skills set
+
+~~~~text
+Publish skills from a directory or Git repository
+~~~~
+
+```text
+discobox skills set BOX [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for set Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --skills | string |  | Read skills from DIR or URL[@REF][//PATH] |
+| --source | string | local | Stable identifier for this skills source |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox skills sync
+
+~~~~text
+Publish skills from a directory or Git repository
+~~~~
+
+```text
+discobox skills sync BOX [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for sync Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --skills | string |  | Read skills from DIR or URL[@REF][//PATH] |
+| --source | string | followed | Stable identifier for this skills source |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox start
 
@@ -6735,6 +7469,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox stop
 
@@ -6772,6 +7507,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tag
 
@@ -6816,6 +7552,7 @@ Examples:
 | --rm | stringArray | [] | Remove this tag, by KEY; repeat to remove several |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tools
 
@@ -6941,6 +7678,7 @@ Aliases: tool, t.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tools git
 
@@ -6977,6 +7715,7 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Source to run in, named by its slug; defaults to the discobox's primary source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tools ls
 
@@ -7000,6 +7739,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tools ssh
 
@@ -7040,6 +7780,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tools vscode
 
@@ -7067,6 +7808,7 @@ discobox tools vscode [flags] [DISCOBOX] [--] [ARG...]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Source to work in, named by its slug; defaults to the discobox's primary source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox tools zed
 
@@ -7094,6 +7836,7 @@ discobox tools zed [flags] [DISCOBOX] [--] [ARG...]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Source to work in, named by its slug; defaults to the discobox's primary source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust
 
@@ -7116,6 +7859,7 @@ Aliases: trusts.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust ls
 
@@ -7139,6 +7883,7 @@ Aliases: list.
 | --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust request
 
@@ -7161,6 +7906,7 @@ Aliases: requests.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust request approve
 
@@ -7182,6 +7928,7 @@ discobox trust request approve REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --ttl | duration |  | How long the trust lasts, up to 30d (defaults to what the agent asked for, or 1h) |
 
 ## discobox trust request deny
@@ -7205,6 +7952,7 @@ discobox trust request deny REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust request get
 
@@ -7225,6 +7973,7 @@ discobox trust request get REQUEST_ID [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust request ls
 
@@ -7249,6 +7998,7 @@ Aliases: list.
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --status | string |  | Filter by status: pending, approved, or denied |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox trust rm
 
@@ -7271,6 +8021,7 @@ Aliases: revoke, delete, remove.
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox version
 
@@ -7298,6 +8049,7 @@ discobox version [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
 ## discobox wait
 
@@ -7363,5 +8115,6 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --terminal, -t | string | primary | use &#96;TERMINAL&#96; |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 | --until | stringArray | [] | wait for &#96;UNTIL&#96; (repeatable) |
 

@@ -33,6 +33,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -138,7 +139,15 @@ type RuntimeProvider interface {
 	// AcquirePoolAgentClient returns an HTTP client lease that reaches the pool
 	// agent API for the pool.
 	AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
-	// OpenConsole attaches to the pool host's administrative console. It reaches
+	// AcquirePoolAgentChannelClient returns an HTTP client lease the
+	// control-plane channel is dialed on. Unlike AcquirePoolAgentClient it
+	// reaches an agent that is not ready yet: an agent reached over the
+	// channel waits for it before its first report, and serves nothing else
+	// until then, so a lease that waited for it to be ready would never be
+	// handed out (#2265).
+	AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
+	// OpenConsole runs one command, or a terminal (ConsoleOptions.Terminal), in
+	// the pool host's administrative console. It reaches
 	// the host runtime directly, not through the pool agent, so it answers on a
 	// host whose agent is exactly what refuses to come up.
 	OpenConsole(ctx context.Context, provider *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error)
@@ -180,8 +189,9 @@ type Provider struct {
 // one, the provider's pools are reached the other way (ADR 26-10-30-875):
 // each one's bootstrap says the control plane opens a channel to it, the
 // provider holds that channel open, and every stream the pool opens on it is
-// pushed to streams as that pool's.
-func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition, manager PoolManager, streams StreamSink) *Provider {
+// pushed to streams as that pool's. members leases each pool's channel to one
+// of the servers sharing the database, and is required with streams.
+func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition, manager PoolManager, streams StreamSink, members *cluster.Member) *Provider {
 	p := &Provider{
 		runtimeProvider: runtimeProvider,
 		definition:      definition,
@@ -189,7 +199,7 @@ func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition,
 		reconcileMarks:  map[string]time.Time{},
 	}
 	if streams != nil {
-		p.channels = newControlPlaneChannels(runtimeProvider, manager, streams)
+		p.channels = newControlPlaneChannels(runtimeProvider, manager, streams, members)
 	}
 	return p
 }
@@ -207,6 +217,9 @@ func (p *Provider) Initialize(ctx context.Context, provider *model.SandboxProvid
 	pools, err := p.manager.ListPoolsForProviderInstance(ctx, provider.ProjectID, provider.ID)
 	if err != nil {
 		return err
+	}
+	if p.channels != nil {
+		p.channels.watch(provider.ProjectID, provider.ID)
 	}
 	var errs []error
 	for i := range pools {
@@ -556,7 +569,8 @@ func (p *Provider) OpenHTTPAuditArtifact(ctx context.Context, pool *model.Pool, 
 // call made on the pool's own reconcile path marking that same pool dirty,
 // which the engine now rejects outright: see reconcile.ErrSelfMark.
 
-// OpenConsole opens the pool host's administrative console. Unlike every other
+// OpenConsole runs one command, or a terminal, in the pool host's
+// administrative console. Unlike every other
 // pool-scoped operation here it consults no pool state and waits for no
 // capacity: a console is asked for precisely when the pool is not answering,
 // so gating it on the pool being ready would withhold it exactly when it is
@@ -655,8 +669,11 @@ func (p *Provider) Create(ctx context.Context, ref sandbox.SandboxRef, state []b
 // One deadline bounds all of it, set when the first request is lost: the wait
 // for the host and every further attempt start before it or not at all, for
 // the reason awaitPoolAgentClient has a ceiling. An agent that keeps dropping
-// the create is a failure, and is recorded as one. A create the agent has
-// accepted is never cut short by it.
+// the create past it is a failure: on a pool that never registered it is
+// recorded as one, and on one that has served before it is returned as
+// sandbox.PoolComingBack, which the sandbox reconciler retries for up to its
+// own cap before it records it (#2281). A create the agent has accepted is
+// never cut short by it.
 //
 // Attempts back off, because only the local driver's acquire can see that an
 // agent is not answering yet; every other driver hands out a lease at once,
@@ -675,18 +692,19 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 				// The host never came back in time; what the create was lost
 				// to is the account of it. Any other refusal — the pool
 				// deleted, its intent failed — speaks for itself.
-				return nil, state, poolAgentTransportError("create sandbox on", pool.ID, lost)
+				return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentTransportError("create sandbox on", pool.ID, lost))
 			}
 			return nil, state, err
 		}
 		client := newPoolAgentClient(pool, p.manager, lease)
-		runtimeSandbox, created, err := client.Create(waitCtx, ref, state, opts)
-		if lost != nil && ctx.Err() == nil && errors.Is(context.Cause(waitCtx), errPoolWaitExpired) && errors.Is(err, errPoolWaitExpired) {
-			// The recovery budget can expire inside a retry as well as
-			// between attempts. Keep the last unanswered failure as its
-			// explanation, rather than exposing the request's internal URL.
-			return nil, state, poolAgentTransportError("create sandbox on", pool.ID, lost)
-		}
+		// Under the caller's context, not the recovery ceiling: an attempt
+		// the agent has taken is its own until it answers. An agent whose
+		// channel dropped under the first create is still running it, and
+		// this one waits behind it on the sandbox's lock while a machine
+		// boots; cut at the ceiling, the create was recorded failed while
+		// the first finished on the pool, leaving a running sandbox with no
+		// state, its workspace never delivered (#2251).
+		runtimeSandbox, created, err := client.Create(ctx, ref, state, opts)
 		if !poolAgentUnanswered(ctx, err) {
 			return runtimeSandbox, created, err
 		}
@@ -707,7 +725,7 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 			if ctx.Err() != nil {
 				return nil, state, ctx.Err()
 			}
-			return nil, state, poolAgentTransportError("create sandbox on", pool.ID, lost)
+			return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentTransportError("create sandbox on", pool.ID, lost))
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, poolAgentResendMaxInterval)
@@ -829,8 +847,12 @@ func (p *Provider) awaitPoolAgentClient(ctx context.Context, pool *model.Pool, b
 		}
 		return false, nil
 	})
-	if errors.Is(err, errPoolWaitExpired) && lastErr != nil {
-		return nil, withPoolFailure(lastErr, err)
+	if errors.Is(err, errPoolWaitExpired) {
+		if lastErr == nil {
+			var expired *poolWaitExpiry
+			return nil, comingBack(pool.ID, errors.As(err, &expired) && expired.servedBefore, err)
+		}
+		return nil, withPoolFailure(pool.ID, lastErr, err)
 	}
 	if err != nil {
 		return nil, err
@@ -878,11 +900,15 @@ func (p *Provider) schedulablePool(ctx context.Context, sb *model.Sandbox, budge
 	})
 	if errors.Is(err, errPoolWaitExpired) {
 		message := "timed out waiting for the pool agent to become ready"
-		var expired *poolWaitExpiredWithFailure
+		var expired *poolWaitExpiry
+		servedBefore := false
 		if errors.As(err, &expired) {
-			message += "; " + expired.Error()
+			if expired.failure != "" {
+				message += "; " + expired.Error()
+			}
+			servedBefore = expired.servedBefore
 		}
-		return nil, &sandbox.PoolFailure{PoolID: sb.PoolID, Message: message}
+		return nil, comingBack(sb.PoolID, servedBefore, &sandbox.PoolFailure{PoolID: sb.PoolID, Message: message})
 	}
 	if err != nil {
 		return nil, err
@@ -911,33 +937,62 @@ func heldUnschedulable(pool *model.Pool) error {
 // caller turns it into the error that explains its own wait.
 var errPoolWaitExpired = errors.New("pool wait expired")
 
-// poolWaitExpiredWithFailure is errPoolWaitExpired on a pool that has a
-// reconcile failure recorded. A created pool's failure does not end the wait
-// (settledFailure), but once the wait runs out it is the likeliest reason the
-// pool never answered, so the caller's error carries it.
-type poolWaitExpiredWithFailure struct{ message string }
-
-func (e *poolWaitExpiredWithFailure) Error() string {
-	return "the pool's last reconcile failed: " + e.message
+// poolWaitExpiry is errPoolWaitExpired on the pool as the wait last read it.
+//
+// failure is the pool's recorded reconcile failure, if any. A created pool's
+// failure does not end the wait (settledFailure), but once the wait runs out it
+// is the likeliest reason the pool never answered, so the caller's error
+// carries it.
+//
+// servedBefore is a pool that has registered before (model.Pool.EverCreated):
+// one that is away — re-registering after a server restart, its agent being
+// handed over — rather than one that never came up. A create's expired wait on
+// it is retried by its caller (sandbox.PoolComingBack).
+type poolWaitExpiry struct {
+	failure      string
+	servedBefore bool
 }
 
-func (e *poolWaitExpiredWithFailure) Is(target error) bool { return target == errPoolWaitExpired }
+func (e *poolWaitExpiry) Error() string {
+	if e.failure == "" {
+		return errPoolWaitExpired.Error()
+	}
+	return "the pool's last reconcile failed: " + e.failure
+}
+
+func (e *poolWaitExpiry) Is(target error) bool { return target == errPoolWaitExpired }
 
 // poolWaitExpired is the expiry of a wait on pool.
 func poolWaitExpired(pool *model.Pool) error {
-	if pool.ErrorMessage == nil {
-		return errPoolWaitExpired
+	expiry := &poolWaitExpiry{servedBefore: pool.EverCreated()}
+	if pool.ErrorMessage != nil {
+		expiry.failure = *pool.ErrorMessage
 	}
-	return &poolWaitExpiredWithFailure{message: *pool.ErrorMessage}
+	return expiry
 }
 
-// withPoolFailure adds to err the pool failure a wait's expiry recorded, if any.
-func withPoolFailure(err, expiry error) error {
-	var expired *poolWaitExpiredWithFailure
-	if errors.As(expiry, &expired) {
-		return fmt.Errorf("%w; %s", err, expired.Error())
+// withPoolFailure adds to err the pool failure a wait's expiry recorded, if
+// any, and marks it as the wait on a pool coming back when the pool has served
+// before.
+func withPoolFailure(poolID string, err, expiry error) error {
+	var expired *poolWaitExpiry
+	if !errors.As(expiry, &expired) {
+		return err
 	}
-	return err
+	if expired.failure != "" {
+		err = fmt.Errorf("%w; %s", err, expired.Error())
+	}
+	return comingBack(poolID, expired.servedBefore, err)
+}
+
+// comingBack is err, the end of a create's wait on its pool, as one its caller
+// retries when the pool has served before (sandbox.PoolComingBack). A pool that
+// never registered gets its bootstrap's own budget and fails as it did.
+func comingBack(poolID string, servedBefore bool, err error) error {
+	if !servedBefore {
+		return err
+	}
+	return &sandbox.PoolComingBack{PoolID: poolID, Err: err}
 }
 
 // waitForPool polls attempt until it reports done, for as long as the pool is
@@ -1094,8 +1149,15 @@ func settledFailure(pool *model.Pool) error {
 // policy, secret environment, or a harness change's reservation. One the agent
 // takes and does not answer within poolAgentCallDeadline is the pool not being
 // reachable, and its caller retries it (ADR 26-12-05-248).
+//
+// A sandbox with no state naming its pool is updated on the pool the control
+// plane placed it in (agentClientForSandbox), as it is powered down: a create
+// that failed or lost its answer after the agent made the sandbox leaves it
+// running there with no state, and an egress policy, secret or harness change
+// answered not-found from the empty state is settled and never reaches it
+// (#2251). A pool that holds no such sandbox answers not-found itself.
 func (p *Provider) Update(ctx context.Context, ref sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
-	client, err := p.agentClientFromState(ctx, ref, state)
+	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return nil, state, err
 	}
@@ -1129,8 +1191,15 @@ func (p *Provider) Suspend(ctx context.Context, ref sandbox.SandboxRef, state []
 // PowerDown asks the sandbox's pool to power it down on its own request. One
 // the agent takes and does not answer within poolAgentCallDeadline is the pool
 // not being reachable, and the power reconciler retries it (ADR 26-12-05-248).
+//
+// A sandbox with no state naming its pool is asked of the pool the control
+// plane placed it in (agentClientForSandbox), as an instruction is (instruct):
+// a create that failed or lost its answer after the agent made the sandbox
+// writes no state, yet the sandbox runs and reports through that pool, and
+// not-found from the empty state settles the power reconcile while it runs for
+// ever (#2251). A pool that holds no such sandbox answers not-found itself.
 func (p *Provider) PowerDown(ctx context.Context, ref sandbox.SandboxRef, state []byte, reason sandbox.PowerDownReason) (sandbox.Wake, []byte, error) {
-	client, err := p.agentClientFromState(ctx, ref, state)
+	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return sandbox.Wake{}, state, err
 	}
@@ -1189,8 +1258,17 @@ func (p *Provider) EnsureRunning(ctx context.Context, ref sandbox.SandboxRef, st
 // one that can start the sandbox, which a machine pool boots under the
 // request, and poolAgentCallDeadline for the rest. call runs under the
 // deadline's context, never the caller's.
+//
+// A sandbox with no state naming its pool is instructed on the pool the
+// control plane placed it in (agentClientForSandbox), which is waited on as
+// one with state is: a create that failed or lost its answer after the agent
+// made the sandbox leaves it running there with no state, and a stop or a
+// start answered not-found from the empty state never reaches it (#2251). A
+// pool that cannot be reached is then that, not not-found, so a wake is kept
+// rather than spent (startNotTaken), and a pool that holds no such sandbox
+// answers not-found itself.
 func (p *Provider) instruct(ctx context.Context, ref sandbox.SandboxRef, state []byte, operation string, deadline time.Duration, call func(context.Context, *poolAgentClient) ([]byte, error)) ([]byte, error) {
-	client, err := p.agentClientFromState(ctx, ref, state)
+	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return state, err
 	}

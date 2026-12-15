@@ -23,7 +23,9 @@ import (
 // connection some such route covers is inspected: the client's frames are
 // read whole, message by message, and none of a message reaches the origin
 // before the whole of it has been decided — its sentinels found, authorized
-// against the current routes, resolved, swapped in, and sent as one frame.
+// against the current routes, resolved, and swapped in. A message with a
+// credential swapped in is sent as one frame; any other, as the client
+// framed it.
 // Every other connection is copied byte for byte, as before.
 
 // The bounds of an inspected connection: of one message, and of everything
@@ -44,8 +46,8 @@ type upgradeContext struct {
 }
 
 // websocketUpgrade reports whether req is a WebSocket handshake a message
-// place can apply to: HTTP/1.1, GET, version 13, with a key. Anything else is
-// copied as it is, its messages unread.
+// place can apply to: HTTP/1.1, GET, version 13, with a key. An upgrade
+// planned for inspection that is not one is refused (inspectableUpgrade).
 func websocketUpgrade(req *http.Request) bool {
 	return req.ProtoMajor == 1 && req.ProtoMinor == 1 && req.Method == http.MethodGet &&
 		headerContainsToken(req.Header, "Connection", "Upgrade") && headerContainsToken(req.Header, "Upgrade", "websocket") &&

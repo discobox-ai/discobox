@@ -123,3 +123,21 @@ func TestDefaultFeatureWaitOutlastsReadinessFailure(t *testing.T) {
 		t.Fatalf("completed failed run: %v", err)
 	}
 }
+
+func TestFeatureIsPendingUntilThePlanSaysOtherwise(t *testing.T) {
+	tracker := NewTracker("")
+	if feature, ok := tracker.Feature("rex"); !ok || feature.State != provisionspec.StatePending {
+		t.Fatalf("before any plan: %+v %v, want pending", feature, ok)
+	}
+	tracker.Fail(errors.New("no plan could be made"))
+	if feature, ok := tracker.Feature("rex"); !ok || feature.State != provisionspec.StatePending {
+		t.Fatalf("a run that failed before any plan: %+v %v, want pending", feature, ok)
+	}
+	tracker.start([]*featurePlan{{feature: provisionspec.Feature{Name: "core"}, blocking: true}}, 1, time.Now())
+	if feature, ok := tracker.Feature("rex"); ok {
+		t.Fatalf("a plan without the feature: %+v, want absent", feature)
+	}
+	if feature, ok := tracker.Feature("core"); !ok || feature.State != provisionspec.StatePending {
+		t.Fatalf("a planned feature: %+v %v, want pending", feature, ok)
+	}
+}

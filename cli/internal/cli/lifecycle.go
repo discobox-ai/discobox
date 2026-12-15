@@ -110,7 +110,7 @@ fails does not hide the rest.
 			}
 			var sandboxes []apimodel.Sandbox
 			if !allFullSandboxIDs(args) {
-				sandboxes, err = a.listProjectSandboxes(cmd.Context(), client, projectID, sandboxFilter{})
+				sandboxes, err = a.listProjectSandboxes(cmd.Context(), client, projectID, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 				if err != nil {
 					return err
 				}

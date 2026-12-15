@@ -110,8 +110,14 @@ func (c *fakeConsole) IsSuspendSignal(sig os.Signal) bool {
 	return testSuspendSignal != nil && sig == testSuspendSignal
 }
 
+func (c *fakeConsole) IsHangupSignal(sig os.Signal) bool {
+	return testHangupSignal != nil && sig == testHangupSignal
+}
+
 func (c *fakeConsole) SignalName(sig os.Signal) (string, bool) {
 	switch {
+	case testHangupSignal != nil && sig == testHangupSignal:
+		return "HUP", true
 	case sig == os.Interrupt:
 		return "INT", true
 	case sig == syscall.SIGTERM:
@@ -173,6 +179,41 @@ func TestSignalsAreForwardedAsFrames(t *testing.T) {
 	got := readFrames(t, remote, 1)
 	if len(got) != 1 || got[0].Type != frame.Signal || string(got[0].Payload) != "INT" {
 		t.Fatalf("frame = %+v, want an INT signal", got)
+	}
+}
+
+// A forwarded SIGTERM is a hangup the session reports; an interrupt is not.
+func TestSessionReportsAForwardedHangup(t *testing.T) {
+	conn, remote := newPipe(t)
+	console := newFakeConsole()
+	s := New(Options{
+		Conn: conn, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard,
+		Console: console, Kind: "test",
+	})
+	go func() { _ = s.Run(context.Background()) }()
+
+	console.deliver(t, os.Interrupt)
+	readFrames(t, remote, 1)
+	if s.HungUp() {
+		t.Fatal("an interrupt counted as a hangup")
+	}
+	console.deliver(t, syscall.SIGTERM)
+	if got := readFrames(t, remote, 1); len(got) != 1 || string(got[0].Payload) != "TERM" {
+		t.Fatalf("frame = %+v, want a TERM signal", got)
+	}
+	if !s.HungUp() {
+		t.Fatal("a forwarded SIGTERM is not reported as a hangup")
+	}
+	// Typing after it shows the terminal is still there: a later exit is the
+	// person's.
+	wrote := make(chan error, 1)
+	go func() { wrote <- s.WriteFrame(frame.Input, []byte("exit\r")) }()
+	readFrames(t, remote, 1)
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if s.HungUp() {
+		t.Fatal("input after a hangup still counts the hangup")
 	}
 }
 

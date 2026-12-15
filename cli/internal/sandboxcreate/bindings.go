@@ -20,7 +20,7 @@ import (
 // A --bind is SECRET[:VAR][@ROUTE,...]: the secret, the variable the new
 // discobox receives its sentinel in — the secret's name upper-snaked when none
 // is named (secretenv.Name) — and routes that narrow the secret's for this
-// binding, each a host (exact, `*.suffix` or `*`), optionally =blocked
+// binding, each a host (exact, `*.suffix` or `*`)
 // (ParseRoutes). A secret given by ID with no
 // VAR is left unnamed here, for NameBindingVariables to name after the
 // secret's name rather than its ID. A --delegate is
@@ -150,7 +150,7 @@ func NameBindingVariables(ctx context.Context, client secretReader, projectID st
 
 // ParseRoutes reads --bind's and --delegate's @ROUTE,... into what the API
 // takes: comma-joined routes that each name one host — exact, `*.suffix` for
-// the hosts beneath suffix, or `*` — optionally `=blocked`. The comma is the
+// the hosts beneath suffix, or `*`. The comma is the
 // list's, so a route here is hosts-only; one with methods, paths or a
 // protocol is made with `secret bind --route`. An empty value is no routes:
 // the binding inherits its secret's.
@@ -165,7 +165,7 @@ func ParseRoutes(value string) ([]apimodel.SecretRouteInput, error) {
 			return nil, err
 		}
 		if !route.HostWide() {
-			return nil, fmt.Errorf("route %q: a route here is a host, `*.suffix` or `*`, optionally =blocked; bind one with methods, paths or a protocol with `discobox secret bind --route`", strings.TrimSpace(text))
+			return nil, fmt.Errorf("route %q: a route here is a host, `*.suffix` or `*`; bind one with methods, paths or a protocol with `discobox secret bind --route`", strings.TrimSpace(text))
 		}
 		out = append(out, apiroute.Input(route))
 	}

@@ -77,7 +77,12 @@ func (s *Store) ListHarnessConfigs(ctx context.Context, projectID string) ([]mod
 // deletion within a project. Take this lock before reading a parent's snapshot.
 func (s *Store) HarnessConfigsTransaction(ctx context.Context, projectID string, fn func(*Store, *gorm.DB) error) error {
 	return s.Transaction(ctx, func(tx *Store, db *gorm.DB) error {
-		if err := lockProject(db, projectID); err != nil {
+		// Harness operations serialize with each other but may hold harness
+		// rows a sandbox insert references. Leave the insert's project FK
+		// check compatible, even if it already holds a harness key-share.
+		var project model.Project
+		if err := db.Select("id").Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+			Take(&project, "id = ?", projectID).Error; err != nil {
 			return err
 		}
 		return fn(tx, db)
@@ -137,22 +142,39 @@ func (s *Store) GetHarnessConfigBySlug(ctx context.Context, projectID, slug stri
 // UpdateHarnessConfig saves the config's row, all but the egress level a
 // person set, which only SetHarnessConfigEgress writes (see egressColumn).
 func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessConfig) error {
-	write, err := s.getWrite(ctx)
+	previousRevision := config.Revision
+	err := s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		var previous model.HarnessConfig
+		result := tx.Select("name", "slug").Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Find(&previous)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrGenerationConflict
+		}
+		referenceChanged := previous.Name != config.Name || previous.Slug != config.Slug
+		if referenceChanged {
+			if err := lockSandboxReference(tx, &model.HarnessConfig{}, config.ID, "UPDATE", ""); err != nil {
+				return err
+			}
+		}
+		config.Revision++
+		result = tx.Model(&model.HarnessConfig{}).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Select("*").Omit(egressColumn, "Project", "Sandboxes").Updates(config)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrGenerationConflict
+		}
+		if referenceChanged {
+			return txStore.sandboxReferenceChanged(tx, config.ProjectID, "harness_config_id", config.ID)
+		}
+		return nil
+	})
 	if err != nil {
-		return err
+		config.Revision = previousRevision
 	}
-	previous := config.Revision
-	config.Revision++
-	result := write.Model(&model.HarnessConfig{}).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previous).Select("*").Omit(egressColumn, "Project", "Sandboxes").Updates(config)
-	if result.Error != nil {
-		config.Revision = previous
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		config.Revision = previous
-		return ErrGenerationConflict
-	}
-	return nil
+	return err
 }
 
 // DeleteHarnessConfig deletes a harness config no live sandbox uses, with the

@@ -198,10 +198,11 @@ func dialGRPCThroughProxy(ctx context.Context, t *testing.T, addr net.Addr, mate
 }
 
 // gRPC is HTTP/2 end to end and the proxy still intercepts it: the sandbox's
-// leg is h2 under the MITM certificate, the origin's is h2 to the origin, and
-// a sentinel in the call's metadata reaches the origin swapped. Unary results,
-// statuses carried in trailers, and a bidirectional stream whose client waits
-// for each reply before sending the next all make it through.
+// leg is h2 under the MITM certificate or cleartext h2c, the origin's is h2 to
+// the origin, and a sentinel in the call's metadata reaches the origin
+// swapped. Unary results, statuses carried in trailers, and a bidirectional
+// stream whose client waits for each reply before sending the next all make it
+// through.
 func TestGRPCThroughMITM(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")

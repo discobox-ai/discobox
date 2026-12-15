@@ -1,6 +1,9 @@
 # 26-10-27-840 — A binding may hand over the raw value, held in memory and watched for at the proxy
 
-- **Status**: Accepted
+- **Status**: Accepted (§2's "only a person makes a binding raw" and its
+  rejected alternative "A sandbox may delegate raw" superseded by
+  [26-12-09-907](26-12-09-907-a-lead-hands-a-value-on-raw-only-under-a-delegation-that-passes-it-on-raw.md):
+  a lead hands a value on raw under a delegation a person let pass it on raw)
 - **Date**: 2026-10-27
 - **Narrows**:
   [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)

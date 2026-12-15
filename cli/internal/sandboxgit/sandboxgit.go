@@ -9,7 +9,9 @@ package sandboxgit
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
@@ -76,29 +78,31 @@ func repositoryURL(serverURL, projectID, sandboxID, kind string, source apimodel
 		base, url.PathEscape(projectID), url.PathEscape(sandboxID), kind, url.PathEscape(slug)), nil
 }
 
-// AuthArgs carries the caller's bearer token on the request. It is passed as a
-// git config override rather than embedded in the URL, which would put the token
-// in the repository's remote configuration and in process listings.
-func AuthArgs(token string, args []string) []string {
+// AuthConfig is for Git requests to the Discobox control plane. The
+// credential lives in the child environment, so Git arguments and traces can
+// be logged without printing it. Refuse redirects on authenticated requests
+// so this header cannot follow a request away from the server.
+func AuthConfig(token, destination string, args []string) ([]string, map[string]string) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return args
+		return args, NoPromptEnv
 	}
-	return append([]string{"-c", "http.extraHeader=Authorization: Bearer " + token}, args...)
+	env := maps.Clone(NoPromptEnv)
+	env["DISCOBOX_GIT_AUTHORIZATION"] = "Authorization: Bearer " + token
+	return append([]string{"--config-env=http." + destination + ".extraHeader=DISCOBOX_GIT_AUTHORIZATION", "-c", "http." + destination + ".followRedirects=false"}, args...), env
 }
 
-// PushArgs is a push to the control plane's proxy: what it takes to get there
-// (AuthArgs) and what it takes to come back from a connection that has stopped
-// (StallArgs).
-func PushArgs(token string, args []string) []string {
-	return AuthArgs(token, append(append([]string{}, StallArgs...), args...))
+// PushConfig configures an authenticated origin push to tolerate large
+// transfers while giving up when the connection stops making progress.
+func PushConfig(token, destination string, args []string) ([]string, map[string]string) {
+	return AuthConfig(token, destination, append(slices.Clone(StallArgs), args...))
 }
 
 // NoPromptEnv makes git fail rather than ask on a terminal: for every push this
 // client makes to the control plane's proxy, and for the lookups a create
 // makes of a person's own remotes.
 //
-// The proxy's transport is authenticated by a bearer token (AuthArgs), so
+// The proxy's transport is authenticated by a bearer token (AuthConfig), so
 // there is no credential a person could usefully type — but git's own prompt
 // and every credential helper open /dev/tty directly rather than stdin, and
 // that terminal belongs to whatever the caller is doing: a create narrating

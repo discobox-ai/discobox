@@ -14,13 +14,10 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
-func routeInput(host, path string, blocked bool) apigen.SecretRouteInput {
+func routeInput(host, path string) apigen.SecretRouteInput {
 	in := apigen.SecretRouteInput{Hosts: []string{host}}
 	if path != "" {
 		in.Paths = []string{path}
-	}
-	if blocked {
-		in.Blocked = apigen.NewOptBool(true)
 	}
 	return in
 }
@@ -40,9 +37,9 @@ func secretRouteFixture(t *testing.T) (*resourcesecrets.Service, *store.Store, *
 		Type:  apigen.CreateSecretBodyTypeToken,
 		Value: apigen.SecretValue{Token: apigen.NewOptString("real-token")},
 		Routes: routes(
-			routeInput("GitHubCopilot.com", "", false),
-			routeInput("githubcopilot.com", "/mcp/", true),
-			routeInput("github.com", "", true),
+			routeInput("GitHubCopilot.com", ""),
+			routeInput("githubcopilot.com", "/mcp/"),
+			routeInput("github.com", ""),
 			apigen.SecretRouteInput{
 				Hosts: []string{"API.github.com"}, Methods: []string{"post"}, Paths: []string{"/graphql"},
 				Graphql: apigen.NewOptSecretRouteGraphQL(apigen.SecretRouteGraphQL{
@@ -98,8 +95,8 @@ func TestASecretsRoutesAreNormalized(t *testing.T) {
 func fixtureRoutes() []model.SecretRoute {
 	return []model.SecretRoute{
 		{Hosts: []string{"githubcopilot.com"}},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}, Blocked: true},
-		{Hosts: []string{"github.com"}, Blocked: true},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"github.com"}},
 		{Hosts: []string{"api.github.com"}, Methods: []string{"POST"}, Paths: []string{"/graphql"}, GraphQL: &secretroute.GraphQL{Operations: []string{"query"}}},
 	}
 }
@@ -114,9 +111,9 @@ func TestAChangeToASecretsRoutesReachesItsHolders(t *testing.T) {
 
 	updated, err := svc.UpdateSecret(ctx, "project-1", sec.ID, services.UpdateSecretBody{
 		Routes: routes(
-			routeInput("githubcopilot.com", "/mcp", true),
-			routeInput("githubcopilot.com", "/mcp", true),
-			routeInput("github.com", "", false),
+			routeInput("githubcopilot.com", "/mcp"),
+			routeInput("githubcopilot.com", "/mcp"),
+			routeInput("github.com", ""),
 		),
 	})
 	if err != nil {
@@ -141,7 +138,7 @@ func TestAChangeToASecretsRoutesReachesItsHolders(t *testing.T) {
 		t.Fatalf("routes = %+v, err = %v, want an empty list to clear them", cleared.Routes, err)
 	}
 
-	for _, bad := range []apigen.SecretRouteInput{routeInput(" ", "", false), routeInput("github.com", "mcp", false), routeInput("git*hub.com", "", false)} {
+	for _, bad := range []apigen.SecretRouteInput{routeInput(" ", ""), routeInput("github.com", "mcp"), routeInput("git*hub.com", "")} {
 		if _, err := svc.UpdateSecret(ctx, "project-1", sec.ID, services.UpdateSecretBody{Routes: routes(bad)}); err == nil {
 			t.Fatalf("update with route %+v succeeded, want it refused", bad)
 		}

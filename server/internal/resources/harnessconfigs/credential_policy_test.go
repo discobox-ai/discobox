@@ -25,7 +25,7 @@ func TestCaptureAndBundleRefreshIntersectOwnedProviderPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sec.Routes = []model.SecretRoute{{Hosts: []string{"*"}}, {Hosts: []string{"api.example.com"}, Paths: []string{"/private/**"}, Blocked: true}}
+	sec.Routes = []model.SecretRoute{{Hosts: []string{"*"}, Paths: []string{"/public/**"}}, {Hosts: []string{"api.example.com"}, Paths: []string{"/public/status"}}}
 	if err = s.store.UpdateSecret(ctx, sec); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestCaptureAndBundleRefreshIntersectOwnedProviderPolicy(t *testing.T) {
 		}
 		if id == sec.ID {
 			if allowed, _ := secretroute.Decide(lists, secretroute.Request{Method: "GET", Host: "api.example.com", URL: "https://api.example.com/private/x"}); allowed {
-				t.Fatal("refresh reopened deny")
+				t.Fatal("refresh widened the old allow list")
 			}
 		}
 	}
@@ -86,8 +86,8 @@ func TestCaptureAndBundleRefreshIntersectOwnedProviderPolicy(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(got.Routes) != 2 || !got.Routes[1].Blocked {
-		t.Fatal("capture removed old deny")
+	if len(got.Routes) != 2 || len(got.Routes[1].Paths) != 1 {
+		t.Fatal("capture changed the old allow list")
 	}
 }
 

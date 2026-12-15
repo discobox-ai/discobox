@@ -27,10 +27,10 @@ import (
 
 // A passthrough tunnel (ADR 26-10-31-819) is an allowed CONNECT to a host the
 // client's passthrough names, spliced to the origin instead of intercepted.
-// Nothing inside it is read: no swap, no raw-value watch, no 421, no cache,
-// no spool, no pin. What is visible from outside — the dial, the client's
-// ClientHello, the bytes each way — is audited as an open row and a close
-// row sharing a tunnel ID.
+// Nothing inside it is read but the ClientHello: no swap, no raw-value watch,
+// no 421, no cache, no spool, no pin. What is visible from outside — the
+// dial, the client's ClientHello, the bytes each way — is audited as an open
+// row and a close row sharing a tunnel ID.
 
 // helloPeekWait bounds how long a tunnel waits for the client's first flight
 // before its open row is written without it. The origin's bytes already flow
@@ -69,7 +69,7 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		addr = net.JoinHostPort(strings.Trim(addr, "[]"), "443")
 	}
-	identity := h.clientIdentity(req)
+	identity := requestClient(req, nil)
 	ctx, span := proxyTracer().Start(req.Context(), "proxy.http.passthrough", trace.WithSpanKind(trace.SpanKindServer),
 		trace.WithAttributes(append(clientAttrs(identity),
 			attribute.String("proxy.http.connect_host", authority),
@@ -153,16 +153,18 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 }
 
 // internalHost reports whether authority names the gate or a pool host
-// however it is spelled — a trailing dot, another case — which the gate's
-// check before the filter matches only as written (a pool host's reads the
-// host through hostscope.Normalize, which drops the dot itself). Passthrough never splices to one:
+// with or without any trailing dot. Both checks read the host through
+// hostscope.Normalize, which drops only a dot that follows a label
+// character; this drops any. Passthrough never splices to one:
 // what reaches them is the gate's, or the pool listener's, to decide.
 func (h *httpProxy) internalHost(authority string) bool {
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		host, port = authority, ""
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	// Not lowercased here: Normalize maps a host as written, and lowercasing
+	// first changes what it maps to (`İ`).
+	host = strings.TrimSuffix(host, ".")
 	canonical := host
 	if port != "" {
 		canonical = net.JoinHostPort(host, port)

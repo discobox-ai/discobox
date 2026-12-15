@@ -254,8 +254,9 @@ func (m Matcher) Allows(host string) bool {
 }
 
 // Match is Allows that also says which entry matched host, the first in the
-// entries' normalized order. host is read as policy reads it
-// (hostscope.Normalize), so every spelling of one address is that address.
+// entries' normalized order, IP entries before CIDR entries. host is read as
+// policy reads it (hostscope.Normalize), so every spelling of one address is
+// that address.
 func (m Matcher) Match(host string) (string, bool) {
 	host = hostscope.Normalize(host)
 	// netip, not net.ParseIP: the dialer reads a zoned literal as the address
@@ -306,7 +307,8 @@ func (m Matcher) matchIP(addr netip.Addr) (string, bool) {
 // of outer's entries covers. Passthrough is held to outer's whether or not
 // either is restricted (ADR 26-10-31-819 §5): an unrestricted sandbox reaches
 // everything, but the proxy reads all of it. It is the check that keeps a
-// discobox from creating, or acting on, one wider than itself (§4).
+// discobox from creating, or acting on, one wider than itself (ADR 26-10-01-032
+// §4).
 func Covers(outer, child Policy) bool {
 	if !CoversEntries(outer.Passthrough, child.Passthrough) {
 		return false

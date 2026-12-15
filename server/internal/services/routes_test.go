@@ -16,7 +16,7 @@ func TestSecretRoutesSurviveTheAPI(t *testing.T) {
 		"GET api.github.com/repos/*/*/pulls/**",
 		"POST app.boxd.sh/api/v1/auth/token body=/api_key",
 		`GET *.discord.gg,gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6,"s":null}},{"at":"/auth"}]`,
-		`gateway.discord.gg ws=[{"at":"/d/token","when":{"op":"x"}}]=blocked`,
+		`gateway.discord.gg ws=[{"at":"/d/token","when":{"op":"x"}}]`,
 	} {
 		route, err := secretroute.Parse(text)
 		if err != nil {

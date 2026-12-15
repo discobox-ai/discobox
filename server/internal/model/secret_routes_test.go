@@ -9,17 +9,17 @@ func TestReplaceRoutes(t *testing.T) {
 	var sec Secret
 	changed, err := sec.ReplaceRoutes([]SecretRoute{
 		{Hosts: []string{"GitHubCopilot.com"}},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/"}, Blocked: true},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}, Blocked: true},
-		{Hosts: []string{"github.com", "*.github.com"}, Methods: []string{"post", "GET"}, Blocked: true},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/"}},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"github.com", "*.github.com"}, Methods: []string{"post", "GET"}},
 	})
 	if err != nil || !changed {
 		t.Fatalf("ReplaceRoutes() = %v, %v; want a change", changed, err)
 	}
 	want := []SecretRoute{
 		{Hosts: []string{"githubcopilot.com"}},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}, Blocked: true},
-		{Hosts: []string{"*.github.com", "github.com"}, Methods: []string{"GET", "POST"}, Blocked: true},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"*.github.com", "github.com"}, Methods: []string{"GET", "POST"}},
 	}
 	if !reflect.DeepEqual(sec.Routes, want) {
 		t.Fatalf("routes = %+v, want %+v: normalized, in order, the repeat dropped", sec.Routes, want)
@@ -30,7 +30,7 @@ func TestReplaceRoutes(t *testing.T) {
 		t.Fatalf("ReplaceRoutes(same) = %v, %v; want no change", changed, err)
 	}
 	// Unblocking a route is a change.
-	same[1].Blocked = false
+	same[1].Paths = []string{"/other"}
 	if changed, err = sec.ReplaceRoutes(same); err != nil || !changed {
 		t.Fatalf("ReplaceRoutes(unblocked) = %v, %v; want a change", changed, err)
 	}

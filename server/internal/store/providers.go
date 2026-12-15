@@ -28,6 +28,32 @@ func (s *Store) ListSandboxProviderInstances(ctx context.Context, projectID stri
 	return providers, err
 }
 
+// SandboxProviderInstanceVersion is which version of a provider instance a
+// row holds: enough to tell whether a provider built from it is current,
+// without reading its config.
+type SandboxProviderInstanceVersion struct {
+	ID        string
+	ProjectID string
+	Type      string
+	Revision  int64
+}
+
+// ListSandboxProviderInstanceVersions lists every project's provider
+// instances, by version only, in one query: what a server polls to find the
+// instances created or changed through another server.
+func (s *Store) ListSandboxProviderInstanceVersions(ctx context.Context) ([]SandboxProviderInstanceVersion, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var versions []SandboxProviderInstanceVersion
+	err = read.Model(&model.SandboxProviderInstance{}).
+		Select("id", "project_id", "type", "revision").
+		Order("project_id ASC, created_at ASC").
+		Find(&versions).Error
+	return versions, err
+}
+
 // CreateSandboxProviderInstance writes a new provider instance, sealing its
 // EncryptedConfig when it holds the secret fields in the clear.
 func (s *Store) CreateSandboxProviderInstance(ctx context.Context, provider *model.SandboxProviderInstance) error {
@@ -68,7 +94,7 @@ func (s *Store) LockSandboxProviderInstance(ctx context.Context, projectID, prov
 }
 
 // UpdateSandboxProviderInstance writes provider, sealing its EncryptedConfig
-// when it holds the secret fields in the clear.
+// when it holds the secret fields in the clear, and advances its revision.
 func (s *Store) UpdateSandboxProviderInstance(ctx context.Context, provider *model.SandboxProviderInstance) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
@@ -77,7 +103,30 @@ func (s *Store) UpdateSandboxProviderInstance(ctx context.Context, provider *mod
 	if err := s.sealProviderSecrets(ctx, provider); err != nil {
 		return err
 	}
-	return write.Save(provider).Error
+	return saveSandboxProviderInstance(write, provider)
+}
+
+// saveSandboxProviderInstance writes every column of provider but its
+// revision, then advances that in SQL and reads it back into provider: every
+// whole-row write of an instance goes through it. The revision is the version
+// the servers sharing a database poll (ListSandboxProviderInstanceVersions),
+// so it advances in the statement rather than from the copy the caller read,
+// and a concurrent writer's advance is never written back over (store
+// DESIGN, "Conditional Writes"). The save and the advance are one
+// transaction, a savepoint in the caller's when it has one, so a row is never
+// left changed at its old revision.
+func saveSandboxProviderInstance(db *gorm.DB, provider *model.SandboxProviderInstance) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Omit("revision").Save(provider).Error; err != nil {
+			return err
+		}
+		scope := tx.Model(&model.SandboxProviderInstance{}).Where("project_id = ? AND id = ?", provider.ProjectID, provider.ID)
+		if err := scope.UpdateColumn("revision", gorm.Expr("revision + 1")).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.SandboxProviderInstance{}).Select("revision").Where("project_id = ? AND id = ?", provider.ProjectID, provider.ID).
+			Scan(&provider.Revision).Error
+	})
 }
 
 func (s *Store) DeleteSandboxProviderInstance(ctx context.Context, projectID, providerID string) error {
@@ -281,7 +330,7 @@ func (s *Store) sealProviderCredentials(ctx context.Context, tx *gorm.DB, provid
 	if err := s.sealProviderSecrets(ctx, provider); err != nil {
 		return err
 	}
-	return tx.Save(provider).Error
+	return saveSandboxProviderInstance(tx, provider)
 }
 
 // stringField is a config value's string, trimmed, or empty when it is not a

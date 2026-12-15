@@ -123,7 +123,7 @@ func (a *App) pickSandbox(cmd *cobra.Command) (app *App, projectID string, sandb
 func (a *App) selectSandboxOnEveryServer(ctx context.Context, set []*server, reference string) (*App, string, string, *apiclientgen.Client, error) {
 	full := allFullSandboxIDs([]string{reference})
 	if !full {
-		listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{})
+		listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 		if err != nil {
 			return nil, "", "", nil, err
 		}
@@ -257,7 +257,7 @@ func serverOfSandbox(rows []serverSandbox, id string) *server {
 // sandboxCandidates is the picker's list across every server: what `discobox
 // ls` shows, less the archived discoboxes, which have no runtime to act on.
 func (a *App) sandboxCandidates(ctx context.Context) ([]serverSandbox, []unansweredServer, error) {
-	listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{})
+	listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -295,7 +295,7 @@ func serverSandboxPickerItems(rows []serverSandbox, localHostID string, several 
 // explicit resource completion so they can be inspected and unarchived, but
 // they have no runtime and cannot be selected for an operation.
 func (a *App) listProjectSandboxCandidates(ctx context.Context, client *apiclientgen.Client, projectID string) ([]apimodel.Sandbox, error) {
-	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{})
+	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +330,7 @@ func sandboxPickerItems(sandboxes []apimodel.Sandbox, localHostID string) []pick
 // sandboxPickerItem is one sandboxPickerItems row.
 func sandboxPickerItem(sandbox apimodel.Sandbox, localHostID string) pickerItem {
 	updatedAt := recencyTime(sandbox.UpdatedAt, sandbox.CreatedAt)
-	name := strings.TrimSpace(sandbox.DisplayName)
+	name := strings.TrimSpace(sandboxName(sandbox))
 	if name == "" {
 		name = strings.TrimSpace(sandbox.Config.Name)
 	}
@@ -1020,10 +1020,10 @@ func highlightPickerRow(row string) string {
 // and padding to width so columns line up despite the styling.
 //
 // A column that is given a width is also cut to it. Padding alone is not
-// enough: a sandbox's title is `Sandbox.displayName`, which is whatever window
-// title its terminal last set — routinely a path far wider than the column,
-// which is why `writeSandboxes` truncates it too. Left to overflow it pushes
-// every column after it out of line and the card past the window.
+// enough: a sandbox's name is often the window title its terminal last set —
+// routinely a path far wider than the column, which is why `writeSandboxes`
+// truncates it too. Left to overflow it pushes every column after it out of
+// line and the card past the window.
 func renderPickerField(text string, positions []int, width int, base lipgloss.Style, selected bool) string {
 	if width > 0 && lipgloss.Width(text) > width {
 		// The cut keeps the front, so the offsets still standing point at the

@@ -10,6 +10,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
 // volumeLayout is how a data volume is wired onto its target: a plain bind of
@@ -29,7 +30,7 @@ const (
 // adoptedFile, a name no escaped target has. It is dot-prefixed for the
 // reason cacheUsersDir is: its siblings are mirrored target paths, and no
 // image declares a data path at "/.layouts".
-const layoutsDir = ".layouts"
+const layoutsDir = sandboxconfig.DataLayoutsDir
 
 // layoutRecordPath is where the layout a data volume was first wired with is
 // recorded. The record sits beside the volume directories rather than in one:

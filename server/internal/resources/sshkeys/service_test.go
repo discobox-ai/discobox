@@ -17,7 +17,7 @@ const testPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBboEyGDIiA0m5NEPRKXB
 
 func TestCreateSSHKeyNormalizesAndFingerprints(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestService(t)
+	svc := newTestService(t, func() {})
 
 	key, err := svc.CreateSSHKey(ctx, "project-1", services.CreateSSHKeyBody{
 		PublicKey: testPublicKey,
@@ -47,7 +47,7 @@ func TestCreateSSHKeyNormalizesAndFingerprints(t *testing.T) {
 
 func TestCreateSSHKeyRejectsInvalidKey(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestService(t)
+	svc := newTestService(t, func() {})
 
 	if _, err := svc.CreateSSHKey(ctx, "project-1", services.CreateSSHKeyBody{PublicKey: "not a key"}); err == nil {
 		t.Fatalf("expected an error for an invalid public key")
@@ -56,7 +56,7 @@ func TestCreateSSHKeyRejectsInvalidKey(t *testing.T) {
 
 func TestCreateSSHKeyRejectsUnknownProject(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestService(t)
+	svc := newTestService(t, func() {})
 
 	_, err := svc.CreateSSHKey(ctx, "project-missing", services.CreateSSHKeyBody{PublicKey: testPublicKey})
 	var statusErr interface{ StatusCode() int }
@@ -67,7 +67,8 @@ func TestCreateSSHKeyRejectsUnknownProject(t *testing.T) {
 
 func TestDeleteSSHKey(t *testing.T) {
 	ctx := context.Background()
-	svc := newTestService(t)
+	var revoked int
+	svc := newTestService(t, func() { revoked++ })
 
 	key, err := svc.CreateSSHKey(ctx, "project-1", services.CreateSSHKeyBody{PublicKey: testPublicKey})
 	if err != nil {
@@ -83,9 +84,20 @@ func TestDeleteSSHKey(t *testing.T) {
 	if len(list) != 0 {
 		t.Fatalf("list after delete = %+v, want empty", list)
 	}
+	// The SSH server is told, so the connections the key admitted end at
+	// once rather than at its next re-check.
+	if revoked != 1 {
+		t.Fatalf("revoked called %d times after a delete, want 1", revoked)
+	}
+	if err := svc.DeleteSSHKey(ctx, "project-1", key.ID); err == nil {
+		t.Fatal("second delete succeeded, want not found")
+	}
+	if revoked != 1 {
+		t.Fatalf("revoked called %d times after a failed delete, want still 1", revoked)
+	}
 }
 
-func newTestService(t *testing.T) *resourcesshkeys.Service {
+func newTestService(t *testing.T, revoked func()) *resourcesshkeys.Service {
 	t.Helper()
 
 	ctx := context.Background()
@@ -109,5 +121,5 @@ func newTestService(t *testing.T) *resourcesshkeys.Service {
 		t.Fatalf("create project: %v", err)
 	}
 
-	return resourcesshkeys.NewService(store.New(db.Write, db.Read))
+	return resourcesshkeys.NewService(store.New(db.Write, db.Read), revoked)
 }

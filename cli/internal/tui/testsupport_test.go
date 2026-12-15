@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/discobox-ai/discobox/internal/originkey"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 
 	"github.com/discobox-ai/discobox/pkg/tools"
@@ -73,6 +75,13 @@ type fakeSource struct {
 	// what ListingChanged hands the window: nil unless a test tells it.
 	focuses []ListFocus
 	changed chan struct{}
+	// detailed is what Detail reads for a box in place of its listed row,
+	// details counts the reads, and detailErr is what they fail with.
+	// canceledDetails is the boxes whose read was canceled before it ran.
+	canceledDetails []string
+	detailed        map[string]Sandbox
+	details         map[string]int
+	detailErr       error
 
 	createdVariants       []NewHarnessVariant
 	variantErr            error
@@ -220,6 +229,16 @@ type fakeSource struct {
 	runWarnings    []string
 	provisionLines []string
 	watched        []string
+	// provisionRows are the rows a provisioning wait draws, offered as the
+	// items to pick from too; provisionStatus, provisionLog and provisionErr
+	// what ProvisionLogs serves, and provisionFollow what it follows.
+	provisionRows   []string
+	provisionStatus provisionspec.Status
+	provisionLog    []provisionspec.LogRecord
+	provisionErr    error
+	provisionFollow chan provisionspec.LogRecord
+	// provisionReads is what each ProvisionLogs call asked for.
+	provisionReads []provisionRead
 
 	// delivered records which discoboxes the window asked to deliver the
 	// source of before attaching, deliverSteps what that delivery reports, and
@@ -554,6 +573,40 @@ func (f *fakeSource) List(_ context.Context, focus ListFocus) (Listing, error) {
 
 func (f *fakeSource) ListingChanged() <-chan struct{} { return f.changed }
 
+// Detail is the listed box, read whole; details counts each read by ID.
+func (f *fakeSource) Detail(ctx context.Context, box ListFocus) (Sandbox, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.details == nil {
+		f.details = map[string]int{}
+	}
+	f.details[box.ID]++
+	if err := ctx.Err(); err != nil {
+		f.canceledDetails = append(f.canceledDetails, box.ID)
+		return Sandbox{}, false, err
+	}
+	if f.detailErr != nil {
+		return Sandbox{}, false, f.detailErr
+	}
+	for _, s := range f.sandboxes {
+		if s.ID == box.ID {
+			if detail, ok := f.detailed[box.ID]; ok {
+				s = detail
+			}
+			s.Summary = false
+			return s, true, nil
+		}
+	}
+	return Sandbox{}, false, nil
+}
+
+// detailReads is how many times each box's detail has been read.
+func (f *fakeSource) detailReads() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.details)
+}
+
 // listFocuses is the focus of every List so far.
 func (f *fakeSource) listFocuses() []ListFocus {
 	f.mu.Lock()
@@ -621,13 +674,73 @@ func (f *fakeSource) Run(_ context.Context, req RunRequest, report, warn func(st
 // that is already up — which is every discobox in these tests — so returning is
 // the faithful behavior for a fake with nothing staged, and it keeps a window
 // under test from waiting on a watch that will never say anything.
-func (f *fakeSource) WatchProvisioning(_ context.Context, sandboxID string, report func(string)) {
+func (f *fakeSource) WatchProvisioning(_ context.Context, sandboxID string, report func(string), ui ProvisionWaitUI) {
 	f.mu.Lock()
 	f.watched = append(f.watched, sandboxID)
 	lines := append([]string(nil), f.provisionLines...)
+	rows := f.provisionRows
 	f.mu.Unlock()
 	for _, line := range lines {
 		report(line)
+	}
+	if rows != nil {
+		ui.Pick(rows)
+		ui.Rows(rows)
+	}
+}
+
+// provisionRead is what one ProvisionLogs call asked for.
+type provisionRead struct {
+	items []string
+	tail  int
+}
+
+// ProvisionLogs serves the staged status and lines, of the items asked for
+// and the newest tail of them as the route does, then what is sent on
+// provisionFollow until ctx ends or it is closed, which cuts the follow.
+func (f *fakeSource) ProvisionLogs(ctx context.Context, _ string, items []string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
+	f.mu.Lock()
+	status, staged, err, more := f.provisionStatus, f.provisionLog, f.provisionErr, f.provisionFollow
+	f.provisionReads = append(f.provisionReads, provisionRead{items: items, tail: tail})
+	f.mu.Unlock()
+	// As the route serves it: the items asked for, the newest tail of them.
+	var lines []provisionspec.LogRecord
+	for _, line := range staged {
+		if len(items) == 0 || slices.Contains(items, line.Item) {
+			lines = append(lines, line)
+		}
+	}
+	if tail > 0 && len(lines) > tail {
+		lines = lines[len(lines)-tail:]
+	}
+	if err != nil {
+		// What the real one gives of a discobox that cannot serve its log:
+		// what it last reported, staged here as the status.
+		if len(status.Features) > 0 {
+			onStatus(status)
+		}
+		return err
+	}
+	onStatus(status)
+	for _, line := range lines {
+		onLine(line)
+	}
+	if !follow || more == nil {
+		return nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case line, ok := <-more:
+			if !ok {
+				// A follow whose stream ends before ctx does is cut.
+				return errors.New("read the provisioning log: the stream ended")
+			}
+			if len(items) == 0 || slices.Contains(items, line.Item) {
+				onLine(line)
+			}
+		}
 	}
 }
 
@@ -1945,14 +2058,14 @@ func testSandboxes() []Sandbox {
 	now := time.Date(2026, 8, 7, 12, 0, 0, 0, time.UTC)
 	return []Sandbox{
 		{
-			ID: "sbx_one", Name: "fix flaky pool reaper tests", TerminalTitle: "fix flaky pool reaper tests", State: StateRunning, HasRuntime: true,
+			ID: "sbx_one", Name: "fix flaky pool reaper tests", State: StateRunning, HasRuntime: true,
 			Harness: "claude", OriginKey: testKey("/src/disco2"), OriginHostID: testHostID,
 			Source: "/src/disco2", SourceOriginKey: testKey("/src/disco2"),
 			Branch: "main", Commit: "a3f9c21", Dirty: true,
 			Created: now.Add(-2 * time.Minute), Diff: DiffStat{Known: true, Added: 142, Deleted: 38, Files: 7},
 		},
 		{
-			ID: "sbx_two", Name: "exec/terminal consolidation", TerminalTitle: "exec/terminal consolidation", State: StateRunning, HasRuntime: true,
+			ID: "sbx_two", Name: "exec/terminal consolidation", State: StateRunning, HasRuntime: true,
 			Harness: "claude", OriginKey: testKey("/src/disco2"), OriginHostID: testHostID,
 			Source: "/src/disco2", SourceOriginKey: testKey("/src/disco2"),
 			Branch: "main", Commit: "a3f9c21",
@@ -1960,14 +2073,14 @@ func testSandboxes() []Sandbox {
 			Diff: DiffStat{Known: true, Added: 903, Deleted: 511, Files: 24},
 		},
 		{
-			ID: "sbx_three", Name: "openapi: sandbox upgrade field", TerminalTitle: "openapi: sandbox upgrade field", State: StateStopped, HasRuntime: true,
+			ID: "sbx_three", Name: "openapi: sandbox upgrade field", State: StateStopped, HasRuntime: true,
 			Harness: "codex", OriginKey: testKey("/src/obot"), OriginHostID: testHostID,
 			Source: "/src/obot", SourceOriginKey: testKey("/src/obot"),
 			Branch: "main", Commit: "1c713f6",
 			Created: now.Add(-time.Hour), Diff: DiffStat{Known: true},
 		},
 		{
-			ID: "sbx_four", Name: "bats harness-configure endpoints", TerminalTitle: "bats harness-configure endpoints", State: StateArchived,
+			ID: "sbx_four", Name: "bats harness-configure endpoints", State: StateArchived,
 			Harness: "codex", OriginKey: testKey("https://github.com/acme/foo"), OriginHostID: testHostID,
 			Source: "https://github.com/acme/foo", SourceRemote: true, SourceOriginKey: testKey("https://github.com/acme/foo"),
 			Branch: "main", Commit: "41a9507",

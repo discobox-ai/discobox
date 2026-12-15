@@ -381,15 +381,15 @@ every binding standing on it along with it. The value rows say
 **A secret's routes are one row each** (`secretRouteRows`), straight under
 its name and kind, with one empty row after them for another. Each is typed as
 the CLI's `--route` takes it,
-`[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]`, a host
+`[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]`, a host
 exact and `*.h` the hosts beneath h, `*` any host (ADR 26-10-27-880 §4,
 ADR 26-10-27-939), through `secretroute.Parse`, and shown through
 `secretroute.Format`; the window holds routes as `secretroute.Route`, with no
 type of its own. A row that is not a route is refused on the card. A new secret is refused with none — it would be sent
 nowhere — as `discobox secret create` refuses one. Emptying a row drops that
 route, and emptying them all on an edit clears them (ADR 26-10-02-924). The
-detail card lists each route as `allowed` or `blocked`, and says `nowhere` for
-a secret with none (ADR 26-10-27-880). A card's field lists routes one to a
+detail card lists each route, `nowhere` for one naming no host (a refusal),
+and says `nowhere` for a secret with none (ADR 26-10-27-880). A card's field lists routes one to a
 row (`routeRows`); routes said on one line — a list column, the banner — are
 joined by `; `, since a comma is part of a route. A route naming a method the
 HTTP Method Registry does not (`secretroute.MethodWarning`) is kept and warned
@@ -570,6 +570,12 @@ request can arrive at any moment, and a window that takes the screen mid
 sentence teaches you to answer without reading. `C` on the row opens the
 question; the key is capitalized because approving a credential is not a
 keystroke to hit by accident, and `g` is already the top of every list here.
+`C` is an action like attach (`actions()`), enabled on one box with a request
+waiting, so the key line and the `.` menu offer it on a marked row and nowhere
+else — a mark whose answer only F1 named was a mark people attached to the box
+to answer. `!`, the mark itself, moves the cursor to the next marked row and
+wraps, so several waiting boxes are answered one after another; the key line
+offers it while another row is waiting.
 
 **The workspace says it loudly, at both ends.** Looking at one discobox is the
 one place the window knows you are already attending to it, so the request gets
@@ -609,13 +615,21 @@ flowchart LR
   P -->|Back to decisions| C
 ```
 
-- **Credential and lifetime.** The credential picker lists compatible saved
-  credentials. Each route list must cover the request (`uncovered`,
-  `secretroute.ProveContained`). A variable delivered by the box's own
-  binding lists its current credential first, even if the console can only
-  name it from the held grant; another one rebinds it (below). Lifetime
-  defaults to the requested duration or one hour. Presets and Custom edit it in place. A lifetime above the
-  selected credential's limit disables Accept and explains the limit.
+- **Credential and lifetime.** The credential picker lists every saved
+  credential, and accepts one only when each of its route lists covers the
+  request (`uncovered`, `secretroute.ProveContained`) and the variable can
+  take it. The rest are marked `✗`: picking one disables Accept and says why
+  first, above the routes: what is asked beyond it (`uncoveredSections`), or
+  which credential the variable is held by (`heldElsewhereSections`).
+  Widening it on F4 (on the request's server) is left to the person, and not
+  offered when a harness's route constraints are in the way. The one named
+  what was asked for leads, usable or not; other unusable ones come last, and
+  with neither a usable one nor that name the picker opens on none. A current
+  credential the console can only name from the held grant is listed first.
+  Over a variable the box's own binding delivers, another one rebinds it
+  (below). Lifetime defaults to the requested duration or one hour. Presets
+  and Custom edit it in place. A lifetime above the selected credential's
+  limit disables Accept and explains the limit.
 - **The gh login.** A request whose every host is GitHub's
   (`asksOnlyGitHub`: `github.com`, `api.github.com`, no pattern) also offers
   a "gh login" row beside "New credential", when `DataSource.GitHubLogin`
@@ -1414,7 +1428,20 @@ is that a poll is cheap and may return the same rows twice.
 `List` names the box the window is looking at (`listFocus`: the open
 workspace's box, or else the row under the cursor), which the data source reads
 from its server whatever else it does, so its title, diff stat and ports are
-never older than a beat. The data source keeps everything else from its
+never older than a beat. A whole listing is a summary one
+([ADR 26-12-07-683](../../../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)):
+its rows (`Sandbox.Summary`) carry a program's state and kind, Git state, a
+final provisioning failure and the harness candidate, but no ports, program
+text or provisioning text; the name and activity are the server's own fields,
+on every row. The rows with the rest are the focus and the boxes a followed
+stream marked since the last whole listing (each read with `GetSandbox`); the
+next whole listing returns them to summaries, except the focus. A move of the
+focus to a summary row reads that box's detail at once (`readFocusDetail`,
+`DataSource.Detail`), not on the next beat: one read per move, at most one
+out at a time (a move cancels the one still out), an answer for a focus since
+left is dropped, and a failed one leaves the row as listed. A listing asked
+for before the focus moved read the box it left, and lands with the new focus
+as a summary row: the focus is then read again (`listLoadedMsg.focus`). The data source keeps everything else from its
 servers' event streams, and says when one moved (`ListingChanged`): the window
 waits on that as a listener (`awaitListingChange`) and reads the listing then,
 through the same one-at-a-time `refresh` the beat uses, so a box starting or
@@ -1735,15 +1762,14 @@ same as Esc, since neither asked for anything. It takes exactly one discobox,
 because a name is a name and a selection cannot share one. The name it sets is
 the one in the discobox's meta (`DataSource.Rename`, the write `discobox rename`
 makes, ADR 26-10-12-026), which the row shows from then on in place of its
-program's title, followed by its msg (ADR 26-10-31-618) — so a row showing a title can be renamed, where it could
+program's title (ADR 26-11-19-075) — so a row showing a title can be renamed, where it could
 not while rename edited the configured name the row was not showing. A stopped
 discobox is started to take it, as it is for a tag, so an archived one, which
 cannot be started, refuses it with the reason. Enter on what is shown is still
 "unchanged" on a box nobody has named: that text is the title its harness
 set, else its configured name, and accepting it would freeze it as the name.
-The dialog offers the box's resolved title alone (`boxTitle`), never the msg
-the row shows after it: `Sandbox.Name` carries that msg while the program
-works. An empty
+The dialog offers the box's name (`Sandbox.Name`), which never holds the
+activity the row shows after it (ADR 26-11-19-075 §4). An empty
 line clears a name that was given (`Sandbox.GivenName`), which puts the title
 back, as `discobox rename` with no name does. It is deliberately
 absent from `verbs`/`interactions`, which is what keeps it off the workspace
@@ -1778,7 +1804,7 @@ action is.
 
 **The status line's right end names the discobox under the cursor**
 (`statusIdentity`): its id, and the name it is configured with. Neither is on
-the row. The name a row shows is the server's display name, which is the
+the row. The name a row shows is the server's name (`Sandbox.name`), which is the
 name it was given or, until it has one, the primary terminal's window title —
 so the configured name, the handle the box was created with and a `discobox`
 command still takes, is exactly what goes missing while a box is working; and
@@ -2070,6 +2096,9 @@ streaming a terminal of its own.
 - It stays one command's own until its box menu's **all discoboxes** is
   chosen (`showAllBoxes`), which clears `attach` and makes it the console:
   from there leaving the workspace no longer leaves the window.
+  It then tells its terminal to reopen the console rather than that box, over
+  OSC 7577 (`WithConsoleResume`; the report is the CLI's, `cli/DESIGN.md`
+  "How a Session Comes Back").
 - The composer is unreachable in such a window, so the console's draft is
   neither restored into it nor written over (`restoreDraft`, `draftToSave`).
 
@@ -2521,6 +2550,17 @@ says nothing here and the machine is read on the list screen, where it has a row
 of its own. What is unmeasured is left off rather than dotted — the dot holds a
 cell under its label in the list, and here there is neither.
 
+The list's machine row has one thing that is not the agent's: the server's
+reading of its own machine, which every pool whose VM runs there carries as
+`hostMemoryPressure` while the machine is critically short of memory (ADR
+26-12-02-595 §3). It leads the row as `⚠ short of memory: <figures>`, in the
+warning color, and is drawn even while the agent's figures are still unknown,
+since the two come from different places. It is the last part to give way.
+It shortens by the figures rule: its reason's figures drop whole, from the
+right, down to the bare `⚠ short of memory`, which is words alone and so the
+one thing on the row that may be cut ("1.1 GiB of 3…" would read as a 3 GiB
+machine).
+
 The title the application sets is laid into the top border (`titledEdge`) as
 `──[ title ]──`, not above it: it names the terminal rather than the window, and
 a border is a line the eye already follows, so a word set into it costs no row.
@@ -2811,16 +2851,16 @@ primary terminal — never the focused tab — because it is read
 from outside the window, where what matters is which discobox this is and what
 its agent is doing; a tab or a report is something you are doing inside the
 window and already looking at. What the box is called (`primaryTitle`) comes
-first in both: `title: msg` (`sandboxmeta.Title`, the server's display name
-rule), where the title is the name it was given (`Sandbox.GivenName`), else
-the primary's window title, else its configured name, else its ID, and the msg
-is what its program reports over OSC 7501 while it reports one. The primary's
+first in both: `name: msg` (`sandboxmeta.Title`), where the name is the name it
+was given (`Sandbox.GivenName`), else the primary's window title, else its
+configured name, else its ID, and the msg is what its program reports over OSC
+7501 while it reports one. The primary's
 border and the title bar are that; ADR 26-10-12-026 has a set name show in the
 console and the window title. The msg says what the agent is doing while it works or waits;
 idle it reports none, and the title (Claude Code's is the session's title) says
 what the session is about. The msg is `focusedProgramStatus`'s, so the stream's
-when it is newer than the poll, and the title is the pane's own, else the one
-the box last reported (`Sandbox.TerminalTitle`) until the pane has drawn one. The record sent to the outer terminal names the box
+when it is newer than the poll, and the title is the pane's own, else the
+server's name (`Sandbox.Name`) until the pane has drawn one. The record sent to the outer terminal names the box
 without its program's words — given name, else configured name, else ID
 (`recordTitle`) — since it carries the msg beside it (ADR 26-10-31-618). The given name is read off the listing rather than the
 pane's snapshot, so a name written into the box's meta shows within a poll
@@ -3320,6 +3360,32 @@ is a claim about what we know. Measured and unmeasured share one layout, so a
 dot sits in the cell its figure would have — with two layouts, resizing the
 cells puts the dots under the wrong columns.
 
+**A discobox's model tokens are the row's last column, and the first given
+up** (`tokens`, ADR 26-12-01-953 §7). `Tokens` carries what the server keeps
+on `Sandbox.usage`: every token the discobox's model responses processed,
+compact (`41.2M`), under a `tokens` label, and a dot until a pool has counted
+any. The row carries the count alone; the cached share `discobox ls` prints
+beside it would cost every name six cells, and the banner has it. The column
+is added only while the name keeps `tokensNameRoom` beside it, so a narrowing
+window gives it up before the diffstat, the qualifier of a discobox from
+another machine, or its tags. The header budgets exactly the row's columns,
+so the label goes with it.
+
+The focused discobox's banner carries them after its resources
+(`tokenFields`): `tokens 41.2M (93% cached, 1.0M in, 1.5M written, 384.0K
+out)`, the same for its task since its latest send, and the plan windows of
+its login (`plan 5h 42% · 7d 90%`), colored by `shareStyle` as a share is.
+They are given up before any resource: first the split, then from the right
+the plan, the task and the total. A plan window is the account's, shared by
+every discobox on the login: `Sandbox.usage` names the login
+(`planSecretIds`), and the listing takes its windows from the secret
+(`attachLoginPlans`, only when a row names a login: one secret listing on a
+whole listing, and on a followed beat a read of each login of the rows it
+read, every other login keeping the windows last read for it), so two
+discoboxes on one login show the same, newest figure. The
+credential's detail shows them too (`planField`, `plan usage 5h 42% resets
+2h · 7d 90% · 4m ago`).
+
 **The folder is a header control, not a column.** The label in the header is
 which folder's sandboxes are listed (`folder.go`). A folder is a GitHub
 repository when the source resolved to one (above). Otherwise it is an origin key
@@ -3374,6 +3440,16 @@ its discoboxes, and can be more than `discobox ls` lists there. The tags the
 card offers are the folder's own discoboxes' (`tagChoices`): a tag only a
 nested row carries would narrow the list to nothing, since its creator lacks
 it.
+
+**What a box's program is doing follows its name, dim** (`Sandbox.Activity`,
+the server's `activity`, ADR 26-11-19-075 §3): `fix the reaper: 1 shell still
+running`. It is never part of the name: the name is drawn whole first, and the
+activity takes only the cells the name leaves inside the name's own width, cut
+before anything else on the row is, and gone when fewer than three are left.
+It goes whenever the cursor puts something else in the name's place (an error,
+what a blocked agent asked, why a box is down, what it is provisioning, a
+harness change to review), since that text is what the row is about then. The
+origin qualifier and the tags below come after it.
 
 **A discobox created on another machine says so beside its name**
 (`Sandbox.elsewhere`). A folder's name cannot say it: two machines can hold the
@@ -3717,6 +3793,45 @@ the newest one where the busy line goes.
   say. It reports nothing at all for a discobox that is already up, so attaching
   to a running one still shows only `attach…`.
 
+## Provisioning: the items and the log
+
+What `discobox provision` lists and follows, the console shows in two places
+([ADR 26-11-25-752](../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md)
+§8; `provisioning.go`). Both draw `sandboxcreate`'s escaped rows, the CLI's.
+
+- **Under the wait.** `WatchProvisioning` takes a `ProvisionWaitUI`: the CLI's
+  watcher draws its rows through it, as lines on the narration feed
+  (`narrationLine.drawRows`, dropped with a stale generation like any step).
+  The waiting dialog's body is the report and the rows (`showWait`), and the
+  opening workspace draws them under its line, as many as fit. `i`
+  (`provisionItemKey`) picks whose log they show, every running item's then
+  each in turn; the pick is a `provisionPick` the watcher reads before each
+  redraw, and is offered only when there is more than one. A blocking item's
+  failure is a warning: the attach reports the failure it ends on. Unlike
+  `exec` and `attach` in a terminal, the console reads no failed item's tail
+  after a failed attach: its warning says only which item failed, the
+  attach's own error is shown, and the provisioning view reads that item's
+  log, so a warning a follow still a poll behind drops costs nothing the
+  window cannot show.
+- **The provisioning view**, `p` in a box's menu beside services and
+  `provisioning` in the palette: a readable card of the items with their
+  times and errors and the log, read with `DataSource.ProvisionLogs` and
+  followed while the card is up (`provisionViewMsg`, batched so a tail of
+  hundreds of lines draws once). A card read to its end stays there as lines
+  arrive; `i` picks an item's log, read again for that item alone
+  (`readProvisioning`), so its tail is its own however much the others wrote
+  after it; a stream's events still arriving from the pick before are
+  dropped. The stream is cancelled once the card is neither up nor under a
+  card that goes back to it (`syncProvisioning`, after every message): a box
+  done provisioning sends nothing that would end it. A discobox that cannot
+  serve it, stopped or older, shows what it last reported, and a follow cut
+  or gone quiet keeps its lines; either says why it is not following.
+- **Raw, by exception.** `ProvisionLogs` hands this package the box's
+  `provisionspec` values as written, against [REVIEW.md](REVIEW.md)'s rule to
+  escape in the mapping: the view filters by item name and recomputes times
+  as it redraws. Everything drawn of them goes through `sandboxcreate`
+  (`ProvisionTable`, `ProvisionLogText`, `OneLine`), never a field of its own.
+
 ## Files
 
 | file | what it holds |
@@ -3763,6 +3878,7 @@ the newest one where the busy line goes.
 | `audit.go` | the audit screen: the followed timeline over the workspace, its search, and a record's card |
 | `fuzzy.go` | the fzf-style matcher the audit search filters and lights with |
 | `narration.go` | what a slow operation is doing, on the busy line |
+| `provisioning.go` | a discobox's provisioning items and log: under the waiting dialog, and the box menu's provisioning view |
 | `tui.go` | `Run`: the program the CLI starts against a `DataSource` |
 | `secrets.go` | the secrets screen (`F4`): the three tables' focus and frame, the secrets table, a secret's card and bindings, the secret and binding forms |
 | `requests.go` | the secrets screen's lower table: the credential, refresh and trust requests waiting on a person |

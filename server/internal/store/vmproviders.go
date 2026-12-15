@@ -123,7 +123,7 @@ func (s *Store) dropDeliverProviderKey(ctx context.Context) error {
 		if len(config) == 0 {
 			data = nil
 		}
-		if err := write.Model(&model.SandboxProviderInstance{}).Where("id = ?", rows[i].ID).Update("config", model.RawJSON(data)).Error; err != nil {
+		if err := write.Model(&model.SandboxProviderInstance{}).Where("id = ?", rows[i].ID).Updates(map[string]any{"config": model.RawJSON(data), "revision": gorm.Expr("revision + 1")}).Error; err != nil {
 			return err
 		}
 	}
@@ -150,7 +150,7 @@ func (s *Store) migrateVMProvider(ctx context.Context, tx *gorm.DB, provider *mo
 		}
 		provider.Disabled = true
 		slog.WarnContext(ctx, "vm provider disabled: its driver is not a provider type of this server; delete it and its pools", "project", provider.ProjectID, "provider", provider.ID, "driver", driver)
-		return tx.Save(provider).Error
+		return saveSandboxProviderInstance(tx, provider)
 	}
 	sealed, err := s.OpenSandboxProviderSecrets(ctx, provider)
 	if err != nil {
@@ -218,5 +218,5 @@ func (s *Store) migrateVMProvider(ctx context.Context, tx *gorm.DB, provider *mo
 		}
 	}
 	slog.InfoContext(ctx, "vm provider upgraded to its driver's type", "project", provider.ProjectID, "provider", provider.ID, "type", driver, "carried", carried)
-	return tx.Save(provider).Error
+	return saveSandboxProviderInstance(tx, provider)
 }

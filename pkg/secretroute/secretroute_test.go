@@ -96,8 +96,6 @@ func TestParseAndFormat(t *testing.T) {
 	}{
 		{text: "*", want: Route{Hosts: []string{"*"}}},
 		{text: "api.github.com", want: Route{Hosts: []string{"api.github.com"}}},
-		{text: "api.github.com/x=blocked", want: Route{Hosts: []string{"api.github.com"}, Paths: []string{"/x"}, Blocked: true}},
-		{text: " github.com = blocked ", want: Route{Hosts: []string{"github.com"}, Blocked: true}, canonical: "github.com=blocked"},
 		{text: "x.test/a,/", want: Route{Hosts: []string{"x.test"}, Paths: []string{"/", "/a"}}, canonical: "x.test/,/a"},
 		{text: "*/v1", want: Route{Hosts: []string{"*"}, Paths: []string{"/v1"}}},
 		{text: "GitHub.com,*.github.com", want: Route{Hosts: []string{"*.github.com", "github.com"}}, canonical: "*.github.com,github.com"},
@@ -116,16 +114,12 @@ func TestParseAndFormat(t *testing.T) {
 		{text: "x.test graphql=*", want: Route{Hosts: []string{"x.test"}, GraphQL: &GraphQL{}}},
 		{text: "x.test graphql=*:viewer", want: Route{Hosts: []string{"x.test"}, GraphQL: &GraphQL{Fields: []string{"viewer"}}}},
 		{text: "x.test graphql=query,mutation,*", want: Route{Hosts: []string{"x.test"}, GraphQL: &GraphQL{}}, canonical: "x.test graphql=*"},
-		{text: "x.test graphql=mutation:delete*=blocked", want: Route{Hosts: []string{"x.test"}, GraphQL: &GraphQL{Operations: []string{"mutation"}, Fields: []string{"delete*"}}, Blocked: true}},
 		{text: "api.githubcopilot.com/mcp mcp=get_*,search_code", want: Route{Hosts: []string{"api.githubcopilot.com"}, Paths: []string{"/mcp"}, MCP: &MCP{Tools: []string{"get_*", "search_code"}}}},
 		{text: "x.test mcp=*", want: Route{Hosts: []string{"x.test"}, MCP: &MCP{}}},
-		{text: "x.test mcp=*=blocked", want: Route{Hosts: []string{"x.test"}, MCP: &MCP{}, Blocked: true}},
 		// A tool named "blocked" reads as written, and a blocked route
 		// calling it carries the suffix after it.
 		{text: "x.test mcp=blocked", want: Route{Hosts: []string{"x.test"}, MCP: &MCP{Tools: []string{"blocked"}}}},
-		{text: "x.test mcp=blocked=blocked", want: Route{Hosts: []string{"x.test"}, MCP: &MCP{Tools: []string{"blocked"}}, Blocked: true}},
 		{text: "x.test graphql=query:blocked", want: Route{Hosts: []string{"x.test"}, GraphQL: &GraphQL{Operations: []string{"query"}, Fields: []string{"blocked"}}}},
-		{text: "POST x.test/a/*/b mcp=run=blocked", want: Route{Hosts: []string{"x.test"}, Methods: []string{"POST"}, Paths: []string{"/a/*/b"}, MCP: &MCP{Tools: []string{"run"}}, Blocked: true}},
 	} {
 		got, err := Parse(tc.text)
 		if err != nil {
@@ -152,7 +146,9 @@ func TestParseRefuses(t *testing.T) {
 		text, wantErr string
 	}{
 		{"", "must name a host"},
-		{"=blocked", "must name a host"},
+		{"=blocked", "a route no longer carries a use"},
+		{"api.github.com=blocked", "blocked routes have been removed"},
+		{"api.github.com/mcp mcp=read*=blocked", "blocked routes have been removed"},
 		// What a route once carried after its "=" is refused, not read as
 		// blocked or dropped: either would change what the person meant.
 		{"github.com=read-only queries", "no longer carries a use"},
@@ -192,12 +188,12 @@ func TestALoneWordIsHosts(t *testing.T) {
 		}
 	}
 	for text, want := range map[string]string{
-		"GET":          "GET is a method; a route needs a host: `GET api.example.com/...`",
-		"delete":       "DELETE is a method; a route needs a host: `DELETE api.example.com/...`",
-		"Options":      "OPTIONS is a method",
-		"POST=blocked": "POST is a method",
-		"GET,POST":     "GET,POST are methods; a route needs a host: `GET,POST api.example.com/...`",
-		"get,Head":     "GET,HEAD are methods",
+		"GET":     "GET is a method; a route needs a host: `GET api.example.com/...`",
+		"delete":  "DELETE is a method; a route needs a host: `DELETE api.example.com/...`",
+		"Options": "OPTIONS is a method",
+
+		"GET,POST": "GET,POST are methods; a route needs a host: `GET,POST api.example.com/...`",
+		"get,Head": "GET,HEAD are methods",
 	} {
 		if _, err := Parse(text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("Parse(%q) error = %v, want one containing %q", text, err, want)
@@ -243,13 +239,12 @@ func TestFromLegacy(t *testing.T) {
 		{host: "GitHub.com", want: Route{Hosts: []string{"*.github.com", "github.com"}}},
 		{host: "*", want: Route{Hosts: []string{"*"}}},
 		{host: "*", path: "/v1", want: Route{Hosts: []string{"*"}, Paths: []string{"/v1/**"}}},
-		{host: "githubcopilot.com", path: "/mcp/", blocked: true, want: Route{Hosts: []string{"*.githubcopilot.com", "githubcopilot.com"}, Paths: []string{"/mcp/**"}, Blocked: true}},
 		{host: "x.test", path: "/", want: Route{Hosts: []string{"*.x.test", "x.test"}}},
 		{host: "x.test", path: "/a/*", wantErr: true},
 		{host: "*.x.test", wantErr: true},
 		{host: "", wantErr: true},
 	} {
-		got, err := FromLegacy(tc.host, tc.path, tc.blocked)
+		got, err := FromLegacy(tc.host, tc.path)
 		if (err != nil) != tc.wantErr {
 			t.Fatalf("FromLegacy(%q, %q) error = %v, want error %v", tc.host, tc.path, err, tc.wantErr)
 		}
@@ -276,10 +271,7 @@ func TestURLRefusalShowsTheRoute(t *testing.T) {
 		"https://example.com/x":                                           "example.com/x",
 		"http://Example.com/a/b?q=1#frag":                                 "example.com/a/b",
 		"GET,POST https://api.example.com":                                "GET,POST api.example.com",
-		"https://example.com/x=blocked":                                   "example.com/x=blocked",
 		"https://alice@example.com/x":                                     "example.com/x",
-		"https://example.com/x?a=b=blocked":                               "example.com/x=blocked",
-		"DELETE https://example.com/x = blocked":                          "DELETE example.com/x = blocked",
 		"POST https://api.github.com/graphql graphql=mutation:addComment": "POST api.github.com/graphql graphql=mutation:addComment",
 	} {
 		_, err := Parse(text)

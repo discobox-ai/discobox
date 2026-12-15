@@ -4,7 +4,7 @@
 // sentinel in outbound requests and, when the destination host is authorized,
 // substitutes the real value resolved on demand. The real credential never
 // exists inside the sandbox and is never persisted by the proxy. The one
-// exception is a raw binding's value, which a person handed the sandbox, and
+// exception is a raw binding's value, which was handed to the sandbox, and
 // which this package holds in memory to watch the sandbox's requests for
 // (raw.go).
 package secrets
@@ -45,7 +45,8 @@ type ResolveRequest struct {
 }
 
 // ResolveResult carries a resolved value and the time its grant expires. A zero
-// ExpiresAt means the value is usable once but must not be cached.
+// ExpiresAt is cached for Config.PositiveTTL, or, when that is zero, used once
+// and not cached.
 type ResolveResult struct {
 	Value     string
 	ExpiresAt time.Time
@@ -141,12 +142,14 @@ func pathUnder(prefix, path string) bool {
 type Outcome string
 
 const (
-	// OutcomeRejected is a 401 on a swapped credential that the proxy had
+	// OutcomeRejected is a 401, or a status a harness declared
+	// (ReportRule.Statuses), on a swapped credential that the proxy had
 	// nothing different to retry with — so the value the resolver would hand
 	// out now is the one that was refused.
 	OutcomeRejected Outcome = "rejected"
-	// OutcomeRejectedAfterRetry is a 401 on the retry as well, sent with a
-	// credential that differed from the one just refused (ADR 0059).
+	// OutcomeRejectedAfterRetry is a 401, or a status a harness declared, on
+	// the retry as well, sent with a credential that differed from the one
+	// just refused (ADR 0059).
 	OutcomeRejectedAfterRetry Outcome = "rejected-after-retry"
 	// OutcomeAccepted is a swapped credential the upstream took. It is reported
 	// only where a rejection was reported before it, as the clearance for that
@@ -305,8 +308,9 @@ type Config struct {
 	// default.
 	ResolveRetry time.Duration
 	// GateHost is a host the proxy never sends to the internet: a request for
-	// it is answered by the resolver's Gate, which admits one carrying a live
-	// use of the credential that opens it (ADR 0140 §2). Empty is no gate.
+	// it is answered by the resolver's Gate, which forwards it to the control
+	// plane as the sandbox's, and the control plane refuses a sandbox without
+	// DiscoboxAPI (ADR 26-10-27-880 §9). Empty is no gate.
 	GateHost string
 	// Raw maps client (sandbox) ID to the sentinels of its raw bindings (ADR
 	// 26-10-27-840): never swapped, each the handle a value the sandbox holds
@@ -378,8 +382,8 @@ type Swapper struct {
 	now        func() time.Time
 
 	// publish is held by Reconfigure while it installs a configuration, and
-	// shared by Forward while a WebSocket message resolved under the last one
-	// is sent; revision counts the configurations installed.
+	// shared by Decide while a WebSocket message resolved under the last one
+	// is decided; revision counts the configurations installed.
 	publish  sync.RWMutex
 	revision atomic.Uint64
 }
@@ -550,7 +554,7 @@ func newSettings(cfg Config) *settings {
 		sentinels:    sentinels,
 		generations:  generations,
 		exchanges:    maps.Clone(cfg.Exchanges),
-		gateHost:     extractHost(strings.ToLower(strings.TrimSpace(cfg.GateHost))),
+		gateHost:     hostscope.Normalize(cfg.GateHost),
 	}
 }
 
@@ -1296,13 +1300,16 @@ func (s *Swapper) ResolveRetry() time.Duration {
 }
 
 // IsGate reports whether host is the gate host, which is answered by the
-// resolver's Gate and never sent to the internet.
+// resolver's Gate and never sent to the internet. Both are read as policy
+// reads a host (hostscope.Normalize), so every spelling the transport would
+// dial as the gate host is the gate host: `gate.`, or one with a fullwidth
+// letter, which `*` would otherwise admit and send out (#2491).
 func (s *Swapper) IsGate(host string) bool {
 	if s == nil {
 		return false
 	}
 	gateHost := s.settings.Load().gateHost
-	return gateHost != "" && extractHost(strings.ToLower(host)) == gateHost
+	return gateHost != "" && hostscope.Normalize(host) == gateHost
 }
 
 // Gate hands a request for the gate host to the resolver. A Swapper without a
@@ -1331,7 +1338,7 @@ func (s *Swapper) Authorize(ctx context.Context, req AuthorizeRequest) (Verdict,
 //
 // It exists for the one thing a cache cannot know on its own: the upstream
 // rejected the value. A token rotation the proxy has not caught up with looks
-// exactly like a valid cache entry until something 401s on it, and only the
+// exactly like a valid cache entry until an upstream refuses it, and only the
 // response path sees that.
 func (s *Swapper) Invalidate(clientID, host string) {
 	if s == nil {

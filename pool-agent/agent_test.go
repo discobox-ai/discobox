@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -331,6 +332,53 @@ func TestHTTPClientUpdatesPoolStatusByPath(t *testing.T) {
 	}
 	if _, ok := got["poolId"]; ok {
 		t.Fatalf("status body includes poolId: %#v", got)
+	}
+}
+
+// A control plane from before strict methods refuses the report's unknown
+// field with a 400; the agent reports again without it, once, so the pool is
+// held to routes without POST. Any other refusal, or a 400 to a report that
+// never declared it, is an error.
+func TestHTTPClientReportsAgainWithoutStrictMethodsToAnOlderControlPlane(t *testing.T) {
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		strict  bool
+		refuse  int
+		wantErr bool
+		want    []bool // whether each report sent declared strict methods
+	}{
+		{name: "older control plane", strict: true, refuse: http.StatusBadRequest, want: []bool{true, false}},
+		{name: "other refusal", strict: true, refuse: http.StatusInternalServerError, wantErr: true, want: []bool{true}},
+		{name: "not declared", strict: false, refuse: http.StatusBadRequest, wantErr: true, want: []bool{false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatalf("decode request: %v", err)
+				}
+				strict, _ := body["sentinelStrictMethods"].(bool)
+				sent = append(sent, strict)
+				if strict || !tc.strict {
+					http.Error(w, "unknown field", tc.refuse)
+				}
+			}))
+			defer server.Close()
+			err := poolagent.NewHTTPClient(server.URL, poolagent.WithHTTPClient(server.Client())).UpdatePoolStatus(context.Background(), poolagent.StatusRequest{
+				ProjectID: "project-1", PoolID: "pool-1", PrivateKey: privateKey, Ready: true, SentinelStrictMethods: tc.strict,
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("update pool status: %v, want error %v", err, tc.wantErr)
+			}
+			if !reflect.DeepEqual(sent, tc.want) {
+				t.Fatalf("reports declared strict methods %v, want %v", sent, tc.want)
+			}
+		})
 	}
 }
 

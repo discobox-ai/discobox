@@ -44,7 +44,7 @@ discobox starts from, and Ctrl-C quits.`,
 			// No --leader here: this command is about the harnesses, and the
 			// environment's leader is already resolved on the App for the
 			// panes the screen is one Esc away from.
-			return a.runConsole(cmd, "", tui.WithHarnesses())
+			return a.runConsole(cmd, "", nil, tui.WithHarnesses())
 		},
 	}
 }

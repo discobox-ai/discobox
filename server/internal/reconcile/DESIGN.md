@@ -104,25 +104,110 @@ Rows are claimed opportunistically by any node, only for types with free
 per-node concurrency:
 
 1. Select up to 8 candidate rows, oldest `not_before` first: `not_before <= now`
-   and unclaimed **or lease expired**.
+   and unclaimed **or lease expired**, and not in flight on this node (its own
+   lapsed claim is never taken again while its run has not returned).
 2. Atomically claim one: `UPDATE ... SET claimed_by=me, lease_expires=now+lease
    WHERE resource_type=? AND resource_id=? AND seq=? AND not_before <= now AND (claimed_by IS NULL OR lease_expires < ?)`.
    RowsAffected = 1 wins; 0 means another node got it, or a settle armed it
    for the future since the read — try the next.
 3. The runner renews the leases of the rows it is executing, and only those
-   (`UPDATE ... WHERE claimed_by=me AND resource_id IN (in flight)`), every
-   third of the lease interval (at least 1s). A claim whose settle write failed
-   is not renewed: it lapses at its lease and the row is claimed again, and the
+   (`UPDATE ... WHERE claimed_by=me AND resource_id = ?`, one statement per
+   row), every third of the lease interval. Not one statement for several
+   rows: on PostgreSQL it locks them in scan order, holding each while it
+   waits on the next, and deadlocks with a transaction that marks two of
+   them in another order (an intent marks `sandbox/X` then `sandboxPower/X`;
+   a secret change marks many `sandboxSentinels` rows). A claim whose settle write failed is not
+   renewed: it lapses at its lease and the row is claimed again, and the
    failed write is logged.
 
-Worker identity is a per-process id (hostname + random suffix). A dead node's
-rows become claimable when their lease expires — no separate stale-job
-scanner, no orphan state, no leader.
+**Fencing.** Each run has its own context, canceled (`errFenced`) when its
+claim is no longer provably this node's. Cancellation is cooperative: a run
+stops when its reconciler next checks its context, so the guarantee is only
+as tight as the reconcilers' attention to it (bounded provider calls, no
+work started after `ctx` ends). A reconciler cannot yet tell a fence from a
+shutdown: the writes some make under `context.WithoutCancel` to record a run
+cut short (a sandbox's teardown error and pool wait, a pool's restart) are
+still made after a fence, onto a resource another server may now be running
+(#2417).
+A run is canceled once (`claim.fenced`): its lapse is not re-armed, and a
+lapsed claim is still renewed until the run returns, so no other server
+takes the row while it winds down; a claim found lost is not renewed again.
+
+A claim is held by the cluster's hold rule ([cluster](../cluster/DESIGN.md),
+Lease) and under its clock requirement (Clocks): the servers' clocks within
+5s of each other, and no server frozen mid-run. The engine's own budget is
+looser, a third of its 30s lease less the time a canceled run takes to stop,
+so the cluster's 5s is what a deployment must meet.
+
+- **Lapsed**: a claim counts as held until a third of the lease before the
+  lease it last wrote expires (two thirds of the lease from the renewal's
+  start). One renewal (a statement per row) covers every row in flight. A
+  row's statement that fails, or has not answered in a third of the renewal
+  interval, is left out, the rest are still renewed, and the renewal is
+  tried again within a second (a fifth of the interval, at most 1s), so a
+  hold outlasts several attempts. Renewals start an interval apart, each
+  timed from the last one's start, and a whole renewal is bounded by the
+  interval less one statement's bound (two ninths of the lease), so the last
+  row of one lands a ninth of the lease before the hold the previous one
+  wrote ends: rows in flight (up to the sum of the types' concurrencies)
+  times a statement's round trip has to fit in about 6.7s, or the rows it
+  does not reach lapse. A claim not renewed by its lapse has its run
+  canceled; the remaining third of the lease is what the run has to stop in,
+  and the margin for the servers' clocks, before any other node can claim
+  the row. Two differences from the cluster's leases: a statement is waited
+  on for a third of the renewal interval (a ninth of the lease, about 3.3s
+  at 30s) rather than a sixth of the TTL (2.5s at 15s), so the ten seconds
+  between a missed renewal and the lapse still hold several attempts (the
+  retry is 1s in both); and an attempt is not cut off at the lapse. One that
+  answers after the lapse fired finds the run already canceled, and the
+  lease it wrote is measured from its start, so it cannot extend the hold.
+- **Settles are bounded** by the lease (`settleContext`), on a context of
+  their own rather than `e.ctx`, so a settle written while the engine stops
+  still lands. A row stays in flight until its settle is written (below), so
+  a settle hung on a dead connection would otherwise hold its type's
+  concurrency until TCP gives up. One that times out fails like any other.
+  Its limit: a settle timed out on the client can still be applied later
+  (pgx closes the socket without a cancel request, and a statement waiting
+  on a lock runs once it gets it). By then the row is out of flight with
+  this node's expired claim on it, so this node may claim it again, and the
+  late settle clears that claim (another server can then run the row at the
+  same time) or deletes the row under the new run. It takes a settle stalled
+  for a whole lease (#2418).
+- **Lost**: a row's renewal that touches no row finds the claim gone, and
+  cancels its run at once; the claim is not renewed again (`claim.lost`).
+  A claim is lost only past the lapse's margin (clocks further apart than a
+  third of the lease, or a claim cleared outright), so the two runs can
+  overlap by up to a renewal interval: the backstop, not the common path.
+- A fenced run is **released as a failure**, whatever it returns (cut short,
+  its success says nothing): `attempts++`, `last_error` names the fence,
+  followed by the run's own error if it failed too, and
+  `not_before` backs off, so a node that keeps losing its hold neither
+  hot-loops the row nor hides it from the jobs view. Every settle (success
+  delete, requeue, failure release) is guarded by `claimed_by = me`, so a run
+  never settles a row another node holds; a lost claim's release writes
+  nothing.
+- A row stays **in flight until its settle is written**, and this node never
+  claims a row in flight (step 1): `claimed_by` names the node, not the claim,
+  so a settle landing after this node claimed the row again would clear that
+  newer claim or delete its row.
+
+Worker identity is a per-process id (hostname + random suffix); the server
+passes its cluster member's run id ([cluster](../cluster/DESIGN.md)), so a
+claim names the server run holding it, and a restarted server never renews
+its dead run's claims as its own. A dead node's rows become claimable when their
+lease expires — no separate stale-job scanner, no orphan state, no leader.
 
 **Single-node optimization**: `Options.SingleNode` clears every claim at
 startup, because no other process can hold a valid lease, so rows claimed by a
 crashed previous run are claimable at once instead of after their lease. The
-server sets it (`internal/server/router.go`); nothing else branches on it.
+server sets it on SQLite only (`internal/server/router.go`): on PostgreSQL
+other servers may share the database (ADR 26-12-08-417), and their claims are
+theirs until they lapse. It also turns off the lapse, as the cluster's
+SingleNode keeps a hold from lapsing: with no other process to fence against,
+renewals timed out behind a long write (SQLite has one write connection) are
+tried again and cancel nothing. The attempt bound, lost-claim detection,
+`notInFlight` and the `claimed_by` guards stay in both modes. Nothing else
+branches on it.
 
 ## Completion, failure, re-marks
 
@@ -137,12 +222,14 @@ stateDiagram-v2
     Claimed --> Dirty: success ∧ seq bumped mid-run (re-run)
     Claimed --> Dirty: failure (attempts++, not_before = now + backoff)
     Claimed --> Dirty: lease expired (node died, any node may claim)
+    Claimed --> Dirty: fenced (claim lost or lapsed; run canceled, released as a failure)
     Dirty --> Dirty: re-mark (seq++, coalesced into same row)
 ```
 
-- **Success** → `DELETE WHERE key AND seq = <claimed seq>`. If the delete hits
-  0 rows, the resource was re-marked mid-run; the claim is released and the
-  row stays dirty, so the reconciler runs again and observes the newer state.
+- **Success** → `DELETE WHERE key AND seq = <claimed seq> AND claimed_by = me`.
+  If the delete hits 0 rows, the resource was re-marked mid-run (or the claim
+  was lost); the claim is released if still held and the row stays dirty,
+  so the reconciler runs again and observes the newer state.
   This is the entire supersede story — no generation-assert pre-checks, no
   successor-cancellation rules.
 - **Success + `RequeueAt`** → the row is kept and `not_before` is **assigned**
@@ -232,7 +319,10 @@ resource forever.
   saturated keys before limiting its ordered candidates. The admitted key
   stays with the in-flight row until execution finishes. Null and empty
   keys use the per-type limit alone.
-- **Cross-node**: the same resource cannot run twice (claim is atomic); total
+- **Cross-node**: one claim per resource (claim is atomic), and a run is
+  canceled before its lapsed claim can be taken, so a reconciler that honors
+  its context does not overlap another node's run of the same resource while
+  the clocks and freezes stay within the lapse's margin (see Fencing); total
   throughput scales with node count.
 
 ## Options

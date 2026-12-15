@@ -7,9 +7,10 @@ Definitions originate in registered bundle metadata.
 It also owns the route a harness bundle declares (`Route`, a
 `secretroute.Route`): for a secret the image declares (`harness.Secret.Routes`)
 and for the secret a save-back provider writes alike. A bundle built before
-routes named host patterns declares `{host, path}`, and a route a judge read
-also a `use`; that shape reads through `secretroute.FromLegacy` (h and `*.h`,
-p and below, a use as blocked) until the bundle is rebuilt. A legacy route
+routes named host patterns declares `{host, path}`; that shape reads through
+`secretroute.FromLegacy` (h and `*.h`, p and below) until the bundle is
+rebuilt. One with a judge's `use` or a `blocked` is refused, since routes only
+allow (ADR 26-12-08-015). A legacy route
 `FromLegacy` cannot convert is refused, so the bundle does not load — failing
 closed its own way — where the server's stored routes and the pool's old file,
 which must still be read, go through `secretroute.FromLegacyList`. A sandbox export cannot

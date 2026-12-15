@@ -267,8 +267,8 @@ func requireProvisioned(path string) error {
 }
 
 // systemdReadyTimeout bounds the wait for the box's boot, which the exec may
-// start ahead of.
-const systemdReadyTimeout = 5 * time.Minute
+// start ahead of. A variable so tests can shorten it.
+var systemdReadyTimeout = 5 * time.Minute
 
 // awaitSystemd waits for a box whose init is systemd to finish booting, then
 // has systemd read the units placed in it: a VM's maker places them in a box

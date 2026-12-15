@@ -394,9 +394,13 @@ func TestGatewayRefusalWithNothingHeldSaysRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("X-Should-Retry") != "true" || resp.Header.Get("Retry-After") == "" {
 		t.Fatalf("status %d, headers %v", resp.StatusCode, resp.Header)
+	}
+	if message := answerMessage(t, resp.Header.Get("Content-Type"), body); !strings.HasPrefix(message, "blocked by proxy: gateway: ") {
+		t.Fatalf("message = %q, want the gateway's refusal", message)
 	}
 }
 
@@ -435,12 +439,31 @@ func TestGateway401OnAWithheldCredentialIsNotTheCredentials(t *testing.T) {
 func TestGatewayRefusesAnAmbiguousPath(t *testing.T) {
 	resolver := &gatewayResolver{env: map[string]string{"DISCOBOX_GATEWAY_KEY": gatewayKey}}
 	f := newGatewayFixture(t, resolver, nil)
-	for _, path := range []string{"/v1/..%2F..%2Fadmin", "/v1/..;/admin", "/v1/..%3B/admin", "/v1;/messages"} {
+	for _, path := range []string{"/v1/..%2F..%2Fadmin", "/v1/..;/admin", "/v1/..%3B/admin", "/v1;/messages", "/v1//../messages", "/v1/a//../../messages"} {
 		if status, _ := f.send(t, path); status != http.StatusBadRequest {
 			t.Fatalf("%s: status %d", path, status)
 		}
 	}
 	if seen, provided := f.requests(); len(seen) != 0 || provided != 0 {
 		t.Fatalf("sent: gateway %d, provider %d", len(seen), provided)
+	}
+}
+
+// A padded port dials the same port, so it is refused rather than read as
+// an origin no gateway matches: neither the gateway nor the provider is sent
+// it, and its audit row says why.
+func TestGatewayRefusesAPaddedPort(t *testing.T) {
+	resolver := &gatewayResolver{env: map[string]string{"DISCOBOX_GATEWAY_KEY": gatewayKey}}
+	f := newGatewayFixture(t, resolver, nil)
+	f.provider.Host = f.provider.Hostname() + ":0" + f.provider.Port()
+
+	status, body := f.send(t, "/v1/messages")
+	seen, provided := f.requests()
+	if status != http.StatusBadRequest || provided != 0 || len(seen) != 0 {
+		t.Fatalf("status %d, body %q, provider saw %d, gateway saw %d", status, body, provided, len(seen))
+	}
+	rows := readExchanges(t, f.dsn, 1)
+	if len(rows) != 1 || !rows[0].Blocked || rows[0].BlockedReason != paddedPortReason {
+		t.Fatalf("rows = %+v, want one blocked for its port", rows)
 	}
 }

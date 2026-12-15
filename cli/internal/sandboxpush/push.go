@@ -19,6 +19,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxgit"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/x/gitutil"
 )
 
@@ -176,7 +177,8 @@ func pushTo(ctx context.Context, repoRoot, originURL, token, sandboxID string, s
 		// fast-forward cannot lose a commit, and a rewind needs --force.
 	}
 	args = append(args, originURL, commit+":refs/heads/"+branch)
-	if _, err := gitutil.Output(ctx, repoRoot, nil, sandboxgit.NoPromptEnv, sandboxgit.PushArgs(token, args)...); err != nil {
+	args, env := sandboxgit.PushConfig(token, originURL, args)
+	if _, err := sandboxgit.Output(ctx, repoRoot, nil, env, args...); err != nil {
 		return result, pushError(err, hasLease, opts.Force)
 	}
 	if err := gitutil.UpdateRef(ctx, repoRoot, pending.LeaseRef, commit); err != nil {
@@ -291,4 +293,20 @@ func resolveRef(ctx context.Context, repoRoot, ref string) (string, bool) {
 	}
 	commit := strings.TrimSpace(out)
 	return commit, commit != ""
+}
+
+// PublishReset pins a reset's content independently of the moving branch ref.
+func PublishReset(ctx context.Context, repoRoot, serverURL, projectID, sandboxID, token string, source apimodel.GitSource, commit string) error {
+	originURL, err := sandboxgit.OriginURL(serverURL, projectID, sandboxID, source)
+	if err != nil {
+		return err
+	}
+	intent := sandboxconfig.SourceReset{Revision: 1, Commit: commit}
+	if err := intent.Validate(); err != nil {
+		return err
+	}
+	ref := intent.Ref()
+	args, env := sandboxgit.PushConfig(token, originURL, []string{"push", "--force-with-lease=" + ref + ":", originURL, commit + ":" + ref})
+	_, err = sandboxgit.Output(ctx, repoRoot, nil, env, args...)
+	return err
 }

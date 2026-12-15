@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
@@ -126,4 +129,88 @@ func TestApplyWiresAMachineInPlaceBeforeItsAgent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// `discobox-provision apply` writes the heartbeat as the first line of its
+// standard output, before anything else it does: a pool that placed this
+// agent judges its apply's silence from the start, and cuts an apply that
+// wrote nothing at all (#2319). Here its systemd never comes up, so apply
+// fails at its first wait, having touched nothing of the host's.
+func TestApplyWritesTheHeartbeatFirst(t *testing.T) {
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		t.Skip("apply waits for no systemd where systemd is not running, and goes on to the host's own bundles")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho offline\nexit 1\n"), 0o755); err != nil { //nolint:gosec // G306: a test executable.
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	savedTimeout := systemdReadyTimeout
+	t.Cleanup(func() { systemdReadyTimeout = savedTimeout })
+	systemdReadyTimeout = 300 * time.Millisecond
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stdout
+	os.Stdout = w
+	code := runProvisionCommand([]string{"apply"})
+	os.Stdout = saved
+	_ = w.Close()
+	out, _ := io.ReadAll(r)
+	if code == 0 {
+		t.Fatalf("apply exited 0 with a systemd that never came up; it wrote %q", out)
+	}
+	first, _, _ := strings.Cut(string(out), "\n")
+	if !strings.HasPrefix(first, agentlayer.ApplyHeartbeat) {
+		t.Fatalf("apply's first line = %q, want its heartbeat (%q)", first, agentlayer.ApplyHeartbeat)
+	}
+}
+
+// Apply's heartbeat says so as it starts, then names the step apply is on
+// at every beat, each line under agentlayer.ApplyHeartbeat, so whoever runs
+// apply can tell a slow apply from a guest that stopped answering (#2319).
+func TestApplyHeartbeatNamesItsStepUntilStopped(t *testing.T) {
+	out := &lockedWriter{}
+	setApplyStep("systemctl start " + agentlayer.WireInPlaceUnit)
+	stop := startApplyHeartbeat(out, 10*time.Millisecond)
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.Count(out.String(), "\n") < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	stop()
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("heartbeat wrote %q, want its start and at least two beats", out.String())
+	}
+	if want := agentlayer.ApplyHeartbeat + " every 10ms"; lines[0] != want {
+		t.Fatalf("first line = %q, want %q", lines[0], want)
+	}
+	for _, line := range lines[1:] {
+		if !strings.HasPrefix(line, agentlayer.ApplyHeartbeat+": systemctl start "+agentlayer.WireInPlaceUnit+", applying for ") {
+			t.Fatalf("beat %q does not name the step apply is on", line)
+		}
+	}
+	after := out.String()
+	time.Sleep(30 * time.Millisecond)
+	if out.String() != after {
+		t.Fatal("the heartbeat went on after it was stopped")
+	}
+}
+
+type lockedWriter struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *lockedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
 }

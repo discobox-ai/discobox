@@ -353,10 +353,33 @@ CI run of their own. Say so rather than sweeping them in.
 
 Pushing the tag triggers `.github/workflows/release.yml`: `vm-pins`
 (`release:check-vm-pins`, §3), which must pass before anything is built, then
-`binaries` (linux and
-darwin legs — darwin because cgo, the macOS SDK, and codesigning are
-native-only), `images` (multi-arch, pushed to ghcr), then `publish`, which
-creates the GitHub release and uploads `build/release/bin`.
+`binaries-linux` and `binaries-darwin` (darwin because cgo, the macOS SDK,
+and codesigning are native-only), `images` (multi-arch, pushed to ghcr), then
+`publish`, which creates the GitHub release and uploads `build/release/bin`.
+
+`binaries-linux` runs in the `windows-signing` environment and signs every
+Windows executable with Azure Trusted Signing before its digest is taken
+(`sign:windows`), and `release:verify` checks each signature. Without the
+`AZURE_*` signing repository variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+`AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`,
+`AZURE_SIGNING_PROFILE`) it ships them unsigned, and the run
+carries an "Unsigned Windows executable" warning for each one. That is expected
+until the owner's Trusted Signing account is set up. Once it is, the warning on
+a release means the configuration has gone missing: tell the owner, because
+Windows 11 with Smart App Control on will refuse that release. A failed
+`sign:windows` or a `release:verify` "signed by …, not CN=…" is a broken
+release, not a flake. While `AZURE_SIGNING_SUBJECT` is unset, a signed
+release carries an "Unchecked Windows signer" warning naming the subject it
+was signed by and the value to set: give the owner that value, as printed, to
+set as `AZURE_SIGNING_SUBJECT`, after which `release:verify` checks it.
+
+Only a tag's release signs. A main build (`main-build.yml`) never does: its
+`binaries-linux` has no environment and no `id-token`, and its run carries an
+"Unsigned Windows executable" notice for each file, which is expected and
+needs nothing. A main build whose `release:verify` says a Windows executable
+"carries a signature" was given the signing identity somehow: tell the owner.
+The `windows-signing` environment allows only `v*` tags, so a release is
+always run from its tag, dispatched ones included (below).
 
 ```bash
 gh run list --repo discobox-ai/discobox --workflow release.yml --limit 1
@@ -364,7 +387,7 @@ gh run watch <run-id> --repo discobox-ai/discobox --exit-status
 ```
 
 Wait for it to complete rather than polling — about seven minutes, `images`
-being the long pole rather than the darwin leg of `binaries`. The next step
+being the long pole rather than `binaries-darwin`. The next step
 downloads the assets it uploads, so running early just fails.
 
 Do not write the release notes by hand. `release:publish` creates the release
@@ -389,9 +412,15 @@ gh attestation verify /tmp/vX.Y.Z/install.sh --repo discobox-ai/discobox \
   --source-ref refs/tags/vX.Y.Z
 ```
 
-A release re-run with `workflow_dispatch` is dispatched from `main` (the
-run's first job refuses any other branch, before anything is built) and is signed from it, so check that
-one with `--source-ref refs/heads/main`.
+A release re-run with `workflow_dispatch` is dispatched from its own tag,
+`gh workflow run release.yml --repo discobox-ai/discobox --ref vX.Y.Z -f
+tag=vX.Y.Z` (the run's first job refuses any other ref, before anything is
+built). It runs the tag's own workflow, builds the tag's commit, and is
+checked with `--source-ref refs/tags/vX.Y.Z` like the tag's first run. A tag
+cut before that rule refuses a dispatch from itself: re-run its run's failed
+jobs instead. A dispatch signs and republishes whatever its tag names, a
+superseded bad release's tag included, so dispatch only the release you mean
+to put back.
 
 `edge.discobox.ai` serves the newest release's installer, so once the release is up it should name this tag:
 
@@ -533,6 +562,11 @@ request from a fork of somebody else's. The restored job should fail without
 the secret: nothing else submits, so a missing token is a version winget
 silently never gets, and that is worth a red run.
 
+By hand, set `RELEASE_PUBLISHER` to the repository's Actions variable of that
+name (`gh variable get RELEASE_PUBLISHER`) first: it is the manifest's
+Publisher, the name the release's Windows executables carry. `winget:publish`
+refuses without it; `winget:manifests` falls back to "Discobox authors".
+
 `go tool task winget:manifests` generates the three manifests without opening
 anything, which is the safe dry run. Nothing about the submission is validated
 on Windows — `winget validate` and `winget install --manifest` need Windows and
@@ -658,7 +692,7 @@ wall clock is just the top row:
 | `build` | 1.0m | |
 | `verify` | 0.7m | |
 
-Release, same shape: `images` 4.7m and `binaries` (darwin) 3.5m in parallel,
+Release, same shape: `images` 4.7m and `binaries-darwin` 3.5m in parallel,
 then `publish` 1.0m.
 
 Still do not sit in a polling loop — arm a Monitor that exits when the run

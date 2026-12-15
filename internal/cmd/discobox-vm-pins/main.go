@@ -60,13 +60,18 @@ var pins = []pin{
 			"vm-image", ":(exclude)vm-image/kernel",
 			// Compiled into the guest as discobox-vsock-guest.
 			"pkg/vsock", "pool-agent/cmd/discobox-vsock-guest",
+			// The apt setup every stage on the Ubuntu pin runs: the guest
+			// ships the mirror list and apt-get-retry it installs.
+			"scripts/ubuntu-apt",
 		}, notBuilt...),
 	},
 	{
 		Const:     "DefaultKernelImage",
 		File:      "server/providers/libkrun/provider.go",
 		TagPrefix: "vm-kernel/",
-		Paths:     append([]string{"vm-image/kernel"}, notBuilt...),
+		// The apt setup its build stage runs, as every stage on the Ubuntu
+		// pin does, is an input as much as its Dockerfile.
+		Paths: append([]string{"vm-image/kernel", "scripts/ubuntu-apt"}, notBuilt...),
 	},
 }
 

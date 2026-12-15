@@ -2,8 +2,11 @@ package model_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -57,6 +60,8 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 				value.Set(reflect.ValueOf(&message))
 			case *model.SandboxOOMKill:
 				value.Set(reflect.ValueOf(&model.SandboxOOMKill{At: time.Unix(3, 0), Count: 1}))
+			case *model.SandboxSkillChange:
+				value.Set(reflect.ValueOf(&model.SandboxSkillChange{Revision: 2}))
 			case *model.SandboxEventProgram:
 				value.Set(reflect.ValueOf(&model.SandboxEventProgram{State: "working", App: "a"}))
 			case *model.SandboxPoolRestart:
@@ -64,7 +69,11 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 			case *model.SandboxEventHarnessChanges:
 				value.Set(reflect.ValueOf(&model.SandboxEventHarnessChanges{CandidateID: "c", State: "pending"}))
 			default:
-				t.Fatalf("field %s is a %s this test cannot change: teach it", field.Name, value.Type())
+				replacement := reflect.New(value.Type().Elem())
+				if reflect.DeepEqual(value.Interface(), replacement.Interface()) {
+					t.Fatalf("field %s needs a different test value", field.Name)
+				}
+				value.Set(replacement)
 			}
 		case reflect.Slice:
 			switch value.Interface().(type) {
@@ -105,5 +114,28 @@ func TestCurrentPoolRestartIsReportedOnlyWhileTheSandboxIsDown(t *testing.T) {
 		if got := sb.CurrentPoolRestart() != nil; got != tc.want {
 			t.Errorf("%s/%s reports the restart: %t, want %t", tc.desired, tc.runtime, got, tc.want)
 		}
+	}
+}
+
+func TestEventProvenanceOmitsOversizedFieldsIndependently(t *testing.T) {
+	oversized := strings.Repeat("x", 1<<20)
+	key := "origin-key"
+	sandbox := &model.Sandbox{
+		SandboxManifest: model.SandboxManifest{Source: &model.GitSource{Kind: "git", UpstreamURL: &oversized}},
+		Origin:          &model.Origin{HostID: "host", Hostname: oversized},
+		OriginKey:       &key,
+	}
+	source, origin, originKey := sandbox.EventProvenance()
+	if source != nil || origin != nil || originKey == nil || *originKey != key {
+		t.Fatal("listing must omit oversized provenance and preserve the remaining fields")
+	}
+}
+
+func TestEventDescriptionTruncatesLegacyDescriptionsAtACharacterBoundary(t *testing.T) {
+	prefix := strings.Repeat("x", sandboxmeta.MaxDescriptionLength-1)
+	description := prefix + "é"
+	sandbox := &model.Sandbox{Description: &description}
+	if got := sandbox.EventDescription(); got != prefix {
+		t.Fatalf("listed description ends with %q", got[len(prefix)-1:])
 	}
 }

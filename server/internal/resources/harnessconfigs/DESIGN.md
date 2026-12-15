@@ -46,7 +46,7 @@ true of it, and true *by rule* rather than by slug:
   every `io.discobox.image.v1.<NN>-<name>` layer the bundle carries, then its
   own `io.discobox.image.v1` — before validating the merged result and
   snapshotting the run/relaunch argv, save-back definition, files, secret
-  declarations, env, volumes, additional groups, declared egress hosts, presentation, and
+  declarations, env, volumes, additional groups, declared egress hosts, presentation, usage routes, and
   declared hook events with their canonical names, looked up by the
   declared hook provider (`HookEvents`; nil is undeclared, empty publishes
   none, ADR 26-12-01-879 §2) onto the config

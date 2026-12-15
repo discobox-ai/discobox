@@ -99,6 +99,11 @@ type Options struct {
 	// writes have no deadline, for the reason MaxPendingBytes gives.
 	// Zero means DefaultWriteTimeout.
 	WriteTimeout time.Duration
+	// Resume holds the input positions of the process's resumable sessions,
+	// for a process served by more than one Stream: a reconnecting client
+	// resumes on whichever Stream takes it. Nil is this Stream's own, which
+	// is right when one Stream serves the process for as long as it runs.
+	Resume *resume.Server
 }
 
 const (
@@ -178,11 +183,14 @@ func New(opts Options) *Stream {
 		done:         opts.Done,
 		replay:       opts.Replay,
 		onFrame:      opts.OnFrame,
-		resumes:      resume.NewServer(),
+		resumes:      opts.Resume,
 		maxPending:   opts.MaxPendingBytes,
 		writeTimeout: opts.WriteTimeout,
 		attachers:    map[*Attacher]struct{}{},
 		resizeReady:  make(chan struct{}),
+	}
+	if s.resumes == nil {
+		s.resumes = resume.NewServer()
 	}
 	if s.maxPending <= 0 {
 		s.maxPending = DefaultMaxPendingBytes
@@ -486,6 +494,10 @@ func (s *Stream) readFrames(attach *Attacher) {
 				return
 			}
 			position, err := receiver.Apply(next.Payload, s.applyFrame)
+			if errors.Is(err, ErrRetry) {
+				attach.Close()
+				return
+			}
 			if err != nil {
 				s.failAttach(attach, err)
 				return
@@ -529,6 +541,12 @@ func (s *Stream) applyFrame(next frame.Frame) error {
 	}
 	return s.onFrame(next)
 }
+
+// ErrRetry is what an OnFrame error wraps when the frame was not applied and
+// may be sent again. A resumable client's attach ends with no Error frame,
+// which would stop that client for good, so it reconnects and sends the frame
+// again. A direct client cannot send it again, so it is sent the error.
+var ErrRetry = errors.New("the frame was not applied")
 
 // failAttach ends an attach on a protocol error. The Error frame is queued
 // behind the output the client is already owed, not ahead of it: a client

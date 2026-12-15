@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
 )
@@ -132,27 +134,35 @@ func (c *HTTPClient) UpdatePoolStatus(ctx context.Context, req StatusRequest) er
 	if err != nil {
 		return fmt.Errorf("create pool assertion: %w", err)
 	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
 	statusPath := strings.ReplaceAll(c.statusPath, "{poolId}", url.PathEscape(poolID))
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+statusPath, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+token)
-	resp, err := c.client.Do(httpReq)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	for {
+		body, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+statusPath, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Authorization", "Bearer "+token)
+		resp, err := c.client.Do(httpReq)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			_ = resp.Body.Close()
+			return nil
+		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("pool status update failed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !req.SentinelStrictMethods {
+			return fmt.Errorf("pool status update failed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		}
+		// A control plane from before this declaration rejects the unknown field.
+		// Its refusal made no status change. Retry with the older report shape.
+		req.SentinelStrictMethods = false
 	}
-	return nil
 }
 
 // MintSandboxAgentStatusTokens fetches short-lived sandbox-agent tokens for
@@ -438,4 +448,34 @@ func (c *HTTPClient) CompleteSuspend(ctx context.Context, projectID, poolID stri
 		return fmt.Errorf("record successful suspend: status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func (c *HTTPClient) GetRuntimeIntent(ctx context.Context, projectID, poolID string, key ed25519.PrivateKey, sandboxID string, known int64) (sandboxconfig.PublishedSandboxRuntime, error) {
+	token, err := poolauth.CreateToken(key, poolauth.Claims{ProjectID: projectID, PoolID: poolID})
+	if err != nil {
+		return sandboxconfig.PublishedSandboxRuntime{}, err
+	}
+	query := url.Values{"sandboxId": {sandboxID}, "knownRevision": {strconv.FormatInt(known, 10)}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/pool-agent/"+url.PathEscape(poolID)+"/runtime-intent?"+query.Encode(), nil)
+	if err != nil {
+		return sandboxconfig.PublishedSandboxRuntime{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return sandboxconfig.PublishedSandboxRuntime{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusNotModified {
+		return sandboxconfig.PublishedSandboxRuntime{}, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return sandboxconfig.PublishedSandboxRuntime{}, fmt.Errorf("read managed skills: status %d", resp.StatusCode)
+	}
+	var snapshot sandboxconfig.PublishedSandboxRuntime
+	err = json.NewDecoder(io.LimitReader(resp.Body, 8*sandboxconfig.MaxSkillsBytes)).Decode(&snapshot)
+	if err == nil && snapshot.Revision != 0 {
+		err = snapshot.Validate()
+	}
+	return snapshot, err
 }

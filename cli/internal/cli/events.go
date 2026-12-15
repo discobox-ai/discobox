@@ -130,14 +130,21 @@ type sandboxEventData struct {
 	// Name is what the discobox is called, as "discobox ls" names it
 	// without its program's msg; Handle is the handle it was created with
 	// (ADR 26-12-01-572).
-	Name         string               `json:"name,omitempty"`
-	Handle       string               `json:"handle,omitempty"`
-	At           *time.Time           `json:"at,omitempty"`
-	DesiredState string               `json:"desiredState,omitempty"`
-	State        string               `json:"state,omitempty"`
-	RuntimeState string               `json:"runtimeState,omitempty"`
-	ErrorMessage *string              `json:"errorMessage,omitempty"`
-	Program      *sandboxEventProgram `json:"program,omitempty"`
+	Name          string               `json:"name,omitempty"`
+	Handle        string               `json:"handle,omitempty"`
+	At            *time.Time           `json:"at,omitempty"`
+	CreatedAt     *time.Time           `json:"createdAt,omitempty"`
+	HarnessConfig json.RawMessage      `json:"harnessConfig,omitempty"`
+	Pool          json.RawMessage      `json:"pool,omitempty"`
+	Config        json.RawMessage      `json:"config,omitempty"`
+	Meta          json.RawMessage      `json:"meta,omitempty"`
+	OriginKey     *string              `json:"originKey,omitempty"`
+	Origin        json.RawMessage      `json:"origin,omitempty"`
+	DesiredState  string               `json:"desiredState,omitempty"`
+	State         string               `json:"state,omitempty"`
+	RuntimeState  string               `json:"runtimeState,omitempty"`
+	ErrorMessage  *string              `json:"errorMessage,omitempty"`
+	Program       *sandboxEventProgram `json:"program,omitempty"`
 	// DisplayState, Tags and CreatedBySandboxID are ADR 26-11-01-560 §2's.
 	DisplayState       string            `json:"displayState,omitempty"`
 	Tags               map[string]string `json:"tags,omitempty"`
@@ -329,7 +336,7 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 	body := &idleReader{r: resp.Body, idle: time.Duration(sandboxEventsIdle.Load())}
 	body.timer = time.AfterFunc(body.idle, func() { cancel(errSandboxEventsIdle) })
 	defer body.timer.Stop()
-	err = sse.Read(body, onField, func(id, event, data string) error {
+	err = sse.Read(body, 1<<20, onField, func(id, event, data string) error {
 		decoded := sandboxEvent{ID: id, Event: event}
 		if data != "" {
 			if err := json.Unmarshal([]byte(data), &decoded.Data); err != nil {

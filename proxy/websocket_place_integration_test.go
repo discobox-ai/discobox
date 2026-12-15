@@ -388,8 +388,8 @@ func upgradeWS(t *testing.T, conn net.Conn, target, authority, header string) *w
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A 101's body is the connection, read through reader; a refusal's is
-	// read by no test.
+	// A 101's body is empty; the connection is read through reader. A
+	// refusal's body is read by no test.
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	return &wsClient{conn: conn, reader: reader, resp: resp}
 }

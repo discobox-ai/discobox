@@ -92,7 +92,7 @@ It is for a process that started before a binding — a harness's tool shell
 inherits the environment the harness was launched with, never a later one —
 to take the credential up: `eval "$(discobox-access env)"`. It never carries a
 value; in Discobox each one is the credential's sentinel, which only that
-sandbox's egress exchanges. A credential whose value a person handed over in a
+sandbox's egress exchanges. A credential whose value was handed over in a
 file is its variable and the file's path. One handed over in its variable is
 never its variable, which a process started before it arrived cannot have;
 it is `VAR_FILE` and the path of the file holding the value, unless a
@@ -122,10 +122,14 @@ GET /v1/credentials
 `hosts` the hosts of the routes it may be sent on, and `expiresAt` when the approval lapses; absent,
 it does not expire on its own. A credential with `purpose` `delegate` is one
 the caller may give the sandboxes it creates, and is not delivered to the
-caller itself, so it has no `envVar`. `raw` (`env` or `file`) says a person
-handed over the value itself in `envVar`, or the path of a file holding it,
-rather than a placeholder; no request asks for that, it is the approver's choice
+caller itself, so it has no `envVar`. `raw` (`env` or `file`) says the
+approver handed over the value itself in `envVar`, or the path of a file
+holding it, rather than a placeholder; no request asks for that, it is the
+approver's choice
 ([ADR 26-10-27-840](adr/26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)).
+In Discobox that approver is a person, or the sandbox that leads the caller,
+only under a delegation a person let pass the value on raw
+([ADR 26-12-09-907](adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-under-a-delegation-that-passes-it-on-raw.md)).
 For `raw` `env`, `fileVar` is the variable the environment read names the
 value's file in, for a process started before it arrived; absent, that read
 names none for it. A granted request's credential carries it too.
@@ -241,7 +245,7 @@ string
 ([ADR 26-10-27-880](adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §4):
 
 ```
-[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]
+[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
 ```
 
 - `METHODS`, optional: upper-case methods joined by commas (`GET`,
@@ -284,16 +288,17 @@ string
   body, and a route without one, `*` included, in no message. A message
   holding the credential anywhere else, or past 64 KiB, is not sent and the
   connection is closed.
-- `=blocked` at the end refuses every request the route matches, whatever
-  else the list allows. A list allows only what an open route matches, and
-  routes never rank against one another, so a more specific open route does
-  not reopen what a block refuses.
+Each required route list must positively cover every reading of the request
+and every place that carries the credential. A method-scoped route requires
+the effective methods, including applicable overrides, to be known. For
+example, a PR reader can use `GET api.github.com/repos/acme/web/pulls/**`.
+A role that creates PRs can add `POST api.github.com/repos/acme/web/pulls`,
+and keep merge authority in a separate credential.
 
-`api.github.com`, `*`, `GET api.github.com/repos/*/*/pulls/**`,
-`api.github.com/graphql graphql=mutation:createPullRequest` and
-`api.github.com/repos/*/*/pulls/*/merge=blocked` are all routes. In Discobox
-each host and route becomes a route of the binding asked for, which the
-approver may edit; a route that does not parse makes the ask `invalid`.
+Old policies with blocked routes must be rewritten before submission.
+Saved lists that contained a block now grant no destinations. An owner can
+replace an editable policy with reviewed routes. If a historical constraint
+keeps a credential unavailable, enroll a replacement credential.
 
 `policies` names credential policy files in place of routes and hosts
 ([ADR 26-10-30-584](adr/26-10-30-584-a-credential-policy-file-supplies-a-bindings-routes.md)),
@@ -568,3 +573,38 @@ request becomes a binding on the asking sandbox, and a sentinel in the
 variable asked for. See
 [`pool-agent/DESIGN.md`](../pool-agent/DESIGN.md) and
 [`sandbox-agent/DESIGN.md`](../sandbox-agent/DESIGN.md).
+
+### Upgrading existing installations
+
+Before starting the migrated control plane, stop the credential-serving
+proxy on every pool with existing credential holders. Keep delivery
+stopped until each pool is running the upgraded agent and proxy and the
+agent has rewritten its local policy snapshot. Confirm migration before
+restoring traffic, including on pools whose lists already used only allow
+routes. The new method matching applies to those lists too. The migrated
+control plane sends every credential holder its grants again once; to a pool
+whose agent has not declared the new method matching it sends them with POST
+taken out of every route that names its methods. A running older proxy can
+authorize cached credentials locally until that delivery reaches it.
+
+A pool rolls back onto the migrated database and its own snapshot. Keep the
+updated control plane when rolling back a pool, so it sends only constraints
+that the older matcher can enforce; it sends the rolled-back agent its grants
+again once the agent reports its older declarations. Rolling the control plane
+itself back onto the migrated database is not supported: an older control plane
+sends a converted refusal as a route naming no host, which the pool agent's API
+of every release refuses (a route there names at least one host), so the whole
+delivery to each box holding one fails and its credentials stop updating:
+revocations and rotations of its other bindings never arrive. To go back to an older
+control plane, roll the pools back to that release's agents before or together
+with it, then restore the pre-migration backup. The restored data holds
+`blocked` routes, which this release's pool agent refuses, so a pool still on
+this release's agent rejects the whole delivery to each box holding one.
+The restore discards every binding, approval and audit row written since the
+upgrade. After it, restart every box: nothing else resends the grants, because
+the older control plane has no scan of sentinel delivery and the older agents
+keep the snapshot this release wrote, in which a list that held a block refuses
+and a list stripped of POST stays stripped. A box that comes up marks its
+sentinel delivery again. Restoring a pre-migration backup under this release is
+a different case: keep credential delivery stopped until its policies have been
+converted again.

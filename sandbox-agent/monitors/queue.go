@@ -239,11 +239,7 @@ func (q *Queue) list(dir string) ([]Event, error) {
 }
 
 func readEvent(path string) (Event, error) {
-	var data []byte
-	err := sharedfile.Retry(func() (err error) {
-		data, err = os.ReadFile(path)
-		return err
-	}, 0)
+	data, err := sharedfile.ReadFile(path, 0)
 	if err != nil {
 		return Event{}, err
 	}

@@ -60,21 +60,19 @@ func TestOriginURLIsItsOwnRoute(t *testing.T) {
 	}
 }
 
-// The token must ride on the request header, not in the URL, which would land
-// it in the repository's remote config and in process listings.
-func TestAuthArgs(t *testing.T) {
-	args := AuthArgs("secret-token", []string{"push", "https://disco.example.com/x.git"})
+func TestAuthConfigKeepsBearerOutOfGitArguments(t *testing.T) {
+	destination := "https://disco.example.com/x.git"
+	args, env := AuthConfig("secret-token", destination, []string{"push", destination})
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "-c http.extraHeader=Authorization: Bearer secret-token") {
-		t.Fatalf("args = %v, want the token as an extraHeader config override", args)
+	if strings.Contains(joined, "secret-token") || !strings.Contains(joined, "--config-env=http."+destination+".extraHeader=DISCOBOX_GIT_AUTHORIZATION") {
+		t.Fatal("push must refer to a child environment variable for its authorization header")
 	}
-	if strings.Contains(args[len(args)-1], "secret-token") {
-		t.Fatalf("token leaked into the push URL: %v", args)
+	if env["DISCOBOX_GIT_AUTHORIZATION"] != "Authorization: Bearer secret-token" {
+		t.Fatal("the child environment did not carry the bearer")
 	}
-
-	plain := AuthArgs("  ", []string{"push", "url"})
-	if len(plain) != 2 {
-		t.Fatalf("args = %v, want no auth override without a token", plain)
+	plain, env := AuthConfig("  ", destination, []string{"push", "url"})
+	if len(plain) != 2 || env["DISCOBOX_GIT_AUTHORIZATION"] != "" {
+		t.Fatal("tokenless Git request inherited authorization config")
 	}
 }
 

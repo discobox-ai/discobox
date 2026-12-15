@@ -76,8 +76,9 @@ watcher — the server would not use it.
 
 When the change lives in an image or a bundle, check whether its inputs
 changed. The one image is the sandbox base image
-(`server/providers/dockerworker/sandbox-image`), which every sandbox and pool
-container runs; everything else — the agent, pool, platform and harness
+(`server/providers/dockerworker/sandbox-image`, plus the apt setup it runs,
+`scripts/ubuntu-apt`), which every sandbox and pool container runs; everything
+else — the agent, pool, platform and harness
 bundles — is `FROM scratch` and bakes in binaries from its own module and the
 root packages. `git diff --stat <from> <to> --` over its inputs. If
 none changed, the image is identical and there is nothing to wait for. If any

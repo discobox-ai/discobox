@@ -7,9 +7,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"gorm.io/gorm"
+
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
@@ -18,6 +23,14 @@ import (
 )
 
 func newTestService(t *testing.T) *resourcesecrets.Service {
+	t.Helper()
+	svc, _ := newTestServiceWithStore(t)
+	return svc
+}
+
+// newTestServiceWithStore is newTestService with the store it reads, for a
+// test that writes what the service only reads (a pool's plan report).
+func newTestServiceWithStore(t *testing.T) (*resourcesecrets.Service, *store.Store) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -41,7 +54,8 @@ func newTestService(t *testing.T) *resourcesecrets.Service {
 		t.Fatalf("create project: %v", err)
 	}
 
-	return resourcesecrets.NewService(store.New(db.Write, db.Read))
+	st := store.New(db.Write, db.Read)
+	return resourcesecrets.NewService(st, testMember(t, db.Write)), st
 }
 
 func testPrincipalContext() context.Context {
@@ -269,5 +283,202 @@ func TestOAuthWithoutRefreshMaterialIsRefused(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "refreshToken") || !strings.Contains(err.Error(), "store it as a token") {
 		t.Fatalf("error = %v, want it to say what is missing and what to do", err)
+	}
+}
+
+func TestSecretDisplayMetadata(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc := newTestService(t)
+	secret, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name:    "harness",
+		Type:    serverapi.CreateSecretBodyTypeToken,
+		Value:   serverapi.SecretValue{Token: serverapi.NewOptString("fixture-token")},
+		Account: serverapi.NewOptString("fixture-account"),
+		Plan:    serverapi.NewOptString("fixture-plan"),
+	})
+	if err != nil || secret.Account != "fixture-account" || secret.Plan != "fixture-plan" {
+		t.Fatalf("create did not return display metadata: %v", err)
+	}
+
+	asserted := auth.WithPrincipal(t.Context(), auth.Principal{
+		Type: auth.PrincipalTypeUser, UserID: "user-1", Issuer: "fixture-issuer",
+	})
+	hidden, err := svc.GetSecret(asserted, "project-1", secret.ID)
+	if err != nil || hidden.Account != "" || hidden.Plan != "" {
+		t.Fatalf("asserted user should receive a redacted secret: %v", err)
+	}
+	sandbox := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sb-1"})
+	for name, caller := range map[string]context.Context{"asserted user": asserted, "sandbox": sandbox} {
+		_, err := svc.UpdateSecret(caller, "project-1", secret.ID, services.UpdateSecretBody{Account: serverapi.NewOptNilString("someone-else")})
+		if !isStatus(err, http.StatusForbidden) {
+			t.Fatalf("%s setting account: err = %v, want 403", name, err)
+		}
+	}
+
+	renewed, err := svc.RefreshSecret(ctx, "project-1", secret.ID, services.RefreshSecretBody{
+		Value: "renewed-token",
+		Via:   serverapi.RefreshSecretBodyViaEntered,
+	})
+	if err != nil || renewed.Account != "fixture-account" || renewed.Plan != "fixture-plan" {
+		t.Fatalf("renewing the credential should keep its display metadata: %+v, %v", renewed, err)
+	}
+
+	var clearPlan serverapi.OptNilString
+	clearPlan.SetToNull()
+	updated, err := svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{Plan: clearPlan})
+	if err != nil || updated.Account != "fixture-account" || updated.Plan != "" {
+		t.Fatalf("metadata edit should preserve omitted account and clear null plan: %v", err)
+	}
+
+	updated, err = svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
+		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("renewed-token")}),
+	})
+	if err != nil || updated.Account != "fixture-account" {
+		t.Fatalf("handing back the stored value should keep its metadata: %+v, %v", updated, err)
+	}
+
+	updated, err = svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
+		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("replacement-token")}),
+	})
+	if err != nil || updated.Account != "" || updated.Plan != "" {
+		t.Fatalf("credential replacement should clear omitted metadata: %v", err)
+	}
+}
+
+// Account and plan can be an email or a login: everyone who lists the secret
+// but a person this server signed in gets them blank, and nobody else names
+// them in a create (ADR 26-11-19-219 §3).
+func TestAccountMetadataIsWithheldFromEveryoneButADirectUser(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newAgentCredentialService(t)
+	secret, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name:    "harness-login",
+		Type:    serverapi.CreateSecretBodyTypeToken,
+		Value:   serverapi.SecretValue{Token: serverapi.NewOptString("fixture-token")},
+		Account: serverapi.NewOptString("fixture-account"),
+		Plan:    serverapi.NewOptString("fixture-plan"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Delegated on the project, so the lead lists it too.
+	mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetProject, TargetID: "project-1", Delegate: true})
+
+	listed := func(caller context.Context) *model.Secret {
+		t.Helper()
+		secrets, err := svc.ListSecrets(caller, "project-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range secrets {
+			if secrets[i].ID == secret.ID {
+				return &secrets[i]
+			}
+		}
+		t.Fatalf("secrets = %+v; want %s listed", secrets, secret.ID)
+		return nil
+	}
+	if mine := listed(ctx); mine.Account != "fixture-account" || mine.Plan != "fixture-plan" {
+		t.Fatalf("the person's listing = %q, %q; want the account and plan", mine.Account, mine.Plan)
+	}
+	asserted := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1", Issuer: "fixture-issuer"})
+	pool := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: testPoolID})
+	for name, caller := range map[string]context.Context{"a discobox": asLead(), "a pool": pool, "an asserted user": asserted} {
+		if got := listed(caller); got.Account != "" || got.Plan != "" {
+			t.Fatalf("%s listed account %q, plan %q; want both withheld", name, got.Account, got.Plan)
+		}
+	}
+
+	for name, caller := range map[string]context.Context{"a discobox": asLead(), "an asserted user": asserted} {
+		_, err := svc.CreateSecret(caller, "project-1", services.CreateSecretBody{
+			Name:    "named-by-" + strings.ReplaceAll(name, " ", "-"),
+			Type:    serverapi.CreateSecretBodyTypeToken,
+			Value:   serverapi.SecretValue{Token: serverapi.NewOptString("fixture-token")},
+			Account: serverapi.NewOptString("someone-else"),
+		})
+		if !isStatus(err, http.StatusForbidden) {
+			t.Fatalf("%s creating a secret naming an account: err = %v, want 403", name, err)
+		}
+	}
+}
+
+// testMember is the service's server among those sharing db: alone, as one
+// test's server always is.
+func testMember(t *testing.T, db *gorm.DB) *cluster.Member {
+	t.Helper()
+	member, err := cluster.Join(context.Background(), db, cluster.Options{SingleNode: true})
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	t.Cleanup(member.Leave)
+	return member
+}
+
+func TestPlanUsageIsOnlyTheCurrentValues(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newTestServiceWithStore(t)
+	secret, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name:  "harness",
+		Type:  serverapi.CreateSecretBodyTypeToken,
+		Value: serverapi.SecretValue{Token: serverapi.NewOptString("first-login")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSandboxSecret(ctx, &model.SandboxSecret{ID: "assignment-1", ProjectID: "project-1", SandboxID: "sandbox-1",
+		SecretID: secret.ID, EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Sentinel: "sentinel-1"}); err != nil {
+		t.Fatal(err)
+	}
+	observe := func(at time.Time, utilization float64) {
+		t.Helper()
+		plan := modelusage.Plan{SecretID: secret.ID, ObservedAt: at, Windows: []modelusage.PlanWindow{{Name: "5h", Utilization: utilization}}}
+		if err := st.RecordSecretPlan(ctx, "project-1", "sandbox-1", plan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	served := func() (*model.SecretPlan, *model.SecretPlan) {
+		t.Helper()
+		got, err := svc.GetSecret(ctx, "project-1", secret.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := svc.ListSecrets(ctx, "project-1")
+		if err != nil || len(listed) != 1 {
+			t.Fatalf("list = %+v, %v", listed, err)
+		}
+		return got.PlanUsage, listed[0].PlanUsage
+	}
+
+	// Dated when the first login was written, and the update below waits for
+	// the clock to pass that: Windows' clock is coarse enough that the
+	// replacement could otherwise be stamped the same instant as this
+	// observation, which then still counts as the current value's.
+	first, err := svc.GetSecret(ctx, "project-1", secret.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstWritten := first.ValueWrittenAt()
+	observe(firstWritten, 0.9)
+	if got, listed := served(); got == nil || listed == nil || got.Windows[0].Utilization != 0.9 {
+		t.Fatalf("plan usage = %+v / %+v, want the first login's windows", got, listed)
+	}
+
+	// Another login's value: the windows the first one reported describe an
+	// account this secret no longer holds, even as a pool sends them again.
+	for !time.Now().After(firstWritten) {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
+		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("second-login")}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, listed := served(); got != nil || listed != nil {
+		t.Fatalf("plan usage = %+v / %+v, want none once the value is replaced", got, listed)
+	}
+
+	observe(time.Now().Add(time.Second), 0.1)
+	if got, listed := served(); got == nil || listed == nil || listed.Windows[0].Utilization != 0.1 {
+		t.Fatalf("plan usage = %+v / %+v, want the second login's windows", got, listed)
 	}
 }

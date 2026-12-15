@@ -28,6 +28,7 @@ func TestSandboxServiceProxyForwardsEveryRoute(t *testing.T) {
 		{"restart", http.MethodPost, "/services/api/restart", "/api/projects/project-1/sandboxes/sandbox-1/services/api/restart", ScopeExecWrite},
 		{"reprovision", http.MethodPost, "/reprovision", "/api/projects/project-1/sandboxes/sandbox-1/reprovision", ScopeExecWrite},
 		{"a service named reprovision", http.MethodGet, "/services/reprovision", "/api/projects/project-1/sandboxes/sandbox-1/services/reprovision", ScopeExecRead},
+		{"provisioning log", http.MethodGet, "/provision/logs?item=core&follow=true", "/api/projects/project-1/sandboxes/sandbox-1/provision/logs", ScopeExecRead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, sign := newServiceProxyRouter(t, tc.want)
@@ -58,6 +59,7 @@ func TestSandboxServiceProxyRequiresExecScopes(t *testing.T) {
 		{"list without exec:read", http.MethodGet, "/services", ScopeSandboxHTTP},
 		{"start with only exec:read", http.MethodPost, "/services/api/start", ScopeExecRead},
 		{"reprovision with only exec:read", http.MethodPost, "/reprovision", ScopeExecRead},
+		{"provisioning log without exec:read", http.MethodGet, "/provision/logs", ScopeSandboxHTTP},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, sign := newServiceProxyRouter(t, "")

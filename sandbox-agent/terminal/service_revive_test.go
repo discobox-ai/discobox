@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,9 +220,10 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if !ok {
 		t.Fatal("no primary after first ensure")
 	}
-	if got := harnessArgv(units.starts[0].StartupCommand); len(got) != 2 || got[1] != "build the thing" {
-		t.Fatalf("first startupCommand = %v, want the initial prompt", got)
+	if got := harnessArgv(units.starts[0].StartupCommand); !slices.Equal(got, []string{"codex"}) {
+		t.Fatalf("first startupCommand = %v, want the run command with nothing after it", got)
 	}
+	assertPromptFile(t, units.envs[0][PromptFileEnv], "build the thing")
 	// A live primary makes EnsurePrimary a no-op.
 	if err := svc.EnsurePrimary(context.Background(), nil); err != nil {
 		t.Fatalf("ensure with live primary: %v", err)

@@ -1,13 +1,14 @@
 # 26-11-19-075 — A box's name never holds what its program is doing, and its handle is called a handle
 
-- **Status**: Proposed (§5's window for the event's `name` dropped, and the event's `name` made the box's name, by [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md))
+- **Status**: Accepted (§5's window for the event's `name` dropped, and the event's `name` made the box's name, by [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md); §1, the handle's rename, and §5's window for `config.name`, not yet implemented: their migration and rollback are [#2241](https://github.com/discobox-ai/discobox/issues/2241)'s)
 - **Date**: 2026-11-19
+  Accepted by the owner by merging #1494, 2026-11-20
 - **Issue**: [#1462](https://github.com/discobox-ai/discobox/issues/1462)
-- **Would supersede**:
+- **Supersedes**, in part:
   [26-10-31-618](26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)
   §1's `title: msg` in `displayName`, and §3, which resolves an argument
   against it: the msg moves to its own field (§§2–3 here).
-- **Would amend**:
+- **Amends**:
   [26-10-12-026](26-10-12-026-a-sandboxs-name-is-meta-and-renaming-it-is-a-meta-write.md)
   §3 and
   [26-11-16-207](26-11-16-207-a-box-is-named-at-creation-by-seeding-its-meta-name.md):
@@ -123,15 +124,23 @@ dialog prefills `name`. The console reads `name` instead of rebuilding it,
 and keeps only the newer-than-the-poll override from the pane's own title
 and stream (618 §1).
 
-### 5. Old clients keep working through a deprecation window
+### 5. Old clients' requests keep working through a deprecation window
 
 The server keeps sending `displayName` (`name: activity`, as now) and
 `config.name` (the handle) beside the new fields. It accepts `config.name`
 on create and update as the handle when `config.handle` is absent, and
 refuses a body that sets both to different values. CLIs generated before
-this change require `displayName` in the schema and send `config.name`,
-so these stay until the oldest CLI the server supports no longer does. The
-event keeps `name` beside `handle` for the same window.
+this change send `config.name`, so it stays accepted until the oldest CLI
+the server supports no longer does. The event keeps `name` beside `handle`
+for the same window.
+
+`displayName` does not keep an older discobox CLI reading sandboxes: response
+decoding is strict (ADR 0118), so a CLI generated before `name` and
+`activity` refuses a sandbox carrying them before it reads `displayName`.
+That break is accepted, as for any response field added under ADR 0118: an
+older CLI is upgraded to read a newer server. `displayName` is kept for
+readers of the joined form that decode leniently, such as scripts. (Amended
+before anything shipped against it, with #2122, by the owner.)
 
 ## Alternatives rejected
 

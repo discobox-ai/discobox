@@ -27,6 +27,9 @@ func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool
 	}
 	fmt.Fprintf(w, "Started from: %s", terminalSafe(started))
 	from, _ := sandbox.Runtime.StartedFrom.Get()
+	if reason := from.Reason.Or(""); reason != "" {
+		fmt.Fprintf(w, "\nWhy:          %s", terminalSafe(reason))
+	}
 	if from.From != "snapshot" {
 		return
 	}
@@ -68,6 +71,12 @@ func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, isDefault bool, now
 	// one place the console names it whole (ADR 26-12-02-200 §5).
 	if restart, ok := pool.LastRestart.Get(); ok {
 		if _, err := fmt.Fprintf(w, "Last restart: %s\n", formatPoolRestart(restart, now)); err != nil {
+			return err
+		}
+	}
+	// Its box not taking what moved in it, run whole (ADR 26-12-08-241 §2).
+	if failure, ok := pool.ApplyFailure.Get(); ok {
+		if _, err := fmt.Fprintf(w, "Apply failing: %s\n", formatPoolApplyFailure(failure, now)); err != nil {
 			return err
 		}
 	}

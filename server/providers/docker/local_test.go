@@ -70,6 +70,44 @@ func TestLocalDriverPoolAgentClientReportsContainerState(t *testing.T) {
 	}
 }
 
+// The control-plane channel is dialed on a lease to an agent its healthcheck
+// does not pass yet: the agent answers that check only once the server has
+// opened the channel, so a lease refused while the check is starting is
+// never handed out, and every new pool container turned unhealthy and was
+// repaired just as its agent came up (#2265). A container that is not running
+// publishes nothing, and is refused as for any lease.
+func TestLocalDriverPoolAgentChannelClientReachesAStartingAgent(t *testing.T) {
+	port, ok := network.PortFrom(defaultAgentPort, network.TCP)
+	if !ok {
+		t.Fatal("invalid agent port")
+	}
+	published := network.PortMap{port: []network.PortBinding{{HostPort: "43210"}}}
+	for _, health := range []container.HealthStatus{container.Starting, container.Unhealthy, container.Healthy} {
+		t.Run(string(health), func(t *testing.T) {
+			driver := fakeDaemonDriver(t, container.InspectResponse{
+				ID:              "abc",
+				State:           &container.State{Status: container.StateRunning, Running: true, Health: &container.Health{Status: health}},
+				NetworkSettings: &container.NetworkSettings{Ports: published},
+			})
+			lease, err := driver.AcquirePoolAgentChannelClient(t.Context(), "pool-1")
+			if err != nil {
+				t.Fatalf("AcquirePoolAgentChannelClient: %v", err)
+			}
+			defer lease.Release()
+			if lease.BaseURL != "http://127.0.0.1:43210" {
+				t.Fatalf("lease base URL = %q, want the published agent port", lease.BaseURL)
+			}
+		})
+	}
+	t.Run("exited", func(t *testing.T) {
+		driver := fakeDaemonDriver(t, container.InspectResponse{ID: "abc", State: &container.State{Status: container.StateExited}})
+		_, err := driver.AcquirePoolAgentChannelClient(t.Context(), "pool-1")
+		if want := `pool "pool-1": pool agent is not reachable: container abc is exited`; err == nil || err.Error() != want || !errors.Is(err, sandbox.ErrPoolNotReachable) {
+			t.Fatalf("AcquirePoolAgentChannelClient error = %v, want %q, not reachable", err, want)
+		}
+	})
+}
+
 // fakeDaemonDriver is a local driver whose daemon answers every container
 // inspect with inspect.
 func fakeDaemonDriver(t *testing.T, inspect container.InspectResponse) *LocalDriver {

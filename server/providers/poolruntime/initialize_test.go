@@ -44,7 +44,7 @@ func TestInitializeMarksEveryPoolPastAFailedMark(t *testing.T) {
 			"pool-2": storeErr,
 		},
 	}
-	provider := New(&testRuntimeProvider{}, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(&testRuntimeProvider{}, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	instance := &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}
 
 	err := provider.Initialize(context.Background(), instance)

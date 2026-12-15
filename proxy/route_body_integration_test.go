@@ -21,7 +21,8 @@ import (
 )
 
 // routeResolver authorizes a request the way the pool's resolver does: held
-// to route lists by secretroute.Decide, over the body the proxy hands it. It
+// to route lists by secretroute.Decide (which the pool's resolver reaches
+// through secretroute.DecideGrants), over the body the proxy hands it. It
 // hands out the next of values on every resolve, so a retry has a new one.
 type routeResolver struct {
 	noGatewayHeaders
@@ -392,7 +393,7 @@ func TestHTTPProxyHoldsAMethodOverrideToItsRoutes(t *testing.T) {
 	const sentinel = "sk-SENTINELVALUE000000000000000000000000000"
 	const realValue = "sk-REALSECRETVALUE0000000000000000000000000"
 	var lists []secretroute.Route
-	for _, text := range []string{"api.x.test/**", "DELETE api.x.test/repos/a=blocked"} {
+	for _, text := range []string{"POST api.x.test/repos/a"} {
 		route, err := secretroute.Parse(text)
 		if err != nil {
 			t.Fatal(err)
@@ -411,6 +412,7 @@ func TestHTTPProxyHoldsAMethodOverrideToItsRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+sentinel)
+		req.Header.Set("Content-Type", "application/json")
 		if override != "" {
 			req.Header.Set("X-HTTP-Method-Override", override)
 		}

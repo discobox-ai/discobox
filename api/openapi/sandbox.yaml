@@ -13,13 +13,8 @@ components:
             type: string
         CreateSandboxExecRequest:
             additionalProperties: false
-            description: Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or harnessId (with optional args) to run a harness in terminal mode.
+            description: Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or harnessId (with an optional prompt) to run a harness in terminal mode.
             properties:
-                args:
-                    description: Additional command arguments appended to the resolved harness command in terminal mode.
-                    items:
-                        type: string
-                    type: array
                 cols:
                     description: Initial PTY columns when a PTY is allocated.
                     maximum: 65535
@@ -43,6 +38,9 @@ components:
                         type: string
                     description: Caller-supplied metadata to associate with the exec.
                     type: object
+                prompt:
+                    description: The prompt the harness starts on, in terminal mode, as its first message. The terminal takes nothing else after its harness command; run a command with arguments as a plain exec instead. Mutually exclusive with command and shell.
+                    type: string
                 rows:
                     description: Initial PTY rows when a PTY is allocated.
                     maximum: 65535
@@ -865,6 +863,10 @@ components:
                 async:
                     description: Whether the feature is provisioned in the background, after the sandbox is ready.
                     type: boolean
+                endedAt:
+                    description: When the feature became ready or failed in the run named by run. A done feature keeps its times until a later run provisions it again.
+                    format: date-time
+                    type: string
                 error:
                     description: Why the feature failed.
                     type: string
@@ -883,6 +885,13 @@ components:
                 reason:
                     description: Why the feature is off.
                     type: string
+                run:
+                    description: The provisioning run startedAt and endedAt belong to.
+                    type: integer
+                startedAt:
+                    description: When the feature's first step started in the run named by run. Absent while it is pending or off, and for a feature that run found ready.
+                    format: date-time
+                    type: string
                 state:
                     description: pending, provisioning, ready, failed, or off - the project turned it off, and it is not to be installed by hand.
                     enum:
@@ -894,6 +903,10 @@ components:
                     type: string
                 step:
                     description: The step being applied now.
+                    type: string
+                stepStartedAt:
+                    description: When the step named by step started. Absent when no step is being applied.
+                    format: date-time
                     type: string
                 version:
                     description: The version the adopted copy reported.
@@ -964,6 +977,13 @@ components:
                     type: boolean
                 retry:
                     $ref: '#/components/schemas/SandboxAgentProvisionRetry'
+                run:
+                    description: The number of the provisioning run this reports. Every line the run writes to a feature's log carries it. Absent from a sandbox that numbers none.
+                    type: integer
+                runStartedAt:
+                    description: When that run started.
+                    format: date-time
+                    type: string
                 state:
                     description: pending - not started; provisioning - a feature is still being provisioned; ready - every feature is; failed - all are done, and one failed or readiness did.
                     enum:
@@ -1099,6 +1119,11 @@ components:
         SandboxAgentStatusResponse:
             additionalProperties: false
             properties:
+                appliedSourceResets:
+                    additionalProperties:
+                        format: int64
+                        type: integer
+                    type: object
                 autostop:
                     $ref: '#/components/schemas/SandboxAgentAutostopStatus'
                     description: The sandbox's idle-stop policy. Absent while the policy is not running.
@@ -1106,6 +1131,14 @@ components:
                     type: string
                 harnessConfigState:
                     type: string
+                installedSkillNames:
+                    items:
+                        type: string
+                    type: array
+                managedSkillsRevision:
+                    description: The installed managed skills revision. Zero means no installation yet.
+                    format: int64
+                    type: integer
                 meta:
                     $ref: '#/components/schemas/SandboxMeta'
                     description: The sandbox's name, description and tags, read from ~/.discobox/meta.json in the sandbox user's home, which is their system of record. Empty when there is no such file. Absent when the file could not be read or is not valid, in which case metaError says why.
@@ -1779,6 +1812,19 @@ components:
                 - symlink
                 - other
             type: string
+        SandboxManagedSkillsSnapshot:
+            additionalProperties: false
+            properties:
+                revision:
+                    format: int64
+                    type: integer
+                skills:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSkill'
+                    type: object
+            required:
+                - revision
+            type: object
         SandboxMeta:
             additionalProperties: false
             description: A sandbox's name, description and tags, as the file inside it that holds them says. Each is optional, and an absent one is unset.
@@ -1787,7 +1833,7 @@ components:
                     description: What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing shows the first.
                     type: string
                 name:
-                    description: What a person or the agent calls the sandbox, on one line. When set it is the title of the sandbox's displayName, in place of the title its harness set, and the program's msg follows it. It identifies nothing, and two sandboxes may share one.
+                    description: What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
                     type: string
                 tags:
                     additionalProperties:
@@ -1801,6 +1847,8 @@ components:
             properties:
                 agent:
                     $ref: '#/components/schemas/SandboxRuntimeConfigAgent'
+                managedSkills:
+                    $ref: '#/components/schemas/SandboxManagedSkillsSnapshot'
                 proxy:
                     $ref: '#/components/schemas/SandboxRuntimeConfigProxy'
                     description: Material for the sandbox's hop to its pool. Absent when it has none.
@@ -1825,6 +1873,10 @@ components:
                     additionalProperties:
                         $ref: '#/components/schemas/SandboxSecretMetadata'
                     description: Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a sandbox whose status advertised secretMetadata, because an older agent refuses the whole document over a field it does not know.
+                    type: object
+                sourceResets:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSourceReset'
                     type: object
                 sources:
                     items:
@@ -2057,6 +2109,39 @@ components:
             required:
                 - services
             type: object
+        SandboxSkill:
+            additionalProperties: false
+            description: One skill, by content. Its name is its key, one directory with no slash that does not start with a dot.
+            properties:
+                files:
+                    description: The skill's files other than its SKILL.md.
+                    items:
+                        $ref: '#/components/schemas/SandboxSkillFile'
+                    type: array
+                skill:
+                    description: The skill's SKILL.md.
+                    type: string
+            required:
+                - skill
+            type: object
+        SandboxSkillFile:
+            additionalProperties: false
+            description: One file of a skill.
+            properties:
+                content:
+                    description: The file's bytes.
+                    format: byte
+                    type: string
+                executable:
+                    description: Whether the file is installed executable, as a skill's helper script must be.
+                    type: boolean
+                path:
+                    description: Path inside the skill's directory, slash-separated, clean, and relative; never SKILL.md, which is the skill's own text.
+                    type: string
+            required:
+                - path
+                - content
+            type: object
         SandboxSourceProjectLayer:
             additionalProperties: false
             description: A materialized source's project layer, its settings file in its working tree (.discobox/settings.json, or .discobox/project.json in a repository without one), as the sandbox read it.
@@ -2072,6 +2157,18 @@ components:
                     type: string
             required:
                 - slug
+                - commit
+            type: object
+        SandboxSourceReset:
+            additionalProperties: false
+            properties:
+                commit:
+                    type: string
+                revision:
+                    format: int64
+                    type: integer
+            required:
+                - revision
                 - commit
             type: object
         SandboxSourceStates:
@@ -3969,6 +4066,75 @@ paths:
             summary: Change the name, description or tags in the sandbox's meta file.
             tags:
                 - Sandbox Meta
+    /api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs:
+        get:
+            description: |-
+                Streams the sandbox's provisioning log as server-sent events, every item's or the named items', their lines merged in time order. The first event is a status event, the sandbox's provisioning as it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log - item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote itself (where a run or a step starts, and how a step ended); and text. A line written before the sandbox stamped its logs has only item and text. Without follow the stream ends once the lines asked for are sent. With follow it stays open, sending each new line as it is written and a status event each time the provisioning changes, until the client leaves; it does not end when provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
+
+                The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox, the values of URL query and fragment parameters named like a credential (token, sig, signature, key, secret, password, auth, and their common spellings), a URL's password, and a user name long enough to be a token given in a password's place are replaced with REDACTED. That is best effort: a credential printed any other way is served as it was, so the log is not safe to share.
+
+                It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is not running, which this never starts: starting it would begin a new run. Its last reported provisioning is in its status.
+            operationId: stream-sandbox-provision-logs
+            parameters:
+                - description: Project that owns the sandbox.
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - description: Sandbox resource ID.
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+                - description: An item to read, the name of a feature the sandbox provisions. Repeat it to read several. None reads every item, and when following, each item the sandbox comes to provision.
+                  explode: true
+                  in: query
+                  name: item
+                  required: false
+                  schema:
+                    items:
+                        type: string
+                    type: array
+                - description: How many lines to send from the end of what is selected, before following, at most 10000. 0 sends every line kept.
+                  in: query
+                  name: tail
+                  required: false
+                  schema:
+                    default: 200
+                    maximum: 10000
+                    minimum: 0
+                    type: integer
+                - description: Only the lines of this provisioning run. Without it, every run the sandbox kept.
+                  in: query
+                  name: run
+                  required: false
+                  schema:
+                    minimum: 1
+                    type: integer
+                - description: Keep the stream open and send new lines and status as they come.
+                  in: query
+                  name: follow
+                  required: false
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    content:
+                        text/event-stream:
+                            schema:
+                                type: string
+                    description: Server-sent status and log line events.
+                default:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: Error response.
+            summary: Stream a sandbox's provisioning log.
+            tags:
+                - Sandbox Status
     /api/projects/{projectId}/sandboxes/{sandboxId}/reprovision:
         post:
             description: Runs the sandbox's provisioning again for every feature that failed, and the features that failed because they require one, in the running sandbox. Nothing else about the sandbox changes - no rebuild, no new container or machine, no restart of it or of anything running in it - and a feature that is ready or off runs nothing. A failed feature the sandbox waits for before it launches anything makes it wait again, so a terminal launched meanwhile waits for the outcome. The run goes on whether or not the caller stays; follow it in the sandbox's reported provisioning, where each feature it runs moves to provisioning and then to ready, or to failed with its new error. When nothing failed, nothing runs. When a run is already in progress, this joins it. Conflicts when the sandbox is not running, which this never starts (its next start provisions anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure of the sandbox itself.

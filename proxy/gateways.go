@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elazarl/goproxy"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/discobox-ai/discobox/proxy/gateway"
@@ -114,8 +113,9 @@ type appliedGateway struct {
 
 // outbound is the request as the gateway sends it on: the forwarded URL with
 // req's query, the target's Host, and the route's header changes in the order
-// Gateway API applies them. The query is req's, not the one the route was
-// matched with, because the swap writes a credential into it after the match.
+// gateway.HeaderModifier documents. The query is req's, not the one the route
+// was matched with, because the swap writes a credential into it after the
+// match.
 func (g *appliedGateway) outbound(req *http.Request) *http.Request {
 	out := req.Clone(req.Context())
 	forwarded := *g.forwarded
@@ -248,8 +248,9 @@ func (h *httpProxy) resolveGateway(req *http.Request, meta *requestMeta, client 
 // refuseGateway answers a request a gateway could not forward, and records it
 // as blocked.
 func (h *httpProxy) refuseGateway(req *http.Request, meta *requestMeta, client clientIdentity, status int, reason string) *http.Response {
+	resp := refusalResponse(req, status, "blocked by proxy: "+reason)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:              meta.ctx,
 		Time:                 time.Now().UTC(),
@@ -259,7 +260,7 @@ func (h *httpProxy) refuseGateway(req *http.Request, meta *requestMeta, client c
 		Method:               req.Method,
 		URL:                  meta.url(req),
 		Host:                 req.Host,
-		Status:               status,
+		Status:               resp.StatusCode,
 		Blocked:              true,
 		BlockedReason:        reason,
 		AppliedRuleID:        meta.appliedRuleID,
@@ -272,5 +273,5 @@ func (h *httpProxy) refuseGateway(req *http.Request, meta *requestMeta, client c
 		RequestHeaders:       req.Header,
 	})
 	meta.span.End()
-	return goproxy.NewResponse(req, goproxy.ContentTypeText, status, "blocked by proxy: "+reason+"\n")
+	return resp
 }

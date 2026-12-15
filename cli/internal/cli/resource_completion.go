@@ -128,7 +128,7 @@ func (a *App) completeSandboxScopedResource(cmd *cobra.Command, args []string, t
 }
 
 func (a *App) listSandboxCompletions(ctx context.Context, client *apiclientgen.Client, projectID string) ([]string, error) {
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID})
+	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return nil, err
 	}

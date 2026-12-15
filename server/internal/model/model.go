@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
@@ -384,6 +385,10 @@ type HarnessConfig struct {
 	// config snapshotted before the field — and an empty list a harness that
 	// publishes no hook, so the JSON tag keeps both: no omitempty.
 	HookEvents []HarnessHookEvent `gorm:"column:hook_events;type:text;serializer:json" json:"hookEvents" doc:"Hook events the registered bundle declares it publishes, snapshotted from its label."`
+	// ImageUsageRoutes are where the bundle declares its model traffic
+	// carries a provider's usage (ADR 26-12-01-953 §3), normalized: the pool
+	// proxy reads each box's tokens on them.
+	ImageUsageRoutes []modelusage.Route `gorm:"column:image_usage_routes;type:text;serializer:json" json:"imageUsageRoutes,omitempty" doc:"Routes on which the registered bundle's model traffic carries a provider's token usage, snapshotted from its label."`
 	// Egress is the harness level a person set (ADR 26-10-01-032). It is kept
 	// apart from ImageEgressHosts so registering a new bundle replaces what the
 	// bundle declares and leaves what a person chose alone.
@@ -426,6 +431,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
 	a.Presentation = parent.Presentation
 	a.HookEvents = parent.HookEvents
+	a.ImageUsageRoutes = parent.ImageUsageRoutes
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -768,6 +774,14 @@ const (
 	PoolHostKeySentinel = "sentinel"
 )
 
+// PoolHostMemoryPressure is the server's machine critically short of memory
+// while a pool's VM runs on it (ADR 26-12-02-595): the latest figures, and
+// since when.
+type PoolHostMemoryPressure struct {
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+}
+
 // Pool is the user-visible sharing boundary sandboxes are scheduled into,
 // and its own runtime host (ADR-0006).
 //
@@ -847,6 +861,12 @@ type Pool struct {
 	// agent has not declared it is sent the bare set: its decoder refuses a
 	// field it does not know.
 	PoolSyncListAge bool `gorm:"column:pool_sync_list_age;not null;default:false" json:"-"`
+	// UsageRoutes is whether the pool's agent takes a sandbox's usage routes
+	// and its proxy reads each model response's tokens on them (ADR
+	// 26-12-01-953 §3), declared on every status report. A pool whose agent
+	// has not declared it is sent none: its decoder refuses a field it does
+	// not know.
+	UsageRoutes bool `gorm:"column:usage_routes;not null;default:false" json:"-"`
 	// SentinelWebSocket is whether the pool's agent takes a sentinel route's
 	// WebSocket block and its proxy swaps a sentinel at the message places it
 	// names (ADR 26-11-06-442), declared on every status report. A pool whose
@@ -869,6 +889,8 @@ type Pool struct {
 	// has not declared it is sent grants without them: its decoder refuses a
 	// field it does not know.
 	SentinelGrantMarks bool `gorm:"column:sentinel_grant_marks;not null;default:false" json:"-"`
+	// SentinelStrictMethods reports support for readable POST overrides.
+	SentinelStrictMethods bool `gorm:"column:sentinel_strict_methods;not null;default:false" json:"-"`
 	// WakeStarts is whether the pool's agent takes a scheduled wake's start
 	// with the wake's time (wakeAt) and tells the sandbox it boots or thaws
 	// which wake the start was for (ADR 26-12-05-903 §1), declared on every
@@ -926,10 +948,23 @@ type Pool struct {
 	// run in (ADR 26-12-02-200 §2), written by the pool reconciler through
 	// Store.RecordPoolRestart alone. The next such repair replaces it and
 	// nothing else clears it: it is history, not the pool's state.
-	LastRestart       *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
-	ResourceLifecycle `gorm:"embedded"`
-	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
-	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
+	LastRestart *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
+	// ApplyFailure is the run of reconcile passes that kept the pool's box
+	// as it was because what moved in it did not apply (ADR 26-12-08-241
+	// §1), written by the pool reconciler alone, with the write its pass
+	// ends with. A pass that settles without keeping the box clears it.
+	ApplyFailure *PoolApplyFailure `gorm:"column:apply_failure;type:text;serializer:json" json:"applyFailure,omitempty" doc:"The in-place update of the pool's box that has failed on every reconcile since it began: the pool keeps running what it last provisioned. Absent once one applies."`
+	// HostMemoryPressure is the server's own machine being critically short
+	// of memory, on a pool whose provider runs its VM on that machine
+	// (ADR 26-12-02-595 §2). The server's host memory watch is its only
+	// writer (store.RecordHostMemoryPressure). The writers that save the
+	// whole row (EnrollPool, UpdatePoolStatus) read it under a row lock in
+	// the same transaction, as they do for every other telemetry column, so
+	// they write back what is there. Nil is no warning.
+	HostMemoryPressure *PoolHostMemoryPressure `gorm:"column:host_memory_pressure;type:text;serializer:json" json:"hostMemoryPressure,omitempty" doc:"The machine running the pool's VM, which is the server's own, is critically short of memory. Absent when it is not, and on a pool whose VM runs elsewhere."`
+	ResourceLifecycle  `gorm:"embedded"`
+	RegisteredAt       *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
+	LastSeenAt         *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
 
 	// PoolMachineAskedSize is AskedPoolMachineSize, on the pool's read alone
 	// and only where its provider declares the pool-machine size fields, so
@@ -968,6 +1003,35 @@ type PoolRestart struct {
 	// or suspended when it began.
 	SandboxIDs []string `json:"sandboxIds" doc:"The discoboxes the restart stopped"`
 }
+
+// PoolApplyFailure is a run of reconcile passes that each kept the pool's
+// box as it was, because what moved in it (its bundles, its placement, its
+// builder's routing) did not apply (ADR 26-12-08-241 §1).
+type PoolApplyFailure struct {
+	// Since is when the first pass of the run kept the box.
+	Since time.Time `json:"since" doc:"When the first reconcile that kept the pool's box began failing" format:"date-time"`
+	// Failures is how many passes in a row kept it.
+	Failures int `json:"failures" doc:"How many reconciles in a row kept the pool's box"`
+	// Reason is the latest pass's, as its provider reported it, bounded
+	// (PoolApplyFailureReasonMax).
+	Reason string `json:"reason" doc:"Why the latest reconcile kept the pool's box"`
+	// HostSince is, while the latest pass's failure is the host's own (its
+	// filesystem refused the box's own tree, sandbox.ErrPoolHostFilesystem),
+	// when the passes began failing so: the first of the run's latest
+	// stretch of such passes. Nil while the latest is not the host's. A
+	// host failure (Pool.HostFailure) is measured from it, never from Since:
+	// a run that failed otherwise for a day and then on the host has not
+	// failed on the host for a day (ADR 26-12-08-241 §4).
+	HostSince *time.Time `json:"hostSince,omitempty" doc:"While the latest failure is the pool host's own (a filesystem in its box refused the box's own files), since when the failures have been. Such a pool is repaired."`
+	// RepairedAt is when the reconciler last repaired the pool while the
+	// run stood. A host failure's repair bound runs from it, so repairs over
+	// one come no closer than the bound (§4).
+	RepairedAt *time.Time `json:"repairedAt,omitempty" doc:"When the pool was last repaired while this failure stood" format:"date-time"`
+}
+
+// PoolApplyFailureReasonMax bounds a PoolApplyFailure's reason, in bytes: a
+// failed apply's error carries the tail of what its command wrote.
+const PoolApplyFailureReasonMax = 2000
 
 // SandboxPoolRestart is a pool restart that stopped this sandbox
 // (ADR 26-12-02-200 §3, as amended): the pool's record's at, and as reason
@@ -1409,6 +1473,15 @@ type Sandbox struct {
 	PowerDown               *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
 	TeardownError           *string           `gorm:"column:teardown_error;type:text" json:"-"`
 	TeardownErrorGeneration int64             `gorm:"column:teardown_error_generation;not null;default:0" json:"-"`
+	// PoolWaitSince is when the create of PoolWaitGeneration first found its
+	// pool, one that has served before, away (sandbox.PoolComingBack): the
+	// start of the time the reconciler goes on retrying that create before it
+	// settles it failed (#2281). Generation-keyed, so new intent starts a new
+	// wait without clearing it; a create that lands clears it, so a lost
+	// container rebuilt on the same generation starts its own. Only
+	// store.RecordSandboxPoolWait writes them.
+	PoolWaitSince      *time.Time `gorm:"column:pool_wait_since" json:"-"`
+	PoolWaitGeneration int64      `gorm:"column:pool_wait_generation;not null;default:0" json:"-"`
 	// DeleteError is why the last attempt to remove a sandbox being deleted
 	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
 	// is never settled, so ErrorMessage stays empty while it retries; this is
@@ -1456,6 +1529,11 @@ type Sandbox struct {
 	AgentUnreachable      *string    `gorm:"column:agent_unreachable;type:text" json:"-"`
 	AgentStatus           RawJSON    `gorm:"column:agent_status;type:text" json:"agentStatus,omitempty" doc:"Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting pool-agent"`
 	AgentStatusObservedAt *time.Time `gorm:"column:agent_status_observed_at" json:"agentStatusObservedAt,omitempty" doc:"When AgentStatus was observed by sandbox-agent" format:"date-time"`
+	// AgentStatusEarlierRun is that AgentStatus was sampled in an earlier run
+	// of the sandbox: set when it leaves running, cleared by the next status.
+	// A status from an earlier run asks for no power-down, so the control
+	// plane sends only what the current run asked for (ADR 26-12-09-943 §3).
+	AgentStatusEarlierRun bool `gorm:"column:agent_status_earlier_run;not null;default:false" json:"-"`
 	// ProvisionProgress is work underway on a sandbox that has no state
 	// transition to announce it — an image pull, above all (ADR 0039). It is an
 	// observation like the two channels above, reported by the hosting
@@ -1475,6 +1553,12 @@ type Sandbox struct {
 	// ticks on its own schedule.
 	Resources           RawJSON    `gorm:"column:resources;type:text" json:"resources,omitempty" doc:"Latest CPU, memory and disk consumption for this sandbox, computed by the hosting pool agent"`
 	ResourcesObservedAt *time.Time `gorm:"column:resources_observed_at" json:"resourcesObservedAt,omitempty" doc:"When Resources was observed" format:"date-time"`
+	// ModelUsage is the sandbox's model tokens as the API serves them
+	// (modelusage.Usage): its SandboxModelUsage rows summed over their
+	// series, and the task its pool last reported (ADR 26-12-01-953 §5). It
+	// is kept on the row, summed when a report writes it, so a listing reads
+	// it without a query per sandbox. Only RecordSandboxModelUsage writes it.
+	ModelUsage RawJSON `gorm:"column:model_usage;type:text" json:"modelUsage,omitempty" doc:"The sandbox's model tokens, as its pools' proxies counted them"`
 	// StartedFrom is what the sandbox's current container or machine was made
 	// from — one of its pool's snapshots, by key, or the sandbox base image —
 	// as the pool reported it on the state channel, stored in the API's
@@ -1503,7 +1587,7 @@ type Sandbox struct {
 	// §§2, 4). Zero is a sandbox with no event yet. Only the store's event
 	// recorder writes it, and UpdateSandbox omits it.
 	EventSeq  int64     `gorm:"column:event_seq;not null;default:0;index" json:"-"`
-	CreatedAt time.Time `gorm:"autoCreateTime;index:idx_sandbox_project_created,priority:2" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	CreatedAt time.Time `gorm:"autoCreateTime;<-:create;index:idx_sandbox_project_created,priority:2" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project       *Project       `gorm:"foreignKey:ProjectID" json:"-"`
@@ -1784,6 +1868,12 @@ type SandboxProviderInstance struct {
 	Disabled         bool      `gorm:"column:disabled;not null;default:false" json:"disabled" doc:"Whether this provider is closed to new pools. Creating a pool on a disabled provider is refused. Its existing pools keep working, and deleting one removes what it runs, so disabling alone does not stop what they cost."`
 	CreatedAt        time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt        time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	// Revision advances on every write that moves updated_at, in the
+	// statement itself. It, not updated_at, is the version the servers
+	// sharing a database poll to find an instance another changed: a coarse
+	// clock (Windows) gives two writes in one tick the same timestamp, and
+	// another server's clock may be behind.
+	Revision int64 `gorm:"column:revision;not null;default:1" json:"-"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 	Pools   []Pool   `gorm:"foreignKey:ProviderInstanceID" json:"pools,omitempty" doc:"Pools backed by this provider instance"`
@@ -1927,6 +2017,10 @@ type Secret struct {
 	// they were captured with it; this is filled in on read, so a caller can
 	// see what a credential is good for without the credential.
 	OAuth *SecretOAuth `gorm:"-" json:"oauth,omitempty" doc:"What an OAuth credential is; never the tokens themselves"`
+	// PlanUsage is the newest subscription plan windows a response that spent
+	// the secret reported (SecretPlanObservation), filled in on read. Plan,
+	// below, is the tier's display name a login recorded.
+	PlanUsage *SecretPlan `gorm:"-" json:"planUsage,omitempty" doc:"The newest plan windows a response that spent the secret reported"`
 	// MaxBindingTTL is the longest a binding of this credential may last, and
 	// the lifetime a binding takes when nobody names one. It is a ceiling
 	// rather than a suggestion: a longer binding, or one that never lapses, is
@@ -1963,10 +2057,18 @@ type Secret struct {
 	RouteConstraints [][]SecretRoute `gorm:"column:route_constraints;type:text;serializer:json" json:"routeConstraints,omitempty" doc:"Additional route lists, all of which must allow; maintained by harness policy"`
 
 	// AllowRaw says the value itself may ever be handed to a discobox, by a
-	// binding a person makes raw (ADR 26-10-27-840 §1). It is part of the
-	// furthest the secret may go: no binding is raw unless it is set, and
-	// clearing it deletes the raw bindings that stand.
-	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding a person makes; clearing it deletes those bindings"`
+	// binding a person makes raw (ADR 26-10-27-840 §1), or a lead hands on
+	// under a delegation passing it on raw (ADR 26-12-09-907). It is part of
+	// the furthest the secret may go: no binding is raw, and no delegation
+	// passes it on raw, unless it is set; clearing it deletes the raw
+	// bindings that stand and turns those delegations' DelegateRaw off.
+	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation passing it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"`
+
+	// Account and Plan say whose login the credential is and its tier, for a
+	// person to tell credentials apart (ADR 26-11-19-219 §3). Only a person
+	// this server signed in reads or sets them; replacing the value clears them.
+	Account string `gorm:"column:account;type:text;not null;default:''" json:"account,omitempty" doc:"Display identifier for the account the credential belongs to"`
+	Plan    string `gorm:"column:plan;type:text;not null;default:''" json:"plan,omitempty" doc:"Display name for the account's tier"`
 	// ValueUpdatedAt is when the current value was written, set by the store
 	// on create and on every replaced value.
 	ValueUpdatedAt *time.Time `gorm:"column:value_updated_at" json:"valueUpdatedAt,omitempty" doc:"When the current value was written" format:"date-time"`
@@ -1989,8 +2091,7 @@ func (Secret) TableName() string { return "secrets" }
 // pkg/secretroute (ADR 26-10-27-880 §4), stored as that package encodes it.
 // Hosts are exact names, `*.suffix` for the hosts strictly beneath a suffix,
 // or `*` for every host (ADR 26-10-27-939); methods, path globs and a GraphQL
-// or MCP block narrow it. A blocked route refuses every request it matches,
-// whatever else its list allows (ADR 26-11-23-665).
+// or MCP block narrow it. Routes only allow (ADR 26-12-08-015).
 type SecretRoute = secretroute.Route
 
 // ReplaceRoutes sets the secret's routes to routes, in order, normalized.
@@ -2408,15 +2509,22 @@ type SecretBinding struct {
 	Routes []SecretRoute `gorm:"column:routes;type:text;serializer:json" json:"routes,omitempty" doc:"Routes that narrow the secret's for this binding; empty inherits the secret's"`
 	// Raw hands the discobox the value itself rather than a sentinel (ADR
 	// 26-10-27-840): sandboxconfig.RawDeliveryEnv or RawDeliveryFile, empty
-	// for a sentinel. Only a person makes a binding raw, only for a use of a
-	// secret that allows it, and never one handed on under a delegation.
-	Raw       string     `gorm:"column:raw;not null;type:text;default:''" json:"raw,omitempty" doc:"Hand the discobox the value itself: env puts it in envVar, file puts the path of a file holding it there; empty delivers a sentinel" enum:"env,file"`
-	ExpiresAt *time.Time `gorm:"column:expires_at;index" json:"expiresAt,omitempty" doc:"When the binding lapses; absent never" format:"date-time"`
-	ParentID  string     `gorm:"column:parent_id;not null;type:text;default:'';index" json:"parentId,omitempty" doc:"The delegate binding this one was handed on under"`
-	RequestID string     `gorm:"column:request_id;not null;type:text;default:''" json:"requestId,omitempty" doc:"The request this binding answered, when one did"`
-	CreatedBy string     `gorm:"column:created_by;not null;type:text;default:''" json:"createdBy,omitempty" doc:"Principal that made the binding"`
-	CreatedAt time.Time  `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt time.Time  `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	// for a sentinel. Only for a use of a secret that allows it, made by a
+	// person, or handed on under a delegation that passes the value on raw
+	// (PassesOnRaw, ADR 26-12-09-907).
+	Raw string `gorm:"column:raw;not null;type:text;default:''" json:"raw,omitempty" doc:"Hand the discobox the value itself: env puts it in envVar, file puts the path of a file holding it there; empty delivers a sentinel" enum:"env,file"`
+	// DelegateRaw lets a discobox the delegation covers hand the value itself
+	// on to the discoboxes it leads (ADR 26-12-09-907 §1). It is the
+	// delegation's, apart from Raw: a lead may pass the value on raw while it
+	// holds only a sentinel, or nothing, itself. Only a person sets it, only
+	// on a delegation of a secret that allows raw.
+	DelegateRaw bool       `gorm:"column:delegate_raw;not null;default:false" json:"delegateRaw,omitempty" doc:"A discobox the binding covers may hand the value itself on to the discoboxes it leads; needs delegate and a secret that allows raw"`
+	ExpiresAt   *time.Time `gorm:"column:expires_at;index" json:"expiresAt,omitempty" doc:"When the binding lapses; absent never" format:"date-time"`
+	ParentID    string     `gorm:"column:parent_id;not null;type:text;default:'';index" json:"parentId,omitempty" doc:"The delegate binding this one was handed on under"`
+	RequestID   string     `gorm:"column:request_id;not null;type:text;default:''" json:"requestId,omitempty" doc:"The request this binding answered, when one did"`
+	CreatedBy   string     `gorm:"column:created_by;not null;type:text;default:''" json:"createdBy,omitempty" doc:"Principal that made the binding"`
+	CreatedAt   time.Time  `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt   time.Time  `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 	// Revision advances on every write that moves updated_at, in the
 	// statement itself (store.UpdateSecretBinding). It, not updated_at, is
 	// the binding's generation: a coarse clock (Windows) gives two writes in
@@ -2444,6 +2552,14 @@ func (b *SecretBinding) BeforeCreate(_ *gorm.DB) error {
 // listing name, each read from the stored row.
 func (b *SecretBinding) RevisionMark() string {
 	return strconv.FormatInt(b.Revision, 10)
+}
+
+// PassesOnRaw reports whether a discobox the binding covers may hand the
+// value on raw under it (ADR 26-12-09-907 §1): it delegates, and a person
+// let it pass the value on raw. Whether that discobox holds the value raw
+// itself has no part in it.
+func (b *SecretBinding) PassesOnRaw() bool {
+	return b.Delegate && b.DelegateRaw
 }
 
 // Live reports whether the binding stands at now: present and unexpired. A
@@ -2556,6 +2672,44 @@ type SandboxInventory struct {
 	// ObservedAt is when the sandbox last had this inventory, on its own
 	// clock: when it was taken, or the last poll that found it unchanged.
 	ObservedAt time.Time `gorm:"column:observed_at;not null" json:"observedAt" doc:"When the sandbox last had this inventory" format:"date-time"`
+}
+
+// SandboxModelUsage is the latest running total a pool's proxy reported for
+// one sandbox and model, in one series (ADR 26-12-01-953 §5). The proxy's
+// series names its rollup, which starts again as a new series when the pool
+// is rebuilt or the sandbox's trail is purged, so the sandbox's total is the
+// sum over its series: a sandbox moved to another pool keeps what the first
+// one counted. It is deleted with its sandbox.
+type SandboxModelUsage struct {
+	SandboxID        string    `gorm:"primaryKey;column:sandbox_id;type:text" json:"sandboxId"`
+	SeriesID         string    `gorm:"primaryKey;column:series_id;type:text" json:"seriesId"`
+	Model            string    `gorm:"primaryKey;column:model;type:text" json:"model"`
+	ProjectID        string    `gorm:"column:project_id;not null;type:text;index" json:"projectId"`
+	Requests         int64     `gorm:"column:requests;not null;default:0" json:"requests"`
+	InputTokens      int64     `gorm:"column:input_tokens;not null;default:0" json:"inputTokens"`
+	CacheReadTokens  int64     `gorm:"column:cache_read_tokens;not null;default:0" json:"cacheReadTokens"`
+	CacheWriteTokens int64     `gorm:"column:cache_write_tokens;not null;default:0" json:"cacheWriteTokens"`
+	OutputTokens     int64     `gorm:"column:output_tokens;not null;default:0" json:"outputTokens"`
+	ReasoningTokens  int64     `gorm:"column:reasoning_tokens;not null;default:0" json:"reasoningTokens"`
+	ReportedAt       time.Time `gorm:"column:reported_at;not null" json:"reportedAt"`
+}
+
+// SecretPlanObservation is the newest subscription plan windows a response
+// that spent the secret reported, across every pool (ADR 26-12-01-953 §8).
+// The windows are the account's, shared by every sandbox signed in with it,
+// so they are kept on the secret and never divided among sandboxes. A report
+// replaces it only with a newer observation. It is deleted with its secret.
+type SecretPlanObservation struct {
+	SecretID   string                  `gorm:"primaryKey;column:secret_id;type:text" json:"secretId"`
+	ProjectID  string                  `gorm:"column:project_id;not null;type:text;index" json:"projectId"`
+	ObservedAt time.Time               `gorm:"column:observed_at;not null" json:"observedAt"`
+	Windows    []modelusage.PlanWindow `gorm:"column:windows;type:text;serializer:json" json:"windows"`
+}
+
+// SecretPlan is a secret's plan windows as the API serves them.
+type SecretPlan struct {
+	ObservedAt time.Time               `json:"observedAt"`
+	Windows    []modelusage.PlanWindow `json:"windows"`
 }
 
 // SandboxSecret is one sentinel a sandbox is delivered: the materialized form
@@ -2679,11 +2833,18 @@ func AllModels() []any {
 		&SandboxSecret{},
 		&SandboxInventory{},
 		&SandboxSkills{},
+		&SandboxManagedSkills{},
+		&SandboxSkillRevision{},
+		&SandboxSourceReset{},
+		&SandboxModelUsage{},
+		&SecretPlanObservation{},
 		&SandboxSuspendReceipt{},
 		&SSHKey{},
 		&ProjectSkillsSource{},
 		&ProjectGateway{},
 		&Peer{},
+		&OIDCIssuer{},
+		&OIDCRule{},
 		&SecretRejection{},
 		&HostTrustRequest{},
 		&AdoptionRequest{},
@@ -2697,12 +2858,15 @@ func AllModels() []any {
 // SecretGrantReceipt is the immutable decision snapshot, with no credential
 // material. It preserves attribution and effective limits after later edits.
 type SecretGrantReceipt struct {
-	BindingID  string          `json:"bindingId"`
-	RequestID  string          `json:"requestId,omitempty"`
-	SecretID   string          `json:"secretId"`
-	SecretName string          `json:"secretName"`
-	SandboxID  string          `json:"sandboxId"`
-	EnvVar     string          `json:"envVar"`
+	BindingID  string `json:"bindingId"`
+	RequestID  string `json:"requestId,omitempty"`
+	SecretID   string `json:"secretId"`
+	SecretName string `json:"secretName"`
+	SandboxID  string `json:"sandboxId"`
+	EnvVar     string `json:"envVar"`
+	// Raw is the delivery when the grant handed over the value itself
+	// (ADR 26-12-09-907 §4), empty for a sentinel.
+	Raw        string          `json:"raw,omitempty" enum:"env,file"`
 	ParentID   string          `json:"parentId"`
 	Actor      string          `json:"actor"`
 	At         time.Time       `json:"at"`

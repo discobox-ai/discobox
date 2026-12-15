@@ -2,6 +2,7 @@ package sandboxes_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -311,6 +312,297 @@ func TestReconcileWaitsOutAPoolAgentOlderThanTheServer(t *testing.T) {
 				t.Fatalf("create asked to start = %v, want %v", provider.lastStart, tc.started)
 			}
 		})
+	}
+}
+
+// A create whose wait ran out on a pool that has served before — one
+// re-registering after a server restart, its agent being handed over — is not
+// settled failed: it keeps its state, records nothing as its error, and is
+// retried by the engine, from a wait start that later retries keep. The first
+// create the pool takes converges it, starting one that has never run (#2281).
+func TestReconcileRetriesACreateWhosePoolIsComingBack(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	away := &sandboxes.PoolComingBack{PoolID: "pool-1", Err: errors.New("pool pool-1 failed: timed out waiting for the pool agent to become ready")}
+
+	waiting := sb
+	var since time.Time
+	for attempt := range 2 {
+		retrying := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: away}))
+		if _, err := retrying.ReconcileSandbox(ctx, waiting); !errors.As(err, new(*sandboxes.PoolComingBack)) {
+			t.Fatalf("attempt %d: reconcile = %v, want the pool's absence returned for the engine to retry", attempt, err)
+		}
+		var err error
+		waiting, err = appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting.Converged() || waiting.State != model.SandboxStatePending || waiting.ErrorMessage != nil {
+			t.Fatalf("attempt %d: state %q, observed %d of %d, error %v; want pending, unobserved, no error",
+				attempt, waiting.State, waiting.ObservedGeneration, waiting.Generation, waiting.ErrorMessage)
+		}
+		if waiting.PoolWaitSince == nil || waiting.PoolWaitGeneration != waiting.Generation {
+			t.Fatalf("attempt %d: wait since %v of generation %d; want the start of this generation's wait", attempt, waiting.PoolWaitSince, waiting.PoolWaitGeneration)
+		}
+		if attempt == 0 {
+			since = *waiting.PoolWaitSince
+		} else if !waiting.PoolWaitSince.Equal(since) {
+			t.Fatalf("a retry moved the wait's start from %v to %v", since, *waiting.PoolWaitSince)
+		}
+	}
+
+	provider := &recordingCreateProvider{}
+	back := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(provider))
+	if _, err := back.ReconcileSandbox(ctx, waiting); err != nil {
+		t.Fatalf("reconcile once the pool is back: %v", err)
+	}
+	converged, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !converged.Converged() || converged.State != model.SandboxStateReady || converged.ErrorMessage != nil {
+		t.Fatalf("after the retry: state %q, observed %d of %d, error %v; want ready, converged, no error",
+			converged.State, converged.ObservedGeneration, converged.Generation, converged.ErrorMessage)
+	}
+	if !provider.lastStart {
+		t.Fatal("the create that landed did not start a sandbox that has never run")
+	}
+	if converged.PoolWaitSince != nil {
+		t.Fatalf("wait since %v survived the create that landed; a later rebuild would start its wait from it", converged.PoolWaitSince)
+	}
+}
+
+// A lost container is rebuilt by an ensure on a generation already observed.
+// Its wait for a pool coming back is recorded and capped all the same: a wait
+// recorded only on an unobserved generation started afresh on every retry,
+// and the rebuild was retried for ever (#2281).
+func TestReconcileCapsARebuildWhosePoolIsComingBack(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStateReady, Generation: 2, ObservedGeneration: 2,
+	})
+	away := &sandboxes.PoolComingBack{PoolID: "pool-1", Err: errors.New("pool pool-1 failed: timed out waiting for the pool agent to become ready")}
+	executor := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: away}))
+	if _, err := executor.ReconcileSandbox(ctx, sb); !errors.As(err, new(*sandboxes.PoolComingBack)) {
+		t.Fatalf("reconcile = %v, want the pool's absence returned for the engine to retry", err)
+	}
+	waiting, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.PoolWaitSince == nil || waiting.PoolWaitGeneration != 2 || waiting.ErrorMessage != nil {
+		t.Fatalf("wait since %v of generation %d, error %v; want this generation's wait recorded and no error", waiting.PoolWaitSince, waiting.PoolWaitGeneration, waiting.ErrorMessage)
+	}
+
+	// The same wait, thirty-one minutes on.
+	if err := appStore.RecordSandboxPoolWait(ctx, waiting, 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	longAgo := time.Now().Add(-31 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, waiting, 2, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, err = appStore.GetSandbox(ctx, sb.ProjectID, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executor.ReconcileSandbox(ctx, waiting); err == nil {
+		t.Fatal("reconcile succeeded against a pool that stayed away")
+	}
+	assertSandboxFailed(t, appStore, sb.ProjectID, sb.ID, "pool pool-1 failed: timed out waiting for the pool agent to become ready")
+}
+
+// A create that lands but parks for its client's push ends its pool wait too.
+// Left recorded, the generation's next run — the push's re-run, a lost
+// container rebuilt — met an away pool with a start more than thirty minutes
+// old and settled failed on its first try (#2281).
+func TestReconcileClearsThePoolWaitOfACreateThatParksForItsPush(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	sb.Source = &model.GitSource{Kind: "git", Delivery: model.GitSourceDeliveryPush}
+	if err := appStore.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	longAgo := time.Now().Add(-10 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, 1, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	back := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(&recordingCreateProvider{}))
+	if _, err := back.ReconcileSandbox(ctx, sb); err != nil {
+		t.Fatalf("reconcile once the pool is back: %v", err)
+	}
+	parked, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parked.State != model.SandboxStateAwaitingSource {
+		t.Fatalf("state = %q, want awaiting_source: the push is still owed", parked.State)
+	}
+	if parked.PoolWaitSince != nil {
+		t.Fatalf("wait since %v survived the create that landed and parked", parked.PoolWaitSince)
+	}
+}
+
+// A wait recorded after this reconcile read the row, by another reconcile of
+// the same generation (a repair's own, beside the engine's), is still cleared
+// by the create that lands: kept, it would cap a later rebuild of this
+// generation from a start long past (#2281).
+func TestReconcileClearsAPoolWaitRecordedAfterItReadTheRow(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	stale, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-10 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, 1, &since); err != nil {
+		t.Fatal(err)
+	}
+
+	back := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(&recordingCreateProvider{}))
+	if _, err := back.ReconcileSandbox(ctx, stale); err != nil {
+		t.Fatalf("reconcile once the pool is back: %v", err)
+	}
+	landed, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if landed.PoolWaitSince != nil {
+		t.Fatalf("wait since %v survived the create that landed", landed.PoolWaitSince)
+	}
+}
+
+// New intent starts a new wait. A start recorded for an earlier generation is
+// not this one's: judged by it, the new create settled failed on its first
+// try against a clock it never ran (#2281).
+func TestReconcileStartsANewPoolWaitForNewIntent(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	longAgo := time.Now().Add(-31 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, 1, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.PoolWaitSince == nil || sb.PoolWaitGeneration != 1 {
+		t.Fatalf("fixture: wait since %v of generation %d, want generation 1's", sb.PoolWaitSince, sb.PoolWaitGeneration)
+	}
+	sb.Generation = 2
+	if err := appStore.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	if sb, err = appStore.GetSandbox(ctx, sb.ProjectID, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	away := &sandboxes.PoolComingBack{PoolID: "pool-1", Err: errors.New("pool pool-1 failed: timed out waiting for the pool agent to become ready")}
+	executor := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: away}))
+	if _, err := executor.ReconcileSandbox(ctx, sb); !errors.As(err, new(*sandboxes.PoolComingBack)) {
+		t.Fatalf("reconcile = %v, want the pool's absence returned for the engine to retry", err)
+	}
+	waiting, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.Converged() || waiting.ErrorMessage != nil {
+		t.Fatalf("observed %d of %d, error %v; want generation 2 retried, not settled on generation 1's clock",
+			waiting.ObservedGeneration, waiting.Generation, waiting.ErrorMessage)
+	}
+	if waiting.PoolWaitGeneration != 2 || waiting.PoolWaitSince == nil || time.Since(*waiting.PoolWaitSince) > time.Minute {
+		t.Fatalf("wait since %v of generation %d; want a fresh start for generation 2", waiting.PoolWaitSince, waiting.PoolWaitGeneration)
+	}
+}
+
+// The retry is capped: a create still finding its pool away thirty minutes
+// after it first did is settled failed, with the last attempt's account as its
+// error (#2281).
+func TestReconcileSettlesACreateWhosePoolStaysAway(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	longAgo := time.Now().Add(-31 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, sb.Generation, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	away := &sandboxes.PoolComingBack{PoolID: "pool-1", Err: errors.New("pool pool-1 failed: timed out waiting for the pool agent to become ready")}
+	executor := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: away}))
+	if _, err := executor.ReconcileSandbox(ctx, sb); err == nil {
+		t.Fatal("reconcile succeeded against a pool that stayed away")
+	}
+	assertSandboxFailed(t, appStore, sb.ProjectID, sb.ID, "pool pool-1 failed: timed out waiting for the pool agent to become ready")
+}
+
+// A pool that is not making a box until its plan's snapshot is built is a
+// wait, not a failure: the create is asked again on an interval, the box keeps
+// its state and no error, its generation stays unobserved, and the reason it
+// waits is recorded as provisioning progress, which a client attaching reads.
+func TestReconcileWaitsForAPoolsSnapshotWithoutFailing(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	pending := fmt.Errorf("create: %w", &sandboxes.SnapshotPendingError{Reason: "its plan's snapshot is being built"})
+
+	waiting := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: pending}))
+	result, err := waiting.ReconcileSandbox(ctx, sb)
+	if err != nil {
+		t.Fatalf("reconcile while the pool waits for its snapshot = %v, want no error", err)
+	}
+	if result.RequeueAt.IsZero() {
+		t.Fatal("the create is not asked again: no requeue")
+	}
+	got, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Converged() || got.State != model.SandboxStatePending || got.ErrorMessage != nil {
+		t.Fatalf("state %q, converged %v, error %v; want pending, unobserved, no error", got.State, got.Converged(), got.ErrorMessage)
+	}
+	var progress struct{ Phase, Reason string }
+	if err := json.Unmarshal(got.ProvisionProgress, &progress); err != nil {
+		t.Fatalf("progress %q: %v", got.ProvisionProgress, err)
+	}
+	if progress.Phase != "waiting_for_snapshot" || progress.Reason != "its plan's snapshot is being built" || got.ProvisionProgressAt == nil {
+		t.Fatalf("progress = %+v at %v, want it waiting for the snapshot, stamped", progress, got.ProvisionProgressAt)
+	}
+
+	provider := &recordingCreateProvider{}
+	current := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(provider))
+	if _, err := current.ReconcileSandbox(ctx, got); err != nil {
+		t.Fatalf("reconcile once the snapshot is built: %v", err)
+	}
+	done, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done.Converged() || done.ErrorMessage != nil {
+		t.Fatalf("after the retry: converged %v, error %v; want converged", done.Converged(), done.ErrorMessage)
 	}
 }
 

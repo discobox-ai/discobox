@@ -68,7 +68,7 @@ flowchart LR
   delegation it carries still applies.
   A sentinel is then held to a grant for each, any one of which may allow a
   request (`store.SentinelGrants`, `secretroute.DecideGrants`): one binding's
-  blocked routes never cut into another's, and an addition lapsing takes only
+  a grant's routes apply only to that grant, and an addition lapsing takes only
   its own routes away.
 - **Every change is recorded** in `secret_binding_events`, in the transaction
   that makes it: created, updated, deleted, expired, rebound, with who did it
@@ -82,9 +82,10 @@ flowchart LR
   (`SecretHolders.MarkBindingHoldersDirtyTx`); the sandbox service
   materializes and pushes ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)).
 - **Private bindings.** General binding CRUD and events remain person-only.
-  A lead may create sentinel use through the target-addressed sandbox binding
-  endpoint, under one live delegation; it cannot inspect or take over other
-  bindings (ADR 26-11-04-389).
+  A lead may create use through the target-addressed sandbox binding
+  endpoint, under one live delegation — the value itself only under one a
+  person let pass it on raw ([below](#a-raw-binding-hands-over-the-value)); it cannot
+  inspect or take over other bindings (ADR 26-11-04-389).
 - **Shaped for what it does** (`checkBindingShape`): a use names a variable
   matching `services.EnvVarNamePattern` and not one the discobox runs on
   (`services.RefuseRuntimeEnvVar` over `sandboxconfig.RuntimeEnvVar`: `PATH`,
@@ -151,17 +152,31 @@ for a program that signs with it or sends it where a swap cannot reach.
 `file` (the path of a file under `/run/discobox/raw-secrets` holding it).
 
 - **Both opt in** (`checkRawBinding`, on every binding write: CRUD, approval,
-  create): the secret allows it (`Secret.AllowRaw`), the binding is a use, and
-  it is not handed on under a delegation. Clearing `AllowRaw` deletes the raw
+  create): the secret allows it (`Secret.AllowRaw`), and the binding is a
+  use. Clearing `AllowRaw` deletes the raw
   bindings that stand (`deleteRawBindingsTx`), each recorded and its holders
   marked. Both read the secret locked in their own transaction — the clear
   `FOR UPDATE`, a person's binding write `FOR SHARE`
   (`store.ShareBindingSecret`) — so a raw binding written beside the clear is
   either deleted by it or refused.
-- **Only a person, and nothing asks.** A discobox may neither allow raw on a
-  secret (`guardAllowRaw`) nor make, create-with or approve a raw binding,
-  and no request asks for raw. A person approving may grant the value itself
-  (the use part's `raw`, held to `checkRawBinding`); an approval renews or
+- **A person, or a lead under a delegation passing it on raw, and nothing
+  asks.** No request asks for raw, and a discobox never allows raw on a
+  secret (`guardAllowRaw`). A person approving may grant the value itself
+  (the use part's `raw`, held to `checkRawBinding`). A lead may too, on every
+  handoff door, only under a delegation that `PassesOnRaw`: delegate with
+  `SecretBinding.DelegateRaw`, which only a person sets, on a secret that
+  allows raw (`checkRawBinding`). It is apart from the delegation's own
+  `Raw`, so a lead passes the value on without holding it
+  (`checkRawParent` in `fitDelegation`, a 403 naming the delegation
+  otherwise)
+  ([ADR 26-12-09-907](../../../../docs/adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-under-a-delegation-that-passes-it-on-raw.md)).
+  A raw child stands only while its parent passes the value on raw:
+  `resolveBindings` and `ResolveSandboxRawSecret` drop one whose parent no
+  longer does, and turning the parent's `DelegateRaw` off deletes its raw
+  children (`dropRawChildrenTx`, from `UpdateSecretBinding`); clearing
+  `AllowRaw` turns every `DelegateRaw` of the secret off, keeping the
+  delegation. What the parent delivers to the lead itself has no part in
+  it. An approval renews or
   removes a standing raw binding only when it grants the value again, and a
   sentinel approval that would replace one is a 409 (`checkReplaced`). A raw binding on a harness config or the
   project reaches the discoboxes a discobox created there too, which ADR
@@ -172,7 +187,8 @@ for a program that signs with it or sends it where a swap cannot reach.
   ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)). `ResolveSandboxSecret`
   refuses it, so it is never swapped.
 - **`ResolveSandboxRawSecret`** answers only for a raw row of a standing raw
-  binding of a secret still allowing raw, renewed as a swap is
+  binding of a secret still allowing raw — one handed on, under a parent
+  still passing the value on raw — renewed as a swap is
   (`resolution` and `handOut`, which both doors share), with the binding's
   ID. The first answer at each secret revision records the binding's
   `delivered` event (`store.RecordRawDelivery`, cause the discobox), which
@@ -355,7 +371,8 @@ sends.
   lifetimes fit both ceilings; defaults are capped. Candidates are alternatives,
   never a union. Refusals identify the failing candidate's route proof or
   lifetime check; no fitting candidate reports missing live authority.
-  Further delegation and raw delivery remain person-only.
+  Further delegation remains person-only; raw delivery is a lead's only
+  under a delegation passing it on raw ([above](#a-raw-binding-hands-over-the-value)).
 - **Authority is current at commit.** The project lock precedes sandbox locks,
   serializing with adoption, release and purge. `lockHandoff` rechecks the
   holder's API flag and desired-deleted state, immediate parent relationship
@@ -493,6 +510,29 @@ decrypted leaves the summary empty rather than failing the read.
 URL is refused: what has been handed over is a token that will expire and stay
 expired, and the type would promise a refresh nothing can perform.
 
+`account` and `plan` say whose login a credential is and its tier, for a
+person telling credentials apart
+([ADR 26-11-19-219](../../../../docs/adr/26-11-19-219-a-person-can-keep-a-login-in-discobox.md) §3).
+Only a person this server signed in (`auth.DirectUser`) reads or sets them:
+the service withholds them from everyone else, as it does `refreshCommand`
+from a discobox, and refuses them in anyone else's create or update. An
+update that omits one keeps it, and an explicit null clears it. A new
+credential is not labeled with the old one's account: an update's value or a
+harness save-back that replaces the value (`store.SecretValueReplaced`)
+clears both unless the update names them, and one handing back the value
+already stored clears nothing. A refresh renews the login it answers for, so
+it keeps them, as OAuth renewal does.
+
+`planUsage` is the newest plan windows a model response that spent the
+secret reported (`store.SecretPlan`), served on a get and a list. It is
+served only when that response came after the current value was written
+(`describePlanUsage`, against `ValueWrittenAt`): windows reported before a
+value was replaced may be another account's, and a pool's proxy sends its
+newest observation again on every report, so the stale row is passed over on
+read rather than deleted. OAuth renewal in place keeps the write time and the
+windows; any write the store stamps, an answered refresh included, hides them
+until the next response reports.
+
 A `token` secret with an empty (or blank) value is refused at create and at
 update: the value is what the proxy swaps in for the sentinel, and with none
 the resolve stays pending, so every use would send the sentinel itself. Rows
@@ -577,13 +617,10 @@ flowchart LR
 
 ## A secret's routes say where it may go
 
-`Secret.Routes` (ADR 26-10-02-924, ADR 26-10-27-939) say where the credential
-may be sent. Each is `secretroute.Route` (ADR 26-10-27-880 §4): host
-patterns, and optionally methods, path globs and a GraphQL or MCP block, open
-or blocked; `*` covers every host. A request must fall on an open route and
-on no blocked one (ADR 26-11-23-665). A secret with no routes
-is sent nowhere: `*` is how a person says anywhere. A binding may narrow them
-with routes of its own, and a child is held to its parent's too.
+`Secret.Routes` names the [allow routes](../../../../pkg/secretroute/DESIGN.md)
+for the credential. A binding may narrow its routes, and a delegated child
+also inherits its parent's constraint. An explicit empty host set keeps a
+stored binding's refusal distinct from inheritance.
 
 - **Route lists, every one of which must allow, in a grant any one of which
   may.** A binding's lists are the secret's, the binding's when it has any,
@@ -801,6 +838,15 @@ was lost or unusable anyway (the endpoint's own timeout, a dropped connection,
 a `2xx` whose body broke off, did not parse, or carried no access token) is
 `unheardRenewal`: backed off like any refresh without a verdict, and
 logged as possibly having spent the refresh token.
+
+**Several servers refresh once between them** (`renew`, ADR 26-12-08-417 §3).
+Behind the singleflight, the refresh runs under the cluster lease
+`secret-renewal/<secret>`. A server that finds another holding it waits
+(`renewalLeaseWait`, longer than the holder's read, refresh and write), then
+re-reads the secret from the primary (`readForRenewal`) and finds the pair the
+holder stored, spending nothing. The holder presents the refresh token only
+while it still holds the lease (`errRenewalLeaseLost`), and a refresh already
+sent carries on. The backoff after a refresh with no verdict stays per server.
 
 A failed refresh serves the token on hand, and the upstream decides whether it
 still works — except a token already past its stated expiry whose refresh got

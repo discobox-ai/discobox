@@ -14,6 +14,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
@@ -297,11 +298,15 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		ID:              sandbox.ID,
 		ProjectId:       sandbox.ProjectID,
 		CreatedByUserId: sandbox.CreatedByUserID,
+		Name:            serverapi.NewOptString(sandbox.ListedName()),
 		DisplayName:     sandbox.DisplayName(),
 		CreatedAt:       sandbox.CreatedAt,
 		UpdatedAt:       sandbox.UpdatedAt,
 		Config:          config,
 		Runtime:         runtime,
+	}
+	if activity := sandbox.Activity(); activity != "" {
+		result.Activity = serverapi.NewOptString(activity)
 	}
 	if sandbox.Origin != nil {
 		converted, err := Convert[serverapi.OptOrigin](sandbox.Origin)
@@ -371,6 +376,13 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	result.Meta = serverapi.NewOptSandboxMeta(meta)
 	if sandbox.MetaObservedAt != nil {
 		result.MetaObservedAt = serverapi.NewOptDateTime(*sandbox.MetaObservedAt)
+	}
+	if usage, ok := servedModelUsage(sandbox.ModelUsage); ok {
+		converted, err := Convert[serverapi.OptSandboxModelUsage](usage)
+		if err != nil {
+			return result, fmt.Errorf("sandbox usage: %w", err)
+		}
+		result.Usage = converted
 	}
 	if sandbox.Pool != nil {
 		pool, err := PoolToAPI(ctx, sandbox.Pool)
@@ -1020,4 +1032,33 @@ func DenialMessage(raw string) (string, error) {
 		return "", apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
 	return message, nil
+}
+
+// servedModelUsage is a sandbox's stored model usage as the API serves it now:
+// decoded into the current modelusage.Usage and encoded again, so a document
+// stored under an older shape is served with every field the schema now
+// requires rather than failing the read of the sandbox carrying it (the
+// failure ADR 26-12-01-953 §5 keeps the field open against). One that cannot
+// be decoded at all is served as absent, as a pool that never reported.
+func servedModelUsage(stored model.RawJSON) (modelusage.Usage, bool) {
+	if len(stored) == 0 {
+		return modelusage.Usage{}, false
+	}
+	var usage modelusage.Usage
+	if err := json.Unmarshal(stored, &usage); err != nil {
+		return modelusage.Usage{}, false
+	}
+	if usage.Models == nil {
+		usage.Models = []modelusage.ModelCounts{}
+	}
+	// The totals are the models' sums, derived again rather than trusted
+	// to have been stored.
+	usage.Total = modelusage.Sum(usage.Models)
+	if usage.Task != nil {
+		if usage.Task.Models == nil {
+			usage.Task.Models = []modelusage.ModelCounts{}
+		}
+		usage.Task.Total = modelusage.Sum(usage.Task.Models)
+	}
+	return usage, true
 }

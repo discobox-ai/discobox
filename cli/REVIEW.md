@@ -1,5 +1,16 @@
 # cli — review rules
 
+## Ordering
+
+- **A sort on API times breaks ties by ID only where its input has no order
+  of its own.** The API's times are whole seconds. The console's followed
+  beats come from a map, and a stable sort on time alone swapped boxes created
+  in the same second between refreshes (`listHere` now ends in the ID). A
+  server's listing does have an order, its true creation order: an ID
+  tie-break there put the built-in harnesses, seeded in one second, in
+  random-ID order in `run`'s picker and `admin harness ls`. Keep it with a
+  stable sort (`sortedByRecency`).
+
 ## Writing to the screen
 
 - **Work that runs under a full-screen program may not choose a stream.** A
@@ -114,9 +125,23 @@
   readable there, a save shares settings that can run commands — is not.
   `admin harness reset --include-overrides` is the one way back to a config
   with nothing but its bundle's files; a plain reset keeps a person's own.
-- **The status line owns its row while it is up.** Anything else written to that
+- **The status line owns its rows while it is up.** Anything else written to that
   stream goes through `print`, `note`, or `suspend`; written past it, a line
   comes out with the spinner glued to its front.
+- **A status-line row is never wider than the terminal at the moment it is
+  drawn.** `erase` takes back the rows it drew, so a row that wraps leaves
+  its wrapped part on the screen for good. Measure in cells
+  (`lipgloss.Width`, `ansi.Truncate`), never runes; cut as the row is drawn
+  (`draw`), at the width the terminal has then; and draw no detail rows when
+  the width is unknown. Each of those has been got wrong once: the spinner's
+  width left out, rows cut by runes, rows cut at a width a resize had made
+  stale.
+- **A provisioning wait's rows and its item list write the same box fields
+  twice.** `sandboxcreate.ProvisionWait.Rows` and `ProvisionTable` each build
+  rows of an item's name, state and step; escape every field in both as the
+  row is built. The wait's rows once wrote the state raw while the list
+  escaped it, and the state is the box's word, not held to the states there
+  are.
 
 ## Flags
 
@@ -219,8 +244,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   new one.** A flag rename does not: the old flag goes (ADR 26-10-24-254), so
   everything that teaches it moves in the same change. One command is an
   exception to ADR 26-10-23-600 §1: `skills`, moved to `admin skills`, kept
-  no root alias, by the owner's call on #490; a reference to `discobox skills`
-  is a command that fails, and moves as a flag's does. Skills (`.agents/skills`, `sandbox-agent/features/*/skills`,
+  no root alias for project skills, by the owner's call on #490. Root
+  `discobox skills` manages skills for individual boxes. Skills (`.agents/skills`, `sandbox-agent/features/*/skills`,
   `access/skills`, and the discobox-ai/skills repository), bats tests, harness hints (`harness/*/image.json`),
   design docs and the argv the console builds (`tui/options.go`) move with it. The `run` rename also
   missed, on a first pass:
@@ -373,6 +398,13 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   `DISCOBOX_SERVER` naming another server it sends the primary's bearer token
   there. The ProxyCommand had this right; the host script's environment, which
   started handing `DISCOBOX_SERVER` (ADR 26-11-03-982), first did not.
+- **A command line the CLI writes for later runs with another environment's
+  token, so it names only the primary with `--server`.** A resume command
+  (OSC 7577, `resumeArgv`) runs with whatever `DISCOBOX_TOKEN` the terminal's
+  environment has. `--server <registered>` makes that server the primary and
+  sends it that token; a box there is named by its full ID, which is asked of
+  every server. A command whose token came from `--token` writes none: the
+  environment's token was not given for its server.
 - **What the CLI reads back goes to a script, never to an editor.**
   `DISCOBOX_SERVER` and `DISCOBOX_PROJECT` are `--server` and `--project` to
   every `discobox` run with them, and a `.yaml` host tool is usually an editor
@@ -516,6 +548,15 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   DELETE gained its purge-time answer this way (#1549), and against an older
   server `rm` reports a failed archive of a box it archived.
 
+## A field kept for older clients
+
+- **Before keeping a response field "for older CLIs", check that they could
+  still read the response.** Response decoding is strict (ADR 0118), so a CLI
+  generated before a field was added refuses the whole body over it, and the
+  kept field reaches no older CLI at all. Say what a kept field is really kept
+  for. Why: `displayName` was first kept for CLIs from before `name` and
+  `activity` (#1462), which refuse those two fields before reading it.
+
 ## Public CLI reference
 
 - Keep terminal help in a fenced text block when exporting Markdown: shell
@@ -548,12 +589,19 @@ enforces the ones a tree walk can see. These are the ones it cannot:
 
 - **A change to how a terminal attach ends reaches every caller of it.**
   `attachSandboxTerminal` and `copyTerminalInput` serve `attach`, `run`,
-  `admin terminal attach`/`create --attach` and the pool console alike, and
+  and `admin terminal attach`/`create --attach` alike, and
   their stdin means different things: an attach command's is the caller, while
   `run . -` has already read the prompt from it. Make a new ending a per-caller
   option (`execAttachOptions.detachAtInputEnd`), and check `run`'s piped prompt
   before changing it for everyone — making EOF a detach for all of them once
   ended `echo prompt | discobox run . -` before the harness answered.
+- **SIGHUP is not SIGINT or SIGTERM to an attach that outlives it.** A
+  terminal attach detaches on a hangup (`client.Options.DetachOnHangup`),
+  while INT and TERM are forwarded to the
+  program in front. Do not fold the three back into one policy: it has moved
+  twice already — all three ended the attach locally (0c5e9cc77, #1217), then
+  all three were forwarded (50185c597), which ended the box's program
+  whenever the caller's own terminal closed (#2352).
 
 ## Observing a terminal
 
@@ -595,3 +643,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   box's title starting with `-` is an option to `osascript` (`-e` runs it as
   a statement, on the user's machine). Put it after `--`, or behind a fixed
   first argument (`desknotify`'s `osascriptArgs`).
+
+- Bearers read from a token file must stay out of Git command arguments and
+  debug traces. Pass the credential through child-only Git config for the
+  Discobox transport, with redirects disabled, and clear both token settings
+  for child tools aimed at another server.

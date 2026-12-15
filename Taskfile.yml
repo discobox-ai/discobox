@@ -176,12 +176,63 @@ vars:
   # reaches what resolves the tagged channels (ADR 26-11-16-249 §4).
   MAIN_REPO: '{{.RELEASE_REPO}}-main'
   PUBLISH_REPO: '{{if .MAIN_BUILD}}{{.MAIN_REPO}}{{else}}{{.RELEASE_REPO}}{{end}}'
+  # The release a build is cut as: TAG when it is a v* tag, else empty. Empty for
+  # ci.yml's untagged release:build, `task build` and the dev loop, which pin
+  # nothing, assert no version and sign nothing. Resolved the way release:image
+  # and release:publish resolve theirs.
+  PIN_TAG:
+    sh: |
+      case "{{.TAG}}" in
+        v*) printf %s "{{.TAG}}" ;;
+      esac
+  # Whether Windows executables are Authenticode-signed with Azure Trusted
+  # Signing (ADR 26-11-24-185): "yes" when all three of the endpoint, account
+  # and profile are set, empty when none is, "partial" otherwise, which the
+  # targets that sign or verify refuse. The workflow passes them in from the
+  # repository variables of the same names; anyone with them and an
+  # `az login` session can sign the same way. Pure shell, so it costs nothing
+  # in a task that never signs.
+  #
+  # AZURE_SIGNING_ENDPOINT  the account's regional endpoint host, e.g. eus.codesigning.azure.net
+  # AZURE_SIGNING_ACCOUNT   the Trusted Signing account
+  # AZURE_SIGNING_PROFILE   its public-trust certificate profile
+  # AZURE_SIGNING_SUBJECT   the CN release:verify expects on the signer's
+  #                         certificate, as osslsigncode prints it and
+  #                         without its CN= prefix. Optional
+  #                         (ADR 26-12-10-417): without it release:verify
+  #                         checks the signature and timestamp, and warns with
+  #                         the CN it found instead of matching one.
+  #
+  # Who publishes a release, which the source does not say: anyone can build
+  # it, and their build must not carry our name. The workflow passes these in
+  # from the repository variables of the same names; unset, a build names
+  # nobody.
+  #
+  # RELEASE_PUBLISHER       the Windows executables' CompanyName (the publisher
+  #                         the firewall prompt and Explorer show) and winget's
+  #                         Publisher. Unset, the executables carry no
+  #                         CompanyName and winget's manifest says "Discobox
+  #                         authors".
+  # RELEASE_COPYRIGHT       the Windows executables' LegalCopyright. Unset,
+  #                         they carry none.
+  AZURE_SIGNING:
+    sh: |
+      n=0
+      for v in "${AZURE_SIGNING_ENDPOINT:-}" "${AZURE_SIGNING_ACCOUNT:-}" "${AZURE_SIGNING_PROFILE:-}"; do
+        [ -z "$v" ] || n=$((n + 1))
+      done
+      case $n in
+        0) ;;
+        3) printf yes ;;
+        *) printf partial ;;
+      esac
   # The docker-container buildx builder: multi-architecture and multi-output
   # builds need it on a daemon with the classic image store, whose own docker
   # driver supports neither. A local build takes buildx:local-builder's
   # choice instead, which prefers the daemon's own builder.
   BUILDX_BUILDER: discobox
   LINT_BIN: golangci-lint{{.EXE}}
+  VET_BIN: repovet{{.EXE}}
   DEADCODE_BIN: deadcode{{.EXE}}
 
 tasks:
@@ -231,6 +282,75 @@ tasks:
           exit 1
         fi
         codesign --force --sign - --entitlements {{.ENTITLEMENTS}} "{{.SIGN_BINARY}}"
+
+  sign:windows:
+    desc: Authenticode-sign the Windows executable SIGN_BINARY with Azure Trusted Signing, for a release
+    # ADR 26-11-24-185. Smart App Control, on by default on a new Windows 11,
+    # refuses an unsigned executable it has no reputation for, and a release
+    # every few days never earns any. So every Windows executable a release
+    # ships is signed: the CLI, the server it stages, and the clipboard helper
+    # the Linux CLI runs on the Windows host from WSL.
+    #
+    # Called between a file's link and the first digest anyone takes of it
+    # (ADR 0066 §5): the server's goes into the manifest the CLI links, the
+    # CLI's into its own manifest and the installers, the helper's into the
+    # Linux CLI that embeds it. Signing rewrites the file, so a digest taken
+    # earlier would name bytes nobody ships.
+    #
+    # An untagged build is never signed and gains no Azure dependency, and
+    # neither is a main build, whatever AZURE_SIGNING_* holds: it starts
+    # itself whenever CI goes green on main, and only a release tag, which
+    # someone has to push, may reach the signing identity (ADR 26-12-09-275).
+    # It ships the file unsigned and says so. A release with no
+    # AZURE_SIGNING_* configuration (a fork, or this repository until the
+    # owner's Trusted Signing account exists) ships it unsigned with a
+    # warning; with it, any failure to sign or timestamp fails the build. The access token comes from the Azure CLI session
+    # azure/login opened, and reaches jsign through its environment rather
+    # than its command line.
+    #
+    # Linux only (ADR 26-11-24-185 §2): the Windows executables a release ships
+    # are cross-compiled there, and only that job holds the identity. The
+    # darwin job builds the clipboard helper too, as a dependency, but neither
+    # ships nor embeds it, so it neither signs it nor warns about it.
+    #
+    # Every signature is timestamped: Trusted Signing's certificates last a
+    # few days, and only the timestamp keeps a signature valid after that.
+    #
+    # --replace because go build leaves an up-to-date output alone, signature
+    # and all, so a second build on the same machine would otherwise nest a
+    # second signature inside the first.
+    platforms: [linux]
+    requires:
+      vars: [SIGN_BINARY]
+    cmds:
+      - |
+        set -eu
+        [ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ] || exit 0
+        if [ -n "{{.MAIN_BUILD}}" ]; then
+          echo "::notice title=Unsigned Windows executable::{{.SIGN_BINARY}} is not Authenticode-signed:" \
+            "main builds are unsigned on purpose, and only a release tag signs"
+          exit 0
+        fi
+        case "{{.AZURE_SIGNING}}" in
+          yes) ;;
+          partial)
+            echo "sign:windows: set all of AZURE_SIGNING_ENDPOINT, _ACCOUNT and _PROFILE, or none of them" >&2
+            exit 1
+            ;;
+          *)
+            echo "::warning title=Unsigned Windows executable::{{.SIGN_BINARY}} is not Authenticode-signed: no AZURE_SIGNING_* configuration, so Smart App Control will refuse it"
+            exit 0
+            ;;
+        esac
+        AZURE_SIGNING_TOKEN=$(az account get-access-token --resource https://codesigning.azure.net --query accessToken --output tsv)
+        export AZURE_SIGNING_TOKEN
+        jsign --storetype TRUSTEDSIGNING \
+          --keystore "$AZURE_SIGNING_ENDPOINT" \
+          --storepass env:AZURE_SIGNING_TOKEN \
+          --alias "$AZURE_SIGNING_ACCOUNT/$AZURE_SIGNING_PROFILE" \
+          --tsaurl http://timestamp.acs.microsoft.com --tsmode RFC3161 \
+          --tsretries 3 --tsretrywait 10 --replace \
+          "{{.SIGN_BINARY}}"
 
   build:cli:
     desc: Compile discobox CLI
@@ -289,6 +409,10 @@ tasks:
       # CGO_ENABLED=0 for the reason build:cp-relay gives: a cross-compile with
       # cgo on builds runtime/cgo against the wrong SDK.
       - cd cli && CGO_ENABLED=0 GOOS=windows GOARCH={{.CLIPWATCH_ARCH}} go build -trimpath -ldflags="-s -w" -o ../{{.CLIPWATCH_BIN}} ./cmd/discobox-clipwatch
+      # Before it is compressed, so the Linux CLI embeds the signed helper: it
+      # runs on the Windows host, where Smart App Control applies to it too.
+      - task: sign:windows
+        vars: { SIGN_BINARY: '{{.CLIPWATCH_BIN}}' }
       - go run ./internal/cmd/discobox-gzip {{.CLIPWATCH_BIN}} {{.CLIPWATCH_OUT}}
 
   build:access:
@@ -402,7 +526,7 @@ tasks:
     vars:
       BASE_IMAGE: '{{.BASE_IMAGE | default "discobox-sandbox-base:local"}}'
     cmds:
-      - docker build -f server/providers/dockerworker/sandbox-image/Dockerfile -t {{.BASE_IMAGE}} server/providers/dockerworker/sandbox-image
+      - docker build -f server/providers/dockerworker/sandbox-image/Dockerfile -t {{.BASE_IMAGE}} .
 
   build:server-image:
     desc: Build the control-plane server container for this host
@@ -596,6 +720,36 @@ tasks:
     deps:
       - dev:server
       - dev:docker-image-watch
+
+  dev:ha:
+    desc: "Run 2-3 servers on one PostgreSQL behind the local socket, restarting them one at a time on a rebuild (`-- -servers 3`)"
+    # A unix socket in front, a process group per server, PostgreSQL in
+    # Docker, and a Docker default pool the servers share: Linux.
+    platforms: [linux]
+    deps:
+      - dev:ha:servers
+      - dev:docker-image-watch
+
+  dev:ha:servers:
+    internal: true
+    deps:
+      # Embedded at compile time, as for dev:server.
+      - build:cp-relay
+    # What every server shares, as dev:server sets it and for the same
+    # reasons (see there); the manager sets what is each server's own (its
+    # directories, socket and database) and inherits these.
+    env:
+      DISCOBOX_ENV_FILE: .env
+      DISCOBOX_ARCHIVE_RETENTION: '{{.DISCOBOX_ARCHIVE_RETENTION | default "15m"}}'
+      DISCOBOX_DEFAULT_POOL_PROFILING: '{{.DISCOBOX_DEFAULT_POOL_PROFILING | default "true"}}'
+    cmds:
+      - touch .env
+      # Through discobox-dev-lock under dev:server's name: the HA manager
+      # serves the socket `task dev`'s server listens on, so the two loops
+      # exclude each other. The build loop only builds (.wnb.ha.yaml); the
+      # manager runs PostgreSQL and the servers, and restarts them one at a
+      # time when the build replaces the binary (internal/cmd/discobox-dev-ha).
+      - go run ./internal/cmd/discobox-dev-lock server sh -c 'go tool watchnbuild -config .wnb.ha.yaml & build=$!; trap "kill $build 2>/dev/null" EXIT; go run ./internal/cmd/discobox-dev-ha {{.CLI_ARGS}}'
 
   dev:nested-claude-auth:
     desc: "Inside a discobox, give the running dev server's claude-code harness this sandbox's own Claude Code login (`-- --test` proves it works after)"
@@ -917,7 +1071,7 @@ tasks:
   test:e2e:docker:
     desc: "Run the pool runtime e2e tests against a local Docker daemon. Requires: dockerd"
     cmds:
-      - cd server && DISCOBOX_E2E=1 go test ./providers/poolruntime -count=1 -v
+      - cd server && DISCOBOX_DOCKER_INTEGRATION=1 go test ./providers/poolruntime -count=1 -v
 
   test:e2e:archil-systemd:
     desc: "Run the archil guest's systemd test: a pool's box and a sandbox's machine in containers whose PID 1 is not systemd, from the pool and agent bundles it builds. Requires: dockerd"
@@ -967,15 +1121,26 @@ tasks:
       # a failure in one module no longer stops the later ones from running.
       - go test {{.WORKSPACE_PACKAGES}}
 
+  test:postgres:
+    desc: Run the server's tests that need a real PostgreSQL (the move from SQLite, row-lock races, the cluster's leases, the reconcile engine's claims); starts a throwaway one in Docker unless DISCOBOX_TEST_POSTGRES_DSN names one
+    cmds:
+      # Silent, because a DSN given on Task's command line can carry a
+      # password. Passed on the command for the reason test:server-container:run
+      # gives: Task does not export a variable given on its command line.
+      - cmd: DISCOBOX_TEST_POSTGRES_DSN={{.DISCOBOX_TEST_POSTGRES_DSN | default "" | shellQuote}} sh scripts/test-postgres.sh
+        silent: true
+
   test:race:
     desc: Run root and nested module tests under the race detector
     # test:all under -race, in one `go test` for the same reason. Its own CI
     # job on Linux rather than part of ci:test: -race multiplies the suite's
     # time, and the race detector needs cgo, which the Windows job's plain Go
     # does not promise. Set CGO_ENABLED on the command so an exported 0 cannot
-    # win over it.
+    # win over it. -race slows pool-agent/sandboxruntime to near go test's
+    # default ten-minute per-package timeout (538s on 2026-12-10), so the
+    # timeout is raised rather than having every test it gains trip it.
     cmds:
-      - CGO_ENABLED=1 go test -race {{.WORKSPACE_PACKAGES}}
+      - CGO_ENABLED=1 go test -race -timeout 20m {{.WORKSPACE_PACKAGES}}
 
   build:lint-tool:
     desc: Build the golangci-lint binary the per-module checks share
@@ -990,6 +1155,16 @@ tasks:
       - mkdir -p build/tools
       - go build -o build/tools/{{.LINT_BIN}} github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 
+  build:vet-tool:
+    desc: Build the repovet binary check:vet runs
+    # Not `go tool -n repovet`: with GOCACHEPROG set (Depot's CI runners),
+    # go does not cache the executable and prints a path in its temporary
+    # work directory, which is gone before go vet runs.
+    run: once
+    cmds:
+      - mkdir -p build/tools
+      - go build -o build/tools/{{.VET_BIN}} github.com/discobox-ai/repostd/cmd/repovet
+
   check:
     desc: Run static checks
     deps:
@@ -1002,7 +1177,27 @@ tasks:
       - cd pool-agent && ../build/tools/{{.LINT_BIN}} run
       - cd sandbox-agent && ../build/tools/{{.LINT_BIN}} run
       - cd access && ../build/tools/{{.LINT_BIN}} run
+      - task: check:vet
+      - task: check:repo
+      - task: check:actions
       - task: adr:check
+
+  check:vet:
+    desc: Run the analyzers gopls flags and golangci-lint cannot run
+    deps:
+      - build:vet-tool
+    cmds:
+      - go vet -vettool=build/tools/{{.VET_BIN}} {{.WORKSPACE_PACKAGES}}
+
+  check:repo:
+    desc: Check the repository against the discobox-ai standard
+    cmds:
+      - go tool repocheck
+
+  check:actions:
+    desc: Run actionlint on the workflows
+    cmds:
+      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   check:deadcode:
     desc: Fail on functions no main or test program reaches on linux, darwin, or windows
@@ -1085,7 +1280,7 @@ tasks:
         # not to the Dockerfile. Harness bundles share the repository-root
         # context so they can carry their common exporter implementation.
         for entry in \
-          server/providers/dockerworker/sandbox-image/Dockerfile:server/providers/dockerworker/sandbox-image \
+          server/providers/dockerworker/sandbox-image/Dockerfile:. \
           server/Dockerfile:. \
           pool-agent/Dockerfile:. \
           sandbox-agent/Dockerfile:. \
@@ -1100,15 +1295,22 @@ tasks:
           harness/shell/Dockerfile:.; do
           dockerfile="${entry%:*}"
           context="${entry##*:}"
-          # All but the last token of a COPY are sources; --from copies from an
-          # earlier stage rather than the context, so it is not ours to check.
-          # Collected rather than reported inside a pipeline: a `while` fed by
-          # one runs in a subshell, where a non-zero exit goes nowhere.
+          # All but the last token of a COPY are sources, and so is the source
+          # of a RUN's bind mount; --from= / from= reads an earlier stage
+          # rather than the context, so it is not ours to check. Collected
+          # rather than reported inside a pipeline: a `while` fed by one runs
+          # in a subshell, where a non-zero exit goes nowhere.
           for src in $(awk '/^COPY / && !/--from=/ {
                               for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i
+                            }
+                            /--mount=type=bind,/ && !/--mount=type=bind,[^ ]*from=/ {
+                              for (i = 1; i <= NF; i++) if ($i ~ /^--mount=type=bind,/) {
+                                m = split(substr($i, 9), kv, ",")
+                                for (j = 1; j <= m; j++) if (kv[j] ~ /^source=/) print substr(kv[j], 8)
+                              }
                             }' "$dockerfile"); do
             if [ ! -e "$context/$src" ]; then
-              missing="$missing$dockerfile: COPY $src: no such path in build context $context
+              missing="$missing$dockerfile: COPY or bind mount $src: no such path in build context $context
         "
             fi
           done
@@ -1119,14 +1321,17 @@ tasks:
         fi
 
   check:ubuntu:
-    desc: Every Linux stage builds on the one Ubuntu resolute pin and its mirror list, Docker CE and Go are one pinned version each, and every copy of each agrees
+    desc: Every Linux stage builds on the one Ubuntu resolute pin and runs the one apt setup, Docker CE and Go are one pinned version each, and every copy of each agrees
     # A Dockerfile cannot import another, so the resolute image digest and the
-    # mirror for each architecture are written into each one, and so are the
-    # mirror list's setup, Docker CE's version, containerd.io's and Docker's
-    # key fingerprint in each one that installs Docker (the sandbox base and
-    # the pool VM guest), and Go's version and checksums in each one that
-    # installs Go. This is what keeps them one pin each. See "Ubuntu" in
-    # DESIGN.md.
+    # mirror for each architecture are written into each one, and so are
+    # Docker CE's version, containerd.io's and Docker's key fingerprint in each
+    # one that installs Docker (the sandbox base and the pool VM guest), and
+    # Go's version and checksums in each one that installs Go. This is what
+    # keeps them one pin each. The mirror list, Ubuntu's sources and
+    # apt-get-retry are one file, scripts/ubuntu-apt/setup, which every stage
+    # on the pin runs from a bind mount of the repository-root context; this
+    # holds each stage to running it before its first apt step. See "Ubuntu"
+    # in DESIGN.md.
     cmds:
       - scripts/ubuntu-pin.sh check
 
@@ -1329,13 +1534,27 @@ tasks:
           exit 1
         fi
 
+  sync:
+    desc: Rewrite repostd-managed files and the ADR index
+    cmds:
+      - go tool repocheck sync
+
   verify:
-    desc: Fail when formatting, module files, generated files, or diagrams are stale
+    desc: Fail when formatting, module files, generated files, managed files, or diagrams are stale
     cmds:
       - task: fmt:verify
       - task: tidy:verify
       - task: generate:verify
+      - task: verify:unchanged
+        vars: { VERIFY_WHAT: "repostd-managed files", VERIFY_TASK: sync }
       - task: check:mermaid
+
+  ci:
+    desc: Everything CI runs locally
+    cmds:
+      - task: verify
+      - task: ci:check
+      - task: ci:test
 
   buildx:builder:
     desc: Create the docker-container buildx builder multi-arch and multi-output builds need
@@ -1430,6 +1649,40 @@ tasks:
       - task: test:all
       - task: test:secret-generations
 
+  test:rex:
+    desc: "Run the live Rex conformance tests against an installed rex (REX=/usr/bin/rex; run as root for the scope test)"
+    platforms: [linux]
+    vars:
+      REX: '{{.REX | default "/usr/bin/rex"}}'
+    cmds:
+      - DISCOBOX_TEST_REX={{.REX | shellQuote}} go test -count=1 -v -run Live ./test/rexconformance
+
+  ci:rex:
+    desc: "Install rex as a box's rex feature does, start its unit and run the live conformance and rex exec tests as root (changes the machine, with sudo)"
+    platforms: [linux]
+    # The scope test needs root, so the tests are built as the caller, whose
+    # Go it is, and run under sudo from the package's own directory.
+    cmds:
+      - |
+        set -e
+        sudo=sudo
+        [ -t 0 ] || sudo="sudo -n"
+        $sudo sh sandbox-agent/features/rex/download-rex.sh
+        $sudo sh sandbox-agent/features/rex/install-rex.sh
+        sandbox-agent/features/rex/check-rex.sh
+        $sudo scripts/rex-unit-check.sh
+        mkdir -p build
+        CGO_ENABLED=0 go test -c -o build/rexconformance.test ./test/rexconformance
+        CGO_ENABLED=0 go test -c -o build/rexlive.test ./sandbox-agent/execs/rexlive
+        CGO_ENABLED=0 go test -c -o build/rexexec.test ./sandbox-agent/rexexec
+        (cd test/rexconformance && $sudo env DISCOBOX_TEST_REX=/usr/bin/rex ../../build/rexconformance.test -test.v)
+        # The snapshot decoder against this rex: draw, decode, render, replay.
+        $sudo env DISCOBOX_TEST_REX=/usr/bin/rex build/rexexec.test -test.run Live -test.v
+        # Terminal execs under the box's own rex-server, as the agent runs
+        # them: its unit, systemd scopes, and the launcher.
+        $sudo systemctl start discobox-rex.service
+        $sudo env DISCOBOX_TEST_REX=/usr/bin/rex build/rexlive.test -test.v
+
   test:secret-generations:
     desc: Stress secret replacement notifications and persisted generations on every CI platform
     cmds:
@@ -1522,15 +1775,6 @@ tasks:
       vars: [TARGET_OS, TARGET_ARCH]
     deps: [build:cp-relay]
     vars:
-      # The tag the agent images are pinned to, resolved the way release:image
-      # and release:publish resolve theirs.
-      PIN_TAG: &release-pin_tag
-        sh: |
-          tag="{{.TAG}}"
-          case "$tag" in
-            v*) printf %s "$tag" ;;
-            *) printf %s "" ;;
-          esac
       EXT: &release-ext '{{if eq .TARGET_OS "windows"}}.exe{{end}}'
       # The server is published as its own asset and staged by the CLI on the
       # machine that needs one (ADR 0099). SERVER_NAME is what it is called once
@@ -1597,6 +1841,7 @@ tasks:
           go run ./internal/cmd/discobox-winres write
           -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
           -name "{{.SERVER_NAME}}" -description "Discobox server"
+          -company "${RELEASE_PUBLISHER:-}" -copyright "${RELEASE_COPYRIGHT:-}"
           -out "{{.SERVER_SYSO}}"
         if: '[ "{{.TARGET_OS}}" = windows ]'
       - >-
@@ -1609,6 +1854,11 @@ tasks:
       # binary that needs the Virtualization entitlement (ADR 0099).
       - task: sign
         vars: { SIGN_BINARY: '{{.SERVER_OUT}}' }
+      # The same rule for Windows, where the signature is Authenticode's
+      # (ADR 26-11-24-185).
+      - task: sign:windows
+        vars: { SIGN_BINARY: '{{.SERVER_OUT}}' }
+        if: '[ "{{.TARGET_OS}}" = windows ]'
 
   release:binary:
     desc: Build one platform's release binaries — the CLI and the server it stages (TARGET_OS=, TARGET_ARCH=)
@@ -1618,7 +1868,6 @@ tasks:
       # The Linux CLI embeds the clipboard helper.
       - build:clipwatch
     vars:
-      PIN_TAG: *release-pin_tag
       EXT: *release-ext
       SERVER_NAME: *release-server_name
       SERVER_OUT: *release-server_out
@@ -1630,6 +1879,18 @@ tasks:
       # the running server is older than the one it would start.
       LDFLAGS: *release-ldflags
       OUT: build/release/bin/discobox-{{.TARGET_OS}}-{{.TARGET_ARCH}}{{.EXT}}
+      # What discobox-server-manifest is told about the server, for both the
+      # manifest the CLI links and the external one written after it. The base
+      # URLs' order is the fallback order. The mirror is tried first because staging a server is
+      # the heaviest download we serve; the release URL is last because it is
+      # the one that outlives everything else. A main build is on GitHub alone:
+      # the mirror has no namespace for its repository (ADR 26-11-16-249 §4).
+      SERVER_MANIFEST_ARGS: >-
+        -version "{{.PIN_TAG}}" -os "{{.TARGET_OS}}" -arch "{{.TARGET_ARCH}}"
+        -command "{{.SERVER_NAME}}"
+        -asset "{{.SERVER_NAME}}={{.SERVER_OUT}}"
+        {{if eq .PUBLISH_REPO .ASSET_MIRROR_REPO}}-base-url "{{.ASSET_MIRROR_BASE}}/{{.PIN_TAG}}"{{end}}
+        -base-url "https://github.com/{{.PUBLISH_REPO}}/releases/download/{{.PIN_TAG}}"
       # A release build autolaunches a server; a development build never does
       # (cli/internal/cli/server_autolaunch_test.go).
       CLI_LDFLAGS: -X github.com/discobox-ai/discobox/cli/internal/cli.serverAutoLaunch=true
@@ -1650,6 +1911,7 @@ tasks:
           go run ./internal/cmd/discobox-winres write
           -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
           -name discobox.exe -description "Discobox CLI"
+          -company "${RELEASE_PUBLISHER:-}" -copyright "${RELEASE_COPYRIGHT:-}"
           -out "{{.CLI_SYSO}}"
         if: '[ "{{.TARGET_OS}}" = windows ]'
       # The manifest is generated here rather than in a var because it is a
@@ -1664,37 +1926,28 @@ tasks:
         set -eu
         manifest=""
         if [ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ]; then
-          set -- -version "{{.PIN_TAG}}" -os "{{.TARGET_OS}}" -arch "{{.TARGET_ARCH}}" \
-            -command "{{.SERVER_NAME}}" \
-            -asset "{{.SERVER_NAME}}={{.SERVER_OUT}}"
-          # Order is the fallback order. The mirror is tried first because
-          # staging a server is the heaviest download we serve; the release URL
-          # is last because it is the one that outlives everything else.
-          # A main build is on GitHub alone: the mirror has no namespace for
-          # its repository (ADR 26-11-16-249 §4).
-          if [ "{{.PUBLISH_REPO}}" = "{{.ASSET_MIRROR_REPO}}" ]; then
-            set -- "$@" -base-url "{{.ASSET_MIRROR_BASE}}/{{.PIN_TAG}}"
-          fi
-          set -- "$@" -base-url "https://github.com/{{.PUBLISH_REPO}}/releases/download/{{.PIN_TAG}}"
           # Export from a host build even when the server asset targets Windows.
           go run -ldflags="{{.SERVER_LDFLAGS}} -X github.com/discobox-ai/discobox/pkg/version.Version={{.PIN_TAG}}" \
             ./server/cmd/discobox-server manifest > "build/release/images-{{.TARGET_OS}}-{{.TARGET_ARCH}}.json"
-          manifest="$(go run ./internal/cmd/discobox-server-manifest "$@")"
+          manifest="$(go run ./internal/cmd/discobox-server-manifest {{.SERVER_MANIFEST_ARGS}})"
         fi
         cd cli && GOOS={{.TARGET_OS}} GOARCH={{.TARGET_ARCH}} CGO_ENABLED={{.CGO}} \
           go build -trimpath \
           -ldflags="{{.LDFLAGS}} {{.CLI_LDFLAGS}}${manifest:+ -X github.com/discobox-ai/discobox/pkg/serverstage.DefaultManifest=$manifest}" \
           -o "../{{.OUT}}" {{.CLI_MAIN}}
-        cd ..
-        if [ -n "$manifest" ]; then
-          # The full external manifest is written after the CLI's final link:
-          # embedding its own digest would be self-referential.
-          go run ./internal/cmd/discobox-server-manifest "$@" \
-            -revision "$(git rev-parse HEAD)" \
-            -client-asset "discobox{{.EXT}}={{.OUT}}" \
-            -release-images "build/release/images-{{.TARGET_OS}}-{{.TARGET_ARCH}}.json" \
-            -release-output "build/release/bin/discobox-manifest-{{.TARGET_OS}}-{{.TARGET_ARCH}}.json" >/dev/null
-        fi
+      # Before -client-asset below and the installers take the CLI's digest.
+      - task: sign:windows
+        vars: { SIGN_BINARY: '{{.OUT}}' }
+        if: '[ "{{.TARGET_OS}}" = windows ]'
+      # The full external manifest is written after the CLI's final link:
+      # embedding its own digest would be self-referential.
+      - cmd: >-
+          go run ./internal/cmd/discobox-server-manifest {{.SERVER_MANIFEST_ARGS}}
+          -revision "$(git rev-parse HEAD)"
+          -client-asset "discobox{{.EXT}}={{.OUT}}"
+          -release-images "build/release/images-{{.TARGET_OS}}-{{.TARGET_ARCH}}.json"
+          -release-output "build/release/bin/discobox-manifest-{{.TARGET_OS}}-{{.TARGET_ARCH}}.json" >/dev/null
+        if: '[ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ]'
 
   release:windows-zip:
     desc: Package each Windows binary as the archive winget installs from
@@ -1735,16 +1988,6 @@ tasks:
   release:verify:
     desc: Check that the release binaries in build/release/bin are runnable anywhere
     vars:
-      # The tag the binaries should report, resolved the way release:binary
-      # resolves the one it links in. Empty for an untagged CI build, which
-      # has no version to assert.
-      PIN_TAG:
-        sh: |
-          tag="{{.TAG}}"
-          case "$tag" in
-            v*) printf %s "$tag" ;;
-            *) printf %s "" ;;
-          esac
     # A release went green publishing Linux binaries that could not start on any
     # machine but the builder: their ELF interpreter was a /nix/store path.
     # Everything downstream looked healthy — build, checksums, upload — because
@@ -1763,6 +2006,66 @@ tasks:
         host="$(go env GOOS)-$(go env GOARCH)"
         work="$(mktemp -d)"
         trap 'rm -rf "$work"' EXIT
+
+        # A Windows executable of a signed build carries an Authenticode
+        # signature that chains to Microsoft's code-signing root, a timestamp
+        # from Trusted Signing's authority, and, once AZURE_SIGNING_SUBJECT
+        # names it, the subject this repository validated (ADR 26-11-24-185
+        # §5, narrowed by 26-12-10-417). osslsigncode checks it, not jsign,
+        # so the check is not the tool that signed. The root is committed
+        # because no Linux CA bundle carries a code-signing root; the signer's
+        # chain and the timestamp's both end at it.
+        #
+        # A main build's are unsigned on purpose, whatever AZURE_SIGNING_*
+        # holds (ADR 26-12-09-275), so for one the check is the reverse: a
+        # signature on any of them means something gave a main build the
+        # identity only a release tag may reach.
+        signed=""
+        if [ -n "{{.MAIN_BUILD}}" ]; then
+          signed=main
+        else
+          case "{{.AZURE_SIGNING}}" in
+            partial) echo "release:verify: set all of AZURE_SIGNING_ENDPOINT, _ACCOUNT and _PROFILE, or none of them" >&2; exit 1 ;;
+          esac
+          if [ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ] && [ "{{.AZURE_SIGNING}}" = yes ]; then signed=yes; fi
+        fi
+        verify_signature() {
+          [ -n "$signed" ] || return 0
+          if [ "$signed" = main ]; then
+            if ! osslsigncode verify -in "$1" > "$work/signature" 2>&1 &&
+              grep -q '^No signature found' "$work/signature"; then
+              echo "$2: unsigned, as a main build is"
+              return 0
+            fi
+            cat "$work/signature" >&2
+            echo "$2: a main build's Windows executable carries a signature; only a release tag signs" >&2
+            exit 1
+          fi
+          root=scripts/microsoft-identity-verification-root-ca-2020.pem
+          if ! osslsigncode verify -CAfile "$root" -TSA-CAfile "$root" -in "$1" > "$work/signature" 2>&1; then
+            cat "$work/signature" >&2
+            echo "$2: no valid Authenticode signature" >&2
+            exit 1
+          fi
+          grep -q '^Timestamp Server Signature verification: ok' "$work/signature" ||
+            { cat "$work/signature" >&2; echo "$2: its signature is not timestamped, so it stops validating when the certificate expires" >&2; exit 1; }
+          # The signer's own certificate is the first subject printed.
+          subject=$(sed -n '/^Signer.s certificate:/,$ s/^[[:space:]]*Subject: //p' "$work/signature" | head -n 1)
+          # With no expected subject configured, the signature and timestamp
+          # still have to hold; the CN is printed for the owner to set as
+          # AZURE_SIGNING_SUBJECT rather than matched (ADR 26-12-10-417).
+          if [ -z "${AZURE_SIGNING_SUBJECT:-}" ]; then
+            # The value to set is what the match below puts after CN=: the
+            # subject from its last CN= on, as osslsigncode ends it with the CN.
+            echo "::warning title=Unchecked Windows signer::$2 is signed by '$subject'; set AZURE_SIGNING_SUBJECT to '${subject##*CN=}' so release:verify checks it"
+          else
+            case "$subject," in
+              *"CN=$AZURE_SIGNING_SUBJECT",*) ;;
+              *) echo "$2: signed by '$subject', not CN=$AZURE_SIGNING_SUBJECT" >&2; exit 1 ;;
+            esac
+          fi
+          echo "$2: signed by $subject, timestamped"
+        }
         found=0
         for binary in build/release/bin/*; do
           [ -e "$binary" ] || continue
@@ -1804,6 +2107,10 @@ tasks:
               size=$(wc -c < "$helper")
               [ "$size" -gt 65536 ] || { echo "$name: clipboard helper for windows/$arch is $size bytes, not a real binary" >&2; exit 1; }
               echo "$name: clipboard helper windows/$arch ($size bytes)"
+              if [ -n "$signed" ]; then
+                gzip -dc "$helper" > "$work/clipwatch.exe"
+                verify_signature "$work/clipwatch.exe" "$name: clipboard helper windows/$arch"
+              fi
               ;;
           esac
 
@@ -1812,7 +2119,9 @@ tasks:
           # fails nothing but this. The CLI's .zip carries the same executable.
           case "$name" in
             *-windows-*.exe)
-              go run ./internal/cmd/discobox-winres verify -version "{{.PIN_TAG}}" "$binary"
+              go run ./internal/cmd/discobox-winres verify -version "{{.PIN_TAG}}" \
+                -company "${RELEASE_PUBLISHER:-}" -copyright "${RELEASE_COPYRIGHT:-}" "$binary"
+              verify_signature "$binary" "$name"
               ;;
           esac
 
@@ -2184,6 +2493,13 @@ tasks:
           echo "Publish it anyway with: task winget:publish -- --prerelease $tag" >&2
           exit 1
         fi
+        # A submission is a release's, and names its publisher: unset, the
+        # manifest would fall back to the generic name and disagree with the
+        # executables it installs, which carry the release's CompanyName.
+        if [ -z "${RELEASE_PUBLISHER:-}" ]; then
+          echo "winget:publish: set RELEASE_PUBLISHER to the name the release's Windows executables carry (gh variable get RELEASE_PUBLISHER)" >&2
+          exit 1
+        fi
         # Fail on the token here rather than on the first write it cannot make.
         # A token that may read but not write gets all the way through: the
         # fork-existence check is a GET, and so is every lookup against
@@ -2390,7 +2706,6 @@ tasks:
         vars:
           IMAGE: sandbox-base
           DOCKERFILE: server/providers/dockerworker/sandbox-image/Dockerfile
-          CONTEXT: server/providers/dockerworker/sandbox-image
       # The pool bundle, a pool's box's one bundle (ADR 26-10-24-953 §2): a
       # multi-architecture index, since it carries the pool agent's binaries.
       # FROM scratch, so it needs no base image.

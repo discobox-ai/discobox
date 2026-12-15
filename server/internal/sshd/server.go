@@ -37,6 +37,9 @@ const (
 	sandboxExtension = "discobox-sandbox-id"
 	sshKeyExtension  = "discobox-ssh-key-id"
 	userIDExtension  = "discobox-user-id"
+	// fingerprintExtension is the admitting key's fingerprint, recorded for a
+	// file grant: it is what a re-check looks for in authorized_keys.
+	fingerprintExtension = "discobox-fingerprint"
 )
 
 type Options struct {
@@ -52,7 +55,10 @@ type Options struct {
 	// match authenticates as — the same default user DefaultUserAuthenticator
 	// uses for the HTTP path.
 	DefaultUserID string
-	Logger        *slog.Logger
+	// Grants keeps every open connection by the grant that admitted it, and
+	// ends the connection once that grant is gone (ADR 26-12-10-628).
+	Grants *Grants
+	Logger *slog.Logger
 }
 
 type Server struct {
@@ -61,6 +67,7 @@ type Server struct {
 	store         *store.Store
 	sandboxes     services.SandboxService
 	defaultUserID string
+	grants        *Grants
 	logger        *slog.Logger
 }
 
@@ -80,6 +87,9 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.DefaultUserID == "" {
 		return nil, errors.New("sshd: default user ID is required")
 	}
+	if opts.Grants == nil {
+		return nil, errors.New("sshd: grants are required")
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -90,6 +100,7 @@ func NewServer(opts Options) (*Server, error) {
 		store:         opts.Store,
 		sandboxes:     opts.Sandboxes,
 		defaultUserID: opts.DefaultUserID,
+		grants:        opts.Grants,
 		logger:        logger,
 	}, nil
 }
@@ -108,6 +119,9 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 	defer sshConn.Close()
+	// Closing the connection ends every channel on it, which is how removing
+	// the key that admitted it ends what it has open.
+	defer s.grants.hold(grantFromPermissions(sshConn.Permissions), func() { _ = sshConn.Close() })()
 
 	// Reject every global request. This is what refuses tcpip-forward /
 	// cancel-tcpip-forward (remote forwarding, ADR 0024 §8's "out of scope")
@@ -155,10 +169,11 @@ func (s *Server) publicKeyCallback(ctx context.Context) func(ssh.ConnMetadata, s
 		}
 		if _, ok := fileKeys[fingerprint]; ok {
 			return &ssh.Permissions{Extensions: map[string]string{
-				grantExtension:   grantFile,
-				projectExtension: projectID,
-				sandboxExtension: sandboxID,
-				userIDExtension:  s.defaultUserID,
+				grantExtension:       grantFile,
+				fingerprintExtension: fingerprint,
+				projectExtension:     projectID,
+				sandboxExtension:     sandboxID,
+				userIDExtension:      s.defaultUserID,
 			}}, nil
 		}
 
@@ -181,6 +196,16 @@ func (s *Server) publicKeyCallback(ctx context.Context) func(ssh.ConnMetadata, s
 
 		return nil, errors.New("no matching authorized key")
 	}
+}
+
+// grantFromPermissions is the grant PublicKeyCallback recorded, as Grants
+// keeps it.
+func grantFromPermissions(perms *ssh.Permissions) grant {
+	ext := perms.Extensions
+	if ext[grantExtension] == grantFile {
+		return grant{kind: grantFile, fingerprint: ext[fingerprintExtension]}
+	}
+	return grant{kind: ext[grantExtension], projectID: ext[projectExtension], keyID: ext[sshKeyExtension]}
 }
 
 // principalFromPermissions builds the auth.Principal every

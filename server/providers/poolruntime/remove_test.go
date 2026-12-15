@@ -23,7 +23,7 @@ func TestPoolProviderRemoveWithoutProviderStateDeletesOnThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	if _, err := provider.Remove(context.Background(), ref, nil); err != nil {
@@ -39,7 +39,7 @@ func TestPoolProviderRemoveWithoutProviderStateDeletesOnThePool(t *testing.T) {
 func TestPoolProviderRemoveWithoutProviderStateOfASandboxThePoolNeverMade(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	if _, err := provider.Remove(context.Background(), ref, nil); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
@@ -57,7 +57,7 @@ func TestPoolProviderRemoveWithoutProviderStateDoesNotWaitOnAnUnreachablePool(t 
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.unreachable = hostDown
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
 	if _, err := provider.Remove(context.Background(), ref, nil); !errors.Is(err, sandbox.ErrNotFound) {
@@ -82,7 +82,7 @@ func TestPoolProviderRemoveWithoutProviderStateDoesNotWaitOnAnUnreachablePool(t 
 func TestPoolProviderRemoveWithoutProviderStateDoesNotWaitOnAnUnansweringAgent(t *testing.T) {
 	runtimeProvider, sent := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandbox-1", 1, nil)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
 	_, err := provider.Remove(context.Background(), ref, nil)
@@ -101,7 +101,7 @@ func TestPoolProviderRemoveWithoutProviderStateDoesNotWaitOnAnUnansweringAgent(t
 func TestPoolProviderRemoveWithoutProviderStateWaitsOutAnEdgeRefusal(t *testing.T) {
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(&edgeRefusesFirstLease{testRuntimeProvider: runtimeProvider}, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(&edgeRefusesFirstLease{testRuntimeProvider: runtimeProvider}, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
 	_, err := provider.Remove(context.Background(), ref, nil)

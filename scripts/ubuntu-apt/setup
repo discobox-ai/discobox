@@ -1,0 +1,41 @@
+#!/bin/sh
+# setup AMD64_MIRROR ARM64_MIRROR: point a resolute stage's apt at the ordered
+# mirror list and install apt-get-retry beside it. Every Dockerfile stage built
+# on the Ubuntu pin runs this, from a bind mount of scripts/ubuntu-apt, before
+# its first apt step; see "Ubuntu" in the repository root DESIGN.md.
+#
+# apt reads resolute's live pockets (resolute, -updates, -security) from the
+# ordered mirror list during the build and from inside a box built on the
+# stage, including during feature provisioning. Every entry is plain http: the
+# image has no CA certificates to check TLS with until apt installs them, and
+# apt verifies every index against Ubuntu's archive key, whichever host served
+# it. Ubuntu's Release files carry no Valid-Until, so the moving pockets
+# (-updates, -security) get Valid-Until-Max: apt refuses one dated more than a
+# week ago, so no host can replay an older, validly signed index of them, in
+# the build or in a box.
+set -eu
+
+[ "$#" -eq 2 ] || { echo "usage: setup AMD64_MIRROR ARM64_MIRROR" >&2; exit 2; }
+here=$(dirname "$0")
+
+case "$(dpkg --print-architecture)" in
+amd64) first=$1 second=http://ftp.osuosl.org/pub/ubuntu third=http://azure.archive.ubuntu.com/ubuntu ;;
+arm64) first=$2 second=http://azure.ports.ubuntu.com/ubuntu-ports third=http://ports.ubuntu.com/ubuntu-ports ;;
+*)
+  echo "no Ubuntu mirror for $(dpkg --print-architecture)" >&2
+  exit 1
+  ;;
+esac
+
+mkdir -p /etc/apt/mirrors
+printf '%s\tpriority:1\n%s\tpriority:2\n%s\tpriority:3\n' "$first" "$second" "$third" >/etc/apt/mirrors/ubuntu.list
+printf '%s\n' 'Types: deb' 'URIs: mirror+file:/etc/apt/mirrors/ubuntu.list' \
+  'Suites: resolute' 'Components: main universe' \
+  'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' '' \
+  'Types: deb' 'URIs: mirror+file:/etc/apt/mirrors/ubuntu.list' \
+  'Suites: resolute-updates resolute-security' 'Components: main universe' \
+  'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' 'Valid-Until-Max: 604800' \
+  >/etc/apt/sources.list.d/ubuntu.sources
+printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "5";' >/etc/apt/apt.conf.d/80-discobox-apt
+install -m 0755 "$here/apt-get-retry" /usr/local/sbin/apt-get-retry
+echo "apt reads $first, then $second, then $third"

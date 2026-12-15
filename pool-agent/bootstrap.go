@@ -369,6 +369,11 @@ type StatusRequest struct {
 	// was read (#1643). Always true from an agent that has it; one from before
 	// sends none, and is sent the bare set, as its decoder refuses the age.
 	PoolSyncListAge bool `json:"poolSyncListAge"`
+	// UsageRoutes declares that this agent takes a sandbox's usage routes,
+	// and its proxy reads the tokens of each model response on them (ADR
+	// 26-12-01-953 §3). Always true from an agent that has them; one from
+	// before sends none, and is sent none, which its decoder would refuse.
+	UsageRoutes bool `json:"usageRoutes"`
 	// SentinelWebSocket declares that this agent takes a sentinel route's
 	// WebSocket block, and its proxy swaps a sentinel at the message places
 	// it names (ADR 26-11-06-442). Always true from an agent that has them;
@@ -380,7 +385,8 @@ type StatusRequest struct {
 	// fields they name. Always true from an agent that has them; one from
 	// before sends none, and is sent its body routes without them, which it
 	// would read as routes it cannot hold.
-	SentinelFormPlaces bool `json:"sentinelFormPlaces"`
+	SentinelFormPlaces    bool `json:"sentinelFormPlaces"`
+	SentinelStrictMethods bool `json:"sentinelStrictMethods,omitempty"`
 	// SecretMetadata declares that this agent takes each secret-bound
 	// variable's recorded scopes and plan as secretMetadata (ADR
 	// 26-12-03-730). Always true from an agent that has it; one from before
@@ -435,6 +441,9 @@ type SandboxStartedFrom struct {
 	// From is "snapshot" or "base".
 	From     string `json:"from"`
 	Snapshot string `json:"snapshot,omitempty"`
+	// Reason is, when From is "base", why a box its own egress restricts was
+	// not made from its plan's snapshot.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SandboxProgress is provisioning progress on one sandbox: work underway that
@@ -556,8 +565,7 @@ type SandboxAgentStatusEntry struct {
 	Unreachable string          `json:"unreachable,omitempty"`
 	ObservedAt  time.Time       `json:"observedAt"`
 
-	// Idle evidence and resources are consumed locally.
-	idle      bool
+	// Resources are consumed locally.
 	Resources *sandboxapi.SandboxAgentResourceUsage `json:"-"`
 }
 

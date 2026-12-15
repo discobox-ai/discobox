@@ -163,6 +163,14 @@ func (l *sandboxList) setAll(all []Sandbox) {
 	})
 }
 
+// setDetail puts a box's detail (DataSource.Detail) on its row, when the
+// listing still has it.
+func (l *sandboxList) setDetail(ref boxRef, detail Sandbox) {
+	if i, ok := l.index[ref]; ok {
+		l.all[i].mergeDetail(detail)
+	}
+}
+
 // keepingCursor makes a change to the rows and puts the cursor back on the box
 // it was on. The box is read before the change: the rows may be changed in
 // place (markArchiving), and read after, a box that has left the list is one
@@ -793,6 +801,33 @@ func (l *sandboxList) toggleSelect() {
 
 func (l *sandboxList) clearSelection() { l.selected = map[boxRef]bool{} }
 
+// nextPending moves the cursor to the next row below it with a credential
+// request waiting, wrapping past the end, and reports whether there was one.
+// The cursor's own row counts last, so on a list whose one waiting row is the
+// cursor's it stays put.
+func (l *sandboxList) nextPending() bool {
+	rows := l.rows()
+	for step := 1; step <= len(rows); step++ {
+		i := (l.cursor + step) % len(rows)
+		if rows[i].PendingRequests > 0 {
+			l.moveTo(i)
+			return true
+		}
+	}
+	return false
+}
+
+// pendingElsewhere reports whether a row other than the cursor's has a request
+// waiting: where the next-request key would take the cursor somewhere.
+func (l *sandboxList) pendingElsewhere() bool {
+	for i, s := range l.rows() {
+		if i != l.cursor && s.PendingRequests > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *sandboxList) move(delta int) {
 	l.cursor += delta
 	l.nameScroll = 0
@@ -1295,6 +1330,11 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 		addCol(st.dimText.Render(pad(createdText(s, l.now()), 8)), 9)
 		addCol(usage(st, s), usageWidth+1)
 		addCol(padANSI(diffText(st, s), 11), 11)
+		// The tokens are the last column, and the first given up: a
+		// narrowing window keeps what the discobox has changed over what it
+		// has spent, which its banner says in full, and keeps the name the
+		// room for its qualifier and tags (tokensNameRoom).
+		cols.addKeeping(tokens(st, s), tokensWidth+1, tokensNameRoom)
 	}
 	tail := cols.text
 
@@ -1307,22 +1347,27 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 	}
 	nameW := max(l.width-lipgloss.Width(head)-lipgloss.Width(tail), 4)
 	name := s.Name
+	// What the box's program says it is doing follows its name, dim: it is
+	// the server's activity, never part of the name (ADR 26-11-19-075 §3),
+	// so it takes only the room the name leaves, and it gives way to
+	// anything the cursor puts in the name's place.
+	activity := s.Activity
 	// Under the cursor the name gives way to what the state is about: the
 	// error a box settled on, or what a repair nobody typed is answering.
 	if (s.State == StateError || s.State == StateDegraded || s.State == StateRepairing || s.State == StateRunning) && s.Message != "" && atCursor {
-		name = s.Message
+		name, activity = s.Message, ""
 	} else if (s.Agent.State == programstatus.Blocked || s.Agent.State == programstatus.Error) && s.Agent.Msg != "" && atCursor {
 		// And to what an agent blocked on a person, or failed, said about it.
-		name = s.Agent.Msg
+		name, activity = s.Agent.Msg, ""
 	} else if s.Down != "" && s.startable() && atCursor {
 		// And to why a box that powered itself down, or whose pool's VM was
 		// restarted, is down.
-		name = s.Down
+		name, activity = s.Down, ""
 	} else if s.Provisioning != "" && atCursor {
 		// And to what the box is still provisioning, or failed to.
-		name = s.Provisioning
+		name, activity = s.Provisioning, ""
 	} else if s.HarnessConfigPending && atCursor {
-		name = "harness changes: H to review"
+		name, activity = "harness changes: H to review", ""
 	}
 
 	// A discobox created on another machine says so after its name, dim,
@@ -1383,6 +1428,9 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 	}
 
 	named := nameStyle.Render(truncate(name, nameW))
+	if room := nameW - lipgloss.Width(named); activity != "" && room > 2 {
+		named += st.dimText.Render(truncate(": "+activity, room))
+	}
 	tagged, links := l.tagSpans(st, z, s, shown, lipgloss.Width(head)+lipgloss.Width(named)+lipgloss.Width(from), y)
 	cell := padANSI(named+from+tagged, nameW+lipgloss.Width(from)+taggedW)
 	return l.shade(st, padANSI(head+cell+tail, l.width), atCursor, selected), links
@@ -1843,8 +1891,20 @@ type tailColumns struct {
 // get" drift the moment either is tuned.
 const nameReserve = 20
 
+// tokensNameRoom is what the name keeps beside the tokens column: room for a
+// name with the qualifier of a discobox from another machine, or a few tags,
+// which say which discobox a row is where the tokens only say what it spent.
+const tokensNameRoom = 50
+
 func (t *tailColumns) add(text string, w int) {
-	if t.width-lipgloss.Width(t.text)-w < nameReserve {
+	t.addKeeping(text, w, nameReserve)
+}
+
+// addKeeping adds a column only if the name keeps at least reserve cells
+// beside it: for a column that gives way to what the name carries with it,
+// the qualifier and the tags, rather than only to the name itself.
+func (t *tailColumns) addKeeping(text string, w, reserve int) {
+	if t.width-lipgloss.Width(t.text)-w < reserve {
 		return
 	}
 	t.text += padANSI(text, w)
@@ -1854,20 +1914,26 @@ func (t *tailColumns) add(text string, w int) {
 // the state and the git position are read without help; "1.2 GiB" beside "94%"
 // is not, and the units alone do not say which is memory and which is disk.
 //
-// Only the usage columns are labeled. A header over every column would spell
-// out what the rows already make plain, and cost a line to do it.
+// Only the usage and tokens columns are labeled. A header over every column
+// would spell out what the rows already make plain, and cost a line to do it.
+//
+// It budgets the same columns in the same widths row does, so a column the
+// row drops on a narrowing window is dropped here too, and a label never sits
+// over a cell the row gave up.
 func (l *sandboxList) header(st *styles, glyph bool) string {
 	cols := &tailColumns{width: l.width}
 	if !glyph {
-		cols.add("", 10)
+		cols.add("", 11)
 	}
 	cols.add("", 9)
 	cols.add("", 2)
+	cols.add("", 2)
 	cols.add("", 15)
 	cols.add("", 8)
-	cols.add("", 8)
+	cols.add("", 9)
 	cols.add(usageHeader(st), usageWidth+1)
 	cols.add("", 11)
+	cols.addKeeping(tokensHeader(st), tokensWidth+1, tokensNameRoom)
 	if strings.TrimSpace(ansi.Strip(cols.text)) == "" {
 		// Every labeled column dropped off this window, so there is nothing
 		// to label and the line is not worth spending.
@@ -1889,15 +1955,17 @@ func (l *sandboxList) headOffset(glyph bool) int {
 func (l *sandboxList) nameSpace(glyph bool) int {
 	cols := &tailColumns{width: l.width}
 	if !glyph {
-		cols.add("", 10)
+		cols.add("", 11)
 	}
 	cols.add("", 9)
 	cols.add("", 2)
+	cols.add("", 2)
 	cols.add("", 15)
 	cols.add("", 8)
-	cols.add("", 8)
+	cols.add("", 9)
 	cols.add("", usageWidth+1)
 	cols.add("", 11)
+	cols.addKeeping("", tokensWidth+1, tokensNameRoom)
 	return max(l.width-l.headOffset(glyph)-lipgloss.Width(cols.text), 4)
 }
 

@@ -102,6 +102,26 @@ func TestPendingSourceSurvivesDirectoryChangesAndInterruptedBinding(t *testing.T
 		})
 	}
 }
+
+// A detached auto maintenance creates and deletes files in the staged
+// repository while staging restricts each one (issue #2268), so staging never
+// starts one.
+func TestPendingSourceStagingStartsNoGitMaintenance(t *testing.T) {
+	pendingTestHome(t)
+	trace := filepath.Join(t.TempDir(), "trace2.json")
+	t.Setenv("GIT_TRACE2_EVENT", trace)
+	pendingFixture(t, false, false)
+	events, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(events), `"fetch"`) {
+		t.Fatal("trace recorded no fetch")
+	}
+	if strings.Contains(string(events), `"maintenance","run"`) {
+		t.Fatal("staging started git maintenance")
+	}
+}
 func TestPendingSourceRefusesMismatchedOrMissingState(t *testing.T) {
 	for _, kind := range []string{"endpoint", "project", "host", "sandbox", "directory", "slug", "pin", "snapshot", "missing", "ref moved", "corrupt", "ambiguous"} {
 		t.Run(kind, func(t *testing.T) {

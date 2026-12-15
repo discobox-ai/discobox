@@ -29,7 +29,7 @@ by the first saved change.
   provisional title from its first prompt, replaces it asynchronously with a
   generated title, and preserves manual `/rename` values. Codex emits that
   thread title as OSC 0; the sandbox agent observes it and Discobox uses it as
-  the sandbox display name.
+  the sandbox's name.
 - **Memory.** The layer enables Codex's `memories` feature, both generation
   and use for new chats, and sets the generation rate-limit threshold to zero;
   a sandbox is short-lived enough that silently skipping its only background
@@ -140,3 +140,7 @@ machine.
   the first message, and `--last` takes no other directory's, nor a
   `codex exec`, MCP or subagent session. Otherwise it starts fresh with the
   prompt (Codex 0.174.0).
+- A launch prompt is one positional after `--`, so neither a dash-led prompt
+  nor a subcommand's name is read as anything else; one over an argument's
+  limit goes there as `discobox-harness-prompt`'s pointer to its file
+  (ADR 26-12-01-209 §3).

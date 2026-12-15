@@ -366,6 +366,14 @@ func recordedPhase(runtime apimodel.SandboxRuntime) Step {
 		return "starting the container"
 	case apiclientgen.SandboxProvisionPhaseWaitingForAgent:
 		return "waiting for the discobox to come up"
+	case apiclientgen.SandboxProvisionPhaseWaitingForSnapshot:
+		// Its own egress restricts it, so its features come from a snapshot
+		// its pool is building: minutes, which the user may wait out.
+		line := "waiting for the pool's snapshot of its features"
+		if reason := strings.TrimSpace(progress.Reason.Or("")); reason != "" {
+			line += ": " + OneLine(reason)
+		}
+		return Step(line)
 	}
 	// A phase this build does not know is still worth reporting: the server is
 	// newer than this CLI, and its own word for what it is doing beats a blank

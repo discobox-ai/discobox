@@ -103,7 +103,12 @@ func heartbeatStale(pool *model.Pool) bool {
 // The bound runs from the latest of the pool's own clocks: its last report,
 // this server's start, and its last state change, which a repair always
 // moves (begin), so repairs are at least poolHostRepairAfter apart, and all
-// three survive a restart.
+// three survive a restart. A host failure the server saw in the pool's
+// in-place apply runs from its own record instead, the later of when the
+// apply began failing on the host (HostSince, never the run's start) and its
+// last repair, and this server's start (ADR 26-12-08-241 §4): every failed
+// apply closes and reopens placement, so the state clock moves on every pass
+// over it.
 func brokenHost(pool *model.Pool, reconciled error) string {
 	if pool.RegisteredAt == nil || poolHostRepairAfter <= 0 {
 		return ""
@@ -139,13 +144,47 @@ func brokenHost(pool *model.Pool, reconciled error) string {
 		return ""
 	}
 	since := failure.Since
+	if failure.Applied {
+		clock = since
+		if pool.HealthCheckStartedAt != nil && pool.HealthCheckStartedAt.After(clock) {
+			clock = *pool.HealthCheckStartedAt
+		}
+	}
 	if clock.After(since) {
 		since = clock
 	}
 	if now.Sub(since) <= poolHostRepairAfter {
 		return ""
 	}
+	if failure.Applied {
+		return fmt.Sprintf("pool host has refused the pool's own files on every apply since %s: %s",
+			pool.ApplyFailure.HostSince.UTC().Format(time.RFC3339), firstLine(failure.Reason))
+	}
 	return fmt.Sprintf("pool host failed since %s: %s", failure.Since.UTC().Format(time.RFC3339), failure.Reason)
+}
+
+// keptBoxFailure is the pool's apply failure after a pass that ends at at:
+// the run prev continued by one more pass that kept the box over kept, or
+// none when the pass kept nothing (ADR 26-12-08-241 §1).
+func keptBoxFailure(prev *model.PoolApplyFailure, kept error, at time.Time) *model.PoolApplyFailure {
+	if kept == nil {
+		return nil
+	}
+	next := model.PoolApplyFailure{Since: at, Failures: 1}
+	if prev != nil {
+		next.Since, next.Failures, next.RepairedAt = prev.Since, prev.Failures+1, prev.RepairedAt
+	}
+	next.Reason = kept.Error()
+	if len(next.Reason) > model.PoolApplyFailureReasonMax {
+		next.Reason = strings.ToValidUTF8(next.Reason[:model.PoolApplyFailureReasonMax], "")
+	}
+	if errors.Is(kept, sandbox.ErrPoolHostFilesystem) {
+		next.HostSince = &at
+		if prev != nil && prev.HostSince != nil {
+			next.HostSince = prev.HostSince
+		}
+	}
+	return &next
 }
 
 // PoolReconciler converges one pool's runtime host toward its desired state.
@@ -334,6 +373,17 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		defer keptMu.Unlock()
 		kept = reason
 	})
+	// A pass that fails still counts the box it kept, on the write it fails
+	// with (ADR 26-12-08-241 §1).
+	failKept := func(message string) {
+		keptMu.Lock()
+		reason := kept
+		keptMu.Unlock()
+		if reason != nil {
+			pool.ApplyFailure = keptBoxFailure(pool.ApplyFailure, reason, time.Now().UTC())
+		}
+		r.failReconcile(pool, generation, message)
+	}
 	// A provider that starts the pool's agent, or is about to restart it in a
 	// running box, says when and which, and the watch hears it at once, not
 	// at the settle: the pass that starts it is often not the one that
@@ -398,11 +448,15 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		}
 	} else if err = runtimeProvider.ReconcilePool(ctx, r.pools, project, provider, pool, begin); errors.Is(err, sandbox.ErrPoolSlotDraining) {
 		// A pool whose last handover still drains moved nothing and failed
-		// nothing: it serves as it was. This pass settles nothing, records no
-		// failure, and asks again once the drain may have ended.
+		// nothing: it serves as it was, so it takes sandboxes as it did
+		// (reopenUnmoved). This pass settles nothing, records no failure, and
+		// asks again once the drain may have ended.
 		slog.InfoContext(ctx, "pool waits for its last handover to drain before it moves", "pool", pool.ID, "requeue", poolSlotDrainingRequeue)
 		if r.pools != nil {
 			r.pools.Upgrades().drainWaiting(pool.ID, time.Now())
+		}
+		if err := r.reopenUnmoved(ctx, pool.ID, generation); err != nil {
+			return reconcile.Result{}, err
 		}
 		return reconcile.RequeueAfter(poolSlotDrainingRequeue), nil
 	} else if errors.Is(err, reconcile.ErrSuperseded) {
@@ -442,7 +496,7 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 			return reconcile.RequeueAfter(poolHostComingUpRequeue), nil
 		}
 		if errors.Is(err, sandbox.ErrPoolConfigApply) {
-			r.failReconcile(pool, generation, err.Error())
+			failKept(err.Error())
 			if updateErr := r.update(ctx, pool, generation); updateErr != nil {
 				return reconcile.Result{}, updateErr
 			}
@@ -476,7 +530,7 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		}
 	}
 	if err != nil {
-		r.failReconcile(pool, generation, err.Error())
+		failKept(err.Error())
 		if updateErr := r.update(ctx, pool, generation); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
@@ -514,10 +568,6 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	// itself: the create reconcile converges the generation before the agent
 	// registers, so every later pass took the preserve branch and a pool that
 	// registered afterwards would stay `registering` forever.
-	state := model.PoolStateRegistering
-	if current.RegisteredAt != nil || current.Ready {
-		state = model.PoolStateActive
-	}
 	// A recorded error is this reconciler's own verdict on an earlier attempt,
 	// and the attempt that just succeeded disproves it, so success always
 	// clears it. Skipping the clear because the row still carries an error is
@@ -526,20 +576,17 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	// forever. Nothing else writes a pool's ErrorMessage, and a competing
 	// intent is already caught by the generation guard above.
 	current.ClearFailure()
-	// `offline` is a liveness observation, not a convergence verdict (ADR
-	// 0017 §4): the host stopped answering and is expected back. It is derived
-	// here, with the success derivation, so a runtime that converged but
-	// whose agent has gone silent still reads offline. The message is derived
-	// with it — freshly, every pass, so it is never a latch. The state is set
-	// once, as derived: passing through `active` on the way moved
-	// StateChangedAt on every pass over an offline pool, and that is the
-	// clock its repair is paced by (ADR 26-12-01-798 §1).
-	if state == model.PoolStateActive && heartbeatStale(current) {
-		current.RecordFailure(model.PoolStateOffline,
-			fmt.Sprintf("pool agent has not reported since %s", current.LastSeenAt.UTC().Format(time.RFC3339)), "")
-	} else {
-		current.SetState(state)
+	// A repair that settled provisioned the box anew: whatever the pass's
+	// reconcile kept before it is gone. A settle that kept nothing ends the
+	// pool's run of kept boxes; one that kept it again adds to it (ADR
+	// 26-12-08-241 §1).
+	keptMu.Lock()
+	if repair != "" {
+		kept = nil
 	}
+	current.ApplyFailure = keptBoxFailure(current.ApplyFailure, kept, settledAt)
+	keptMu.Unlock()
+	deriveServingState(current)
 	// Before the row: a watch pass that reads this settle must already know
 	// whether it kept the previous box, or it would take the old agent's next
 	// report for the new one's. A row write that then fails leaves the record
@@ -556,6 +603,57 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	did.hostWait = r.endHostWait(pool.ID)
 	logSettled(ctx, &found, current, did, settledAt.Sub(start))
 	return armRegistrationTimeout(current), nil
+}
+
+// deriveServingState sets the state of a pool whose runtime is in place from
+// what its agent has said: `active` once the agent has registered or reports
+// ready, `registering` until then. `offline` is a liveness observation, not a
+// convergence verdict (ADR 0017 §4): the host stopped answering and is
+// expected back. It is derived here, with the rest, so a runtime that
+// converged but whose agent has gone silent still reads offline. The message
+// is derived with it — freshly, every pass, so it is never a latch. The state
+// is set once, as derived: passing through `active` on the way moved
+// StateChangedAt on every pass over an offline pool, and that is the clock its
+// repair is paced by (ADR 26-12-01-798 §1).
+func deriveServingState(pool *model.Pool) {
+	switch {
+	case pool.RegisteredAt == nil && !pool.Ready:
+		pool.SetState(model.PoolStateRegistering)
+	case heartbeatStale(pool):
+		pool.RecordFailure(model.PoolStateOffline,
+			fmt.Sprintf("pool agent has not reported since %s", pool.LastSeenAt.UTC().Format(time.RFC3339)), "")
+	default:
+		pool.SetState(model.PoolStateActive)
+	}
+}
+
+// reopenUnmoved reopens placement on a pool whose box moved nothing because a
+// slot still drains from its last handover (sandbox.ErrPoolSlotDraining).
+// Placement is closed (`registering`, by the provider's begin) before a box
+// is moved, since the move restarts its agent; one that moved nothing leaves
+// the agent that was serving serving, and the pool must take sandboxes again.
+// Left closed, it would stay so until the drain ended and a pass settled — up
+// to the drain's bound (30 minutes), and longer while new bundles keep
+// arriving. It reopens a gate closed by an earlier pass that ended before it
+// settled, too: a server restarted mid-move. Only a pool its gate left
+// `registering` is touched; one whose agent never registered stays so.
+func (r *PoolReconciler) reopenUnmoved(ctx context.Context, poolID string, generation int64) error {
+	current, err := r.store.GetPoolByID(ctx, poolID, store.WithPoolGeneration(generation))
+	if errors.Is(err, store.ErrGenerationConflict) {
+		return reconcile.Superseded("pool generation changed")
+	}
+	if err != nil {
+		return err
+	}
+	if current.State != model.PoolStateRegistering {
+		return nil
+	}
+	deriveServingState(current)
+	if current.State == model.PoolStateRegistering {
+		return nil
+	}
+	slog.InfoContext(ctx, "reopened placement on a pool whose box moved nothing while its last handover drains", "pool", poolID, "state", current.State)
+	return r.update(ctx, current, generation)
 }
 
 // noteOffline records a registered pool whose heartbeat is stale, and whose
@@ -792,6 +890,14 @@ func (r *PoolReconciler) repairAssignedPool(ctx context.Context, runtimeProvider
 // pool again.
 func (r *PoolReconciler) repairPool(ctx context.Context, runtimeProvider sandbox.PoolRuntime, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error {
 	at := time.Now().UTC()
+	// A repair while the pool's box is kept restarts the bound of a host
+	// failure seen in its apply; begin writes it, as does a pass that
+	// fails (ADR 26-12-08-241 §4).
+	if pool.ApplyFailure != nil {
+		failure := *pool.ApplyFailure
+		failure.RepairedAt = &at
+		pool.ApplyFailure = &failure
+	}
 	up, listErr := r.store.ListSandboxIDsUpOnPool(ctx, pool.ProjectID, pool.ID)
 	// Recorded as the host stops, before a new host's agent can report a box
 	// stopped, so a box never reads stopped by the restart without saying so.

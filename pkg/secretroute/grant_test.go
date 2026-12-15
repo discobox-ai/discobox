@@ -14,8 +14,7 @@ func TestDecideGrants(t *testing.T) {
 	later, earlier := now.Add(time.Hour), now.Add(-time.Second)
 	secret := routes(t, "api.github.com/**")
 	base := Grant{Lists: [][]Route{secret, routes(t,
-		"GET api.github.com/repos/acme/web/**",
-		"api.github.com/repos/acme/web/pulls=blocked",
+		"GET api.github.com/repos/acme/web/issues/**",
 	)}}
 	added := Grant{Lists: [][]Route{secret, routes(t, "api.github.com/repos/acme/web/pulls")}, ExpiresAt: &later}
 	lapsed := Grant{Lists: added.Lists, ExpiresAt: &earlier}
@@ -28,11 +27,11 @@ func TestDecideGrants(t *testing.T) {
 		reason string
 	}{
 		{"base alone", []Grant{base}, get("GET", "https://api.github.com/repos/acme/web/issues"), true, ""},
-		{"the base's block refuses within the base", []Grant{base}, get("GET", "https://api.github.com/repos/acme/web/pulls"), false, "refuses"},
-		{"an addition allows what the base blocks", []Grant{base, added}, get("POST", "https://api.github.com/repos/acme/web/pulls"), true, ""},
-		{"a lapsed addition allows nothing", []Grant{base, lapsed}, get("POST", "https://api.github.com/repos/acme/web/pulls"), false, "does not allow POST"},
+		{"the base allows only issue reads", []Grant{base}, get("GET", "https://api.github.com/repos/acme/web/pulls"), false, "has no route"},
+		{"an addition allows a route missing from the base", []Grant{base, added}, get("POST", "https://api.github.com/repos/acme/web/pulls"), true, ""},
+		{"a lapsed addition allows nothing", []Grant{base, lapsed}, get("POST", "https://api.github.com/repos/acme/web/pulls"), false, "has no route"},
 		{"the base still allows beside a lapsed addition", []Grant{base, lapsed}, get("GET", "https://api.github.com/repos/acme/web/issues"), true, ""},
-		{"the refusal is the first live grant's", []Grant{lapsed, base}, get("DELETE", "https://api.github.com/repos/acme/web"), false, "route GET api.github.com/repos/acme/web/** does not allow DELETE"},
+		{"the refusal is the first live grant's", []Grant{lapsed, base}, get("DELETE", "https://api.github.com/repos/acme/web"), false, "has no route"},
 		{"every grant lapsed", []Grant{lapsed}, get("GET", "https://api.github.com/"), false, "expired"},
 		{"no grants", nil, get("GET", "https://api.github.com/"), false, "no routes"},
 	} {

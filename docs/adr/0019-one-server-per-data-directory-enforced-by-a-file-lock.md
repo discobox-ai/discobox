@@ -1,6 +1,8 @@
 # 0019 — One server per data directory, enforced by an advisory file lock
 
-- **Status**: Accepted (section 3 narrowed by [ADR 26-11-04-074](26-11-04-074-local-server-discovery-is-independent-of-shell-temporary-directories.md))
+- **Status**: Accepted (section 3 narrowed by [ADR 26-11-04-074](26-11-04-074-local-server-discovery-is-independent-of-shell-temporary-directories.md);
+  the shared remote database its Consequences leave open is decided by
+  [ADR 26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md))
 - **Date**: 2026-07-30
 
 ## Context

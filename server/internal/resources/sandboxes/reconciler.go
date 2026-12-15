@@ -15,6 +15,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
+	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -317,6 +318,9 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		}
 	}
 	if err := r.createSandbox(ctx, sandbox, firstCreate); err != nil {
+		if pending := (*SnapshotPendingError)(nil); errors.As(err, &pending) {
+			return r.awaitSnapshot(ctx, sandbox, generation, pending.Reason)
+		}
 		if errors.Is(err, ErrPoolAgentUnsupported) {
 			// The pool's agent is older than this server, which is the window
 			// of an upgrade: the server restarts first and the pool's agent is
@@ -334,11 +338,28 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			}
 			return reconcile.Result{}, err
 		}
+		if r.retryPoolComingBack(ctx, sandbox, generation, err) {
+			return reconcile.Result{}, err
+		}
 		sandbox.ObservedGeneration = generation
 		sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
 		if updateErr := r.updateAfterCreate(ctx, sandbox, generation); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
+		return reconcile.Result{}, err
+	}
+
+	// A create that landed ends any wait for its pool, whether it converges
+	// below or parks for the client's push, so the next one this generation
+	// runs — the push's re-run, a lost container rebuilt — is capped from its
+	// own start, not this one's. It is cleared whatever this reconcile's copy
+	// of the row says: another reconcile of the generation (a repair's own,
+	// beside the engine's) can have recorded a wait after that copy was read.
+	// The store's write is a no-op when nothing is recorded. A wait that other
+	// reconcile records after this clear, its create failing once this one's
+	// landed, is not cleared: the generation's next pool wait is then capped
+	// from it, and at worst settles after one wait, as it did before the retry.
+	if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
 		return reconcile.Result{}, err
 	}
 
@@ -383,6 +404,55 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{}, nil
+}
+
+// createPoolWaitCap is how long the reconciler goes on retrying a create whose
+// pool, one that has served before, is away, before it settles the create
+// failed (#2281).
+const createPoolWaitCap = 30 * time.Minute
+
+// retryPoolComingBack reports whether the create of generation, which failed
+// with err, is retried rather than settled: its wait ran out on a pool that has
+// served before (PoolComingBack), within createPoolWaitCap of the first time
+// it did.
+//
+// A server restart is the common case. Each pool's agent is handed over or its
+// box re-applied with placement closed (`registering`), and a create in flight
+// across it — its intent durable, the pool still holding its machine — spent
+// its wait in that window and was settled failed, needing a repair (#2281).
+// Retried, it is left as it was, apart from the wait's start recorded the
+// first time: no failure, its state kept, so a sandbox that has never run is
+// still started by the create that lands, and no generation newly observed.
+// The caller returns err, so the engine runs it again under its backoff. Once
+// the cap has passed, the caller settles it failed with err, the last
+// attempt's account.
+func (r *SandboxReconciler) retryPoolComingBack(ctx context.Context, sb *model.Sandbox, generation int64, err error) bool {
+	var comingBack *PoolComingBack
+	if !errors.As(err, &comingBack) {
+		return false
+	}
+	now := time.Now().UTC()
+	since := now
+	if sb.PoolWaitGeneration == generation && sb.PoolWaitSince != nil {
+		since = *sb.PoolWaitSince
+	} else {
+		// Under its own deadline, so a reconcile cut short still records the
+		// start of the wait it spent.
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		recordErr := r.store.RecordSandboxPoolWait(recordCtx, sb, generation, &since)
+		cancel()
+		if recordErr != nil {
+			// Without its start the wait has no cap: settle it as before.
+			slog.WarnContext(ctx, "record a sandbox create's wait for its pool", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "error", recordErr)
+			return false
+		}
+	}
+	if now.Sub(since) >= createPoolWaitCap {
+		slog.WarnContext(ctx, "sandbox create failed: its pool did not come back in time", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "waitingSince", since, "error", err)
+		return false
+	}
+	slog.WarnContext(ctx, "sandbox create waits for its pool to come back; retrying", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "waitingSince", since, "error", err)
+	return true
 }
 
 // failureReason classifies a failed reconcile for the client that has to act on
@@ -503,6 +573,33 @@ func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *mode
 	return nil
 }
 
+// snapshotPendingRetry is how often a create the pool answered as waiting for
+// its plan's snapshot is asked again, so a box starts soon after the
+// snapshot is published.
+const snapshotPendingRetry = 10 * time.Second
+
+// awaitSnapshot records that the pool is not making the sandbox until the
+// snapshot of its plan is built, and asks again after snapshotPendingRetry.
+// It is a wait, not a failure: the sandbox keeps its state, its generation
+// stays unobserved and no error is recorded. The progress it stamps is what a
+// client attaching reads (the stall budget of `admin box create --wait`
+// restarts on it), so the wait is the pool's ceiling and not that budget.
+func (r *SandboxReconciler) awaitSnapshot(ctx context.Context, sandbox *model.Sandbox, generation int64, reason string) (reconcile.Result, error) {
+	// A map, not the generated type: an unset optional field of it does not
+	// marshal on its own.
+	progress, err := json.Marshal(map[string]string{
+		"phase":  string(serverapi.SandboxProvisionPhaseWaitingForSnapshot),
+		"reason": reason,
+	})
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if err := r.store.RecordSandboxProvisionProgress(ctx, sandbox.ProjectID, sandbox.ID, generation, progress, time.Now()); err != nil {
+		return reconcile.Result{}, err
+	}
+	return reconcile.RequeueAfter(snapshotPendingRetry), nil
+}
+
 func (r *SandboxReconciler) update(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
 	if err := r.store.UpdateSandbox(ctx, sandbox, store.WithGeneration(generation)); err != nil {
 		if errors.Is(err, store.ErrGenerationConflict) {
@@ -578,15 +675,17 @@ func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.
 		}
 	}
 	runtimeSandbox, state, err := provider.Create(ctx, ref, secretState, createOpts)
+	// The create carried the bindings as they were when it started. A change
+	// since may have been delivered before it landed and overwritten by it;
+	// the check marks the delivery again. It runs whether or not the create
+	// succeeded: one that fails late, a replacing create whose old box keeps
+	// running, has already staged its bindings over the push. A check that
+	// cannot be made is logged rather than failing the sandbox for it.
+	if markErr := markSentinelsIfStale(ctx, r.store, r.engine, sb, sentinelSend{Sentinels: createOpts.Sentinels, SecretEnv: createOpts.SecretEnv, RawSecrets: createOpts.RawSecrets, Grants: createOpts.SentinelGrants, Generations: createOpts.SentinelGenerations, Metadata: createOpts.SecretMetadata}); markErr != nil {
+		slog.WarnContext(ctx, "check delivered sentinel grants", "sandboxId", sb.ID, "error", markErr)
+	}
 	if err != nil && !errors.Is(err, ErrAlreadyExists) {
 		return secretState, err
-	}
-	// The create carried the grants as they were when it started. A route
-	// change since may have been delivered before it landed and overwritten by
-	// it; the check marks the delivery again. A check that cannot be made is
-	// logged rather than failing a sandbox whose container is in place.
-	if markErr := markSentinelsIfStale(ctx, r.store, r.engine, sb, createOpts.SentinelGrants, createOpts.SentinelGenerations); markErr != nil {
-		slog.WarnContext(ctx, "check delivered sentinel grants", "sandboxId", sb.ID, "error", markErr)
 	}
 	if len(state) > 0 || secretState != nil {
 		sb.SecretState = state
@@ -719,20 +818,12 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		// a sandbox launched without its assignments never gets them (the
 		// fingerprint excludes assignments, so a later reconcile sees no
 		// drift), while a returned error just retries the reconcile.
-		assignments, err := r.store.ListSandboxSecrets(ctx, sb.ProjectID, sb.ID)
+		send, err := readSentinelSend(ctx, r.store, sb)
 		if err != nil {
-			return CreateOptions{}, fmt.Errorf("list sandbox secret assignments: %w", err)
+			return CreateOptions{}, err
 		}
-		opts.Sentinels, opts.SecretEnv, opts.RawSecrets = sentinelDelivery(assignments)
-		if opts.SentinelGrants, err = r.store.SentinelGrants(ctx, sb, assignments, time.Now().UTC()); err != nil {
-			return CreateOptions{}, fmt.Errorf("list sentinel grants: %w", err)
-		}
-		if opts.SentinelGenerations, err = r.store.SentinelGenerations(ctx, sb.ProjectID, assignments); err != nil {
-			return CreateOptions{}, fmt.Errorf("list sentinel value generations: %w", err)
-		}
-		if opts.SecretMetadata, err = r.store.SecretMetadata(ctx, sb.ProjectID, assignments); err != nil {
-			return CreateOptions{}, fmt.Errorf("list secret metadata: %w", err)
-		}
+		opts.Sentinels, opts.SecretEnv, opts.RawSecrets = send.Sentinels, send.SecretEnv, send.RawSecrets
+		opts.SentinelGrants, opts.SentinelGenerations, opts.SecretMetadata = send.Grants, send.Generations, send.Metadata
 		// Merged from the levels as they stand, so a new container is restricted
 		// from its first request (ADR 26-10-01-032 §5). A failed read fails the
 		// reconcile rather than running unrestricted.
@@ -791,6 +882,10 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 			if cfg.Revision != baseline.ConfigRevision {
 				return opts, store.ErrGenerationConflict
 			}
+			// Its harness's usage routes go to the pool proxy with its
+			// egress, so its first model response is counted (ADR
+			// 26-12-01-953 §3).
+			opts.UsageRoutes = cfg.ImageUsageRoutes
 			opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
 				SaveBack:         cfg.SaveBack,
 				CaptureBaseline:  &baseline,

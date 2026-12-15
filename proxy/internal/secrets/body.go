@@ -67,7 +67,7 @@ func (b BodyUses) Places() []Place {
 	return out
 }
 
-// Raw is the body MatchBody read, as the client sent it.
+// Raw is the body MatchBody or MatchForm read, as the client sent it.
 func (b BodyUses) Raw() []byte { return b.body }
 
 // Empty reports whether no sentinel was found at a place.
@@ -77,9 +77,9 @@ func (b BodyUses) Empty() bool { return len(b.uses) == 0 }
 // JSON a place can be read in (secretroute.ParseDocument): not JSON, not
 // UTF-8, nested past maxBodyDepth, holding an unpaired surrogate escape,
 // which a reader may drop, replace or keep, holding a number whose exponent
-// is past what the reader keeps exactly, or naming a member twice in one
-// object, which leaves a pointer two places. The proxy refuses such a request
-// rather than guess how the upstream reads it.
+// is past secretroute's limit, or naming a member twice in one object,
+// which leaves a pointer two places. The proxy refuses such a request rather
+// than guess how the upstream reads it.
 var ErrBodyNotJSON = errors.New("the body carries a credential's sentinel but is not JSON a body place can be read in")
 
 // ErrBodyNotForm is a URL-encoded form body that carries a sentinel of the
@@ -270,8 +270,9 @@ func isHex(c byte) bool {
 func foldName(name string) string { return strings.ToLower(strings.ToUpper(name)) }
 
 // applyBody resolves each use and writes its value into the body as a JSON
-// string, leaving a sentinel that does not resolve in place. It returns the
-// body to send and whether anything in it changed.
+// string, or percent-encoded in a form body, leaving a sentinel that does
+// not resolve in place. It returns the body to send and whether anything in
+// it changed.
 // Each value written is also added to values, when it is not nil.
 func (s *Swapper) applyBody(ctx context.Context, st *settings, clientID string, at destination, uses BodyUses, res *Result, values *[]string) ([]byte, bool) {
 	if uses.Empty() {

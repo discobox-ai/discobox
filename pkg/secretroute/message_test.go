@@ -40,18 +40,29 @@ func BenchmarkParseDocumentArrayHeavy(b *testing.B) {
 
 // parseAllocates is how many bytes one ParseDocument of data allocates, and
 // its error. No test in this package runs in parallel, so the process's
-// allocations between the two reads are the parse's. The parse runs once
+// allocations between the two reads are the parse's, plus whatever the
+// runtime allocates for itself in that window. The parse runs once
 // unmeasured after the collection: a collection empties every sync.Pool, and
 // the first error built after it refills fmt's, a slot per P, which on a
-// machine of many cores is more than a refused parse is held to.
+// machine of many cores is more than a refused parse is held to. It measures
+// five times and keeps the least: when ReadMemStats restarts the world on a
+// loaded machine, the runtime may start a new thread, and that thread's
+// structures and stacks (several kilobytes) are counted in the window. The
+// parse allocates the same every time and the runtime only ever adds to it,
+// so the least is the parse's own cost.
 func parseAllocates(data []byte) (uint64, error) {
-	var before, after runtime.MemStats
-	runtime.GC()
-	_, _ = ParseDocument(data)
-	runtime.ReadMemStats(&before)
-	_, err := ParseDocument(data)
-	runtime.ReadMemStats(&after)
-	return after.TotalAlloc - before.TotalAlloc, err
+	least := ^uint64(0)
+	var err error
+	for range 5 {
+		var before, after runtime.MemStats
+		runtime.GC()
+		_, _ = ParseDocument(data)
+		runtime.ReadMemStats(&before)
+		_, err = ParseDocument(data)
+		runtime.ReadMemStats(&after)
+		least = min(least, after.TotalAlloc-before.TotalAlloc)
+	}
+	return least, err
 }
 
 // assertParseAllocates fails t when ParseDocument of data errs, or allocates

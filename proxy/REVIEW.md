@@ -1,9 +1,27 @@
 # Proxy Review Notes
 
-- Every refusal of a request by a credential's routes answers through
-  `refusalResponse` (JSON `message`), never a plain-text body: `gh` and other
-  API clients show a text body as nothing. The raw-secret refusal was missed
-  once when the sentinel one was converted (#1746).
+- Every answer the proxy writes itself to an HTTP request goes through
+  `proxyAnswer` (JSON `message`; text/plain to a git advertisement), or
+  `refusalResponse` when the request was refused and never sent (which adds
+  git's RPC form), never a body of its own: `gh` and other API clients show
+  a text body as nothing, and git shows neither. The raw-secret refusal was
+  missed once when the sentinel one was converted (#1746), and every other
+  answer stayed plain text until #1770. An answered refusal records the
+  status its response carries, never a constant: a git RPC's refusal is a
+  200. Only a 403 becomes git's 200: a refusal whose status is part of a
+  contract (the unresolved credential's 503 and `Retry-After`, the untrusted
+  upstream's 502 and `X-Discobox-Untrusted-Host`) keeps it for git too, or a
+  client that reads the status misreads the answer. An answer to a request
+  that may have gone out (an upstream that failed) uses `proxyAnswer`, so
+  its exchange row never reads 200.
+- A refusal that runs after `swapSecrets` (the raw watch's judgement of a
+  streamed body runs when the transport reads it) records and authorizes the
+  headers as the sandbox sent them, never `req.Header`, which then holds real
+  values the audit redacts by header name only. This is for `recordRefusal` and
+  `Authorize`, which carry no redaction list; rows that record `req.Header` on
+  purpose set `RedactRequestHeaders` from `meta.swappedHeaders`. A streamed
+  refusal is answered 403 by `roundTrip` and leaves the one row the judge
+  recorded, never a second 502 row.
 - An audit schema change stays writable by the previous release's proxy:
   add a column nullable or with a default, and drop a column only through
   `retiredColumns`, never in a migration of its own. Why: both proxies of a
@@ -29,6 +47,30 @@
   leaves it readable, as `streamCut` does for streams.
 - A budget pass must never change a spool file's modification time, delete a
   row, or touch an open spool. The age sweep pairs files with rows by mtime.
+- Never parse a model response on the request path. A usage format reads the
+  recording (`internal/usage`, run by the audit extractor), so back-population
+  can read it again. A spool waiting to be read is held from the budget pass
+  (`HoldForUsage`) only until `UsageHoldDeadline`, so the budget's bound holds.
+- Change a record's tokens only in the transaction that moves the client's
+  rollup by the same difference (`rollUp`), as a `usageWrite` the recorder's
+  writer applies, and move it by what the record holds in that transaction,
+  never by what was read before it: a purge, or another proxy on the database,
+  may have changed or removed the record since. The age sweep must never touch
+  `usage_rollups` or `usage_series`; only a purge takes them.
+- A record that is not one model response never takes a state `counted()`
+  accepts. A WebSocket connection's own row was first marked `recorded`, so a
+  route's removal took one request per connection off the rollup and the task
+  counted each connection as a request; it is `connection` now.
+- A record the age sweep may have taken is never recorded again: a message
+  older than the retention is skipped as the recording is read, and again in
+  the writer's transaction before its row is created (the sweep does not go
+  through the writer, so it can take the row between the two). Its row's
+  tokens are still in the rollup, and recording it again counts them twice.
+- Anything that passes over the audit database or spool trees every proxy on
+  them shares (the sweeper, the budget pass, the usage extractor) stops at
+  `Drain` and starts behind `RecordingConfig.SweepGate`, and anything it holds
+  in memory that the next proxy needs is derived from the database instead
+  (`pendingUsageBodies`). Two proxies run on one database during a handover.
 - Do not spool a response body the cache stores or serves. The cache entry is
   the record (`BodyFormatCache`), and reading it must not touch the cache's LRU.
 - Reclaim one client's audit data only through `Recorder.PurgeClient`, which a
@@ -40,6 +82,45 @@
   is written when it ends, which after a purge can be hours later, so the
   writer drops a purged client's rows and the spools they name
   (`dropPurged`). A new event kind a client's exchange writes goes through it.
+  A purge during a handover is run again once the draining proxy has exited
+  (`FinishHandover`), never by telling the draining proxy: it is usually the
+  older release, which knows of no purge record.
+- `Recorder.insert` is the one place a queued audit row is written, and
+  `writeRows` the one place that decides how rows are committed: a batch per
+  transaction, the whole batch again when the lock or the commit fails, a row
+  at a time only when a row is refused. An operation that must not share a
+  transaction with rows (a purge, a handover's end, the usage extractor's
+  `usageWrite`, which writes `websocket_responses` and the rollup in its own
+  transaction through `applyUsage`) is a barrier `run` handles after
+  committing what queued before it. Why: one commit per row let the queue
+  outgrow its writer on a slow disk (#2263), and a busy lock answered a row at
+  a time waits the busy timeout once per row.
+- A test that needs the recorder's queue to fill waits until the writer is
+  blocked on the held write connection (`stallWriter` in `purge_test.go`),
+  never only holds it (`holdWriter`). Why: holding the connection does not
+  stop `run` taking queued events into its batch; it blocks only once it
+  finds the queue empty, which under `-race` came after most of a test's
+  events and left the queue short of full (#2311).
+- Something a new row starts (its usage read) is started only once the row is
+  committed (`offerUsage` after `writeRows`' commit). Why: a batch that never
+  commits never writes the row, and the extractor would read for a row that is
+  not there. It reads through the same one-connection write pool as the
+  writer, so a read started earlier would only wait for the batch anyway.
+- State that an operation on the recorder's writer reads (the handover flag,
+  `purged`) is changed, once the proxy serves, only on the writer, by a
+  request queued like a purge, never from another goroutine. Why: a purge under way read the handover as
+  over when `FinishHandover` cleared it from the sweeper, and was never run
+  again.
+- A queued purge runs on `context.WithoutCancel` and the writer never checks
+  its caller's context: behind a slow writer the caller times out first, and a
+  purge skipped for that is skipped again on every retry, so a box never leaves
+  `deleting` (#2250). `Recorder.purged` holds only purges the writer finished,
+  because a client in it is what confirms a retry without waiting. That retry
+  must not block on the writer's queue either (a full queue behind one stuck
+  write is the same livelock): it is offered to the queue without waiting, and
+  a spool it cannot take is the age sweep's. `FinishHandover` waits for its
+  re-runs instead: a client it runs again is one the writer remembers, and
+  only the re-run removes what the draining proxy wrote.
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.
@@ -49,6 +130,12 @@
   client traffic is a clone of the proxy's `Tr`, which carries it.
 - Preserve mTLS as the pool host proxy client identity boundary. Do not accept
   client identity from sandbox-supplied headers.
+- Carry a client's identity with its connection: on the request context
+  (`withClientIdentity`), in goproxy's `UserData` for a MITM'd tunnel's
+  requests (`connectTunnel`), in a SOCKS connection's own rule. Never key it
+  by network address, which another connection can report too (#2415), and
+  refuse a request, CONNECT or SOCKS connect with an empty client ID: the
+  filter reads a client it does not list as unrestricted.
 - Anything in a sandbox that reaches a pool service dials through
   `bridge.Dialer`, never a `tls.Dial` over `"tcp"` of its own: the URL's scheme
   picks the transport (`wire`), and a sandbox in a host-VM pool has no network
@@ -85,6 +172,11 @@
   and drop counters.
 - Do not mutate `goproxy` package-level CONNECT actions or CA state. Keep MITM
   actions on the proxy instance.
+- Every `goproxy.NewProxyHttpServer`, a test's stand-in upstream included,
+  sets `ConnectDial = nil`. Why: the constructor points it at `HTTPS_PROXY`,
+  ignoring `NO_PROXY`. In a discobox that is the box's egress proxy, which
+  need not reach an origin on the box's own addresses, so a test's CONNECT
+  failed with a 502 (#2341).
 - Redact credential-like headers and every header name a gateway touches.
   Never persist a gateway's header values in audit rows.
 - Keep certificate preparation callable without starting the proxy listener.
@@ -103,7 +195,11 @@
   them: no trailing dot, unreserved escapes decoded (`/%761` is `/v1`), dot
   and empty segments resolved, the cleaned path forwarded, an encoded slash
   refused, and every reading of `;` parameters (kept, stripped, stripped from
-  `%3B`) agreeing on the route. A route's own match and target hold no `;`
+  `%3B`) agreeing on the route. So must every reading of an empty segment,
+  under each of those: merged before dot segments resolve, removed by a `..`
+  as any segment is, and emptied by stripping parameters after the slashes
+  were merged (`/v1//../x` is `/x` to the first and `/v1/x` to the second).
+  Merging them alone sends that request around a `/v1` gateway (#2472). A route's own match and target hold no `;`
   or `%3B` at all: a match with one is under no route once they are
   stripped, and a target's `..;` steps out of its own prefix, which no check
   on the request's path can see. Matching the raw URL lets a sandbox
@@ -116,10 +212,27 @@
   numeric and short forms inet_aton reads (`3221225985`, `a.b`, octal,
   `0x`), which an upstream proxy's getaddrinfo resolves though Go's resolver
   refuses them, and its well-known NAT64 form (`64:ff9b::a.b.c.d`), which a
-  NAT64 network routes to it. A rule that read one as another host was
-  stepped around: a gateway and a secret route's block under an open `*`,
-  by `h.` (#1538), by a mapped address (#1621), by a numeric spelling
-  (#2021). A zone is part of the host only on a link-scoped address
+  NAT64 network routes to it; and for any host the spellings Go's transport
+  maps to it before it dials (UTS 46): fullwidth digits or letters
+  (`１２７.0.0.1`, `127.0.0.１`, `ＡＰＩ.h`) and U+3002 for a dot
+  (`127。0。0。1`). A rule that read one as another host was stepped around:
+  a gateway and a secret route's block under an open `*`, by `h.` (#1538),
+  by a mapped address (#1621), by a numeric spelling (#2021), and an IP
+  address admitted by `*` by a fullwidth one (#2491). A port is read as its number (`hostport.Port`): Go dials
+  `h:0443` and `h:+443` as port 443, and `h:` as the scheme's default, so a
+  rule keyed by a port (a gateway's origin, a trust pin, the tunnel's TLS
+  upgrade) that read it as a string was stepped around by a padded one
+  (#2470). The request and CONNECT handlers refuse an authority whose port
+  is not written so before any policy reads it, and each rule still reads
+  its own port through `hostport.Port`; a test of a port-keyed rule sends
+  `:0443`. They refuse one whose host is not written in ASCII the same way
+  (`authorityRefusal`), and the SOCKS rule refuses such a destination:
+  `net/http` dials a mapped host directly but hands an upstream proxy the
+  unmapped host's punycode, so mapping in `Normalize` alone let an entry for
+  `example.com` admit `ｅxample.com` and send it on as
+  `xn--xample-hy68a.com`, a name anyone can register (#2491). Test a
+  host-keyed change with an upstream proxy configured, not only a direct
+  dial. A zone is part of the host only on a link-scoped address
   (`fe80::/10`, link- or interface-local multicast), where it picks the link
   and so the machine; anywhere else the kernel ignores it, so `Normalize`
   drops it and a test of a rule on such an address sends it zoned too. The
@@ -131,8 +244,10 @@
   where nothing can be dialed by it. It drops any final dot, where
   `Normalize` drops only one that follows a label character, so they differ
   on `h..`, `.`, `*.` and `a*.`, names Go's resolver refuses (an upstream
-  proxy is handed them as written). It compares the gate's host, a name, as
-  written, and a pool host through `Normalize`.
+  proxy is handed them as written). It compares the gate's host and a pool
+  host through `Normalize`, as `IsGate` and the pool hosts' own check do: a
+  gate check that only lowercased let `*` admit a fullwidth spelling of the
+  gate host, which the transport maps and dials out (#2491).
 - Egress `Match` uses `netip.ParseAddr` after normalization so a zoned
   literal still matches only IP and CIDR entries. Egress entries cover an
   address on every link, so the matcher compares its address bytes (#2022).
@@ -212,6 +327,12 @@
   the retry pass the upstream's refusal through when its fresh resolve failed
   transiently: that is the same dead login by another route (ADR 26-11-17-078
   §2).
+- A trust's endpoint is spelled in two places that must agree on every
+  spelling, its port included: `agentcreds.TrustHost`, which the control
+  plane stores a trust under and the pool agent reads it with, and
+  `trustEndpoint`, which `HostTrust.Validate` and the pin lookup use. A trust
+  the first keeps and the second refuses is granted by a person and then
+  dropped by the pool agent with a log line (#2470).
 - Keep one `Swapper` for the life of the proxy. `ApplyConfig` reconfigures it
   in place (`Swapper.Reconfigure`); building a new one empties the resolve
   cache on every trust refresh, and a control-plane outage then finds nothing
@@ -419,3 +540,31 @@
   `Close` closed everything, so the error from the closed local side is all
   that ends it, and a half-close there leaves a silent pool connection held
   and `Close` waiting out its bound (#2194's first cut did that).
+- A test whose origin reads a refused upgrade's upstream, which the proxy
+  closes at once with the origin's bytes unread (`refuseUpgrade`), accepts a
+  reset there as well as an EOF, matched through `isConnReset`
+  (`syscall.ECONNRESET` never matches on Windows), and still fails on its
+  deadline, which is the proxy never closing. A client connection the proxy
+  took over is different: its close lingers (`servedConn.Close`), so a client
+  test never accepts a reset. Why: a close with bytes unread is a reset, which
+  a plain origin reads on every OS and a TLS one reads on Windows in place of
+  the close_notify sent before it (#2305).
+- When `splice`'s far side ends first, the client is half-closed and drained,
+  never closed with input unread; when the bound closes the far side under a
+  blocked write, the client still gets its own short drain (`spliceDrain`).
+  Why: a deadline shared by the drain and the bound expired together and reset
+  a client that had finished its send while it waited (#2193's first cut).
+- A test that says a reset client still got its bytes must read them before
+  the reset, concurrently, never after the code under test returns: Linux
+  keeps what a reset connection had received, Windows drops it, and CI runs
+  these tests on Windows. A proxy test has passed only on Linux this way
+  twice (#1872, #2193's first cut).
+- A `splice` test holds toRemote at the bound with a far side whose `Write`
+  blocks until it is closed (`stalledConn`), never by filling real buffers,
+  and asserts the drain by what was read before the client's side closed
+  (`countingConn`), not by a client send held over the bound. Why: a client
+  send held at a zero window for `spliceLinger` reopens, now and then, into
+  a dropped segment whose retransmission, backed off by the wait, comes
+  after `spliceDrain`; buffers pinned small failed that way on every Linux
+  CI run, and Windows ignores them (#2373). A client that already had the
+  bridge's FIN cannot see the reset in its reads.

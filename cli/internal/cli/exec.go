@@ -47,9 +47,15 @@ it is the discobox user's login shell, from that user's passwd entry.
 
 Stdin is always attached, and a PTY is allocated only when this terminal is one,
 so piping and redirecting behave like a local command. Signals are forwarded to
-the remote process, and exec exits with its exit code. If an interrupt stops
+the remote process, and exec exits with its exit code: 127 for a command the
+discobox does not have and 126 for one it cannot execute, as a shell's. If an interrupt stops
 getting through — the discobox or the server has gone quiet — Ctrl-C again says
-so, and one more quits exec and leaves the command where it is.`,
+so, and one more quits exec and leaves the command where it is.
+
+A terminal that resumes programs (OSC 7577) is told nothing: exec starts a new
+command or shell each time, so running it again would be another run rather
+than this one resumed. "discobox attach" and "discobox admin terminal attach"
+are the sessions that come back.`,
 		Example: `  discobox exec
   discobox exec mybox
   discobox exec mybox -- go test ./...
@@ -84,15 +90,19 @@ so, and one more quits exec and leaves the command where it is.`,
 			status := newStatusLine(cmd.ErrOrStderr(), a.color)
 			watching, stopWatching := context.WithCancel(cmd.Context())
 			done := make(chan struct{})
+			var told []string
 			go func() {
 				defer close(done)
-				a.watchProvisioning(watching, projectID, sandboxID, status.set)
+				told = a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
 			}()
 			exec, err := a.createSandboxExec(cmd.Context(), projectID, sandboxID, body, true)
 			stopWatching()
 			<-done
 			status.clear()
 			if err != nil {
+				if status.tty {
+					a.tellProvisionFailure(cmd.Context(), cmd.ErrOrStderr(), projectID, sandboxID, told)
+				}
 				return err
 			}
 			if err := a.attachSandboxExec(cmd.Context(), projectID, sandboxID, exec.ID, true, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()); err != nil {
@@ -170,12 +180,13 @@ func (a *App) selectDiscoboxCommand(cmd *cobra.Command, args []string) (app *App
 // reads a reference before a colon as a discobox only when it names one, and a
 // generated name ("brave-otter") cannot collide with a local path by accident.
 //
-// listedName also matches the NAME `discobox ls` prints, which is that
-// configured name only until something titles the discobox's primary terminal
-// and the window title takes the column (Sandbox.DisplayName, server-side). It
-// is therefore the only name the user of a running discobox ever sees, and it
-// is free-form text a harness chose: two discoboxes running the same agent
-// commonly carry the same one. Arguments that can only be discoboxes take it —
+// listedName also matches the discobox's name, the NAME `discobox ls` prints,
+// and the name it was given (ADR 26-11-19-075 §4). The name is that configured
+// name only until someone names the discobox or something titles its primary
+// terminal (Sandbox.name, server-side). It is therefore the only name the user
+// of a running discobox ever sees, and it is free-form text a person or a
+// harness chose: two discoboxes running the same agent commonly carry the
+// same one. Arguments that can only be discoboxes take it —
 // there is no command word to mistake one for — and pay for it by having to be
 // unique among the candidates, which sandboxesNamed reports on.
 type nameMatch int
@@ -289,22 +300,27 @@ func sandboxesNamed(arg string, sandboxes []apimodel.Sandbox, match nameMatch) [
 // sandboxListedAs reports whether arg is the NAME `discobox ls` prints for
 // sandbox.
 //
-// Two spellings count, because the table does not print the display name
-// verbatim: truncateTableValue collapses runs of whitespace and cuts anything
-// past the column width down to a prefix and an ellipsis. An agent's title
+// The table does not print the name verbatim, so its spellings there count
+// too: terminalSafe escapes a rune that is not printable (a no-break space,
+// an icon from a private-use area) as its Go escape, and truncateTableValue
+// collapses runs of whitespace and cuts anything past the column width down
+// to a prefix and an ellipsis. An agent's title
 // commonly runs past it, so matching the raw name alone would mean the one
 // spelling on the user's screen — the one they can select and paste — is the
 // one that does not resolve, which is the failure listedName exists to end.
 //
-// The name the discobox was given counts on its own too: the listing shows it
-// followed by what its program says (sandboxmeta.Title), and the name alone
-// is what was typed to give it.
+// The name never holds what the discobox's program is doing (its activity),
+// so a name copied from the listing keeps resolving while the program works.
+// The name the discobox was given counts as typed too: the server's name is
+// it, but normalized, and it is what was typed to give it.
 func sandboxListedAs(sandbox apimodel.Sandbox, arg string) bool {
-	if sandbox.DisplayName == arg {
+	name := sandboxName(sandbox)
+	if name == arg {
 		return true
 	}
 	if meta, ok := sandbox.Meta.Get(); ok && strings.TrimSpace(meta.Name.Or("")) == arg {
 		return true
 	}
-	return truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth) == arg
+	listed := terminalSafe(name)
+	return listed == arg || truncateTableValue(listed, sandboxNameColumnWidth) == arg
 }

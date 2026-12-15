@@ -41,8 +41,9 @@ Rows hold key material and secrets, and with no encryption provider a sealed
 value is only base64 of the plaintext, so a value in a log line is a leaked
 key. GORM renders a `Scan` through its process-wide `RecorderParamsFilter`
 instead of the logger's setting, so this package's `init` makes that drop the
-values too. The server owns this rather than relying on `gormdb`'s default,
-which inlines values.
+values too. `gormdb`'s default logger and its own `init` do the same, but
+the server still owns both: its rows are why the property matters, so it does
+not rest on a library default.
 
 On SQLite, `DB` keeps the planner's statistics (`sqlite_stat1`), as SQLite
 recommends: without them the planner treats every equality index as equally
@@ -95,7 +96,9 @@ file template this server does not recognize fails the start
    transaction (`addPoolAgentEndpointTLSSetting`, ADR 26-10-29-481 §3): a pool
    made before agent TLS was the default keeps the plain HTTP its sandboxes
    were made with, and nothing tells it from a pool made since once the
-   column exists.
+   column exists. `sandboxes.agent_status_earlier_run` is added the same way, set on every
+   sandbox not running (`addSandboxAgentStatusEarlierRun`, ADR 26-12-09-943
+   §3): such a sandbox's stored agent status is from a run that has ended.
 2. `AutoMigrate(model.AllModels()...)`.
 3. Post-`AutoMigrate` data migrations, which need the new columns/constraints:
    index widening, value rewrites (secret types and hosts, provider types, the trust stanza in
@@ -163,21 +166,24 @@ file template this server does not recognize fails the start
    Both retirements read and write routes in the shape they were stored in
    (`legacyRoute`: a host covering the hosts beneath it, a path prefix), and
    write a binding's or a request's in the shape routes have now; then
-   `upgradeRouteShapes` converts every stored route still in the old shape
-   (ADR 26-10-27-880 §4, §8) — `secrets.routes`, `secret_bindings.routes`,
-   `secret_requests.routes`, the snapshot in `secret_binding_events.binding`,
-   and the routes inside `harness_configs.secrets` and
-   `harness_configs.save_back` — each list through
-   `secretroute.FromLegacyList`, the pool's rule for its own old file: a route
-   `FromLegacy` converts is converted (h is h and `*.h`, p is `p/**`); one it
-   refuses is dropped when open, blocks its path cut back before the segment
-   no path can spell when blocked, and makes its list refuse everything when
-   blocked on a host no route can name; and a list that had routes and
-   converts to none refuses everything too (`secretroute.RefusingList`,
-   `*=blocked`, since an empty binding list inherits its secret's). A list whose every route is in the new shape is left alone; each
-   converted row commits with the sentinel delivery of the discoboxes holding a
-   converted secret or binding marked, and is logged, as is every route not
-   converted exactly.
+   `upgradeRouteShapes` converts persisted routes before publication
+   (ADR 26-12-08-015), including constraints, bindings, request parts,
+   consent records, and stored harness policies. An active block or judge
+   reference converts its entire list to `[{"hosts":[]}]`. This preserves
+   required refusal when an empty binding list would inherit. False
+   markers are stripped and legacy host-and-prefix allow routes converted.
+   Each converted row commits with affected sentinel delivery marked.
+   Affected pending requests are refused and can be submitted again. History
+   columns convert too (receipts, binding-event snapshots, a rebound's
+   `replaced` binding), since the strict route decoder refuses a retired
+   field. It runs on every start, so a column listed later is reached on an
+   upgraded database; it reads each table once (`routeTables`), only rows
+   holding a retired member, in batches, logs each converted value as it was
+   stored, and logs and leaves a row it cannot read. Then, once
+   (`sentinel-strict-methods` in `server_state`), it marks the sentinel
+   delivery of every holder on a pool whose agent has not declared strict
+   methods, so an older agent is sent its grants again without POST.
+
    Then `splitSecretRequestParts` gives every request from before parts the
    one part it asked for (ADR 26-11-02-022 §6): `purpose = 'delegate'` a
    delegate part, any other a use part, each carrying the request's routes,
@@ -317,6 +323,43 @@ keys, or tenant indexes is:
 Do not add broad compatibility cleanup to `DB.Migrate` for obsolete tenant
 schemas. GORM `AutoMigrate` is responsible only for creating/updating the
 current schema; it is not a data-preserving tenant-schema converter.
+
+## Moving to PostgreSQL
+
+`MoveToPostgres` copies a stopped server's SQLite file into an empty
+PostgreSQL database, once, for the server's `migrate-database` subcommand
+([ADR 26-12-09-704](../../../docs/adr/26-12-09-704-a-sqlite-server-moves-to-postgresql-by-a-one-time-offline-copy-in-one-transaction.md)).
+The caller holds the data-directory lock.
+
+```mermaid
+flowchart LR
+    file[(SQLite file)] -- "VACUUM INTO, read-only" --> snap[(snapshot)]
+    snap -- Migrate --> snap
+    subgraph tx[one PostgreSQL transaction]
+        prep[refuse or drop tables] --> mig[Migrate] --> trunc[TRUNCATE] --> copy[copy tables in FK order] --> counts[compare counts] --> check[caller's Check]
+    end
+    snap --> copy
+```
+
+- The file is only read. Its snapshot, in a scratch directory in the data
+  directory, is what `Migrate` brings to this release's schema, so a file
+  any release wrote moves.
+- Tables and columns are the databases' own (`sqlite_master`,
+  `pragma_table_info`, `information_schema`), never the models: a model
+  copy writes a default for a zero value, runs hooks, and loses a column no
+  model declares. Values change type only (`toPostgres`); times keep their
+  instant to the microsecond.
+- A table on one side only, or a column only the target has, fails the move.
+  A column only the snapshot has (one an upgrade left: retired, or kept for
+  its history) is added to the target and carried.
+- A sequence a column draws from is advanced past the copied values.
+- Anything failing rolls back the transaction, `Migrate` included, so the
+  target is left as it was.
+
+`TestMoveCarriesEveryTableAndColumn` writes a row with every column set into
+every table, moves it into the PostgreSQL `DISCOBOX_TEST_POSTGRES_DSN` names
+(CI's `task test:postgres`), and compares every value; it is what keeps the
+move working as the schema changes.
 
 ## ID Generation
 

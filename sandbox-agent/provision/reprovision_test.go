@@ -218,7 +218,7 @@ func TestReprovisionJoinsARunAndReopensOneThatHadNoPlan(t *testing.T) {
 	if err := tracker.AwaitReady(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("readiness while reopened: %v", err)
 	}
-	tracker.start(nil)
+	tracker.start(nil, 1, time.Now())
 	tracker.ready(nil)
 	tracker.finished()
 	if err := tracker.AwaitReady(context.Background()); err != nil {
@@ -252,7 +252,7 @@ func TestReprovisionThatCannotStartFailsWhatItReopened(t *testing.T) {
 func TestTrackerChangesMoveOnStateNotSteps(t *testing.T) {
 	tracker := NewTracker("")
 	plan := &featurePlan{feature: provisionspec.Feature{Name: "go"}, done: make(chan struct{})}
-	tracker.start([]*featurePlan{plan})
+	tracker.start([]*featurePlan{plan}, 1, time.Now())
 	version := tracker.Changes().Version()
 	tracker.step("go", "install")
 	if moved := tracker.Changes().Version(); moved == version {

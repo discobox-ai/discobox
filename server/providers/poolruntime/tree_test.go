@@ -43,7 +43,7 @@ func newTreeRuntimeProvider(t *testing.T, sandboxID string, scopes ...string) *t
 func TestExportTreeFallsBackToTheNamedPoolWhenThereIsNoRuntimeState(t *testing.T) {
 	runtimeProvider := newTreeRuntimeProvider(t, "sandbox-1", poolagentserver.ScopeSandboxRead)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	stream, err := provider.ExportTree(context.Background(),
 		sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}, sandbox.Delivery{}, nil)
@@ -61,7 +61,7 @@ func TestExportTreeFallsBackToTheNamedPoolWhenThereIsNoRuntimeState(t *testing.T
 func TestExportTreeWithoutAPoolStillReportsNotFound(t *testing.T) {
 	runtimeProvider := newTreeRuntimeProvider(t, "sandbox-1", poolagentserver.ScopeSandboxRead)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	if _, err := provider.ExportTree(context.Background(),
 		sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, sandbox.Delivery{}, nil); err == nil {
@@ -136,7 +136,7 @@ func TestExportTreeSendsThePinsToThePool(t *testing.T) {
 	agent := httptest.NewServer(router)
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken, runtime: memory}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
 
 	agentDigest, platformDigest, harnessDigest := "sha256:"+strings.Repeat("c", 64), "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	delivered := sandbox.Delivery{
@@ -161,17 +161,56 @@ func TestExportTreeSendsThePinsToThePool(t *testing.T) {
 	}
 }
 
-// An imported tree is a container discobox's, so a pool that runs VM images is
-// refused by its own kind — once it has said what it runs — before anything is
-// uploaded to it (ADR 26-11-01-122).
-func TestImportTreeRefusesAPoolThatRunsVMImages(t *testing.T) {
-	pool := activePool("pool-1")
-	pool.ImageKind = platform.VM("boxd")
-	manager := &fakePoolManager{pool: pool, schedulable: true}
-	provider := New(newTestRuntimeProvider(t, "project-1", "pool-1"), sandbox.ProviderDefinition{Name: "test"}, manager, nil)
-	_, err := provider.ImportTree(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, "pool-1", platform.Pool(), strings.NewReader(""))
-	var notOCI *platform.NotOCIError
-	if !errors.As(err, &notOCI) || notOCI.Pool != platform.VM("boxd") {
-		t.Fatalf("err = %v, want the pool's VM kind refused", err)
+// A pool that runs VM images takes an imported tree as a container pool does
+// (ADR 26-12-08-382 §1): its agent stages it, and its create places it. One
+// that has not said what it runs is refused before anything is uploaded.
+func TestImportTreeTakesAPoolOfEitherKind(t *testing.T) {
+	for _, tc := range []struct {
+		kind    platform.ImageKind
+		refused bool
+	}{
+		{kind: platform.OCI},
+		{kind: platform.VM("boxd")},
+		{kind: platform.ImageKind{}, refused: true},
+	} {
+		pool := activePool("pool-1")
+		pool.ImageKind = tc.kind
+		manager := &fakePoolManager{pool: pool, schedulable: true}
+		runtime := newTestRuntimeProvider(t, "project-1", "pool-1")
+		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
+		landed, err := provider.ImportTree(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, "pool-1", platform.Pool(), strings.NewReader(""))
+		switch {
+		case tc.refused && (err == nil || !strings.Contains(err.Error(), "has not said what it runs")):
+			t.Errorf("%q: err = %v, want a pool of no declared kind refused", tc.kind, err)
+		case !tc.refused && (err != nil || landed != "pool-1"):
+			t.Errorf("%q: landed on %q, %v; want pool-1", tc.kind, landed, err)
+		}
+	}
+}
+
+// A tree from before platforms names none, and is a Linux container's: a pool
+// of another OS refuses it once it has reported what it runs, and a Linux
+// pool takes it.
+func TestImportTreeOfNoPlatformTakesOnlyALinuxPool(t *testing.T) {
+	for _, tc := range []struct {
+		os      string
+		refused bool
+	}{
+		{os: platform.Linux},
+		{os: platform.Darwin, refused: true},
+	} {
+		pool := activePool("pool-1")
+		pool.ImageKind = platform.VM("boxd")
+		pool.Platform = platform.Platform{OS: tc.os, Arch: "arm64"}
+		manager := &fakePoolManager{pool: pool, schedulable: true}
+		runtime := newTestRuntimeProvider(t, "project-1", "pool-1")
+		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
+		landed, err := provider.ImportTree(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, "pool-1", platform.Platform{}, strings.NewReader(""))
+		switch {
+		case tc.refused && (err == nil || !strings.Contains(err.Error(), "runs darwin sandboxes")):
+			t.Errorf("%s: err = %v, want the pool refused", tc.os, err)
+		case !tc.refused && (err != nil || landed != "pool-1"):
+			t.Errorf("%s: landed on %q, %v; want pool-1", tc.os, landed, err)
+		}
 	}
 }

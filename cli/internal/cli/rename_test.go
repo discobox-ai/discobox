@@ -41,10 +41,15 @@ func TestRenameWithNoNameClearsIt(t *testing.T) {
 	if got, want := strings.Join(calls, ","), `meta `+rmDocsID+` {"name":""}`; got != want {
 		t.Fatalf("calls = %q, want %q", got, want)
 	}
-	for _, want := range []string{`"id": "` + rmDocsID + `"`, `"name": ""`, `"displayName": "docs"`} {
+	for _, want := range []string{`"id": "` + rmDocsID + `"`, `"name": "docs"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("stdout = %s, want it to hold %s", out, want)
 		}
+	}
+	// The name is the box's name alone: what its program is doing is never
+	// joined onto it (ADR 26-11-19-075).
+	if strings.Contains(out, "displayName") {
+		t.Fatalf("stdout = %s, want no joined displayName", out)
 	}
 }
 

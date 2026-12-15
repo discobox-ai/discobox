@@ -19,6 +19,12 @@ func (f fakeAdmission) Authorize(_ context.Context, peer endpoint.IrohID) error 
 	return errors.New("not enrolled")
 }
 
+func (fakeAdmission) Hold(ctx context.Context, _ endpoint.IrohID) (context.Context, func()) {
+	return ctx, func() {}
+}
+
+func (fakeAdmission) Recheck() {}
+
 // A request over iroh is its enrolled peer's, checked against the enrollments
 // on every request; one whose peer is no longer enrolled is refused, never
 // passed on to the default user.
@@ -71,5 +77,41 @@ func TestIrohPeerAuthenticatorChecksTheEnrollmentEachRequest(t *testing.T) {
 		if recorder.Code != tc.want {
 			t.Errorf("%s: status %d, want %d", tc.name, recorder.Code, tc.want)
 		}
+	}
+}
+
+// holdingAdmission records which peers' requests it was asked to hold.
+type holdingAdmission struct {
+	fakeAdmission
+	held []endpoint.IrohID
+}
+
+func (h *holdingAdmission) Hold(ctx context.Context, peer endpoint.IrohID) (context.Context, func()) {
+	h.held = append(h.held, peer)
+	return ctx, func() {}
+}
+
+// Only a request authenticated as its iroh peer is held for that peer: one
+// another authenticator claimed on the same stream is not the peer's access,
+// and revoking the peer does not end it.
+func TestHoldIrohPeerRequestsHoldsOnlyThePeersOwnRequests(t *testing.T) {
+	var peer endpoint.IrohID
+	peer[0] = 1
+	admission := &holdingAdmission{fakeAdmission: fakeAdmission{peer: true}}
+	served := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	held := HoldIrohPeerRequests(admission)(served)
+
+	asPeer := Authentication(IrohPeerAuthenticator{Admission: admission, UserID: "user-default"})(held)
+	asOther := Authentication(DefaultUserAuthenticator{UserID: "user-default"})(held)
+	for _, handler := range []http.Handler{asPeer, asOther} {
+		r := httptest.NewRequestWithContext(WithIrohPeer(context.Background(), peer), http.MethodGet, "/projects", nil)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, r)
+		if recorder.Code != http.StatusNoContent {
+			t.Fatalf("status %d, want 204", recorder.Code)
+		}
+	}
+	if len(admission.held) != 1 || admission.held[0] != peer {
+		t.Fatalf("held %v, want only the peer's own request", admission.held)
 	}
 }

@@ -32,12 +32,10 @@ func TestPlacesAllowed(t *testing.T) {
 		{"another place", routes(exchange), routes("POST app.boxd.sh/api/v1/auth/token body=/token"), false},
 		{"another host", routes(exchange), routes("POST other.example body=/api_key"), false},
 		{"another method", routes(exchange), routes("PUT app.boxd.sh body=/api_key"), false},
-		{"a blocked route allows nothing", routes(exchange), routes("*", "app.boxd.sh body=/api_key=blocked"), false},
 		{"a form field is not the pointer of its name", routes("POST app.boxd.sh body=form:api_key"), routes(exchange), false},
 		{"the form field on the host", routes("POST app.boxd.sh body=form:api_key"), routes("app.boxd.sh body=/api_key,form:api_key"), true},
 		{"every place must be named", routes("POST app.boxd.sh body=/api_key,/secret"), routes("POST app.boxd.sh body=/api_key"), false},
 		{"header routes are not this check's", routes("api.github.com"), routes("app.boxd.sh body=/api_key"), true},
-		{"a blocked grant route grants nothing", routes("app.boxd.sh body=/api_key=blocked"), routes("*"), true},
 		{"an empty list inherits or allows nothing", routes(exchange), nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,7 +61,7 @@ func TestPlacesAllowedAgreesWithDecide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := Request{Method: http.MethodPost, Host: "app.boxd.sh", URL: "/api/v1/auth/token", Header: http.Header{"Content-Type": {"application/json"}}, At: []string{"/api_key"}}
+	req := Request{Method: http.MethodPost, Host: "app.boxd.sh", URL: "/api/v1/auth/token", Header: http.Header{"Content-Type": {"application/json"}}, At: []string{"/api_key"}, Body: func() ([]byte, bool) { return []byte("{}"), true }}
 	for _, secret := range [][]Route{{wide}, {wide, exchange}} {
 		allowed, _ := Decide([][]Route{secret, {exchange}}, req)
 		if checked := PlacesAllowed([]Route{exchange}, secret) == nil; checked != allowed {

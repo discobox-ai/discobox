@@ -12,6 +12,7 @@ import (
 	"github.com/discobox-ai/vm/pkg/machine/docker"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 )
 
 // dockerImageEnv names a registry image, such as debian:sid, that the
@@ -67,7 +68,7 @@ func dockerMachineRuntime(t *testing.T, pool, cache string) (*MachineSandboxRunt
 		}
 		_ = driver.DeleteCache(context.Background(), cache)
 	})
-	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, Base: image, Root: layout.ContainerAt(t.TempDir())})
+	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, Base: image, Root: layout.ContainerAt(t.TempDir())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,9 @@ func TestMachineNewRootOnDocker(t *testing.T) {
 	if err != nil || !record.DataOnVolume {
 		t.Fatalf("machine record = %+v, %v; want its data on its volume read from it", record, err)
 	}
-	r.remakeOnNewRoot(ctx, inst, &record, nil)
+	if err := r.remakeOnNewRoot(ctx, inst, &record, nil); err != nil {
+		t.Fatal(err)
+	}
 	if !record.NewRoot {
 		t.Fatal("a machine with a data volume was not asked a new root")
 	}

@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -27,6 +30,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
+	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -58,6 +62,13 @@ type poolTestDriver struct {
 	// moved. handOver is whether the last was asked to hand over.
 	unitsApplied int
 	handOver     bool
+	// slots is what each of the box's slot units says of itself to
+	// `systemctl show`: running, and its status; a unit not in it is not
+	// running. slotProbes counts the times one was asked.
+	slots      map[string]slotUnit
+	slotProbes int
+	// slotProbeFails makes every `systemctl show` in the box fail.
+	slotProbeFails bool
 	// issueErr, when set, is what IssueKey answers.
 	issueErr error
 	// checkErr, when set, is what Check answers: an account the driver
@@ -353,6 +364,12 @@ func (d *poolTestDriver) lastKey(t *testing.T) machine.Key {
 	return d.keys[len(d.keys)-1]
 }
 
+// slotUnit is what one of a pool box's slot units says of itself.
+type slotUnit struct {
+	running bool
+	status  string
+}
+
 // testPoolKey is the public key every test box makes.
 const testPoolKey = "test-pool-public-key"
 
@@ -362,6 +379,25 @@ type poolTestMachine struct {
 }
 
 func (m *poolTestMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
+	if len(req.Argv) > 1 && req.Argv[0] == "systemctl" && req.Argv[1] == "show" {
+		// What the box's slots say of themselves: the test's.
+		m.driver.mu.Lock()
+		m.driver.slotProbes++
+		unit := m.driver.slots[req.Argv[len(req.Argv)-1]]
+		fails := m.driver.slotProbeFails
+		m.driver.mu.Unlock()
+		if fails {
+			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", "echo 'Failed to connect to bus' >&2; exit 1"}})
+		}
+		shown := unit.status
+		if slices.Contains(req.Argv, "--property=ActiveState") {
+			shown = "inactive"
+			if unit.running {
+				shown = "active"
+			}
+		}
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", `printf '%s\n' "$0"`, shown}})
+	}
 	if len(req.Argv) > 0 && req.Argv[0] == "systemctl" {
 		// A fake guest's command runs on the host, whose systemd is not the
 		// machine's: what was asked is recorded, and answered.
@@ -509,6 +545,22 @@ type testMaker struct {
 func (m *testMaker) RecordHost(_ context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
 	m.row.RuntimeState, m.row.HostCredential, m.row.PoolMachineSize = slices.Clone(runtimeState), credential, machineSize
 	return nil
+}
+
+// savesMaker is a testMaker that keeps every record RecordHost saved, in
+// order.
+type savesMaker struct {
+	*testMaker
+	records []poolRuntimeState
+}
+
+func (m *savesMaker) RecordHost(ctx context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
+	var record poolRuntimeState
+	if err := json.Unmarshal(runtimeState, &record); err != nil {
+		return err
+	}
+	m.records = append(m.records, record)
+	return m.testMaker.RecordHost(ctx, runtimeState, credential, machineSize)
 }
 
 func (m *testMaker) Bootstrap(context.Context) (poolagent.Bootstrap, error) {
@@ -965,6 +1017,43 @@ func TestFakePoolMachinePausedByItsProviderIsResumed(t *testing.T) {
 	}
 }
 
+// stopMovingURLs stops the pool's fake machine and holds the loopback port its
+// shim served on until the returned func is called, so the shim that starts
+// it again binds another port and the URLs the bootstrap names move. The
+// kernel may otherwise hand a fresh listener the port just freed, and a
+// machine whose URLs stayed put is rightly not placed again (#2494). Call the
+// func once the pass that starts the machine has returned.
+func stopMovingURLs(ctx context.Context, t *testing.T, r *Runtime, pool *model.Pool) func() {
+	t.Helper()
+	inst, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := r.engine.URL(ctx, inst, machine.URLIngress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(service.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Stop(ctx, inst, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	held, err := (&net.ListenConfig{}).Listen(ctx, "tcp", u.Host)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		// Another socket took the port first, so the shim cannot have it
+		// back either.
+		return func() {}
+	}
+	if err != nil {
+		t.Fatalf("holding the stopped machine's port %s: %v", u.Host, err)
+	}
+	// A pass that fails the test before the release still frees the port.
+	t.Cleanup(func() { _ = held.Close() })
+	return func() { _ = held.Close() }
+}
+
 // On every reconcile the provider compares its own record with what it wants
 // (ADR 26-10-23-551 §1): nothing moved runs nothing, moved bundles are applied
 // again in the running machine, a stopped machine is started on the disk it
@@ -1004,18 +1093,18 @@ func TestFakePoolMachineIsReadopted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.engine.Stop(ctx, inst, time.Minute); err != nil {
-		t.Fatal(err)
-	}
+	release := stopMovingURLs(ctx, t, r, pool)
 	pool.SetState(model.PoolStateActive)
 	begun = 0
-	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+	err = r.EnsurePool(ctx, nil, nil, pool, maker, begin)
+	release()
+	if err != nil {
 		t.Fatal(err)
 	}
-	// The fake driver's URLs are its shim's loopback port, which moves at
-	// every start (disco-vm ADR 0005 §2), and the bootstrap names them, so
-	// the started machine is placed again with its new ones. A driver whose
-	// URLs stay put, as boxd's do, places nothing.
+	// The fake driver's URLs are its shim's loopback port, which the test
+	// moves (stopMovingURLs), and the bootstrap names them, so the started
+	// machine is placed again with its new ones. A driver whose URLs stay
+	// put, as boxd's do, places nothing.
 	if r.engine.State(ctx, inst) != engine.Running || begun != 1 || driver.applies() != 3 || len(driver.created) != 1 || pool.State != model.PoolStateRegistering {
 		t.Fatalf("a stopped machine: state %s, begun %d, applies %d, created %d, pool %q; want it started in place, placed again with the URLs it moved to", r.engine.State(ctx, inst), begun, driver.applies(), len(driver.created), pool.State)
 	}
@@ -1091,14 +1180,13 @@ func TestFakePoolMachineReportsWhenItStartsTheAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.engine.Stop(context.Background(), inst, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	// The fake driver's URLs move at every start, so the started machine is
-	// placed again and its agent restarted on the URLs it moved to: the
-	// agent it booted with may be replaced, so the apply records an
+	// The test moves the fake driver's URLs (stopMovingURLs), so the started
+	// machine is placed again and its agent restarted on the URLs it moved
+	// to: the agent it booted with may be replaced, so the apply records an
 	// in-place start after the box start.
+	release := stopMovingURLs(context.Background(), t, r, pool)
 	before, after, applies = ensure("a stopped machine")
+	release()
 	if len(starts) != 2 || starts[0].kind != sandbox.AgentStartBox || starts[1].kind != sandbox.AgentStartInPlace ||
 		!during(starts[0], before, after) || !starts[1].at.After(starts[0].at) || !during(starts[1], before, after) ||
 		starts[1].applied != applies || driver.applies() != applies+1 {
@@ -1438,8 +1526,17 @@ func TestFakePoolMachineRepairThatDidNotHoldRecreatesTheMachine(t *testing.T) {
 				t.Fatalf("EnsurePool() between repairs error = %v", err)
 			}
 			pool.SetState(model.PoolStateActive)
-			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil, nil); err != nil {
+			saves := &savesMaker{testMaker: maker}
+			if err := r.RepairPool(ctx, nil, nil, pool, saves, "pool agent has not reported", nil, nil); err != nil {
 				t.Fatalf("second RepairPool() error = %v", err)
+			}
+			// The record saved before the machine is removed names no address
+			// to dial its channel at: the machine there is gone.
+			if len(saves.records) == 0 || saves.records[0].Repair == nil || saves.records[0].Repair.Count != 2 || saves.records[0].IngressURL != "" {
+				t.Fatalf("second repair first saved %+v, want its count of 2 and no ingress URL", saves.records)
+			}
+			if recordOf(t, pool).IngressURL == "" {
+				t.Fatal("the recreated machine's ingress URL was not recorded")
 			}
 			after, err := host.instance(ctx, pool)
 			if err != nil {
@@ -1840,6 +1937,104 @@ func TestFakePoolMachineFollowsItsConfiguration(t *testing.T) {
 	}
 }
 
+// A running pool whose box moved while the old slot of its last handover still
+// drains, its new slot having taken over, is refused before placement closes
+// and before anything is placed: its units step would refuse it, and the
+// agent that serves serves on, so the pool stays in service while it waits.
+// Once the drain has ended the move is placed, as it would have been. A
+// handover whose new slot has not taken over is left to the units step.
+func TestFakePoolMachineWaitsOutADrainWithPlacementOpen(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-drain", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if driver.slotProbes != 0 {
+		t.Fatalf("a new machine was asked about its slots %d times, want none: nothing drains in it", driver.slotProbes)
+	}
+	driver.mu.Lock()
+	driver.slots = map[string]slotUnit{
+		bundle.AgentUnit("a"): {true, handover.StatusDraining},
+		bundle.ProxyUnit("a"): {true, handover.StatusDraining},
+		bundle.AgentUnit("b"): {true, handover.StatusActive},
+		bundle.ProxyUnit("b"): {true, handover.StatusActive},
+	}
+	driver.mu.Unlock()
+	begun := 0
+	begin := func(context.Context) error { begun++; return nil }
+
+	// The box is current: nothing moves, and nothing is asked.
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if driver.slotProbes != 0 || begun != 0 {
+		t.Fatalf("a current box: slot probes %d, begun %d; want neither", driver.slotProbes, begun)
+	}
+
+	maker.digest = "sha256:" + strings.Repeat("5", 64)
+	applies := driver.applies()
+	// The machine limit is due a check on this pass: what the pass records
+	// before it learns of the drain is saved, as begin would have saved it.
+	host := r.host.(*poolMachine)
+	host.limitInterval = 0
+	checkedBefore := recordOf(t, &maker.row).LimitCheckedAt
+	err := r.EnsurePool(ctx, nil, nil, pool, maker, begin)
+	host.limitInterval = machineLimitInterval
+	if !errors.Is(err, sandbox.ErrPoolSlotDraining) {
+		t.Fatalf("moved bundles while slot a drains = %v, want ErrPoolSlotDraining", err)
+	}
+	if begun != 0 || driver.applies() != applies {
+		t.Fatalf("moved bundles while slot a drains: begun %d, applies %d (was %d); want placement left open and nothing placed", begun, driver.applies(), applies)
+	}
+	if checked := recordOf(t, &maker.row).LimitCheckedAt; !checked.After(checkedBefore) {
+		t.Fatalf("the pool's saved limit check = %v (was %v): a pass that waits on a drain lost what it recorded", checked, checkedBefore)
+	}
+
+	// The new slot has not said it took over: the units step judges.
+	driver.mu.Lock()
+	driver.slots[bundle.AgentUnit("b")] = slotUnit{true, handover.StatusStandby}
+	driver.mu.Unlock()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if begun != 1 || driver.applies() != applies+1 {
+		t.Fatalf("a takeover not yet said: begun %d, applies %d (was %d); want the move placed and its units step run", begun, driver.applies(), applies)
+	}
+
+	// The drain has ended: the next move is placed as it would have been.
+	driver.mu.Lock()
+	driver.slots = map[string]slotUnit{
+		bundle.AgentUnit("b"): {true, handover.StatusActive},
+		bundle.ProxyUnit("b"): {true, handover.StatusActive},
+	}
+	driver.mu.Unlock()
+	maker.digest = "sha256:" + strings.Repeat("6", 64)
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if begun != 2 || driver.applies() != applies+2 {
+		t.Fatalf("after the drain: begun %d, applies %d (was %d); want the move placed", begun, driver.applies(), applies)
+	}
+
+	// A box that cannot be asked is moved as before: its units step judges.
+	driver.mu.Lock()
+	driver.slots[bundle.AgentUnit("a")] = slotUnit{true, handover.StatusDraining}
+	driver.slots[bundle.ProxyUnit("a")] = slotUnit{true, handover.StatusDraining}
+	driver.slotProbeFails = true
+	driver.mu.Unlock()
+	probes := driver.slotProbes
+	maker.digest = "sha256:" + strings.Repeat("7", 64)
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if driver.slotProbes == probes || begun != 3 || driver.applies() != applies+3 {
+		t.Fatalf("a box that cannot be asked: slot probes %d (was %d), begun %d, applies %d (was %d); want it asked, then the move placed", driver.slotProbes, probes, begun, driver.applies(), applies)
+	}
+}
+
 // A renewal that cannot be had leaves a working pool on the key it holds,
 // rather than failing the reconcile that would repair it.
 func TestFakePoolMachineKeepsItsKeyWhenRenewalFails(t *testing.T) {
@@ -2064,8 +2259,130 @@ func TestFakePoolMachineLookupWhileTheServiceDoesNotAnswer(t *testing.T) {
 	if err := r.RepairPool(ctx, nil, nil, pool, newTestMaker(), "test", nil, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Errorf("RepairPool() while the service does not answer = %v, want ErrPoolNotReachable", err)
 	}
+	// The agent's API is reached only at the URL the driver gives: a lease
+	// of it carries what the pool's own agent alone may see. The channel's
+	// lease, whose TLS pins the pool's key, falls back to the recorded URL
+	// (TestFakePoolMachineAgentIsReachedAfterARestartWhileTheServiceDoesNotAnswer).
 	if _, err := r.AcquirePoolAgentClient(ctx, pool); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Errorf("AcquirePoolAgentClient() while the service does not answer = %v, want ErrPoolNotReachable", err)
+	}
+}
+
+// A server that restarts while the driver's service does not answer still
+// reaches a running pool's agent: the channel to the pool is the data path,
+// and when the provider's control plane cannot say where the machine is, it
+// is opened again at the address the pool's machine was last placed at. Its
+// TLS pins the pool's key, so that address is taken on the channel's path
+// alone.
+func TestFakePoolMachineAgentIsReachedAfterARestartWhileTheServiceDoesNotAnswer(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() {
+		driver.mu.Lock()
+		driver.lookupErr = nil
+		driver.mu.Unlock()
+		_ = r.RemovePool(context.Background(), nil, nil, pool)
+	})
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	before, err := r.AcquirePoolAgentChannelClient(ctx, pool)
+	if err != nil {
+		t.Fatalf("AcquirePoolAgentChannelClient() error = %v", err)
+	}
+
+	// The server restarts: a new pool host, holding nothing in memory, over
+	// the pool's saved record. Then the provider's service stops answering:
+	// as a service that does not answer, and as boxd's did, with an error
+	// not read as one.
+	r.host = fakePoolMachine(r.engine, "")
+	for _, lookupErr := range []error{
+		status.Error(codes.Unavailable, "boxd: exchange API key: 504 Gateway Timeout"),
+		errors.New("boxd: list regions at boxd.sh:9443: boxd: exchange API key: 504 Gateway Timeout"),
+	} {
+		driver.mu.Lock()
+		driver.lookupErr = lookupErr
+		driver.mu.Unlock()
+
+		after, err := r.AcquirePoolAgentChannelClient(ctx, pool)
+		if err != nil {
+			t.Fatalf("AcquirePoolAgentChannelClient() after a restart while the service answers %v = %v, want a lease at the machine's last address %q", lookupErr, err, before.BaseURL)
+		}
+		if after.BaseURL != before.BaseURL {
+			t.Fatalf("lease base URL = %q, want the machine's last address %q", after.BaseURL, before.BaseURL)
+		}
+		// Every other call to the agent is made only where the driver says.
+		if _, err := r.AcquirePoolAgentClient(ctx, pool); err == nil {
+			t.Fatalf("AcquirePoolAgentClient() while the service answers %v = a lease, want the lookup's error", lookupErr)
+		}
+	}
+}
+
+// A recorded address that no longer reaches the pool's agent, as a local
+// driver's loopback port after its machine moved, is not dialed while the
+// driver answers: the channel is dialed where the driver says the agent is.
+func TestFakePoolMachineChannelIsDialedWhereTheDriverSays(t *testing.T) {
+	r, _ := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	record := recordOf(t, pool)
+	current := record.IngressURL
+	if current == "" {
+		t.Fatal("no ingress URL recorded")
+	}
+	record.IngressURL = "http://127.0.0.1:1"
+	pool.RuntimeState = mustJSON(t, record)
+	lease, err := r.AcquirePoolAgentChannelClient(ctx, pool)
+	if err != nil {
+		t.Fatalf("AcquirePoolAgentChannelClient() with a stale recorded address = %v", err)
+	}
+	if lease.BaseURL != current {
+		t.Fatalf("lease base URL = %q, want the driver's %q", lease.BaseURL, current)
+	}
+}
+
+// A pool whose machine is gone is dialed nowhere: its recorded address may
+// be another machine's now, and the pool's reconcile makes it again.
+func TestFakePoolMachineChannelOfAGoneMachineIsNotDialed(t *testing.T) {
+	r, _ := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	h := r.host.(*poolMachine)
+	inst, err := h.instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Remove(ctx, inst, true); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := r.AcquirePoolAgentChannelClient(ctx, pool); !errors.Is(err, errNoPoolMachine) || !errors.Is(err, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("AcquirePoolAgentChannelClient() of a gone machine = %v (lease %+v), want errNoPoolMachine, not reachable", err, lease)
+	}
+}
+
+// On a driver whose URLs answer only a credential (archil), the pool's
+// record keeps no URL: the server's credential is minted through the driver
+// and never written to the pool's row.
+func TestFakePoolMachineEdgeDriverRecordsNoIngressURL(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge = true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	if got := recordOf(t, pool).IngressURL; got != "" {
+		t.Fatalf("recorded ingress URL on an edge driver = %q, want none", got)
 	}
 }
 
@@ -2243,7 +2560,7 @@ func TestFakePoolMachineReportsProvisionProgress(t *testing.T) {
 	project := &model.Project{ID: "project-1"}
 	pool := &model.Pool{ID: "pool-progress", ProjectID: project.ID}
 	t.Cleanup(func() { _ = r.RemovePool(ctx, nil, nil, pool) })
-	provider := poolruntime.New(r, Definition("fake"), manager, nil)
+	provider := poolruntime.New(r, Definition("fake"), manager, nil, nil)
 	instance := fakeInstance(t)
 	reconcile := func() error { return provider.ReconcilePool(ctx, manager, project, instance, pool, nil) }
 	bringUp := []sandbox.PoolProvisionPhase{sandbox.PoolPhaseStartingVM, sandbox.PoolPhaseStartingPoolAgent}
@@ -2263,18 +2580,13 @@ func TestFakePoolMachineReportsProvisionProgress(t *testing.T) {
 			manager.maker.digest = "sha256:" + strings.Repeat("2", 64)
 			return reconcile()
 		}, nil},
-		// The fake driver's URLs move at every start, and the bootstrap
-		// names them, so its started machine is placed again: a bring-up.
-		// A driver whose URLs stay put (boxd's) finds the box current, and
-		// reports waiting_for_pool_agent for the agent its boot started.
+		// The test moves the fake driver's URLs (stopMovingURLs), and the
+		// bootstrap names them, so its started machine is placed again: a
+		// bring-up. A driver whose URLs stay put (boxd's) finds the box
+		// current, and reports waiting_for_pool_agent for the agent its
+		// boot started.
 		{"stopped", func() error {
-			inst, err := r.host.(*poolMachine).instance(ctx, pool)
-			if err != nil {
-				return err
-			}
-			if err := r.engine.Stop(ctx, inst, time.Minute); err != nil {
-				return err
-			}
+			defer stopMovingURLs(ctx, t, r, pool)()
 			return reconcile()
 		}, bringUp},
 	} {

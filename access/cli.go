@@ -140,7 +140,7 @@ func usage(w io.Writer) {
       export lines for a shell: eval "$(%[1]s env)". A credential granted
       after your shell started reaches it this way. The values are
       placeholders your egress exchanges, never the credential itself, or,
-      for one a person handed over raw in a file, the path of that file. One
+      for one handed over raw in a file, the path of that file. One
       handed over raw in its variable is never printed: its variable holds
       the value only in a new discobox exec or terminal, never in a running
       harness or the commands it runs, so env prints VAR_FILE instead, the
@@ -178,9 +178,9 @@ func usage(w io.Writer) {
       WebSocket connection the route's request upgrades, one JSON array of
       {"at": POINTER, "when": {MEMBER: VALUE}}: the credential is sent as the
       whole string at a pointer, in a message whose top-level members hold
-      every condition, and in no other message. =blocked refuses every
-      request the route matches, whatever else the routes allow. For
-      example:
+      every condition, and in no other message. Routes only allow: a request
+      is sent only where one matches it, so to keep a path out, name the
+      paths and methods to allow around it. For example:
 
         --route 'GET api.github.com/repos/acme/web/**'
         --route 'api.github.com/graphql graphql=query'

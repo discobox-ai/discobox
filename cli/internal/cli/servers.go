@@ -455,6 +455,7 @@ func (a *App) forServer(address string) *App {
 		autoStart:     autoStartServerFalse,
 		errOut:        a.errOut,
 		leaderKey:     a.leaderKey,
+		resumeToken:   a.resumeToken,
 
 		sandboxConfigPath: a.sandboxConfigPath,
 	}
@@ -703,7 +704,7 @@ func (s *server) findSandbox(ctx context.Context, value string) (projectID, sand
 	if err != nil {
 		return "", "", nil, false, err
 	}
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID})
+	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return "", "", nil, false, s.app.explainUndecodable(ctx, s.called(), err)
 	}

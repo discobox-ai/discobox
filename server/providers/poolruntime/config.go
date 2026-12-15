@@ -18,8 +18,9 @@ func DecodeConfig[T any](data []byte, providerType string) (T, error) {
 	return cfg, nil
 }
 
-// ControlPlaneStreams is how a remote provider's pools reach their control
-// plane (ADR 26-10-30-875 §4). Given a controlPlaneUrl, they dial it, and it is
+// ControlPlaneStreams is how a Docker or remote provider's pools reach their
+// control plane (ADRs 26-10-30-875 §4, 26-12-02-625 §1). Given a
+// controlPlaneUrl, they dial it, and it is
 // nil. Without one, the server opens a channel to each pool, and it is hub:
 // the carrier hub every stream the pools open on one is pushed to.
 func ControlPlaneStreams(providerType, controlPlaneURL string, hub *carrierhub.Hub) (StreamSink, error) {

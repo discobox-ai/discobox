@@ -53,7 +53,7 @@ type boxSettingsDoneMsg struct {
 // workspace or another dialog would be drawn over it and take its keys. The
 // form replaces only that card; Esc on it gives the read up.
 func (m *Model) askSettings(box Sandbox) tea.Cmd {
-	wait := statusDialog("Settings", "reading the settings of "+boxTitle(box, box.TerminalTitle)+"…")
+	wait := statusDialog("Settings", "reading the settings of "+displayName(box)+"…")
 	m.dialog = wait
 	return func() tea.Msg {
 		settings, err := m.ds.ForServer(box.Server).BoxSettings(m.ctx, box.ID)
@@ -127,10 +127,10 @@ func settingsDialog(box Sandbox, was BoxSettings, harnesses []Harness) *dialog {
 		f.choose("api", "yes")
 	}
 
-	// Named without the msg its program puts after the title (boxTitle), as
-	// rename's dialog is: the card names the box, not what it is doing.
+	// Named by its name, which holds nothing its program is doing: the card
+	// names the box, not what it is doing.
 	var d *dialog
-	d = formDialog("Settings · "+boxTitle(box, box.TerminalTitle), f, func(f *form) tea.Cmd {
+	d = formDialog("Settings · "+displayName(box), f, func(f *form) tea.Cmd {
 		update := settingsUpdate(f, was, opened, box.State == StateStopped)
 		if update.empty() {
 			return status("settings unchanged")

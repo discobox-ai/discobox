@@ -827,23 +827,57 @@ func TestImportWaitsOnAPoolThatHasNotDeclaredYet(t *testing.T) {
 	}
 }
 
-// An archive is a container discobox's tree, and a machine discobox is not
-// imported (ADR 26-10-09-106 defers it): it lands only on a pool that runs OCI
-// images, and the pool's kind, not its harness's, is the refusal, made before
-// its tree is read (ADR 26-11-01-122).
-func TestImportRefusesAPoolOfAnotherImageKind(t *testing.T) {
+// An archive is a container discobox's tree, and a pool that runs VM images
+// takes it as one of OCI images does: the machine pool's create places it in
+// the machine (ADR 26-12-08-382 §1). The pool's kind refuses nothing.
+func TestImportTakesAPoolThatRunsVMImages(t *testing.T) {
 	ctx, svc, st, provider := transferFixture(t)
 	configuredHarness(t, st, "codex", "Codex")
 	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	archive := exportArchive(t, func(m *sandboxexport.Manifest) { m.Sandbox.Platform = platform.Pool() }, map[string]string{"data/x": "x"})
-	_, err := svc.ImportSandbox(ctx, "project-1", bytes.NewReader(archive), services.SandboxImportOptions{})
-	var status interface{ StatusCode() int }
-	if !errors.As(err, &status) || status.StatusCode() != http.StatusConflict || !strings.Contains(err.Error(), "the pool runs VM images for the boxd driver") {
-		t.Fatalf("err = %v, want a 409 naming the pool's kind", err)
+	result, err := svc.ImportSandbox(ctx, "project-1", bytes.NewReader(archive), services.SandboxImportOptions{})
+	if err != nil {
+		t.Fatalf("import onto a machine pool: %v", err)
 	}
-	if provider.imported != nil {
-		t.Error("the tree was uploaded before the kind was refused")
+	if provider.importedPool != "pool-1" || result.Sandbox.PoolID != "pool-1" {
+		t.Fatalf("tree landed on %q, sandbox on %q; want the machine pool", provider.importedPool, result.Sandbox.PoolID)
+	}
+}
+
+// An archive from before platforms names none, and is a Linux container's
+// tree: a machine pool of another OS refuses it, as it would one that named
+// Linux, and a Linux machine pool takes it.
+func TestImportRefusesAnArchiveWithNoPlatformOnAPoolOfAnotherOS(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pool platform.Platform
+		ok   bool
+	}{
+		"darwin": {platform.Platform{OS: platform.Darwin, Arch: "arm64"}, false},
+		"linux":  {platform.Platform{OS: platform.Linux, Arch: "arm64"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, svc, st, provider := transferFixture(t)
+			configuredHarness(t, st, "codex", "Codex")
+			if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", tc.pool, platform.VM("boxd"), store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
+				t.Fatal(err)
+			}
+			archive := exportArchive(t, func(m *sandboxexport.Manifest) { m.Sandbox.Platform = platform.Platform{} }, map[string]string{"data/x": "x"})
+			_, err := svc.ImportSandbox(ctx, "project-1", bytes.NewReader(archive), services.SandboxImportOptions{})
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("import onto a Linux machine pool: %v", err)
+				}
+				return
+			}
+			var status interface{ StatusCode() int }
+			if !errors.As(err, &status) || status.StatusCode() != http.StatusConflict {
+				t.Fatalf("err = %v, want a conflict naming the pool's OS", err)
+			}
+			if provider.importedPool != "" {
+				t.Fatalf("the tree was uploaded to %q before the refusal", provider.importedPool)
+			}
+		})
 	}
 }

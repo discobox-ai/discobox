@@ -289,3 +289,20 @@ func TestEffectiveInheritsPassthroughOnlyForAPersonsBox(t *testing.T) {
 		t.Fatalf("Provision() = %+v, want restricted with nothing passed through", got)
 	}
 }
+
+// A host that Go's transport maps to an IPv4 address before it dials (UTS 46:
+// a fullwidth digit is its ASCII digit, U+3002 is a dot) is that address: "*",
+// which names hosts, not addresses, does not admit it, and an IP entry does.
+func TestMatcherReadsAnAddressTheTransportMapsToASCIIAsTheAddress(t *testing.T) {
+	spellings := []string{"１２７.0.0.1", "127。0。0。1", "127.0.0.１", "１６９.２５４.１６９.２５４:80"}
+	names := NewMatcher([]string{"*"})
+	allowed := NewMatcher([]string{"127.0.0.1", "169.254.169.254"})
+	for _, host := range spellings {
+		if names.Allows(host) {
+			t.Errorf("Allows(%q) under * = true, want false", host)
+		}
+		if !allowed.Allows(host) {
+			t.Errorf("Allows(%q) under its address = false, want true", host)
+		}
+	}
+}

@@ -91,9 +91,17 @@ type Model struct {
 	// read earns. The readout is the beat's alone: a skipped one is simply the
 	// next tick's, and re-reading a slow machine back to back would be churn
 	// nobody is waiting on.
-	listPoll    poll
-	readoutPoll poll
-	inboxPoll   poll
+	// detailFor is the focus the window last read a box's detail for
+	// (readFocusDetail): a move to another box reads that one's, once.
+	// detailSeq numbers those reads, so only the latest one's answer is
+	// taken, and detailCancel ends the one still out when the focus moves
+	// on: at most one is outstanding however fast the cursor goes.
+	detailFor    boxRef
+	detailSeq    int
+	detailCancel context.CancelFunc
+	listPoll     poll
+	readoutPoll  poll
+	inboxPoll    poll
 	// alertPoll is the refused credentials, on its own read for the reason the
 	// readout is: a listing that fails or hangs must not cost the inbox its
 	// beat, and the two answer different questions.
@@ -288,6 +296,9 @@ type Model struct {
 	// detaching, or the session ending — leaves the window, because there is
 	// no list behind it that anybody asked for. See WithAttach.
 	attach *Sandbox
+	// consoleResume makes the report that tells the window's terminal to
+	// reopen the console; nil without one. See WithConsoleResume.
+	consoleResume func() string
 	// bareShown is whether the last layout was for the bare window.
 	bareShown bool
 	// exitErr is what an attach that never came up ends the window with. Run
@@ -459,6 +470,15 @@ type Model struct {
 	// the provisioning watch, which runs until it is told to stop.
 	stopNarrating func()
 
+	// provisionWait is the busy line's report while an attach waits on
+	// provisioning, with the item rows and log drawn under it in the waiting
+	// dialog and the opening workspace (watchProvisioning).
+	provisionWait provisionWaitView
+
+	// provisioning is the provisioning view whose log is being read
+	// (openProvisioning), until its card goes.
+	provisioning *provisionView
+
 	// exec hands a terminal-owning action to the runtime, which releases the
 	// terminal around it. It is a field only so a test can run one without a
 	// terminal to release; nothing in the window ever replaces it.
@@ -527,6 +547,15 @@ func WithHarnesses() Option {
 // instead of falling back to a list nobody asked for.
 func WithAttach(sandbox Sandbox) Option {
 	return func(m *Model) { m.attach = &sandbox }
+}
+
+// WithConsoleResume gives the window the OSC 7577 report that tells its
+// terminal how to reopen the console (cli's programresume.go), made when it
+// is sent, or empty when that terminal takes none. A window opened on one
+// box or one run sends it as it becomes the whole console (showAllBoxes),
+// since from then on reopening it means the console, not that one box.
+func WithConsoleResume(report func() string) Option {
+	return func(m *Model) { m.consoleResume = report }
 }
 
 // WithRun opens the window on one run: `discobox run` builds its request from
@@ -835,7 +864,7 @@ func (m *Model) refresh() tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
 			listing, err := m.ds.List(m.ctx, focus)
-			return listLoadedMsg{listing: listing, err: err}
+			return listLoadedMsg{listing: listing, focus: focus, err: err}
 		},
 		tick(listingSlowAfter, func(time.Time) tea.Msg { return listingSlowMsg{} }),
 	)
@@ -904,7 +933,73 @@ type sessionLoadedMsg struct {
 
 type listLoadedMsg struct {
 	listing Listing
-	err     error
+	// focus is the box the listing read afresh: the focus when it was
+	// asked for, which a cursor move since may have left.
+	focus ListFocus
+	err   error
+}
+
+// detailLoadedMsg is one box's detail, read for the focus it names by the
+// read numbered seq.
+type detailLoadedMsg struct {
+	seq   int
+	ref   boxRef
+	box   Sandbox
+	found bool
+	err   error
+}
+
+// readFocusDetail reads the focus's detail when the focus has moved to a row
+// a summary listing served (ADR 26-12-07-683 §2): selecting a box, or
+// opening its workspace, shows its ports and program text now rather
+// than on the next beat. The beat goes on reading the focus with the
+// listing (DataSource.List), so this is one read per move, never one per row,
+// and a move back to a row already read in detail reads nothing. A move
+// cancels the read still out for the box it left, so a cursor run down the
+// list holds one read at a time, not one per row it passed.
+func (m *Model) readFocusDetail() tea.Cmd {
+	focus := m.listFocus()
+	ref := boxRef{focus.Server, focus.ID}
+	if ref == m.detailFor {
+		return nil
+	}
+	m.detailFor = ref
+	m.detailSeq++
+	if m.detailCancel != nil {
+		m.detailCancel()
+		m.detailCancel = nil
+	}
+	// ref is the row's own key, as the list indexes it; boxByRef takes the
+	// window's, which names a one-server window's rows by its primary.
+	if focus.ID == "" || !m.boxByRef(m.boxRef(Sandbox{Server: focus.Server, ID: focus.ID})).Summary {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.detailCancel = cancel
+	seq := m.detailSeq
+	return func() tea.Msg {
+		box, found, err := m.ds.Detail(ctx, focus)
+		return detailLoadedMsg{seq: seq, ref: ref, box: box, found: found, err: err}
+	}
+}
+
+// detailLoaded puts a read box's detail on its row, unless a later read has
+// been asked for since or the focus has moved on: that box is no longer the
+// one being read, and the next move back reads it again. A read that failed
+// leaves the row as the listing drew it.
+func (m *Model) detailLoaded(msg detailLoadedMsg) {
+	if msg.seq != m.detailSeq {
+		return
+	}
+	if m.detailCancel != nil {
+		m.detailCancel()
+		m.detailCancel = nil
+	}
+	focus := m.listFocus()
+	if msg.err != nil || !msg.found || msg.ref != (boxRef{focus.Server, focus.ID}) {
+		return
+	}
+	m.list.setDetail(msg.ref, msg.box)
 }
 
 type resourcesLoadedMsg struct {
@@ -1000,6 +1095,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// whatever this message did, on whichever way out of here, a drop the
 	// panel no longer has the keys for is let go (syncFilesDrop).
 	defer m.syncFilesDrop()
+	// A provisioning view no longer on screen, nor under a card that goes
+	// back to it, stops reading its box's log (syncProvisioning).
+	defer m.syncProvisioning()
 	// Every DA1 the window asks is counted, and every answer settles one,
 	// whichever asked it (queryreplies.go).
 	if isProbeSettled(msg) && m.attributesOwed > 0 {
@@ -1068,6 +1166,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// can come and go. See armBannerPulse.
 	if pulse := m.armBannerPulse(); pulse != nil {
 		cmd = tea.Batch(cmd, pulse)
+	}
+	// And for the box the window is looking at: a move to a row the listing
+	// served as a summary reads that box's detail, whichever way it moved.
+	if detail := m.readFocusDetail(); detail != nil {
+		cmd = tea.Batch(cmd, detail)
 	}
 	// And for what the window tells its terminal about the box it is on:
 	// focus and that box's status both move here, whichever way they moved.
@@ -1197,6 +1300,14 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		}
 		m.list.settleArchives(asked)
 		m.list.setAll(msg.listing.Sandboxes)
+		// A listing asked for before the cursor moved read the box it left,
+		// and has just put the new focus back as a summary row over the
+		// detail its own read gave it: forget that read, so the focus is
+		// read again (readFocusDetail). A listing for this focus has read it
+		// already, and one that failed to is not asked twice a beat.
+		if focus := m.listFocus(); msg.focus != focus {
+			m.detailFor = boxRef{}
+		}
 		// Before the layout below: a dismissal whose occurrence the listing
 		// shows is over goes, and its band — if it has happened again — is
 		// drawn at the right size.
@@ -1414,9 +1525,13 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case auditBodyMsg:
 		return m.auditBody(msg)
 
+	case provisionViewMsg:
+		return m.provisionViewed(msg)
+
 	case provisioningDoneMsg:
 		// The attach can finish, so the report on it goes and what is
 		// underneath — the pane it was covering — comes forward.
+		m.provisionWait.rows = nil
 		if m.windowWaiting() {
 			m.dialog = nil
 		}
@@ -1440,6 +1555,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 
 	case renameMsg:
 		return m.rename(msg.box, msg.name)
+
+	case detailLoadedMsg:
+		m.detailLoaded(msg)
+		return nil
 
 	case renameDoneMsg:
 		return m.renameDone(msg)
@@ -1586,6 +1705,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return m.openServices()
 		case auditKey:
 			return m.openAudit(m.currentBox())
+		case provisioningKey:
+			return m.openProvisioning(m.currentBox())
 		case allBoxesKey:
 			return m.showAllBoxes()
 		case filesPanelKey:
@@ -2389,16 +2510,6 @@ func (m *Model) promptEnd() {
 // is in discobox-review's file lists, because there is no text to type.
 func (m *Model) updateList(msg tea.KeyPressMsg) tea.Cmd {
 	switch keyName(msg) {
-	case credentialsKey:
-		// The marked row, answered from where you saw the mark. The request
-		// belongs to one discobox, so this takes the row under the cursor and
-		// never the selection: approving a credential for several boxes at
-		// once is not a thing anyone means to do.
-		if s := m.list.current(); s != nil {
-			m.recordConsoleUse("requests")
-			return m.openCredentialDialog(*s)
-		}
-		return nil
 	case "down", "j":
 		// Visual mode holds you in the list: falling out of the bottom of a
 		// range you are still drawing would throw the range away.
@@ -2716,11 +2827,19 @@ func (m *Model) actions(targets []Sandbox) []action {
 	if one && targets[0].State == StateArchived {
 		settable, settableWhy = false, "an archived box is unarchived before its settings change"
 	}
+	// One box's request, never a selection's: approving a credential for
+	// several boxes at once is not a thing anyone means to do (ADR 0131 §1).
+	waiting, waitingWhy := one && len(m.pendingFor(targets[0])) > 0, "nothing is waiting on this box"
+	if !one {
+		waitingWhy = "takes exactly one box"
+	}
 	return []action{
 		{key: "a", press: "a", label: "attach", detail: "join the harness terminal", enabled: attachable,
 			why: attachWhy(one, targets)},
 		{key: "s", press: "s", label: "shell", detail: "open a shell in the box", enabled: attachable,
 			why: attachWhy(one, targets)},
+		{key: credentialsKey, press: credentialsKey, label: "answer request", detail: "answer the credential request waiting on the box", enabled: waiting,
+			why: waitingWhy},
 		{key: harnessChangesKey, press: harnessChangesKey, label: "review config", detail: "review and save local settings and logins", enabled: one && targets[0].State == StateRunning, why: "takes one running box"},
 		{key: renameKey, press: renameKey, label: "rename", detail: "type a new name for the box", enabled: renameable,
 			why: renameWhy},
@@ -2843,6 +2962,9 @@ func (m *Model) actOn(key string, targets []Sandbox) tea.Cmd {
 	}
 	if key == settingsKey {
 		return m.askSettings(targets[0])
+	}
+	if key == credentialsKey {
+		return m.openCredentialDialog(targets[0])
 	}
 	if action, ok := interactions[key]; ok {
 		// Every interaction is drawn in the window, and a pane shows one
@@ -3150,11 +3272,9 @@ func (m *Model) askRename(box Sandbox) tea.Cmd {
 	if box.GivenName != "" {
 		question += " An empty name gives back the title its harness set."
 	}
-	// The box's resolved title is offered without the msg its program puts
-	// after it on the row (sandboxmeta.Title): the msg is the program's, and
-	// accepting it would make it part of the name. The row's own text,
-	// box.Name, carries that msg while the program works.
-	current := boxTitle(box, box.TerminalTitle)
+	// The box's name holds nothing its program is doing, which is its
+	// activity (ADR 26-11-19-075 §4), so it is offered as it is.
+	current := displayName(box)
 	m.dialog = inputDialog("Rename", question, "name", current,
 		func(name string) tea.Cmd {
 			if name == current || (name == "" && box.GivenName == "") {
@@ -3710,6 +3830,10 @@ func (m *Model) waitDialog(title, body string) *dialog {
 	// the reassurance, not an offer, so it names no key.
 	d.keys = []hint{pressing("Esc closes this window", "esc"), says("the discobox carries on")}
 	d.onCancel = func() tea.Cmd { return m.exit(nil) }
+	d.shortcuts = map[string]func() tea.Cmd{provisionItemKey: func() tea.Cmd {
+		m.provisionWait.pick.next()
+		return nil
+	}}
 	return d
 }
 
@@ -4456,9 +4580,9 @@ func (m *Model) headerHints() []hint {
 // churn the tab you find it by.
 //
 // What the box is called here is primaryTitle, as on the primary's tab
-// (paneName): its resolved title — the name it was given, else the terminal's
-// title, else its configured name, else its ID — followed by the msg its
-// program reports while it has one (sandboxmeta.Title). The name is read off
+// (paneName): its name — the name it was given, else the terminal's title,
+// else its configured name, else its ID (ADR 26-11-19-075) — followed by the
+// msg its program reports while it has one (sandboxmeta.Title). The name is read off
 // the listing, so a rename reaches the title bar without waiting on the
 // program to retitle itself.
 //
@@ -4818,11 +4942,24 @@ func (m *Model) hints() []hint {
 			// Only worth saying on a row that has more name than column.
 			out = append(out, says("←→ read the rest of the name"))
 		}
+		// The line is cut from the tail, so order is priority, and a box
+		// waiting on a person is the most pressing thing it can point at: the
+		// answer on this row first, then the way to the next row waiting, then
+		// everything else this row can do.
+		acts := m.actions(m.list.targets())
+		for _, a := range acts {
+			if a.key == credentialsKey && a.enabled {
+				out = append(out, keyed(a.key, a.key, a.label))
+			}
+		}
+		if m.list.pendingElsewhere() {
+			out = append(out, keyed(nextRequestKey, nextRequestKey, "next request"))
+		}
 		// Only the actions the sandboxes under the cursor can actually take:
 		// a key list that offers purge on a running sandbox is a key list you
 		// stop reading.
-		for _, a := range m.actions(m.list.targets()) {
-			if a.enabled {
+		for _, a := range acts {
+			if a.enabled && a.key != credentialsKey {
 				out = append(out, keyed(a.key, a.key, a.label))
 			}
 		}
@@ -5122,6 +5259,7 @@ func (m *Model) helpText() string {
 		"    R      repair — rebuild the discobox in place on the",
 		"           current image, keeping its workspace and changes",
 		"    " + credentialsKey + "      answer the credential request waiting on it",
+		"    " + nextRequestKey + "      to the next discobox with a credential request waiting",
 		"    H      review and save harness settings and logins",
 		"    e      rename          E  settings",
 		"    t      stop            " + pauseKey + "  pause",
@@ -5152,7 +5290,7 @@ func (m *Model) helpText() string {
 		"      ● running    ◐ starting    ‖ paused    ○ stopped    ▪ archived",
 		"      ✗ error — the message shows under the cursor",
 		"      ↑ an upgrade to the current harness image is available",
-		"      ! an agent is waiting on a credential; " + credentialsKey + " answers it",
+		"      ! an agent is waiting on a credential; " + credentialsKey + " answers it, " + nextRequestKey + " goes to the next",
 		"",
 		"  Without color, the glyph is replaced by the state spelled out in a",
 		"  column.",

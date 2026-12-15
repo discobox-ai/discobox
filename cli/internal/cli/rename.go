@@ -72,24 +72,25 @@ DISCOBOX is the NAME "discobox ls" shows, its ID, or a short prefix of that ID.`
 	return cmd
 }
 
-// writeSandboxName prints what the discobox is listed as after a rename, or
-// with -o json its ID, the name its meta now holds, and that listed name. The
-// two differ while the program in the primary terminal reports a msg, which
-// follows the name ("name: msg", ADR 26-10-31-618), and with the name cleared,
-// when the listing falls back to the title the program set.
-// Both were written inside the discobox, so both are escaped for the terminal.
+// writeSandboxName prints the discobox's name after a rename (ADR 26-11-19-075
+// §2): the name it was given, or, with the name cleared, the title the program
+// in its primary terminal set, else its configured name. It never holds what
+// that program is doing. With -o json it prints the ID, that name, and what
+// the program is doing (activity) while it is doing something, as `discobox
+// resources -o json` and the API name a box.
+// Both may have been written inside the discobox, so both are escaped for the
+// terminal.
 func (a *App) writeSandboxName(cmd *cobra.Command, sandbox *apimodel.Sandbox) error {
 	if a.output == "json" {
-		var name string
-		if meta, ok := sandbox.Meta.Get(); ok {
-			name = meta.Name.Or("")
+		out := map[string]any{
+			"id":   sandbox.ID,
+			"name": sandboxName(*sandbox),
 		}
-		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{
-			"id":          sandbox.ID,
-			"name":        name,
-			"displayName": sandbox.DisplayName,
-		})
+		if activity, ok := sandbox.Activity.Get(); ok {
+			out["activity"] = activity
+		}
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), out)
 	}
-	_, err := fmt.Fprintln(cmd.OutOrStdout(), terminalSafe(sandbox.DisplayName))
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), terminalSafe(sandboxName(*sandbox)))
 	return err
 }

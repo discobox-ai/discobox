@@ -23,3 +23,9 @@
   copy control.
 - Serve screenshot bytes as PNG with MIME sniffing disabled and a sandbox
   CSP. Screenshot files are writable from inside the box.
+
+- A launch flag the browser tests add to get past the box's environment
+  names, in its comment, the issue that tracks the box's own fix. The flag
+  hides the box's bug from the tests, and the tests do not reliably guard
+  the browser feature's launcher anyway: CI runs a browser the launcher
+  never wraps.

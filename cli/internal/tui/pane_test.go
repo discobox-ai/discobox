@@ -376,7 +376,7 @@ func TestAttachJoinsEveryLiveSession(t *testing.T) {
 		now := time.Date(2026, 8, 7, 11, 0, 0, 0, time.UTC)
 		// A short title, so the primary's tab leaves the strip room for the rest.
 		boxes := testSandboxes()
-		boxes[0].Name, boxes[0].TerminalTitle = "reaper", "reaper"
+		boxes[0].Name = "reaper"
 		ds := newFakeSource(boxes...)
 		ds.execs = []Exec{
 			{ID: "exec_pri", Harness: "claude", Primary: true, Tty: true, Live: true, CreatedAt: now},
