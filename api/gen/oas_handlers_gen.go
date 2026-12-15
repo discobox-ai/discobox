@@ -28682,6 +28682,9 @@ func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, 
 // are then. A stream with nothing to send sends a comment every 15 seconds. It ends when the client
 // leaves or the sandbox stops.
 // It never starts the sandbox: it conflicts (409) when the sandbox is not running, booting included.
+// A running sandbox whose agent, or whose pool's agent, predates this stream answers 404 here, as a
+// sandbox that does not exist does. A client that gets a 404 for a sandbox it can list goes on
+// polling the execs, each terminal's screen and the harness hooks for it.
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
 func (s *Server) handleWatchSandboxAgentRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
