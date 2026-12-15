@@ -37,9 +37,20 @@ type upstream struct {
 	queue   chan queued
 	stop    chan struct{}
 	stopped sync.Once
+	// ctx is the box connection's life: the server's, until close ends it
+	// once its close frame is sent. Not the client's, whose end would cut
+	// the connection, reads and writes on it, before the frame: the box's
+	// rex would then keep the client, and the data streams it opened, as
+	// one whose network dropped.
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	// dial serializes making the connection.
 	dial sync.Mutex
+	// writing orders the requests written to the box, outside mu: a box
+	// slow to take one holds up the next request, not its own answers and
+	// events, which the box's reader takes under mu.
+	writing sync.Mutex
 
 	mu      sync.Mutex
 	conn    *websocket.Conn
@@ -87,9 +98,11 @@ type reply struct {
 var errBoxGone = failure("internal", http.StatusBadGateway, "the discobox's Rex connection dropped; the call may or may not have run")
 
 func newUpstream(c *client, box Box) *upstream {
+	ctx, cancel := context.WithCancel(c.e.ctx)
 	u := &upstream{
 		c: c, box: box, session: c.e.namedID("session", box.ID),
 		queue: make(chan queued, forwardQueue), stop: make(chan struct{}), waiting: map[string]waiter{},
+		ctx: ctx, cancel: cancel,
 	}
 	go u.run()
 	return u
@@ -143,14 +156,18 @@ func (u *upstream) call(method string, payload any) (json.RawMessage, *rpcError)
 // the endpoint's: the client's and the endpoint's own requests share the
 // connection.
 func (u *upstream) write(method string, payload json.RawMessage, w waiter) *rpcError {
+	u.writing.Lock()
+	defer u.writing.Unlock()
 	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.conn == nil {
+	conn := u.conn
+	if conn == nil {
+		u.mu.Unlock()
 		return errBoxGone
 	}
 	toBox := map[string]string{u.session: u.boxSession, u.c.id: u.boxClient}
 	payload, err := rewrite(payload, toBox, nil, "")
 	if err != nil {
+		u.mu.Unlock()
 		return errBadRequest
 	}
 	u.next++
@@ -158,15 +175,24 @@ func (u *upstream) write(method string, payload json.RawMessage, w waiter) *rpcE
 	message := rexrelay.Request{Type: "request", ID: id, Method: method, Payload: payload}
 	data, err := json.Marshal(message)
 	if err != nil {
+		u.mu.Unlock()
 		return errBadRequest
 	}
 	u.waiting[id] = w
+	u.mu.Unlock()
 	// A box that takes no request for writeWait loses the connection, which
 	// is recovered as one that dropped.
-	ctx, cancel := context.WithTimeout(u.c.ctx, writeWait)
+	ctx, cancel := context.WithTimeout(u.ctx, writeWait)
 	defer cancel()
-	if err := u.conn.Write(ctx, websocket.MessageText, data); err != nil {
+	if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
+		u.mu.Lock()
+		_, unanswered := u.waiting[id]
 		delete(u.waiting, id)
+		u.mu.Unlock()
+		if !unanswered {
+			// The connection was discarded meanwhile, which answered it.
+			return nil
+		}
 		return errBoxGone
 	}
 	return nil
@@ -185,7 +211,10 @@ func (u *upstream) connect(start bool) error {
 	if up {
 		return nil
 	}
-	ctx, err := u.c.actAs()
+	// The dial, and the sandbox lease it takes, are under the connection's
+	// own life, not the client's: one made under the client's is cut when
+	// the client ends, before close sends its frame.
+	ctx, err := u.c.actAs(u.ctx)
 	if err != nil {
 		return accessError{err}
 	}
@@ -200,6 +229,14 @@ func (u *upstream) connect(start bool) error {
 		return err
 	}
 	u.mu.Lock()
+	if u.isStopped() {
+		// close ended the upstream while this dialed: it took no connection
+		// to close, so this one is closed here.
+		u.mu.Unlock()
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		release()
+		return errors.New("the client's connection to the discobox ended")
+	}
 	u.conn, u.release = conn, release
 	u.boxClient, u.token = welcome.Client.ID, welcome.Client.ReconnectToken
 	u.mu.Unlock()
@@ -328,7 +365,7 @@ func hello(ctx context.Context, conn *websocket.Conn, token string) (welcomeMess
 // read takes the box's answers and events until its connection ends.
 func (u *upstream) read(conn *websocket.Conn) {
 	for {
-		_, message, err := conn.Read(u.c.ctx)
+		_, message, err := conn.Read(u.ctx)
 		if err != nil {
 			u.lost(conn, err)
 			return
@@ -576,19 +613,24 @@ func (u *upstream) isStopped() bool {
 }
 
 // close ends the connection to the box with a close frame: the box's rex
-// ends the client, and the data streams it opened.
+// ends the client, and the data streams it opened. The handshake runs
+// beside its caller, so a box slow to answer holds up no client's end; the
+// connection's life ends after it.
 func (u *upstream) close() {
 	u.stopped.Do(func() { close(u.stop) })
 	u.mu.Lock()
 	conn, release := u.conn, u.release
 	u.conn, u.release = nil, nil
 	u.mu.Unlock()
-	if conn != nil {
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-	}
-	if release != nil {
-		release()
-	}
+	go func() {
+		defer u.cancel()
+		if conn != nil {
+			_ = conn.Close(websocket.StatusNormalClosure, "")
+		}
+		if release != nil {
+			release()
+		}
+	}()
 }
 
 // bootstrap attaches the client to the box's session, with its view, and

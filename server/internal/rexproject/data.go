@@ -298,14 +298,17 @@ func (e *Endpoint) serveData(w http.ResponseWriter, r *http.Request) {
 	}
 	keep := time.Duration(binary.LittleEndian.Uint32(answer[20:24])) * time.Millisecond
 	defer e.endStream(who.projectID, token, keep)
+	// The stream is its caller's from before the client hears it opened, so
+	// a revoke from then on ends it (endRelays).
+	ctx, cancelRelay := context.WithCancel(ctx)
+	defer cancelRelay()
+	defer e.holdRelay(&relay{caller: who, cancel: cancelRelay})()
 	welcome := append([]byte(nil), answer...)
 	copy(welcome[1:17], token)
 	if err := conn.Write(ctx, websocket.MessageBinary, welcome); err != nil {
 		return
 	}
 
-	ctx, cancelRelay := context.WithCancel(ctx)
-	defer cancelRelay()
 	go conn.Keepalive(ctx)
 	fromBox := make(chan error, 1)
 	go func() { fromBox <- rexrelay.Copy(ctx, conn, box) }()

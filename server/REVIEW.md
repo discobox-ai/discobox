@@ -165,6 +165,19 @@
   then. Why: the object can end (revoked, its grace run out) between being
   found and being given the connection, and a connection given to an ended
   object answers nothing and is never closed by the re-check.
+- Something that ends a connection with a close frame its peer acts on (a
+  Rex endpoint client's box connection, whose close ends the client and its
+  streams in the box's rex, and the client's own, whose policy violation it
+  does not resume from) sends the frame before cancelling any context the
+  connection was dialed under or a read or write on it runs under, or dials,
+  reads and writes it under no context that end cancels. Why:
+  coder/websocket closes the connection when a read's or write's context is
+  cancelled, and `rexproject.SandboxBoxes.Dial`'s connection rides a sandbox
+  lease and pool tunnel taken under the dial's context, so cancelling first
+  races the frame, and the peer sees a drop instead (rexproject's `end`
+  cancelled its client first, then its `revoke` did for the client's own
+  connection, and its box connections were still dialed under the client's
+  context, which a fake dial in a test did not show).
 - A path that deletes one of a project's SSH keys by itself calls the
   `SSHKeyRevoked` hook (`sshd.Grants.Recheck`) after the delete commits, as
   the SSH keys service's `DeleteSSHKey` does. Deleting a whole project does

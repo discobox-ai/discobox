@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -55,8 +56,11 @@ type client struct {
 
 	// out orders what is sent to the client: each event's seq is taken and
 	// the event written under it, so the client reads them in seq order.
-	out  sync.Mutex
-	conn *rexrelay.Client
+	out sync.Mutex
+	// conn is the client's connection, while it has one. It is taken
+	// without out, so the client's end closes it, with its close frame,
+	// without waiting for a write to a client that stopped reading.
+	conn atomic.Pointer[rexrelay.Client]
 	seq  int64
 	// work holds a place for each request answered beside the client's
 	// reads (a bootstrap, a target lookup): at most maxWork at once, and
@@ -87,22 +91,26 @@ var (
 )
 
 // actAs is the context the endpoint acts in the project for the client
-// with, its every box list and dial: the client's life, carrying the
-// principal of its newest connection, once the server's project
-// authorization admits that principal again. A client outlives the request
+// with, its every box list and dial: life (the client's, or for a box
+// connection the connection's own, which a dial's connection lasts no
+// longer than), carrying the principal of its newest connection, once the
+// server's project authorization admits that principal again. A client outlives the request
 // that admitted it, so membership is asked for each act, not taken from the
 // connection: a user who left the project reaches none of its boxes after,
 // the ones made since included. A client so refused is ended (revoke); one
 // whose credential expired acts no more until it reconnects with a new one.
-func (c *client) actAs() (context.Context, error) {
+func (c *client) actAs(life context.Context) (context.Context, error) {
 	c.mu.Lock()
 	principal := c.principal
 	c.mu.Unlock()
 	if expired(principal) {
 		return nil, errExpired
 	}
-	ctx := auth.WithPrincipal(c.ctx, principal)
-	if err := c.e.access.Member(ctx, c.caller.projectID, principal); err != nil {
+	ctx := auth.WithPrincipal(life, principal)
+	checkCtx, cancel := context.WithTimeout(ctx, recheckWait)
+	err := c.e.access.Member(checkCtx, c.caller.projectID, principal)
+	cancel()
+	if err != nil {
 		if refusal(err) {
 			c.revoke()
 		}
@@ -142,7 +150,7 @@ func (c *client) verify() *rpcError {
 	if time.Since(checked) <= staleAfter {
 		return nil
 	}
-	if _, err := c.actAs(); err != nil {
+	if _, err := c.actAs(c.ctx); err != nil {
 		return accessFailure(err)
 	}
 	return nil
@@ -150,7 +158,7 @@ func (c *client) verify() *rpcError {
 
 // listBoxes is the project's boxes, listed as the client's caller.
 func (c *client) listBoxes() ([]Box, *rpcError) {
-	ctx, err := c.actAs()
+	ctx, err := c.actAs(c.ctx)
 	if err != nil {
 		return nil, accessFailure(err)
 	}
@@ -171,18 +179,13 @@ func accessFailure(err error) *rpcError {
 
 // revoke ends a client whose caller the project no longer admits: its
 // connection, with a close frame saying so, which a client does not resume
-// from, and the client, with every box connection it holds. The close
-// handshake is not waited for: a peer that never answers it holds up
-// neither the re-check nor the request that found the refusal.
+// from, the client, with every box connection it holds, and the data
+// streams its caller opened through the endpoint. It waits on no write or
+// close handshake: a peer that never reads or answers holds up neither the
+// re-check nor the request that found the refusal.
 func (c *client) revoke() {
-	c.out.Lock()
-	conn := c.conn
-	c.conn = nil
-	c.out.Unlock()
-	c.end()
-	if conn != nil {
-		go func() { _ = conn.Close(websocket.StatusPolicyViolation, "project access ended") }()
-	}
+	c.e.endRelays(c.caller)
+	c.endWith(websocket.StatusPolicyViolation, "project access ended")
 }
 
 // serveControl serves one control connection.
@@ -242,8 +245,8 @@ func (e *Endpoint) serveControl(w http.ResponseWriter, r *http.Request) {
 	// A client that reconnected before its old connection was found gone
 	// is taken over from it: the old one is closed, and its end leaves the
 	// client to this one (drop).
-	old := c.conn
-	c.conn, c.seq = conn, 0
+	old := c.conn.Swap(conn)
+	c.seq = 0
 	err = conn.Write(r.Context(), websocket.MessageText, welcome)
 	c.out.Unlock()
 	if old != nil {
@@ -309,13 +312,7 @@ var (
 // the protocol, ends with it. One whose connection dropped is kept, with its
 // boxes' connections, for a reconnect.
 func (c *client) drop(conn *rexrelay.Client, err error) {
-	c.out.Lock()
-	current := c.conn == conn
-	if current {
-		c.conn = nil
-	}
-	c.out.Unlock()
-	if !current {
+	if !c.conn.CompareAndSwap(conn, nil) {
 		// A reconnect took the client over, or revoke ended it.
 		return
 	}
@@ -330,18 +327,26 @@ func (c *client) drop(conn *rexrelay.Client, err error) {
 // end ends the client and every box connection it holds, each with a close
 // frame, so each box's rex ends its client and the data streams it opened.
 func (c *client) end() {
+	c.endWith(websocket.StatusGoingAway, "the client ended")
+}
+
+// endWith is end, closing the client's connection, if it has one, with
+// status. Each connection has a life of its own that canceling the
+// client's does not cut before its close frame: a box connection's is
+// upstream.ctx, which its close ends once the frame is sent, and the
+// client's own connection is read under its request and written to under
+// writeWait alone.
+func (c *client) endWith(status websocket.StatusCode, reason string) {
 	c.cancel()
 	c.e.mu.Lock()
 	delete(c.e.clients, c)
 	c.e.mu.Unlock()
 	// A reconnect that took the client over may have given it a connection
-	// since it was dropped or revoked.
-	c.out.Lock()
-	conn := c.conn
-	c.conn = nil
-	c.out.Unlock()
-	if conn != nil {
-		go func() { _ = conn.Close(websocket.StatusGoingAway, "the client ended") }()
+	// since it was dropped. The close handshake is not waited for, and a
+	// write to a client that stopped reading holds it up only until the
+	// library's own close timeout, which then cuts the write.
+	if conn := c.conn.Swap(nil); conn != nil {
+		go func() { _ = conn.Close(status, reason) }()
 	}
 	c.mu.Lock()
 	upstreams := c.upstreams
@@ -365,10 +370,7 @@ func (e *Endpoint) keepDropped(c *client) {
 	e.mu.Lock()
 	// A reconnect that took the client over before its old connection was
 	// found gone has given it a connection: it is not kept as dropped.
-	c.out.Lock()
-	connected := c.conn != nil
-	c.out.Unlock()
-	if connected {
+	if c.conn.Load() != nil {
 		e.mu.Unlock()
 		return
 	}
@@ -461,7 +463,8 @@ func (c *client) respond(id string, at int64, payload any, failed *rpcError) {
 func (c *client) event(payload json.RawMessage) {
 	c.out.Lock()
 	defer c.out.Unlock()
-	if c.conn == nil {
+	conn := c.conn.Load()
+	if conn == nil {
 		// Events while a client has no connection are lost, as rex's are.
 		return
 	}
@@ -470,25 +473,27 @@ func (c *client) event(payload json.RawMessage) {
 	if err != nil {
 		return
 	}
-	c.writeLocked(data)
+	writeTo(conn, data)
 }
 
 func (c *client) write(data []byte) {
 	c.out.Lock()
 	defer c.out.Unlock()
-	if c.conn != nil {
-		c.writeLocked(data)
+	if conn := c.conn.Load(); conn != nil {
+		writeTo(conn, data)
 	}
 }
 
-// writeLocked writes one message to the client's connection, holding out.
-// A client that takes none for writeWait loses the connection, which ends
-// it as a drop: every box's stream waits on the client while it is written
-// to, and none waits longer than that.
-func (c *client) writeLocked(data []byte) {
-	ctx, cancel := context.WithTimeout(c.ctx, writeWait)
+// writeTo writes one message to a client's connection, holding its out. A
+// client that takes none for writeWait loses the connection, which ends it
+// as a drop: every box's stream waits on the client while it is written to,
+// and none waits longer than that. The write is not under the client's
+// life: canceling that would cut the connection before the close frame
+// its end sends (endWith).
+func writeTo(conn *rexrelay.Client, data []byte) {
+	ctx, cancel := context.WithTimeout(context.Background(), writeWait)
 	defer cancel()
-	_ = c.conn.Write(ctx, websocket.MessageText, data)
+	_ = conn.Write(ctx, websocket.MessageText, data)
 }
 
 // handle answers a request, or forwards it to the box whose session it names.
@@ -636,22 +641,18 @@ func (e *Endpoint) status(projectID string, sessions int) map[string]any {
 	}
 }
 
-// boxOf is the box a project session ID names.
-func (c *client) boxOf(sessionID string) (Box, *rpcError) {
-	boxes, failed := c.listBoxes()
-	if failed != nil {
-		return Box{}, failed
-	}
+// boxOf is the box among boxes a project session ID names.
+func (e *Endpoint) boxOf(boxes []Box, sessionID string) (Box, bool) {
 	for _, box := range boxes {
-		if c.e.namedID("session", box.ID) == sessionID {
-			return box, nil
+		if e.namedID("session", box.ID) == sessionID {
+			return box, true
 		}
 	}
-	return Box{}, errNoSession
+	return Box{}, false
 }
 
 // upstreamFor is the client's connection to the box a session ID names,
-// made if the client has none.
+// made if the client has none, which lists the project's boxes to find it.
 func (c *client) upstreamFor(sessionID string) (*upstream, *rpcError) {
 	c.mu.Lock()
 	for _, up := range c.upstreams {
@@ -661,10 +662,20 @@ func (c *client) upstreamFor(sessionID string) (*upstream, *rpcError) {
 		}
 	}
 	c.mu.Unlock()
-	box, failed := c.boxOf(sessionID)
+	boxes, failed := c.listBoxes()
 	if failed != nil {
 		return nil, failed
 	}
+	box, ok := c.e.boxOf(boxes, sessionID)
+	if !ok {
+		return nil, errNoSession
+	}
+	return c.upstreamOf(box)
+}
+
+// upstreamOf is the client's connection to box, one the client was just
+// shown in a listing, made if the client has none.
+func (c *client) upstreamOf(box Box) (*upstream, *rpcError) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ctx.Err() != nil {
@@ -698,7 +709,8 @@ func (c *client) bootstrap(req rexrelay.Request, at int64) {
 		AttachSessionIDs   *[]string         `json:"attach_session_ids"`
 		DataTickets        []json.RawMessage `json:"data_tickets"`
 	}
-	if json.Unmarshal(req.Payload, &args) != nil || (args.EventScope != "session" && args.EventScope != "all") || len(args.DataTickets) > 8 {
+	if json.Unmarshal(req.Payload, &args) != nil || (args.EventScope != "session" && args.EventScope != "all") ||
+		len(args.DataTickets) > maxTicketFilters || (args.AttachSessionIDs != nil && len(*args.AttachSessionIDs) > maxAttach) {
 		c.respond(req.ID, at, nil, errBadRequest)
 		return
 	}
@@ -731,11 +743,12 @@ func (c *client) bootstrap(req rexrelay.Request, at int64) {
 	attached := make([]json.RawMessage, 0, len(chosen))
 	tickets := []json.RawMessage{}
 	for _, id := range chosen {
-		up, failed := c.upstreamFor(id)
-		if failed == errNoSession {
+		box, ok := c.e.boxOf(boxes, id)
+		if !ok {
 			// An unknown session is skipped, as rex skips it.
 			continue
 		}
+		up, failed := c.upstreamOf(box)
 		if failed != nil {
 			c.respond(req.ID, at, nil, failed)
 			return
@@ -823,8 +836,8 @@ func (c *client) resolve(req rexrelay.Request, at int64) {
 			scoped = c.e.namedID("session", found[0].ID)
 		}
 	}
-	if len(others) > 0 && scoped != "" {
-		if up, failed := c.upstreamFor(scoped); failed == nil {
+	if box, ok := c.e.boxOf(boxes, scoped); ok && len(others) > 0 {
+		if up, failed := c.upstreamOf(box); failed == nil {
 			found, failed := up.resolve(others, args.Queries)
 			if failed != nil {
 				c.respond(req.ID, at, nil, failed)

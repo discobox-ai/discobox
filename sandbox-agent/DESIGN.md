@@ -485,7 +485,13 @@ rex feature is not ready.
   reopening a block (a split, a window, a layer, `client.undo_close`), which
   would start a program outside any exec; client actions and scripts and
   their replies, which can do either; and rex's administration (`server.*`
-  but its version, status and identity, and the host list's changes).
+  but its version, status and identity, and the host list's changes). A
+  `block.event` passes only for a key or a paste (`rexrelay.Refused`), the
+  input the route records (below). rex 1.0.1 takes `mouse`, `wheel` and
+  `focus` events from a client too. They are refused, since they put bytes
+  into the terminal that no input record holds (a wheel in an alternate
+  screen is arrow keys), so a Rex client's mouse, scroll and focus reports
+  do not reach a box's terminals.
 - **Input** a client types into an exec's terminal (a terminal write, a
   paste, a key) is recorded as the exec's input, read by exact keys as rex
   reads it, and counts as access to the run, as an attach's does
