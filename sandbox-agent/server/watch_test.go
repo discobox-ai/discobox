@@ -5,14 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/discobox-ai/discobox/api/openapi"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sse"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
@@ -263,6 +269,57 @@ func TestWatchCoalescesABurst(t *testing.T) {
 	}
 }
 
+// A list that has not changed is not sent again, however its execs' maps
+// (env, metadata) come out of Go's map order on each read: a watch whose
+// exec carried an env once sent it on every tick.
+func TestWatchSendsNothingWhenNothingChanged(t *testing.T) {
+	st := openAgentStore(t)
+	manager := watchExecManager(t, st)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	env := map[string]string{}
+	metadata := map[string]string{}
+	for i := range 16 {
+		env[fmt.Sprintf("VAR_%02d", i)] = "value"
+		metadata[fmt.Sprintf("key-%02d", i)] = "value"
+	}
+	if _, err := manager.Create(ctx, execs.CreateRequest{Command: []string{"sh", "-c", "make && ./run > out"}, Env: env, Metadata: metadata}); err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{execs: manager, store: st, watchSpacing: time.Millisecond, watchLive: 5 * time.Millisecond}
+	pipeReader, pipeWriter := io.Pipe()
+	defer pipeReader.Close()
+	go h.writeWatch(ctx, pipeWriter)
+	events := readWatch(pipeReader)
+	first := nextWatchEvent(t, events)
+	if got := decodeWatchExecs(t, first); len(got.Execs) != 1 {
+		t.Fatalf("first event has %d execs, want 1", len(got.Execs))
+	}
+	// The command is spelled as the listing spells it, not HTML-escaped.
+	if !strings.Contains(first.data, `"make && ./run > out"`) {
+		t.Fatalf("first event %s, want the command spelled as written", first.data)
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("watch sent %s %s with nothing changed", event.event, event.data)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// sameJSON reports whether two JSON documents hold the same value, whatever
+// order their keys are written in.
+func sameJSON(t *testing.T, a, b []byte) bool {
+	t.Helper()
+	var x, y any
+	if err := json.Unmarshal(a, &x); err != nil {
+		t.Fatalf("decode %s: %v", a, err)
+	}
+	if err := json.Unmarshal(b, &y); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+	return reflect.DeepEqual(x, y)
+}
+
 // watchExecManager is an exec manager over a fake unit manager, recording
 // into st when it is given one.
 func watchExecManager(t *testing.T, st *agentstore.Store) *execs.Manager {
@@ -301,7 +358,7 @@ func TestWatchedExecJoinsWhatTheProgramShows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(plain) != string(want) {
+	if !sameJSON(t, plain, want) {
 		t.Fatalf("watched exec with nothing shown = %s, want the listing's %s", plain, want)
 	}
 
@@ -329,5 +386,55 @@ func TestWatchedExecJoinsWhatTheProgramShows(t *testing.T) {
 	if got.ID != "exec_1" || got.Status != "running" || !got.TTY || got.Title != exec.Title ||
 		!got.ScreenChangedAt.Equal(changed) || got.ProgramStatus.State != "working" || got.ProgramStatus.App != "claude-code" {
 		t.Fatalf("watched exec = %s", shown)
+	}
+}
+
+// TestWatchedExecSchemaIsTheListedExecWithWhatItsProgramShows pins the
+// spec's WatchedExec to SandboxExec's fields, each defined as SandboxExec
+// defines it, plus the three the watch joins
+// in. It is written out whole rather than composed: an allOf over
+// SandboxExec, whose additionalProperties is false, would refuse the very
+// fields it adds. observedAt is left out: it marks an answer from the
+// server's inventory, and the watch is only ever the running sandbox's.
+func TestWatchedExecSchemaIsTheListedExecWithWhatItsProgramShows(t *testing.T) {
+	type schema struct {
+		AdditionalProperties *bool          `yaml:"additionalProperties"`
+		Properties           map[string]any `yaml:"properties"`
+		Required             []string       `yaml:"required"`
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]schema `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(openapi.ServerYAML, &doc); err != nil {
+		t.Fatal(err)
+	}
+	listed, watched := doc.Components.Schemas["SandboxExec"], doc.Components.Schemas["WatchedExec"]
+	for name, property := range listed.Properties {
+		if copied, ok := watched.Properties[name]; ok && !reflect.DeepEqual(copied, property) {
+			t.Errorf("WatchedExec.%s = %v, want SandboxExec's %v", name, copied, property)
+		}
+	}
+	if watched.AdditionalProperties == nil || *watched.AdditionalProperties {
+		t.Fatalf("WatchedExec additionalProperties = %v, want false like SandboxExec", watched.AdditionalProperties)
+	}
+	want := []string{"title", "programStatus", "screenChangedAt"}
+	for name := range listed.Properties {
+		if name != "observedAt" {
+			want = append(want, name)
+		}
+	}
+	var got []string
+	for name := range watched.Properties {
+		got = append(got, name)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("WatchedExec properties = %v, want SandboxExec's but observedAt, with title, programStatus and screenChangedAt: %v", got, want)
+	}
+	if !slices.Equal(watched.Required, listed.Required) {
+		t.Fatalf("WatchedExec required = %v, want SandboxExec's %v", watched.Required, listed.Required)
 	}
 }

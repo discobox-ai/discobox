@@ -173,32 +173,59 @@ func (h *handler) writeWatchedExecs(writer io.Writer, list []execs.Exec, sent []
 // the listing has it, with what its program shows joined into the same
 // object, so the listing's projection stays the one place an exec is made
 // into its API shape.
+//
+// It is encoded canonically, its keys sorted at every level, because the
+// watch sends a list only when its encoding moved: the generated encoder
+// writes a map (env, metadata) in Go's map order, which differs from one
+// read to the next, and a list with any env in it would be sent again on
+// every tick.
 func (h *handler) watchedExec(exec execs.Exec) ([]byte, error) {
 	listed := h.sandboxExec(exec)
 	base, err := listed.MarshalJSON()
 	if err != nil {
 		return nil, err
 	}
-	shows := struct {
-		Title           string          `json:"title,omitempty"`
-		ProgramStatus   json.RawMessage `json:"programStatus,omitempty"`
-		ScreenChangedAt *time.Time      `json:"screenChangedAt,omitempty"`
-	}{Title: exec.Title, ScreenChangedAt: exec.ScreenChangedAt}
-	if exec.ProgramStatus != nil {
-		status := sandboxAgentProgramStatus(*exec.ProgramStatus)
-		if shows.ProgramStatus, err = status.MarshalJSON(); err != nil {
-			return nil, err
-		}
-	}
-	extra, err := json.Marshal(shows)
+	fields, err := decodeWatchJSON[map[string]any](base)
 	if err != nil {
 		return nil, err
 	}
-	if len(extra) <= 2 || len(base) < 2 || base[len(base)-1] != '}' {
-		return base, nil
+	if exec.Title != "" {
+		fields["title"] = exec.Title
 	}
-	joined := append(base[:len(base)-1:len(base)-1], ',')
-	return append(joined, extra[1:]...), nil
+	if exec.ScreenChangedAt != nil {
+		fields["screenChangedAt"] = exec.ScreenChangedAt
+	}
+	if exec.ProgramStatus != nil {
+		status := sandboxAgentProgramStatus(*exec.ProgramStatus)
+		encoded, err := status.MarshalJSON()
+		if err != nil {
+			return nil, err
+		}
+		if fields["programStatus"], err = decodeWatchJSON[any](encoded); err != nil {
+			return nil, err
+		}
+	}
+	// encoding/json writes a map's keys sorted. HTML escaping is off, so a
+	// command's & < > are spelled as the listing spells them.
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(fields); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(encoded.Bytes(), []byte("\n")), nil
+}
+
+// decodeWatchJSON decodes what a generated encoder wrote, its numbers kept
+// as written, so encoding it again with encoding/json (HTML escaping off)
+// changes the order of its keys and, where the two encoders escape a string
+// differently, its spelling, never a value.
+func decodeWatchJSON[T any](data []byte) (T, error) {
+	var out T
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	err := decoder.Decode(&out)
+	return out, err
 }
 
 // writeWatchHooks sends each hook recorded after cursor as a hook event, in
