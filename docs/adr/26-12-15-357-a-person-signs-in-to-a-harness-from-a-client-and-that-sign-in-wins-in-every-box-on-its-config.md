@@ -315,10 +315,15 @@ on its config receives.
 
 Before it opens a transaction, the server resolves what §7's check needs
 from outside the database: the declarations of every harness bundle digest
-the config's boxes are pinned to or booted (§3), and the label of every agent
-bundle they booted (§7). The transaction then reads only rows. A registry read
-never runs while the transaction holds the config, which blocks every box
-insert on the config, or holds a secret, which blocks its renewal.
+the config's boxes are pinned to or booted (§3), the label of every agent
+bundle they booted (§7), and each box's re-pin target: the current release,
+its resolution for the box as `UpgradeSandbox` resolves it, and that
+release's agent label. The transaction then reads only rows. If it meets a
+box or digest the pre-read didn't resolve, it rolls back and the server
+repeats the pre-read, at most three times, then answers a retryable
+conflict. A registry read never runs while the transaction holds the config,
+which blocks every box insert on the config, or holds a secret, which blocks
+its renewal.
 
 Then the server, in one transaction:
 
@@ -328,7 +333,10 @@ Then the server, in one transaction:
   order. The sign-in takes the config `FOR UPDATE`, then each of the
   config's boxes it will write (a re-pin, a binding removal, a minted
   sentinel), then the secrets it touches. It refuses the request with a
-  conflict when the config's revision has moved.
+  conflict when the config's revision has moved. It writes a re-pin under
+  the sandbox row lock without the in-process `powerLock`, as
+  `recordAutomaticRepin` does, so a power operation that holds `powerLock`
+  and waits on the row can't deadlock against it.
 - Checks that the config declares the variable, the type, the login provider
   for that variable, and each claim name. Each claim is a string of at most
   1 KiB or a boolean, and a request carries at most 16. It refuses an access
@@ -365,7 +373,10 @@ Then the server, in one transaction:
   are, almost always mints a new sentinel.
 - Treats two holder rows `KeepsSentinel` would otherwise keep as changed. A
   row with an empty format, minted before formats were recorded, is minted
-  again when the sign-in changes the secret's type. And the in-place update
+  again when the sign-in changes the secret's type, both here and when the
+  branch below re-points the row to a new secret, where the materializer
+  today keeps a row with an empty format (`sandboxes/secrets.go`). And the
+  in-place update
   clears the secret's `FormatSet`, so its format is read from the new value,
   not kept from a person's override that described the old one.
 - Otherwise, with nothing bound at the variable or a secret a person bound by
@@ -679,17 +690,31 @@ booted agent is the pin. The same holds for the harness bundle: a suspended
 Docker box resumes with the harness bundle it was created with, which may
 have no credential writer. The pool records, at each start of a box, the
 agent and harness bundle digests that start booted. A resume keeps the
-record. The server judges the harness by the booted harness digest's
-declarations, and a box with no harness record counts as unable. The pool reports
-it to the server in the box's `runtime.metadata`, an open map an older server
-ignores. The server reads the label only from an agent bundle digest it has
+record. The pool reports it as `booted` on its sandbox state observations,
+read where `startedFrom` is read, so a start, a restart and a resume each
+report it. The server stores it in a sandbox column, `booted_bundles`, which
+each observation that carries one replaces. `PoolSandboxState` is closed: an
+older server answers 400 to the field, and the pool sends the batch again
+without it, as the sandbox agent's status report does for
+`sentinelStrictMethods`. The server accepts a booted harness digest only when
+§3 holds its declarations row or it is one of the box's harness pins, and
+§3 keeps a row while a box's `booted_bundles` names its digest. It judges the
+harness by that digest's declarations, and a box with no accepted harness
+record counts as unable. A stopped box boots its pins at its next start, so
+the server judges a stopped box by its pins, and a running or suspended box
+by its booted record. The server reads the label only from an agent bundle digest it has
 pinned itself. It keeps those digests in a table, `pinned_agent_bundles`,
-with the reference the digest was pinned from and the label once read. Every
-pin of a box's agent upserts its row in the pin's own transaction: at create,
-upgrade, import and `pinAgentlessSandboxes`. The first release seeds the table
-from the distinct `agent_bundle` and `agent_bundle_digest` of every box. The
-label is read by reference and digest before a sign-in's transaction (§4) and
-stored. A record in that set counts as that agent,
+with the reference the digest was pinned from and the label once read. The
+store upserts the row in every write of a sandbox's `agent_bundle_digest`, in
+that write's transaction, so no pin site is missed: create, upgrade, repair,
+automatic repair, a deferred upgrade, import, `pinAgentlessSandboxes` and
+`PinUndeliveredSandboxes`. The first release seeds the table from the
+distinct `agent_bundle` and `agent_bundle_digest` of every box. The label is
+read by reference and digest outside any transaction and stored, by the first
+of a sign-in's pre-read (§4), a create's refusal check before its
+transaction, and the sandbox reconciler, which reads it for a row without
+one before it judges the standing attention below. A row whose label is not
+yet read shows no attention. A record in that set counts as that agent,
 whose label the server reads. A suspended box that a release re-pinned
 therefore keeps the sign-in after it resumes, if the agent it booted declares
 the label. A record outside the set counts as an older agent, so a pool can't
@@ -799,9 +824,9 @@ working, until a sign-in upgrades it (§7) or a person does.
 | Invariant | Held by | Tested by |
 | --- | --- | --- |
 | A token goes only where the server says | §1, §2, §3, §4, §8 | A bundle whose variable names `anthropic` and whose save-back provider declares Anthropic's client ID with its own token URL: a sign-in at that variable renews to the registry's token URL, and a capture there matches no entry and is saved without a refresh token. A capture whose provider declares the registry's values renews through the registry. A saved login sealed with a former token URL renews to the current one. An owned secret with unmatched sealed endpoints is not renewed. Registration refuses a bundle whose `oauth` routes reach past its provider's access routes. The route refuses a request that carries a token URL or client ID, or a token equal to an issued sentinel. |
-| A sign-in made outside the box wins | §2, §4, §5, §7, §8 | A config with a saved Codex login for another account, then a sign-in: the secret is updated in place, a new box writes the sign-in's `auth.json` with its claims, and a running box's writer rewrites it without a relaunch, which the restore loop then leaves. A sign-in over a hand-bound token of the same format keeps the box's sentinel, and the writer rewrites the entry live. A re-sign-in that changes only the plan reruns the writer. A sign-in that changes a saved pi key to OAuth mints each existing box a new sentinel, and the writer writes it live. A box binding created while a sign-in commits on another server either fails or is on the sign-in's list. A sign-out removes the writer's entry. An in-box `/login` for a signed-in variable is replaced the next time the writer runs. A box-level binding at the variable is listed, removed on confirmation, and refused afterwards. A Claude Code sign-in's first launch writes its recorded scopes. A capture save for the variable, for its `oneOfGroup` sibling and for its numbered form is refused. A pi `auth.json` whose saved entry loses its sentinel is restored without erasing the sign-in's entry. A sign-in is refused while a member without `clientSignIn` is live. A running, a stopped and a suspended box on an older agent are listed, upgraded on confirmation, and then use the sign-in. A box created on the config after the list was shown makes the route answer with the new list. A suspended box that a release re-pinned after a sign-in resumes on a labelled agent and keeps the sign-in. A copied project's boxes treat the sign-in as one. A bundle refresh of a signed-in config restarts no box, and a running box still pinned to the earlier digest keeps the sign-in. A sign-in at a shared secret makes a new secret, and the other config's binding and value are unchanged. Claude Code with a delivered `primaryApiKey` beside an OAuth sign-in uses the sign-in once the writer runs. A sign-in on a config attached to a box wins in that box's attached terminal where the box's own config binds nothing at the variable, and the route lists a box whose own config does. A sign-in over a saved `ghp_` Copilot token lists the box, relaunches Copilot on confirmation, and the relaunched Copilot sends the new sentinel. A Codex re-sign-in whose JWT template differs mints a new sentinel and the writer writes it live. A key-to-OAuth sign-in over a secret with `FormatSet`, and over a holder row with an empty format, mints a new sentinel. A suspended box whose harness pin moved to a bundle with a writer resumes on its old harness and counts as unable. A pin at create, upgrade, import and `pinAgentlessSandboxes` writes its `pinned_agent_bundles` row in the same transaction. A sign-in holding its locks while a box binding create and an attach run on another server completes without a deadlock. A box-level create, a rebind, a lead's binding and a request approval at the variable are refused, a move onto the config or an attach of it without `removeBindings` is refused, and an import drops the binding and names it. A sign-out while a box is stopped leaves no dead sentinel after its next launch. Placing a box of the config on a pool without the capability, or with an agent bundle without the label, is refused. |
+| A sign-in made outside the box wins | §2, §4, §5, §7, §8 | A config with a saved Codex login for another account, then a sign-in: the secret is updated in place, a new box writes the sign-in's `auth.json` with its claims, and a running box's writer rewrites it without a relaunch, which the restore loop then leaves. A sign-in over a hand-bound token of the same format keeps the box's sentinel, and the writer rewrites the entry live. A re-sign-in that changes only the plan reruns the writer. A sign-in that changes a saved pi key to OAuth mints each existing box a new sentinel, and the writer writes it live. A box binding created while a sign-in commits on another server either fails or is on the sign-in's list. A sign-out removes the writer's entry. An in-box `/login` for a signed-in variable is replaced the next time the writer runs. A box-level binding at the variable is listed, removed on confirmation, and refused afterwards. A Claude Code sign-in's first launch writes its recorded scopes. A capture save for the variable, for its `oneOfGroup` sibling and for its numbered form is refused. A pi `auth.json` whose saved entry loses its sentinel is restored without erasing the sign-in's entry. A sign-in is refused while a member without `clientSignIn` is live. A running, a stopped and a suspended box on an older agent are listed, upgraded on confirmation, and then use the sign-in. A box created on the config after the list was shown makes the route answer with the new list. A suspended box that a release re-pinned after a sign-in resumes on a labelled agent and keeps the sign-in. A copied project's boxes treat the sign-in as one. A bundle refresh of a signed-in config restarts no box, and a running box still pinned to the earlier digest keeps the sign-in. A sign-in at a shared secret makes a new secret, and the other config's binding and value are unchanged. Claude Code with a delivered `primaryApiKey` beside an OAuth sign-in uses the sign-in once the writer runs. A sign-in on a config attached to a box wins in that box's attached terminal where the box's own config binds nothing at the variable, and the route lists a box whose own config does. A sign-in over a saved `ghp_` Copilot token lists the box, relaunches Copilot on confirmation, and the relaunched Copilot sends the new sentinel. A Codex re-sign-in whose JWT template differs mints a new sentinel and the writer writes it live. A key-to-OAuth sign-in over a secret with `FormatSet` mints a new sentinel, and so does one over a holder row with an empty format, both when the secret is updated in place and when the row is re-pointed to a new secret. A suspended box whose harness pin moved to a bundle with a writer resumes on its old harness and counts as unable. Every write of `agent_bundle_digest`, a deferred upgrade and `PinUndeliveredSandboxes` included, writes its `pinned_agent_bundles` row in the same transaction. A stopped box upgraded and then started reports its new booted record and can honor the sign-in. A stopped box with current pins and an old booted record is not listed. A booted harness digest that is neither a pin nor has a declarations row counts as no record. A sign-in re-pinning a box while a power operation holds its `powerLock` completes. A box that arrives between the pre-read and the locks makes the sign-in repeat the pre-read. A sign-in holding its locks while a box binding create and an attach run on another server completes without a deadlock. A box-level create, a rebind, a lead's binding and a request approval at the variable are refused, a move onto the config or an attach of it without `removeBindings` is refused, and an import drops the binding and names it. A sign-out while a box is stopped leaves no dead sentinel after its next launch. Placing a box of the config on a pool without the capability, or with an agent bundle without the label, is refused. |
 | A person's own files are left alone | §4, §5, §6 | A sign-in on a config whose `FileOverrides` and `ConfiguredFiles` hold a `.claude.json` with MCP servers, and a box whose Copilot `config.json` holds settings: the stored files are byte for byte unchanged, and the box's files keep every field except the entry a client sign-in writes. A CLI that writes the same file while the writer runs keeps its write: the writer sees the digest move and starts again. A secret update that widens a sign-in's routes past its provider's, or sets `allowRaw`, is refused. |
-| Older pools and agents are gated | §3, §7, §8 | An older pool that takes `secretMetadata` keeps creating and updating boxes and is sent none of the new fields. A box on an older agent accepts its runtime config. A suspended box re-pinned to a current agent that resumes on an old agent without the label is sent none of the new fields. An older server reads the state of a pool that reports booted agents. A box with no booted-agent record, and one whose record names a digest the server never pinned, is sent none of the new fields. A terminal create waits for the lock while the writer holds it, and the writer is never run while the agent holds it. A pool with old and new agents gives each its own fields. An older server's config and secret writes leave the new columns in place. |
+| Older pools and agents are gated | §3, §7, §8 | An older pool that takes `secretMetadata` keeps creating and updating boxes and is sent none of the new fields. A box on an older agent accepts its runtime config. A suspended box re-pinned to a current agent that resumes on an old agent without the label is sent none of the new fields. A state report that an older server refuses for `booted` is sent again without it and applied. A box with no booted-agent record, and one whose record names a digest the server never pinned, is sent none of the new fields. A terminal create waits for the lock while the writer holds it, and the writer is never run while the agent holds it. A pool with old and new agents gives each its own fields. An older server's config and secret writes leave the new columns in place. |
 
 The done-when cases of #2408 are tested too. On a fresh project, a sign-in to
 each of the six coding harnesses from the CLI starts a new box's CLI signed
@@ -820,7 +845,8 @@ set on a config reach a new box and survive a bundle refresh.
 - A secret shows `loginProvider` and whether a client signed it in, read-only.
 - The pool wire's `SecretMetadata` and the box's `SandboxSecretMetadata` gain
   `origin`, `type` and `claims`, each behind §8's gates. The pool reports the
-  agent and harness bundles each box booted in `runtime.metadata` (§7).
+  agent and harness bundles each box booted as `booted` on its sandbox state
+  observations (§7).
 - The bundle format gains `harness.credentialWriter`. A registry entry's
   access routes bound a bundle's `oauth` routes.
 - A sandbox update that moves a box onto a config, and
