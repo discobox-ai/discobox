@@ -2,8 +2,10 @@ package rexproject
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,15 +59,22 @@ func (m *members) Member(_ context.Context, projectID string, principal auth.Pri
 
 // fakeRex is a box's rex as the endpoint reaches it: it welcomes a hello,
 // lists one session, or none once noSession is set, and answers any other
-// request with an empty payload.
+// request with an empty payload, a session.view with a flood of events
+// first while flood is set. It welcomes a data hello too, and then holds
+// the stream.
 type fakeRex struct {
 	t         *testing.T
 	url       string
 	noSession atomic.Bool
+	flood     atomic.Bool
+	stall     atomic.Bool
 
 	mu    sync.Mutex
 	dials []string
 	conns []*websocket.Conn
+	// closes are the close statuses its control connections ended with,
+	// websocket.CloseStatus's -1 for one that dropped.
+	closes []websocket.StatusCode
 }
 
 func newFakeRex(t *testing.T) *fakeRex {
@@ -77,15 +86,19 @@ func newFakeRex(t *testing.T) *fakeRex {
 }
 
 func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{rexrelay.ControlProtocol}})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{rexrelay.ControlProtocol, rexrelay.TerminalDataProtocol}})
 	if err != nil {
 		return
 	}
 	defer func() { _ = conn.CloseNow() }()
+	ctx := r.Context()
+	if conn.Subprotocol() == rexrelay.TerminalDataProtocol {
+		f.serveData(ctx, conn)
+		return
+	}
 	f.mu.Lock()
 	f.conns = append(f.conns, conn)
 	f.mu.Unlock()
-	ctx := r.Context()
 	if _, _, err := conn.Read(ctx); err != nil {
 		return
 	}
@@ -96,6 +109,9 @@ func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
 	for {
 		_, message, err := conn.Read(ctx)
 		if err != nil {
+			f.mu.Lock()
+			f.closes = append(f.closes, websocket.CloseStatus(err))
+			f.mu.Unlock()
 			return
 		}
 		var req struct {
@@ -113,6 +129,31 @@ func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			payload["sessions"] = sessions
 		}
+		if req.Method == "session.bootstrap" {
+			payload["attached_sessions"] = []any{map[string]any{"session_id": "session:box", "label": "sbx"}}
+		}
+		if req.Method == "session.view" && f.stall.Load() {
+			// It takes no more requests, and sends events, from once the
+			// endpoint's writes to it have backed up.
+			stalled := []byte(`{"type":"event","payload":{"type":"stalled"}}`)
+			time.Sleep(1500 * time.Millisecond)
+			for {
+				time.Sleep(100 * time.Millisecond)
+				if conn.Write(ctx, websocket.MessageText, stalled) != nil {
+					return
+				}
+			}
+		}
+		if req.Method == "session.view" && f.flood.Load() {
+			// Events until the endpoint stops taking them: a client that
+			// does not read backs them up to the endpoint's write to it.
+			event := []byte(`{"type":"event","payload":{"type":"output","data":"` + strings.Repeat("x", 64<<10) + `"}}`)
+			for {
+				if conn.Write(ctx, websocket.MessageText, event) != nil {
+					return
+				}
+			}
+		}
 		data, err := json.Marshal(map[string]any{"type": "response", "id": req.ID, "payload": payload})
 		if err != nil {
 			return
@@ -120,6 +161,48 @@ func (f *fakeRex) serve(w http.ResponseWriter, r *http.Request) {
 		if conn.Write(ctx, websocket.MessageText, data) != nil {
 			return
 		}
+	}
+}
+
+// serveData welcomes a data hello and holds the stream until it ends.
+func (f *fakeRex) serveData(ctx context.Context, conn *websocket.Conn) {
+	if _, _, err := conn.Read(ctx); err != nil {
+		return
+	}
+	welcome := make([]byte, welcomeSize)
+	welcome[0] = dataWelcome
+	if conn.Write(ctx, websocket.MessageBinary, welcome) != nil {
+		return
+	}
+	for {
+		if _, _, err := conn.Read(ctx); err != nil {
+			return
+		}
+	}
+}
+
+// left waits until n of the fake's control connections have ended, and
+// checks each ended with a close frame of status, as a client that left
+// closes it, not one that dropped.
+func (f *fakeRex) left(n int, status websocket.StatusCode, what string) {
+	f.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f.mu.Lock()
+		closes := append([]websocket.StatusCode(nil), f.closes...)
+		f.mu.Unlock()
+		if len(closes) >= n {
+			for _, got := range closes {
+				if got != status {
+					f.t.Fatalf("%s: the box's rex saw its connections end with %v, want each %d", what, closes, status)
+				}
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s: the box's rex saw %d of %d connections end: %v", what, len(closes), n, closes)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -173,7 +256,10 @@ func (b *rexBoxes) Dial(ctx context.Context, _, sandboxID, _ string, protocols [
 	if err != nil {
 		return nil, nil, err
 	}
-	return conn, func() {}, nil
+	// As SandboxBoxes's does: the connection rides a sandbox lease and a
+	// pool tunnel taken under ctx, and ends with it.
+	stop := context.AfterFunc(ctx, func() { _ = conn.CloseNow() })
+	return conn, func() { stop() }, nil
 }
 
 // serveEndpoint serves an endpoint over boxes, admitting the callers
@@ -257,6 +343,7 @@ func TestAClientWhoseUserLeftTheProjectReachesNoBox(t *testing.T) {
 	if boxes.lists.Load() != lists || len(rex.dialed()) != 1 {
 		t.Fatalf("a client whose user left listed or dialed the project's boxes: %v", rex.dialed())
 	}
+	rex.left(1, websocket.StatusNormalClosure, "a revoked client")
 	waitClosed(t, rex, "the box connection of a client whose user left")
 
 	// The user, back in the project, reconnects: a new client, not the one
@@ -459,4 +546,217 @@ func (s *switchedAccess) Member(ctx context.Context, projectID string, principal
 		return errors.New("the database did not answer")
 	}
 	return s.members.Member(ctx, projectID, principal)
+}
+
+// A client that ends closes each box connection it holds with a close
+// frame, so the box's rex ends its client there, and the data streams it
+// opened, at once: not one dropped, which rex keeps for a reconnect.
+func TestAClientThatEndsLeavesEachBox(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex}
+	const reached = 8
+	for i := range reached {
+		boxes.add(Box{ID: fmt.Sprintf("sbx_%d", i), Label: fmt.Sprintf("box-%d", i)})
+	}
+	_, endpoint := serveEndpoint(t, boxes, newMembers("proj_a", "usr_a"))
+	c, _ := dialControl(t, endpoint, "usr_a", "", "")
+	for i := range reached {
+		payloadOf(t, c.call("session.describe_block", map[string]any{"session_id": sessionOf(t, c, fmt.Sprintf("box-%d", i)), "block_id": "block:x"}))
+	}
+	if err := c.conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatal(err)
+	}
+	rex.left(reached, websocket.StatusNormalClosure, "a client that closed its connection")
+}
+
+// A revoked client's caller's data streams through the endpoint end with
+// it, whatever the box's rex does with them.
+func TestARevokedCallersDataStreamsEnd(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
+	access := newMembers("proj_a", "usr_a")
+	e, endpoint := serveEndpoint(t, boxes, access)
+	c, _ := dialControl(t, endpoint, "usr_a", "", "")
+	payloadOf(t, c.call("session.list", nil))
+
+	ticket, err := e.issueTicket(caller{projectID: "proj_a", userID: "usr_a"}, "sbx_one", base64.RawURLEncoding.EncodeToString(make([]byte, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := base64.RawURLEncoding.DecodeString(ticket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "ws" + strings.TrimPrefix(endpoint, "http") + "/api/data"
+	data, response, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{
+		Subprotocols: []string{rexrelay.TerminalDataProtocol}, HTTPHeader: http.Header{"X-Test-User": {"usr_a"}},
+	})
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = data.CloseNow() })
+	if err := data.Write(t.Context(), websocket.MessageBinary, append([]byte{dataHello}, id...)); err != nil {
+		t.Fatal(err)
+	}
+	if _, welcome, err := data.Read(t.Context()); err != nil || len(welcome) != welcomeSize || welcome[0] != dataWelcome {
+		t.Fatalf("data handshake answered %x, %v", welcome, err)
+	}
+
+	access.set("proj_a", "usr_a", false)
+	e.recheckClients()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if _, _, err := data.Read(ctx); ctx.Err() != nil {
+		t.Fatal("a revoked caller's data stream was kept open")
+	} else if err == nil {
+		t.Fatal("the data stream carried a message after its caller was revoked")
+	}
+}
+
+// A client that has stopped reading, its connection backed up behind the
+// endpoint's write to it, is revoked at once: the re-check round ends its
+// client and goes on to the next caller without waiting out writeWait.
+func TestARecheckRevokesAClientThatStoppedReadingAtOnce(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
+	access := newMembers("proj_a", "usr_a")
+	e, endpoint := serveEndpoint(t, boxes, access)
+	c, _ := dialControl(t, endpoint, "usr_a", "", "")
+	one := sessionOf(t, c, "one")
+	payloadOf(t, c.call("session.describe_block", map[string]any{"session_id": one, "block_id": "block:x"}))
+
+	// The box floods events the client never reads, until the endpoint's
+	// write to the client blocks.
+	rex.flood.Store(true)
+	if err := c.conn.Write(t.Context(), websocket.MessageText, []byte(`{"type":"request","id":"view","method":"session.view","payload":{"session_id":"`+one+`"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+
+	access.set("proj_a", "usr_a", false)
+	started := time.Now()
+	e.recheckClients()
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("the re-check took %s to revoke a client that stopped reading", took)
+	}
+	e.mu.Lock()
+	held := len(e.clients)
+	e.mu.Unlock()
+	if held != 0 {
+		t.Fatalf("%d clients still held after the re-check revoked the only one", held)
+	}
+}
+
+// A box that has stopped taking requests, the endpoint's write to it
+// backed up, still has its events read and passed on to the client: the
+// write holds up only the requests after it.
+func TestABoxSlowToTakeRequestsStillSendsItsEvents(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
+	_, endpoint := serveEndpoint(t, boxes, newMembers("proj_a", "usr_a"))
+	c, _ := dialControl(t, endpoint, "usr_a", "", "")
+	one := sessionOf(t, c, "one")
+	payloadOf(t, c.call("session.describe_block", map[string]any{"session_id": one, "block_id": "block:x"}))
+
+	rex.stall.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() {
+		// Requests the box does not take, until the endpoint's write to it
+		// blocks.
+		_ = c.conn.Write(ctx, websocket.MessageText, []byte(`{"type":"request","id":"view","method":"session.view","payload":{"session_id":"`+one+`"}}`))
+		pad := strings.Repeat("x", 900<<10)
+		for i := 0; ctx.Err() == nil; i++ {
+			request := fmt.Sprintf(`{"type":"request","id":"big-%d","method":"session.describe_block","payload":{"session_id":%q,"block_id":"block:x","pad":%q}}`, i, one, pad)
+			if c.conn.Write(ctx, websocket.MessageText, []byte(request)) != nil {
+				return
+			}
+		}
+	}()
+	// Long enough for the writes to back up; then the box's events must
+	// still come through, well within writeWait.
+	time.Sleep(2 * time.Second)
+	read, cancelRead := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelRead()
+	for {
+		_, message, err := c.conn.Read(read)
+		if err != nil {
+			t.Fatalf("no event from a box whose requests backed up: %v", err)
+		}
+		if strings.Contains(string(message), `"stalled"`) {
+			return
+		}
+	}
+}
+
+// A bootstrap lists the project's boxes once, however many sessions it
+// names, and names at most maxAttach.
+func TestABootstrapListsTheBoxesOnce(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
+	_, endpoint := serveEndpoint(t, boxes, newMembers("proj_a", "usr_a"))
+	c, _ := dialControl(t, endpoint, "usr_a", "", "")
+	one := sessionOf(t, c, "one")
+
+	ids := []string{one}
+	for i := range maxAttach - 1 {
+		ids = append(ids, fmt.Sprintf("session:unknown-%d", i))
+	}
+	lists := boxes.lists.Load()
+	payload := payloadOf(t, c.call("session.bootstrap", map[string]any{"event_scope": "session", "attach_session_ids": ids}))
+	if got := boxes.lists.Load() - lists; got != 1 {
+		t.Fatalf("a bootstrap naming %d sessions listed the boxes %d times, want once", len(ids), got)
+	}
+	if attached, _ := payload["attached_sessions"].([]any); len(attached) != 1 {
+		t.Fatalf("attached %v, want the one known session", payload["attached_sessions"])
+	}
+
+	ids = append(ids, "session:one-too-many")
+	if response := c.call("session.bootstrap", map[string]any{"event_scope": "session", "attach_session_ids": ids}); response["error"] == nil {
+		t.Fatalf("a bootstrap naming %d sessions was answered: %v", len(ids), response)
+	}
+}
+
+// A client revoked while a box streams output to it, and it reads, is told
+// why, every time of many, with the policy violation a client does not resume from, rather than
+// dropped: its end sends the frame before it cuts what writes to it.
+func TestAClientRevokedMidStreamIsToldWhy(t *testing.T) {
+	rex := newFakeRex(t)
+	boxes := &rexBoxes{rex: rex, boxes: []Box{{ID: "sbx_one", Label: "one"}}}
+	access := newMembers("proj_a", "usr_a")
+	e, endpoint := serveEndpoint(t, boxes, access)
+	for round := range 40 {
+		c, _ := dialControl(t, endpoint, "usr_a", "", "")
+		one := sessionOf(t, c, "one")
+		payloadOf(t, c.call("session.describe_block", map[string]any{"session_id": one, "block_id": "block:x"}))
+		rex.flood.Store(true)
+		if err := c.conn.Write(t.Context(), websocket.MessageText, []byte(`{"type":"request","id":"view","method":"session.view","payload":{"session_id":"`+one+`"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		closed := make(chan websocket.StatusCode, 1)
+		go func() {
+			for {
+				if _, _, err := c.conn.Read(t.Context()); err != nil {
+					closed <- websocket.CloseStatus(err)
+					return
+				}
+			}
+		}()
+		time.Sleep(50 * time.Millisecond)
+		access.set("proj_a", "usr_a", false)
+		e.recheckClients()
+		select {
+		case status := <-closed:
+			if status != websocket.StatusPolicyViolation {
+				t.Fatalf("round %d: a client revoked mid-stream was closed with %d, want %d", round, status, websocket.StatusPolicyViolation)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("round %d: the revoked client's connection was kept open", round)
+		}
+		rex.flood.Store(false)
+		access.set("proj_a", "usr_a", true)
+	}
 }

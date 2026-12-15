@@ -53,6 +53,10 @@ const (
 	// once while it reads the client's next: a bootstrap or a target lookup,
 	// each of which lists the project's boxes and may reach them.
 	maxWork = 4
+	// maxAttach bounds the sessions one session.bootstrap attaches to, and
+	// maxTicketFilters the data ticket filters it asks for there.
+	maxAttach        = 64
+	maxTicketFilters = 8
 	// writeWait is how long a client may take to read one message before
 	// its connection is dropped.
 	writeWait = 30 * time.Second
@@ -88,7 +92,9 @@ type Boxes interface {
 	// the box. Without, it reaches only a box that is running, for the
 	// endpoint's own reconnect to a box whose connection dropped, which is
 	// most often a box that stopped. release is called once the connection
-	// is done with.
+	// is done with. The connection lasts no longer than ctx: it rides what
+	// was taken under it (a sandbox lease, a pool tunnel), so a connection
+	// meant to outlive a request or a client is dialed under its own life.
 	Dial(ctx context.Context, projectID, sandboxID, path string, protocols []string, start bool) (conn *websocket.Conn, release func(), err error)
 }
 
@@ -124,6 +130,16 @@ type Endpoint struct {
 	// reconnect, whose access enforce checks again while any is held.
 	clients   map[*client]struct{}
 	enforcing bool
+	// relays are the data streams the endpoint passes through, each ended
+	// with its caller's clients when the project no longer admits it
+	// (endRelays).
+	relays map[*relay]struct{}
+}
+
+// relay is one data stream the endpoint passes through, for its caller.
+type relay struct {
+	caller caller
+	cancel context.CancelFunc
 }
 
 // pending is what the endpoint keeps of one project for reconnects.
@@ -145,7 +161,7 @@ func New(ctx context.Context, boxes Boxes, access Access) *Endpoint {
 	_, _ = rand.Read(key)
 	return &Endpoint{
 		boxes: boxes, access: access, ctx: ctx, started: time.Now().UTC(), instance: uuid.NewString(), key: key,
-		projects: map[string]*pending{}, clients: map[*client]struct{}{},
+		projects: map[string]*pending{}, clients: map[*client]struct{}{}, relays: map[*relay]struct{}{},
 	}
 }
 
@@ -224,6 +240,32 @@ func (e *Endpoint) recheckClients() {
 			}
 		default:
 			slog.Warn("re-check a Rex client's project access; ending none", "project", key.projectID, "error", err)
+		}
+	}
+}
+
+// holdRelay registers a data stream for its caller, and returns its
+// unregistering.
+func (e *Endpoint) holdRelay(r *relay) func() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.relays[r] = struct{}{}
+	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		delete(e.relays, r)
+	}
+}
+
+// endRelays ends every data stream of who's, whose access the project
+// refused: a revoked client's streams end with it, not when the box's rex
+// next finds its client gone.
+func (e *Endpoint) endRelays(who caller) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for r := range e.relays {
+		if r.caller == who {
+			r.cancel()
 		}
 	}
 }

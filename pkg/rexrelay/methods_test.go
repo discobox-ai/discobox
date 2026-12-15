@@ -84,6 +84,31 @@ func TestRefusedChecksTheBlockMethodNamed(t *testing.T) {
 	}
 }
 
+// A block.event request is refused unless its event is of a type a box's
+// route records as the terminal's input: a key or a paste.
+func TestRefusedChecksTheBlockEventType(t *testing.T) {
+	for payload, refused := range map[string]bool{
+		`{"block_id":"b","event":{"type":"key","payload":{"key":"enter"}}}`:      false,
+		`{"block_id":"b","event":{"type":"paste","payload":{"text":"x"}}}`:       false,
+		`{"block_id":"b","event":{"type":"type_a_later_rex_adds","payload":{}}}`: true,
+		`{"block_id":"b","event":{"type":"mouse","payload":{}}}`:                 true,
+		`{"block_id":"b","event":{"Type":"key","type":"input"}}`:                 true,
+		`{"block_id":"b","event":{"type":"input","type":"key"}}`:                 false,
+		`{"block_id":"b"}`: true,
+	} {
+		req, ok := ReadRequest([]byte(`{"type":"request","id":"1","method":"block.event","payload":` + payload + `}`))
+		if !ok {
+			t.Fatalf("%s: not read", payload)
+		}
+		if reason, got := Refused(req); got != refused || (got && reason == "") {
+			t.Errorf("%s: refused %v (%q), want %v", payload, got, reason, refused)
+		}
+	}
+	if _, refused := Refused(Request{Method: "block.event"}); !refused {
+		t.Error("a block.event with no payload was passed on")
+	}
+}
+
 // A request is read by its exact keys and passed on as read: a key spelled
 // twice is its last, and one in other cases is another key.
 func TestReadRequestIsCanonical(t *testing.T) {

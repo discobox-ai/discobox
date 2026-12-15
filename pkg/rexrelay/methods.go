@@ -129,17 +129,35 @@ func Forwarded(method string) bool {
 	return ok && terminalMethods[name]
 }
 
+// blockEvents are the block.event types a hop passes on: the ones a box's
+// route records as the terminal's input (a key and a paste), by their type.
+// Listed as forwarded is: an event type a later rex adds that types into
+// the terminal would reach it unrecorded. Left out, and so refused, are the
+// mouse, wheel and focus events rex 1.0.1 also takes from a client: each
+// puts bytes into the terminal no input record holds.
+var blockEvents = map[string]bool{
+	"key":   true,
+	"paste": true,
+}
+
 // Refused says why a hop refuses req, or false for one it passes on: a
-// method Forwarded does not name, or a block.method naming a block method
-// terminalMethods does not list.
+// method Forwarded does not name, a block.method naming a block method
+// terminalMethods does not list, or a block.event of a type blockEvents
+// does not list.
 func Refused(req Request) (string, bool) {
 	if !Forwarded(req.Method) {
 		return Refusal(req.Method), true
 	}
-	if req.Method == "block.method" {
+	switch req.Method {
+	case "block.method":
 		var payload any
 		if json.Unmarshal(req.Payload, &payload) != nil || !terminalMethods[LookupString(payload, "method")] {
 			return "A discobox's Rex server does not take this block method from a Rex client.", true
+		}
+	case "block.event":
+		var payload any
+		if json.Unmarshal(req.Payload, &payload) != nil || !blockEvents[LookupString(payload, "event", "type")] {
+			return "A discobox's Rex server takes only key and paste events from a Rex client.", true
 		}
 	}
 	return "", false
