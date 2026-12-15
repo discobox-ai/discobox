@@ -121,6 +121,10 @@
   a spool it cannot take is the age sweep's. `FinishHandover` waits for its
   re-runs instead: a client it runs again is one the writer remembers, and
   only the re-run removes what the draining proxy wrote.
+- Do not replay anything from a cache entry that its digest does not cover. A
+  hit's status and headers are built by `cache.RestoreResponse`, never copied
+  from what the origin that filled the entry sent: that origin may be one a
+  sandbox controls, and the entry answers every sandbox in the pool.
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.
@@ -478,7 +482,10 @@
   split across two reads reach the spool in halves.
 - A response that cannot carry a body (HEAD, 1xx, 204, 304; see
   `bodyAllowed`) leaves the handler with `http.NoBody` and nothing wrapped
-  around it — on the upstream path and on a cache hit alike (`discardBody`).
+  around it (`discardBody`). A cache hit never is one: `ShouldCache` admits
+  only a `GET` and `RestoreResponse` always answers `200`, so the hit path has
+  no `discardBody`. Letting a `HEAD` or a stored non-`200` reach a hit brings
+  back the desync below.
   goproxy's MITM loop frames any other body as chunked, an empty wrapper
   included. A 1xx, 204, or 304 also loses its transfer coding, since goproxy
   writes a chunk terminator for one still marked chunked, and the terminator

@@ -688,14 +688,9 @@ func (h *httpProxy) setupHandlers() {
 				lookupSpan.SetAttributes(attribute.Bool("proxy.cache.hit", true))
 				lookupSpan.End()
 				meta.ctx = lookupCtx
+				// A hit is always a 200 with a body, answering a GET.
 				resp := cache.RestoreResponse(entry, req)
 				span.SetAttributes(attribute.Bool("proxy.cache.hit", true), attribute.Int("http.response.status_code", resp.StatusCode))
-				if resp.Body == nil || !bodyAllowed(req, resp) {
-					discardBody(req, resp)
-					h.audit.RecordHTTP(h.auditEvent(req, resp, meta, time.Since(meta.start), false))
-					span.End()
-					return req, resp
-				}
 				// The cache entry is the recorded body: spooling it again
 				// would write a second copy of every blob on every hit (ADR
 				// 26-10-08-698 §1).
