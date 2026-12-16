@@ -15,6 +15,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
+	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -76,6 +77,9 @@ type Service struct {
 	// instances other servers create (watchProviderInstances), and waits for
 	// it, so no provider is built after Stop closes them.
 	stopWatchingProviders func()
+	// stopWatchingLevels ends the check of the other servers' levels.
+	stopWatchingLevels func()
+	oidc               *oidc.Service
 }
 
 type Options struct {
@@ -102,6 +106,12 @@ type Options struct {
 	// the local IPC endpoint an unconfigured server binds, which is the same
 	// rule config applies.
 	ListenEndpoints []string
+	// AuthRequired is the server configuration's, which a people issuer
+	// needs.
+	AuthRequired bool
+	// RolesChanged asks what people hold open to be checked again now
+	// (auth.Holds.Recheck). Required.
+	RolesChanged func()
 	// Cluster is this server among those sharing the database (ADR
 	// 26-12-08-417). Required.
 	Cluster *cluster.Member
@@ -148,6 +158,9 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 	if options.Cluster == nil {
 		panic("service: a cluster member is required")
 	}
+	if options.RolesChanged == nil {
+		options.RolesChanged = func() {}
+	}
 	if len(options.ListenEndpoints) == 0 {
 		options.ListenEndpoints = []string{endpoint.DefaultEndpoint()}
 	}
@@ -164,12 +177,13 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 	})
 	sandboxService := sandboxes.NewService(store, manager, DefaultUserID, engine)
 	providerService := providers.NewService(store, sandboxService, poolControlPlane)
-	poolService := pools.NewService(store, manager, poolControlPlane, sandboxService)
+	poolService := pools.NewService(store, manager, poolControlPlane, sandboxService, options.ProviderEndpoints)
 	poolService.SetSandboxStateReporter(sandboxService)
 	jobsService := resourcejobs.NewService(store, engine)
 	sandboxService.SetArchiveRetention(options.ArchiveRetention)
 	sandboxService.SetServerPeerID(options.ServerPeerID)
 	harnessConfigService := harnessconfigs.NewService(store, options.Harnesses, options.ServerDefaults.Release != nil)
+	harnessConfigService.SetEndpointPolicy(options.ProviderEndpoints)
 	harnessConfigService.SetDevelopmentBundles(options.DevelopmentBundles)
 	// Save-back reaches the sandbox a candidate was captured in, fans a saved
 	// change out to the config's sandboxes, and delivers captures through the
@@ -178,7 +192,7 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 	harnessConfigService.SetDirtier(engine)
 	// One service answers both: host trust is the credential broker's act
 	// about a different thing (ADR 0149), and shares its pool-ownership check.
-	secretService := secrets.NewService(store, options.Cluster)
+	secretService := secrets.NewService(store, options.Cluster, options.ProviderEndpoints)
 	// A create's bindings are prepared by the credential broker, which holds
 	// a discobox giving them to what it was delegated (ADR 26-10-27-880 §3).
 	sandboxService.SetSecrets(secretService)
@@ -237,9 +251,15 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 	// The server configuration file's gateways (ADR 26-10-17-271), which
 	// follow the default project when it moves.
 	gatewayService := gateways.NewService(store, sandboxService, options.ConfiguredGateways, DefaultUserID)
-	oidcAuth := &auth.OIDCAuthenticator{Store: oidcStore}
+	// People are accepted only while authRequired is on (ADR 26-12-14-049 §1).
+	oidcAuth := &auth.OIDCAuthenticator{Store: oidcStore, People: options.AuthRequired}
+	oidcService := &oidc.Service{
+		Store: oidcStore, Authenticator: oidcAuth, Servers: options.Cluster,
+		AuthRequired: options.AuthRequired, IrohEndpoint: config.HasIrohEndpoint(options.ListenEndpoints),
+		RolesChanged: options.RolesChanged,
+	}
 	return &Service{
-		ProjectService:                 projects.NewService(store, providerService, poolService, harnessConfigService, sandboxService, gatewayService),
+		ProjectService:                 projects.NewService(store, providerService, poolService, harnessConfigService, sandboxService, gatewayService, options.RolesChanged),
 		HarnessConfigService:           harnessConfigService,
 		Service:                        sandboxService,
 		SandboxProviderInstanceService: providerService,
@@ -251,7 +271,8 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 		SkillsSourceService:            skillssources.NewService(store),
 		GatewayService:                 gatewayService,
 		PeerService:                    peers.NewService(store, options.PeerRevoked),
-		OIDCService:                    &oidc.Service{Store: oidcStore, Authenticator: oidcAuth},
+		OIDCService:                    oidcService,
+		oidc:                           oidcService,
 		oidcAuth:                       oidcAuth,
 
 		jobs:            jobsService,
@@ -309,6 +330,11 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.store.RefreshSecretFormats(ctx); err != nil {
 		return fmt.Errorf("refresh secret formats: %w", err)
 	}
+	// A policy carries the private addresses the operator allows, and the
+	// setting is read only at start.
+	if err := s.RemarkDestinations(ctx); err != nil {
+		return fmt.Errorf("mark proxy policies for the allowed addresses: %w", err)
+	}
 	// Before anything resolves a provider: a credential an older server kept
 	// in a provider's config in the clear is sealed, and an environment
 	// reference resolved once, so the instances resolve with their keys and
@@ -323,6 +349,7 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.store.MigrateVMProviders(ctx, os.LookupEnv); err != nil {
 		return fmt.Errorf("upgrade vm providers: %w", err)
 	}
+	s.watchServerLevels(ctx)
 	if err := s.engine.Start(ctx); err != nil {
 		return err
 	}
@@ -349,6 +376,31 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
+// watchServerLevels checks, at start and then regularly, that every server
+// sharing the database can hold signed-in people to their roles.
+func (s *Service) watchServerLevels(ctx context.Context) {
+	s.oidc.CheckServers(ctx)
+	watchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	s.stopWatchingLevels = func() {
+		cancel()
+		<-done
+	}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(oidc.CheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchCtx.Done():
+				return
+			case <-ticker.C:
+				s.oidc.CheckServers(watchCtx)
+			}
+		}
+	}()
+}
+
 // Stop shuts down the reconcile engine, waiting for in-flight reconciles, then
 // the asset service's background work, waiting until nothing writes its blob
 // store, and the secret service's token renewals, then closes every provider.
@@ -369,6 +421,9 @@ func (s *Service) Stop(ctx context.Context) error {
 	var err error
 	if s.engine != nil {
 		err = s.engine.Stop(ctx)
+	}
+	if s.stopWatchingLevels != nil {
+		s.stopWatchingLevels()
 	}
 	if s.stopWatchingProviders != nil {
 		s.stopWatchingProviders()

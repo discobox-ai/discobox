@@ -23,8 +23,9 @@ type Authorizer interface {
 	Authorize(*http.Request) (bool, error)
 }
 
-// ProjectAuthorizer authorizes user membership for project-scoped routes and
-// resolves /projects/default for downstream handlers.
+// ProjectAuthorizer authorizes the operator, and a person discobot asserted,
+// for project-scoped routes, and resolves /projects/default for downstream
+// handlers.
 type ProjectAuthorizer struct {
 	Store *store.Store
 }
@@ -64,12 +65,38 @@ func (a ProjectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	return true, nil
 }
 
-// Member is whether a user principal may act in projectID, a project's own
-// ID, never "default": nil if it may, else the authorizationError Authorize
+// Holds is what principal holds in projectID, which need not be the request's
+// own project: whether they are in it at all, and whether their role there
+// allows need. The operator needs no membership.
+func (a ProjectAuthorizer) Holds(ctx context.Context, projectID string, principal Principal, need string) (in, allowed bool, err error) {
+	if principal.Type == PrincipalTypeUser {
+		return true, true, nil
+	}
+	role, err := a.Store.ProjectRole(ctx, projectID, principal.UserID)
+	if err != nil {
+		return false, false, err
+	}
+	return role != "", model.ProjectRoleAllows(role, need), nil
+}
+
+// Member is whether a principal may act in projectID, a project's own ID,
+// never "default": nil if it may, else the authorizationError Authorize
 // refuses a request with. It is Authorize's decision, asked again by what
 // acts for the principal after its request was admitted, such as a
-// project's Rex endpoint for a client that outlives its request.
+// project's Rex endpoint for a client that outlives its request. A person
+// may while they hold the role they were admitted with, so a changed role
+// ends what was filtered by it (ADR 26-12-14-049 §9).
 func (a ProjectAuthorizer) Member(ctx context.Context, projectID string, principal Principal) error {
+	if principal.Type == PrincipalTypePerson && principal.UserID != "" {
+		role, err := a.Store.ProjectRole(ctx, projectID, principal.UserID)
+		if err != nil {
+			return authorizationError{status: http.StatusInternalServerError, err: err}
+		}
+		if role == "" || role != principal.ProjectRole || !model.ProjectRoleAllows(role, model.ProjectRoleMember) {
+			return authorizationError{status: http.StatusForbidden, err: errors.New("project access denied")}
+		}
+		return nil
+	}
 	if principal.Type != PrincipalTypeUser || principal.UserID == "" {
 		return authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
 	}
@@ -85,12 +112,13 @@ func (a ProjectAuthorizer) Member(ctx context.Context, projectID string, princip
 		}
 		return nil
 	}
-	member, err := a.Store.IsProjectMember(ctx, projectID, principal.UserID)
-	if err != nil {
-		return authorizationError{status: http.StatusInternalServerError, err: err}
-	}
-	if !member {
+	// The operator counts as project_admin in every project, whether or not
+	// it has a row there (ADR 26-12-14-049 §§2, 5). A project that is gone is
+	// nobody's, so what outlives its request ends.
+	if _, err := a.Store.GetProject(ctx, projectID); errors.Is(err, store.ErrNotFound) {
 		return authorizationError{status: http.StatusForbidden, err: errors.New("project access denied")}
+	} else if err != nil {
+		return authorizationError{status: http.StatusInternalServerError, err: err}
 	}
 	return nil
 }
@@ -305,6 +333,11 @@ func (a SandboxRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 	default:
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("a sandbox may only act in its own project")}
 	}
+	role, err := a.creatorRole(r.Context(), principal)
+	if err != nil {
+		return false, err
+	}
+	principal.ProjectRole = role
 	if ok, err := a.authorizeDiscoboxAPI(r, principal); !ok || err != nil {
 		return ok, err
 	}
@@ -314,6 +347,15 @@ func (a SandboxRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 		}
 		if route.service != "" && r.URL.Query().Get("service") != route.service {
 			continue
+		}
+		if principal.HeldToRole() {
+			// What this holds open follows its creator, and the project's
+			// event stream was filtered by their role (§§3, 9).
+			subject := PersonHold{UserID: principal.UserID, ProjectID: principal.ProjectID, Need: model.ProjectRoleMember}
+			if route.path == "events" {
+				subject.FilteredBy = role
+			}
+			*r = *r.WithContext(WithHeldSubject(WithPrincipal(r.Context(), principal), subject))
 		}
 		segment := strings.Split(rest, "/")[1:]
 		switch route.names {
@@ -355,6 +397,27 @@ var (
 	errNoDiscoboxAPI = errors.New("this discobox may not call the discobox API; ask a person for it with `discobox api-access request --reason <why>`")
 )
 
+// errCreatorRemoved refuses every call of a sandbox whose creator is a person
+// with no role of project_member or above (ADR 26-12-14-049 §3).
+var errCreatorRemoved = errors.New("the person who created this discobox no longer holds project_member in its project")
+
+// creatorRole is the role the person who created a calling sandbox holds in
+// its project, refusing one below project_member, or "" for a sandbox no
+// person created, which is held to none.
+func (a SandboxRoleAuthorizer) creatorRole(ctx context.Context, principal Principal) (string, error) {
+	if !IsPersonID(principal.UserID) {
+		return "", nil
+	}
+	role, err := a.Store.WithPrimaryRead().ProjectRole(ctx, principal.ProjectID, principal.UserID)
+	if err != nil {
+		return "", authorizationError{status: http.StatusInternalServerError, err: err}
+	}
+	if !model.ProjectRoleAllows(role, model.ProjectRoleMember) {
+		return "", authorizationError{status: http.StatusForbidden, err: errCreatorRemoved}
+	}
+	return role, nil
+}
+
 // authorizeDiscoboxAPI refuses every call from a sandbox that may not call
 // the discobox API (ADR 26-10-27-880 §9). The pool forwards any sandbox's call
 // to the API's host; this is where one without the flag is turned away.
@@ -381,6 +444,9 @@ func (a SandboxRoleAuthorizer) authorizeDiscoboxAPI(r *http.Request, principal P
 // AuthorizeChild enforces the live sandbox boundary at HTTP and service entry.
 // Authority is current direct parenthood, regardless of immutable creator.
 func (a SandboxRoleAuthorizer) AuthorizeChild(ctx context.Context, principal Principal, sandboxID string, write bool, operation string) (bool, error) {
+	if _, err := a.creatorRole(ctx, principal); err != nil {
+		return false, err
+	}
 	primary := a.Store.WithPrimaryRead()
 	caller, err := primary.GetSandbox(ctx, principal.ProjectID, principal.SandboxID)
 	if err != nil {
@@ -616,6 +682,9 @@ var authenticatedAllowedPaths = []string{
 	"/projects",
 	"/providers/catalog",
 	"/shutdown",
+	// Who the caller is, which a user or a person may ask of itself. A
+	// sandbox, a workload, and a pool are refused by their own authorizers.
+	"/whoami",
 }
 
 // assertedAllowedPaths is the part of authenticatedAllowedPaths a person
@@ -625,6 +694,7 @@ var assertedAllowedPaths = []string{
 	"/harness-definitions/",
 	"/projects",
 	"/providers/catalog",
+	"/whoami",
 }
 
 func isAuthenticatedAllowedPath(path string) bool {

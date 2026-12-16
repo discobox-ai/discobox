@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 
@@ -64,6 +65,15 @@ func HarnessConfigFilesToModel(files []apimodel.HarnessConfigFile) []model.Harne
 // EnvVarNamePattern is what an environment variable a credential or a
 // harness setting is delivered in may be called, wherever one is named.
 var EnvVarNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// CheckName refuses a name holding a character a terminal would act on or
+// hide: what one caller names a thing, another's terminal prints.
+func CheckName(what, name string) error {
+	if strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return apperrors.NewStatusError(http.StatusBadRequest, what+" name holds a control or invisible character")
+	}
+	return nil
+}
 
 // RefuseRuntimeEnvVar is why no credential is delivered in name, when it is a
 // variable the discobox runs on (sandboxconfig.RuntimeEnvVar), or nil. Every
@@ -349,7 +359,7 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		result.DiscoboxApi = serverapi.NewOptBool(true)
 	}
 	if sandbox.HarnessConfig != nil {
-		converted, err := Convert[serverapi.OptHarnessConfig](sandbox.HarnessConfig)
+		converted, err := Convert[serverapi.OptHarnessConfig](HarnessConfigFor(ctx, sandbox.HarnessConfig))
 		if err != nil {
 			return serverapi.Sandbox{}, fmt.Errorf("sandbox harnessConfig: %w", err)
 		}
@@ -391,6 +401,8 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		}
 		result.Pool = serverapi.NewOptPool(pool)
 	}
+	result.Warnings = sandbox.Warnings
+	redactSandbox(ctx, sandbox.CreatedByUserID, &result)
 	return result, nil
 }
 

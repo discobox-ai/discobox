@@ -66,11 +66,11 @@ func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string) tui.Harness {
 	harness := tui.Harness{
 		Parent:   cfg.Extends.Or(""),
 		ID:       cfg.ID,
-		Name:     strings.TrimSpace(cfg.Name),
+		Name:     terminalSafe(strings.TrimSpace(cfg.Name)),
 		Slug:     strings.TrimSpace(cfg.Slug),
 		Default:  cfg.ID == defaultID,
 		BuiltIn:  cfg.BuiltIn,
-		Bundle:   cfg.Bundle.Or(""),
+		Bundle:   terminalSafe(cfg.Bundle.Or("")),
 		Digest:   cfg.BundleDigest.Or(""),
 		Run:      cfg.RunCommand,
 		Relaunch: cfg.RelaunchCommand.Or(nil),
@@ -164,7 +164,7 @@ func resolveHarnessSecret(out tui.HarnessSecret, secretID string, secretsByID ma
 	// is the usual case but not the guaranteed one.
 	if secret, ok := secretsByID[secretID]; ok {
 		out.SecretType = string(secret.Type)
-		out.SecretName = strings.TrimSpace(secret.Name)
+		out.SecretName = terminalSafe(strings.TrimSpace(secret.Name))
 		out.Anonymous = secret.Anonymous.Or(false)
 	}
 	return out

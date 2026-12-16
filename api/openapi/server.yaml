@@ -1,8 +1,62 @@
 components:
     schemas:
+        ListProjectMembersBody:
+            additionalProperties: false
+            properties:
+                members:
+                    items:
+                        $ref: '#/components/schemas/ProjectMember'
+                    type: array
+            required:
+                - members
+            type: object
+        SetProjectMemberBody:
+            additionalProperties: false
+            properties:
+                userId:
+                    description: The person's ID, as `discobox admin whoami` prints it
+                    minLength: 1
+                    type: string
+                role:
+                    description: The role they hold in the project
+                    enum:
+                        - project_view
+                        - project_member
+                        - project_admin
+                    type: string
+            required:
+                - userId
+                - role
+            type: object
+        WhoAmI:
+            additionalProperties: false
+            properties:
+                userId:
+                    description: The caller's ID
+                    type: string
+                kind:
+                    description: What the caller is to this server
+                    enum:
+                        - operator
+                        - person
+                        - asserted
+                    type: string
+                issuer:
+                    description: The issuer that vouched for the caller, when one did
+                    type: string
+            required:
+                - userId
+                - kind
+            type: object
         CreateOIDCIssuerBody:
             type: object
             properties:
+                kind:
+                    description: Whose tokens the issuer's are. workload tokens act under rules; people tokens are people, who hold a role in each project they belong to. It cannot change once the issuer is added.
+                    enum:
+                        - workload
+                        - people
+                    type: string
                 url:
                     type: string
                 audience:
@@ -36,6 +90,15 @@ components:
         OIDCIssuer:
             type: object
             properties:
+                kind:
+                    description: Whose tokens the issuer's are
+                    enum:
+                        - workload
+                        - people
+                    type: string
+                impaired:
+                    description: Why a people issuer is not safe to have now
+                    type: string
                 id:
                     type: string
                 url:
@@ -1149,6 +1212,9 @@ components:
         CreateSandboxProviderInstanceBody:
             additionalProperties: false
             properties:
+                defaultForNewProjects:
+                    description: Copy this provider into every project a person creates
+                    type: boolean
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/CreateSandboxProviderInstanceBody.json
@@ -4780,6 +4846,11 @@ components:
         Project:
             additionalProperties: false
             properties:
+                warnings:
+                    description: What the answer asks the caller to know, such as what was skipped
+                    items:
+                        type: string
+                    type: array
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
                     description: The project's egress policy level (ADR 26-10-01-032). Its denyByDefault restricts every discobox in the project; its allow list is added to each restricted one's.
@@ -4883,6 +4954,10 @@ components:
                     type: string
                 role:
                     description: Project role
+                    enum:
+                        - project_view
+                        - project_member
+                        - project_admin
                     type: string
                 updatedAt:
                     description: Last update timestamp
@@ -6692,6 +6767,11 @@ components:
                 usage:
                     $ref: '#/components/schemas/SandboxModelUsage'
                     description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
+                warnings:
+                    description: What a create left out and why. Only on the answer to the create.
+                    items:
+                        type: string
+                    type: array
                 discoboxApi:
                     description: The discobox may call the discobox API through its pool, in the sandbox role, acting only on the discoboxes it leads (ADR 26-10-27-880 §9).
                     type: boolean
@@ -7148,6 +7228,14 @@ components:
         SandboxProviderInstance:
             additionalProperties: false
             properties:
+                defaultForNewProjects:
+                    description: Whether every project a person creates gets a copy of this provider
+                    type: boolean
+                warnings:
+                    description: What the answer asks the caller to know, such as what was skipped
+                    items:
+                        type: string
+                    type: array
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/SandboxProviderInstance.json
@@ -8300,6 +8388,9 @@ components:
         UpdateSandboxProviderInstanceBody:
             additionalProperties: false
             properties:
+                defaultForNewProjects:
+                    description: Copy this provider into every project a person creates
+                    type: boolean
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/UpdateSandboxProviderInstanceBody.json
@@ -8393,6 +8484,9 @@ components:
                     type: boolean
                 usageRoutes:
                     description: "The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on them. Declared on every report; an agent from before it sends none, and is sent no usage routes."
+                    type: boolean
+                destinationRules:
+                    description: "The agent takes a limit on the addresses its proxy connects to. Declared on every report; a pool whose agent does not declare it takes no sandbox that must be held to one."
                     type: boolean
             required:
                 - ready
@@ -16450,6 +16544,116 @@ paths:
             summary: Remove a gateway
             tags:
                 - Gateways
+    /projects/{projectId}/members:
+        get:
+            operationId: list-project-members
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListProjectMembersBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List who holds a role in the project
+            tags:
+                - Projects
+        put:
+            operationId: set-project-member
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SetProjectMemberBody'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ProjectMember'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Give a person a role in the project, or change the one they hold
+            tags:
+                - Projects
+        delete:
+            operationId: remove-project-member
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: The person's ID
+                  in: query
+                  name: userId
+                  required: true
+                  schema:
+                    description: The person's ID
+                    type: string
+            responses:
+                204:
+                    description: No Content
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Remove a person from the project
+            tags:
+                - Projects
+    /whoami:
+        get:
+            operationId: get-who-am-i
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/WhoAmI'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Who this server takes the caller to be, with the ID a project admin adds them by
+            tags:
+                - Server
     /projects/{projectId}/skills-sources:
         get:
             operationId: list-project-skills-sources

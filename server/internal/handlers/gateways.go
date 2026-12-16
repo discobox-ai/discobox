@@ -11,6 +11,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/services"
 )
 
 func (h *Handler) ListProjectGateways(ctx context.Context, params serverapi.ListProjectGatewaysParams) (serverapi.ListProjectGatewaysRes, error) {
@@ -20,7 +21,7 @@ func (h *Handler) ListProjectGateways(ctx context.Context, params serverapi.List
 	}
 	body := apimodel.ListProjectGatewaysBody{Gateways: make([]apimodel.ProjectGateway, 0, len(gateways))}
 	for _, gw := range gateways {
-		body.Gateways = append(body.Gateways, projectGatewayToAPI(gw))
+		body.Gateways = append(body.Gateways, projectGatewayToAPI(ctx, gw))
 	}
 	return &body, nil
 }
@@ -30,7 +31,7 @@ func (h *Handler) GetProjectGateway(ctx context.Context, params serverapi.GetPro
 	if err != nil {
 		return apiError(err), nil
 	}
-	body := projectGatewayToAPI(*gw)
+	body := projectGatewayToAPI(ctx, *gw)
 	return &body, nil
 }
 
@@ -47,7 +48,7 @@ func (h *Handler) PutProjectGateway(ctx context.Context, req *apimodel.PutProjec
 	if err != nil {
 		return apiError(err), nil
 	}
-	body := projectGatewayToAPI(*gw)
+	body := projectGatewayToAPI(ctx, *gw)
 	return &body, nil
 }
 
@@ -77,7 +78,9 @@ func (h *Handler) ResolveGatewayHeaders(ctx context.Context, req *apimodel.Resol
 	return &apimodel.ResolveGatewayHeadersResponse{Values: values}, nil
 }
 
-func projectGatewayToAPI(gw model.ProjectGateway) apimodel.ProjectGateway {
+// projectGatewayToAPI is gw as the caller may read it.
+func projectGatewayToAPI(ctx context.Context, gw model.ProjectGateway) apimodel.ProjectGateway {
+	services.RedactGateway(ctx, &gw)
 	out := apimodel.ProjectGateway{
 		Name:      gw.Name,
 		ProjectId: gw.ProjectID,

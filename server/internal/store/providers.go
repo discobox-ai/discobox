@@ -28,6 +28,21 @@ func (s *Store) ListSandboxProviderInstances(ctx context.Context, projectID stri
 	return providers, err
 }
 
+// ListDefaultSandboxProviderInstances is every instance, in any project, the
+// operator marked for each project a person creates, disabled ones left out.
+func (s *Store) ListDefaultSandboxProviderInstances(ctx context.Context) ([]model.SandboxProviderInstance, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var providers []model.SandboxProviderInstance
+	err = read.
+		Where("default_for_new_projects = ? AND disabled = ?", true, false).
+		Order("created_at ASC").
+		Find(&providers).Error
+	return providers, err
+}
+
 // SandboxProviderInstanceVersion is which version of a provider instance a
 // row holds: enough to tell whether a provider built from it is current,
 // without reading its config.

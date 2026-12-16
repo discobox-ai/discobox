@@ -8,6 +8,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandboxagentclient"
@@ -47,11 +48,17 @@ func (b SandboxBoxes) List(ctx context.Context, projectID string) ([]Box, error)
 	if err != nil {
 		return nil, err
 	}
+	// Below project_admin a person reaches only their own discoboxes, so
+	// only those are listed (ADR 26-12-14-049 §2).
+	principal, _ := auth.PrincipalFromContext(ctx)
 	boxes := make([]Box, 0, len(sandboxes))
 	for i := range sandboxes {
 		box := &sandboxes[i]
 		if box.DesiredState == model.DesiredStateArchived || box.DesiredState == model.DesiredStateDeleted ||
 			box.State == model.SandboxStateArchived || box.State == model.SandboxStateDeleted {
+			continue
+		}
+		if principal.Lacks(model.ProjectRoleAdmin) && box.CreatedByUserID != principal.UserID {
 			continue
 		}
 		boxes = append(boxes, Box{ID: box.ID, Label: box.ListedName()})

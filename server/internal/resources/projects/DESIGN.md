@@ -4,15 +4,17 @@
 membership boundary every other resource is scoped to, and the default-project
 flag the `default` alias resolves.
 
-- `/projects` admits any authenticated principal. Listing is scoped to the
-  caller's memberships when the `internal/auth` principal is a user; a non-user
-  principal lists every project, and so does a person discobot asserted,
-  whose memberships are discobot's to know (ADR 26-10-07-005 §2).
-- Create and set-default require a user principal, checked in the service. The
-  creating user becomes the project's owner and only member. Every
-  `/projects/{id}` route (get, update, delete, set-default) reaches this
-  package already gated by `auth.ProjectAuthorizer`, which requires a user
-  member and resolves `default` to that user's default project.
+- `/projects` admits any authenticated principal. A person lists the projects
+  they hold a role in. The operator, a non-user principal, and a person
+  discobot asserted list every project (ADR 26-10-07-005 §2).
+- Create requires the operator or a person, and set-default the operator,
+  checked in the service. The creator owns the project and is its first
+  `project_admin`. Every `/projects/{id}` route reaches this package already
+  authorized: `auth.PersonAuthorizer` holds a person to their role, and
+  `auth.ProjectAuthorizer` admits the operator and resolves `default` to the
+  operator's default project. People are refused that alias.
+- The default flag moves only to a project the operator is a member of, because
+  the server finds its default project through that membership.
 - A person discobot asserted (ADR 26-10-07-005 §2) is a member of what
   discobot says, so none of this writes or reads a member row for them: they
   own a project they create without becoming its member, the authorizer
@@ -55,12 +57,34 @@ flag the `default` alias resolves.
   `InitializeDefaults`, which is startup policy: it also owns the one-time
   provider/pool installation gated on `server_state`.
 
+## Members (`members.go`)
+
+A `project_admin` adds, changes, and removes members by ID
+([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)
+§4). A new member's ID is a person's, or the caller's own. The store keeps at
+least one `project_admin` and keeps the operator in the default project, both
+checked in one transaction that locks the project row. After a change the
+service asks for a re-check of held requests and marks the proxy policy of the
+project's sandboxes, because a person in a project changes which addresses its
+pools reach.
+
+## Default providers
+
+A project a person creates gets a copy of each provider instance the operator
+marked `defaultForNewProjects`, and each copy is recorded as `CopiedDefault`.
+A default that cannot be copied is skipped, and the create response names it in its warnings. A
+person who copies a project needs `project_admin` in the source and gets its
+harnesses and their bound secrets, not its providers or pools. Addresses and
+images in what they copy count as set by a person.
+
 ## Copying (`copy.go`)
 
 Creation seeds the built-in harnesses into every project, then optionally
-copies providers, pools, and harnesses from a source project the
-caller is a member of (for a person discobot asserted, the project their
-assertion names, and only that one). See
+copies from a source project. The operator copies providers, pools, and
+harnesses from any project. A person copies only harnesses, with their bound
+secrets, from a project they are `project_admin` of; their providers come from
+the operator's [defaults](#default-providers). A person discobot asserted
+copies from the project their assertion names, and only that one. See
 [ADR 0023](../../../../docs/adr/0023-projects-are-created-by-copy-and-deleted-only-when-empty.md)
 for what is copied and why.
 

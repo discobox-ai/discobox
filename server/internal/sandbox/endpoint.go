@@ -5,10 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/hostscope"
+	"github.com/discobox-ai/discobox/pkg/publicaddr"
 )
 
 // EndpointPolicy is where a provider's Privileged endpoints may point: the
@@ -53,7 +57,7 @@ func (p EndpointPolicy) CheckEndpoint(ctx context.Context, value string, carried
 	if err != nil {
 		return fmt.Errorf("%w: %q: %w", ErrEndpointRefused, value, err)
 	}
-	if carried || p.allows(host, port) {
+	if carried || publicaddr.Listed(p.Allowed, host, port) {
 		return nil
 	}
 	addrs, err := p.resolve(ctx, host)
@@ -61,7 +65,7 @@ func (p EndpointPolicy) CheckEndpoint(ctx context.Context, value string, carried
 		return fmt.Errorf("%w: %q: %w", ErrEndpointRefused, value, err)
 	}
 	for _, addr := range addrs {
-		if !PublicAddr(addr) {
+		if !publicaddr.Is(addr) {
 			return fmt.Errorf("%w: %q reaches %s, which is not a public address; the server's operator may allow it (providerEndpoints)", ErrEndpointRefused, value, addr)
 		}
 	}
@@ -74,8 +78,8 @@ func (p EndpointPolicy) CheckEndpoint(ctx context.Context, value string, carried
 // a name that resolves elsewhere between the check and the dial reaches
 // nothing. Where Proxy names a proxy for it, the connection goes through the
 // proxy by name, which the proxy resolves: what an operator's proxy reaches
-// is its policy, not the server's. Only a literal non-public address is
-// refused there.
+// is its policy, not the server's. Only a non-public address written as one,
+// in any spelling, localhost, and no host at all are refused there.
 func (p EndpointPolicy) Dial(carried []string, next func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	if next == nil {
 		var d net.Dialer
@@ -86,7 +90,7 @@ func (p EndpointPolicy) Dial(carried []string, next func(ctx context.Context, ne
 		if err != nil {
 			return nil, fmt.Errorf("%w: dial %q: %w", ErrEndpointRefused, addr, err)
 		}
-		allowed := p.allows(host, port) || slices.ContainsFunc(carried, func(value string) bool {
+		allowed := publicaddr.Listed(p.Allowed, host, port) || slices.ContainsFunc(carried, func(value string) bool {
 			h, pt, ok := carriedHostPort(value)
 			return ok && strings.EqualFold(h, host) && pt == port
 		})
@@ -101,9 +105,9 @@ func (p EndpointPolicy) Dial(carried []string, next func(ctx context.Context, ne
 			if proxyURL != nil {
 				// The proxy resolves the name, and what it lets the server
 				// reach is the operator's policy to enforce, not this one's:
-				// the name goes to it as named. Only an address given
-				// literally, which no one resolves, is checked here.
-				if literal, err := netip.ParseAddr(host); err == nil && !PublicAddr(literal) {
+				// the name goes to it as named. Only what no one has to
+				// resolve is checked here.
+				if ownOrPrivate(host) {
 					return nil, fmt.Errorf("%w: dial %q, which is not a public address", ErrEndpointRefused, addr)
 				}
 				return dialProxy(ctx, proxyURL, addr, next)
@@ -114,7 +118,7 @@ func (p EndpointPolicy) Dial(carried []string, next func(ctx context.Context, ne
 			return nil, fmt.Errorf("%w: dial %q: %w", ErrEndpointRefused, addr, err)
 		}
 		for _, a := range addrs {
-			if !PublicAddr(a) {
+			if !publicaddr.Is(a) {
 				return nil, fmt.Errorf("%w: dial %q reaches %s, which is not a public address", ErrEndpointRefused, addr, a)
 			}
 		}
@@ -132,6 +136,17 @@ func (p EndpointPolicy) Dial(carried []string, next func(ctx context.Context, ne
 	}
 }
 
+// ownOrPrivate reports whether host says by itself that it is not a public
+// destination: empty, localhost, or a non-public address in any spelling a
+// proxy's resolver reads as one (hostscope.Normalize).
+func ownOrPrivate(host string) bool {
+	name := hostscope.Normalize(host)
+	if literal, err := netip.ParseAddr(name); err == nil {
+		return !publicaddr.Is(literal)
+	}
+	return name == "" || name == "localhost" || strings.HasSuffix(name, ".localhost")
+}
+
 // dialVia dials addr as named: through the proxy Proxy names for it, or
 // straight.
 func (p EndpointPolicy) dialVia(ctx context.Context, network, addr string, next func(ctx context.Context, network, addr string) (net.Conn, error)) (net.Conn, error) {
@@ -145,23 +160,6 @@ func (p EndpointPolicy) dialVia(ctx context.Context, network, addr string, next 
 		}
 	}
 	return next(ctx, network, addr)
-}
-
-// allows reports whether the operator's list names host, or host:port.
-func (p EndpointPolicy) allows(host, port string) bool {
-	for _, entry := range p.Allowed {
-		entry = strings.TrimSpace(entry)
-		if h, pt, err := net.SplitHostPort(entry); err == nil {
-			if strings.EqualFold(h, host) && pt == port {
-				return true
-			}
-			continue
-		}
-		if strings.EqualFold(strings.Trim(entry, "[]"), host) {
-			return true
-		}
-	}
-	return false
 }
 
 func (p EndpointPolicy) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -183,16 +181,6 @@ func (p EndpointPolicy) resolve(ctx context.Context, host string) ([]netip.Addr,
 		addrs[i] = addrs[i].Unmap()
 	}
 	return addrs, nil
-}
-
-// cgnat is shared address space (RFC 6598), private to a carrier's network.
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
-
-// PublicAddr reports whether addr is a public unicast address: not loopback,
-// private, link-local, shared (CGNAT), unspecified or multicast.
-func PublicAddr(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate() && !cgnat.Contains(addr)
 }
 
 // carriedHostPort is a carried endpoint's host and port, whatever its
@@ -238,4 +226,37 @@ func endpointHostPort(value string) (host, port string, err error) {
 		port = "443"
 	}
 	return u.Hostname(), port, nil
+}
+
+// Transport is an HTTP transport that dials only what the policy lets the
+// server reach on a person's word: a redirect, a token endpoint, and a blob
+// address are each checked as the first address is (ADR 26-12-14-049 §5).
+func (p EndpointPolicy) Transport() *http.Transport {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	}
+	// Dial goes through the policy's proxy itself.
+	transport.Proxy = nil
+	transport.DialContext = p.Dial(nil, nil)
+	return transport
+}
+
+// CheckAddress refuses a HOST:PORT that is, or resolves to, an address that
+// is not public, unless the operator allows it. It is what a write is held to
+// for an address a person gives that the server does not dial itself.
+func (p EndpointPolicy) CheckAddress(ctx context.Context, host, port string) error {
+	if publicaddr.Listed(p.Allowed, host, port) {
+		return nil
+	}
+	addrs, err := p.resolve(ctx, host)
+	if err != nil {
+		return fmt.Errorf("%w: %q: %w", ErrEndpointRefused, host, err)
+	}
+	for _, addr := range addrs {
+		if !publicaddr.Is(addr) {
+			return fmt.Errorf("%w: %q reaches %s, which is not a public address; the server's operator may allow it (providerEndpoints)", ErrEndpointRefused, host, addr)
+		}
+	}
+	return nil
 }

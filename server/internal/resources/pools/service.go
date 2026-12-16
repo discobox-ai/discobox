@@ -40,7 +40,8 @@ type SandboxDelivery interface {
 	MarkProxyPolicyChangedTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID, harnessConfigID string) error
 	MarkPoolSentinelsTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID string) error
 	// MarkPoolProxyPolicyTx re-delivers the proxy policy of the pool's
-	// sandboxes when what its agent takes of it changed (usage routes).
+	// sandboxes when what its agent takes of it changed (usage routes,
+	// destination rules).
 	MarkPoolProxyPolicyTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID string) error
 	// MarkPoolDueWakesTx marks the power reconcile of the pool's sandboxes
 	// whose scheduled wake is due, when the pool's report turns it from one
@@ -50,15 +51,17 @@ type SandboxDelivery interface {
 }
 
 type Service struct {
-	store           *store.Store
+	store *store.Store
+	// endpoints is where a proxy a person names may point.
+	endpoints       sandbox.EndpointPolicy
 	providers       *sandbox.ProviderManager
 	pools           *ControlPlane
 	sandboxReporter SandboxStateReporter
 	sandboxes       SandboxDelivery
 }
 
-func NewService(appStore *store.Store, providerManager *sandbox.ProviderManager, controlPlane *ControlPlane, sandboxes SandboxDelivery) *Service {
-	return &Service{store: appStore, providers: providerManager, pools: controlPlane, sandboxes: sandboxes}
+func NewService(appStore *store.Store, providerManager *sandbox.ProviderManager, controlPlane *ControlPlane, sandboxes SandboxDelivery, endpoints sandbox.EndpointPolicy) *Service {
+	return &Service{store: appStore, endpoints: endpoints, providers: providerManager, pools: controlPlane, sandboxes: sandboxes}
 }
 
 func (s *Service) ListPools(ctx context.Context, projectID string) ([]model.Pool, error) {
@@ -93,6 +96,9 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 	if name == "" {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "pool name is required")
 	}
+	if err := services.CheckName("pool", name); err != nil {
+		return nil, err
+	}
 	providerInstanceID := strings.TrimSpace(input.ProviderInstanceId)
 	if providerInstanceID == "" {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "pool provider instance is required")
@@ -120,6 +126,11 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 	if err != nil {
 		return nil, err
 	}
+	if input.Profiling.Or(false) {
+		if err := refuseProfiling(ctx); err != nil {
+			return nil, err
+		}
+	}
 	pool := &model.Pool{
 		ProjectID: projectID,
 		PoolManifest: model.PoolManifest{
@@ -142,13 +153,17 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 	}
 	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		if value, ok := input.Proxy.Get(); ok {
-			intent, err := proxyWrite(value, nil)
+			if err := s.checkPersonProxy(ctx, value); err != nil {
+				return err
+			}
+			intent, err := proxyWrite(value, nil, model.PersonWrite(ctx))
 			if err != nil {
 				return apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 			}
 			if err := txStore.SetPoolProxy(ctx, pool, intent); err != nil {
 				return err
 			}
+			pool.PersonSetProxy = model.PersonWrite(ctx)
 		}
 		if err := txStore.CreatePool(ctx, pool); err != nil {
 			return err
@@ -249,6 +264,9 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 		if name == "" {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "pool name is required")
 		}
+		if err := services.CheckName("pool", strings.TrimSpace(name)); err != nil {
+			return nil, err
+		}
 		pool.Name = name
 	}
 	if value, ok := input.CpuVcpus.Get(); ok {
@@ -280,9 +298,15 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 	// proxy restart with it; the mediator takes it at its next start (ADR
 	// 26-11-24-418 §2).
 	if value, ok := input.Profiling.Get(); ok {
+		if value != pool.Profiling {
+			if err := refuseProfiling(ctx); err != nil {
+				return nil, err
+			}
+		}
 		pool.Profiling = value
 	}
 	egressChanged := false
+	personProxy := pool.PersonSetProxy
 	if level, ok := input.Egress.Get(); ok {
 		if pool.Egress, err = services.EgressPolicyToModel(level); err != nil {
 			return nil, err
@@ -301,7 +325,10 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 			}
 			var intent *pooloutbound.Intent
 			if value, ok := input.Proxy.Get(); ok {
-				intent, err = proxyWrite(value, old)
+				if err := s.checkPersonProxy(ctx, value); err != nil {
+					return err
+				}
+				intent, err = proxyWrite(value, old, model.PersonWrite(ctx))
 				if err != nil {
 					return apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 				}
@@ -310,6 +337,7 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 				return err
 			}
 			pool.ProxyBootstrap = false
+			pool.PersonSetProxy = intent != nil && model.PersonWrite(ctx)
 			if !reflect.DeepEqual(old, intent) && s.pools != nil && s.pools.engine != nil {
 				previous := current.Generation
 				current.IncrementGeneration()
@@ -324,6 +352,7 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 			}
 			pool.ProxyIntent = current.ProxyIntent
 			pool.ProxyBootstrap = current.ProxyBootstrap
+			pool.PersonSetProxy = current.PersonSetProxy
 		}
 		if err := txStore.UpdatePool(ctx, pool); err != nil {
 			return err
@@ -336,7 +365,9 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 				return err
 			}
 		}
-		if !egressChanged {
+		// A proxy that became a person's, or stopped being one, changes what
+		// the pool proxy checks (ADR 26-12-14-049 §6).
+		if !egressChanged && personProxy == pool.PersonSetProxy {
 			return nil
 		}
 		return s.sandboxes.MarkProxyPolicyChangedTx(ctx, txStore, txDB, projectID, pool.ID, "")

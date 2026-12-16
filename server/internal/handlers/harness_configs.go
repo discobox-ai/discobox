@@ -39,6 +39,9 @@ func (h *Handler) ListHarnessConfigs(ctx context.Context, params serverapi.ListH
 	if err != nil {
 		return apiError(err), nil
 	}
+	for i := range configs {
+		configs[i] = *services.HarnessConfigFor(ctx, &configs[i])
+	}
 	body, err := services.Convert[apimodel.ListHarnessConfigsBody](struct {
 		HarnessConfigs any `json:"harnessConfigs"`
 	}{HarnessConfigs: configs})
@@ -65,7 +68,7 @@ func (h *Handler) GetHarnessConfig(ctx context.Context, params serverapi.GetHarn
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.HarnessConfig](config)
+	body, err := services.Convert[apimodel.HarnessConfig](services.HarnessConfigFor(ctx, config))
 	if err != nil {
 		return nil, err
 	}

@@ -158,6 +158,14 @@ func (m *ProviderManager) SetEndpointPolicy(policy EndpointPolicy) {
 	m.endpoints = policy
 }
 
+// RunsOnServerHost reports whether pools on a provider of providerType run on
+// the machine the server runs on, so that their network is the server's. A
+// type nothing defines is taken to, which is the restricted side.
+func (m *ProviderManager) RunsOnServerHost(providerType string) bool {
+	definition, ok := m.GetProviderDefinition(providerType)
+	return !ok || definition.RunsOnServerHost
+}
+
 // EndpointPolicy is where providers' Privileged endpoints may point.
 func (m *ProviderManager) EndpointPolicy() EndpointPolicy {
 	m.mu.RLock()

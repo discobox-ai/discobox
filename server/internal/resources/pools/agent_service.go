@@ -123,6 +123,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			WakeStarts:          input.WakeStarts.Or(false),
 			SecretMetadata:      input.SecretMetadata.Or(false),
 			UsageRoutes:         input.UsageRoutes.Or(false),
+			DestinationRules:    input.DestinationRules.Or(false),
 		}, input.Ready, input.Schedulable, healthConditions(input.HealthConditions), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
 			return err
@@ -139,7 +140,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 		// An agent that now takes usage routes is sent each sandbox's with
 		// its proxy policy, so the boxes it already hosts are counted too
 		// (ADR 26-12-01-953 §3).
-		if before.UsageRoutes != pool.UsageRoutes {
+		if before.UsageRoutes != pool.UsageRoutes || before.DestinationRules != pool.DestinationRules {
 			if err := s.sandboxes.MarkPoolProxyPolicyTx(ctx, txStore, txDB, pool.ProjectID, pool.ID); err != nil {
 				return err
 			}

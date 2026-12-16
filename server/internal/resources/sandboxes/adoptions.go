@@ -67,7 +67,7 @@ func (s *Service) GetAdoptionRequest(ctx context.Context, projectID, requestID s
 // ApproveAdoptionRequest answers a request yes. Only a person may.
 func (s *Service) ApproveAdoptionRequest(ctx context.Context, projectID, requestID string) (*model.AdoptionRequest, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.Type != auth.PrincipalTypeUser {
+	if !ok || !principal.Person() || principal.Lacks(model.ProjectRoleAdmin) {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
 	}
 	var result *model.AdoptionRequest
@@ -86,7 +86,7 @@ func (s *Service) ApproveAdoptionRequest(ctx context.Context, projectID, request
 // box that asked, if any (ADR 26-12-04-993). Only a person may.
 func (s *Service) DenyAdoptionRequest(ctx context.Context, projectID, requestID, message string) (*model.AdoptionRequest, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.Type != auth.PrincipalTypeUser {
+	if !ok || !principal.Person() || principal.Lacks(model.ProjectRoleAdmin) {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
 	}
 	message, err := services.DenialMessage(message)

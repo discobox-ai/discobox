@@ -1282,10 +1282,10 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	if cfg, ok := sb.HarnessConfig.Get(); ok {
 		row.Harness = cfg.Slug
 		if row.Harness == "" {
-			row.Harness = cfg.Name
+			row.Harness = terminalSafe(cfg.Name)
 		}
 		row.HarnessID = cfg.ID
-		row.HarnessName = strings.TrimSpace(cfg.Name)
+		row.HarnessName = terminalSafe(strings.TrimSpace(cfg.Name))
 	}
 	if upgrade, ok := sb.Runtime.Upgrade.Get(); ok {
 		row.Upgrade = upgrade.Available

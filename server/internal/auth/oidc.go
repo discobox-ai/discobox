@@ -38,7 +38,12 @@ var oidcHTTP = &http.Client{
 
 type OIDCAuthenticator struct {
 	Store *store.Store
-	keys  sync.Map // issuer record ID to *oidcKeys
+	// People accepts a people issuer's tokens. It is off where authRequired
+	// is: the default user answers a request that leaves its token out, so a
+	// person would be the operator by leaving theirs out (ADR 26-12-14-049
+	// §1). Set before the authenticator serves.
+	People bool
+	keys   sync.Map // issuer record ID to *oidcKeys
 }
 
 type oidcKeys struct {
@@ -111,6 +116,17 @@ func (a *OIDCAuthenticator) authenticate(ctx context.Context, raw string) (Princ
 	var verified map[string]json.RawMessage
 	if err := a.verify(ctx, issuer, token, &verified); err != nil {
 		return Principal{}, err
+	}
+	if issuer.People() {
+		// Nothing else in the token is checked: who may use the server is the
+		// identity provider's to decide (ADR 26-12-14-049 §1).
+		if !a.People {
+			return Principal{}, errors.New("people are accepted only while authRequired is on")
+		}
+		return Principal{
+			Type: PrincipalTypePerson, Issuer: issuer.URL,
+			UserID: PersonUserID(issuer.URL, claims.Subject),
+		}, nil
 	}
 	rules, err := a.Store.ListOIDCRules(ctx, issuer.ID)
 	if err != nil {

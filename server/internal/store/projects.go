@@ -80,8 +80,8 @@ func (s *Store) CreateProjectMemberIfNotExists(ctx context.Context, member *mode
 	} else if !errors.Is(mapNotFound(err), ErrNotFound) {
 		return nil, err
 	}
-	if member.Role == "" {
-		member.Role = "member"
+	if model.NormalizeProjectRole(member.Role) == "" {
+		return nil, fmt.Errorf("project member %s of %s names no known role", member.UserID, member.ProjectID)
 	}
 	if err := write.Create(member).Error; err != nil {
 		return nil, err
@@ -254,18 +254,4 @@ func (s *Store) DeleteProject(ctx context.Context, projectID string) error {
 		}
 		return tx.Delete(project).Error
 	})
-}
-
-func (s *Store) IsProjectMember(ctx context.Context, projectID, userID string) (bool, error) {
-	read, err := s.getRead(ctx)
-	if err != nil {
-		return false, err
-	}
-	var count int64
-	if err := read.Model(&model.ProjectMember{}).
-		Where("project_id = ? AND user_id = ?", projectID, userID).
-		Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
 }

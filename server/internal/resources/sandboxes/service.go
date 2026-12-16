@@ -175,6 +175,14 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 	if principal, _ := auth.PrincipalFromContext(ctx); principal.Type == auth.PrincipalTypeWorkload && (len(input.Bindings) > 0 || len(config.Secrets) > 0 || input.DiscoboxApi.Set) {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "a workload cannot set sandbox secrets, bindings or DiscoboxAPI")
 	}
+	if err := refuseMoreAccess(ctx,
+		accessAsked{"secrets", len(config.Secrets) > 0},
+		accessAsked{"secret bindings", len(input.Bindings) > 0},
+		accessAsked{"discobox API access", input.DiscoboxApi.Or(false)},
+		accessAsked{"egress level and passthrough", config.Egress.Set},
+	); err != nil {
+		return nil, err
+	}
 	// The name, description and tags the sandbox is created with are its meta
 	// file's first content, so they are checked as a meta change is, the name
 	// normalized as a change's is, before anything is created (ADR 0136,
@@ -290,6 +298,7 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 	if err := resolveSourceDelivery(sandboxID, source, sourceCodeReferences, origin); err != nil {
 		return nil, err
 	}
+	ownSourceCaches(ctx, userID, source, sourceCodeReferences)
 	git := services.SandboxGitToModel(config.Git)
 	skills, err := services.SandboxSkillsToModel(config.Skills)
 	if err != nil {
@@ -491,6 +500,9 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		row := *sandbox
 		created, err := s.createSandboxIntent(ctx, &row, inlineSecrets, inline, prepared, followed)
 		if !errors.Is(err, store.ErrSandboxNameTaken) {
+			if err == nil {
+				err = s.warnRawWithheld(ctx, created)
+			}
 			return created, err
 		}
 		if named {
@@ -505,6 +517,27 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 			return nil, fmt.Errorf("draw sandbox name: %w", err)
 		}
 	}
+}
+
+// warnRawWithheld says which of a new discobox's secrets it starts without
+// because its creator, or one leading it, is not the project's admin and the
+// secret is delivered as the value itself (ADR 26-12-14-049 §3). The handover
+// is what refuses it; this is how whoever made it hears.
+func (s *Service) warnRawWithheld(ctx context.Context, created *model.Sandbox) error {
+	may, err := s.store.WithPrimaryRead().MayHoldRawValue(ctx, created)
+	if err != nil || may {
+		return err
+	}
+	assignments, err := s.store.WithPrimaryRead().ListSandboxSecrets(ctx, created.ProjectID, created.ID)
+	if err != nil {
+		return err
+	}
+	for _, assignment := range assignments {
+		if assignment.Raw != "" {
+			created.Warnings = append(created.Warnings, assignment.EnvName+" is left out: a discobox of a project member is never given a secret's value itself")
+		}
+	}
+	return nil
 }
 
 // sandboxNameTaken is the 409 a create or an update naming a handle another
@@ -649,6 +682,9 @@ func (s *Service) AcquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 			return nil, nil, err
 		}
 	}
+	if err := s.refuseAnothers(ctx, projectID, sandboxID); err != nil {
+		return nil, nil, err
+	}
 	lease, sb, err := s.acquireForUse(ctx, projectID, sandboxID, scopes, use)
 	if err != nil {
 		return lease, sb, err
@@ -787,6 +823,14 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 		}
 		return nil
 	}
+	if ok && principal.Type == auth.PrincipalTypePerson {
+		// A person holds no scopes either: reaching into a discobox takes
+		// project_member, and which discoboxes is checked beside this.
+		if principal.Lacks(model.ProjectRoleMember) {
+			return apperrors.NewStatusError(http.StatusForbidden, "reaching into a discobox takes project_member")
+		}
+		return nil
+	}
 	if !ok || principal.Type != auth.PrincipalTypeUser || principal.UserID == "" {
 		return apperrors.NewStatusError(http.StatusForbidden, "user access required")
 	}
@@ -829,6 +873,13 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 		if err := s.refuseSandboxRoleUpdate(ctx, principal.SandboxID, sandbox, input); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := refuseMoreAccess(ctx,
+		accessAsked{"discobox API access", input.DiscoboxApi.Set},
+		accessAsked{"egress level and passthrough", input.Config.Value.Egress.Set},
+	); err != nil {
+		return nil, err
 	}
 
 	var change *model.SandboxHarnessChange

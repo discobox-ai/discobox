@@ -302,13 +302,16 @@
 
 # Never serve the default user, who holds every scope, on any listener.
 # Every request must then authenticate: a discobot assertion, an enrolled
-# iroh peer, an OIDC workload bearer, or a pool agent's or sandbox's own
-# credential. CLI requests over local IPC or HTTP require a bearer or
-# other accepted credential. SSH is reachable only over iroh. Health, the
-# API spec, and docs still answer. An enrolled iroh peer authenticates as
-# the operator's own client, so the CLI still reaches the server over
-# iroh. Requires a trusted OIDC issuer, discobotPublicKey, or an iroh
-# endpoint in listen. A workload bearer reaches its fixed project role.
+# iroh peer, an OIDC workload or person bearer, or a pool agent's or
+# sandbox's own credential. CLI requests over local IPC or HTTP require a
+# bearer or other accepted credential. SSH is reachable only over iroh.
+# Health, the API spec, and docs still answer. An enrolled iroh peer
+# authenticates as the operator's own client, so the CLI still reaches
+# the server over iroh. Requires a trusted workload issuer,
+# discobotPublicKey, or an iroh endpoint in listen. A workload bearer
+# reaches its fixed project role, and a person reaches the projects they
+# hold a role in. A people issuer requires this setting and an iroh
+# endpoint.
 # Environment: DISCOBOX_AUTH_REQUIRED
 #authRequired: false
 
@@ -397,8 +400,9 @@
 # Endpoints a provider may send its key to beyond public https hosts,
 # private ones included: each a HOST (every port) or HOST:PORT. A
 # provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise
-# name only a public host over TLS. The environment variable takes a
-# comma-separated list.
+# name only a public host over TLS. It also lists the private addresses
+# that what signed-in people set, and their discoboxes on this machine,
+# may reach. The environment variable takes a comma-separated list.
 # Example: providerEndpoints: [boxd.internal.example.com, 10.0.0.5:9443]
 # Environment: DISCOBOX_PROVIDER_ENDPOINTS
 #providerEndpoints:

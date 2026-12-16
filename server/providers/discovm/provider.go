@@ -396,6 +396,11 @@ func Definition(name string) sandbox.ProviderDefinition {
 		Description:  def.Description,
 		ConfigFields: append(fields, poolruntime.PoolPolicyConfigFields()...),
 		SizeFields:   sizeFields(def, local),
+		// A local driver's pools are on this server's machine, as hcs's
+		// Hyper-V machines are. A remote one makes every machine with the
+		// provider's one account.
+		RunsOnServerHost: local || name == "hcs",
+		SharedAccount:    !local && name != "hcs",
 	}
 }
 

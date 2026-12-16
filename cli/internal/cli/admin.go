@@ -29,6 +29,7 @@ func (a *App) newAdminCommand() *cobra.Command {
 	cmd.AddCommand(a.newConsoleGuardCommand())
 	cmd.AddCommand(a.newPeerCommand(), a.newOIDCCommand())
 	cmd.AddCommand(a.newIDCommand())
+	cmd.AddCommand(a.newWhoAmICommand())
 	cmd.AddCommand(a.newUninstallCommand())
 	return cmd
 }

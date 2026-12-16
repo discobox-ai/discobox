@@ -68,7 +68,7 @@ func newSizeFixture(t *testing.T) *Service {
 			return nil, errors.New("not built in this test")
 		})
 	}
-	return NewService(appStore, manager, nil, &recordedDelivery{})
+	return NewService(appStore, manager, nil, &recordedDelivery{}, sandbox.EndpointPolicy{})
 }
 
 func requireBadRequest(t *testing.T, err error, mentions ...string) {

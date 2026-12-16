@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -30,7 +31,12 @@ type Principal struct {
 	// IrohPeer is the enrolled iroh identity a user principal was
 	// authenticated by (IrohPeerAuthenticator), when it was. Empty otherwise.
 	IrohPeer string
-	Scopes   []string
+	// ProjectRole is the role a person holds in the project the request is
+	// for (ADR 26-12-14-049 §2), and for a sandbox a person created, the role
+	// that person holds in its project. Set by authorization, not
+	// authentication; empty for everyone else.
+	ProjectRole string
+	Scopes      []string
 	// Expires is when the credential the principal was authenticated by
 	// stops vouching for it: a discobot assertion's expiry. Zero for one that
 	// does not expire, or is checked again per request by its own means. What
@@ -75,6 +81,11 @@ const (
 	// PrincipalTypeSandbox is a sandbox's own call, forwarded by the pool that
 	// hosts it. It holds the sandbox role and nothing else.
 	PrincipalTypeSandbox = "sandbox"
+	// PrincipalTypePerson is someone a people issuer's token names, held to
+	// their role in each project (ADR 26-12-14-049 §1). It is a type of its
+	// own so that whatever asks for a user, which is the operator, refuses a
+	// person until it has been decided for them.
+	PrincipalTypePerson = "person"
 
 	ScopeAll = "*"
 )
@@ -89,6 +100,9 @@ func WithPrincipal(ctx context.Context, principal Principal) context.Context {
 	principal.Issuer = strings.TrimSpace(principal.Issuer)
 	principal.IrohPeer = strings.TrimSpace(principal.IrohPeer)
 	principal.Scopes = normalizeScopes(principal.Scopes)
+	if principal.HeldToRole() {
+		ctx = model.WithPersonWrite(ctx)
+	}
 	return context.WithValue(ctx, principalKey{}, principal)
 }
 
@@ -110,12 +124,53 @@ func UserID(ctx context.Context) (string, error) {
 	return principal.UserID, nil
 }
 
-// ActingUserID is the user a call acts as: a user's own ID, or for a sandbox
+// PersonUserPrefix starts every person's user ID, and nothing else's.
+const PersonUserPrefix = model.PersonUserPrefix
+
+// PersonUserID is the ID of the person an issuer's subject names.
+func PersonUserID(issuer, subject string) string {
+	return PersonUserPrefix + url.QueryEscape(issuer) + ":" + url.QueryEscape(subject)
+}
+
+// IsPersonID reports whether userID is a person's.
+func IsPersonID(userID string) bool { return model.IsPersonID(userID) }
+
+// Lacks reports whether the principal is a person, or a sandbox a person
+// created, holding less than need in the request's project. Everyone else is
+// held to rules of their own and lacks nothing here (ADR 26-12-14-049 §2).
+// A person with no role recorded on the principal lacks every role.
+func (p Principal) Lacks(need string) bool {
+	if !p.HeldToRole() {
+		return false
+	}
+	return !model.ProjectRoleAllows(p.ProjectRole, need)
+}
+
+// HeldToRole reports whether a project role bounds what the principal may do:
+// a person, or a sandbox a person created.
+func (p Principal) HeldToRole() bool {
+	return p.Type == PrincipalTypePerson || (p.Type == PrincipalTypeSandbox && IsPersonID(p.UserID))
+}
+
+// MayReadPrivate reports whether the principal may read what only a
+// sandbox's creator and a project's admins do: the values of its environment
+// variables, and its prompt (ADR 26-12-14-049 §2). creator is the sandbox's.
+func (p Principal) MayReadPrivate(creator string) bool {
+	return !p.Lacks(model.ProjectRoleAdmin) || (!p.Lacks(model.ProjectRoleMember) && creator == p.UserID)
+}
+
+// Person reports whether the principal is a person, or the operator: someone
+// who answers what only a human does.
+func (p Principal) Person() bool {
+	return (p.Type == PrincipalTypeUser || p.Type == PrincipalTypePerson) && p.UserID != ""
+}
+
+// ActingUserID is the user a call acts as: a user's or person's own ID, or for a sandbox
 // the user who created it. What a sandbox creates is created as that user
 // (ADR 0140 §4); the sandbox is recorded as the one that did it.
 func ActingUserID(ctx context.Context) (string, error) {
 	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.UserID == "" || (principal.Type != PrincipalTypeUser && principal.Type != PrincipalTypeSandbox && principal.Type != PrincipalTypeWorkload) {
+	if !ok || principal.UserID == "" || (principal.Type != PrincipalTypeUser && principal.Type != PrincipalTypeSandbox && principal.Type != PrincipalTypeWorkload && principal.Type != PrincipalTypePerson) {
 		return "", fmt.Errorf("authenticated user, sandbox or workload is required")
 	}
 	return principal.UserID, nil

@@ -6,6 +6,7 @@
 package model
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -267,6 +268,9 @@ type Project struct {
 	// first time it sees a discobox with changes to save, once per project across
 	// all client machines.
 	HarnessChangesExplained bool `gorm:"column:harness_changes_explained;not null;default:false" json:"harnessChangesExplained" doc:"Whether this project has already explained saving a discobox's harness changes"`
+	// Warnings is what a create's answer asks its caller to know, such as a
+	// default provider that could not be copied. It is not stored.
+	Warnings []string `gorm:"-" json:"warnings,omitempty"`
 	// Egress is the project's level of every one of its discoboxes' egress
 	// policy (ADR 26-10-01-032). The effective policy is merged whenever it is
 	// delivered, never stored, so a change here reaches each discobox by
@@ -296,11 +300,98 @@ func (p *Project) BeforeCreate(_ *gorm.DB) error {
 	return nil
 }
 
+// PersonUserPrefix starts every person's user ID, and nothing else's: it is
+// how a sandbox's creator is told from the operator, a workload or one of
+// discobot's people, since a sandbox records only the ID.
+const PersonUserPrefix = "person:"
+
+// IsPersonID reports whether userID is a person's.
+func IsPersonID(userID string) bool { return strings.HasPrefix(userID, PersonUserPrefix) }
+
+type personWriteKey struct{}
+
+// WithPersonWrite marks ctx as a request of a person's, or of a discobox one
+// created, so what it writes is recorded as theirs: an address or an image
+// recorded that way is reached only as the server reaches what a person gave
+// it, by a renewal or a fetch that has no caller to ask (ADR 26-12-14-049
+// §5).
+func WithPersonWrite(ctx context.Context) context.Context {
+	return context.WithValue(ctx, personWriteKey{}, true)
+}
+
+// AsServerWork marks ctx as the server's own work done while answering a
+// person's request, such as seeding a new project's built-in harnesses: what
+// it reads and writes is not what the person named.
+func AsServerWork(ctx context.Context) context.Context {
+	return context.WithValue(ctx, personWriteKey{}, false)
+}
+
+// PersonWrite reports whether ctx is a person's request.
+func PersonWrite(ctx context.Context) bool {
+	marked, _ := ctx.Value(personWriteKey{}).(bool)
+	return marked
+}
+
+// ServerLevel is what this build of the server can be relied on for, recorded
+// on its cluster lease. ServerLevelPeople applies every rule a signed-in
+// person is held to.
+const (
+	ServerLevelPeople = 1
+	ServerLevel       = ServerLevelPeople
+)
+
+// A person's role in a project (ADR 26-12-14-049 §2). Only people are held
+// to these: the operator counts as ProjectRoleAdmin everywhere, and workloads,
+// discobot's people and sandboxes keep rules of their own.
+const (
+	ProjectRoleView   = "project_view"
+	ProjectRoleMember = "project_member"
+	ProjectRoleAdmin  = "project_admin"
+)
+
+// NormalizeProjectRole is the role a stored value means. "owner" and "member"
+// are what releases before the roles wrote for a project's creator, who had
+// full access; an older server sharing the database still writes them during a
+// rolling upgrade (ADR 26-12-14-049 §8). Anything else it does not know,
+// the empty string included, is no role.
+func NormalizeProjectRole(role string) string {
+	switch role {
+	case ProjectRoleView, ProjectRoleMember, ProjectRoleAdmin:
+		return role
+	case "owner", "member":
+		return ProjectRoleAdmin
+	default:
+		return ""
+	}
+}
+
+// ProjectRoleAllows reports whether role grants what need grants. An unknown
+// role grants nothing, and an unknown need is granted to no one.
+func ProjectRoleAllows(role, need string) bool {
+	have, want := projectRoleRank(role), projectRoleRank(need)
+	return want > 0 && have >= want
+}
+
+func projectRoleRank(role string) int {
+	switch NormalizeProjectRole(role) {
+	case ProjectRoleView:
+		return 1
+	case ProjectRoleMember:
+		return 2
+	case ProjectRoleAdmin:
+		return 3
+	default:
+		return 0
+	}
+}
+
 // ProjectMember grants a user access to a project.
 type ProjectMember struct {
-	ProjectID string    `gorm:"column:project_id;primaryKey;type:text" json:"projectId" doc:"Project ID"`
-	UserID    string    `gorm:"column:user_id;primaryKey;type:text" json:"userId" doc:"User ID"`
-	Role      string    `gorm:"not null;type:text;default:'member'" json:"role" doc:"Project role"`
+	ProjectID string `gorm:"column:project_id;primaryKey;type:text" json:"projectId" doc:"Project ID"`
+	UserID    string `gorm:"column:user_id;primaryKey;type:text;index" json:"userId" doc:"User ID"`
+	// Role has no column default: a write that leaves it out must not make
+	// anyone an admin (ADR 26-12-14-049 §8).
+	Role      string    `gorm:"not null;type:text" json:"role" doc:"Project role" enum:"project_view,project_member,project_admin"`
 	CreatedAt time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
@@ -421,6 +512,11 @@ type HarnessConfig struct {
 	// bindings into it on every read (store.withBoundSecrets), so a client can
 	// tell a harness that runs with no credentials at all from one that has
 	// them without a request per harness.
+	// PersonSet records that a person set the bundle this config reads, which
+	// a later fetch has no caller to ask about (ADR 26-12-14-049 §5): it is
+	// never read from the server's daemon or pulled with its logins, and the
+	// registry is dialed only where a person's address may be.
+	PersonSet    bool      `gorm:"column:person_set;not null;default:false" json:"-"`
 	BoundSecrets int       `gorm:"column:bound_secrets;->;-:migration" json:"boundSecrets" doc:"How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out, until a sign-in made in one is saved."`
 	CreatedAt    time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt    time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
@@ -431,8 +527,10 @@ type HarnessConfig struct {
 
 // InheritBundle deliberately excludes all identity and personal state. Commands
 // are already resolved against the parent's convention (including shell).
+// Whether a person named the bundle goes with the bundle.
 func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Bundle, a.BundleDigest, a.ManifestDigest = parent.Bundle, parent.BundleDigest, parent.ManifestDigest
+	a.PersonSet = parent.PersonSet
 	a.RunCommand, a.RelaunchCommand = parent.RunCommand, parent.RelaunchCommand
 	a.Files, a.Secrets, a.Env = parent.Files, parent.Secrets, parent.Env
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
@@ -695,8 +793,11 @@ func SandboxOriginKey(origin *Origin, source *GitSource) string {
 // separated from everything the host reports back.
 type PoolManifest struct {
 	// ProxyIntent is sealed whole-object outbound intent; never serialized publicly.
-	ProxyIntent    []byte `gorm:"column:proxy_intent;type:bytea" json:"-"`
-	ProxyBootstrap bool   `gorm:"column:proxy_bootstrap;not null;default:false" json:"-"`
+	ProxyIntent []byte `gorm:"column:proxy_intent;type:bytea" json:"-"`
+	// PersonSetProxy records that a person set the outbound proxy above
+	// (ADR 26-12-14-049 §5).
+	PersonSetProxy bool `gorm:"column:person_set_proxy;not null;default:false" json:"-"`
+	ProxyBootstrap bool `gorm:"column:proxy_bootstrap;not null;default:false" json:"-"`
 
 	Name               string `gorm:"column:name;not null;type:text;uniqueIndex:idx_pool_project_name,priority:2" json:"name" doc:"Pool display name" maxLength:"200"`
 	ProviderInstanceID string `gorm:"column:provider_instance_id;not null;type:text;index" json:"providerInstanceId" doc:"Backing sandbox provider instance ID. Immutable after create."`
@@ -915,6 +1016,11 @@ type Pool struct {
 	// has not declared it is sent none: its decoder refuses a field it does
 	// not know.
 	UsageRoutes bool `gorm:"column:usage_routes;not null;default:false" json:"-"`
+	// DestinationRules is whether the pool's agent takes a limit on the
+	// addresses its proxy connects to (ADR 26-12-14-049 §6), declared on
+	// every status report. A pool whose agent has not declared it takes no
+	// sandbox that must be held to one.
+	DestinationRules bool `gorm:"column:destination_rules;not null;default:false" json:"-"`
 	// SentinelWebSocket is whether the pool's agent takes a sentinel route's
 	// WebSocket block and its proxy swaps a sentinel at the message places it
 	// names (ADR 26-11-06-442), declared on every status report. A pool whose
@@ -1434,9 +1540,11 @@ type Sandbox struct {
 	PendingHarnessChange   *SandboxHarnessChange `gorm:"type:text;serializer:json" json:"-"`
 	HarnessChangeError     string                `gorm:"type:text;not null;default:''" json:"-"`
 
-	ID              string `gorm:"primaryKey;type:text" json:"id" doc:"Stable sandbox ID"`
-	ProjectID       string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_sandbox_project_name,priority:1;index:idx_sandbox_project_created,priority:1;index:idx_sandbox_pool_wake,priority:1" json:"projectId" doc:"Project ID"`
-	CreatedByUserID string `gorm:"column:created_by_user_id;not null;type:text;index" json:"createdByUserId" doc:"Creating user ID"`
+	ID        string `gorm:"primaryKey;type:text" json:"id" doc:"Stable sandbox ID"`
+	ProjectID string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_sandbox_project_name,priority:1;index:idx_sandbox_project_created,priority:1;index:idx_sandbox_pool_wake,priority:1" json:"projectId" doc:"Project ID"`
+	// Warnings are what a create left out, on that create's answer alone.
+	Warnings        []string `gorm:"-" json:"warnings,omitempty"`
+	CreatedByUserID string   `gorm:"column:created_by_user_id;not null;type:text;index" json:"createdByUserId" doc:"Creating user ID"`
 	// CreatedBySandboxID is the sandbox that created this one, when one did
 	// (ADR 26-09-24-630 §1). The sandbox role delivers source only into a sandbox the
 	// caller created; nothing else reads it for authority.
@@ -1969,10 +2077,20 @@ type SandboxProviderInstance struct {
 	// listed endpoint is, when written and at dial. Only that migration sets
 	// it; no request can, a write that changes such a field drops its key,
 	// and a project copy does not carry it.
-	CarriedEndpoints []string  `gorm:"column:carried_endpoints;type:text;serializer:json" json:"-"`
-	Disabled         bool      `gorm:"column:disabled;not null;default:false" json:"disabled" doc:"Whether this provider is closed to new pools. Creating a pool on a disabled provider is refused. Its existing pools keep working, and deleting one removes what it runs, so disabling alone does not stop what they cost."`
-	CreatedAt        time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt        time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	CarriedEndpoints []string `gorm:"column:carried_endpoints;type:text;serializer:json" json:"-"`
+	Disabled         bool     `gorm:"column:disabled;not null;default:false" json:"disabled" doc:"Whether this provider is closed to new pools. Creating a pool on a disabled provider is refused. Its existing pools keep working, and deleting one removes what it runs, so disabling alone does not stop what they cost."`
+	// DefaultForNewProjects marks a provider the operator copies into every
+	// project a person creates (ADR 26-12-14-049 §6). Only the operator
+	// writes provider instances, so only the operator marks one.
+	DefaultForNewProjects bool `gorm:"column:default_for_new_projects;not null;default:false" json:"defaultForNewProjects" doc:"Whether every project a person creates gets a copy of this provider"`
+	// Warnings is what the answer to a write asks its caller to know. It is
+	// not stored.
+	Warnings []string `gorm:"-" json:"warnings,omitempty"`
+	// CopiedDefault marks a copy made that way. A pool on one that runs on
+	// the server's machine reaches only public addresses (§6).
+	CopiedDefault bool      `gorm:"column:copied_default;not null;default:false" json:"-"`
+	CreatedAt     time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt     time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 	// Revision advances on every write that moves updated_at, in the
 	// statement itself. It, not updated_at, is the version the servers
 	// sharing a database poll to find an instance another changed: a coarse
@@ -2188,9 +2306,13 @@ type Secret struct {
 	ValueExpiresAt *time.Time `gorm:"column:value_expires_at" json:"-"`
 	// StaleAt is when the current value stops being trusted, derived on read
 	// (StaleTime). It is not a column.
-	StaleAt   *time.Time `gorm:"-" json:"staleAt,omitempty" doc:"When the current value stops being trusted" format:"date-time"`
-	CreatedAt time.Time  `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt time.Time  `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	StaleAt *time.Time `gorm:"-" json:"staleAt,omitempty" doc:"When the current value stops being trusted" format:"date-time"`
+	// PersonSet records that a person set where the value renews, which a
+	// renewal has no caller to ask about (ADR 26-12-14-049 §5): the server
+	// dials it only where a person's address may be.
+	PersonSet bool      `gorm:"column:person_set;not null;default:false" json:"-"`
+	CreatedAt time.Time `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt time.Time `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }

@@ -197,7 +197,7 @@ func (f *restartFixture) start() *restartServer {
 	}
 	svc := NewService(f.st, nil, "user-1", engine)
 	svc.sandboxProviders = f.manager
-	server := &restartServer{engine: engine, pools: pools.NewService(f.st, f.manager, nil, svc), sandboxes: svc}
+	server := &restartServer{engine: engine, pools: pools.NewService(f.st, f.manager, nil, svc, sandbox.EndpointPolicy{}), sandboxes: svc}
 	// The pool's agent authorizes fenced starts with the server it is
 	// connected to: this one, from now on.
 	f.provider.mu.Lock()

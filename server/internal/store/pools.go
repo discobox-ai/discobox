@@ -88,7 +88,7 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 				return err
 			}
 		}
-		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
+		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "person_set_proxy", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -394,6 +394,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SecretMetadata = takes.SecretMetadata
 		stored.WakeStarts = takes.WakeStarts
 		stored.UsageRoutes = takes.UsageRoutes
+		stored.DestinationRules = takes.DestinationRules
 		stored.Ready = ready
 		// A pool whose agent does not declare the OS the pool names takes no
 		// sandbox until it does (ADR 26-11-11-963 §1).
@@ -461,6 +462,10 @@ type AgentDeclarations struct {
 	// UsageRoutes: it takes a sandbox's usage routes (ADR 26-12-01-953 §3).
 	// A change of it has the pool's proxy policy sent again, by its caller.
 	UsageRoutes bool
+	// DestinationRules: it takes a limit on destinations (ADR 26-12-14-049
+	// §6). A change of it has the pool's proxy policy sent again, as
+	// UsageRoutes does.
+	DestinationRules bool
 }
 
 // sentinelShapeChanged reports whether the agent now takes its sandboxes'

@@ -57,6 +57,9 @@ type leaseRow struct {
 	// Not indexed: nothing ranges over it but the member sweep at a join,
 	// and an index on it would make every renewal rewrite one.
 	ExpiresAt time.Time `gorm:"not null"`
+	// Level is the holder's Options.Level, written with every hold. A server
+	// from before the column writes rows without it, which read as 0.
+	Level     int `gorm:"not null;default:0"`
 	UpdatedAt time.Time
 }
 
@@ -75,6 +78,10 @@ type Options struct {
 	// server that crashed and comes back is not taken for a peer. Empty
 	// makes a random one, for tests.
 	ID string
+	// Level is what this server's build can be relied on for, recorded on
+	// its leases. A rule that needs every server sharing the database to
+	// apply it asks MembersBelow.
+	Level int
 	// SingleNode is a database no other server can share (SQLite): every
 	// lease in it was held by an earlier run of this server, so Join clears
 	// them rather than waiting them out.
@@ -89,6 +96,7 @@ type Options struct {
 type Member struct {
 	db         *gorm.DB
 	id         string
+	level      int
 	runID      string
 	ttl        time.Duration
 	now        func() time.Time
@@ -148,7 +156,7 @@ func Join(ctx context.Context, db *gorm.DB, opts Options) (*Member, error) {
 	if db == nil {
 		return nil, errors.New("cluster: a database is required")
 	}
-	m := &Member{db: db, id: opts.ID, ttl: opts.TTL, now: opts.Now, single: opts.SingleNode}
+	m := &Member{db: db, id: opts.ID, level: opts.Level, ttl: opts.TTL, now: opts.Now, single: opts.SingleNode}
 	if m.id == "" {
 		m.id = randomID()
 	}
@@ -287,8 +295,18 @@ func (m *Member) OthersLiveAtJoin() bool { return m.othersLive }
 
 // LiveMembers lists the other members whose leases have not expired.
 func (m *Member) LiveMembers(ctx context.Context) ([]string, error) {
+	return m.liveMembers(m.db.WithContext(ctx))
+}
+
+// MembersBelow lists the other live members whose level is under level,
+// including every one from before servers recorded a level.
+func (m *Member) MembersBelow(ctx context.Context, level int) ([]string, error) {
+	return m.liveMembers(m.db.WithContext(ctx).Where("level < ?", level))
+}
+
+func (m *Member) liveMembers(db *gorm.DB) ([]string, error) {
 	var rows []leaseRow
-	err := m.db.WithContext(ctx).
+	err := db.
 		Where("name LIKE ? AND member <> ? AND expires_at >= ?", memberPrefix+"%", m.id, m.now().UTC()).
 		Order("name").Find(&rows).Error
 	if err != nil {
@@ -361,11 +379,11 @@ func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, err
 	// member waited out its TTL.
 	res := m.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "name"}},
-		DoUpdates: clause.AssignmentColumns([]string{"member", "holder", "expires_at", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"member", "holder", "level", "expires_at", "updated_at"}),
 		Where: clause.Where{Exprs: []clause.Expression{
 			clause.Lt{Column: clause.Column{Table: leaseRow{}.TableName(), Name: "expires_at"}, Value: now},
 		}},
-	}).Create(&leaseRow{Name: name, Member: m.id, Holder: holder, ExpiresAt: now.Add(m.ttl), UpdatedAt: now})
+	}).Create(&leaseRow{Name: name, Member: m.id, Holder: holder, Level: m.level, ExpiresAt: now.Add(m.ttl), UpdatedAt: now})
 	if res.Error != nil {
 		return nil, false, fmt.Errorf("acquire lease %s: %w", name, res.Error)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -55,7 +56,7 @@ func newResolveFixtureDB(t *testing.T) (*resourcesecrets.Service, *store.Store, 
 	}); err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
-	return resourcesecrets.NewService(st, testMember(t, db.Write)), st, db.Write
+	return resourcesecrets.NewService(st, testMember(t, db.Write), sandbox.EndpointPolicy{}), st, db.Write
 }
 
 func createSandbox(t *testing.T, st *store.Store, sandboxID, poolID string) {

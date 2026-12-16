@@ -904,6 +904,9 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 			return CreateOptions{}, err
 		}
 		opts.Egress = policy
+		if opts.Destinations, err = destinationRule(ctx, r.store, r.manager, sb); err != nil {
+			return CreateOptions{}, err
+		}
 		if opts.ProvisionEgress, err = r.store.ProvisionEgress(ctx, sb); err != nil {
 			return CreateOptions{}, err
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -50,7 +51,7 @@ func TestAnExchangeSecretBecomesATokenSentNowhere(t *testing.T) {
 	if _, err := st.PrepareEncryption(ctx); err != nil {
 		t.Fatal(err)
 	}
-	svc := resourcesecrets.NewService(st, testMember(t, db.Write))
+	svc := resourcesecrets.NewService(st, testMember(t, db.Write), sandbox.EndpointPolicy{})
 	marks := &sentinelMarks{}
 	svc.SetSecretHolders(marks)
 

@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -622,5 +623,5 @@ func newAgentCredentialService(t *testing.T, dsns ...string) (*resourcesecrets.S
 		t.Fatalf("create sandbox: %v", err)
 	}
 	st := store.New(db.Write, db.Read)
-	return resourcesecrets.NewService(st, testMember(t, db.Write)), st
+	return resourcesecrets.NewService(st, testMember(t, db.Write), sandbox.EndpointPolicy{}), st
 }

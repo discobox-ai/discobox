@@ -195,6 +195,16 @@ for a program that signs with it or sends it where a swap cannot reach.
   reads the row and the binding again, the row locked: one no longer raw is
   denied rather than handed out. A row repointed starts its count again.
 
+A value is handed over only as the creators allow
+([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §3).
+`Store.CreatorMayResolve` refuses to resolve any secret for a sandbox whose
+creator is a person below `project_member`. `Store.MayHoldRawValue` refuses a
+raw value to a sandbox whose creator, or the creator of a sandbox leading it,
+is a person below `project_admin`. Both are asked at each handover, refreshes
+included, so a role change counts from the next one. A secret whose token URL a
+person set records `PersonSet`, and its renewal dials through
+`sandbox.EndpointPolicy`.
+
 ## Requests are the inbox
 
 A `SecretRequest` is only a question an agent asked through the agent

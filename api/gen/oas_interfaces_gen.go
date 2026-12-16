@@ -333,6 +333,10 @@ type GetTrustRequestRes interface {
 	getTrustRequestRes()
 }
 
+type GetWhoAmIRes interface {
+	getWhoAmIRes()
+}
+
 type ImportSandboxFilesRes interface {
 	importSandboxFilesRes()
 }
@@ -403,6 +407,10 @@ type ListPoolsRes interface {
 
 type ListProjectGatewaysRes interface {
 	listProjectGatewaysRes()
+}
+
+type ListProjectMembersRes interface {
+	listProjectMembersRes()
 }
 
 type ListProjectSkillsSourcesRes interface {
@@ -561,6 +569,10 @@ type ReleaseSandboxRes interface {
 	releaseSandboxRes()
 }
 
+type RemoveProjectMemberRes interface {
+	removeProjectMemberRes()
+}
+
 type RemoveSandboxFileRes interface {
 	removeSandboxFileRes()
 }
@@ -643,6 +655,10 @@ type SetDefaultPoolRes interface {
 
 type SetDefaultProjectRes interface {
 	setDefaultProjectRes()
+}
+
+type SetProjectMemberRes interface {
+	setProjectMemberRes()
 }
 
 type SetSandboxFileMetadataRes interface {

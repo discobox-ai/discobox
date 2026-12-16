@@ -7,7 +7,24 @@ type OIDCIssuer struct {
 	Algorithms []string `gorm:"serializer:json;not null" json:"algorithms"`
 	JWKS       string   `gorm:"column:jwks;not null" json:"jwks,omitempty"`
 	Label      string   `json:"label,omitempty"`
+	// Kind is who the issuer's tokens are: workloads, held to rules, or
+	// people (ADR 26-12-14-049 §1). It is chosen when the issuer is added and
+	// never changes. Empty, as a row written by an older server is, is
+	// workloads.
+	Kind string `gorm:"column:kind;not null;type:text;default:'workload'" json:"kind" enum:"workload,people"`
+	// Impaired says why a people issuer is not safe to have now. It is not
+	// stored: a listing works it out (ADR 26-12-14-049 §8).
+	Impaired string `gorm:"-" json:"impaired,omitempty"`
 }
+
+// The kinds of OIDC issuer.
+const (
+	OIDCIssuerWorkload = "workload"
+	OIDCIssuerPeople   = "people"
+)
+
+// People reports whether the issuer's tokens are people's.
+func (i OIDCIssuer) People() bool { return i.Kind == OIDCIssuerPeople }
 
 type OIDCRule struct {
 	ID        string            `gorm:"primaryKey" json:"id"`

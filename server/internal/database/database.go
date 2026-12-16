@@ -193,6 +193,9 @@ func (db *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 
+	if err := migrateProjectRoles(write); err != nil {
+		return err
+	}
 	if err := migrateChildAuthority(write); err != nil {
 		return err
 	}

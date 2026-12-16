@@ -1,10 +1,14 @@
 package auth
 
 import (
+	"bufio"
+	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -56,8 +60,71 @@ func HoldIrohPeerRequests(admission IrohAdmission) func(http.Handler) http.Handl
 			}
 			ctx, release := admission.Hold(r.Context(), peer)
 			defer release()
-			next.ServeHTTP(w, r.WithContext(ctx))
+			serveHeld(next, w, r.WithContext(ctx))
 		})
+	}
+}
+
+// HoldPersonRequests serves each request a person, or a sandbox a person
+// created, makes with a context that ends once their role no longer allows
+// it (ADR 26-12-14-049 §9). It runs after Authorization, which decides what
+// the request is held for.
+func HoldPersonRequests(holds *Holds) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			subject, ok := heldSubjectFromContext(r.Context())
+			if !ok {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ctx, release := holds.Hold(r.Context(), subject)
+			defer release()
+			serveHeld(next, w, r.WithContext(ctx))
+		})
+	}
+}
+
+// serveHeld serves a held request, closing its connection, if the handler
+// takes it over, once the request's context ends: a hijacked connection
+// whose handler does not watch the context would outlive what ended it.
+func serveHeld(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	held := &heldWriter{ResponseWriter: w, ctx: r.Context()}
+	// Stopped before the hold is released, which cancels the context too: a
+	// request that ends on its own leaves its connection to its handler.
+	defer held.stop()
+	next.ServeHTTP(held, r)
+}
+
+type heldWriter struct {
+	http.ResponseWriter
+	// ctx is the held request's.
+	ctx context.Context //nolint:containedctx // The writer lives only as long as the request.
+
+	mu      sync.Mutex
+	unwatch func() bool
+}
+
+// Unwrap lets http.ResponseController reach what else the writer does.
+func (w *heldWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *heldWriter) Flush() { _ = http.NewResponseController(w.ResponseWriter).Flush() }
+
+func (w *heldWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.unwatch = context.AfterFunc(w.ctx, func() { _ = conn.Close() })
+	return conn, rw, nil
+}
+
+func (w *heldWriter) stop() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.unwatch != nil {
+		w.unwatch()
 	}
 }
 

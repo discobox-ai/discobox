@@ -215,6 +215,13 @@ func (s *Service) ResolveGatewayHeaders(ctx context.Context, poolID, sandboxID, 
 	if err != nil || strings.TrimSpace(sb.PoolID) != strings.TrimSpace(poolID) {
 		return nil, apperrors.NewStatusError(http.StatusNotFound, "sandbox not found")
 	}
+	// A discobox whose creator was removed from the project is given no
+	// value (ADR 26-12-14-049 §3).
+	if may, err := s.store.WithPrimaryRead().CreatorMayResolve(ctx, sb); err != nil {
+		return nil, err
+	} else if !may {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "the discobox's creator is no longer a member of the project")
+	}
 	gw, err := s.store.GetProjectGateway(ctx, sb.ProjectID, name)
 	if err != nil {
 		return nil, apperrors.NotFound(err, "gateway not found")

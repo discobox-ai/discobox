@@ -27,7 +27,7 @@ func (d *apiDataSource) Pools(ctx context.Context, server string) ([]tui.Pool, e
 	for _, pool := range sorted {
 		pools = append(pools, tui.Pool{
 			ID:       pool.ID,
-			Name:     strings.TrimSpace(pool.Name),
+			Name:     terminalSafe(strings.TrimSpace(pool.Name)),
 			Platform: strings.TrimSpace(pool.Platform.Or("")),
 			Default:  pool.ID == defaultID,
 		})

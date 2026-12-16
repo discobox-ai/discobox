@@ -288,6 +288,10 @@ type CreateOptions struct {
 	// §3), recorded with the pool proxy beside Egress, so the sandbox's model
 	// responses are counted from its first; a later change arrives by Update.
 	UsageRoutes []modelusage.Route
+	// Destinations limits the addresses the pool proxy connects to (ADR
+	// 26-12-14-049 §6). A create that must be held to one fails on a pool
+	// whose agent takes none.
+	Destinations egress.Destinations
 
 	Name        string
 	Description *string
@@ -402,6 +406,9 @@ type UpdateOptions struct {
 	// Gateways are replaced. Nil leaves them as they are; an empty, non-nil
 	// list removes them.
 	UsageRoutes []modelusage.Route
+	// Destinations replaces the limit on destinations at the pool proxy, as
+	// Gateways are replaced. Nil leaves it as it is.
+	Destinations *egress.Destinations
 	// SecretEnv replaces the sandbox's secret-bound env->sentinel map. It
 	// mirrors CreateOptions.SecretEnv. Nil leaves it as it is; an empty,
 	// non-nil map removes every variable, as the last sentinel binding going,

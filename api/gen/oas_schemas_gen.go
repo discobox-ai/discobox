@@ -1204,11 +1204,19 @@ func (s *CreateHarnessConfigBody) SetSlug(val OptString) {
 
 // Ref: #/components/schemas/CreateOIDCIssuerBody
 type CreateOIDCIssuerBody struct {
-	URL        string    `json:"url"`
-	Audience   string    `json:"audience"`
-	Algorithms []string  `json:"algorithms"`
-	Jwks       OptString `json:"jwks"`
-	Label      OptString `json:"label"`
+	// Whose tokens the issuer's are. workload tokens act under rules; people tokens are people, who hold
+	// a role in each project they belong to. It cannot change once the issuer is added.
+	Kind       OptCreateOIDCIssuerBodyKind `json:"kind"`
+	URL        string                      `json:"url"`
+	Audience   string                      `json:"audience"`
+	Algorithms []string                    `json:"algorithms"`
+	Jwks       OptString                   `json:"jwks"`
+	Label      OptString                   `json:"label"`
+}
+
+// GetKind returns the value of Kind.
+func (s *CreateOIDCIssuerBody) GetKind() OptCreateOIDCIssuerBodyKind {
+	return s.Kind
 }
 
 // GetURL returns the value of URL.
@@ -1236,6 +1244,11 @@ func (s *CreateOIDCIssuerBody) GetLabel() OptString {
 	return s.Label
 }
 
+// SetKind sets the value of Kind.
+func (s *CreateOIDCIssuerBody) SetKind(val OptCreateOIDCIssuerBodyKind) {
+	s.Kind = val
+}
+
 // SetURL sets the value of URL.
 func (s *CreateOIDCIssuerBody) SetURL(val string) {
 	s.URL = val
@@ -1259,6 +1272,49 @@ func (s *CreateOIDCIssuerBody) SetJwks(val OptString) {
 // SetLabel sets the value of Label.
 func (s *CreateOIDCIssuerBody) SetLabel(val OptString) {
 	s.Label = val
+}
+
+// Whose tokens the issuer's are. workload tokens act under rules; people tokens are people, who hold
+// a role in each project they belong to. It cannot change once the issuer is added.
+type CreateOIDCIssuerBodyKind string
+
+const (
+	CreateOIDCIssuerBodyKindWorkload CreateOIDCIssuerBodyKind = "workload"
+	CreateOIDCIssuerBodyKindPeople   CreateOIDCIssuerBodyKind = "people"
+)
+
+// AllValues returns all CreateOIDCIssuerBodyKind values.
+func (CreateOIDCIssuerBodyKind) AllValues() []CreateOIDCIssuerBodyKind {
+	return []CreateOIDCIssuerBodyKind{
+		CreateOIDCIssuerBodyKindWorkload,
+		CreateOIDCIssuerBodyKindPeople,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CreateOIDCIssuerBodyKind) MarshalText() ([]byte, error) {
+	switch s {
+	case CreateOIDCIssuerBodyKindWorkload:
+		return []byte(s), nil
+	case CreateOIDCIssuerBodyKindPeople:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CreateOIDCIssuerBodyKind) UnmarshalText(data []byte) error {
+	switch CreateOIDCIssuerBodyKind(data) {
+	case CreateOIDCIssuerBodyKindWorkload:
+		*s = CreateOIDCIssuerBodyKindWorkload
+		return nil
+	case CreateOIDCIssuerBodyKindPeople:
+		*s = CreateOIDCIssuerBodyKindPeople
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 // Ref: #/components/schemas/CreateOIDCRuleBody
@@ -2255,6 +2311,8 @@ func (s *CreateSandboxExecWait) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/CreateSandboxProviderInstanceBody
 type CreateSandboxProviderInstanceBody struct {
+	// Copy this provider into every project a person creates.
+	DefaultForNewProjects OptBool `json:"defaultForNewProjects"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Provider configuration, its secret fields included. Secret fields are sealed in the provider row
@@ -2264,6 +2322,11 @@ type CreateSandboxProviderInstanceBody struct {
 	Name string `json:"name"`
 	// Provider type.
 	Type string `json:"type"`
+}
+
+// GetDefaultForNewProjects returns the value of DefaultForNewProjects.
+func (s *CreateSandboxProviderInstanceBody) GetDefaultForNewProjects() OptBool {
+	return s.DefaultForNewProjects
 }
 
 // GetSchema returns the value of Schema.
@@ -2284,6 +2347,11 @@ func (s *CreateSandboxProviderInstanceBody) GetName() string {
 // GetType returns the value of Type.
 func (s *CreateSandboxProviderInstanceBody) GetType() string {
 	return s.Type
+}
+
+// SetDefaultForNewProjects sets the value of DefaultForNewProjects.
+func (s *CreateSandboxProviderInstanceBody) SetDefaultForNewProjects(val OptBool) {
+	s.DefaultForNewProjects = val
 }
 
 // SetSchema sets the value of Schema.
@@ -3559,6 +3627,7 @@ func (*ErrorModelStatusCode) getSecretRes()                             {}
 func (*ErrorModelStatusCode) getServerInfoRes()                         {}
 func (*ErrorModelStatusCode) getServerPeerRes()                         {}
 func (*ErrorModelStatusCode) getTrustRequestRes()                       {}
+func (*ErrorModelStatusCode) getWhoAmIRes()                             {}
 func (*ErrorModelStatusCode) listAPIAccessRequestsRes()                 {}
 func (*ErrorModelStatusCode) listAdoptionRequestsRes()                  {}
 func (*ErrorModelStatusCode) listApprovalRequestsRes()                  {}
@@ -3574,6 +3643,7 @@ func (*ErrorModelStatusCode) listPoolHeldSandboxesRes()                 {}
 func (*ErrorModelStatusCode) listPoolHostTrustsRes()                    {}
 func (*ErrorModelStatusCode) listPoolsRes()                             {}
 func (*ErrorModelStatusCode) listProjectGatewaysRes()                   {}
+func (*ErrorModelStatusCode) listProjectMembersRes()                    {}
 func (*ErrorModelStatusCode) listProjectSkillsSourcesRes()              {}
 func (*ErrorModelStatusCode) listProjectsRes()                          {}
 func (*ErrorModelStatusCode) listSSHKeysRes()                           {}
@@ -3602,6 +3672,7 @@ func (*ErrorModelStatusCode) reconsiderSandboxHarnessConfigChangesRes() {}
 func (*ErrorModelStatusCode) refreshHarnessConfigImageRes()             {}
 func (*ErrorModelStatusCode) refreshSecretRes()                         {}
 func (*ErrorModelStatusCode) releaseSandboxRes()                        {}
+func (*ErrorModelStatusCode) removeProjectMemberRes()                   {}
 func (*ErrorModelStatusCode) repairSandboxRes()                         {}
 func (*ErrorModelStatusCode) reportPoolResourcesRes()                   {}
 func (*ErrorModelStatusCode) reportPoolSandboxStatesRes()               {}
@@ -3619,6 +3690,7 @@ func (*ErrorModelStatusCode) saveSandboxHarnessConfigChangesRes()       {}
 func (*ErrorModelStatusCode) setDefaultHarnessConfigRes()               {}
 func (*ErrorModelStatusCode) setDefaultPoolRes()                        {}
 func (*ErrorModelStatusCode) setDefaultProjectRes()                     {}
+func (*ErrorModelStatusCode) setProjectMemberRes()                      {}
 func (*ErrorModelStatusCode) startSandboxRes()                          {}
 func (*ErrorModelStatusCode) stopSandboxRes()                           {}
 func (*ErrorModelStatusCode) suspendSandboxRes()                        {}
@@ -9208,6 +9280,23 @@ func (s *ListProjectGatewaysBody) SetGateways(val []ProjectGateway) {
 
 func (*ListProjectGatewaysBody) listProjectGatewaysRes() {}
 
+// Ref: #/components/schemas/ListProjectMembersBody
+type ListProjectMembersBody struct {
+	Members []ProjectMember `json:"members"`
+}
+
+// GetMembers returns the value of Members.
+func (s *ListProjectMembersBody) GetMembers() []ProjectMember {
+	return s.Members
+}
+
+// SetMembers sets the value of Members.
+func (s *ListProjectMembersBody) SetMembers(val []ProjectMember) {
+	s.Members = val
+}
+
+func (*ListProjectMembersBody) listProjectMembersRes() {}
+
 // Ref: #/components/schemas/ListProjectSkillsSourcesBody
 type ListProjectSkillsSourcesBody struct {
 	// A URL to the JSON Schema for this object.
@@ -10074,12 +10163,26 @@ func (s *ModelTokenCounts) SetReasoningTokens(val int64) {
 
 // Ref: #/components/schemas/OIDCIssuer
 type OIDCIssuer struct {
+	// Whose tokens the issuer's are.
+	Kind OptOIDCIssuerKind `json:"kind"`
+	// Why a people issuer is not safe to have now.
+	Impaired   OptString `json:"impaired"`
 	ID         string    `json:"id"`
 	URL        string    `json:"url"`
 	Audience   string    `json:"audience"`
 	Algorithms []string  `json:"algorithms"`
 	Jwks       OptString `json:"jwks"`
 	Label      OptString `json:"label"`
+}
+
+// GetKind returns the value of Kind.
+func (s *OIDCIssuer) GetKind() OptOIDCIssuerKind {
+	return s.Kind
+}
+
+// GetImpaired returns the value of Impaired.
+func (s *OIDCIssuer) GetImpaired() OptString {
+	return s.Impaired
 }
 
 // GetID returns the value of ID.
@@ -10110,6 +10213,16 @@ func (s *OIDCIssuer) GetJwks() OptString {
 // GetLabel returns the value of Label.
 func (s *OIDCIssuer) GetLabel() OptString {
 	return s.Label
+}
+
+// SetKind sets the value of Kind.
+func (s *OIDCIssuer) SetKind(val OptOIDCIssuerKind) {
+	s.Kind = val
+}
+
+// SetImpaired sets the value of Impaired.
+func (s *OIDCIssuer) SetImpaired(val OptString) {
+	s.Impaired = val
 }
 
 // SetID sets the value of ID.
@@ -10144,6 +10257,48 @@ func (s *OIDCIssuer) SetLabel(val OptString) {
 
 func (*OIDCIssuer) createOidcIssuerRes() {}
 func (*OIDCIssuer) updateOidcIssuerRes() {}
+
+// Whose tokens the issuer's are.
+type OIDCIssuerKind string
+
+const (
+	OIDCIssuerKindWorkload OIDCIssuerKind = "workload"
+	OIDCIssuerKindPeople   OIDCIssuerKind = "people"
+)
+
+// AllValues returns all OIDCIssuerKind values.
+func (OIDCIssuerKind) AllValues() []OIDCIssuerKind {
+	return []OIDCIssuerKind{
+		OIDCIssuerKindWorkload,
+		OIDCIssuerKindPeople,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s OIDCIssuerKind) MarshalText() ([]byte, error) {
+	switch s {
+	case OIDCIssuerKindWorkload:
+		return []byte(s), nil
+	case OIDCIssuerKindPeople:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *OIDCIssuerKind) UnmarshalText(data []byte) error {
+	switch OIDCIssuerKind(data) {
+	case OIDCIssuerKindWorkload:
+		*s = OIDCIssuerKindWorkload
+		return nil
+	case OIDCIssuerKindPeople:
+		*s = OIDCIssuerKindPeople
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/OIDCRule
 type OIDCRule struct {
@@ -10533,6 +10688,52 @@ func (o OptCloneProgressStage) Get() (v CloneProgressStage, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptCloneProgressStage) Or(d CloneProgressStage) CloneProgressStage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptCreateOIDCIssuerBodyKind returns new OptCreateOIDCIssuerBodyKind with value set to v.
+func NewOptCreateOIDCIssuerBodyKind(v CreateOIDCIssuerBodyKind) OptCreateOIDCIssuerBodyKind {
+	return OptCreateOIDCIssuerBodyKind{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCreateOIDCIssuerBodyKind is optional CreateOIDCIssuerBodyKind.
+type OptCreateOIDCIssuerBodyKind struct {
+	Value CreateOIDCIssuerBodyKind
+	Set   bool
+}
+
+// IsSet returns true if OptCreateOIDCIssuerBodyKind was set.
+func (o OptCreateOIDCIssuerBodyKind) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCreateOIDCIssuerBodyKind) Reset() {
+	var v CreateOIDCIssuerBodyKind
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCreateOIDCIssuerBodyKind) SetTo(v CreateOIDCIssuerBodyKind) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCreateOIDCIssuerBodyKind) Get() (v CreateOIDCIssuerBodyKind, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCreateOIDCIssuerBodyKind) Or(d CreateOIDCIssuerBodyKind) CreateOIDCIssuerBodyKind {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -14367,6 +14568,52 @@ func (o OptNilUsageRouteArray) Get() (v []UsageRoute, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilUsageRouteArray) Or(d []UsageRoute) []UsageRoute {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptOIDCIssuerKind returns new OptOIDCIssuerKind with value set to v.
+func NewOptOIDCIssuerKind(v OIDCIssuerKind) OptOIDCIssuerKind {
+	return OptOIDCIssuerKind{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptOIDCIssuerKind is optional OIDCIssuerKind.
+type OptOIDCIssuerKind struct {
+	Value OIDCIssuerKind
+	Set   bool
+}
+
+// IsSet returns true if OptOIDCIssuerKind was set.
+func (o OptOIDCIssuerKind) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptOIDCIssuerKind) Reset() {
+	var v OIDCIssuerKind
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptOIDCIssuerKind) SetTo(v OIDCIssuerKind) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptOIDCIssuerKind) Get() (v OIDCIssuerKind, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptOIDCIssuerKind) Or(d OIDCIssuerKind) OIDCIssuerKind {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -24923,6 +25170,8 @@ func (s *ProcessConsumptionAdditional) init() ProcessConsumptionAdditional {
 
 // Ref: #/components/schemas/Project
 type Project struct {
+	// What the answer asks the caller to know, such as what was skipped.
+	Warnings []string `json:"warnings"`
 	// The project's egress policy level (ADR 26-10-01-032). Its denyByDefault restricts every discobox
 	// in the project; its allow list is added to each restricted one's.
 	Egress OptEgressPolicy `json:"egress"`
@@ -24964,6 +25213,11 @@ type Project struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 	// Whether this project has already explained saving a discobox's harness changes.
 	HarnessChangesExplained bool `json:"harnessChangesExplained"`
+}
+
+// GetWarnings returns the value of Warnings.
+func (s *Project) GetWarnings() []string {
+	return s.Warnings
 }
 
 // GetEgress returns the value of Egress.
@@ -25059,6 +25313,11 @@ func (s *Project) GetUpdatedAt() time.Time {
 // GetHarnessChangesExplained returns the value of HarnessChangesExplained.
 func (s *Project) GetHarnessChangesExplained() bool {
 	return s.HarnessChangesExplained
+}
+
+// SetWarnings sets the value of Warnings.
+func (s *Project) SetWarnings(val []string) {
+	s.Warnings = val
 }
 
 // SetEgress sets the value of Egress.
@@ -25349,7 +25608,7 @@ type ProjectMember struct {
 	// Project ID.
 	ProjectId string `json:"projectId"`
 	// Project role.
-	Role string `json:"role"`
+	Role ProjectMemberRole `json:"role"`
 	// Last update timestamp.
 	UpdatedAt time.Time `json:"updatedAt"`
 	// User ID.
@@ -25367,7 +25626,7 @@ func (s *ProjectMember) GetProjectId() string {
 }
 
 // GetRole returns the value of Role.
-func (s *ProjectMember) GetRole() string {
+func (s *ProjectMember) GetRole() ProjectMemberRole {
 	return s.Role
 }
 
@@ -25392,7 +25651,7 @@ func (s *ProjectMember) SetProjectId(val string) {
 }
 
 // SetRole sets the value of Role.
-func (s *ProjectMember) SetRole(val string) {
+func (s *ProjectMember) SetRole(val ProjectMemberRole) {
 	s.Role = val
 }
 
@@ -25404,6 +25663,57 @@ func (s *ProjectMember) SetUpdatedAt(val time.Time) {
 // SetUserId sets the value of UserId.
 func (s *ProjectMember) SetUserId(val string) {
 	s.UserId = val
+}
+
+func (*ProjectMember) setProjectMemberRes() {}
+
+// Project role.
+type ProjectMemberRole string
+
+const (
+	ProjectMemberRoleProjectView   ProjectMemberRole = "project_view"
+	ProjectMemberRoleProjectMember ProjectMemberRole = "project_member"
+	ProjectMemberRoleProjectAdmin  ProjectMemberRole = "project_admin"
+)
+
+// AllValues returns all ProjectMemberRole values.
+func (ProjectMemberRole) AllValues() []ProjectMemberRole {
+	return []ProjectMemberRole{
+		ProjectMemberRoleProjectView,
+		ProjectMemberRoleProjectMember,
+		ProjectMemberRoleProjectAdmin,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ProjectMemberRole) MarshalText() ([]byte, error) {
+	switch s {
+	case ProjectMemberRoleProjectView:
+		return []byte(s), nil
+	case ProjectMemberRoleProjectMember:
+		return []byte(s), nil
+	case ProjectMemberRoleProjectAdmin:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ProjectMemberRole) UnmarshalText(data []byte) error {
+	switch ProjectMemberRole(data) {
+	case ProjectMemberRoleProjectView:
+		*s = ProjectMemberRoleProjectView
+		return nil
+	case ProjectMemberRoleProjectMember:
+		*s = ProjectMemberRoleProjectMember
+		return nil
+	case ProjectMemberRoleProjectAdmin:
+		*s = ProjectMemberRoleProjectAdmin
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 // Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server
@@ -26173,6 +26483,11 @@ func (s *RefreshSecretBodyVia) UnmarshalText(data []byte) error {
 type ReleaseSandboxNoContent struct{}
 
 func (*ReleaseSandboxNoContent) releaseSandboxRes() {}
+
+// RemoveProjectMemberNoContent is response for RemoveProjectMember operation.
+type RemoveProjectMemberNoContent struct{}
+
+func (*RemoveProjectMemberNoContent) removeProjectMemberRes() {}
 
 // RemoveSandboxFileNoContent is response for RemoveSandboxFile operation.
 type RemoveSandboxFileNoContent struct{}
@@ -27597,6 +27912,8 @@ type Sandbox struct {
 	// reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds
 	// names the secrets they are on (Secret.planUsage).
 	Usage OptSandboxModelUsage `json:"usage"`
+	// What a create left out and why. Only on the answer to the create.
+	Warnings []string `json:"warnings"`
 	// The discobox may call the discobox API through its pool, in the sandbox role, acting only on the
 	// discoboxes it leads (ADR 26-10-27-880 §9).
 	DiscoboxApi OptBool `json:"discoboxApi"`
@@ -27673,6 +27990,11 @@ type Sandbox struct {
 // GetUsage returns the value of Usage.
 func (s *Sandbox) GetUsage() OptSandboxModelUsage {
 	return s.Usage
+}
+
+// GetWarnings returns the value of Warnings.
+func (s *Sandbox) GetWarnings() []string {
+	return s.Warnings
 }
 
 // GetDiscoboxApi returns the value of DiscoboxApi.
@@ -27798,6 +28120,11 @@ func (s *Sandbox) GetUpdatedAt() time.Time {
 // SetUsage sets the value of Usage.
 func (s *Sandbox) SetUsage(val OptSandboxModelUsage) {
 	s.Usage = val
+}
+
+// SetWarnings sets the value of Warnings.
+func (s *Sandbox) SetWarnings(val []string) {
+	s.Warnings = val
 }
 
 // SetDiscoboxApi sets the value of DiscoboxApi.
@@ -33499,6 +33826,10 @@ func (s *SandboxProviderCatalogItem) SetName(val string) {
 
 // Ref: #/components/schemas/SandboxProviderInstance
 type SandboxProviderInstance struct {
+	// Whether every project a person creates gets a copy of this provider.
+	DefaultForNewProjects OptBool `json:"defaultForNewProjects"`
+	// What the answer asks the caller to know, such as what was skipped.
+	Warnings []string `json:"warnings"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Provider configuration, without its secret fields.
@@ -33523,6 +33854,16 @@ type SandboxProviderInstance struct {
 	Type string `json:"type"`
 	// Last update timestamp.
 	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// GetDefaultForNewProjects returns the value of DefaultForNewProjects.
+func (s *SandboxProviderInstance) GetDefaultForNewProjects() OptBool {
+	return s.DefaultForNewProjects
+}
+
+// GetWarnings returns the value of Warnings.
+func (s *SandboxProviderInstance) GetWarnings() []string {
+	return s.Warnings
 }
 
 // GetSchema returns the value of Schema.
@@ -33578,6 +33919,16 @@ func (s *SandboxProviderInstance) GetType() string {
 // GetUpdatedAt returns the value of UpdatedAt.
 func (s *SandboxProviderInstance) GetUpdatedAt() time.Time {
 	return s.UpdatedAt
+}
+
+// SetDefaultForNewProjects sets the value of DefaultForNewProjects.
+func (s *SandboxProviderInstance) SetDefaultForNewProjects(val OptBool) {
+	s.DefaultForNewProjects = val
+}
+
+// SetWarnings sets the value of Warnings.
+func (s *SandboxProviderInstance) SetWarnings(val []string) {
+	s.Warnings = val
 }
 
 // SetSchema sets the value of Schema.
@@ -40706,6 +41057,83 @@ func (s *ServerPeer) SetPeerId(val OptString) {
 
 func (*ServerPeer) getServerPeerRes() {}
 
+// Ref: #/components/schemas/SetProjectMemberBody
+type SetProjectMemberBody struct {
+	// The person's ID, as `discobox admin whoami` prints it.
+	UserId string `json:"userId"`
+	// The role they hold in the project.
+	Role SetProjectMemberBodyRole `json:"role"`
+}
+
+// GetUserId returns the value of UserId.
+func (s *SetProjectMemberBody) GetUserId() string {
+	return s.UserId
+}
+
+// GetRole returns the value of Role.
+func (s *SetProjectMemberBody) GetRole() SetProjectMemberBodyRole {
+	return s.Role
+}
+
+// SetUserId sets the value of UserId.
+func (s *SetProjectMemberBody) SetUserId(val string) {
+	s.UserId = val
+}
+
+// SetRole sets the value of Role.
+func (s *SetProjectMemberBody) SetRole(val SetProjectMemberBodyRole) {
+	s.Role = val
+}
+
+// The role they hold in the project.
+type SetProjectMemberBodyRole string
+
+const (
+	SetProjectMemberBodyRoleProjectView   SetProjectMemberBodyRole = "project_view"
+	SetProjectMemberBodyRoleProjectMember SetProjectMemberBodyRole = "project_member"
+	SetProjectMemberBodyRoleProjectAdmin  SetProjectMemberBodyRole = "project_admin"
+)
+
+// AllValues returns all SetProjectMemberBodyRole values.
+func (SetProjectMemberBodyRole) AllValues() []SetProjectMemberBodyRole {
+	return []SetProjectMemberBodyRole{
+		SetProjectMemberBodyRoleProjectView,
+		SetProjectMemberBodyRoleProjectMember,
+		SetProjectMemberBodyRoleProjectAdmin,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SetProjectMemberBodyRole) MarshalText() ([]byte, error) {
+	switch s {
+	case SetProjectMemberBodyRoleProjectView:
+		return []byte(s), nil
+	case SetProjectMemberBodyRoleProjectMember:
+		return []byte(s), nil
+	case SetProjectMemberBodyRoleProjectAdmin:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SetProjectMemberBodyRole) UnmarshalText(data []byte) error {
+	switch SetProjectMemberBodyRole(data) {
+	case SetProjectMemberBodyRoleProjectView:
+		*s = SetProjectMemberBodyRoleProjectView
+		return nil
+	case SetProjectMemberBodyRoleProjectMember:
+		*s = SetProjectMemberBodyRoleProjectMember
+		return nil
+	case SetProjectMemberBodyRoleProjectAdmin:
+		*s = SetProjectMemberBodyRoleProjectAdmin
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/SourceDelivery
 type SourceDelivery struct {
 	// Delivered, needs_credential, missing_commit, or unreachable.
@@ -41682,6 +42110,9 @@ type UpdatePoolStatusBody struct {
 	// The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on
 	// them. Declared on every report; an agent from before it sends none, and is sent no usage routes.
 	UsageRoutes OptBool `json:"usageRoutes"`
+	// The agent takes a limit on the addresses its proxy connects to. Declared on every report; a pool
+	// whose agent does not declare it takes no sandbox that must be held to one.
+	DestinationRules OptBool `json:"destinationRules"`
 }
 
 // GetSchema returns the value of Schema.
@@ -41804,6 +42235,11 @@ func (s *UpdatePoolStatusBody) GetUsageRoutes() OptBool {
 	return s.UsageRoutes
 }
 
+// GetDestinationRules returns the value of DestinationRules.
+func (s *UpdatePoolStatusBody) GetDestinationRules() OptBool {
+	return s.DestinationRules
+}
+
 // SetSchema sets the value of Schema.
 func (s *UpdatePoolStatusBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -41922,6 +42358,11 @@ func (s *UpdatePoolStatusBody) SetPoolSyncListAge(val OptBool) {
 // SetUsageRoutes sets the value of UsageRoutes.
 func (s *UpdatePoolStatusBody) SetUsageRoutes(val OptBool) {
 	s.UsageRoutes = val
+}
+
+// SetDestinationRules sets the value of DestinationRules.
+func (s *UpdatePoolStatusBody) SetDestinationRules(val OptBool) {
+	s.DestinationRules = val
 }
 
 // Ref: #/components/schemas/UpdateProjectBody
@@ -42171,6 +42612,8 @@ func (s *UpdateSandboxMetaBodySetTags) init() UpdateSandboxMetaBodySetTags {
 
 // Ref: #/components/schemas/UpdateSandboxProviderInstanceBody
 type UpdateSandboxProviderInstanceBody struct {
+	// Copy this provider into every project a person creates.
+	DefaultForNewProjects OptBool `json:"defaultForNewProjects"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Provider configuration, replacing the stored one. A secret field left out keeps its value, a value
@@ -42182,6 +42625,11 @@ type UpdateSandboxProviderInstanceBody struct {
 	Disabled OptBool `json:"disabled"`
 	// Provider display name.
 	Name OptString `json:"name"`
+}
+
+// GetDefaultForNewProjects returns the value of DefaultForNewProjects.
+func (s *UpdateSandboxProviderInstanceBody) GetDefaultForNewProjects() OptBool {
+	return s.DefaultForNewProjects
 }
 
 // GetSchema returns the value of Schema.
@@ -42202,6 +42650,11 @@ func (s *UpdateSandboxProviderInstanceBody) GetDisabled() OptBool {
 // GetName returns the value of Name.
 func (s *UpdateSandboxProviderInstanceBody) GetName() OptString {
 	return s.Name
+}
+
+// SetDefaultForNewProjects sets the value of DefaultForNewProjects.
+func (s *UpdateSandboxProviderInstanceBody) SetDefaultForNewProjects(val OptBool) {
+	s.DefaultForNewProjects = val
 }
 
 // SetSchema sets the value of Schema.
@@ -42718,6 +43171,97 @@ func (s WatchSandboxAgentOK) Read(p []byte) (n int, err error) {
 }
 
 func (*WatchSandboxAgentOK) watchSandboxAgentRes() {}
+
+// Ref: #/components/schemas/WhoAmI
+type WhoAmI struct {
+	// The caller's ID.
+	UserId string `json:"userId"`
+	// What the caller is to this server.
+	Kind WhoAmIKind `json:"kind"`
+	// The issuer that vouched for the caller, when one did.
+	Issuer OptString `json:"issuer"`
+}
+
+// GetUserId returns the value of UserId.
+func (s *WhoAmI) GetUserId() string {
+	return s.UserId
+}
+
+// GetKind returns the value of Kind.
+func (s *WhoAmI) GetKind() WhoAmIKind {
+	return s.Kind
+}
+
+// GetIssuer returns the value of Issuer.
+func (s *WhoAmI) GetIssuer() OptString {
+	return s.Issuer
+}
+
+// SetUserId sets the value of UserId.
+func (s *WhoAmI) SetUserId(val string) {
+	s.UserId = val
+}
+
+// SetKind sets the value of Kind.
+func (s *WhoAmI) SetKind(val WhoAmIKind) {
+	s.Kind = val
+}
+
+// SetIssuer sets the value of Issuer.
+func (s *WhoAmI) SetIssuer(val OptString) {
+	s.Issuer = val
+}
+
+func (*WhoAmI) getWhoAmIRes() {}
+
+// What the caller is to this server.
+type WhoAmIKind string
+
+const (
+	WhoAmIKindOperator WhoAmIKind = "operator"
+	WhoAmIKindPerson   WhoAmIKind = "person"
+	WhoAmIKindAsserted WhoAmIKind = "asserted"
+)
+
+// AllValues returns all WhoAmIKind values.
+func (WhoAmIKind) AllValues() []WhoAmIKind {
+	return []WhoAmIKind{
+		WhoAmIKindOperator,
+		WhoAmIKindPerson,
+		WhoAmIKindAsserted,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s WhoAmIKind) MarshalText() ([]byte, error) {
+	switch s {
+	case WhoAmIKindOperator:
+		return []byte(s), nil
+	case WhoAmIKindPerson:
+		return []byte(s), nil
+	case WhoAmIKindAsserted:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *WhoAmIKind) UnmarshalText(data []byte) error {
+	switch WhoAmIKind(data) {
+	case WhoAmIKindOperator:
+		*s = WhoAmIKindOperator
+		return nil
+	case WhoAmIKindPerson:
+		*s = WhoAmIKindPerson
+		return nil
+	case WhoAmIKindAsserted:
+		*s = WhoAmIKindAsserted
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 type WriteSandboxFileIfExists string
 

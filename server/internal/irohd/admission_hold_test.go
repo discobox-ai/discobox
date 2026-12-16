@@ -85,7 +85,7 @@ func TestAdmissionKeepsWhatAPeerHoldsWhenItCannotTell(t *testing.T) {
 	notStarted := NewAdmission(t.TempDir())
 	ctx, release := notStarted.Hold(context.Background(), peer)
 	defer release()
-	notStarted.recheckPeer(peer)
+	notStarted.holds.CheckNow()
 	if ctx.Err() != nil {
 		t.Fatalf("a request ended before the store arrived: %v", context.Cause(ctx))
 	}
@@ -95,7 +95,7 @@ func TestAdmissionKeepsWhatAPeerHoldsWhenItCannotTell(t *testing.T) {
 	admission.SetStore(store)
 	ctx, release = admission.Hold(context.Background(), peer)
 	defer release()
-	admission.recheckPeer(peer)
+	admission.holds.CheckNow()
 	if ctx.Err() != nil {
 		t.Fatalf("a request ended on an unreadable store: %v", context.Cause(ctx))
 	}
@@ -112,13 +112,13 @@ func TestAdmissionEndsWhatAPeerHoldsOnceItLeavesAuthorizedIDs(t *testing.T) {
 
 	ctx, release := admission.Hold(context.Background(), peer)
 	defer release()
-	admission.recheckPeer(peer)
+	admission.holds.CheckNow()
 	if ctx.Err() != nil {
 		t.Fatalf("a peer in authorized_ids had its request ended: %v", context.Cause(ctx))
 	}
 
 	writeAuthorizedIDs(t, dataDir, "")
-	admission.recheckPeer(peer)
+	admission.holds.CheckNow()
 	if ctx.Err() == nil {
 		t.Fatal("a peer removed from authorized_ids still holds its request open")
 	}
@@ -135,13 +135,7 @@ func TestAdmissionStopsRecheckingOnceNothingIsHeld(t *testing.T) {
 	release()
 	admission.Recheck()
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		admission.mu.Lock()
-		enforcing := admission.enforcing
-		admission.mu.Unlock()
-		if !enforcing {
-			break
-		}
+	for admission.holds.Checking() {
 		if time.Now().After(deadline) {
 			t.Fatal("the re-check goroutine still runs with nothing held")
 		}
@@ -150,9 +144,7 @@ func TestAdmissionStopsRecheckingOnceNothingIsHeld(t *testing.T) {
 
 	ctx, release := admission.Hold(context.Background(), peer)
 	defer release()
-	admission.mu.Lock()
-	enforcing := admission.enforcing
-	admission.mu.Unlock()
+	enforcing := admission.holds.Checking()
 	if !enforcing || ctx.Err() != nil {
 		t.Fatalf("a new hold: enforcing %v, err %v; want re-checking again", enforcing, ctx.Err())
 	}

@@ -687,3 +687,46 @@ func TestLoginTargetConsidersOnlyTheNewestSavedLogin(t *testing.T) {
 		t.Fatalf("target = %q limited to %d, want a new secret limited to 3600", id, limit)
 	}
 }
+
+// A captured credential renews where the bundle says, so it is a person's
+// when a person named the bundle, whoever signs in.
+func TestCapturedCredentialIsAsPersonSetAsItsBundle(t *testing.T) {
+	for _, personBundle := range []bool{true, false} {
+		s, cfg, c := captureFixture(t)
+		ctx := context.Background()
+		provider := &cfg.SaveBack.Providers[0]
+		provider.Types = []string{"oauth"}
+		provider.OAuth = &harnesscapture.OAuth{TokenURL: "https://auth.example.com/token", ClientID: "client"} //nolint:gosec // G101: a made-up token endpoint
+		cfg.PersonSet = personBundle
+		if err := s.store.UpdateHarnessConfig(ctx, cfg); err != nil {
+			t.Fatal(err)
+		}
+		baseline, err := s.store.CaptureBaseline(ctx, cfg.ProjectID, cfg.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Baseline, c.SecretRevisions, c.WriteRevision = baseline, baseline.SecretRevisions, cfg.Revision
+		c.Credentials[0].Type, c.Credentials[0].Value = "oauth", json.RawMessage(`{"token":"a","refreshToken":"b"}`)
+
+		// The signing in is the other kind of caller from whoever named the
+		// bundle.
+		signIn := ctx
+		if !personBundle {
+			signIn = model.WithPersonWrite(ctx)
+		}
+		if _, err := s.commitCapture(signIn, cfg.ProjectID, "sbx-capture", cfg.ID, c); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, err := s.store.GetSecret(ctx, cfg.ProjectID, stored.ConfiguredSecretIDs[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secret.PersonSet != personBundle {
+			t.Fatalf("person bundle %v: the secret's PersonSet = %v", personBundle, secret.PersonSet)
+		}
+	}
+}

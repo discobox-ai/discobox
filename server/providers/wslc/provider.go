@@ -212,6 +212,7 @@ func Definition() sandbox.ProviderDefinition {
 		SizeFields:         dockerworker.SizeFields(),
 		BoxesInPoolVM:      true,
 		PoolVMOnServerHost: true,
+		RunsOnServerHost:   true,
 		ConfigFields: append([]sandbox.ProviderConfigField{
 			{Key: "sandboxBaseImage", Label: "Sandbox Base Image", Type: "string", Placeholder: dockerworker.DefaultSandboxBaseImage, Description: "Sandbox base image that every sandbox runs with its platform delivered, and the pool's own container runs provisioned as a pool.", Advanced: true},
 			{Key: "cpuCount", Label: "VM vCPUs", Type: "number", Placeholder: strconv.Itoa(vmsize.Host().VCPUs), Description: "Defaults to every host CPU. A pool's own cpuVcpus overrides it for that pool."},

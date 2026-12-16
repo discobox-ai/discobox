@@ -100,6 +100,11 @@ type ProjectService interface {
 	// what the "default" project alias resolves. It has no unset: a user always
 	// has exactly one default project.
 	SetDefaultProject(ctx context.Context, projectID string) (*model.Project, error)
+	ListProjectMembers(ctx context.Context, projectID string) ([]model.ProjectMember, error)
+	// SetProjectMember gives userID a role in the project, or changes it. A
+	// project keeps at least one project_admin.
+	SetProjectMember(ctx context.Context, projectID, userID, role string) (*model.ProjectMember, error)
+	RemoveProjectMember(ctx context.Context, projectID, userID string) error
 }
 
 // HarnessConfigService manages project-scoped harness configurations.

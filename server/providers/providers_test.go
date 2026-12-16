@@ -32,3 +32,23 @@ func TestPoolVMOnServerHostIsTheHostedHereProviders(t *testing.T) {
 		}
 	}
 }
+
+// Every provider whose pools are on the server's machine says so, which is what
+// limits where a person's discobox reaches (ADR 26-12-14-049 §6).
+func TestProvidersSayWhetherTheyRunOnTheServersMachine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		definition     sandbox.ProviderDefinition
+		onHost, shared bool
+	}{
+		"docker":  {docker.Definition(), true, false},
+		"vz":      {vz.Definition(), true, false},
+		"libkrun": {libkrun.Definition(), true, false},
+		"wslc":    {wslc.Definition(), true, false},
+		"archil":  {discovm.Definition("archil"), false, true},
+		"boxd":    {discovm.Definition("boxd"), false, true},
+	} {
+		if tc.definition.RunsOnServerHost != tc.onHost || tc.definition.SharedAccount != tc.shared {
+			t.Errorf("%s declares RunsOnServerHost %t and SharedAccount %t, want %t and %t", name, tc.definition.RunsOnServerHost, tc.definition.SharedAccount, tc.onHost, tc.shared)
+		}
+	}
+}

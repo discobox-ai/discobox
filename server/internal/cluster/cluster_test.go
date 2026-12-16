@@ -781,3 +781,28 @@ func TestOneOfTheServersRacingForAnExpiredLeaseTakesIt(t *testing.T) {
 		}
 	})
 }
+
+// A rule every server sharing the database must apply is not on while an older
+// one, or one that records no level, is live.
+func TestMembersBelowNamesTheOlderServers(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		ctx := context.Background()
+		current, err := cluster.Join(ctx, db, cluster.Options{ID: "current", TTL: testTTL, Level: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.Join(ctx, db, cluster.Options{ID: "older", TTL: testTTL, Level: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.Join(ctx, db, cluster.Options{ID: "unversioned", TTL: testTTL}); err != nil {
+			t.Fatal(err)
+		}
+		below, err := current.MembersBelow(ctx, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(below) != 2 {
+			t.Fatalf("members below 2 = %v, want older and unversioned", below)
+		}
+	})
+}

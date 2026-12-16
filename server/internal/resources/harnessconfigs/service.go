@@ -30,6 +30,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"golang.org/x/net/http2"
@@ -48,6 +49,15 @@ type Service struct {
 	requireBuiltInImages bool
 	sandboxes            SandboxRuntime
 	dirtier              Dirtier
+}
+
+// SetEndpointPolicy says where a bundle a person names may be fetched from.
+// Until it is set, only public addresses.
+func (s *Service) SetEndpointPolicy(policy sandbox.EndpointPolicy) {
+	if inspector, ok := s.inspector.(defaultImageInspector); ok {
+		inspector.person = policy.Transport()
+		s.inspector = inspector
+	}
 }
 
 // NewService builds the service.
@@ -129,6 +139,9 @@ func (s *Service) CreateHarnessConfig(ctx context.Context, projectID string, inp
 	}
 	if slug == "" || name == "" {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "harness config name or slug is required")
+	}
+	if err := services.CheckName("harness config", name); err != nil {
+		return nil, err
 	}
 	overrides, err := fileOverridesFromAPI(input.FileOverrides.Or(nil))
 	if err != nil {
@@ -224,6 +237,9 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 		if name == "" {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "harness config name is required")
 		}
+		if err := services.CheckName("harness config", name); err != nil {
+			return nil, err
+		}
 		config.Name = name
 	}
 	if apiFiles, ok := input.FileOverrides.Get(); ok {
@@ -313,6 +329,10 @@ func (s *Service) reinspect(ctx context.Context, config *model.HarnessConfig, bu
 	// to read it again from.
 	if bundle == "" {
 		return imageMetadata{}, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("harness config %s was registered before bundles: register its bundle to refresh it", config.Slug))
+	}
+	// What a person named stays theirs however long after it is read again.
+	if config.PersonSet {
+		ctx = model.WithPersonWrite(ctx)
 	}
 	metadata, err := s.resolveHarness(ctx, s.platformBundle(), bundle)
 	if err != nil {
@@ -455,6 +475,8 @@ type skippedSeed struct {
 
 // seedBuiltIns is SeedBuiltIns, answering the built-ins it skipped.
 func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skippedSeed, error) {
+	// The built-ins are the server's own, whoever's request seeds them.
+	ctx = model.AsServerWork(ctx)
 	var skipped []skippedSeed
 	if s.inspector == nil {
 		return skipped, nil
@@ -689,13 +711,16 @@ func (s *Service) resolveHarness(ctx context.Context, platformBundle *platformBu
 	if bundleRef == "" {
 		return imageMetadata{}, fmt.Errorf("harness bundle is required: a harness's manifest is read from its bundle")
 	}
-	base, err := platformBundle.inspect(ctx)
+	base, err := platformBundle.inspect(model.AsServerWork(ctx))
 	if err != nil {
 		return imageMetadata{}, err
 	}
 	// The manifest is composed from the labels alone, so it is what admits
 	// the bundle to having its layers read.
 	var inspected imageMetadata
+	if s.serverBundle(bundleRef) {
+		ctx = model.AsServerWork(ctx)
+	}
 	harnessBundle, err := s.inspector.InspectBundle(ctx, bundleRef, func(labels map[string]string) error {
 		composed, composeErr := composeBundleMetadata(base, bundleInspection{Labels: labels})
 		inspected.ImageMetadata = composed
@@ -706,6 +731,17 @@ func (s *Service) resolveHarness(ctx context.Context, platformBundle *platformBu
 	}
 	inspected.BundleDigest = harnessBundle.Digest
 	return inspected, nil
+}
+
+// serverBundle reports whether bundleRef is one the server's own
+// configuration names: a person naming it names nothing of theirs.
+func (s *Service) serverBundle(bundleRef string) bool {
+	for _, seed := range s.seeds() {
+		if strings.TrimSpace(seed.Bundle) == bundleRef {
+			return true
+		}
+	}
+	return false
 }
 
 // platformBundle is the platform bundle this server's release pins, inspected

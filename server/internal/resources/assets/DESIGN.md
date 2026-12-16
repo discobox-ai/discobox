@@ -84,6 +84,12 @@ over the routes (ADR 26-10-30-875 §5). A move of either reconciles every pool
 26-10-24-953 §5). The pool bundle stays in every pool's scope as a release
 bundle.
 
+A pin of an image a person named is fetched the way harness inspection reads
+it: anonymously, through `sandbox.EndpointPolicy`, never from the local daemon
+([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §5). A sandbox's own pins count as a
+person's when a person named the config, or when no config was named and a
+person created the sandbox.
+
 ## Blob store
 
 One `imagecache.Layout` at `assetDir` (`<cacheDir>/assets`), holding blobs no

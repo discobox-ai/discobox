@@ -136,6 +136,18 @@ func (s *routerTestServices) SetDefaultProject(_ context.Context, projectID stri
 	return s.GetProject(context.Background(), projectID)
 }
 
+func (s *routerTestServices) ListProjectMembers(context.Context, string) ([]model.ProjectMember, error) {
+	return nil, nil
+}
+
+func (s *routerTestServices) SetProjectMember(_ context.Context, projectID, userID, role string) (*model.ProjectMember, error) {
+	return &model.ProjectMember{ProjectID: projectID, UserID: userID, Role: role}, nil
+}
+
+func (s *routerTestServices) RemoveProjectMember(context.Context, string, string) error {
+	return nil
+}
+
 func (s *routerTestServices) ListJobs(_ context.Context, projectID string) ([]model.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
