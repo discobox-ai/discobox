@@ -613,3 +613,48 @@ func TestRecorderBoundsEachSandboxsHTTPAndSOCKS(t *testing.T) {
 		t.Fatalf("Drops(neighbor) = %+v, want none: another sandbox's flood dropped its rows", got)
 	}
 }
+
+// The writer gives a client's slot back as it takes the event: a client that
+// used its whole budget while the writer was held records again once the
+// writer has caught up, rather than losing its trail for good.
+func TestRecorderGivesASlotBackAsItWrites(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "audit.db")
+	recorder, err := Open(context.Background(), dsn, 8, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := holdWriteLock(t, dsn)
+	for i := range 20 {
+		recorder.RecordHTTP(HTTPEvent{ClientID: "sandbox-1", Method: http.MethodGet, URL: fmt.Sprintf("https://a.example/%d", i)})
+	}
+	dropped := recorder.Drops("sandbox-1").Dropped
+	if dropped == 0 {
+		t.Fatal("sandbox-1 lost none of 20 events with the writer held, want it past its budget")
+	}
+	release()
+	drainRecorder(t, recorder)
+	if held := recorder.client("sandbox-1").queued.Load(); held != 0 {
+		t.Fatalf("sandbox-1 holds %d slots of a drained queue, want none", held)
+	}
+	for i := range 4 {
+		recorder.RecordHTTP(HTTPEvent{ClientID: "sandbox-1", Method: http.MethodGet, URL: fmt.Sprintf("https://b.example/%d", i)})
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorder.Drops("sandbox-1").Dropped; got != dropped {
+		t.Fatalf("Drops(sandbox-1) = %d after the writer caught up, want %d: its slots were not given back", got, dropped)
+	}
+	pools, err := gormdb.Open(gormdb.Config{DSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pools.Close()
+	var written int64
+	if err := pools.Read.Model(&HTTPExchange{}).Where("client_id = ? AND url LIKE ?", "sandbox-1", "https://b.example/%").Count(&written).Error; err != nil {
+		t.Fatal(err)
+	}
+	if written != 4 {
+		t.Fatalf("rows after the writer caught up = %d, want all 4", written)
+	}
+}

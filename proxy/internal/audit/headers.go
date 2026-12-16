@@ -2,6 +2,7 @@ package audit
 
 import (
 	"cmp"
+	"encoding/json"
 	"net/http"
 	"slices"
 )
@@ -26,8 +27,8 @@ func (r *Recorder) ConfigureHeaderLimit(limit int) {
 	r.headerLimit = limit
 }
 
-// capHeaders returns what of headers fits in limit bytes, a value counting
-// its bytes and its name's, and whether it left any value out. The values
+// capHeaders returns what of headers fits in limit bytes, each value counting
+// valueCost, and whether it left any value out. The values
 // kept are the smallest, so one oversized header costs only itself, and keep
 // their order within their name. A value is kept whole or not at all: a cut
 // one could be read as the whole. headers is never changed; within the
@@ -44,7 +45,7 @@ func capHeaders(headers http.Header, limit int) (http.Header, bool) {
 	var values []value
 	for name, list := range headers {
 		for i, v := range list {
-			values = append(values, value{name: name, index: i, cost: len(name) + len(v)})
+			values = append(values, value{name: name, index: i, cost: valueCost(name, v)})
 		}
 	}
 	slices.SortFunc(values, func(a, b value) int {
@@ -73,13 +74,35 @@ func capHeaders(headers http.Header, limit int) (http.Header, bool) {
 	return out, true
 }
 
-// headerBytes is what capHeaders counts of headers: each value's bytes and
-// its name's.
+// headerValueOverhead is what each header value costs beyond its text, as
+// HTTP/2 counts a header field's size (RFC 9113 §6.5.2). Without it an empty
+// value cost only its name: 16 KiB held thousands of them, each a string the
+// queue and the row keep, several times the limit in memory (#2570 review).
+const headerValueOverhead = 32
+
+// valueCost is what one header value counts against the limit: its name and
+// value as the row stores them, JSON-escaped, and headerValueOverhead. Escaped,
+// a value of control bytes costs the six bytes each the row spends on it.
+func valueCost(name, value string) int {
+	return jsonStringLen(name) + jsonStringLen(value) + headerValueOverhead
+}
+
+// jsonStringLen is the length of s as a JSON string, quotes included: what
+// marshalHeaders writes for it.
+func jsonStringLen(s string) int {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return len(s)
+	}
+	return len(data)
+}
+
+// headerBytes is what capHeaders counts of headers: each value's valueCost.
 func headerBytes(headers http.Header) int {
 	total := 0
 	for name, list := range headers {
 		for _, v := range list {
-			total += len(name) + len(v)
+			total += valueCost(name, v)
 		}
 	}
 	return total

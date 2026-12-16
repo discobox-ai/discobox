@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -18,10 +19,10 @@ func TestCapHeaders(t *testing.T) {
 	if cut || !reflect.DeepEqual(whole, headers) {
 		t.Fatalf("capHeaders within the limit = %v, %v; want it as it is", whole, cut)
 	}
-	got, cut := capHeaders(headers, 50)
+	got, cut := capHeaders(headers, 150)
 	want := http.Header{"Set-Cookie": {"a=1", "c=3"}, "Accept": {"*/*"}}
 	if !cut || !reflect.DeepEqual(got, want) {
-		t.Fatalf("capHeaders(50) = %v, %v; want %v, the small values in their order, and cut", got, cut, want)
+		t.Fatalf("capHeaders(150) = %v, %v; want %v, the small values in their order, and cut", got, cut, want)
 	}
 	if len(headers["Set-Cookie"]) != 3 || len(headers["X-Big"]) != 1 {
 		t.Fatalf("capHeaders changed the headers it was given: %v", headers)
@@ -65,13 +66,13 @@ func TestClientHoldsFewerSlotsThanAreFree(t *testing.T) {
 // A request's headers are measured as the row keeps them: a credential
 // header, or one a secret was swapped into, is one [REDACTED] there.
 func TestRequestHeadersFitMeasuresAsTheRowKeeps(t *testing.T) {
-	recorder := &Recorder{enabled: true, headerLimit: 100}
+	recorder := &Recorder{enabled: true, headerLimit: 200}
 	big := strings.Repeat("v", 200)
 	if !recorder.RequestHeadersFit("sandbox-1", http.Header{"Authorization": {big}, "Cookie": {big}}) {
 		t.Fatal("credential headers measured by their values, want each as one [REDACTED]")
 	}
 	if recorder.RequestHeadersFit("sandbox-1", http.Header{"X-Data": {big}}) {
-		t.Fatal("a 200-byte header fit a 100-byte limit")
+		t.Fatal("a 200-byte header fit a 200-byte limit")
 	}
 	recorder.ConfigureUnaudited([]string{"pool-engine"})
 	if !recorder.RequestHeadersFit("pool-engine", http.Header{"X-Data": {big}}) {
@@ -83,7 +84,7 @@ func TestRequestHeadersFitMeasuresAsTheRowKeeps(t *testing.T) {
 // as [REDACTED], never left out for its size; and it cuts a request's headers
 // only on a blocked row, the request that went nowhere.
 func TestRecordHTTPRedactsThenCuts(t *testing.T) {
-	recorder := &Recorder{enabled: true, headerLimit: 100, ch: make(chan any, 4)}
+	recorder := &Recorder{enabled: true, headerLimit: 150, ch: make(chan any, 4)}
 	big := strings.Repeat("v", 200)
 	headers := http.Header{"Authorization": {big}, "X-Swapped": {big}, "X-Data": {big}, "X-Small": {"s"}}
 	recorder.RecordHTTP(HTTPEvent{ClientID: "sandbox-1", RequestHeaders: headers, RedactRequestHeaders: []string{"X-Swapped"}, ResponseHeaders: headers})
@@ -105,5 +106,25 @@ func TestRecordHTTPRedactsThenCuts(t *testing.T) {
 	}
 	if headers.Get("Authorization") != big {
 		t.Fatal("RecordHTTP changed the caller's headers")
+	}
+}
+
+// Each value costs a fixed overhead beyond its text, and is measured as the
+// row stores it: empty values are not free, and control bytes cost what JSON
+// escapes them to.
+func TestValueCostCountsOverheadAndEscaping(t *testing.T) {
+	empties := http.Header{}
+	for i := range 1000 {
+		empties[fmt.Sprintf("X-%d", i)] = []string{""}
+	}
+	if got := headerBytes(empties); got < 1000*headerValueOverhead {
+		t.Fatalf("headerBytes of 1000 empty values = %d, want at least %d", got, 1000*headerValueOverhead)
+	}
+	kept, cut := capHeaders(empties, 16<<10)
+	if !cut || len(kept)*headerValueOverhead > 16<<10 {
+		t.Fatalf("16 KiB kept %d empty values, want at most %d", len(kept), (16<<10)/headerValueOverhead)
+	}
+	if got, want := valueCost("X", "\x01\x01"), jsonStringLen("X")+len(`"\u0001\u0001"`)+headerValueOverhead; got != want {
+		t.Fatalf("valueCost of two control bytes = %d, want %d, as the row escapes them", got, want)
 	}
 }
