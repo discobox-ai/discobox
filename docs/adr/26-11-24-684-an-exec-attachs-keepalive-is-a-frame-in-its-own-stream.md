@@ -1,10 +1,14 @@
 # 26-11-24-684 — An exec attach's keepalive is a frame in its own stream
 
-- **Status**: Proposed (would narrow [0008](0008-attach-stream-packages.md):
+- **Status**: Accepted (narrows [0008](0008-attach-stream-packages.md):
   on an attach that agrees the keepalive subprotocol, the sandbox agent's
   websocket bridge decodes frame headers, §3, where 0008 has it a byte pipe
   that never decodes a frame)
 - **Date**: 2026-11-24
+  Accepted by merging #1700, 2026-12-09. Amended before anything shipped
+  against it, with its implementation (#2544): §4's grace, §6's skipped
+  probe, §7's close by whoever calls it, and the answers to "Open, for
+  implementation".
 - **Relates to**: #1695, #1408, #1680, #1268,
   [resume `DESIGN.md`](../../pkg/execstream/resume/DESIGN.md) (its heartbeat
   source, §6).
@@ -157,6 +161,16 @@ Both ends follow one rule, written once:
   can make that true, and no pong is needed to judge it.
 - **Pongs** are for round-trip timing only (§6). A missing pong judges
   nothing.
+- **A read after a stop of the reads waits out a grace** (amended with the
+  implementation, which [26-12-11-473](26-12-11-473-a-keepalive-waits-out-the-quiet-a-stall-of-reads-leaves.md)
+  says this rule needs too): the 40s are counted from the end of a grace,
+  the time the reads were stopped, summed, capped at 2 minutes, as 473 §1
+  has it. Its reset differs: a pong clears only the stops counted before the
+  ping it answers was written, not the whole sum. In 473 a peer answers only
+  with no write pending, so an answer says nothing of it is backed up. Here
+  a pong queues behind the peer's data, so it says only that what the peer
+  had sent before it has arrived, and TCP's backoff for a segment dropped
+  after the ping was written may still be running.
 - A connection that closes, or a write that fails, ends the attach as today.
 
 A peer that dies while this end's write is blocked toward it is found when
@@ -175,7 +189,12 @@ needed on that attach.
 ### 6. The timing heartbeat uses the same frames
 
 On an agreed attach, `Probe` sends a `KeepalivePing` and waits for a pong
-that answers it. It is never skipped for a pending write. Its round trip then
+that answers it. It is never skipped for a pending write. A probe whose
+ping could not even be written before its deadline (input backed up behind a
+command not reading it) returns `execstream.ErrProbeSkipped`, as the
+fallback's skip does: nothing left the end, so nothing was measured, and a
+timeout there would tell a UI the connection was lost (amended with the
+implementation). Its round trip then
 includes any wait behind output or input already queued on the connection.
 The resume `DESIGN.md` heartbeat source and its interpretation table must say
 so. On a fallback attach it stays a websocket ping, skipped as today.
@@ -189,7 +208,10 @@ for the peer's. Started while a paused client leaves output queued, it would
 tear the connection down under the queued tail and the exit frame.
 
 - Once the agent has written the shim's exit frame, it writes nothing more
-  but keepalive frames, and waits for the client to close. It keeps reading
+  but keepalive frames, and waits for the client to close. Its end's own
+  close does that wait, whoever calls it: a rex run's host stream closes the
+  connection it served once it has written the exit (amended with the
+  implementation). It keeps reading
   the client meanwhile, discarding what it reads but keepalive frames, so
   the client's close frame is read and §4 can still judge the client.
 - A shim stream that ends without an exit frame (the shim detached a
@@ -202,13 +224,12 @@ tear the connection down under the queued tail and the exit frame.
 - Otherwise the agent ends an agreed attach itself only when §4 finds the
   client gone, or when it is shutting down.
 
-### Open, for implementation
+### Settled with the implementation
 
-- Which package holds the frame writer and §4's rule. It must be one, used
-  by the agent, the CLI and the SSH server, as `pkg/wskeepalive` is for the
+- The frame writer and §4's rule are `pkg/execstream/keepalive`, used by the
+  agent, the CLI and the SSH server, as `pkg/wskeepalive` is for the
   fallback.
-- Whether a ping also carries the sender's monotonic send time for the
-  heartbeat's round trip, or the prober keeps its own clock.
+- A ping carries only its counter; the prober keeps its own clock.
 
 ## Alternatives rejected
 
