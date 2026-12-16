@@ -142,11 +142,8 @@ func TestSOCKSProxyMTLSIdentityDeniedAudit(t *testing.T) {
 	}
 }
 
-// A SOCKS destination named in a host not written in ASCII is refused, so an
-// entry for example.com does not admit `ｅxample.com` (#2491). The SOCKS
-// library resolves a name with Go's resolver before the rule runs, and that
-// resolver does not map it, so today it is refused as unreachable; the rule
-// refuses it too, should a name ever be resolved first.
+// A SOCKS destination named in a host not written in ASCII is refused by the
+// rule, so an entry for example.com does not admit `ｅxample.com` (#2491).
 func TestSOCKSProxyRefusesAHostNotWrittenInASCII(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -198,9 +195,8 @@ func TestSOCKSProxyRefusesAHostNotWrittenInASCII(t *testing.T) {
 		t.Fatalf("read socks response: %v", err)
 	}
 	_ = conn.Close()
-	// 0x02: refused by the rule; 0x04: the name did not resolve.
-	if response[1] != 0x02 && response[1] != 0x04 {
-		t.Fatalf("SOCKS reply = %#x, want a refusal", response[1])
+	if response[1] != 0x02 {
+		t.Fatalf("SOCKS reply = %#x, want rule failure", response[1])
 	}
 
 	if err := server.Close(); err != nil {
@@ -220,5 +216,87 @@ func TestSOCKSProxyRefusesAHostNotWrittenInASCII(t *testing.T) {
 	}
 	if allowed != 0 {
 		t.Fatalf("%d SOCKS connects audited as allowed, want none", allowed)
+	}
+}
+
+// The SOCKS rule judges a CONNECT's name before anything looks it up
+// (#2568): a restricted client cannot make the pool resolve a name its allow
+// list refuses, and a refused name is audited, though it would not resolve.
+// An allowed name is looked up by the dialer, and one whose lookup fails is
+// still audited.
+func TestSOCKSProxyJudgesANameBeforeLookingItUp(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(dir, "audit.db")
+	server, err := NewServer(ctx, Config{
+		ListenAddress:             "127.0.0.1:0",
+		AllowLoopbackDestinations: true,
+		CertDir:                   prepared.Bundle.Dir,
+		DatabaseDSN:               dbPath,
+		Recording:                 RecordingConfig{Enabled: true, QueueSize: 16},
+		Allowlist:                 AllowlistConfig{Clients: map[string][]string{"sandbox-1": {"allowed.invalid"}}},
+	}, prepared.Bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	addr := waitForAddr(t, server)
+
+	connect := func(host string) byte {
+		t.Helper()
+		conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		request := append([]byte{0x05, 0x01, 0x00, 0x05, 0x01, 0x00, 0x03, byte(len(host))}, host...)
+		if _, err := conn.Write(append(request, 0x01, 0xbb)); err != nil {
+			t.Fatalf("write socks connect: %v", err)
+		}
+		response := make([]byte, 12)
+		if _, err := io.ReadFull(conn, response); err != nil {
+			t.Fatalf("read socks response: %v", err)
+		}
+		return response[3]
+	}
+	// .invalid names never resolve (RFC 6761). Before the fix the denied one
+	// was looked up first, answered unreachable, and audited nowhere.
+	if reply := connect("denied.invalid"); reply != 0x02 {
+		t.Fatalf("denied name: SOCKS reply = %#x, want rule failure", reply)
+	}
+	if reply := connect("allowed.invalid"); reply == 0x00 || reply == 0x02 {
+		t.Fatalf("allowed name that does not resolve: SOCKS reply = %#x, want a failed connect", reply)
+	}
+
+	if err := server.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("ListenAndServe() error = %v", err)
+	}
+	pools, err := gormdb.Open(gormdb.Config{DSN: dbPath})
+	if err != nil {
+		t.Fatalf("open audit db: %v", err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+	for host, allowed := range map[string]bool{"denied.invalid": false, "allowed.invalid": true} {
+		var row audit.SOCKSConnect
+		if err := pools.Read.Where("client_id = ? AND destination = ?", "sandbox-1", host).First(&row).Error; err != nil {
+			t.Fatalf("read socks audit for %s: %v", host, err)
+		}
+		if row.Allowed != allowed {
+			t.Errorf("%s audited allowed=%v, want %v", host, row.Allowed, allowed)
+		}
 	}
 }

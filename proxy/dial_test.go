@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os"
@@ -268,6 +269,152 @@ func TestPoolProxyStillReachesAnUpstreamProxyOnLoopback(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || string(body) != "via upstream" || forwarded != "http://example.com/x" {
 		t.Fatalf("request through the upstream = %d %q (forwarded %q), want the upstream's answer", resp.StatusCode, body, forwarded)
 	}
+}
+
+// SOCKS never dials through the upstream proxy, so a SOCKS client that names
+// the upstream's own address is refused on loopback like any other
+// destination, however the upstream is spelled (#2568): the dialer's
+// exemption for the upstream is keyed on the address string dialed, and SOCKS
+// dials a name as the client wrote it, so DialDestination gives none.
+func TestPoolProxySOCKSCannotReachTheUpstreamProxy(t *testing.T) {
+	// A SOCKS connect sends no request, so the upstream counts connections.
+	var upstreamConns atomic.Int32
+	upstream := httptest.NewUnstartedServer(http.NotFoundHandler())
+	upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			upstreamConns.Add(1)
+		}
+	}
+	upstream.Start()
+	defer upstream.Close()
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(upstream.URL, "http://"))
+
+	for _, host := range []string{"localhost", "127.0.0.1"} {
+		t.Run(host, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			dir := t.TempDir()
+			prepared, err := PrepareCertificates(PrepareOptions{
+				Dir:         filepath.Join(dir, "certs"),
+				ProxyURL:    "https://127.0.0.1:0",
+				ServerHosts: []string{"127.0.0.1"},
+				ClientIDs:   []string{"sandbox-1"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			server, err := NewServer(ctx, Config{
+				ListenAddress: "127.0.0.1:0",
+				CertDir:       prepared.Bundle.Dir,
+				DatabaseDSN:   filepath.Join(dir, "audit.db"),
+				Recording:     RecordingConfig{Enabled: true, QueueSize: 16},
+				UpstreamProxy: "http://" + net.JoinHostPort(host, port),
+			}, prepared.Bundle, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			errCh := make(chan error, 1)
+			go func() { errCh <- server.ListenAndServe() }()
+			t.Cleanup(closeProxyServer(t, server, errCh))
+			addr := waitForAddr(t, server)
+
+			conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			portNumber, err := strconv.Atoi(port)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The upstream's host as written: a name, or an IPv4 literal.
+			request := append([]byte{0x05, 0x01, 0x00, 0x05, 0x01, 0x00, 0x03, byte(len(host))}, host...)
+			if _, err := conn.Write(append(request, byte(portNumber>>8), byte(portNumber))); err != nil {
+				t.Fatalf("write socks connect: %v", err)
+			}
+			reply := make([]byte, 4)
+			if _, err := io.ReadFull(conn, reply); err != nil {
+				t.Fatalf("read socks reply: %v", err)
+			}
+			if reply[3] == 0x00 {
+				t.Fatalf("SOCKS connect to the upstream proxy at %s:%s succeeded", host, port)
+			}
+		})
+	}
+	if upstreamConns.Load() != 0 {
+		t.Fatalf("the upstream proxy was connected to %d times", upstreamConns.Load())
+	}
+}
+
+// A client's destination is dialed with no exemption for the upstream proxy,
+// even at the upstream's own address (#2568). refuseHop reads only a loopback
+// literal or localhost as loopback, so an upstream set by another name that
+// resolves there has to be refused on the address connected to. The test
+// needs such a name: an alias /etc/hosts maps to loopback, as Linux maps the
+// machine's own name.
+func TestDestinationDialerGivesAClientNoHopExemption(t *testing.T) {
+	name, addr := loopbackAlias(t)
+	listener, err := net.Listen("tcp", net.JoinHostPort(addr.String(), "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	upstream := net.JoinHostPort(name, port)
+	d := &destinationDialer{via: upstream}
+
+	hop, err := d.DialContext(context.Background(), "tcp", upstream)
+	if err != nil {
+		t.Fatalf("DialContext(%s), the proxy's own hop = %v, want it dialed", upstream, err)
+	}
+	_ = hop.Close()
+	conn, err := d.DialDestination(context.Background(), "tcp", upstream)
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if !errors.Is(err, errOwnLoopback) {
+		t.Fatalf("DialDestination(%s) = %v, want it refused as the pool's own loopback", upstream, err)
+	}
+}
+
+// loopbackAlias is a name other than localhost that /etc/hosts maps to a
+// loopback address, and that address. It skips the test where there is none.
+func loopbackAlias(t *testing.T) (string, netip.Addr) {
+	t.Helper()
+	hosts, err := os.ReadFile("/etc/hosts")
+	if err != nil {
+		t.Skipf("no /etc/hosts: %v", err)
+	}
+	for line := range strings.Lines(string(hosts)) {
+		fields := strings.Fields(strings.SplitN(line, "#", 2)[0])
+		if len(fields) < 2 {
+			continue
+		}
+		addr, err := netip.ParseAddr(fields[0])
+		if err != nil || !addr.Is4() || !addr.IsLoopback() {
+			continue
+		}
+		for _, name := range fields[1:] {
+			if strings.EqualFold(name, "localhost") || strings.HasSuffix(strings.ToLower(name), ".localhost") {
+				continue
+			}
+			resolved, err := net.DefaultResolver.LookupNetIP(context.Background(), "ip4", name)
+			if err == nil && len(resolved) > 0 && resolved[0].IsLoopback() {
+				return name, resolved[0]
+			}
+		}
+	}
+	t.Skip("no name but localhost maps to loopback in /etc/hosts")
+	return "", netip.Addr{}
 }
 
 // socksConnect opens an mTLS connection to the proxy, greets it as SOCKS5 and

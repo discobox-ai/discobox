@@ -232,18 +232,25 @@ func sameAddress(a, b string) bool {
 }
 
 // DialDestination dials an address a client named, which is never this
-// proxy's own hop. It is SOCKS's dialer.
+// proxy's own hop. It is SOCKS's dialer. SOCKS dials a name as the client
+// wrote it, so the hop's exemption, keyed on the address string, is not given
+// here at all: an upstream configured by a name that resolves to loopback is
+// refused when dialed, as refuseHop cannot tell from the name (#2568).
 func (d *destinationDialer) DialDestination(ctx context.Context, network, addr string) (net.Conn, error) {
 	if err := d.refuseHop(addr); err != nil {
 		return nil, err
 	}
-	return d.DialContext(ctx, network, addr)
+	return d.dial(ctx, network, addr, false)
 }
 
 // DialContext is the transport's and CONNECT's dialer.
 func (d *destinationDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.dial(ctx, network, addr, addr == d.via || addr == d.httpsVia)
+}
+
+// dial dials addr, exempting it as this proxy's own hop when isVia.
+func (d *destinationDialer) dial(ctx context.Context, network, addr string, isVia bool) (net.Conn, error) {
 	var dialer net.Dialer
-	isVia := addr == d.via || addr == d.httpsVia
 	var controls []func(string, string, syscall.RawConn) error
 	if !d.allowLoopback && !isVia {
 		controls = append(controls, refuseOwnAddress)

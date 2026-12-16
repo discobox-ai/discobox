@@ -11,6 +11,7 @@ import (
 	"github.com/discobox-ai/discobox/proxy/internal/filter"
 	"github.com/things-go/go-socks5"
 	"github.com/things-go/go-socks5/bufferpool"
+	"github.com/things-go/go-socks5/statute"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -49,6 +50,7 @@ func (s *socksProxy) serveConn(ctx context.Context, conn net.Conn, identity clie
 	defer span.End()
 	server := socks5.NewServer(
 		socks5.WithDial(s.dial),
+		socks5.WithResolver(socksNoLookup{}),
 		socks5.WithBufferPool(s.buffers),
 		socks5.WithRule(&socksRule{proxy: s, client: identity}),
 		socks5.WithAuthMethods([]socks5.Authenticator{socks5.NoAuthAuthenticator{}}),
@@ -59,7 +61,32 @@ func (s *socksProxy) serveConn(ctx context.Context, conn net.Conn, identity clie
 	return err
 }
 
+// socksNoLookup is the SOCKS library's resolver, and does no lookup. The
+// library resolves a request's name before its rule runs, so a client could
+// make the pool look up a name its allow list refuses, and a lookup that
+// failed would answer before the rule audited anything. With no lookup the
+// rule judges the name as written, and the dialer resolves it only once the
+// rule has allowed it; the dialer still refuses an address of the pool's own
+// (destinationDialer).
+type socksNoLookup struct{}
+
+func (socksNoLookup) Resolve(ctx context.Context, _ string) (context.Context, net.IP, error) {
+	return ctx, nil, nil
+}
+
+// socksCommandReason is the audit's reason for a SOCKS command other than
+// CONNECT.
+const socksCommandReason = "command not supported"
+
 // socksRule judges the requests of one connection, whose client is client.
+// SOCKS carries CONNECT alone: the rule and the audit judge one request, and
+// a UDP ASSOCIATE would relay datagrams to destinations neither sees, so the
+// rule refuses BIND and UDP ASSOCIATE for every client, which the library
+// asks it about before it dispatches them; it would relay UDP ASSOCIATE by
+// default. A refusal here is audited, and the client is answered "not
+// allowed by ruleset". The library refuses any other command code itself,
+// "command not supported", before the rule runs and before anything is
+// dialed, so that refusal leaves no audit row.
 type socksRule struct {
 	proxy  *socksProxy
 	client clientIdentity
@@ -71,15 +98,18 @@ func (r *socksRule) Allow(ctx context.Context, req *socks5.Request) (context.Con
 		host = req.DestAddr.IP.String()
 	}
 	client := r.client
+	connect := req.Command == statute.CommandConnect
 	// A connection the proxy cannot name is refused: an empty ID is absent
 	// from every allow list, which reads as unrestricted.
 	// A host not written in ASCII is refused before policy reads it, as the
 	// HTTP proxy refuses one (authorityRefusal): it is dialed or handed on as
 	// written, which is not what policy reads it as.
 	ascii := hostInASCII(host)
-	allowed := client.ID != "" && ascii && r.proxy.currentFilter().AllowHostForClient(host, client.ID)
+	allowed := connect && client.ID != "" && ascii && r.proxy.currentFilter().AllowHostForClient(host, client.ID)
 	reason := blockedReason(allowed)
 	switch {
+	case !connect:
+		reason = socksCommandReason
 	case client.ID == "":
 		reason = unidentifiedClientReason
 	case !ascii:

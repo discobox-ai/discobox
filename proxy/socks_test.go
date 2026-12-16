@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"net"
 	"path/filepath"
 	"testing"
 
@@ -14,10 +15,7 @@ import (
 )
 
 // The SOCKS rule refuses a destination named in a host not written in ASCII,
-// whatever the allow list holds, and audits why (#2491). The SOCKS library
-// resolves a name before the rule runs, and Go's resolver refuses this one,
-// so only a direct call reaches the rule with it: the integration test cannot
-// tell the rule's refusal from the failed lookup.
+// whatever the allow list holds, and audits why (#2491).
 func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
 	// Room for the five connects: a client alone holds half the queue.
@@ -30,7 +28,10 @@ func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 
 	connect := func(host string) bool {
 		t.Helper()
-		_, allowed := rule.Allow(context.Background(), &socks5.Request{DestAddr: &statute.AddrSpec{FQDN: host, Port: 443}})
+		_, allowed := rule.Allow(context.Background(), &socks5.Request{
+			Request:  statute.Request{Command: statute.CommandConnect},
+			DestAddr: &statute.AddrSpec{FQDN: host, Port: 443},
+		})
 		return allowed
 	}
 	if !connect("example.com") {
@@ -56,5 +57,56 @@ func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 	}
 	if refused != 4 {
 		t.Fatalf("%d SOCKS connects audited as refused with %q, want 4", refused, nonASCIIHostReason)
+	}
+}
+
+// The SOCKS rule refuses BIND and UDP ASSOCIATE, for every client, and
+// audits why (#2568): the rule and the audit judge one request, and a UDP
+// ASSOCIATE would relay datagrams neither sees. The library refuses any other
+// command code before the rule runs.
+func TestSOCKSRuleRefusesBindAndUDPAssociate(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "audit.db")
+	recorder, err := audit.Open(context.Background(), dsn, 8, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flt := filter.New(filter.Config{Clients: map[string][]string{"restricted": {"*"}}})
+	proxy := newSOCKSProxy(flt, recorder, nil)
+	clients := []string{"unrestricted", "restricted"}
+	commands := map[string]byte{"bind": statute.CommandBind, "associate": statute.CommandAssociate}
+	for _, client := range clients {
+		rule := &socksRule{proxy: proxy, client: clientIdentity{ID: client}}
+		for name, command := range commands {
+			_, allowed := rule.Allow(context.Background(), &socks5.Request{
+				Request:  statute.Request{Command: command},
+				DestAddr: &statute.AddrSpec{IP: net.IPv4zero, Port: 0},
+			})
+			if allowed {
+				t.Errorf("%s: %s allowed, want it refused", client, name)
+			}
+		}
+		_, allowed := rule.Allow(context.Background(), &socks5.Request{
+			Request:  statute.Request{Command: statute.CommandConnect},
+			DestAddr: &statute.AddrSpec{FQDN: "example.com", Port: 443},
+		})
+		if !allowed {
+			t.Errorf("%s: CONNECT refused, want it allowed", client)
+		}
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	pools, err := gormdb.Open(gormdb.Config{DSN: dsn})
+	if err != nil {
+		t.Fatalf("open audit db: %v", err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+	var refused int64
+	if err := pools.Read.Model(&audit.SOCKSConnect{}).Where("NOT allowed AND blocked_reason = ?", socksCommandReason).Count(&refused).Error; err != nil {
+		t.Fatalf("read socks audit: %v", err)
+	}
+	if want := int64(len(clients) * len(commands)); refused != want {
+		t.Fatalf("%d SOCKS requests audited as refused with %q, want %d", refused, socksCommandReason, want)
 	}
 }
