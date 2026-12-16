@@ -334,17 +334,19 @@ their project.
 - **A people issuer is added only once every server is upgraded.** An older
   server sharing the database still acts for pools and renews secrets, and
   applies neither §3, the address rule, nor the cut-off of a removed
-  person's sandboxes. So each server records its reconcile worker ID and its
-  version in the database when it starts and while it runs. Adding a people
-  issuer is refused while any server seen in the last ten minutes reports an
-  older version, or while a reconcile claim (`claimed_by`,
-  `reconcile/engine.go`) names a worker ID with no version record, which is
-  how an older server shows itself. Tests cover both.
+  person's sandboxes. Every server sharing a database keeps a `member/<id>`
+  lease while it runs, renewed every few seconds, older ones included
+  (`cluster/cluster.go`, `LiveMembers`). So each server records its version
+  under its member ID, and adding a people issuer is refused while any live
+  member has no version record or reports an older version. A server idle at
+  that moment is still a live member, so it cannot slip past. Tests cover an
+  older member and an unversioned one.
 - **A rollback deletes the people issuer first.** An older binary started
   after the issuer exists cannot be refused by code it does not have, so the
-  upgrade docs say to delete the people issuer before rolling back, and a
-  newer server logs an error and marks the issuer impaired in its listing
-  when it sees such a claim beside a people issuer.
+  upgrade docs say to delete the people issuer before rolling back. A newer
+  server checks the live members by the same rule while a people issuer
+  exists. When one fails it, the server logs an error and marks the issuer
+  impaired in its listing.
 
 ### 9. Held requests
 
