@@ -385,13 +385,14 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 	reader := &recordingAuditReader{getRow: &proxy.AuditHTTPExchangeDetail{HTTPExchange: proxy.AuditHTTPExchange{
 		ID: 7, CreatedAt: createdAt, EnqueuedAt: createdAt, WrittenAt: createdAt.Add(2 * time.Second),
 		ClientID: "sandbox-1", Method: "POST", URL: "https://api.github.com/x", Host: "api.github.com", Status: 201,
-		RequestHeaders:   `{"Authorization":["[REDACTED]"],"Accept":["application/json"]}`,
-		ResponseHeaders:  `{"Content-Type":["application/json"]}`,
-		SwappedSecretIDs: "sec_a",
-		AppliedHeaders:   "Authorization",
-		AppliedRuleID:    "rule-1",
-		CacheKey:         "key-1",
-		ResponseBodyFile: "response-7", ResponseBodyFormat: "raw", ResponseBytes: 2048,
+		RequestHeaders:           `{"Authorization":["[REDACTED]"],"Accept":["application/json"]}`,
+		ResponseHeaders:          `{"Content-Type":["application/json"]}`,
+		ResponseHeadersTruncated: true,
+		SwappedSecretIDs:         "sec_a",
+		AppliedHeaders:           "Authorization",
+		AppliedRuleID:            "rule-1",
+		CacheKey:                 "key-1",
+		ResponseBodyFile:         "response-7", ResponseBodyFormat: "raw", ResponseBytes: 2048,
 	}}}
 	router, sign := newAuditRouter(t, reader)
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
@@ -410,6 +411,8 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 		WrittenAt            time.Time           `json:"writtenAt"`
 		RequestHeaders       map[string][]string `json:"requestHeaders"`
 		ResponseHeaders      map[string][]string `json:"responseHeaders"`
+		RequestTruncated     bool                `json:"requestHeadersTruncated"`
+		ResponseTruncated    bool                `json:"responseHeadersTruncated"`
 		AppliedHeaders       []string            `json:"appliedHeaders"`
 		AppliedRuleID        string              `json:"appliedRuleId"`
 		CacheKey             string              `json:"cacheKey"`
@@ -426,6 +429,9 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 	// Headers come back as the recorder stored them, which is already redacted.
 	if got := detail.RequestHeaders["Authorization"]; len(got) != 1 || got[0] != "[REDACTED]" {
 		t.Fatalf("request headers = %v, want the redacted value the recorder wrote", detail.RequestHeaders)
+	}
+	if detail.RequestTruncated || !detail.ResponseTruncated {
+		t.Fatalf("headers truncated: request %v response %v, want the response's alone, as the row has it", detail.RequestTruncated, detail.ResponseTruncated)
 	}
 	if len(detail.ResponseHeaders) != 1 || !reflect.DeepEqual(detail.AppliedHeaders, []string{"Authorization"}) ||
 		detail.AppliedRuleID != "rule-1" || detail.CacheKey != "key-1" ||

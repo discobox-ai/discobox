@@ -8090,6 +8090,12 @@ func (s *PoolHTTPAuditExchangeDetail) encodeFields(e *jx.Encoder) {
 		s.RequestHeaders.Encode(e)
 	}
 	{
+		if s.RequestHeadersTruncated.Set {
+			e.FieldStart("requestHeadersTruncated")
+			s.RequestHeadersTruncated.Encode(e)
+		}
+	}
+	{
 		if s.ResponseBodyError.Set {
 			e.FieldStart("responseBodyError")
 			s.ResponseBodyError.Encode(e)
@@ -8116,6 +8122,12 @@ func (s *PoolHTTPAuditExchangeDetail) encodeFields(e *jx.Encoder) {
 	{
 		e.FieldStart("responseHeaders")
 		s.ResponseHeaders.Encode(e)
+	}
+	{
+		if s.ResponseHeadersTruncated.Set {
+			e.FieldStart("responseHeadersTruncated")
+			s.ResponseHeadersTruncated.Encode(e)
+		}
 	}
 	{
 		e.FieldStart("sandboxId")
@@ -8219,7 +8231,7 @@ func (s *PoolHTTPAuditExchangeDetail) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolHTTPAuditExchangeDetail = [47]string{
+var jsonFieldsNameOfPoolHTTPAuditExchangeDetail = [49]string{
 	0:  "usage",
 	1:  "responses",
 	2:  "$schema",
@@ -8245,28 +8257,30 @@ var jsonFieldsNameOfPoolHTTPAuditExchangeDetail = [47]string{
 	22: "requestBodyFormat",
 	23: "requestBodyRecorded",
 	24: "requestHeaders",
-	25: "responseBodyError",
-	26: "responseBodyFormat",
-	27: "responseBodyRecorded",
-	28: "responseBytes",
-	29: "responseHeaders",
-	30: "sandboxId",
-	31: "status",
-	32: "streamDroppedBytes",
-	33: "streamDroppedChunks",
-	34: "streamFormat",
-	35: "streamRecorded",
-	36: "streamSessionId",
-	37: "swappedSecretIds",
-	38: "tunnel",
-	39: "upgrade",
-	40: "upgradeC2sBytes",
-	41: "upgradeC2sSentBytes",
-	42: "upgradeInspected",
-	43: "upgradeS2cBytes",
-	44: "upgradeType",
-	45: "url",
-	46: "writtenAt",
+	25: "requestHeadersTruncated",
+	26: "responseBodyError",
+	27: "responseBodyFormat",
+	28: "responseBodyRecorded",
+	29: "responseBytes",
+	30: "responseHeaders",
+	31: "responseHeadersTruncated",
+	32: "sandboxId",
+	33: "status",
+	34: "streamDroppedBytes",
+	35: "streamDroppedChunks",
+	36: "streamFormat",
+	37: "streamRecorded",
+	38: "streamSessionId",
+	39: "swappedSecretIds",
+	40: "tunnel",
+	41: "upgrade",
+	42: "upgradeC2sBytes",
+	43: "upgradeC2sSentBytes",
+	44: "upgradeInspected",
+	45: "upgradeS2cBytes",
+	46: "upgradeType",
+	47: "url",
+	48: "writtenAt",
 }
 
 // Decode decodes PoolHTTPAuditExchangeDetail from json.
@@ -8274,7 +8288,7 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode PoolHTTPAuditExchangeDetail to nil")
 	}
-	var requiredBitSet [6]uint8
+	var requiredBitSet [7]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -8564,6 +8578,16 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"requestHeaders\"")
 			}
+		case "requestHeadersTruncated":
+			if err := func() error {
+				s.RequestHeadersTruncated.Reset()
+				if err := s.RequestHeadersTruncated.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"requestHeadersTruncated\"")
+			}
 		case "responseBodyError":
 			if err := func() error {
 				s.ResponseBodyError.Reset()
@@ -8605,7 +8629,7 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"responseBytes\"")
 			}
 		case "responseHeaders":
-			requiredBitSet[3] |= 1 << 5
+			requiredBitSet[3] |= 1 << 6
 			if err := func() error {
 				if err := s.ResponseHeaders.Decode(d); err != nil {
 					return err
@@ -8614,8 +8638,18 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"responseHeaders\"")
 			}
+		case "responseHeadersTruncated":
+			if err := func() error {
+				s.ResponseHeadersTruncated.Reset()
+				if err := s.ResponseHeadersTruncated.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"responseHeadersTruncated\"")
+			}
 		case "sandboxId":
-			requiredBitSet[3] |= 1 << 6
+			requiredBitSet[4] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.SandboxId = string(v)
@@ -8627,7 +8661,7 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"sandboxId\"")
 			}
 		case "status":
-			requiredBitSet[3] |= 1 << 7
+			requiredBitSet[4] |= 1 << 1
 			if err := func() error {
 				v, err := d.Int()
 				s.Status = int(v)
@@ -8778,7 +8812,7 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"upgradeType\"")
 			}
 		case "url":
-			requiredBitSet[5] |= 1 << 5
+			requiredBitSet[5] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.URL = string(v)
@@ -8808,13 +8842,14 @@ func (s *PoolHTTPAuditExchangeDetail) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [6]uint8{
+	for i, mask := range [7]uint8{
 		0b10001000,
 		0b00100000,
 		0b00000111,
-		0b11100001,
+		0b01000001,
+		0b00000011,
+		0b10000000,
 		0b00000000,
-		0b00100000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

@@ -4937,6 +4937,10 @@ type HTTPAuditExchangeDetail struct {
 	RequestBodyRecorded OptBool `json:"requestBodyRecorded"`
 	// Request headers as recorded, with sensitive and swapped ones already redacted.
 	RequestHeaders HTTPAuditExchangeDetailRequestHeaders `json:"requestHeaders"`
+	// True when requestHeaders holds only some of the request's headers, the smallest values, because
+	// they were larger than the audit keeps. Only a request the proxy refused, which was never sent, is
+	// recorded so: one whose headers are too large to record whole is refused.
+	RequestHeadersTruncated OptBool `json:"requestHeadersTruncated"`
 	// Why the response body was not recorded in full.
 	ResponseBodyError OptString `json:"responseBodyError"`
 	// How the response body was spooled.
@@ -4947,6 +4951,9 @@ type HTTPAuditExchangeDetail struct {
 	ResponseBytes OptInt64 `json:"responseBytes"`
 	// Response headers as recorded.
 	ResponseHeaders HTTPAuditExchangeDetailResponseHeaders `json:"responseHeaders"`
+	// True when responseHeaders holds only some of the response's headers, the smallest values, because
+	// they were larger than the audit keeps.
+	ResponseHeadersTruncated OptBool `json:"responseHeadersTruncated"`
 	// Sandbox whose client certificate made the request. It may no longer exist.
 	SandboxId string `json:"sandboxId"`
 	// Response status; zero when no response was received.
@@ -5117,6 +5124,11 @@ func (s *HTTPAuditExchangeDetail) GetRequestHeaders() HTTPAuditExchangeDetailReq
 	return s.RequestHeaders
 }
 
+// GetRequestHeadersTruncated returns the value of RequestHeadersTruncated.
+func (s *HTTPAuditExchangeDetail) GetRequestHeadersTruncated() OptBool {
+	return s.RequestHeadersTruncated
+}
+
 // GetResponseBodyError returns the value of ResponseBodyError.
 func (s *HTTPAuditExchangeDetail) GetResponseBodyError() OptString {
 	return s.ResponseBodyError
@@ -5140,6 +5152,11 @@ func (s *HTTPAuditExchangeDetail) GetResponseBytes() OptInt64 {
 // GetResponseHeaders returns the value of ResponseHeaders.
 func (s *HTTPAuditExchangeDetail) GetResponseHeaders() HTTPAuditExchangeDetailResponseHeaders {
 	return s.ResponseHeaders
+}
+
+// GetResponseHeadersTruncated returns the value of ResponseHeadersTruncated.
+func (s *HTTPAuditExchangeDetail) GetResponseHeadersTruncated() OptBool {
+	return s.ResponseHeadersTruncated
 }
 
 // GetSandboxId returns the value of SandboxId.
@@ -5357,6 +5374,11 @@ func (s *HTTPAuditExchangeDetail) SetRequestHeaders(val HTTPAuditExchangeDetailR
 	s.RequestHeaders = val
 }
 
+// SetRequestHeadersTruncated sets the value of RequestHeadersTruncated.
+func (s *HTTPAuditExchangeDetail) SetRequestHeadersTruncated(val OptBool) {
+	s.RequestHeadersTruncated = val
+}
+
 // SetResponseBodyError sets the value of ResponseBodyError.
 func (s *HTTPAuditExchangeDetail) SetResponseBodyError(val OptString) {
 	s.ResponseBodyError = val
@@ -5380,6 +5402,11 @@ func (s *HTTPAuditExchangeDetail) SetResponseBytes(val OptInt64) {
 // SetResponseHeaders sets the value of ResponseHeaders.
 func (s *HTTPAuditExchangeDetail) SetResponseHeaders(val HTTPAuditExchangeDetailResponseHeaders) {
 	s.ResponseHeaders = val
+}
+
+// SetResponseHeadersTruncated sets the value of ResponseHeadersTruncated.
+func (s *HTTPAuditExchangeDetail) SetResponseHeadersTruncated(val OptBool) {
+	s.ResponseHeadersTruncated = val
 }
 
 // SetSandboxId sets the value of SandboxId.

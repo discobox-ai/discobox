@@ -45,7 +45,7 @@ func TestAuditGetReadsAnExchangeInFull(t *testing.T) {
 				"url":"https://api.github.com/x\u001b[1A","host":"api.github.com","status":201,"blocked":false,
 				"swappedSecretIds":["sec_gh","sec_gone"],"durationMillis":340,
 				"requestHeaders":{"Authorization":["[REDACTED]"],"Accept":["application/json"]},
-				"responseHeaders":{"Content-Type":["application/json"]},
+				"responseHeaders":{"Content-Type":["application/json"]},"responseHeadersTruncated":true,
 				"appliedHeaders":["Authorization"],"appliedRuleId":"github","appliedPattern":"https://api.github.com",
 				"forwardedUrl":"https://gw.example.com/github/x",
 				"cacheKey":"key-1","cacheStored":true,
@@ -67,7 +67,7 @@ func TestAuditGetReadsAnExchangeInFull(t *testing.T) {
 		"github (https://api.github.com)", "forwarded to:    https://gw.example.com/github/x",
 		"gateway headers: Authorization", "stored, key key-1",
 		"2048 bytes, recorded as raw",
-		"request headers:", "Authorization: [REDACTED]", "response headers:",
+		"request headers:", "Authorization: [REDACTED]", "response headers (truncated: only the smallest values were kept):",
 		// Each secret by ID and its name now; one deleted since by its ID.
 		"secrets:         sec_gh (GitHub token), sec_gone",
 	} {

@@ -145,10 +145,10 @@ func (a *App) printHTTPAuditRecord(ctx context.Context, out io.Writer, asJSON bo
 	if err := writeAuditFields(out, fields); err != nil {
 		return nil, err
 	}
-	if err := writeAuditHeaders(out, "request headers", detail.RequestHeaders); err != nil {
+	if err := writeAuditHeaders(out, "request headers", detail.RequestHeaders, detail.RequestHeadersTruncated.Or(false)); err != nil {
 		return nil, err
 	}
-	if err := writeAuditHeaders(out, "response headers", detail.ResponseHeaders); err != nil {
+	if err := writeAuditHeaders(out, "response headers", detail.ResponseHeaders, detail.ResponseHeadersTruncated.Or(false)); err != nil {
 		return nil, err
 	}
 	if detail.RequestBodyRecorded.Or(false) {
@@ -302,11 +302,15 @@ func writeAuditFields(out io.Writer, fields []auditField) error {
 	return nil
 }
 
-// writeAuditHeaders prints what the recorder stored, which is already redacted
-// where it mattered.
-func writeAuditHeaders(out io.Writer, label string, headers map[string][]string) error {
-	if len(headers) == 0 {
+// writeAuditHeaders prints a header set as the recorder stored it, which is
+// already redacted where it mattered. A truncated one says so: the record kept
+// only its smallest values.
+func writeAuditHeaders(out io.Writer, label string, headers map[string][]string, truncated bool) error {
+	if len(headers) == 0 && !truncated {
 		return nil
+	}
+	if truncated {
+		label += " (truncated: only the smallest values were kept)"
 	}
 	names := make([]string, 0, len(headers))
 	for name := range headers {

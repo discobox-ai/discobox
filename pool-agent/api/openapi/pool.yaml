@@ -1624,6 +1624,9 @@ components:
                         type: array
                     description: Request headers as recorded, with sensitive and swapped ones already redacted
                     type: object
+                requestHeadersTruncated:
+                    description: "True when requestHeaders holds only some of the request's headers, the smallest values, because they were larger than the audit keeps. Only a request the proxy refused, which was never sent, is recorded so: one whose headers are too large to record whole is refused"
+                    type: boolean
                 responseBodyError:
                     description: Why the response body was not recorded in full
                     type: string
@@ -1644,6 +1647,9 @@ components:
                         type: array
                     description: Response headers as recorded
                     type: object
+                responseHeadersTruncated:
+                    description: True when responseHeaders holds only some of the response's headers, the smallest values, because they were larger than the audit keeps
+                    type: boolean
                 sandboxId:
                     description: Sandbox whose client certificate made the request
                     type: string
