@@ -12,33 +12,14 @@ import (
 	apimodel "github.com/discobox-ai/discobox/api/model"
 )
 
-// A size takes the units docker's --memory takes, all binary, and a bare
-// number stays bytes.
+// The flag reads a size the way bytesize.Parse does, and keeps its bytes.
 func TestByteSizeFlag(t *testing.T) {
-	for text, want := range map[string]int64{
-		"0":       0,
-		"1048576": 1 << 20,
-		"512m":    512 << 20,
-		"8g":      8 << 30,
-		"8G":      8 << 30,
-		"8gb":     8 << 30,
-		"8GiB":    8 << 30,
-		"8 GiB":   8 << 30,
-		"1.5g":    3 << 29,
-		"2t":      2 << 40,
-		"64k":     64 << 10,
-		"100b":    100,
-	} {
-		var f byteSizeFlag
-		if err := f.Set(text); err != nil || f.bytes != want {
-			t.Errorf("Set(%q) = %d, %v; want %d", text, f.bytes, err, want)
-		}
+	var f byteSizeFlag
+	if err := f.Set("8GiB"); err != nil || f.bytes != 8<<30 {
+		t.Fatalf("Set(8GiB) = %d, %v; want %d", f.bytes, err, int64(8<<30))
 	}
-	for _, text := range []string{"", "eight", "8x", "-1g", "1.5b", "8gig", "99999999t"} {
-		var f byteSizeFlag
-		if err := f.Set(text); err == nil {
-			t.Errorf("Set(%q) = %d, want an error", text, f.bytes)
-		}
+	if err := f.Set("eight"); err == nil {
+		t.Fatalf("Set(eight) took a word")
 	}
 }
 
