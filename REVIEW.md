@@ -370,6 +370,18 @@ Global review expectations:
   command the choice runs. `ci:ux-smoke` runs the unit test first, so a change
   to how the smoke picks or prepares its builder changes the fake in the same
   change, or CI fails before the smoke starts.
+- `scripts/live-run-ci.sh` copies the UX smoke's bundle build, builder choice
+  and manifest from `test/ux-smoke/run.py`, and nothing tests the copy: it
+  runs only in the daily Live providers workflow. A change to the smoke's
+  bundle set, builder or manifest version changes the copy in the same
+  change, or the next scheduled run fails against a live provider.
+- The sweep in `scripts/live-run-ci.sh` copies `scripts/live-run.sh`'s
+  `leftovers()` listing and removal of machines, caches and issued keys, and
+  nothing tests the copy. It lacks two things `leftovers()` does: it never
+  looks in the driver's other region (boxd's fra or nyc), and it does not
+  read the scope again after removing. A change to how `leftovers()` lists,
+  removes or tolerates a refusal changes the sweep in the same change, until
+  the sweep becomes a mode of `live-run.sh` that calls `leftovers()` (#2320).
 - A restart regression proving a running terminal program survived checks its
   process state, such as a nonce kept only in its shell's memory. Terminal IDs
   survive an in-place relaunch, so an unchanged ID and running status cannot
