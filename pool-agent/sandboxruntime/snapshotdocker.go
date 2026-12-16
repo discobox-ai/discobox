@@ -314,7 +314,7 @@ func (r *DockerSandboxRuntime) removeSnapshotBuild(ctx context.Context, id strin
 	if _, err := r.client.ContainerRemove(ctx, r.snapshotContainerName(id), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove build %s's container: %w", id, err)
 	}
-	return r.removeSnapshotBuildMaterial(id)
+	return r.removeSnapshotBuildMaterial(ctx, id)
 }
 
 // clearSnapshots removes this pool's snapshots no container runs, and forgets

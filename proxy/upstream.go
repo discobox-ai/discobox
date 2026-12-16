@@ -105,12 +105,30 @@ func applyUpstreamProxy(h *httpProxy, upstream, httpsUpstream *url.URL, noProxy 
 		h.proxy.Tr = &http.Transport{}
 	}
 	h.proxy.Tr.Proxy = func(req *http.Request) (*url.URL, error) {
-		return proxyFunc(req.URL)
+		via, err := proxyFunc(req.URL)
+		if err != nil {
+			return nil, err
+		}
+		if via == nil {
+			return nil, h.destinations.refuseHop(proxyDialAddress(req.URL))
+		}
+		// A plain HTTP request is sent to the upstream naming req.Host, which
+		// inside a CONNECT tunnel may carry another port than the URL's.
+		named := []string{proxyDialAddress(req.URL)}
+		if req.URL.Scheme == "http" && req.Host != "" {
+			named = append(named, proxyDialAddress(&url.URL{Scheme: req.URL.Scheme, Host: req.Host}))
+		}
+		for _, addr := range named {
+			if err := h.destinations.refuseNamed(req.Context(), addr); err != nil {
+				return nil, err
+			}
+		}
+		return via, nil
 	}
 
 	// The upstream proxy is this proxy's own hop, which the destination
 	// dialer lets through even on loopback; the destinations behind it are
-	// resolved there.
+	// resolved there, and refuseNamed is what this proxy can hold them to.
 	if upstream != nil {
 		h.destinations.via = proxyDialAddress(upstream)
 	}
@@ -130,6 +148,9 @@ func applyUpstreamProxy(h *httpProxy, upstream, httpsUpstream *url.URL, noProxy 
 	direct := h.proxy.ConnectDial
 	h.proxy.ConnectDial = func(network, addr string) (net.Conn, error) {
 		if httpsUpstream == nil || exempt(proxyFunc, addr) {
+			if err := h.destinations.refuseHop(addr); err != nil {
+				return nil, err
+			}
 			if direct != nil {
 				return direct(network, addr)
 			}
@@ -137,6 +158,9 @@ func applyUpstreamProxy(h *httpProxy, upstream, httpsUpstream *url.URL, noProxy 
 			// dials lives as long as the CONNECT itself, so there is nothing
 			// narrower than Background to hand the dialer.
 			return h.proxy.Tr.DialContext(context.Background(), network, addr)
+		}
+		if err := h.destinations.refuseNamed(context.Background(), addr); err != nil {
+			return nil, err
 		}
 		conn, err := viaProxy(network, addr)
 		return conn, (pooloutbound.Resolved{HTTP: proxyURLString(upstream), HTTPS: proxyURLString(httpsUpstream)}).RedactError(err)

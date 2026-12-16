@@ -951,6 +951,11 @@ Key properties:
   own upstreams on transports of their own. `Config.AllowLoopbackDestinations`
   turns the refusal off, for tests whose upstreams are on loopback; a pool
   never sets it.
+- **A pool held to public addresses** (`Config.Destinations`, ADR
+  26-12-14-049 §6) is refused the others by the same dialer, on the address
+  connected to, but for what the server's operator lists. An upstream proxy
+  resolves the names it is handed; see
+  [Public destinations only](#public-destinations-only).
 - **A client whose swaps are exchanges** (`SecretClient.Exchanges`: a pool's
   own engine calling its driver's service, ADR 26-11-11-080 §9) has the
   answer to every request a value was swapped into treated as a body swap's
@@ -1791,6 +1796,27 @@ flowchart LR
   host's. It sends no request, and refuses a host the allowlist denies that
   client (`ErrProbeHostDenied`). The pool agent is
   its caller: the chain a person pins from is the one this proxy meets.
+
+## Public destinations only
+
+The policy of a sandbox may limit where the proxy connects for it
+(`egress.Destinations`, [ADR 26-12-14-049](../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §6).
+With `PublicOnly`, the proxy refuses any destination that resolves to an address
+that is not public (`pkg/publicaddr`), unless `Allowed` names its host and
+port. The check runs on the resolved address at dial time, as the loopback
+refusal does, so a DNS name that resolves to a private address is refused too.
+Through the pool's own upstream proxy, the upstream resolves the name again, so
+this proxy refuses what it can read before handing it over: an address that is
+not public in every spelling `hostscope.Normalize` folds, `localhost`, no host,
+a name not written as a host name, and a name with a non-public answer where the
+pool resolves it. For plain HTTP it reads the `Host` header too, which is what
+the upstream is told. A name the pool cannot resolve, or the upstream resolves
+differently, is the upstream's to decide. `CheckUpstream` also
+holds the upstream proxy's own address to the rule, for one a person set. Applying a new policy closes idle
+connections, so a connection made under the old rule is not reused.
+
+What leaves a pool without the proxy is held to the same rule by the pool
+(`pool-agent/destfence`).
 
 ## Upstream Egress
 

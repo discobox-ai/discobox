@@ -3563,8 +3563,12 @@ The one exception is a raw binding's, on a route outside the protocol (below).
 - **`policyPublisher` owns the proxy's per-client policy**, merging the
   sentinels and raw sentinels, the restricted sandboxes' egress allow lists,
   each sandbox's passthrough hosts (ADR 26-10-31-819), each sandbox's
-  gateways, and each sandbox's usage routes (ADR 26-12-01-953 §3) from
-  SecretsFile, and the pool's host trusts.
+  gateways, each sandbox's usage routes (ADR 26-12-01-953 §3), and each
+  sandbox's destination rule (ADR 26-12-14-049 §6) from SecretsFile, and the
+  pool's host trusts. A pool proxy has one destination rule, so the sandboxes'
+  rules are merged across the pool: any one that allows only public addresses
+  binds them all. The control plane sends the rule only to an agent that
+  declared `destinationRules` on its status report.
   They have to be applied together because `ApplyConfig` replaces the whole of
   it, and each publish is one read-and-apply so two that race cannot land an
   older reading over a newer one. A usage route `modelusage.Normalize` refuses,
@@ -3918,6 +3922,34 @@ covered by retention, and simply re-fetched if it does age out.
 A snapshot carries the reclaim label and is an image like any other here: one
 no container runs goes after the retention window ([Snapshots](#snapshots)).
 The same loop sweeps what an interrupted snapshot build left.
+
+## Destinations past the proxy (`destfence`)
+
+The pool proxy applies the pool's destination rule to what goes through it. Two
+things leave a pool without it: `buildkitd` with its build steps, and the
+agent's `git fetch`. An nftables table on the pool holds them to the same rule
+(ADR 26-12-14-049 §6), refusing every address that is not public except the
+operator's allowed ones and the pool's name servers on port 53. An upstream
+proxy on a private address is refused like anything else unless the operator
+allows it, since a build step that reached it could ask it for any address it
+reaches.
+
+| Traffic | Matched by | Hook |
+| --- | --- | --- |
+| Build steps | the `buildkit0` bridge | forward |
+| `buildkitd` and what it starts in the pool's network namespace | the `discobox-buildkitd.service` cgroup | output |
+| Git fetches | the group `destfence.GitGID` | output |
+
+The agent loads the table when it starts and each time a sandbox's destination
+rule is written or removed, and a create or update fails if a restricting rule cannot be
+loaded. The builder's unit loads it again as an `ExecStartPre`
+(`destination-fence`), because a restart gives the unit a new cgroup, and fails
+if the rules restrict and there is no cgroup v2 to match. A pool
+with no restriction has no table. Allowed host names are resolved when the
+table is loaded.
+
+A builder that sends through an allowed upstream proxy is not held to the rule
+past it: that proxy decides what it reaches.
 
 ## Boundary Rules
 

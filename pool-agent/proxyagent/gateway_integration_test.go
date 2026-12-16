@@ -85,7 +85,7 @@ func TestSandboxGatewaysRouteOnlyThatSandbox(t *testing.T) {
 		t.Fatalf("another sandbox got %q", got)
 	}
 
-	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatal(err)
 	}
 	publish()

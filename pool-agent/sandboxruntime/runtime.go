@@ -1077,6 +1077,9 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	if err := proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, sandboxID, egressPolicy(req.Egress)); err != nil {
 		return nil, err
 	}
+	if err := proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, sandboxID, destinationRule(req.Destinations)); err != nil {
+		return nil, err
+	}
 	// Its project's gateways go beside it, for the same reason (ADR
 	// 26-10-16-470 §5).
 	gateways, _ := req.Gateways.Get()
@@ -1961,6 +1964,14 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 				return nil, err
 			}
 		}
+		if req.Destinations.IsSet() {
+			rule := destinationRule(req.Destinations)
+			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
+				return proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, sandboxID, rule)
+			}); err != nil {
+				return nil, err
+			}
+		}
 		if gateways, ok := req.Gateways.Get(); ok {
 			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
 				return proxyagent.SetSandboxGateways(r.root, r.projectID, r.poolID, sandboxID, gatewayRoutes(gateways))
@@ -2196,7 +2207,7 @@ func (r *sandboxCore) removeProxyRecord(ctx context.Context, sandboxID string) e
 		return err
 	}
 	defer unlock()
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+	if err := proxyagent.RemoveSandboxPolicy(ctx, r.root, r.projectID, r.poolID, sandboxID); err != nil {
 		return err
 	}
 	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
@@ -2237,6 +2248,16 @@ func gatewayHeaders(in []workerapimodel.GatewayHeader) []gateway.Header {
 		out = append(out, gateway.Header{Name: header.Name, Value: header.Value.Or(""), Env: header.Env.Or("")})
 	}
 	return out
+}
+
+// destinationRule reads the limit on destinations a sandbox's policy carries;
+// absent is unrestricted.
+func destinationRule(opt workerclient.OptDestinations) egress.Destinations {
+	rule, ok := opt.Get()
+	if !ok {
+		return egress.Destinations{}
+	}
+	return egress.Destinations{PublicOnly: rule.PublicOnly.Or(false), Allowed: rule.Allowed, CheckUpstream: rule.CheckUpstream.Or(false)}
 }
 
 // egressPolicy reads the control plane's effective egress policy; absent is
@@ -2502,7 +2523,7 @@ func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logg
 		}
 		return
 	}
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+	if err := proxyagent.RemoveSandboxPolicy(ctx, r.root, r.projectID, r.poolID, sandboxID); err != nil {
 		logger.Warn("remove sandbox proxy sentinels", "sandboxID", sandboxID, "error", err)
 	}
 	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID); err != nil {

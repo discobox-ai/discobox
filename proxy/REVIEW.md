@@ -191,6 +191,14 @@
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
   a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). A transport for
   client traffic is a clone of the proxy's `Tr`, which carries it.
+- A limit on destinations applies to what goes to an upstream proxy too, which
+  never passes `destinationDialer.Control`: `refuseNamed` reads the name
+  through `hostscope.Normalize` and resolves it before handing it over. A check
+  of literal addresses alone let a DNS name for a private address through.
+  "Does not resolve" passes only for a name the resolver can ask about: Go
+  answers "no such host" for a malformed one that glibc resolves. Check the
+  authority the upstream is told, which for plain HTTP is `req.Host`, not only
+  `req.URL`.
 - Preserve mTLS as the pool host proxy client identity boundary. Do not accept
   client identity from sandbox-supplied headers.
 - Carry a client's identity with its connection: on the request context
@@ -665,3 +673,7 @@
   after `spliceDrain`; buffers pinned small failed that way on every Linux
   CI run, and Windows ignores them (#2373). A client that already had the
   bridge's FIN cannot see the reset in its reads.
+- An exemption for the proxy's own next hop (an upstream proxy, loopback) must
+  not be reachable by a client naming that address as its destination
+  (`refuseHop`). Why: under `PublicOnly`, naming the upstream's address
+  reached it as an ordinary request.

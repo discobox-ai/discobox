@@ -72,6 +72,7 @@ COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/pprofserve ./pkg/pprofserve
 COPY pkg/provisionspec ./pkg/provisionspec
+COPY pkg/publicaddr ./pkg/publicaddr
 COPY pkg/requestprogress ./pkg/requestprogress
 COPY pkg/rexrelay ./pkg/rexrelay
 COPY proxy ./proxy

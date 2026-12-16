@@ -46,6 +46,49 @@ func (s *BundlePin) SetDigest(val string) {
 	s.Digest = val
 }
 
+// Which addresses the pool's proxy may connect to, whatever a sandbox's allow list admits, as
+// proxy/egress.Destinations reads it. It is one rule for the whole pool; each sandbox's policy
+// carries it.
+// Ref: #/components/schemas/Destinations
+type Destinations struct {
+	// Refuse a destination that resolves to an address that is not public.
+	PublicOnly OptBool `json:"publicOnly"`
+	// Hosts the server's operator lets publicOnly reach all the same, each a HOST or a HOST:PORT.
+	Allowed []string `json:"allowed"`
+	// Hold the pool's upstream proxy to the same rule, for one a person set.
+	CheckUpstream OptBool `json:"checkUpstream"`
+}
+
+// GetPublicOnly returns the value of PublicOnly.
+func (s *Destinations) GetPublicOnly() OptBool {
+	return s.PublicOnly
+}
+
+// GetAllowed returns the value of Allowed.
+func (s *Destinations) GetAllowed() []string {
+	return s.Allowed
+}
+
+// GetCheckUpstream returns the value of CheckUpstream.
+func (s *Destinations) GetCheckUpstream() OptBool {
+	return s.CheckUpstream
+}
+
+// SetPublicOnly sets the value of PublicOnly.
+func (s *Destinations) SetPublicOnly(val OptBool) {
+	s.PublicOnly = val
+}
+
+// SetAllowed sets the value of Allowed.
+func (s *Destinations) SetAllowed(val []string) {
+	s.Allowed = val
+}
+
+// SetCheckUpstream sets the value of CheckUpstream.
+func (s *Destinations) SetCheckUpstream(val OptBool) {
+	s.CheckUpstream = val
+}
+
 // A sandbox's effective egress policy (ADR 26-10-01-032), merged by the
 // control plane. Unrestricted when denyByDefault is false, and allow is then
 // ignored; restricted, the sandbox reaches only the allow entries, so an
@@ -1720,6 +1763,52 @@ func (o OptDateTime) Get() (v time.Time, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptDateTime) Or(d time.Time) time.Time {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptDestinations returns new OptDestinations with value set to v.
+func NewOptDestinations(v Destinations) OptDestinations {
+	return OptDestinations{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptDestinations is optional Destinations.
+type OptDestinations struct {
+	Value Destinations
+	Set   bool
+}
+
+// IsSet returns true if OptDestinations was set.
+func (o OptDestinations) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptDestinations) Reset() {
+	var v Destinations
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptDestinations) SetTo(v Destinations) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptDestinations) Get() (v Destinations, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptDestinations) Or(d Destinations) Destinations {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -6759,6 +6848,9 @@ type PoolSandboxCreateRequest struct {
 	// sandbox's behalf runs under, as a snapshot is built (ADR 26-10-16-423 §8). Absent means
 	// unrestricted.
 	ProvisionEgress OptEgressPolicy `json:"provisionEgress"`
+	// The pool's limit on destinations, recorded with the pool proxy beside the egress policy. Absent is
+	// none.
+	Destinations OptDestinations `json:"destinations"`
 	// The sandbox's project's gateways (ADR 26-10-16-470), recorded with the pool proxy beside the
 	// egress policy. Absent or empty is none.
 	Gateways OptNilGatewayArray `json:"gateways"`
@@ -6842,6 +6934,11 @@ func (s *PoolSandboxCreateRequest) GetEgress() OptEgressPolicy {
 // GetProvisionEgress returns the value of ProvisionEgress.
 func (s *PoolSandboxCreateRequest) GetProvisionEgress() OptEgressPolicy {
 	return s.ProvisionEgress
+}
+
+// GetDestinations returns the value of Destinations.
+func (s *PoolSandboxCreateRequest) GetDestinations() OptDestinations {
+	return s.Destinations
 }
 
 // GetGateways returns the value of Gateways.
@@ -6942,6 +7039,11 @@ func (s *PoolSandboxCreateRequest) SetEgress(val OptEgressPolicy) {
 // SetProvisionEgress sets the value of ProvisionEgress.
 func (s *PoolSandboxCreateRequest) SetProvisionEgress(val OptEgressPolicy) {
 	s.ProvisionEgress = val
+}
+
+// SetDestinations sets the value of Destinations.
+func (s *PoolSandboxCreateRequest) SetDestinations(val OptDestinations) {
+	s.Destinations = val
 }
 
 // SetGateways sets the value of Gateways.
@@ -7668,6 +7770,9 @@ type PoolSandboxUpdateRequest struct {
 	// carries the policy. This is how a policy change reaches a sandbox (ADR 26-10-01-032 §5); absent
 	// leaves the policy as it is.
 	Egress OptEgressPolicy `json:"egress"`
+	// Replacement limit on destinations, sent with egress and recorded the same way; absent leaves it as
+	// it is, and one that restricts nothing removes it.
+	Destinations OptDestinations `json:"destinations"`
 	// Replacement gateways, sent with egress and recorded the same way (ADR 26-10-16-470 §5); absent
 	// leaves them as they are, and an empty list removes them.
 	Gateways OptNilGatewayArray `json:"gateways"`
@@ -7715,6 +7820,11 @@ func (s *PoolSandboxUpdateRequest) GetConfig() OptSandboxUpdateConfig {
 // GetEgress returns the value of Egress.
 func (s *PoolSandboxUpdateRequest) GetEgress() OptEgressPolicy {
 	return s.Egress
+}
+
+// GetDestinations returns the value of Destinations.
+func (s *PoolSandboxUpdateRequest) GetDestinations() OptDestinations {
+	return s.Destinations
 }
 
 // GetGateways returns the value of Gateways.
@@ -7780,6 +7890,11 @@ func (s *PoolSandboxUpdateRequest) SetConfig(val OptSandboxUpdateConfig) {
 // SetEgress sets the value of Egress.
 func (s *PoolSandboxUpdateRequest) SetEgress(val OptEgressPolicy) {
 	s.Egress = val
+}
+
+// SetDestinations sets the value of Destinations.
+func (s *PoolSandboxUpdateRequest) SetDestinations(val OptDestinations) {
+	s.Destinations = val
 }
 
 // SetGateways sets the value of Gateways.

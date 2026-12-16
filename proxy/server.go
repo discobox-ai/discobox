@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -139,6 +140,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	}
 	s.http = newHTTPProxy(certs, s.filter, buildGatewayTables(cfg.Gateways), resolver, swapper, c, recorder)
 	s.http.destinations.allowLoopback = cfg.AllowLoopbackDestinations
+	s.http.destinations.rule.Store(&cfg.Destinations)
 	if s.http.poolHosts, err = newPoolHosts(cfg.PoolHosts); err != nil {
 		return nil, err
 	}
@@ -196,7 +198,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	}
 	s.http.setTrusts(trusts)
 	s.http.h2c = cleartextHTTP2Transport(s.http.proxy.Tr)
-	s.socks = newSOCKSProxy(s.filter, recorder, s.http.destinations.DialContext)
+	s.socks = newSOCKSProxy(s.filter, recorder, s.http.destinations.DialDestination)
 	return s, nil
 }
 
@@ -240,11 +242,19 @@ func (s *Server) ApplyConfig(cfg Config) error {
 	s.cfg.Secrets = cfg.Secrets
 	s.cfg.Trusts = cfg.Trusts
 	s.cfg.Usage = cfg.Usage
+	s.cfg.Destinations = cfg.Destinations
+	destinations := cfg.Destinations
+	before := s.http.destinations.rule.Swap(&destinations)
 	s.audit.SetUsageRoutes(cfg.Usage.Clients)
 	s.http.setPolicy(flt, gateways)
 	s.http.swapper.Reconfigure(swapperConfig(cfg))
 	s.http.setTrusts(trusts)
 	s.socks.setFilter(flt)
+	// A connection made before the pool was held to public addresses is not
+	// used again.
+	if destinations.PublicOnly && (before == nil || !reflect.DeepEqual(*before, destinations)) {
+		s.http.closeIdleConnections()
+	}
 	return nil
 }
 

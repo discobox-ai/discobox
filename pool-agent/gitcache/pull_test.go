@@ -235,6 +235,21 @@ func TestConcurrentPullsOfOneDeliveryAllSucceed(t *testing.T) {
 	}
 }
 
+// A creator's own cache of a remote (sourcecache.CreatorKey) is pulled from
+// that remote, and from no other.
+func TestACreatorsOwnCachePullsFromItsRemote(t *testing.T) {
+	const remote = "https://git.example.com/team/repo.git"
+	key := sourcecache.CreatorKey(sourcecache.RemoteKey(remote), "usr_a")
+	if u, _, ok := remoteURL(key, remote); !ok || u.String() != remote {
+		t.Fatalf("remoteURL(%q) = %v, %t", key, u, ok)
+	}
+	// A remote that is not the key's is replaced by the key's own.
+	u, _, ok := remoteURL(key, "https://git.example.com/team/other.git")
+	if ok && u.Path == "/team/other.git" {
+		t.Fatalf("a creator's cache pulls from another remote: %v", u)
+	}
+}
+
 func TestAuthChallengeTraceIsBoundedAndRequires403(t *testing.T) {
 	for _, test := range []struct {
 		trace     string

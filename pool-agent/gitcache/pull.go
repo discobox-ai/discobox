@@ -221,6 +221,8 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 // deliver it itself.
 func remoteURL(key, remote string) (*url.URL, sourcecache.Delivery, bool) {
 	result := sourcecache.Delivery{Status: sourcecache.Unreachable}
+	// A creator's own cache of a remote pulls from the same remote.
+	key = sourcecache.SharedKey(key)
 	normalized, ok := strings.CutPrefix(key, "remote/")
 	if !ok {
 		return nil, result, false
@@ -346,6 +348,7 @@ func fetch(ctx context.Context, path string, env []string, report func(gitprogre
 	//nolint:gosec // Fixed executable; HTTPS URL and refspecs are validated by Pull.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	stopGently(cmd)
+	asFetchGroup(cmd)
 	cmd.Env = append(gitbackend.BaseEnv(), env...)
 	cmd.Env = append(cmd.Env, "GIT_DIR="+path, "LC_ALL=C")
 	stderr := &gitprogress.Writer{Report: report}

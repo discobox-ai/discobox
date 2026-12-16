@@ -374,6 +374,9 @@ type StatusRequest struct {
 	// 26-12-01-953 §3). Always true from an agent that has them; one from
 	// before sends none, and is sent none, which its decoder would refuse.
 	UsageRoutes bool `json:"usageRoutes"`
+	// DestinationRules declares that this agent takes a limit on the
+	// addresses its proxy connects to (ADR 26-12-14-049 §6).
+	DestinationRules bool `json:"destinationRules"`
 	// SentinelWebSocket declares that this agent takes a sentinel route's
 	// WebSocket block, and its proxy swaps a sentinel at the message places
 	// it names (ADR 26-11-06-442). Always true from an agent that has them;

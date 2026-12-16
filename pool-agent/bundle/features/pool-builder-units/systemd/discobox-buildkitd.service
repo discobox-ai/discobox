@@ -24,6 +24,9 @@ Environment=PATH=/opt/discobox/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr
 # from the bootstrap as the agent reads it.
 Environment=DISCOBOX_POOL_BOOTSTRAP_FILE=/etc/discobox/pool-agent/bootstrap.json
 ExecStartPre=/usr/local/bin/discobox-pool-agent in-machine-fence
+# Not without the rules that keep the builder to the addresses the pool's
+# discoboxes may reach (ADR 26-12-14-049 §6), which name this unit's cgroup.
+ExecStartPre=/usr/local/bin/discobox-pool-agent destination-fence
 ExecStartPre=/usr/bin/install -d -m 0700 ${DISCOBOX_BUILDKIT_ROOT}
 # Discard the previous boot's dead network namespaces, keeping the build cache
 # beside them. A netns is a bind mount of nsfs at net/cni/<id>. Across a boot

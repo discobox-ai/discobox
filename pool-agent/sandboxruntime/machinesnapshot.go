@@ -306,7 +306,7 @@ func (r *MachineSandboxRuntime) buildMachineSnapshot(ctx context.Context, plan s
 				return
 			}
 		}
-		err = errors.Join(err, r.removeSnapshotBuildMaterial(id))
+		err = errors.Join(err, r.removeSnapshotBuildMaterial(detached, id))
 	}()
 	data, agent, err := r.prepareSnapshotBuild(ctx, plan)
 	if err != nil {
@@ -448,7 +448,7 @@ func (r *MachineSandboxRuntime) sweepSnapshots(ctx context.Context, logger *slog
 		if building[name] || left[name] {
 			continue
 		}
-		if err := r.removeSnapshotBuildMaterial(entry.Name()); err != nil {
+		if err := r.removeSnapshotBuildMaterial(ctx, entry.Name()); err != nil {
 			logger.Warn("remove what a snapshot build left", "build", entry.Name(), "error", err)
 		}
 	}
