@@ -1,7 +1,9 @@
 // Package wskeepalive is the keepalive for one end of a coder/websocket
-// connection that carries data both ways, such as the exec attach between the
-// CLI and the sandbox agent. It finds a peer that is gone without calling a
-// live one dead because this end was backed up.
+// connection that carries data both ways, such as an exec attach between the
+// CLI and the sandbox agent that did not agree the in-band keepalive
+// (pkg/execstream/keepalive, which has none of the window below). It finds a
+// peer that is gone without calling a live one dead because this end was
+// backed up.
 //
 // coder/websocket reads a pong only inside a Read, so a reader stopped behind
 // a paused consumer (`| less`) holds the pong behind its data: a pong missed
