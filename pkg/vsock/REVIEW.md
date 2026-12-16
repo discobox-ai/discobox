@@ -15,6 +15,9 @@
   bytes unread (a window update fails once the peer has hung up).
   `frameTransport` keeps the error and drops later writes. `framedConn.Write`
   returns that error to its caller. The session ends when its reads do.
+  yamux counts the dropped frames against the send window, so the failure
+  must also wake a Write waiting for window (`wakeWriters`): without it that
+  Write waits for the reads to end.
 - **The framing has no liveness of its own.** Keepalive is off, and a failed
   write no longer ends the session, so a framed connection lives exactly as
   long as its socket reads do, like an unframed one. Don't add a timer that

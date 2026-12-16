@@ -125,6 +125,10 @@ func (c *firstFrameCheck) Read(b []byte) (int, error) {
 // as a connection.
 func oneStream(session *yamux.Session, stream *yamux.Stream, transport *frameTransport) (net.Conn, error) {
 	conn := &framedConn{stream: stream, session: session, transport: transport}
+	transport.stream.Store(stream)
+	if transport.writeErr() != nil {
+		transport.wakeWriters()
+	}
 	if err := session.GoAway(); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -362,7 +366,10 @@ func (c *framedConn) Write(b []byte) (int, error) {
 // its last bytes would be lost. A failed write is recorded instead, every later
 // write is dropped, and the session goes on reading until the connection ends,
 // as a socket that cannot send still delivers what it received.
-// framedConn.Write reports the failure to its caller.
+// framedConn.Write reports the failure to its caller. yamux counts a dropped
+// frame against the send window as if sent, so a Write waiting for window
+// would wait until reads end: the failure sets a past write deadline on the
+// stream, which wakes it.
 //
 // This rests on what a stream socket promises: a write fails once the peer
 // has closed or reset the connection, and then its reads end too, after what
@@ -374,6 +381,17 @@ type frameTransport struct {
 	inBody  bool
 	written atomic.Uint64
 	failed  atomic.Pointer[error]
+	// stream is the session's one stream, once it is open: a failed write
+	// wakes the Writes waiting on it.
+	stream atomic.Pointer[yamux.Stream]
+}
+
+// wakeWriters ends the wait of every Write on the stream, now and later, once
+// a write has failed. framedConn.Write reports the recorded failure.
+func (c *frameTransport) wakeWriters() {
+	if stream := c.stream.Load(); stream != nil {
+		_ = stream.SetWriteDeadline(time.Now())
+	}
 }
 
 // writeErr is the error the connection's first failed write returned, or nil.
@@ -394,6 +412,7 @@ func (c *frameTransport) Write(b []byte) (int, error) {
 			c.written.Add(uint64(n))
 		}
 		c.failed.Store(&err)
+		c.wakeWriters()
 		return len(b), nil
 	}
 	if c.inBody {

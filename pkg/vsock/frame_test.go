@@ -155,6 +155,49 @@ func TestFramedConnDeliversWhatThePeerSentBeforeAWriteFails(t *testing.T) {
 	}
 }
 
+// A write can fail on a socket whose reads go on, with a Write waiting for
+// window it will never get: the frames dropped after the failure count against
+// it. That Write must return the failure, not wait for the reads to end.
+func TestFramedConnWriteWaitingForWindowReturnsWhenAWriteFails(t *testing.T) {
+	guest, host := socketPair(t, 1<<20)
+	guestSide := &failingWrites{Conn: guest}
+	listener := newChanListener()
+	framed := FrameListener(listener, nil)
+	t.Cleanup(func() { _ = framed.Close() })
+	listener.push(host)
+	dialed, err := FrameDialed(guestSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dialed.Close() })
+	accepted, err := framed.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = accepted.Close() })
+
+	guestSide.fail.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		n, err := dialed.Write(bytes.Repeat([]byte("w"), 2*FrameWindow))
+		if n != 0 {
+			err = fmt.Errorf("wrote %d bytes, want 0: %w", n, err)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, syscall.EPIPE) {
+			t.Fatalf("Write = %v; want EPIPE", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a Write waiting for window outlived the failed write")
+	}
+	if n, err := dialed.Write([]byte("later")); n != 0 || !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("Write after a failed one = %d, %v; want 0, EPIPE", n, err)
+	}
+}
+
 // heldReads holds every Read while hold is set, until release is closed or
 // the connection is.
 type heldReads struct {
