@@ -12,6 +12,8 @@ import (
 
 // heldSizeConsole is a fakeConsole whose first Size call is held until the
 // test lets it go, as a read of a terminal that is slow to answer would be.
+// entered takes one value without a receiver, so the call is held even when it
+// arrives before the test waits for it.
 type heldSizeConsole struct {
 	*fakeConsole
 	entered chan struct{}
@@ -33,7 +35,7 @@ func (c *heldSizeConsole) Size() (int, int, bool) {
 // would be reading a closed descriptor.
 func TestRunReturnsOnlyOnceNothingItStartedStillReadsTheConsole(t *testing.T) {
 	conn, remote := newPipe(t)
-	console := &heldSizeConsole{fakeConsole: newFakeConsole(), entered: make(chan struct{}), release: make(chan struct{})}
+	console := &heldSizeConsole{fakeConsole: newFakeConsole(), entered: make(chan struct{}, 1), release: make(chan struct{})}
 	s := New(Options{
 		Conn: conn, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard,
 		Console: console, Terminal: true, Kind: "test",
@@ -43,8 +45,8 @@ func TestRunReturnsOnlyOnceNothingItStartedStillReadsTheConsole(t *testing.T) {
 
 	select {
 	case <-console.entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the session never read the terminal's size")
+	case err := <-done:
+		t.Fatalf("Run = %v before the session read the terminal's size", err)
 	}
 	payload, _ := frame.EncodeExit("exited", ptr(int64(0)), "")
 	go func() { _ = frame.Write(remote, frame.Exit, payload) }()
