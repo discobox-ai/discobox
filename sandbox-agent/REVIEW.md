@@ -573,6 +573,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   let an agent's observation write a run back over the exit its launcher had
   just recorded, which then read `lost`. The lock file is never removed, and
   ends in neither `.json` nor `.lock` (the supervisor's units).
+- **A quiet output stream says nothing of whether the output is all in.** A
+  rex run's launcher reads back a mark it wrote to the program's terminal
+  after the program exited; a wait timed from the last output returned before
+  output that rex was slow to bring round. An attach's drain
+  (`rexAttach.drain`) is still timed: it starts once the launcher has read the
+  mark, so rex holds all the output, and only its delivery on the attach's own
+  connection is left.
 - **Two stops of one systemd unit are one job; only one of them may listen
   for it.** systemd merges a stop into the one already queued and answers
   with that job's path, and go-systemd keeps a single listener per path, so

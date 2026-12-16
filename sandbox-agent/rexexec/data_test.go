@@ -38,6 +38,26 @@ func TestAPCFilter(t *testing.T) {
 	}
 }
 
+// An output mark is taken out however the stream splits it, and reported; one
+// that is not whole is the program's own, and left.
+func TestAPCFilterTakesOutputMarks(t *testing.T) {
+	mark := string(NewOutputMark())
+	other := string(NewOutputMark())
+	cut := mark[:len(mark)-len(markSuffix)]
+	stream := "a" + mark + "b\x1b" + mark + cut + "c" + markSuffix + "d" + other
+	want := "ab\x1b" + cut + "c" + markSuffix + "d"
+	for split := 0; split <= len(stream); split++ {
+		f := apcFilter{prefix: []byte("\x1b_rex1;42;")}
+		got := string(f.write([]byte(stream[:split]))) + string(f.write([]byte(stream[split:])))
+		if got != want {
+			t.Fatalf("split at %d: got %q, want %q", split, got, want)
+		}
+		if string(f.mark) != other {
+			t.Fatalf("split at %d: the last mark is %q, want %q", split, f.mark, other)
+		}
+	}
+}
+
 // A data connection says hello with its ticket, takes the welcome's nonce,
 // and passes on the program's output without the snapshot it opens with, which
 // is as many messages as its length takes, or the messages carrying that

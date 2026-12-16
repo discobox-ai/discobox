@@ -3,8 +3,10 @@ package rexexec
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -14,9 +16,10 @@ import (
 )
 
 // DataStream is a terminal block's output as a data connection carries it,
-// with what is rex's own taken out: the snapshot it opens with and the
-// in-band messages it puts between the program's bytes. What is left is what
-// the program wrote, which is what a transcript records (ADR 26-12-08-817 §4).
+// with what is rex's and Discobox's own taken out: the snapshot it opens with,
+// the in-band messages rex puts between the program's bytes, and a launcher's
+// output marks (NewOutputMark). What is left is what the program wrote, which
+// is what a transcript records (ADR 26-12-08-817 §4).
 type DataStream struct {
 	conn   *websocket.Conn
 	filter apcFilter
@@ -189,13 +192,38 @@ func (r *messageReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// Marked reports whether mark, from NewOutputMark, is the last output mark
+// Read has passed. Call it from the goroutine that reads.
+func (d *DataStream) Marked(mark []byte) bool {
+	return len(mark) > 0 && bytes.Equal(d.filter.mark, mark)
+}
+
+// An output mark is an APC string, which terminals ignore, around a name of
+// its own, so that no program can have written it beforehand.
+const (
+	markPrefix = "\x1b_discobox;mark;"
+	markSuffix = "\x1b\\"
+	markName   = 16
+	markLength = len(markPrefix) + 2*markName + len(markSuffix)
+)
+
+// NewOutputMark returns bytes for a run's launcher to write to its program's
+// terminal to learn when its data stream has carried everything written there
+// before: the stream carries the mark in turn, and reports it (Marked).
+func NewOutputMark() []byte {
+	var name [markName]byte
+	_, _ = rand.Read(name[:])
+	return []byte(markPrefix + hex.EncodeToString(name[:]) + markSuffix)
+}
+
 // Close ends the data connection.
 func (d *DataStream) Close() error { return d.conn.CloseNow() }
 
 // apcFilter takes rex's in-band messages, ESC _ rex1;<nonce>;<json> ESC \,
-// out of a byte stream that may split one anywhere. Only one carrying this
-// connection's nonce is rex's: a program printing the same introducer would
-// have to know a nonce chosen for the connection.
+// and output marks (NewOutputMark) out of a byte stream that may split one
+// anywhere. Only a message carrying this connection's nonce is rex's: a
+// program printing the same introducer would have to know a nonce chosen for
+// the connection. A mark is taken out only whole.
 type apcFilter struct {
 	prefix []byte
 	// held is the end of the last write that may begin a message.
@@ -203,6 +231,8 @@ type apcFilter struct {
 	// inside is set while a message is being skipped; escape while its last
 	// byte was ESC.
 	inside, escape bool
+	// mark is the last output mark taken out.
+	mark []byte
 }
 
 func (f *apcFilter) write(data []byte) []byte {
@@ -234,9 +264,14 @@ func (f *apcFilter) write(data []byte) []byte {
 		case bytes.HasPrefix(rest, f.prefix):
 			f.inside, f.escape = true, false
 			i += len(f.prefix)
-		case bytes.HasPrefix(f.prefix, rest):
-			// What there is so far could be a message's start: keep it for
-			// the next write to settle.
+		case len(rest) >= markLength && bytes.HasPrefix(rest, []byte(markPrefix)) &&
+			string(rest[markLength-len(markSuffix):markLength]) == markSuffix:
+			f.mark = append([]byte(nil), rest[:markLength]...)
+			i += markLength
+		case bytes.HasPrefix(f.prefix, rest), bytes.HasPrefix([]byte(markPrefix), rest),
+			len(rest) < markLength && bytes.HasPrefix(rest, []byte(markPrefix)):
+			// What there is so far could be a message's or a mark's start:
+			// keep it for the next write to settle.
 			f.held = append([]byte(nil), rest...)
 			return out
 		default:
