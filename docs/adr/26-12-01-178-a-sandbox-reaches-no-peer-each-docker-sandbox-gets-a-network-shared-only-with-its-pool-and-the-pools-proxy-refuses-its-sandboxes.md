@@ -1,11 +1,10 @@
 # 26-12-01-178 — A sandbox reaches no peer: each Docker sandbox gets a network shared only with its pool, and the pool's proxy refuses its sandboxes
 
-- **Status**: Superseded by [26-11-24-077](26-11-24-077-disco-vm-holds-a-pool-discobox-asks-for-its-host-and-members-and-the-driver-fences-them.md)
+- **Status**: Accepted
 - **Date**: 2026-12-01
-  Accepted by the owner by merging #1914, 2026-12-02. Superseded before
-  implementation, 2026-12-02 (#1840): Docker pools move onto disco-vm, so a
-  sandbox's isolation is the pool boundary 077 draws, held by disco-vm's
-  driver, not a network discobox makes.
+  Accepted by the owner by merging #1914, 2026-12-02. 26-11-24-077, which
+  had superseded it, was withdrawn and deleted, never implemented
+  (#1522, 2026-12-16); its text is at `078ab070d`.
 - **Issue**: #1840
 - **Relates to**:
   - [26-11-11-963](26-11-11-963-one-vm-provider-type-every-pool-runs-a-linux-pool-agent-in-a-machine-its-driver-makes.md)
@@ -17,11 +16,11 @@
     §1.1 ("No peer network") and
     [26-11-28-634](26-11-28-634-an-edge-fenced-sandbox-also-reaches-its-providers-mount-hosts-while-its-data-disk-is-mounted.md)
     §1 (archil's mount hosts). Both stand.
-  - [26-11-24-077](26-11-24-077-disco-vm-holds-a-pool-discobox-asks-for-its-host-and-members-and-the-driver-fences-them.md)
-    (Proposed) §2.2 and §2.4 ("A member reaches its host and nothing else",
-    "A member reaches no other member") for disco-vm pools. §1 below states
-    the same rule for every pool; if 077 is accepted, §3's docker row is
-    disco-vm's docker driver's way of holding them.
+  - 26-11-24-077 (Proposed, since withdrawn and deleted: #1522; its text
+    is at `078ab070d`) §2.2 and §2.4 ("A member reaches its host and
+    nothing else", "A member reaches no other member") for disco-vm pools.
+    §1 below states the same rule for every pool; if 077 is accepted, §3's
+    docker row is disco-vm's docker driver's way of holding them.
   - #341 and #487: disco-vm's `docker` driver as a `discovm` provider, and
     moving discobox's Docker support onto it. §3 is what that driver must
     hold before it carries a pool.
