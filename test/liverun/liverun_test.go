@@ -558,6 +558,49 @@ func TestLiveRunRejectsUnrestrictedHarnessCredential(t *testing.T) {
 	}
 }
 
+// With --harness-check no, a run with no harness credential reads no
+// binding and asks the harness nothing: those steps are SKIP, the rest run,
+// on-demand egress included, and the run passes.
+func TestLiveRunWithoutHarnessCheck(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		write(t, filepath.Join(stub, "args"), "--harness-check no", 0o644)
+		write(t, filepath.Join(stub, "harness-binding"), `{"boundSecrets":[]}`+"\n", 0o644)
+	})
+	if r.exit != 0 {
+		t.Fatalf("exit %d, want 0:\n%s\n%s", r.exit, r.report, r.out)
+	}
+	for _, step := range []string{"preflight-harness-credential", "harness", "on-demand-harness"} {
+		if !strings.Contains(r.report, "| SKIP | "+step+" |") {
+			t.Errorf("report has no SKIP %s row:\n%s", step, r.report)
+		}
+	}
+	for _, step := range []string{"on-demand-egress", "egress-allowed", "sentinels", "snapshot-start", "left-provider-scope"} {
+		if !strings.Contains(r.report, "| PASS | "+step+" |") {
+			t.Errorf("report has no passing %s row:\n%s", step, r.report)
+		}
+	}
+	if strings.Contains(r.report, "| PASS | harness |") || strings.Contains(r.report, "| PASS | on-demand-harness |") {
+		t.Fatalf("a harness that was not asked passed:\n%s", r.report)
+	}
+	if !strings.Contains(r.report, "- Harness check: no") || !strings.Contains(r.report, "Every check that ran passed, and nothing is left.") {
+		t.Fatalf("report does not say what was not run:\n%s", r.report)
+	}
+	for _, call := range []string{"secret bound", "claude -p"} {
+		if i := indexOf(r.calls, call); i >= 0 {
+			t.Fatalf("%q was called with --harness-check no: %s", call, r.calls[i])
+		}
+	}
+}
+
+func TestLiveRunRefusesUnknownHarnessCheck(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		write(t, filepath.Join(stub, "args"), "--harness-check maybe", 0o644)
+	})
+	if r.exit != 2 || !strings.Contains(r.out, "--harness-check takes yes or no") {
+		t.Fatalf("expected --harness-check maybe to be refused, exit %d:\n%s", r.exit, r.out)
+	}
+}
+
 func TestLiveRunRejectsSecondBoxFromBase(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		write(t, filepath.Join(stub, "second-box"), `{"runtime":{"state":"ready","runtimeState":"running","displayState":"running","startedFrom":{"from":"base"}}}`+"\n", 0o644)
