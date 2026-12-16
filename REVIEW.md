@@ -95,6 +95,24 @@ Global review expectations:
   connection sends: the Rex hops (`pkg/rexrelay.Client`) were written with a
   keepalive of their own that dropped a client backed up behind the relay's
   writes, the third hand-kept copy.
+- An exec attach's keepalive is in-band where both ends agree it
+  (`pkg/execstream/keepalive`, ADR 26-11-24-684): its frames queue with the
+  data and nothing about them has a deadline, which is the only way a paused
+  client's full send path stops ending the attach. Keep it that way: no
+  websocket ping, pong or close on an agreed attach while the peer is alive
+  (the agent leaves the close to the client after the exit), every frame
+  through the one frame writer, the lock held for one frame and never across
+  a read, and a peer judged only by a read that waited with nothing arriving,
+  with the stall grace above on top. A pong judges nothing, and it clears only
+  the stops counted before its ping was written, not the whole sum as a
+  websocket pong does: it queued behind the peer's data, so it does not say
+  nothing is backed up. The two keepalives' graces are kept apart on purpose;
+  a change to the stall rule is made to both, each with its own reset. Change
+  the rule in that package, never in one end. An agent end's `Close` after
+  the exit waits for the client, since the host stream closes the conn it
+  served (the rex attach closed it under a paused client before that); from
+  then on it drains the client itself, never handing a caller a frame, so a
+  client's close is read even with no caller reading.
 - A hop that carries a Rex client's requests to a box's rex passes on only
   what `pkg/rexrelay.Refused` lets through: the methods `Forwarded` lists,
   each terminal method by its own name, a `block.method` only for a block

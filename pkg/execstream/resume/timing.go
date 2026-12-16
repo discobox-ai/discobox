@@ -13,8 +13,10 @@ type TimingSource string
 
 const (
 	// TimingHeartbeat is a physical transport probe. For the CLI websocket
-	// transport it measures an end-to-end websocket ping/pong through the
-	// control-plane proxies to the sandbox agent, without entering the exec shim.
+	// transport it measures an end-to-end ping/pong through the control-plane
+	// proxies to the sandbox agent, without entering the exec shim: the
+	// in-band keepalive's frames on an attach that agreed it, queued behind
+	// data already on the connection, and a websocket ping otherwise.
 	TimingHeartbeat TimingSource = "heartbeat"
 	// TimingActionAcknowledgement measures from accepting a positioned process
 	// action until the exec host acknowledges applying it. For frame.Input this

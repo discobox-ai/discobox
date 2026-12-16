@@ -132,14 +132,21 @@ reads only inside a read. A pong missed then is unread, not missing: the
 transport's keepalive, not this package, tells that from a dead peer (the CLI
 attach stream pattern in [`cli/DESIGN.md`](../../../cli/DESIGN.md#attach-stream-pattern)).
 `TimingHeartbeat` does not, so a probe made while the consumer is paused can
-report a slow or failed round trip on a live connection.
+report a slow or failed round trip on a live connection. On an attach that
+agreed the in-band keepalive the pong is a frame behind the output, so the
+same pause shows as a long round trip.
 
 ### Sources
 
-`TimingHeartbeat` measures one native physical-transport probe. The CLI
-WebSocket implementation uses ping/pong, so this covers the route from the CLI,
-through the control-plane reverse proxy and pool transport, to the
-sandbox-agent WebSocket endpoint. It does not enter the exec shim or the PTY.
+`TimingHeartbeat` measures one native physical-transport probe. It covers
+the route from the CLI, through the control-plane reverse proxy and pool
+transport, to the sandbox-agent WebSocket endpoint. It does not enter the exec
+shim or the PTY. On an attach that agreed the in-band keepalive
+(`pkg/execstream/keepalive`) the probe is a `KeepalivePing` frame answered by a
+`KeepalivePong` frame, queued like data: its round trip includes any wait
+behind input or output already queued on the connection, and a long one is a
+backed-up attach as often as a slow network. On any other attach it is a
+WebSocket ping.
 
 - `RoundTrip` is the local monotonic elapsed time.
 - `Err` reports a failed or timed-out probe.
@@ -148,9 +155,12 @@ sandbox-agent WebSocket endpoint. It does not enter the exec shim or the PTY.
 - A transport without `execstream.Prober` emits no heartbeat samples. Absence
   of that capability is not a probe failure.
 - A probe the transport skipped (`execstream.ErrProbeSkipped`: the CLI's
-  WebSocket while an input write is blocked behind a command not reading its
-  stdin) emits no sample. Nothing was measured, and a ping behind that write
-  could only fail.
+  WebSocket ping while an input write is blocked behind a command not reading
+  its stdin, or the in-band keepalive's ping that could not even be written
+  before the probe's timeout behind such a write) emits no sample. Nothing
+  was measured, and a ping behind that write could only fail. The in-band
+  probe is never skipped up front: a ping that got out is timed, queue and
+  all.
 - A result from a physical connection replaced while the probe was in flight is
   discarded because it does not describe the current attach.
 
@@ -219,7 +229,8 @@ as separate time series and never average them into one latency value.
 
 | Observation | What is known | Suggested status |
 | --- | --- | --- |
-| Heartbeat is slow or times out while the attach is reading | The physical WebSocket/proxy path to the sandbox-agent is slow or unavailable. A probe made while the consumer was paused says nothing: its pong waits unread behind the output. | `Connection slow` or `Connection lost`, with heartbeat RTT when available. |
+| Heartbeat is slow or times out while the attach is reading | The physical WebSocket/proxy path to the sandbox-agent is slow or unavailable. A probe made while the consumer was paused says nothing: its pong waits unread behind the output. On an attach that agreed the in-band keepalive the round trip also includes the output queued ahead of the pong, so a long one there can be a busy stream rather than a slow path. | `Connection slow` or `Connection lost`, with heartbeat RTT when available. |
+| Heartbeat skipped while input is backed up | A probe that could not leave the client (the WebSocket's writer, or the in-band ping behind it, held by input a command is not reading) measured nothing; the attach is reading and live. | No change; keep the last status. A skip is not a failure. |
 | Heartbeat is healthy and input acknowledgement is slow | The network path reached the sandbox-agent promptly, but positioned input was delayed before the exec host applied it. | `Input delivery slow`, with acknowledgement RTT. |
 | Both are slow | The physical path is already slow and may explain some or all input delay. | Prefer the connection warning; optionally show both RTT values in details. |
 | Both are healthy and expected output is absent | Disco delivered input to the PTY promptly. The process may be busy, not reading, intentionally not echoing, or delayed by sandbox scheduling. | Connection is healthy. Do not claim that the application failed. |

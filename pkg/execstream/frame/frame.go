@@ -70,9 +70,24 @@ const (
 	//
 	// Carries no payload; a stream with no screen to repaint ignores it.
 	Repaint byte = 14
+	// KeepalivePing and KeepalivePong are the in-band keepalive of an exec
+	// attach whose websocket agreed the keepalive subprotocol
+	// (pkg/execstream/keepalive). Their payload is an 8-byte big-endian
+	// counter: a ping's increases with each ping its end sends, and a pong
+	// echoes one, answering every ping up to it. They belong to the physical
+	// connection between a client and the sandbox agent: each end strips them
+	// before anything above it sees them, so no shim, host or session ever
+	// reads one, and the resumable stream never positions or replays them.
+	KeepalivePing byte = 15
+	KeepalivePong byte = 16
 )
 
-const maxPayload = 16 * 1024 * 1024
+// MaxPayload is the largest payload a frame may carry.
+const MaxPayload = 16 * 1024 * 1024
+
+// HeaderSize is the length of a frame's header: its type, then its payload's
+// length as a 4-byte big-endian number.
+const HeaderSize = 5
 
 type Frame struct {
 	Type    byte
@@ -91,19 +106,28 @@ type ExitPayload struct {
 }
 
 func Write(w io.Writer, typ byte, payload []byte) error {
-	if len(payload) > maxPayload {
+	if len(payload) > MaxPayload {
 		return fmt.Errorf("frame payload too large: %d", len(payload))
 	}
-	var header [5]byte
-	header[0] = typ
-	binary.BigEndian.PutUint32(header[1:], uint32(len(payload)))
-	if err := writeFull(w, header[:]); err != nil {
+	if err := WriteHeader(w, typ, len(payload)); err != nil {
 		return err
 	}
 	if len(payload) == 0 {
 		return nil
 	}
 	return writeFull(w, payload)
+}
+
+// WriteHeader writes the header of a frame of type typ whose payload is size
+// bytes; the caller writes the payload after it.
+func WriteHeader(w io.Writer, typ byte, size int) error {
+	if size < 0 || size > MaxPayload {
+		return fmt.Errorf("frame payload too large: %d", size)
+	}
+	var header [HeaderSize]byte
+	header[0] = typ
+	binary.BigEndian.PutUint32(header[1:], uint32(size))
+	return writeFull(w, header[:])
 }
 
 func writeFull(w io.Writer, payload []byte) error {
@@ -123,21 +147,32 @@ func writeFull(w io.Writer, payload []byte) error {
 }
 
 func Read(r io.Reader) (Frame, error) {
-	var header [5]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
+	typ, size, err := ReadHeader(r)
+	if err != nil {
 		return Frame{}, err
 	}
-	size := binary.BigEndian.Uint32(header[1:])
-	if size > maxPayload {
-		return Frame{}, fmt.Errorf("frame payload too large: %d", size)
-	}
-	payload := make([]byte, int(size))
+	payload := make([]byte, size)
 	if size > 0 {
 		if _, err := io.ReadFull(r, payload); err != nil {
 			return Frame{}, err
 		}
 	}
-	return Frame{Type: header[0], Payload: payload}, nil
+	return Frame{Type: typ, Payload: payload}, nil
+}
+
+// ReadHeader reads one frame's header, leaving its size bytes of payload
+// unread, for a reader that passes a payload on in pieces rather than
+// holding it whole.
+func ReadHeader(r io.Reader) (typ byte, size int, err error) {
+	var header [HeaderSize]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return 0, 0, err
+	}
+	n := binary.BigEndian.Uint32(header[1:])
+	if n > MaxPayload {
+		return 0, 0, fmt.Errorf("frame payload too large: %d", n)
+	}
+	return header[0], int(n), nil
 }
 
 func EncodeResize(cols, rows uint16) ([]byte, error) {
