@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -113,18 +114,23 @@ func TestARestartOntoAPlacementWhoseStopFailedIsStalled(t *testing.T) {
 // carries no net.Error, so DriverUnanswered alone would leave it failed
 // (ADR 26-12-12-853 §1).
 func TestADockerDaemonThatDoesNotAnswerIsStalled(t *testing.T) {
-	// A socket path is bounded (about 100 bytes), which a CI runner's
-	// temporary directory can pass, so a short one is made there instead.
-	dir := t.TempDir()
-	if len(dir) > 64 {
-		short, err := os.MkdirTemp("/tmp", "dsock")
+	// A socket path is bounded (104 bytes on darwin, 108 on Linux), which a
+	// CI runner's temporary directory can pass: a short directory is made
+	// instead, under /tmp, or Windows's own temporary directory, which has
+	// no /tmp.
+	path := filepath.Join(t.TempDir(), "docker.sock")
+	if len(path) >= 100 {
+		root := "/tmp"
+		if runtime.GOOS == "windows" {
+			root = ""
+		}
+		short, err := os.MkdirTemp(root, "dsock")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.RemoveAll(short) })
-		dir = short
+		path = filepath.Join(short, "docker.sock")
 	}
-	path := filepath.Join(dir, "docker.sock")
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
