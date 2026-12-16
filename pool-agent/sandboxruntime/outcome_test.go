@@ -2,13 +2,18 @@ package sandboxruntime
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/discobox-ai/vm/pkg/machine"
@@ -43,6 +48,12 @@ func TestPowerOutcomeClassifiesAtTheSource(t *testing.T) {
 		"a known exit":                  {errors.New("systemctl stop: exit 1: unit failed"), false},
 		"boxd's gRPC refusal":           {status.Error(codes.InvalidArgument, "bad snapshot"), false},
 		"nothing classified":            {errors.New("something new"), false},
+		"a sandbox agent that reset":    {fmt.Errorf("deliver runtime config: %w", &url.Error{Op: "Post", URL: "http://agent/config", Err: &net.OpError{Op: "read", Err: syscall.ECONNRESET}}), true},
+		"a connection closed under it":  {&url.Error{Op: "Get", URL: "https://archil/api", Err: io.EOF}, true},
+		"a certificate not trusted":     {fmt.Errorf("archil: %w", &url.Error{Op: "Get", URL: "https://archil/api", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}), false},
+		"a URL that does not parse":     {&url.Error{Op: "parse", URL: "::archil", Err: errors.New("missing protocol scheme")}, false},
+		"a name that does not resolve":  {&url.Error{Op: "Get", URL: "https://archil/api", Err: &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "archil", IsNotFound: true}}}, false},
+		"a body that ended early":       {fmt.Errorf("decode the answer: %w", io.ErrUnexpectedEOF), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := PowerOutcome(tc.err)
