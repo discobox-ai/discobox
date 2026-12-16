@@ -127,6 +127,10 @@
   stop `run` taking queued events into its batch; it blocks only once it
   finds the queue empty, which under `-race` came after most of a test's
   events and left the queue short of full (#2311).
+- A test that waits for a client's audit rows sizes `QueueSize` so that half of
+  it holds every event the client sends. Why: the client's budget is half the
+  queue, and a slow writer drops the rest, so the test reads rows short
+  (#2583).
 - Something a new row starts (its usage read) is started only once the row is
   committed (`offerUsage` after `writeRows`' commit). Why: a batch that never
   commits never writes the row, and the extractor would read for a row that is

@@ -139,8 +139,11 @@ func startRouteProxy(ctx context.Context, t *testing.T, origin *routeOrigin, sec
 		ListenAddress: "127.0.0.1:0",
 		CertDir:       prepared.Bundle.Dir,
 		DatabaseDSN:   dbPath,
-		Recording:     RecordingConfig{Enabled: true, QueueSize: 16, BodyDir: bodyDir},
-		Secrets:       SecretsConfig{Clients: []SecretClient{secretClient}},
+		// One client may fill only half the queue, and an event past that is
+		// dropped. The tests send all of theirs as one client, so the half
+		// must hold them all for the rows they wait for to be written.
+		Recording: RecordingConfig{Enabled: true, QueueSize: 64, BodyDir: bodyDir},
+		Secrets:   SecretsConfig{Clients: []SecretClient{secretClient}},
 	}, prepared.Bundle, resolver)
 	if err != nil {
 		t.Fatalf("NewServer() error = %v", err)

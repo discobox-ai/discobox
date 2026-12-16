@@ -480,7 +480,9 @@ func TestHTTPProxyRefusesAHostNotWrittenInASCII(t *testing.T) {
 		AllowLoopbackDestinations: true,
 		CertDir:                   prepared.Bundle.Dir,
 		DatabaseDSN:               dbPath,
-		Recording:                 RecordingConfig{Enabled: true, QueueSize: 16},
+		// One client may fill only half the queue: room for every refusal
+		// below, so none is dropped before its row is read.
+		Recording: RecordingConfig{Enabled: true, QueueSize: 64},
 		Allowlist: AllowlistConfig{Clients: map[string][]string{
 			"sandbox-1": {"*", "127.0.0.1", "example.com"},
 		}},
