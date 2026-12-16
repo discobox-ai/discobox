@@ -1072,7 +1072,9 @@ delete) classifies its error with `sandboxruntime.PowerOutcome` before it is
 mapped. Stalled is an outcome the pool does not know: a step its window cut
 (`placeStepCut`), a provider or guest that did not answer (disco-vm's
 `ErrUnavailable`, `ErrUnreachable`, a transport error, a deadline, boxd's
-gRPC `Unavailable`/`DeadlineExceeded`), `machine.ErrExists`, and a stop
+gRPC `Unavailable`/`DeadlineExceeded`, and a Docker daemon the moby client
+cannot reach, `client.IsErrConnectionFailed`, which carries no transport
+error), `machine.ErrExists`, and a stop
 whose driver failed, which the stop marks where it is made (`stopMachine`,
 the in-place restart in `startLocked`, `stopContainer`). Such a stop is
 stalled unless the machine or container is then read stopped by a read that

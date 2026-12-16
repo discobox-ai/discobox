@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/vm/pkg/machine"
+	"github.com/moby/moby/client"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -99,6 +101,32 @@ func TestARestartOntoAPlacementWhoseStopFailedIsStalled(t *testing.T) {
 	_, err := f.runtime.CreateSandbox(context.Background(), machineCreate("sbx_9"))
 	if err == nil || !strings.Contains(err.Error(), "restart sandbox sbx_9's machine") {
 		t.Fatalf("CreateSandbox = %v, want the restart's stop failure", err)
+	}
+	if !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("PowerOutcome(%v) is not stalled", err)
+	}
+}
+
+// A Docker daemon the pool cannot reach is a provider that did not answer:
+// the moby client's own error for it is stalled, though it carries no
+// net.Error (ADR 26-12-12-853 §1).
+func TestADockerDaemonThatDoesNotAnswerIsStalled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "docker.sock")
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The socket stays, and nothing listens on it: a daemon gone away.
+	l.SetUnlinkOnClose(false)
+	l.Close()
+	docker, err := client.New(client.WithHost("unix://" + path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+	_, err = docker.ContainerStop(context.Background(), "sbx-1", client.ContainerStopOptions{})
+	if err == nil {
+		t.Fatal("a stop through a socket nothing listens on succeeded")
 	}
 	if !errors.Is(PowerOutcome(err), ErrStalled) {
 		t.Fatalf("PowerOutcome(%v) is not stalled", err)

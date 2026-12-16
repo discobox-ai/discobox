@@ -6,6 +6,7 @@ import (
 	"net"
 
 	"github.com/discobox-ai/vm/pkg/machine"
+	"github.com/moby/moby/client"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -81,10 +82,13 @@ func definiteOutcome(err error) bool {
 
 // unknownOutcome is an error that says the pool stopped seeing the operation:
 // a step its window cut, a provider or guest that did not answer, or a site
-// that marked it (errOutcomeUnknown).
+// that marked it (errOutcomeUnknown). A Docker pool's provider is its Docker
+// daemon, and the moby client answers one it cannot reach with an error of
+// its own (client.IsErrConnectionFailed) in place of the transport's, so it
+// is read apart from DriverUnanswered.
 func unknownOutcome(err error) bool {
 	var cut *placeStepCut
-	if errors.As(err, &cut) || errors.Is(err, errOutcomeUnknown) {
+	if errors.As(err, &cut) || errors.Is(err, errOutcomeUnknown) || client.IsErrConnectionFailed(err) {
 		return true
 	}
 	if errors.Is(err, machine.ErrUnreachable) || errors.Is(err, machine.ErrExists) {
