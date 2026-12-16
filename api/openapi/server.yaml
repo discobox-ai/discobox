@@ -2918,6 +2918,8 @@ components:
                     description: The harness change the sandbox offers to save. Present only while runtimeState is running. It says a candidate is offered, not that it differs from the stored harness config; reading the sandbox's harness changes says that.
                 poolRestart:
                     $ref: '#/components/schemas/SandboxPoolRestart'
+                powerOperation:
+                    $ref: '#/components/schemas/SandboxEventPowerOperation'
             required:
                 - projectId
                 - sandboxId
@@ -2927,6 +2929,31 @@ components:
                 - desiredState
                 - state
                 - displayState
+            type: object
+        SandboxEventPowerOperation:
+            additionalProperties: false
+            description: |-
+                The power operation the sandbox's pool reports in flight on it, or stalled: the pool
+                lost sight of it and does not know how it ended. A stall changes no state, and the
+                sandbox goes on being watched: if it comes up, or goes down cleanly, it reads so.
+                Absent when no operation is in flight or stalled, and once the sandbox is archived.
+                A change of kind, outcome or message is an event; the step an operation is on is not.
+            properties:
+                kind:
+                    description: What the operation is, in the pool's words, such as start or stop.
+                    type: string
+                outcome:
+                    description: running while the operation is in flight; stalled once the pool lost sight of it.
+                    enum:
+                        - running
+                        - stalled
+                    type: string
+                message:
+                    description: Why the pool stopped waiting on the operation. Present only when outcome is stalled.
+                    type: string
+            required:
+                - kind
+                - outcome
             type: object
         SandboxOOMKill:
             additionalProperties: false
@@ -8251,8 +8278,9 @@ components:
                     description: |-
                         True when the batch is the periodic full sync: the reports and `unread` are every
                         sandbox the agent hosts, so a sandbox the control plane believes is on this pool and
-                        that the batch omits no longer has a container. A batch that is not complete is a transition
-                        delta and says nothing about sandboxes it does not mention.
+                        that the batch omits no longer has a container, and `powerOperations` is every power
+                        operation record the agent holds, so a sandbox it omits holds none. A batch that is
+                        not complete is a transition delta and says nothing about sandboxes it does not mention.
                     type: boolean
                 reportedAt:
                     description: When the agent observed these states
@@ -8266,9 +8294,21 @@ components:
                     description: |-
                         Provisioning progress on sandboxes this agent hosts: work that is underway and has
                         no state transition to announce it, an image pull above all. It is
-                        always a delta and is unaffected by `complete`, which describes `states` only.
+                        always a delta and is unaffected by `complete`, which describes `states`, `unread`
+                        and `powerOperations` only.
                     items:
                         $ref: '#/components/schemas/PoolSandboxProgress'
+                    type: array
+                powerOperations:
+                    description: |-
+                        The power operations the agent records in flight or stalled, at most one per
+                        sandbox. They are the agent's own records, not observations, and carry no state: a
+                        sandbox in this list need not be in `states`, and one left out of `states` keeps its
+                        record. On a complete sync it is every record the agent holds, and is left out when
+                        it holds none. On a delta it carries the records that changed, a dropped one as an
+                        entry with no operation.
+                    items:
+                        $ref: '#/components/schemas/PoolSandboxPowerOperation'
                     type: array
                 states:
                     description: The observed sandbox states
@@ -8537,6 +8577,58 @@ components:
                 - waiting_for_agent
                 - waiting_for_snapshot
             type: string
+        PoolSandboxPowerOperation:
+            additionalProperties: false
+            description: One sandbox's power operation record, or its absence.
+            properties:
+                sandboxId:
+                    description: Sandbox the record is about
+                    type: string
+                operation:
+                    $ref: '#/components/schemas/PoolPowerOperation'
+            required:
+                - sandboxId
+            type: object
+        PoolPowerOperation:
+            additionalProperties: false
+            description: |-
+                A power operation in flight on a sandbox, or stalled: the agent lost sight of it and
+                does not know how it ended. kind and step are the agent's words, which the control
+                plane stores and shows and never acts on, so a new kind or step needs no change to
+                it. The agent truncates each to its maxLength before it sends it.
+            properties:
+                kind:
+                    description: What the operation is, such as create, start, restart, ensure-running, resume or stop.
+                    maxLength: 64
+                    type: string
+                step:
+                    description: The step it is on, or was on when it stalled.
+                    maxLength: 256
+                    type: string
+                beganAt:
+                    description: When the operation began, on the agent's clock
+                    format: date-time
+                    type: string
+                lastMovedAt:
+                    description: When the operation's progress signals last moved, on the agent's clock
+                    format: date-time
+                    type: string
+                outcome:
+                    description: running while it is in flight; stalled once the agent lost sight of it.
+                    enum:
+                        - running
+                        - stalled
+                    type: string
+                message:
+                    description: Why the agent stopped waiting on the step. Set only for a stalled outcome.
+                    maxLength: 2048
+                    type: string
+            required:
+                - kind
+                - beganAt
+                - lastMovedAt
+                - outcome
+            type: object
         PoolSandboxProgress:
             additionalProperties: false
             description: |-

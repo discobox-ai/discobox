@@ -573,8 +573,9 @@ them.
 
 An archive or a repair's teardown the pool did not answer —
 `ErrPoolNotReachable`, an agent older than the server
-(`ErrPoolAgentUnsupported`), or the reconcile's context ended — is not
-finished, so it never settles as a failure (ADR 0017 §3,
+(`ErrPoolAgentUnsupported`), the reconcile's context ended, or a stop the pool
+answered stalled, until it has stalled for two hours
+([below](#a-stall-is-not-a-failure)) — is not finished, so it never settles as a failure (ADR 0017 §3,
 `teardownNotAnswered`): the sandbox stays `archiving` or `repairing` and the
 engine retries with backoff. The latest retry error is published for that
 generation in the runtime status and event stream. A pool is unreachable for a while after every
@@ -769,6 +770,49 @@ generation reconciled, and a pool's own progress report may replace it, as it
 replaces any progress; the next retry stamps it again. This is
 unlike `ErrPoolAgentUnsupported`, which records an error and retries with the
 engine's backoff.
+
+## A stall is not a failure
+
+A pool answers a power operation it lost sight of `ErrPoolOperationStalled`
+(ADR 26-12-12-853): the box may come up, or go down, after all. Nothing
+settles on it before its time.
+
+- **A create** (`ensure`, `retryStalled`) is retried with the engine's
+  backoff, its generation unobserved (or a rebuild's unsettled) and its state
+  and failure untouched, so a box that has never run is still started by the
+  create that lands. `store.RecordSandboxStall` keeps the generation's first
+  stall and its latest message; a create that lands clears it.
+- **A teardown** (an archive's, a repair's) is retried as one not answered,
+  with its teardown error and the stall recorded. A repair's teardown and its
+  create share one clock: the teardown landing does not clear it.
+- **The settle.** A generation still stalling `stallSettleAfter` (2 hours,
+  the pool's ceiling) after its first stall is settled as an answered error
+  is, with the last stall's message: the box that never came to life. Only
+  a create landing counts as coming up, not a runtime report. It is apart
+  from `createPoolWaitCap`, and whichever runs out first settles.
+- **Slot time.** Each retry of a stalled create is a whole create, held in
+  a `sandbox` reconcile slot until the pool answers it: the create has no
+  server bound, and each of the pool's steps keeps its own (the apply's up
+  to `placeApplyCeiling`). The slot is free between attempts under the
+  engine's backoff. A create that keeps stalling can hold a slot on and off
+  for the whole 2 hours, as one on an away pool can for `createPoolWaitCap`,
+  and [ADR 26-11-24-783](../../../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)'s
+  bound on how long a new box waits for a slot does not hold while it does
+  (ADR 26-12-12-853, Consequences). A stalled teardown's retry is bounded by
+  its call budget, as any teardown's is.
+- **Shown, not a state.** `RuntimeMessage` serves the stall after a teardown
+  error while the row says it is current (`CurrentStall`), and a stalled
+  power operation the pool reports after every other message. `DisplayState`
+  reads neither, so a first create reads `starting`.
+- **The other sites.** A wake's start spends its wake. A start on use and an
+  explicit start answer "try again shortly", a request-run repair or harness
+  change "goes on in the background" (`waitingOnPool`), each with the stall's
+  message. An action's wait accepts it as "not yet", reports the stall's
+  message, asks no sooner than every `sandboxStallRetryInterval`, and ends at
+  `sandboxPoolHostWaitCeiling` from its first stalled answer, a clock no
+  answer or progress renews, since each pass's start moves the stall budget's
+  mark.
+- Repair on use still keys on `failed`: a stall triggers none.
 
 ## Two state fields, one writer each
 

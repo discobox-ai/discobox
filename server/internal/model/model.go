@@ -1482,6 +1482,31 @@ type Sandbox struct {
 	// store.RecordSandboxPoolWait writes them.
 	PoolWaitSince      *time.Time `gorm:"column:pool_wait_since" json:"-"`
 	PoolWaitGeneration int64      `gorm:"column:pool_wait_generation;not null;default:0" json:"-"`
+	// StallGeneration, StalledSince and StallError are the create or
+	// teardown of StallGeneration that the pool answered stalled: it lost
+	// sight of the operation and does not know how it ended (ADR 26-12-12-853
+	// §4). StalledSince is the first stalled answer in that generation, which
+	// no later one moves, and StallError the latest one's message. A stall
+	// settles nothing: the generation is left unobserved, or for an observed
+	// generation's rebuild unsettled, and retried, until it has stalled for
+	// stallSettleAfter. Only store.RecordSandboxStall writes them, and the
+	// reconciler clears them (store.ClearSandboxStall) when a create lands or
+	// it settles the generation. Read through CurrentStall, which answers
+	// only while the row itself says the stall is current.
+	StallGeneration int64      `gorm:"column:stall_generation;not null;default:0" json:"-"`
+	StalledSince    *time.Time `gorm:"column:stalled_since" json:"-"`
+	StallError      *string    `gorm:"column:stall_error;type:text" json:"-"`
+	// PowerOperation is the power operation the sandbox's pool reports in
+	// flight on it, or stalled (ADR 26-12-12-853 §5), and the three
+	// PowerOperationReport columns its own report watermark, compared as the
+	// runtime state's is (store.acceptSandboxStateReport) but apart from it,
+	// since a delta can carry either list alone. Only
+	// store.ApplySandboxStateReports writes them. Read it through
+	// CurrentPowerOperation.
+	PowerOperation           *SandboxPowerOperation `gorm:"column:power_operation;type:text;serializer:json" json:"-"`
+	PowerOperationReportBoot string                 `gorm:"column:power_operation_report_boot;type:text;not null;default:''" json:"-"`
+	PowerOperationReportSeq  int64                  `gorm:"column:power_operation_report_seq;not null;default:0" json:"-"`
+	PowerOperationReportedAt *time.Time             `gorm:"column:power_operation_reported_at" json:"-"`
 	// DeleteError is why the last attempt to remove a sandbox being deleted
 	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
 	// is never settled, so ErrorMessage stays empty while it retries; this is
@@ -1785,6 +1810,10 @@ func (s *Sandbox) DisplayState() string {
 }
 
 // RuntimeMessage is the latest problem relevant to the sandbox's display state.
+//
+// A stall the reconciler recorded comes after a teardown error, and a stalled
+// power operation the pool reports after every other message (ADR
+// 26-12-12-853 §§4–5). Neither changes the display state.
 func (s *Sandbox) RuntimeMessage() *string {
 	if !s.Converged() && s.TeardownErrorGeneration == s.Generation && s.TeardownError != nil {
 		return s.TeardownError
@@ -1792,7 +1821,30 @@ func (s *Sandbox) RuntimeMessage() *string {
 	if s.DisplayState() == "degraded" {
 		return s.AgentUnreachable
 	}
-	return s.ErrorMessage
+	if stall := s.CurrentStall(); stall != nil {
+		return stall
+	}
+	if s.ErrorMessage != nil {
+		return s.ErrorMessage
+	}
+	return s.stalledPowerOperationMessage()
+}
+
+// CurrentStall is the message of the stall the reconciler recorded on the
+// sandbox's create or teardown (StallError), or nil unless the row itself says
+// that stall is current: recorded for the sandbox's generation, no failure
+// settled, and the generation unconverged or, for an observed generation's
+// rebuild, the sandbox not running (ADR 26-12-12-853 §4). It relies on no
+// writer clearing the columns: a server from before them settles and
+// converges rows without touching them.
+func (s *Sandbox) CurrentStall() *string {
+	if s.StallError == nil || s.StallGeneration != s.Generation || s.ErrorMessage != nil {
+		return nil
+	}
+	if !s.Converged() || s.RuntimeState != SandboxRuntimeStateRunning {
+		return s.StallError
+	}
+	return nil
 }
 
 // runningDisplayState qualifies observed running power with blocking provisioning.

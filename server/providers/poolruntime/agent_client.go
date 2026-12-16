@@ -1467,6 +1467,12 @@ func mapPoolClientError(err error) error {
 	}
 	var statusErr *poolclient.ErrorModelStatusCode
 	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusServiceUnavailable {
+		// Read before any other 503: the pool answered, and does not know
+		// how the operation ended, which is not the pool unreachable (ADR
+		// 26-12-12-853 §3).
+		if poolErrorType(statusErr) == poolapimodel.ErrorTypeOperationStalled {
+			return fmt.Errorf("%w: %s", sandbox.ErrPoolOperationStalled, poolClientErrorMessage(statusErr))
+		}
 		if poolErrorType(statusErr) == poolapimodel.ErrorTypeCallBudgetSpent {
 			return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, errAgentBudgetSpent)
 		}

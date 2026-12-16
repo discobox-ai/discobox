@@ -20,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"gorm.io/gorm"
 )
@@ -306,7 +307,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// its row still reading `ready`.
 	if sandbox.RepairGeneration == generation && !sandbox.Converged() && !firstCreate {
 		if err := r.archiveSandbox(ctx, sandbox); err != nil {
-			if teardownNotAnswered(ctx, err) {
+			if r.retryStalled(ctx, sandbox, generation, err) || teardownNotAnswered(ctx, err) {
 				return reconcile.Result{}, r.recordTeardownError(ctx, sandbox, generation, err)
 			}
 			sandbox.ObservedGeneration = generation
@@ -314,6 +315,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
 				return reconcile.Result{}, updateErr
 			}
+			r.clearStall(ctx, sandbox, generation)
 			return reconcile.Result{}, err
 		}
 	}
@@ -338,6 +340,13 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			}
 			return reconcile.Result{}, err
 		}
+		// A create the pool answered stalled may yet have made the box: it
+		// is recorded and retried, its state and failure left as they were,
+		// and settled only once it has stalled for stallSettleAfter (ADR
+		// 26-12-12-853 §4).
+		if r.retryStalled(ctx, sandbox, generation, err) {
+			return reconcile.Result{}, err
+		}
 		if r.retryPoolComingBack(ctx, sandbox, generation, err) {
 			return reconcile.Result{}, err
 		}
@@ -346,6 +355,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		if updateErr := r.updateAfterCreate(ctx, sandbox, generation); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
+		r.clearStall(ctx, sandbox, generation)
 		return reconcile.Result{}, err
 	}
 
@@ -360,6 +370,13 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// landed, is not cleared: the generation's next pool wait is then capped
 	// from it, and at worst settles after one wait, as it did before the retry.
 	if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
+		return reconcile.Result{}, err
+	}
+	// So does it end the generation's stall: the operation the pool lost
+	// sight of has been done again (ADR 26-12-12-853 §4). A repair's
+	// teardown landing does not end it, since a retry runs the teardown
+	// again and the two share one clock.
+	if err := r.store.ClearSandboxStall(ctx, sandbox, generation); err != nil {
 		return reconcile.Result{}, err
 	}
 
@@ -404,6 +421,61 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{}, nil
+}
+
+// stallSettleAfter is how long a create or teardown the pool answers stalled
+// is retried before the reconciler settles it failed, with the last stall's
+// message, counted from its generation's first stall (ADR 26-12-12-853 §4):
+// the length of the pool's ceiling on a step that keeps moving. That is the
+// box that never came to life, and the teardown that never took. It is apart
+// from createPoolWaitCap: neither resets the other, and whichever runs out
+// first settles the generation.
+const stallSettleAfter = 2 * time.Hour
+
+// retryStalled reports whether the create or teardown of generation, which
+// failed with err, is retried as a stall rather than settled (ADR
+// 26-12-12-853 §4): the pool answered it stalled (sandbox.ErrPoolOperationStalled),
+// within stallSettleAfter of the generation's first stall. It records the
+// stall, its first time and its latest message, under its own deadline, so a
+// reconcile cut short still records it. The generation is left as it was:
+// unobserved, or for an observed generation's rebuild unsettled, with its
+// state and failure untouched, so a sandbox that has never run is still
+// started by the create that lands. The caller returns err, so the engine
+// runs it again under its backoff. Once the time has passed, the caller
+// settles it as it settles any answered error.
+//
+// A stall that cannot be recorded is retried all the same: unlike a pool
+// wait, a stall says the box may yet come up, and settling it then would be
+// the permanent failure this exists to prevent.
+func (r *SandboxReconciler) retryStalled(ctx context.Context, sb *model.Sandbox, generation int64, err error) bool {
+	if !errors.Is(err, sandbox.ErrPoolOperationStalled) {
+		return false
+	}
+	now := time.Now().UTC()
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	since, recorded, recordErr := r.store.RecordSandboxStall(recordCtx, sb, generation, err.Error(), now)
+	cancel()
+	if recordErr != nil {
+		slog.WarnContext(ctx, "record a sandbox operation the pool answered stalled", "sandboxId", sb.ID, "generation", generation, "error", recordErr)
+		return true
+	}
+	if recorded && now.Sub(since) >= stallSettleAfter {
+		slog.WarnContext(ctx, "sandbox operation settled failed: its pool answered it stalled for too long", "sandboxId", sb.ID, "generation", generation, "stalledSince", since, "error", err)
+		return false
+	}
+	slog.WarnContext(ctx, "sandbox operation stalled on its pool; retrying", "sandboxId", sb.ID, "generation", generation, "stalledSince", since, "error", err)
+	return true
+}
+
+// clearStall clears the generation's stall once the reconciler settles it
+// (ADR 26-12-12-853 §4). It fails nothing: a stall left on a settled row is
+// never shown (model.Sandbox.CurrentStall), and is cleared when it next lands.
+func (r *SandboxReconciler) clearStall(ctx context.Context, sb *model.Sandbox, generation int64) {
+	clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := r.store.ClearSandboxStall(clearCtx, sb, generation); err != nil {
+		slog.WarnContext(ctx, "clear a settled sandbox's stall", "sandboxId", sb.ID, "generation", generation, "error", err)
+	}
 }
 
 // createPoolWaitCap is how long the reconciler goes on retrying a create whose

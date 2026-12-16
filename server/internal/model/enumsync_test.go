@@ -35,6 +35,9 @@ import (
 // yamlEnumAliases maps API-only schema properties to the model field that owns
 // the value set. Both sides must stay identical.
 var yamlEnumAliases = map[string]string{
+	// A pool reports a power operation's outcome with the vocabulary the
+	// sandbox event reports it with (ADR 26-12-12-853 §5).
+	"PoolPowerOperation.outcome": "SandboxEventPowerOperation.outcome",
 	// The pool's sandbox OS is a manifest field, embedded in Pool and named
 	// by the create body.
 	"Pool.sandboxOs":                     "PoolManifest.sandboxOs",

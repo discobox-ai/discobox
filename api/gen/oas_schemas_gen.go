@@ -14730,6 +14730,52 @@ func (o OptPoolOutboundStatusProbes) Or(d PoolOutboundStatusProbes) PoolOutbound
 	return d
 }
 
+// NewOptPoolPowerOperation returns new OptPoolPowerOperation with value set to v.
+func NewOptPoolPowerOperation(v PoolPowerOperation) OptPoolPowerOperation {
+	return OptPoolPowerOperation{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolPowerOperation is optional PoolPowerOperation.
+type OptPoolPowerOperation struct {
+	Value PoolPowerOperation
+	Set   bool
+}
+
+// IsSet returns true if OptPoolPowerOperation was set.
+func (o OptPoolPowerOperation) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolPowerOperation) Reset() {
+	var v PoolPowerOperation
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolPowerOperation) SetTo(v PoolPowerOperation) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolPowerOperation) Get() (v PoolPowerOperation, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolPowerOperation) Or(d PoolPowerOperation) PoolPowerOperation {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolProvisionProgress returns new OptPoolProvisionProgress with value set to v.
 func NewOptPoolProvisionProgress(v PoolProvisionProgress) OptPoolProvisionProgress {
 	return OptPoolProvisionProgress{
@@ -22200,6 +22246,128 @@ func (s *PoolOutboundStatusProbes) init() PoolOutboundStatusProbes {
 	return m
 }
 
+// A power operation in flight on a sandbox, or stalled: the agent lost sight of it and
+// does not know how it ended. kind and step are the agent's words, which the control
+// plane stores and shows and never acts on, so a new kind or step needs no change to
+// it. The agent truncates each to its maxLength before it sends it.
+// Ref: #/components/schemas/PoolPowerOperation
+type PoolPowerOperation struct {
+	// What the operation is, such as create, start, restart, ensure-running, resume or stop.
+	Kind string `json:"kind"`
+	// The step it is on, or was on when it stalled.
+	Step OptString `json:"step"`
+	// When the operation began, on the agent's clock.
+	BeganAt time.Time `json:"beganAt"`
+	// When the operation's progress signals last moved, on the agent's clock.
+	LastMovedAt time.Time `json:"lastMovedAt"`
+	// Running while it is in flight; stalled once the agent lost sight of it.
+	Outcome PoolPowerOperationOutcome `json:"outcome"`
+	// Why the agent stopped waiting on the step. Set only for a stalled outcome.
+	Message OptString `json:"message"`
+}
+
+// GetKind returns the value of Kind.
+func (s *PoolPowerOperation) GetKind() string {
+	return s.Kind
+}
+
+// GetStep returns the value of Step.
+func (s *PoolPowerOperation) GetStep() OptString {
+	return s.Step
+}
+
+// GetBeganAt returns the value of BeganAt.
+func (s *PoolPowerOperation) GetBeganAt() time.Time {
+	return s.BeganAt
+}
+
+// GetLastMovedAt returns the value of LastMovedAt.
+func (s *PoolPowerOperation) GetLastMovedAt() time.Time {
+	return s.LastMovedAt
+}
+
+// GetOutcome returns the value of Outcome.
+func (s *PoolPowerOperation) GetOutcome() PoolPowerOperationOutcome {
+	return s.Outcome
+}
+
+// GetMessage returns the value of Message.
+func (s *PoolPowerOperation) GetMessage() OptString {
+	return s.Message
+}
+
+// SetKind sets the value of Kind.
+func (s *PoolPowerOperation) SetKind(val string) {
+	s.Kind = val
+}
+
+// SetStep sets the value of Step.
+func (s *PoolPowerOperation) SetStep(val OptString) {
+	s.Step = val
+}
+
+// SetBeganAt sets the value of BeganAt.
+func (s *PoolPowerOperation) SetBeganAt(val time.Time) {
+	s.BeganAt = val
+}
+
+// SetLastMovedAt sets the value of LastMovedAt.
+func (s *PoolPowerOperation) SetLastMovedAt(val time.Time) {
+	s.LastMovedAt = val
+}
+
+// SetOutcome sets the value of Outcome.
+func (s *PoolPowerOperation) SetOutcome(val PoolPowerOperationOutcome) {
+	s.Outcome = val
+}
+
+// SetMessage sets the value of Message.
+func (s *PoolPowerOperation) SetMessage(val OptString) {
+	s.Message = val
+}
+
+// Running while it is in flight; stalled once the agent lost sight of it.
+type PoolPowerOperationOutcome string
+
+const (
+	PoolPowerOperationOutcomeRunning PoolPowerOperationOutcome = "running"
+	PoolPowerOperationOutcomeStalled PoolPowerOperationOutcome = "stalled"
+)
+
+// AllValues returns all PoolPowerOperationOutcome values.
+func (PoolPowerOperationOutcome) AllValues() []PoolPowerOperationOutcome {
+	return []PoolPowerOperationOutcome{
+		PoolPowerOperationOutcomeRunning,
+		PoolPowerOperationOutcomeStalled,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s PoolPowerOperationOutcome) MarshalText() ([]byte, error) {
+	switch s {
+	case PoolPowerOperationOutcomeRunning:
+		return []byte(s), nil
+	case PoolPowerOperationOutcomeStalled:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *PoolPowerOperationOutcome) UnmarshalText(data []byte) error {
+	switch PoolPowerOperationOutcome(data) {
+	case PoolPowerOperationOutcomeRunning:
+		*s = PoolPowerOperationOutcomeRunning
+		return nil
+	case PoolPowerOperationOutcomeStalled:
+		*s = PoolPowerOperationOutcomeStalled
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // What a pool host is being made to do right now, named for a client whose sandbox is
 // waiting for a pool to take it and wants to know what it is waiting for.
 // It is the pool-shaped twin of SandboxProvisionPhase: an observation, never a state,
@@ -22777,6 +22945,34 @@ func (s *PoolSandboxOs) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// One sandbox's power operation record, or its absence.
+// Ref: #/components/schemas/PoolSandboxPowerOperation
+type PoolSandboxPowerOperation struct {
+	// Sandbox the record is about.
+	SandboxId string                `json:"sandboxId"`
+	Operation OptPoolPowerOperation `json:"operation"`
+}
+
+// GetSandboxId returns the value of SandboxId.
+func (s *PoolSandboxPowerOperation) GetSandboxId() string {
+	return s.SandboxId
+}
+
+// GetOperation returns the value of Operation.
+func (s *PoolSandboxPowerOperation) GetOperation() OptPoolPowerOperation {
+	return s.Operation
+}
+
+// SetSandboxId sets the value of SandboxId.
+func (s *PoolSandboxPowerOperation) SetSandboxId(val string) {
+	s.SandboxId = val
+}
+
+// SetOperation sets the value of Operation.
+func (s *PoolSandboxPowerOperation) SetOperation(val OptPoolPowerOperation) {
+	s.Operation = val
 }
 
 // Progress on one sandbox that is being provisioned. It is deliberately not a
@@ -25850,8 +26046,9 @@ type ReportPoolSandboxStatesBody struct {
 	BootId string `json:"bootId"`
 	// True when the batch is the periodic full sync: the reports and `unread` are every
 	// sandbox the agent hosts, so a sandbox the control plane believes is on this pool and
-	// that the batch omits no longer has a container. A batch that is not complete is a transition
-	// delta and says nothing about sandboxes it does not mention.
+	// that the batch omits no longer has a container, and `powerOperations` is every power
+	// operation record the agent holds, so a sandbox it omits holds none. A batch that is
+	// not complete is a transition delta and says nothing about sandboxes it does not mention.
 	Complete bool `json:"complete"`
 	// When the agent observed these states.
 	ReportedAt time.Time `json:"reportedAt"`
@@ -25859,8 +26056,16 @@ type ReportPoolSandboxStatesBody struct {
 	Sequence int64 `json:"sequence"`
 	// Provisioning progress on sandboxes this agent hosts: work that is underway and has
 	// no state transition to announce it, an image pull above all. It is
-	// always a delta and is unaffected by `complete`, which describes `states` only.
+	// always a delta and is unaffected by `complete`, which describes `states`, `unread`
+	// and `powerOperations` only.
 	Progress []PoolSandboxProgress `json:"progress"`
+	// The power operations the agent records in flight or stalled, at most one per
+	// sandbox. They are the agent's own records, not observations, and carry no state: a
+	// sandbox in this list need not be in `states`, and one left out of `states` keeps its
+	// record. On a complete sync it is every record the agent holds, and is left out when
+	// it holds none. On a delta it carries the records that changed, a dropped one as an
+	// entry with no operation.
+	PowerOperations []PoolSandboxPowerOperation `json:"powerOperations"`
 	// The observed sandbox states.
 	States []PoolSandboxState `json:"states"`
 	// On a complete sync, the sandboxes the agent hosts whose state it could not read for
@@ -25898,6 +26103,11 @@ func (s *ReportPoolSandboxStatesBody) GetSequence() int64 {
 // GetProgress returns the value of Progress.
 func (s *ReportPoolSandboxStatesBody) GetProgress() []PoolSandboxProgress {
 	return s.Progress
+}
+
+// GetPowerOperations returns the value of PowerOperations.
+func (s *ReportPoolSandboxStatesBody) GetPowerOperations() []PoolSandboxPowerOperation {
+	return s.PowerOperations
 }
 
 // GetStates returns the value of States.
@@ -25938,6 +26148,11 @@ func (s *ReportPoolSandboxStatesBody) SetSequence(val int64) {
 // SetProgress sets the value of Progress.
 func (s *ReportPoolSandboxStatesBody) SetProgress(val []PoolSandboxProgress) {
 	s.Progress = val
+}
+
+// SetPowerOperations sets the value of PowerOperations.
+func (s *ReportPoolSandboxStatesBody) SetPowerOperations(val []PoolSandboxPowerOperation) {
+	s.PowerOperations = val
 }
 
 // SetStates sets the value of States.

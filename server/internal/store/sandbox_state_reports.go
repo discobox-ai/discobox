@@ -53,14 +53,28 @@ type SandboxObservation struct {
 // Unread names the sandboxes a complete sync holds and could not read the
 // state of. They are not omitted, and have no state to record, so their rows
 // are left as they are (ADR 26-12-05-569 §2).
+//
+// PowerOperations are the power operation records the agent holds (ADR
+// 26-12-12-853 §5), at most one per sandbox. On a complete sync they are every
+// record it holds, so a sandbox of the pool they omit holds none; on a delta
+// they are the records that changed, a dropped one with no Operation. They
+// carry no state, and are written to the sandbox's power operation alone.
 type SandboxStateReportBatch struct {
-	PoolID     string
-	BootID     string
-	Sequence   int64
-	ReportedAt time.Time
-	Complete   bool
-	Reports    []SandboxStateReport
-	Unread     []string
+	PoolID          string
+	BootID          string
+	Sequence        int64
+	ReportedAt      time.Time
+	Complete        bool
+	Reports         []SandboxStateReport
+	Unread          []string
+	PowerOperations []SandboxPowerOperationReport
+}
+
+// SandboxPowerOperationReport is one sandbox's power operation record, as its
+// pool agent holds it: in flight or stalled, or, with Operation nil, none.
+type SandboxPowerOperationReport struct {
+	SandboxID string
+	Operation *model.SandboxPowerOperation
 }
 
 // ApplySandboxStateReports records a batch of runtime observations and returns
@@ -69,7 +83,9 @@ type SandboxStateReportBatch struct {
 // Reports are observations, never intent: this writes RuntimeState and the
 // report watermark, and touches neither DesiredState, Generation, State, nor
 // ErrorMessage. It is the only writer of the runtime axis, and the only place
-// that writes those columns at all (ADR 0034 §2).
+// that writes those columns at all (ADR 0034 §2). It is also the only writer of the
+// power operation records the batch carries (applySandboxPowerOperations),
+// which are written apart from the runtime state.
 //
 // Two things earn a look. A state that actually changed is the obvious one. The
 // other is a sandbox a complete sync omitted: its container is gone, which is a
@@ -94,8 +110,12 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 		for _, sandboxID := range batch.Unread {
 			unread[sandboxID] = struct{}{}
 		}
+		operations := make(map[string]*model.SandboxPowerOperation, len(batch.PowerOperations))
+		for _, report := range batch.PowerOperations {
+			operations[report.SandboxID] = report.Operation
+		}
 
-		hosted, err := listSandboxesForStateReport(ctx, tx, pool.ProjectID, batch, reported)
+		hosted, err := listSandboxesForStateReport(ctx, tx, pool.ProjectID, batch, reported, operations)
 		if err != nil {
 			return err
 		}
@@ -118,11 +138,20 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			// handed to the reconciler.
 			_, held := unread[sandbox.ID]
 			if sandbox.DesiredState == model.DesiredStateArchived {
-				if _, still := reported[sandbox.ID]; batch.Complete && !still && !held && sandbox.RuntimeState != "" && acceptSandboxStateReport(sandbox, batch) {
+				// A power operation record goes with the observation, so an
+				// unarchive does not bring an old stall back (ADR 26-12-12-853
+				// §5): this put-down is the only thing that clears an
+				// archived box's record.
+				if _, still := reported[sandbox.ID]; batch.Complete && !still && !held && (sandbox.RuntimeState != "" || sandbox.PowerOperation != nil) && acceptSandboxStateReport(sandbox, batch) {
 					columns := []string{"runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at"}
 					if sandbox.RuntimeState == model.SandboxRuntimeStateRunning {
 						sandbox.AgentStatusEarlierRun = true
 						columns = append(columns, "agent_status_earlier_run")
+					}
+					if sandbox.PowerOperation != nil && acceptPowerOperationReport(sandbox, batch) {
+						sandbox.PowerOperation = nil
+						stampPowerOperationReport(sandbox, batch)
+						columns = append(columns, sandboxPowerOperationColumns...)
 					}
 					sandbox.SetRuntimeState("")
 					sandbox.AgentUnreachable = nil
@@ -220,7 +249,7 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				changed = append(changed, SandboxObservation{Sandbox: *sandbox, RuntimeMissing: missing})
 			}
 		}
-		return nil
+		return applySandboxPowerOperations(tx, txStore, batch, hosted, operations)
 	})
 	if err != nil {
 		return nil, err
@@ -241,6 +270,70 @@ func poolRestartOver(sandbox *model.Sandbox, previous string, reportedAt time.Ti
 		return false
 	}
 	return previous != sandbox.RuntimeState || !reportedAt.Before(sandbox.PoolRestart.At)
+}
+
+// sandboxPowerOperationColumns are a sandbox's power operation and its report
+// watermark, which only ApplySandboxStateReports writes.
+var sandboxPowerOperationColumns = []string{"power_operation", "power_operation_report_boot", "power_operation_report_seq", "power_operation_reported_at"}
+
+// applySandboxPowerOperations records the batch's power operation records
+// (ADR 26-12-12-853 §5) on the rows the batch covers: every sandbox of the
+// pool on a complete sync, whose record is cleared when the batch omits it,
+// and on a delta the sandboxes its list names. It writes the record and its
+// own watermark and nothing else: a record is the agent's, not an
+// observation of the machine, so it changes no runtime state, settles
+// nothing, and hands nothing to the reconciler. Every covered row is stamped
+// whether or not its record changed, as every accepted report stamps the
+// runtime state's watermark, so a delayed delta cannot bring back a record a
+// later batch dropped or left as it was. An archived sandbox is skipped, as
+// the state pass skips it: only that pass's put-down clears its record.
+//
+// A row is written only when its record or watermark moves, and noted for
+// the event record, which reports the record's kind, outcome and message
+// alone: a change of step makes no event.
+func applySandboxPowerOperations(tx *gorm.DB, txStore *Store, batch SandboxStateReportBatch, hosted []model.Sandbox, operations map[string]*model.SandboxPowerOperation) error {
+	for i := range hosted {
+		sandbox := &hosted[i]
+		if sandbox.DesiredState == model.DesiredStateArchived {
+			continue
+		}
+		next, named := operations[sandbox.ID]
+		if !batch.Complete && !named {
+			continue
+		}
+		if !acceptPowerOperationReport(sandbox, batch) {
+			continue
+		}
+		sandbox.PowerOperation = next
+		stampPowerOperationReport(sandbox, batch)
+		if err := tx.Model(&model.Sandbox{}).
+			Where("id = ?", sandbox.ID).
+			Select(sandboxPowerOperationColumns).
+			Updates(sandbox).Error; err != nil {
+			return err
+		}
+		txStore.sandboxChanged(sandbox.ID)
+	}
+	return nil
+}
+
+// acceptPowerOperationReport is acceptSandboxStateReport's rule for the power
+// operation's own watermark: sequence within one boot, time across boots.
+func acceptPowerOperationReport(sandbox *model.Sandbox, batch SandboxStateReportBatch) bool {
+	if sandbox.PowerOperationReportBoot == batch.BootID {
+		return batch.Sequence > sandbox.PowerOperationReportSeq
+	}
+	if sandbox.PowerOperationReportedAt == nil {
+		return true
+	}
+	return !batch.ReportedAt.Before(*sandbox.PowerOperationReportedAt)
+}
+
+func stampPowerOperationReport(sandbox *model.Sandbox, batch SandboxStateReportBatch) {
+	reportedAt := batch.ReportedAt
+	sandbox.PowerOperationReportedAt = &reportedAt
+	sandbox.PowerOperationReportBoot = batch.BootID
+	sandbox.PowerOperationReportSeq = batch.Sequence
 }
 
 // acceptSandboxStateReport rejects a report older than the one already
@@ -274,11 +367,11 @@ func acceptSandboxStateReport(sandbox *model.Sandbox, batch SandboxStateReportBa
 // so two batches take them in the same order, and before the event counter,
 // which every transaction takes last (sandbox_events.go). SQLite has one
 // writer and takes no row lock.
-func listSandboxesForStateReport(ctx context.Context, tx *gorm.DB, projectID string, batch SandboxStateReportBatch, reported map[string]SandboxStateReport) ([]model.Sandbox, error) {
+func listSandboxesForStateReport(ctx context.Context, tx *gorm.DB, projectID string, batch SandboxStateReportBatch, reported map[string]SandboxStateReport, operations map[string]*model.SandboxPowerOperation) ([]model.Sandbox, error) {
 	query := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("id", "project_id", "desired_state", "state", "runtime_state", "runtime_state_changed_at",
-			"state_reported_at", "state_report_boot", "state_report_seq", "power_down", sandboxPoolRestartColumn).
+		Select(append([]string{"id", "project_id", "desired_state", "state", "runtime_state", "runtime_state_changed_at",
+			"state_reported_at", "state_report_boot", "state_report_seq", "power_down", sandboxPoolRestartColumn}, sandboxPowerOperationColumns...)).
 		Where("project_id = ? AND pool_id = ?", projectID, batch.PoolID).
 		Order("id")
 	var sandboxes []model.Sandbox
@@ -286,9 +379,17 @@ func listSandboxesForStateReport(ctx context.Context, tx *gorm.DB, projectID str
 		err := query.Find(&sandboxes).Error
 		return sandboxes, err
 	}
-	// Lock delta rows in ID order even across chunks. Chunking keeps large
+	// A delta's rows are the sandboxes either of its lists names, read and
+	// locked together, in ID order even across chunks. Chunking keeps large
 	// reports below the databases' bind parameter limits.
-	ids := slices.Sorted(maps.Keys(reported))
+	named := make(map[string]struct{}, len(reported)+len(operations))
+	for id := range reported {
+		named[id] = struct{}{}
+	}
+	for id := range operations {
+		named[id] = struct{}{}
+	}
+	ids := slices.Sorted(maps.Keys(named))
 	for chunk := range slices.Chunk(ids, 500) {
 		var rows []model.Sandbox
 		if err := query.Session(&gorm.Session{}).Where("id IN ?", chunk).Find(&rows).Error; err != nil {

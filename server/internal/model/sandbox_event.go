@@ -82,6 +82,11 @@ type SandboxEventData struct {
 	// (Sandbox.CurrentPoolRestart, ADR 26-12-02-200 §3): absent while it is
 	// up, and once it is archived.
 	PoolRestart *SandboxPoolRestart `json:"poolRestart,omitempty"`
+	// PowerOperation is the power operation the sandbox's pool reports in
+	// flight on it, or stalled (Sandbox.CurrentPowerOperation, ADR
+	// 26-12-12-853 §5): its kind, outcome and message only, so a change of
+	// step makes no event. Absent once the sandbox is archived.
+	PowerOperation *SandboxEventPowerOperation `json:"powerOperation,omitempty"`
 	// OOMKill is the last out-of-memory kill in the sandbox's current or last
 	// boot (Sandbox.LastOOMKill). Unlike Program it is reported whether or
 	// not the sandbox is running: it is most needed on a box that went down

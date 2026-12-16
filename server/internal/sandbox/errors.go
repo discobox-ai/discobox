@@ -56,6 +56,18 @@ var (
 	ErrPoolNotReachable       = errors.New("pool agent is not reachable")
 	ErrPoolProtocolTransition = errors.New("pool agent create protocol is transitioning")
 
+	// ErrPoolOperationStalled is the pool answering that it lost sight of a
+	// power operation and does not know how it ended: a step whose bound ran
+	// out, a provider or guest that did not answer, a stop it could not
+	// confirm (ADR 26-12-12-853 §§1, 3). The pool answered, so it does not
+	// wrap ErrPoolNotReachable, and nothing that waits for a pool to come
+	// back runs on it. It is not a failure either: the box may come up, or
+	// go down, after all. A create or teardown records it and is retried
+	// (SandboxReconciler), and settles failed only once it has stalled for
+	// as long as the pool's ceiling. The wrapping error carries the pool's
+	// own account of where it was lost.
+	ErrPoolOperationStalled = errors.New("the pool lost sight of the operation, and does not know how it ended")
+
 	// ErrPoolHostUnresponsive marks an ErrPoolNotReachable whose provider
 	// answered: it reports the pool's host up, and the host does not answer
 	// (a machine its driver calls running whose guest cannot be reached).

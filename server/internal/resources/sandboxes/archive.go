@@ -95,7 +95,10 @@ func (r *SandboxReconciler) archive(ctx context.Context, sandbox *model.Sandbox,
 	}
 
 	if err := r.archiveSandbox(ctx, sandbox); err != nil {
-		if teardownNotAnswered(ctx, err) {
+		// A stop the pool answered stalled may yet take: it is retried as
+		// one not answered, and settled only once it has stalled for
+		// stallSettleAfter (ADR 26-12-12-853 §4).
+		if r.retryStalled(ctx, sandbox, generation, err) || teardownNotAnswered(ctx, err) {
 			return reconcile.Result{}, r.recordTeardownError(ctx, sandbox, generation, err)
 		}
 		sandbox.ObservedGeneration = generation
@@ -103,6 +106,7 @@ func (r *SandboxReconciler) archive(ctx context.Context, sandbox *model.Sandbox,
 		if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
+		r.clearStall(ctx, sandbox, generation)
 		return reconcile.Result{}, err
 	}
 
@@ -112,6 +116,7 @@ func (r *SandboxReconciler) archive(ctx context.Context, sandbox *model.Sandbox,
 	if err := r.update(ctx, sandbox, generation); err != nil {
 		return reconcile.Result{}, err
 	}
+	r.clearStall(ctx, sandbox, generation)
 	return r.armArchiveExpiry(sandbox, retention), nil
 }
 

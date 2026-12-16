@@ -1147,7 +1147,8 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 
 // waitingOnPool is err, from a reconcile a request ran itself, as the 409 that
 // says what the request asked for (what) is waiting for its pool (poolID), or
-// nil when err is not that. Three conditions are the pool not answering. A
+// nil when err is not that. Three conditions are the pool not answering, and
+// a fourth the pool answering that it lost sight of the operation (a stall). A
 // create whose pool, one that has served before, is away (PoolComingBack) is
 // not settled: the engine goes on retrying it under its cap (#2281). A
 // teardown or harness change reservation whose pool's agent is away
@@ -1172,6 +1173,11 @@ func waitingOnPool(what, poolID string, err error) error {
 		waitingFor = " to come back and goes on in the background"
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		waitingFor = ", whose agent cannot be reached, and goes on in the background once it is back"
+	case errors.Is(err, sandbox.ErrPoolOperationStalled):
+		// The pool answered, and lost sight of the operation: the engine
+		// asks again, and settles it only once it has stalled for as long
+		// as the pool's ceiling (ADR 26-12-12-853 §4).
+		waitingFor = ", which lost sight of it, and goes on in the background"
 	default:
 		return nil
 	}
@@ -1322,6 +1328,11 @@ func runtimeRefusal(err error, verb string, sb *model.Sandbox) error {
 		message = fmt.Sprintf("cannot %s sandbox: it is not running", verb)
 	case errors.Is(err, sandbox.ErrPoolAgentUnsupported):
 		message = fmt.Sprintf("cannot %s sandbox: its pool's agent does not support it; upgrade the pool", verb)
+	case errors.Is(err, sandbox.ErrPoolOperationStalled):
+		// The pool answered: it lost sight of the operation and does not
+		// know how it ended, so the box may yet come up, or go down. Asked
+		// again, the pool may know (ADR 26-12-12-853 §3).
+		message = fmt.Sprintf("cannot %s sandbox: %v; try again shortly", verb, err)
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		// The pool's agent is not there to ask: its container is being
 		// replaced or restarted, as every pool's is by a server upgrade, or
