@@ -221,7 +221,14 @@ is what puts a credential on the config for every other box.
 
 A saved credential gets one use binding on the harness config per variable
 (`bindHarnessSecret`): no routes of its own, so it inherits the secret's, and
-no expiry. A newly saved secret uses registered provider/type routes. Built-in
+the secret's binding limit as its lifetime. A first saved login has no limit,
+so its binding never expires, and a person's limit on it holds at every later
+save. A save writes the config's own secret bound for the variable, else the
+newest login saved for it, if nothing at all is bound to that one, as after a
+limited binding lapsed, else a new secret, which takes the shortest limit of the logins
+saved for the variable (`loginTarget`, by `Secret.SavedEnvName`, which project
+copy carries). A pending preview says that lifetime per credential
+(`bindingTtlSeconds`, 0 being forever), and clients say it before the save. A newly saved secret uses registered provider/type routes. Built-in
 providers without a shared destination require explicit person-owned policy
 (ADR 26-11-04-772). Legacy third-party metadata keeps its declared host/`*`
 fallback (ADR 26-10-27-939 §2). It is

@@ -28,7 +28,7 @@ func toTUIHarnessChanges(p *api.HarnessConfigChanges) tui.HarnessChanges {
 		c.Files = append(c.Files, tui.HarnessChangedFile{Path: terminalSafe(f.Path), Action: harnessChangeAction(f), Diff: harnessChangeDiff(f), Shadowed: f.Shadowed.Or(false)})
 	}
 	for _, credential := range p.Credentials {
-		text := fmt.Sprintf("%s %s (%s)", credential.Provider, credential.EnvName, credential.Type)
+		text := fmt.Sprintf("%s %s (%s)%s", credential.Provider, credential.EnvName, credential.Type, harnessLoginLifetime(credential))
 		if account := credential.Account.Or(""); account != "" {
 			text += " · " + account
 		}

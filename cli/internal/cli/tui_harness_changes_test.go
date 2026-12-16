@@ -354,3 +354,51 @@ func TestHarnessChangesResolvesADiscoboxByName(t *testing.T) {
 		t.Fatalf("changes asked of %q, want %q", asked, id)
 	}
 }
+
+// Before a save, the CLI and the console say in words how long the login will
+// stay bound; a server that says nothing is not read as forever.
+func TestHarnessChangesSayHowLongASaveKeepsALogin(t *testing.T) {
+	const id = "sbx_9qk5n25t2hh2rv00"
+	t.Setenv(hostid.EnvVar, "host_0123456789abcdef")
+	t.Chdir(t.TempDir())
+	const changes = `{"candidateId":"cand","harnessConfigId":"harness","configRevision":1,"state":"pending","files":[],"credentials":[` +
+		`{"provider":"p","envName":"FOREVER","type":"oauth","bindingTtlSeconds":0},` +
+		`{"provider":"p","envName":"LIMITED","type":"token","bindingTtlSeconds":3600},` +
+		`{"provider":"p","envName":"UNSAID","type":"token"}]}`
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		const collection = "/projects/project-1/sandboxes"
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == collection:
+			_, _ = w.Write([]byte(`{"sandboxes":[` + namedSandboxJSON(id, "brave_aryabhata", "brave_aryabhata", "present") + `]}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/harness-config-changes"):
+			_, _ = w.Write([]byte(changes))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	out, _, err := runRM(t, server.URL, "admin", "harness", "changes", "brave_aryabhata")
+	if err != nil {
+		t.Fatalf("admin harness changes: %v", err)
+	}
+	var preview api.HarnessConfigChanges
+	if err := json.Unmarshal([]byte(changes), &preview); err != nil {
+		t.Fatal(err)
+	}
+	card := toTUIHarnessChanges(&preview).Credentials
+	for i, want := range []string{
+		"p FOREVER (oauth), stays bound forever",
+		"p LIMITED (token), stays bound for 1 hour",
+		"p UNSAID (token)",
+	} {
+		if !strings.Contains(out, "credential "+want+"\n") {
+			t.Errorf("changes output lacks %q:\n%s", want, out)
+		}
+		if card[i] != want {
+			t.Errorf("card line = %q, want %q", card[i], want)
+		}
+	}
+}

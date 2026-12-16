@@ -100,6 +100,14 @@ exporter cannot read (very deep nesting) comes back `capture-incomplete`
 rather than as a change. Put the file back as delivered and the preview
 returns to `clean`; `d admin box purge <sbx> </dev/null` when done.
 
+To get a login offered without a real one, stop the box's Claude Code first
+(`pkill -x claude` there): left running, it tries a made-up token, is refused,
+and clears the file. Then write a made-up `claudeAiOauth` (access and refresh
+token, `expiresAt` far ahead, `scopes`) to `~/.claude/.credentials.json`.
+Saving it replaces whatever login the dev harness had, and `d admin harness
+reset claude-code` deletes it without bringing the old one back: run `go tool
+task dev:nested-claude-auth` again if you had used it.
+
 # Verifying a harness launcher with its real CLI (`harness/<id>/launch.sh`)
 
 No box and no account needed: run the launcher itself in an isolated tmux,

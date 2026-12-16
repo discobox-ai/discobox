@@ -2064,6 +2064,11 @@ type Secret struct {
 	// bindings that stand and turns those delegations' DelegateRaw off.
 	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation passing it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"`
 
+	// SavedEnvName is the variable a saved harness change last stored the
+	// credential for, empty for a secret no save wrote. It outlives the
+	// binding, so a later login for the variable takes the limit set on it.
+	SavedEnvName string `gorm:"column:saved_env_name;type:text;not null;default:''" json:"-"`
+
 	// Account and Plan say whose login the credential is and its tier, for a
 	// person to tell credentials apart (ADR 26-11-19-219 §3). Only a person
 	// this server signed in reads or sets them; replacing the value clears them.

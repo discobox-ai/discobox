@@ -38,3 +38,10 @@
   the equality is the worst of them: a stored built-in at the same bundle
   digest is never rewritten, and keeps its old declaration for good. Add the
   field to the seed test that rewrites a built-in whose declarations moved.
+- **A limit set on a saved login outlives its binding.** A limited binding
+  lapses and is swept, so where a save writes, and for how long it binds, comes
+  from `loginTarget`, not from what is bound. Write a login into an unbound
+  secret only when nothing at all is bound to it: a person may have unbound it
+  here and bound it elsewhere. Why: reading only the standing binding bound the
+  login forever after a lapse, and reusing any unbound secret would have sent
+  the new token to its other holders (#2539 review).

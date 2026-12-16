@@ -182,7 +182,13 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := moveSandboxSkillsToTable(write); err != nil {
 		return err
 	}
-	backfillPoolKinds := addsImageKindColumn(write, &model.Pool{})
+	// Before AutoMigrate: the column is added here, with saved logins' old
+	// default limit lifted in one transaction, since nothing tells a database
+	// from before the column from one since once it exists.
+	if err := addSavedSecretEnvName(write); err != nil {
+		return err
+	}
+	backfillPoolKinds := addsColumn(write, &model.Pool{}, "image_kind")
 	if err := write.AutoMigrate(model.AllModels()...); err != nil {
 		return err
 	}
@@ -241,9 +247,6 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := moveSecretHostsToLists(write); err != nil {
 		return err
 	}
-	if err := liftConfiguredSecretGrantLimits(write); err != nil {
-		return err
-	}
 	if err := migrateHarnessFileBindings(write); err != nil {
 		return err
 	}
@@ -293,6 +296,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	if err := retireSecretGrants(write); err != nil {
+		return err
+	}
+	// After retireSecretGrants, which makes bindings out of the grants a
+	// release from before them saved a login with.
+	if err := backfillSavedSecretEnvNames(write); err != nil {
 		return err
 	}
 	// After retireCredentialJudge, which finds a judge by the harness mode
@@ -435,12 +443,29 @@ func addSandboxAgentStatusEarlierRun(db *gorm.DB) error {
 	})
 }
 
-// addsImageKindColumn reports whether the pools table predates image kinds
-// (ADR 26-10-09-106 §4): it exists, and has no image_kind column for
-// AutoMigrate to add.
-func addsImageKindColumn(db *gorm.DB, model any) bool {
+// addSavedSecretEnvName adds secrets.saved_env_name and, once, lifts the old
+// default limit off the saved logins (liftConfiguredSecretGrantLimits): a save
+// honors a limit from this column's release on, and a lift run at every start
+// would erase an hour a person set.
+func addSavedSecretEnvName(db *gorm.DB) error {
 	migrator := db.Migrator()
-	return migrator.HasTable(model) && !migrator.HasColumn(model, "image_kind")
+	if !migrator.HasTable(&model.Secret{}) || migrator.HasColumn(&model.Secret{}, "saved_env_name") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Migrator().AddColumn(&model.Secret{}, "SavedEnvName"); err != nil {
+			return fmt.Errorf("add secrets.saved_env_name: %w", err)
+		}
+		return liftConfiguredSecretGrantLimits(tx)
+	})
+}
+
+// addsColumn reports whether the table of model predates column: it exists,
+// and has none for AutoMigrate to add. A step gated on it runs on the one
+// upgrade that adds the column.
+func addsColumn(db *gorm.DB, model any, column string) bool {
+	migrator := db.Migrator()
+	return migrator.HasTable(model) && !migrator.HasColumn(model, column)
 }
 
 // respellDiscoVMImageKinds rewrites every pool's image kind
@@ -835,7 +860,10 @@ func moveSecretHostsToLists(db *gorm.DB) error {
 // somebody has since changed.
 func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 	migrator := db.Migrator()
-	if !migrator.HasTable(&model.HarnessConfig{}) || !migrator.HasTable(&model.Secret{}) {
+	// It runs before AutoMigrate, on a database that may predate the columns:
+	// one without them has no saved login, or none with a limit.
+	if !migrator.HasTable(&model.HarnessConfig{}) || !migrator.HasColumn(&model.HarnessConfig{}, "configured_secret_ids") ||
+		!migrator.HasColumn(&model.Secret{}, "max_binding_ttl_seconds") {
 		return nil
 	}
 	var configs []model.HarnessConfig
@@ -856,6 +884,41 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 	return db.Model(&model.Secret{}).
 		Where("id IN ? AND max_binding_ttl_seconds = ?", ids, defaultGrantTTLSecondsBeforeItWasACeiling).
 		Update("max_binding_ttl_seconds", 0).Error
+}
+
+// backfillSavedSecretEnvNames records, on each saved login's secret, the
+// variable its harness config binds it as, for the rows saved before
+// Secret.SavedEnvName. A later save takes the secret's binding limit by it
+// after the binding itself is gone.
+func backfillSavedSecretEnvNames(db *gorm.DB) error {
+	migrator := db.Migrator()
+	if !migrator.HasTable(&model.HarnessConfig{}) || !migrator.HasTable(&model.Secret{}) || !migrator.HasTable(&model.SecretBinding{}) {
+		return nil
+	}
+	var configs []model.HarnessConfig
+	if err := db.Select("id", "configured_secret_ids").Find(&configs).Error; err != nil {
+		return err
+	}
+	for _, config := range configs {
+		if len(config.ConfiguredSecretIDs) == 0 {
+			continue
+		}
+		var bindings []model.SecretBinding
+		if err := db.Select("secret_id", "env_name").
+			Where("target_kind = ? AND target_id = ? AND use AND secret_id IN ?", model.SecretBindingTargetHarnessConfig, config.ID, config.ConfiguredSecretIDs).
+			Find(&bindings).Error; err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			// UpdateColumn: this records where the value came from and is no
+			// write of the secret, so its generation and updated_at stand.
+			if err := db.Model(&model.Secret{}).Where("id = ? AND saved_env_name = ?", binding.SecretID, "").
+				UpdateColumn("saved_env_name", binding.EnvName).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // defaultGrantTTLSecondsBeforeItWasACeiling is the hour every secret carried

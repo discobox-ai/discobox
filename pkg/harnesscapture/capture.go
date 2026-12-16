@@ -208,6 +208,10 @@ type CredentialPreview struct {
 	EnvName  string `json:"envName"`
 	Account  string `json:"account,omitempty"`
 	Type     string `json:"type"`
+	// BindingTTLSeconds is how long a save keeps this login bound to the
+	// harness config, 0 being forever. The control plane sets it on a pending
+	// preview and drops whatever a sandbox sends; absent, nothing is claimed.
+	BindingTTLSeconds *int64 `json:"bindingTtlSeconds,omitempty"`
 }
 
 type Preview struct {

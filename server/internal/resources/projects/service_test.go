@@ -149,7 +149,7 @@ func seedSourceProject(ctx context.Context, t *testing.T, st *store.Store) *mode
 	}
 	secretID := id.NewString(id.PrefixSecret)
 	secret := &model.Secret{ID: secretID, ProjectID: project.ID, Name: "CODEX_TOKEN", Type: "bearer", EncryptedValue: []byte(`{"token":"t0ken"}`),
-		Account: "fixture-account", Plan: "fixture-plan"}
+		Account: "fixture-account", Plan: "fixture-plan", SavedEnvName: "CODEX_TOKEN"}
 	if err := st.CreateSecret(ctx, secret); err != nil {
 		t.Fatalf("create secret: %v", err)
 	}
@@ -287,6 +287,9 @@ func TestCreateProjectCopiesProvidersPoolsAndConfiguredHarnesses(t *testing.T) {
 	}
 	if secrets[0].Account != "fixture-account" || secrets[0].Plan != "fixture-plan" {
 		t.Fatalf("copied secret account, plan = %q, %q; want the source's", secrets[0].Account, secrets[0].Plan)
+	}
+	if secrets[0].SavedEnvName != "CODEX_TOKEN" {
+		t.Fatalf("copied secret saved variable = %q, want CODEX_TOKEN", secrets[0].SavedEnvName)
 	}
 	if len(config.ConfiguredSecretIDs) != 1 || config.ConfiguredSecretIDs[0] != secrets[0].ID {
 		t.Fatalf("configured secret IDs = %#v, want the copy's ID", config.ConfiguredSecretIDs)

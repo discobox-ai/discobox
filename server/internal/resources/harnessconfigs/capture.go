@@ -95,9 +95,121 @@ func (s *Service) sendCaptureRequest(ctx context.Context, projectID, sandboxID, 
 		if err := s.validateCapturePreview(ctx, projectID, sandboxID, preview); err != nil {
 			return err
 		}
+		if err := s.describeCaptureLifetimes(ctx, projectID, sandboxID, preview); err != nil {
+			return err
+		}
 		return s.describeCapturePreview(ctx, projectID, sandboxID, preview)
 	}
 	return nil
+}
+
+// describeCaptureLifetimes says, on a pending preview, how long a save would
+// keep each login bound (loginTarget). A sandbox's own claim is dropped.
+func (s *Service) describeCaptureLifetimes(ctx context.Context, projectID, sandboxID string, p *harnesscapture.Preview) error {
+	for i := range p.Credentials {
+		p.Credentials[i].BindingTTLSeconds = nil
+	}
+	if p.State != "pending" || len(p.Credentials) == 0 {
+		return nil
+	}
+	box, err := s.store.GetSandbox(ctx, projectID, sandboxID)
+	if err != nil {
+		return err
+	}
+	if box.HarnessConfigID == nil {
+		return captureConflict()
+	}
+	cfg, err := s.store.GetHarnessConfig(ctx, projectID, *box.HarnessConfigID)
+	if err != nil {
+		return err
+	}
+	bindings, err := s.store.ListTargetUseBindings(ctx, projectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
+	if err != nil {
+		return err
+	}
+	// Read once: the box chose how many credentials the preview lists.
+	saved, err := savedLogins(ctx, s.store, cfg)
+	if err != nil {
+		return err
+	}
+	for i := range p.Credentials {
+		_, limit := loginTarget(cfg, bindings, saved, p.Credentials[i].EnvName)
+		p.Credentials[i].BindingTTLSeconds = &limit
+	}
+	return nil
+}
+
+// boundSecret is the secret the harness config's binding of envName delivers,
+// empty when it binds none, and whether the config owns it.
+func boundSecret(cfg *model.HarnessConfig, bindings []model.SecretBinding, envName string) (string, bool) {
+	var secretID string
+	for _, binding := range bindings {
+		if binding.EnvName == envName {
+			secretID = binding.SecretID
+		}
+	}
+	return secretID, slices.Contains(cfg.ConfiguredSecretIDs, secretID)
+}
+
+// savedLogin is one secret the config's saves made, and whether anything at
+// all is bound to it.
+type savedLogin struct {
+	secret *model.Secret
+	bound  bool
+}
+
+// savedLogins reads the config's saved secrets that still exist, oldest first.
+func savedLogins(ctx context.Context, st *store.Store, cfg *model.HarnessConfig) ([]savedLogin, error) {
+	var saved []savedLogin
+	for _, secretID := range cfg.ConfiguredSecretIDs {
+		secret, err := st.GetSecret(ctx, cfg.ProjectID, secretID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		held, err := st.ListSecretBindings(ctx, cfg.ProjectID, store.SecretBindingFilter{SecretID: secretID})
+		if err != nil {
+			return nil, err
+		}
+		saved = append(saved, savedLogin{secret: secret, bound: len(held) > 0})
+	}
+	return saved, nil
+}
+
+// loginTarget is where a save puts envName's new login: the secret it writes
+// in place, empty when it makes one, and that secret's binding limit, which is
+// the lifetime of the binding the save writes (0 is forever).
+//
+// The secret is the config's own bound there; else the newest login the config
+// saved for the variable, if nothing at all is bound to it, as after a limited
+// binding lapsed, so writing it hands the new token to nobody else. A new
+// secret starts with the shortest limit on any login saved for the variable,
+// so no save forgets a limit a person set.
+func loginTarget(cfg *model.HarnessConfig, bindings []model.SecretBinding, saved []savedLogin, envName string) (string, int64) {
+	if secretID, owned := boundSecret(cfg, bindings, envName); owned {
+		for _, login := range saved {
+			if login.secret.ID == secretID {
+				return secretID, login.secret.MaxBindingTTL
+			}
+		}
+	}
+	var shortest int64
+	newest := true
+	for _, login := range slices.Backward(saved) {
+		if login.secret.SavedEnvName != envName {
+			continue
+		}
+		if newest && !login.bound {
+			return login.secret.ID, login.secret.MaxBindingTTL
+		}
+		newest = false
+		if limit := login.secret.MaxBindingTTL; limit > 0 && (shortest == 0 || limit < shortest) {
+			shortest = limit
+		}
+	}
+	return "", shortest
 }
 
 // describeCapturePreview sets each change's before and after from the stored
@@ -297,17 +409,25 @@ func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c ha
 		if err != nil {
 			return err
 		}
-		// Every secret bound here, locked in ID order: a person's binding
+		// Every secret bound here or saved here, locked in ID order: a person's binding
 		// write and a sync of configured routes lock secrets in that order
 		// too, so none waits on another in the opposite order.
 		secretIDs := make([]string, 0, len(bindings))
 		for _, binding := range bindings {
 			secretIDs = append(secretIDs, binding.SecretID)
 		}
+		// A save may write a saved login nothing is bound to; holding its lock
+		// keeps it that way until the save commits.
+		secretIDs = append(secretIDs, cfg.ConfiguredSecretIDs...)
 		slices.Sort(secretIDs)
 		for _, secretID := range slices.Compact(secretIDs) {
 			var sec model.Secret
-			if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", p, secretID).First(&sec).Error; err != nil {
+			err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", p, secretID).First(&sec).Error
+			// A person may have deleted a secret the config saved.
+			if errors.Is(err, gorm.ErrRecordNotFound) && slices.Contains(cfg.ConfiguredSecretIDs, secretID) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -410,14 +530,8 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 	if !ok {
 		return captureConflict()
 	}
-	var existingID string
-	for _, binding := range bindings {
-		if binding.EnvName == c.EnvName {
-			existingID = binding.SecretID
-		}
-	}
 	if c.Keep {
-		if existingID == "" {
+		if existingID, _ := boundSecret(cfg, bindings, c.EnvName); existingID == "" {
 			return apperrors.NewStatusError(http.StatusConflict, "credential binding no longer exists; capture the local configuration again")
 		}
 		return nil
@@ -454,7 +568,12 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 	if err != nil {
 		return err
 	}
-	owned := slices.Contains(cfg.ConfiguredSecretIDs, existingID)
+	saved, err := savedLogins(ctx, tx, cfg)
+	if err != nil {
+		return err
+	}
+	existingID, limit := loginTarget(cfg, bindings, saved, c.EnvName)
+	owned := existingID != ""
 	scoped := *s
 	scoped.store = tx
 	var secret *model.Secret
@@ -473,8 +592,9 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 		if err != nil {
 			return err
 		}
-		secret = &model.Secret{ID: newID, ProjectID: cfg.ProjectID, Name: name, MaxBindingTTL: 0}
+		secret = &model.Secret{ID: newID, ProjectID: cfg.ProjectID, Name: name, MaxBindingTTL: limit}
 	}
+	secret.SavedEnvName = c.EnvName
 	secret.Type = c.Type
 	secret.EncryptedValue = raw
 	// A different login saved over this one is not labeled with the old
@@ -534,7 +654,7 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 		}
 		cfg.ConfiguredSecretIDs = append(cfg.ConfiguredSecretIDs, secret.ID)
 	}
-	return s.bindHarnessSecret(ctx, tx, db, cfg, c.EnvName, secret.ID)
+	return s.bindHarnessSecret(ctx, tx, db, cfg, c.EnvName, secret)
 }
 
 // A preview crosses the same untrusted boundary as a candidate. Validate file
