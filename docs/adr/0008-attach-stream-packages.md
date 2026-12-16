@@ -1,6 +1,10 @@
 # 0008 — Attach stream is one protocol with two roles
 
-- **Status**: Accepted
+- **Status**: Accepted (its sandbox-agent websocket bridge as a byte pipe
+  that never decodes a frame narrowed by
+  [26-11-24-684](26-11-24-684-an-exec-attachs-keepalive-is-a-frame-in-its-own-stream.md)
+  §3: on an attach that agrees the keepalive subprotocol the bridge reads
+  frame headers)
 - **Date**: 2026-07-21
 
 ## Context
