@@ -63,7 +63,7 @@ func (s *Service) ensureRunning(ctx context.Context, sb *model.Sandbox) error {
 		return nil
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		return apperrors.StatusError{Status: http.StatusConflict, Message: err.Error(), Cause: err}
-	case errors.Is(err, ErrNoContainer), errors.Is(err, ErrArchived):
+	case errors.Is(err, ErrNoContainer), errors.Is(err, ErrArchived), errors.Is(err, sandbox.ErrPoolOperationStalled):
 		return runtimeRefusal(err, "use", sb)
 	case errors.Is(err, ErrNotFound):
 		// The pool holds nothing of a sandbox whose row has settled. That is

@@ -65,6 +65,28 @@ func TestMapPoolClientErrorSeparatesTheTwoConflicts(t *testing.T) {
 	}
 }
 
+// A stall is the pool answering that it does not know how a power operation
+// ended. It is its own sentinel, read before any other 503, and never the pool
+// unreachable: nothing that waits for a pool to come back runs on it, and the
+// pool's account of where it was lost is kept (ADR 26-12-12-853 §3).
+func TestMapPoolClientErrorKeepsAStallApartFromAnUnreachablePool(t *testing.T) {
+	statusErr := poolStatusError(http.StatusServiceUnavailable, poolapimodel.ErrorTypeOperationStalled)
+	var typed *poolclient.ErrorModelStatusCode
+	if errors.As(statusErr, &typed) {
+		typed.Response.Detail = poolclient.NewOptString("apply wrote nothing for 5m0s after its heartbeat")
+	}
+	got := mapPoolClientError(statusErr)
+	if !errors.Is(got, sandbox.ErrPoolOperationStalled) {
+		t.Fatalf("mapped = %v, want ErrPoolOperationStalled", got)
+	}
+	if errors.Is(got, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("mapped = %v, a stall read as the pool unreachable", got)
+	}
+	if !strings.Contains(got.Error(), "apply wrote nothing for 5m0s after its heartbeat") {
+		t.Fatalf("message = %q, want the pool's account", got.Error())
+	}
+}
+
 // Archived must not read as already-exists anywhere, because that is the one
 // error the create path treats as success.
 func TestArchivedIsNotAlreadyExists(t *testing.T) {

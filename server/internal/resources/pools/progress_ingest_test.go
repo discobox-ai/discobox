@@ -20,6 +20,8 @@ type capturingReporter struct {
 	progress []store.SandboxProgressReport
 	states   []store.SandboxStateReport
 	unread   []string
+	// operations is each power operation record handed on.
+	operations []store.SandboxPowerOperationReport
 	// unreachable is each sandbox row an unreachable report handed on.
 	unreachable []*model.Sandbox
 }
@@ -36,6 +38,7 @@ func (c *capturingReporter) SandboxAgentUnreachableReported(_ context.Context, s
 func (c *capturingReporter) ReportSandboxStates(_ context.Context, batch store.SandboxStateReportBatch) error {
 	c.states = append(c.states, batch.Reports...)
 	c.unread = append(c.unread, batch.Unread...)
+	c.operations = append(c.operations, batch.PowerOperations...)
 	return nil
 }
 
@@ -219,5 +222,41 @@ func TestStateIngestCarriesTheUnreadSandboxes(t *testing.T) {
 	}
 	if !slices.Equal(reporter.unread, []string{"sbx_1"}) {
 		t.Fatalf("handed on unread %v, want [sbx_1]", reporter.unread)
+	}
+}
+
+// A power operation record crosses as the pool sent it, a record the pool
+// dropped as an entry with no operation, and a blank sandbox ID is left out
+// (ADR 26-12-12-853 §5).
+func TestPowerOperationIngestCarriesEachRecord(t *testing.T) {
+	reporter := &capturingReporter{}
+	service := &Service{sandboxReporter: reporter}
+	began := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	err := service.ReportPoolSandboxStates(poolPrincipalContext(t, "pool-1"), "pool-1", services.ReportPoolSandboxStatesBody{
+		ReportedAt: time.Now().UTC(),
+		PowerOperations: []serverapi.PoolSandboxPowerOperation{
+			{SandboxId: "sbx_1", Operation: serverapi.NewOptPoolPowerOperation(serverapi.PoolPowerOperation{
+				Kind: "start", Step: serverapi.NewOptString("apply"), BeganAt: began, LastMovedAt: began.Add(time.Minute),
+				Outcome: serverapi.PoolPowerOperationOutcomeStalled, Message: serverapi.NewOptString("apply wrote nothing for 5m0s"),
+			})},
+			{SandboxId: "sbx_2"},
+			{SandboxId: "  "},
+		},
+	})
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	want := []store.SandboxPowerOperationReport{
+		{SandboxID: "sbx_1", Operation: &model.SandboxPowerOperation{Kind: "start", Step: "apply", BeganAt: began, LastMovedAt: began.Add(time.Minute), Outcome: model.PowerOperationStalled, Message: "apply wrote nothing for 5m0s"}},
+		{SandboxID: "sbx_2"},
+	}
+	if len(reporter.operations) != len(want) {
+		t.Fatalf("records = %+v, want %+v", reporter.operations, want)
+	}
+	for i := range want {
+		got := reporter.operations[i]
+		if got.SandboxID != want[i].SandboxID || (got.Operation == nil) != (want[i].Operation == nil) || (got.Operation != nil && *got.Operation != *want[i].Operation) {
+			t.Fatalf("record %d = %+v (%+v), want %+v (%+v)", i, got, got.Operation, want[i], want[i].Operation)
+		}
 	}
 }

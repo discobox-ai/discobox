@@ -69,6 +69,7 @@ type CreatePoolBody = apimodel.CreatePoolBody
 type UpdatePoolBody = apimodel.UpdatePoolBody
 type UpdatePoolStatusBody = apimodel.UpdatePoolStatusBody
 type ReportPoolSandboxStatesBody = apimodel.ReportPoolSandboxStatesBody
+type PoolSandboxPowerOperation = apimodel.PoolSandboxPowerOperation
 type MintSandboxAgentStatusTokensBody = apimodel.MintSandboxAgentStatusTokensBody
 type MintSandboxAgentStatusTokensResponseBody = apimodel.MintSandboxAgentStatusTokensResponseBody
 type SandboxAgentStatusToken = apimodel.SandboxAgentStatusToken

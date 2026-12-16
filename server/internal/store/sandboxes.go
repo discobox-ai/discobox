@@ -503,6 +503,13 @@ var observedSandboxColumns = []string{
 	// What the box was made from rides the state reports (ADR 26-11-17-316
 	// §5), and is written only by their path.
 	"started_from",
+	// So does the power operation the pool reports on the box, and its own
+	// watermark (ADR 26-12-12-853 §5): a slow load-modify-save must not
+	// write an older record or watermark back.
+	"power_operation",
+	"power_operation_report_boot",
+	"power_operation_report_seq",
+	"power_operation_reported_at",
 }
 
 // sandboxMetaColumns are the control plane's copy of the sandbox's meta
@@ -574,7 +581,7 @@ const sandboxModelUsageColumn = "model_usage"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -874,6 +881,70 @@ func (s *Store) RecordSandboxPoolWait(ctx context.Context, sandbox *model.Sandbo
 	}
 	return query.Where("(pool_wait_since IS NULL OR pool_wait_generation <> ?)", generation).
 		UpdateColumns(map[string]any{"pool_wait_since": since.UTC(), "pool_wait_generation": generation}).Error
+}
+
+// sandboxStallColumns are the stall the reconciler records on a create or
+// teardown the pool answered stalled (model.Sandbox.StallGeneration), which
+// RecordSandboxStall alone writes and ClearSandboxStall clears: the reconcile
+// that recorded one holds a copy of the row read before it did.
+var sandboxStallColumns = []string{"stall_generation", "stalled_since", "stall_error"}
+
+// RecordSandboxStall records that the create or teardown of generation was
+// answered stalled with message, at at, and returns since when that
+// generation has stalled (ADR 26-12-12-853 §4): the first stall in it, which
+// no later one moves, while message replaces the last one's. Like
+// RecordSandboxPoolWait it is keyed on the generation alone, not on whether
+// it is observed, so a rebuild of a lost machine on an observed generation
+// records it too. ok is false when generation is no longer the sandbox's:
+// newer intent superseded it, and nothing is recorded. The stall's message
+// is shown (model.Sandbox.RuntimeMessage), so the sandbox is noted for an
+// event.
+func (s *Store) RecordSandboxStall(ctx context.Context, sandbox *model.Sandbox, generation int64, message string, at time.Time) (since time.Time, ok bool, err error) {
+	err = s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		current := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ? AND generation = ?", sandbox.ProjectID, sandbox.ID, generation)
+		result := current.Session(&gorm.Session{}).
+			Where("stalled_since IS NOT NULL AND stall_generation = ?", generation).
+			UpdateColumn("stall_error", message)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			result = current.Session(&gorm.Session{}).
+				UpdateColumns(map[string]any{"stall_generation": generation, "stalled_since": at.UTC(), "stall_error": message})
+			if result.Error != nil {
+				return result.Error
+			}
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		var row model.Sandbox
+		if err := tx.Model(&model.Sandbox{}).Select("stalled_since").
+			Where("project_id = ? AND id = ?", sandbox.ProjectID, sandbox.ID).Take(&row).Error; err != nil {
+			return err
+		}
+		if row.StalledSince != nil {
+			since, ok = row.StalledSince.UTC(), true
+		}
+		txStore.sandboxChanged(sandbox.ID)
+		return nil
+	})
+	return since, ok, err
+}
+
+// ClearSandboxStall clears the stall recorded for generation, once a create
+// of it lands or the reconciler settles or converges it (ADR 26-12-12-853
+// §4). It is a no-op when none is recorded for it.
+func (s *Store) ClearSandboxStall(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		result := tx.Model(&model.Sandbox{}).
+			Where("project_id = ? AND id = ? AND stall_generation = ? AND stalled_since IS NOT NULL", sandbox.ProjectID, sandbox.ID, generation).
+			UpdateColumns(map[string]any{"stall_generation": 0, "stalled_since": nil, "stall_error": nil})
+		if result.Error == nil && result.RowsAffected != 0 {
+			txStore.sandboxChanged(sandbox.ID)
+		}
+		return result.Error
+	})
 }
 
 // UpdateSandboxMeta records the name, description and tags a sandbox reported

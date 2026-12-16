@@ -1640,6 +1640,14 @@ shorter caller deadline, the caller's own end, waited for, instead), so a call c
 queued on the lock to land after its retry
 ([ADR 26-12-05-248](../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md) §3).
 
+A 503 typed `operation-stalled` is the agent answering that it lost sight of
+a power operation and does not know how it ended. `mapPoolClientError` reads
+it before any other 503, as `sandbox.ErrPoolOperationStalled` with the
+agent's account, and it does not wrap `ErrPoolNotReachable`: the pool
+answered, so nothing that waits for a pool to come back runs on it, and the
+sandbox paths record or retry it as a stall
+([ADR 26-12-12-853](../../docs/adr/26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md) §3).
+
 Only a driver whose acquire can see the pool container can refuse it. The
 local driver inspects the container for its port anyway, and refuses one that
 is not running or whose healthcheck is still starting

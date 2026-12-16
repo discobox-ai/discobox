@@ -68,6 +68,11 @@ var sandboxWaitNow = time.Now
 
 var sandboxPoolHostWaitCeiling = 5 * time.Minute
 
+// sandboxStallRetryInterval is the least time an action's wait leaves between
+// asks once its pool answered the sandbox's start stalled (ADR 26-12-12-853
+// §3): each ask is a start on the pool, held under the box's power lock.
+var sandboxStallRetryInterval = 10 * time.Second
+
 // acquireForAction is the acquire for a request that is about to act in the
 // sandbox: it returns a lease only onto a sandbox that can take the request.
 //
@@ -206,6 +211,11 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 				deadline = ceiling
 			}
 		}
+		if !budget.stalledSince.IsZero() {
+			if ceiling := budget.stalledSince.Add(sandboxPoolHostWaitCeiling); ceiling.Before(deadline) {
+				deadline = ceiling
+			}
+		}
 		if refusal != nil && !sandboxWaitNow().Before(deadline) {
 			return nil, waitEnded(refusal)
 		}
@@ -266,8 +276,22 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 		// A host that is not there has its own ceiling, for the reason
 		// sandboxPoolHostWaitCeiling gives: this wait stamps the progress that
 		// would otherwise re-arm the stall budget forever.
+		stalled := false
 		if bootstrapEligible {
 			report(fmt.Sprintf("%s (pool %s): bootstrap %s", sandboxID, sandboxModel.PoolID, bootstrapOperation))
+		} else if errors.Is(err, sandbox.ErrPoolOperationStalled) {
+			// The pool answered the start stalled. Each pass's start
+			// publishes a phase, which moves the mark the stall budget
+			// reads, so this wait has a ceiling of its own, from its first
+			// stalled answer, that no answer or progress renews (ADR
+			// 26-12-12-853 §3).
+			stalled = true
+			if budget.stalledSince.IsZero() {
+				budget.stalledSince = sandboxWaitNow()
+			} else if sandboxWaitNow().Sub(budget.stalledSince) >= sandboxPoolHostWaitCeiling {
+				return sandboxModel, waitEnded(err)
+			}
+			report(fmt.Sprintf("%s (pool %s): %s", sandboxID, sandboxModel.PoolID, stallAccount(err)))
 		} else if errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolProtocolTransition) {
 			if budget.poolSince.IsZero() {
 				budget.poolSince = sandboxWaitNow()
@@ -299,11 +323,18 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 		if !budget.poolSince.IsZero() && !sandboxWaitNow().Before(budget.poolSince.Add(sandboxPoolHostWaitCeiling)) {
 			return sandboxModel, waitEnded(err)
 		}
+		if !budget.stalledSince.IsZero() && !sandboxWaitNow().Before(budget.stalledSince.Add(sandboxPoolHostWaitCeiling)) {
+			return sandboxModel, waitEnded(err)
+		}
 		refusal = err
+		interval := sandboxReachablePollInterval
+		if stalled {
+			interval = sandboxStallRetryInterval
+		}
 		select {
 		case <-ctx.Done():
 			return sandboxModel, awaitEnded(ctx, refusal)
-		case <-time.After(min(sandboxReachablePollInterval, max(time.Until(deadline), time.Duration(0)))):
+		case <-time.After(min(interval, max(time.Until(deadline), time.Duration(0)))):
 		}
 	}
 }
@@ -400,11 +431,12 @@ func sandboxProvisioningPending(sb *model.Sandbox) bool {
 // sandboxCanBecomeReachable reports whether waiting can turn this failed
 // acquire into a success.
 //
-// Three refusals are "not yet": the sandbox has no runtime state naming a pool,
+// Four refusals are "not yet": the sandbox has no runtime state naming a pool,
 // because its reconciler has not created the runtime and persisted it yet; the
 // pool it is on is not taking traffic yet, whether its row says so or its
-// driver sees a host still coming up; and the sandbox is reachable but still
-// being provisioned. Every other refusal — a row that is not there, a
+// driver sees a host still coming up; the pool answered its start stalled,
+// so it may yet come up (ADR 26-12-12-853 §3); and the sandbox is reachable
+// but still being provisioned. Every other refusal — a row that is not there, a
 // scope the caller does not hold, a provider that cannot be resolved — is an
 // answer, and waiting on one would replace a precise error with a deadline.
 //
@@ -425,6 +457,7 @@ func sandboxCanBecomeReachable(err error, sb *model.Sandbox) bool {
 	}
 	if !errors.Is(err, sandbox.ErrNotFound) &&
 		!errors.Is(err, sandbox.ErrPoolNotReachable) &&
+		!errors.Is(err, sandbox.ErrPoolOperationStalled) &&
 		!errors.Is(err, ErrSandboxProvisioning) {
 		return false
 	}
@@ -452,10 +485,25 @@ func pendingUpgradeStart(sb *model.Sandbox) bool {
 		sb.State != model.SandboxStateAwaitingSource && !awaitingSourcePush(sb)
 }
 
+// stallAccount is the pool's own account of a stalled start, without the
+// refusal a caller would be answered with around it, for the wait to report.
+func stallAccount(err error) string {
+	var refusal apperrors.StatusError
+	if errors.As(err, &refusal) && refusal.Cause != nil {
+		return refusal.Cause.Error()
+	}
+	return err.Error()
+}
+
 // useWaitBudget belongs to one request. Admission can enter a pool transition
 // inside its authoritative read, before probing, and the outer wait carries
-// that same absolute deadline through all subsequent phases.
-type useWaitBudget struct{ poolSince time.Time }
+// that same absolute deadline through all subsequent phases. stalledSince is
+// the first stalled answer an action's wait had, which its own ceiling counts
+// from (ADR 26-12-12-853 §3).
+type useWaitBudget struct {
+	poolSince    time.Time
+	stalledSince time.Time
+}
 
 func (b *useWaitBudget) enterPoolTransition(ctx context.Context) (context.Context, context.CancelFunc) {
 	if b.poolSince.IsZero() {

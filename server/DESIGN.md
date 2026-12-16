@@ -1045,6 +1045,13 @@ would think it started alone (ADR 26-12-08-417 §7). A server stopping on
 purpose drains once it stops serving, handing its pools' channels over as
 its services stop rather than after.
 
+A pool agent's state report may carry a `powerOperations` list, which the
+server takes one release before any agent sends it (ADR 26-12-12-853 §5):
+a server from before that release refuses the whole batch that carries the
+list, and that pool's reports stop until its agent is replaced. So a rolling
+upgrade, or a rollback, across the release that first sends it passes
+through the release that first takes it, never past it in one step.
+
 ## Why the Server Stopped
 
 A server that stops on purpose exits 0, and its teardown logs only `context

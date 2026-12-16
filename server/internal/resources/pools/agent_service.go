@@ -654,6 +654,36 @@ func reportedLastAccess(status map[string]jx.Raw, observedAt time.Time) *time.Ti
 	return &latest
 }
 
+// powerOperationReports is the batch's power operation records (ADR
+// 26-12-12-853 §5). Kind and step are the pool's words, stored and shown and
+// never branched on; the schema bounds them and the message. A sandbox named
+// twice keeps its last entry, as the agent holds at most one record each.
+func powerOperationReports(in []services.PoolSandboxPowerOperation) []store.SandboxPowerOperationReport {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]store.SandboxPowerOperationReport, 0, len(in))
+	for _, entry := range in {
+		sandboxID := strings.TrimSpace(entry.SandboxId)
+		if sandboxID == "" {
+			continue
+		}
+		report := store.SandboxPowerOperationReport{SandboxID: sandboxID}
+		if operation, ok := entry.Operation.Get(); ok {
+			report.Operation = &model.SandboxPowerOperation{
+				Kind:        operation.Kind,
+				Step:        operation.Step.Or(""),
+				BeganAt:     operation.BeganAt.UTC(),
+				LastMovedAt: operation.LastMovedAt.UTC(),
+				Outcome:     string(operation.Outcome),
+				Message:     operation.Message.Or(""),
+			}
+		}
+		out = append(out, report)
+	}
+	return out
+}
+
 // ReportPoolSandboxStates records a batch of sandbox state observations from
 // the agent hosting them (ADR 0017 §10).
 //
@@ -706,13 +736,14 @@ func (s *Service) ReportPoolSandboxStates(ctx context.Context, poolID string, in
 		}
 	}
 	batch := store.SandboxStateReportBatch{
-		PoolID:     poolID,
-		BootID:     strings.TrimSpace(input.BootId),
-		Sequence:   input.Sequence,
-		ReportedAt: input.ReportedAt,
-		Complete:   input.Complete,
-		Reports:    reports,
-		Unread:     unread,
+		PoolID:          poolID,
+		BootID:          strings.TrimSpace(input.BootId),
+		Sequence:        input.Sequence,
+		ReportedAt:      input.ReportedAt,
+		Complete:        input.Complete,
+		Reports:         reports,
+		Unread:          unread,
+		PowerOperations: powerOperationReports(input.PowerOperations),
 	}
 	if err := s.sandboxReporter.ReportSandboxStates(ctx, batch); err != nil {
 		return apperrors.NotFound(err, "pool not found")

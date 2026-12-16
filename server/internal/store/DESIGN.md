@@ -77,11 +77,14 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   writes), `UpdateSandboxAgentStatus`, `UpdateSandboxMeta`, `DeleteSandbox`,
   the `power_down` writers (`CancelSandboxWakeTx`,
   `CompleteSandboxSuspendTx`, `RecordSandboxPowerDownIfEpoch`; see the wake
-  columns under Field Ownership), and `RecordPoolRestart`, the
-  `pool_restart` writer.
+  columns under Field Ownership), `RecordPoolRestart`, the
+  `pool_restart` writer, and `RecordSandboxStall` and `ClearSandboxStall`,
+  the stall columns' writers (`ApplySandboxStateReports` writes
+  `power_operation`).
   One called outside a transaction opens one (`inSandboxTx`). A new writer of
   `desired_state`, `state`, `runtime_state`, `agent_status`, `tags`,
-  `meta_name`, `power_down` or `pool_restart` must do the same. An event's `name` is
+  `meta_name`, `power_down`, `pool_restart`, the stall columns or
+  `power_operation` must do the same. An event's `name` is
   `Sandbox.ListedName` of the row (its meta name, else its primary terminal's
   window title, else its handle; [ADR 26-12-01-572](../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)),
   and its `handle` the `name` column, so a rename or a retitle that changes
@@ -97,7 +100,11 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `Sandbox.CurrentPoolRestart`: the recorded pool restart, only while the
   sandbox is present and stopping, stopped or suspended. `oomKill` is
   `Sandbox.LastOOMKill`, read from `agent_status` running or not (ADR
-  26-12-01-242 §3), its box limit's size from `size_memory_bytes`. Startup backfill appends
+  26-12-01-242 §3), its box limit's size from `size_memory_bytes`.
+  `powerOperation` is `Sandbox.CurrentPowerOperation`: the pool's record's
+  kind, outcome and message, short of the archive intent, so a change of
+  its step or last-movement time makes no event (ADR 26-12-12-853 §5). The
+  `errorMessage` reads the stall columns through `RuntimeMessage`. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox
@@ -198,8 +205,9 @@ caller just did, and a concurrent writer's update lands in that window — so th
 save silently replays a stale value.
 
 - `Store.UpdateSandbox` omits `observedSandboxColumns` (runtime state and its
-  report watermark, provisioning progress, resources, and what the box was
-  made from); only
+  report watermark, provisioning progress, resources, what the box was
+  made from, and the power operation the pool reports with its own
+  watermark); only
   `ApplySandboxStateReports`, `ApplySandboxProgressReports`, and
   `UpdateSandboxResources` write them. See
   [`resources/sandboxes/DESIGN.md`](../resources/sandboxes/DESIGN.md) for who
@@ -233,6 +241,23 @@ save silently replays a stale value.
   to detect missing runtimes and clear archived observations. Progress,
   resource accounting and the last known started-from value stay in place
   unless their owning report supplies a new value.
+- A state report's `powerOperations` list (ADR 26-12-12-853 §5) writes
+  `power_operation` and its own watermark (`power_operation_report_*`,
+  `acceptPowerOperationReport`) and nothing else: no runtime state, no
+  failure, nothing handed to the reconciler. A delta's rows are the union of
+  both lists' sandboxes, locked together in ID order. A complete sync covers
+  every row of the pool, clearing a record it omits, and stamps the
+  watermark whether or not the record moved. An archived box is skipped; the
+  put-down of its observation clears its record. Its event carries the
+  record's kind, outcome and message only.
+  The server takes the list one release before any agent sends it
+  (`server/DESIGN.md` "Several Servers on One Database").
+- The reconciler's stall (`stall_generation`, `stalled_since`, `stall_error`,
+  `sandboxStallColumns`) is written only by `RecordSandboxStall`, which keeps
+  a generation's first stall and its latest message, keyed on the generation
+  alone, and cleared by `ClearSandboxStall`. `UpdateSandbox` omits them.
+  Readers go through `model.Sandbox.CurrentStall`, which needs no writer to
+  have cleared them.
 - A sandbox's model tokens (`model_usage`, `sandboxModelUsageColumn`) are
   written only by `RecordSandboxModelUsage`, summed from the
   `sandbox_model_usages` rows it writes in the same transaction, and

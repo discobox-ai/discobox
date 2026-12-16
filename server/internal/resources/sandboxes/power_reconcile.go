@@ -295,7 +295,11 @@ func (r *sandboxPowerReconciler) wake(ctx context.Context, sb *model.Sandbox) (r
 // startNotTaken is whether a wake's start failed without the pool's own
 // answer to it (ADR 26-11-15-829 §1): it was never sent, the pool was not
 // reachable or its agent has no fenced route, the reconcile's context ended,
-// or the pool's fence could not authorize it. A fence refusal is kept too: an
+// or the pool's fence could not authorize it. A start the pool answered
+// stalled (sandbox.ErrPoolOperationStalled) was taken, and spends the wake:
+// the stall is the pool's to report, and the box's next use starts it, where
+// keeping the wake would retry a start that stalls every time, for ever (ADR
+// 26-12-12-853 §3). A fence refusal is kept too: an
 // outside instruction that moved the epoch cleared the wake in the same
 // write, so a refusal that finds the wake still recorded is the
 // authorization callback failing, not the wake being superseded.
