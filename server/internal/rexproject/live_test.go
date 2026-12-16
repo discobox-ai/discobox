@@ -318,8 +318,14 @@ func TestABootstrappedClientReachesBothBoxesData(t *testing.T) {
 	if session != ids[0] {
 		t.Fatalf("ticket names session %s, want %s", session, ids[0])
 	}
-	payloadOf(t, c.call("com.superlogical.terminal.write", map[string]any{"session_id": session, "block_id": block, "args": map[string]any{"data": "echo stream-marker\n"}}))
-	received := readUntil(t, streams[0], "stream-marker")
+	// The stream starts with a snapshot, which a size message follows. Output
+	// from here on arrives as the program wrote it.
+	snapshot := readUntilOutput(t, streams[0], `"type":"resize"`)
+	// The resume must count every byte the box sent, or the box refuses it,
+	// so the terminal writes nothing after the marker's line: cat writes
+	// only what is typed next, and the shell's prompt never comes.
+	payloadOf(t, c.call("com.superlogical.terminal.write", map[string]any{"session_id": session, "block_id": block, "args": map[string]any{"data": "echo stream-marker; exec cat\n"}}))
+	received := snapshot + readUntilOutput(t, streams[0], "stream-marker\r\n")
 
 	// The stream resumes on a new connection, from the byte after the last
 	// one read, with the endpoint's token.
@@ -347,9 +353,29 @@ func TestABootstrappedClientReachesBothBoxesData(t *testing.T) {
 	}
 }
 
+// readUntilOutput reads a data stream until it holds output, and returns how
+// many stream bytes it read, including any that came after output in the same
+// message. It is a resume's count only if the terminal writes nothing after
+// output; the caller makes sure of that.
+func readUntilOutput(t *testing.T, conn *websocket.Conn, output string) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var got bytes.Buffer
+	for !strings.Contains(got.String(), output) {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read for %q: %v; read %q", output, err, got.Bytes())
+		}
+		got.Write(data)
+	}
+	return got.Len()
+}
+
 // readUntil reads a data stream until it holds marker twice, the command
-// typed and its output, and returns how many stream bytes it read.
-func readUntil(t *testing.T, conn *websocket.Conn, marker string) int {
+// typed and its output. The terminal may write more after the marker, a
+// shell's prompt for one, so what it read is no resume's count.
+func readUntil(t *testing.T, conn *websocket.Conn, marker string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -361,7 +387,7 @@ func readUntil(t *testing.T, conn *websocket.Conn, marker string) int {
 		}
 		got.Write(data)
 		if strings.Count(got.String(), marker) >= 2 {
-			return got.Len()
+			return
 		}
 	}
 }
