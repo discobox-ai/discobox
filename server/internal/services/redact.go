@@ -84,11 +84,18 @@ func HarnessConfigFor(ctx context.Context, config *model.HarnessConfig) *model.H
 	out.Files = blankFiles(config.Files)
 	out.ConfiguredFiles = blankFiles(config.ConfiguredFiles)
 	out.FileOverrides = nil
-	out.Env = maps.Clone(config.Env)
-	for name := range out.Env {
-		out.Env[name] = ""
-	}
+	out.Env = blankValues(config.Env)
+	out.EnvOverrides = blankValues(config.EnvOverrides)
 	return &out
+}
+
+// blankValues is env with its names and no values.
+func blankValues(env map[string]string) map[string]string {
+	out := maps.Clone(env)
+	for name := range out {
+		out[name] = ""
+	}
+	return out
 }
 
 func blankFiles(files []model.HarnessConfigFile) []model.HarnessConfigFile {
