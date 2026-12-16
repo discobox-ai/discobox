@@ -317,10 +317,20 @@ change them or read their credentials.
 
 ### 7. `/projects/default`
 
-People are refused `/projects/default`, and setting which project is the
-default. The default is a flag on the project, not on the person, so a shared
-project cannot be one person's default without being everyone's. People name
-their project.
+People are refused the `/projects/default` alias, and setting which project
+is the default. The default is a flag on the project, not on the person, so a
+shared project cannot be one person's default without being everyone's. People
+name their project by ID or name.
+
+**The default project is the operator's, and people get no role in it
+automatically.** It is an ordinary project to them. A person reaches it only
+if the operator grants them a role there, and then names it like any other.
+Making everyone a `project_member` of it would trust everyone who can sign in
+with the operator's own project: its secrets reach members' sandboxes through
+the proxy (Trust within a project), and its provider is the one the server
+installed on first start, on the server's own machine, which §6 keeps from
+people until the operator marks it default. A person who wants somewhere to
+work creates a project (§4).
 
 ### 8. Upgrading
 
@@ -444,6 +454,10 @@ binding and approving.
 - **Building a person's ID from the issuer record's ID.** The issuer URL
   cannot change in place, so a record ID protects against nothing the URL does
   not, and deleting and re-adding an issuer would lose every role.
+- **Every person a `project_member` of the default project.** It would give
+  everyone who can sign in the operator's project and its secrets, and the
+  provider the server installed on its own machine. A person creates a
+  project of their own instead (§7).
 - **A user table.** It would copy the identity provider and have to be kept in
   step with it.
 - **Leaving `authRequired` to the docs.** A server set up without it makes
