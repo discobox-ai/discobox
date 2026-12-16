@@ -1,9 +1,9 @@
 # 26-12-15-029 — Pools get a console page, and the top level lists them
 
 - **Status**: Proposed. Decided by the owner on the Dec 15, 2026 call.
-  Changes two current-state rules, no ADR's: `cli/DESIGN.md`'s "`pool` is not
-  a root command" and `cli/internal/tui/DESIGN.md`'s "the machine … is never
-  called a pool", which named pools in two places only.
+  Changes current-state rules, no ADR's: `cli/DESIGN.md`'s "`pool` is not a
+  root command", and in `cli/internal/tui/DESIGN.md` "the word appears in two
+  places only" and the pool cards' reason for being palette-only.
 - **Date**: 2026-12-15
 - **Relates to**: [0112](0112-the-top-level-is-for-people-not-a-transport-diagnosis.md) §1
   (the top level holds what serves somebody using discobox),
@@ -17,7 +17,8 @@
 ## Context
 
 Pools are the only way to put discoboxes on a provider, and adding providers
-is getting cheap: the new-driver skill writes a driver from a provider's
+is getting cheap: `discobox-ai/vm`'s `new-driver` skill
+(`.agents/skills/new-driver`, vm#353) writes a driver from a provider's
 documentation. Making and changing a pool is still only `discobox admin pool`,
 which is raw CRUD: a pool needs a provider instance first, and each takes its
 own flags. Nothing friendlier exists.
@@ -61,15 +62,26 @@ server's, and the header names it (0131 §2).
 - It creates a pool: a name, one of the project's provider instances picked
   from a list, and the sandbox OS, with the sizes left to the provider's
   defaults unless given.
-- It edits a pool's name and sizes, sets it as the project's default, and
-  removes it after a confirmation that defaults to No.
+- It edits a pool's name and sizes, and sets or clears the project's default
+  pool.
+- It removes a pool after a confirmation that defaults to No. The server
+  refuses to delete the project's default pool, so on the default the remove
+  action is shown disabled, saying to clear the default first; nothing is
+  cleared on the person's behalf.
 
 This is the friendly way to make and change pools that §2 leaves out of the
 CLI.
 
-The console's rule that a person never meets the word "pool" no longer holds.
-The machine row under the list is unchanged; the word is now on a page of its
-own as well as on the run options' Pool row and the pool cards.
+The machine row under the list is unchanged, and still does not call the
+machine a pool. What changes is where else the word appears: no longer "in two
+places only" (the run options' Pool row and the pool cards), but also on a
+page of its own.
+
+The pool cards stay palette commands bound to no key. Their reason changes:
+not that only somebody who already knows there are pools should reach them,
+since the page now shows pools to anybody who presses F5, but that they are a
+diagnosis of snapshot builds rather than something a person managing pools
+needs on a key.
 
 ## Consequences
 
@@ -78,8 +90,13 @@ own as well as on the run options' Pool row and the pool cards.
 - `cli/internal/tui/DESIGN.md` describes the Pools page with the other pages,
   and its machine-row section no longer says the word appears in two places
   only.
-- The page needs data-source calls the console does not have yet: create,
-  update, delete, and set the default, each the API call `admin pool` makes.
+- `tui.DataSource` gains what the page needs, each the API call the matching
+  CLI command makes: the project's provider instances (`admin provider ls`),
+  for the create form's pick list; create, update and delete a pool
+  (`admin pool create`, `update`, `rm`); and set and clear the default
+  (`set-default`, `unset-default`). Its pool listing (`Pools`) also carries
+  each pool's provider instance, state, readiness and sizes, which the page
+  shows and edits.
 
 ## Open
 
