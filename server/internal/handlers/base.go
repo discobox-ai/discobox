@@ -27,7 +27,62 @@ func New(services services.Services) *Handler {
 // NewServer creates an http.Handler from the generated OpenAPI server scaffold.
 func NewServer(services services.Services, opts ...serverapi.ServerOption) (http.Handler, error) {
 	opts = append(opts, serverapi.WithErrorHandler(problemErrorHandler))
-	return serverapi.NewServer(New(services), opts...)
+	generated, err := serverapi.NewServer(New(services), opts...)
+	if err != nil {
+		return nil, err
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		generated.ServeHTTP(&responseWriter{ResponseWriter: w}, r)
+	}), nil
+}
+
+// responseWriter records how a generated route's response went, which
+// problemErrorHandler has to know and the generated scaffold does not say: it
+// hands an encoder's error to the error handler whether or not the encoder had
+// already sent the status, and whether the error was the client's or the
+// body's.
+type responseWriter struct {
+	http.ResponseWriter
+	// started is set once the response's status is sent.
+	started bool
+	// writeFailed is set once a write to the client fails: the client went
+	// away, and the connection is already broken.
+	writeFailed bool
+}
+
+func (w *responseWriter) WriteHeader(code int) {
+	// An informational status is not the response's: the final one follows.
+	if code >= http.StatusSwitchingProtocols || code < http.StatusContinue {
+		w.started = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *responseWriter) Write(p []byte) (int, error) {
+	w.started = true
+	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		w.writeFailed = true
+	}
+	return n, err
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// generatedResponse finds the responseWriter NewServer gave the generated
+// scaffold under w, which the scaffold wraps in a writer of its own.
+func generatedResponse(w http.ResponseWriter) *responseWriter {
+	for {
+		switch writer := w.(type) {
+		case *responseWriter:
+			return writer
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = writer.Unwrap()
+		default:
+			return nil
+		}
+	}
 }
 
 func apiError(err error) *serverapi.ErrorModelStatusCode {
@@ -42,6 +97,21 @@ func apiError(err error) *serverapi.ErrorModelStatusCode {
 }
 
 func problemErrorHandler(_ context.Context, w http.ResponseWriter, _ *http.Request, err error) {
+	if response := generatedResponse(w); response != nil && response.started {
+		// The encoder failed part way through a body whose status is already
+		// on the wire. There is no second status to give, and a problem
+		// appended to the body would corrupt it.
+		if response.writeFailed {
+			// The client went away. Its connection is already broken, so
+			// there is nothing to cut off, and the request ends as any
+			// other does.
+			return
+		}
+		// The body failed to read. Aborting closes the connection short of
+		// the body, which the client reads as a broken response rather than
+		// a complete one.
+		panic(http.ErrAbortHandler)
+	}
 	status := statusCodeForError(err)
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)

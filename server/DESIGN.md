@@ -88,6 +88,16 @@ clients still receive the same final status/body. See the
 [sandbox service](internal/resources/sandboxes/DESIGN.md#power-is-not-orchestrated)
 for wait and ordering policy.
 
+A generated route sends one status. The scaffold hands an encoder's error to
+the error handler whether or not the status already went out. `handlers.NewServer`
+records whether the response has begun and whether a write to the client
+failed, and once the status is out the error handler sends nothing. A write
+that failed means the client went away, and the handler returns. Otherwise a
+streamed body failed to read, and the handler aborts the connection
+(`http.ErrAbortHandler`), so the client reads a body cut off short, never a
+complete one. An aborted request is missing from otelhttp's request metrics,
+which it records only when the handler returns, but its trace span still ends.
+
 ### Hand-Wired Sandbox Proxies
 
 Sandbox proxy routes are project-scoped control-plane routes and are authorized
