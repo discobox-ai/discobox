@@ -3,8 +3,10 @@
 # the server links it and its run is green by hand.
 # The keys are in the live-providers environment, which only main may use,
 # so a workflow pushed to any other branch cannot read them. Each job's work
-# is the Taskfile target ci:live-run, which skips a driver whose key secret
-# is not set, or that this commit's server does not link; after a failed or
+# is the Taskfile targets ci:live-run:build and then ci:live-run:run, which
+# skip a driver this commit's server does not link; the second also skips one
+# whose key secret is not set. The build has no key to ask, so it runs for
+# such a driver too, and fails its job if it fails. After a failed or
 # cancelled run the sweep target removes what it left, and a last step
 # writes the summary. A failed run fails its job, and the report's table is
 # the job's summary, for whoever reads the failure.
@@ -50,10 +52,10 @@ jobs:
       group: live-providers-${{ matrix.driver }}
       cancel-in-progress: false
     runs-on: depot-ubuntu-24.04-4
-    # The live run's step has 150m: the builds, cold on a schedule, then the
-    # run's own waits (20m for each of the two pools and each box, up to 5m
-    # for an egress change, 15m for the harness) and its cleanup. The job's
-    # limit leaves the sweep its time after a step that ran out.
+    # The build has 45m, cold on a schedule, and the live run 105m: its own
+    # waits (20m for each of the two pools and each box, up to 5m for an
+    # egress change, 15m for the harness) and its cleanup. The job's limit
+    # leaves the sweep its time after a step that ran out.
     timeout-minutes: 175
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -61,15 +63,22 @@ jobs:
           # live-run.sh's report says whether the commit is on origin/main.
           fetch-depth: 0
           persist-credentials: false
+      # The build gets no key: the task action's environment reaches every
+      # step inside it, the Nix installer's among them, and it may run its
+      # target twice.
       - uses: ./.github/actions/task
+        timeout-minutes: 45
+        with:
+          target: ci:live-run:build DRIVER=${{ matrix.driver }}
+      - name: Live run
+        timeout-minutes: 105
         env:
           # Each job gets its own driver's key alone.
           BOXD_API_KEY: ${{ matrix.driver == 'boxd' && secrets.BOXD_API_KEY || '' }}
           ARCHIL_API_KEY: ${{ matrix.driver == 'archil' && secrets.ARCHIL_API_KEY || '' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        timeout-minutes: 150
-        with:
-          target: ci:live-run DRIVER=${{ matrix.driver }}
+          DRIVER: ${{ matrix.driver }}
+        run: nix develop -c go tool task ci:live-run:run DRIVER="$DRIVER"
       - name: Sweep what a cut-short run left
         if: failure() || cancelled()
         timeout-minutes: 20
@@ -90,15 +99,21 @@ jobs:
             echo "No summary: the job stopped before the live run's target wrote one." >> "$GITHUB_STEP_SUMMARY"
           fi
       # The repository is public, so artifacts are too, and GitHub masks the
-      # secrets only in the job log. Only the report and the evidence are
-      # uploaded; the server's and the builds' logs stay on the runner, and the
-      # sweep step prints the server log's tail to the job log.
+      # secrets only in the job log. Only the report and the run's records of
+      # what it made are uploaded, named one by one. Pool journals and terminal
+      # captures are not: nothing bounds what is in them (boxd's exec goes
+      # through sudo, which logs each command line). The server's and the
+      # builds' logs stay on the runner, and the sweep step prints the server
+      # log's tail to the job log.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
           name: live-run-${{ matrix.driver }}
           path: |
             build/live-run/${{ matrix.driver }}/summary.md
-            build/live-run/${{ matrix.driver }}/evidence/
+            build/live-run/${{ matrix.driver }}/evidence/report.md
+            build/live-run/${{ matrix.driver }}/evidence/scopes
+            build/live-run/${{ matrix.driver }}/evidence/*.json
+            build/live-run/${{ matrix.driver }}/evidence/egress.txt
           if-no-files-found: ignore
           retention-days: 14

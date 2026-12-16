@@ -375,6 +375,14 @@ Global review expectations:
   runs only in the daily Live providers workflow. A change to the smoke's
   bundle set, builder or manifest version changes the copy in the same
   change, or the next scheduled run fails against a live provider.
+- In `live-providers.yml`, a secret goes in the `env:` of the `run:` step
+  that uses it, never of a `uses:` step or the job: a composite action hands
+  its environment to every step inside it, and `.github/actions/task` may run
+  its target twice (`test/cichanges` checks this). A new workflow with keys
+  to a paid account does the same.
+- A public artifact names the files it uploads. A pool journal or terminal
+  capture holds whatever a program wrote there: boxd's exec runs through
+  `sudo`, which logs each command line with its variables.
 - A process a script backgrounds and still needs after an interrupt is
   started with `setsid`, as `scripts/live-run-ci.sh` starts its server. The
   shell starts a background job with SIGINT ignored, but a Go program that

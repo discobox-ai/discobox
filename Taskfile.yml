@@ -1632,6 +1632,22 @@ tasks:
     cmds:
       - scripts/live-run-ci.sh {{.DRIVER | shellQuote}}
 
+  ci:live-run:build:
+    desc: "Build what ci:live-run:run runs, with no provider key (usage: go tool task ci:live-run:build DRIVER=boxd|archil)"
+    platforms: [linux]
+    requires:
+      vars: [DRIVER]
+    cmds:
+      - scripts/live-run-ci.sh {{.DRIVER | shellQuote}} build
+
+  ci:live-run:run:
+    desc: "Run the live run on what ci:live-run:build built, as the Live providers workflow does with the keys (usage: go tool task ci:live-run:run DRIVER=boxd|archil)"
+    platforms: [linux]
+    requires:
+      vars: [DRIVER]
+    cmds:
+      - scripts/live-run-ci.sh {{.DRIVER | shellQuote}} run
+
   ci:live-run:sweep:
     desc: "Remove what a cut-short live run left in the scopes it recorded, as the Live providers workflow does after a failed or cancelled job (usage: go tool task ci:live-run:sweep DRIVER=boxd|archil)"
     platforms: [linux]

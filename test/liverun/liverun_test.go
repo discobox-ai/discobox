@@ -672,6 +672,21 @@ func TestLiveRunSweepRemovesWhatIsLeft(t *testing.T) {
 	}
 }
 
+// A run whose provider is in another region records it, and the sweep reads
+// that region and the default one.
+func TestLiveRunSweepReadsTheRecordedRegion(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		cutShort(t, stub, "region nyc\nprovider prov-t1\n")
+		write(t, filepath.Join(stub, "provider-region"), "nyc\n", 0o644)
+		write(t, filepath.Join(stub, "left-prov-t1"), "pool-t1\n", 0o644)
+	})
+	for _, want := range []string{"| PASS | left-prov-t1-removed |", "| PASS | left-prov-t1-fra |"} {
+		if r.exit != 0 || !strings.Contains(r.out, want) {
+			t.Fatalf("exit %d, want %q:\n%s", r.exit, want, r.out)
+		}
+	}
+}
+
 // A scope the sweep cannot list, or whose listing it cannot read, fails it,
 // and the other scopes are still swept.
 func TestLiveRunSweepFailsOnAScopeItCannotRead(t *testing.T) {

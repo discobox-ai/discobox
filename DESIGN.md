@@ -372,15 +372,18 @@ flowchart TD
   fetch, or the proxy answering one with a 502, 503 or 504. Any other status,
   a 404 or 410 above all, is a version that is really missing and fails.
 - **Live provider runs** (ADR 26-12-08-246): `live-providers.yml` runs
-  `ci:live-run` once a day, and by hand, for each remote driver known to
-  work: boxd and archil. It runs `scripts/live-run.sh` against the commit's
-  own server, with the provider key and the harness's Anthropic key from the
-  `live-providers` environment, which only `main` can use. A driver with no
+  `ci:live-run:build` then `ci:live-run:run` once a day, and by hand, for
+  each remote driver known to work: boxd and archil. The second runs
+  `scripts/live-run.sh` against the commit's own server, with the provider
+  key and the harness's Anthropic key from the `live-providers` environment,
+  which only `main` can use; the keys are in that step's environment (and,
+  the driver's alone, the sweep's), never the build's. A driver with no
   key, or one the server does not link, is skipped: its job stays green and
-  its summary says so. Each driver's
-  report is its job's summary, and its report and evidence an artifact; the
-  server and build logs are not uploaded, since artifacts are public. It
-  never runs on a pull request.
+  its summary says so. The build has no key to ask, so it runs for a driver
+  with none too, and fails that job if it fails. Each driver's
+  report is its job's summary. Artifacts are public, so the job uploads the
+  report and the run's records, named one by one: no log or terminal capture.
+  It never runs on a pull request.
 
 Release binaries are built on the platform they target — darwin has to be, since
 `vz` is cgo against Virtualization.framework and its entitlement is applied by

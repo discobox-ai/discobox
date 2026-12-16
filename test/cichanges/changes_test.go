@@ -1,7 +1,7 @@
 // Package cichanges_test checks how CI decides a pull request changes only
 // docs/: scripts/ci-changes.sh's answer, and that every job of the CI
-// workflow waits on it; and each workflow's concurrency group and
-// cancellation.
+// workflow waits on it; each workflow's concurrency group and cancellation;
+// and where the live run's provider keys may be.
 package cichanges_test
 
 import (
@@ -326,5 +326,46 @@ func git(t *testing.T, dir string, args ...string) {
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
+// The live run's keys are in the environment of its own `run:` steps alone. A
+// `uses:` step hands its environment to everything inside it, and the task
+// action installs Nix there and may run its target twice.
+func TestLiveProviderKeysReachOnlyRunSteps(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/live-providers.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Env  map[string]string `yaml:"env"`
+		Jobs map[string]struct {
+			Env   map[string]string `yaml:"env"`
+			Steps []map[string]any  `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(fmt.Sprint(workflow.Env), "secrets") {
+		t.Errorf("the workflow's env holds a secret: %v", workflow.Env)
+	}
+	keyed := 0
+	for name, job := range workflow.Jobs {
+		if strings.Contains(fmt.Sprint(job.Env), "secrets") {
+			t.Errorf("job %s's env holds a secret: %v", name, job.Env)
+		}
+		for i, step := range job.Steps {
+			if !strings.Contains(fmt.Sprint(step), "secrets") {
+				continue
+			}
+			keyed++
+			if _, ok := step["run"]; !ok || step["uses"] != nil {
+				t.Errorf("job %s step %d is not a run step, and holds a secret: %v", name, i, step)
+			}
+		}
+	}
+	if keyed == 0 {
+		t.Error("no step holds a key, so this test checks nothing")
 	}
 }
