@@ -106,6 +106,9 @@ type Model struct {
 	// readout is: a listing that fails or hangs must not cost the inbox its
 	// beat, and the two answer different questions.
 	alertPoll poll
+	// poolPoll is the pools listing, which the Pools page re-reads on the beat
+	// while it is up: one at a time, each on poolsTimeout (loadPools).
+	poolPoll poll
 
 	// renewSession is the tokens this window may renew without asking, each
 	// with the exact command it was allowed to run (sessionKey), for as long
@@ -1430,7 +1433,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			cmds = append(cmds, m.loadHarnesses())
 		}
 		// A pool's readiness is its agent's to change, not anybody's action,
-		// so the Pools page re-reads on the beat for the same reason.
+		// so the Pools page re-reads on the beat. Unlike the harnesses', the
+		// read is a poll (loadPools): one at a time, on a deadline.
 		if m.poolsOpen {
 			cmds = append(cmds, m.loadPools())
 		}

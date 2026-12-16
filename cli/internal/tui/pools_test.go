@@ -429,3 +429,80 @@ func TestSizeFieldRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+// The page's reads are one poll: while a read is out, the beat sends no
+// second one, and a read asked for meanwhile goes out once the first lands
+// (cli/internal/tui/REVIEW.md).
+func TestPoolsPageReadsOneAtATime(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	before := len(ds.onServer)
+	first := m.loadPools()
+	if first == nil {
+		t.Fatal("no read went out with none in flight")
+	}
+	if again := m.loadPools(); again != nil {
+		t.Fatal("a second read went out while the first was in flight")
+	}
+	_, cmd := m.Update(run(t, first))
+	if cmd == nil {
+		t.Fatal("the read asked for while the first was out was dropped")
+	}
+	drain(t, m, cmd, 0)
+	if got := len(ds.onServer) - before; got != 2 {
+		t.Fatalf("reads = %d, want the first and the one owed", got)
+	}
+	if !m.poolPoll.since.IsZero() {
+		t.Fatal("the poll should be free once both landed")
+	}
+}
+
+// A failed read is said on the page under its title, not on the status line,
+// over the last listing; the next read that lands takes it away.
+func TestPoolsPageSaysAFailedReadUntilOneLands(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.mu.Lock()
+	ds.poolsListErr = errors.New("connection refused")
+	ds.mu.Unlock()
+	m.status = ""
+	send(t, m, keyPress("r"))
+	out := plainFrame(m)
+	if !strings.Contains(out, "cannot list the pools: connection refused") || !strings.Contains(out, "gpu") {
+		t.Fatalf("want the failure under the title over the last rows:\n%s", out)
+	}
+	if strings.Contains(m.status, "cannot list") {
+		t.Fatalf("status = %q, want the failure kept off the status line", m.status)
+	}
+	ds.mu.Lock()
+	ds.poolsListErr = nil
+	ds.mu.Unlock()
+	send(t, m, keyPress("r"))
+	if strings.Contains(plainFrame(m), "cannot list the pools") {
+		t.Fatal("the failure should go once a read lands")
+	}
+}
+
+// A create refused after the header moved to another server does not reopen
+// the form over that server, but its wait card still goes: a status card
+// answers no key.
+func TestPoolsPageCreateRefusedAfterAServerMoveClosesItsWaitCard(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.poolErr = errors.New("refused")
+	m.list.server = "alpha"
+	send(t, m, keyPress("n"))
+	m.dialog.form.set("name", "mac")
+	_, cmd := m.Update(keyPress("enter"))
+	if m.dialog == nil || m.dialog.kind != dlgStatus {
+		t.Fatalf("dialog = %s, want the wait card", describe(m.dialog))
+	}
+	m.list.server = "beta"
+	drain(t, m, cmd, 0)
+	if m.dialog != nil {
+		t.Fatalf("dialog = %s, want the wait card gone", describe(m.dialog))
+	}
+	if !strings.Contains(m.status, "refused") {
+		t.Fatalf("status = %q, want the refusal reported", m.status)
+	}
+}

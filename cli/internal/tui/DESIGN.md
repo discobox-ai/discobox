@@ -1249,7 +1249,11 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
   platform and its sizes. The listing is `DataSource.Pools`, the one the run
   options' Pool row reads, so the two never disagree. It is re-read on the
   beat while the page is up, because a pool's readiness changes without
-  anybody acting. Every text in it is escaped by the data source.
+  anybody acting. Every read of it is one poll (`poolPoll`): one at a time,
+  each on `poolsTimeout`, a read asked for while one is out sent once it
+  lands. A failed read is said under the title until a read lands, with the
+  last listing kept below it, never on the status line, which the beat would
+  overwrite every few seconds. Every text in it is escaped by the data source.
 - **The letters.** `n` creates, `e` edits, `s` makes the pool the default,
   `c` clears the default, `d` removes; `.` and Enter open them as a menu, and
   `r` re-reads. `d` asks first, with No the default answer, and is refused on
@@ -1279,9 +1283,10 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
 ## The pool cards
 
 A pool's snapshots and what each box started from (ADR 26-11-17-316 §7) are two
-cards to read, opened from the palette only and bound to no key. They are for
-somebody who already knows there are pools, as `discobox admin pool get` is.
-They stay palette commands beside the Pools page (ADR 26-12-15-029, Open); the
+cards to read, opened from the palette only and bound to no key. They are a
+diagnosis of snapshot builds, not something a person managing pools needs on
+a key (ADR 26-12-15-029 §3), so they stay palette commands beside the Pools
+page; whether they ever move onto it is that ADR's open question. The
 snapshots card keeps the palette id `pools` and answers to "snapshots", and
 the page's command is `poolpage`, titled "pools".
 
