@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/sandboxagentclient"
@@ -105,7 +106,7 @@ func (s *Server) forwardStream(ctx context.Context, newChannel ssh.NewChannel, p
 // the other half open (ADR 0024 §4). Only the attach connection ending closes
 // the channel, and it has to: once it is gone nothing can be delivered either
 // way, and closing is also what unblocks the reader below.
-func pumpForwardedStream(channel ssh.Channel, conn *frameConn, logger *slog.Logger) {
+func pumpForwardedStream(channel ssh.Channel, conn execstream.Conn, logger *slog.Logger) {
 
 	go func() {
 		buf := make([]byte, 32*1024)
