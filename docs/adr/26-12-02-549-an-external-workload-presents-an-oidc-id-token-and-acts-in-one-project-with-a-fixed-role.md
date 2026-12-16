@@ -6,6 +6,8 @@
   keeps the trust records that let a workload outside it be authenticated:
   trusted OIDC issuers and the rules that map their tokens to a project.
   Nothing else in 26-10-07-005 changes. People remain discobot's.
+  §1's "a person's token acts only with the workload role" superseded by
+  [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md).
 - **Date**: 2026-12-02
 - **Issue**: [#1969](https://github.com/discobox-ai/discobox/issues/1969)
 - **Relates to**:
