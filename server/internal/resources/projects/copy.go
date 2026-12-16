@@ -360,6 +360,7 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 		if sourceConfig.FileOverrides != nil {
 			config.FileOverrides = sourceConfig.FileOverrides
 		}
+		config.EnvOverrides = sourceConfig.EnvOverrides
 		if err := s.store.UpdateHarnessConfig(ctx, config); err != nil {
 			return nil, err
 		}

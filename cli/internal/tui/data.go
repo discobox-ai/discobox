@@ -731,6 +731,9 @@ type Harness struct {
 
 	Secrets []HarnessSecret
 	Files   []HarnessFile
+	// EnvOverrides is how many environment variables a person set on it,
+	// which a plain reset keeps like their files.
+	EnvOverrides int
 
 	Updated time.Time
 }
@@ -826,7 +829,8 @@ const (
 	// harness to its bundle's defaults (ADR 26-11-02-152 §3).
 	HarnessReset HarnessVerb = "reset"
 	// HarnessResetOverrides is a reset that also removes the files a person
-	// added or overrode, leaving nothing but the bundle's (ADR 26-11-04-711 §1).
+	// added or overrode and the environment they set, leaving nothing but the
+	// bundle's (ADR 26-11-04-711 §1, ADR 26-12-15-359 §4).
 	HarnessResetOverrides HarnessVerb = "reset with your files"
 	HarnessSetDefault     HarnessVerb = "set default"
 )
@@ -837,9 +841,9 @@ func (v HarnessVerb) done(name string) string {
 	case HarnessSetDefault:
 		return name + " is now the default"
 	case HarnessResetOverrides:
-		return "reset " + name + " to its bundle's files alone"
+		return "reset " + name + " to its bundle's files and environment alone"
 	}
-	return "reset " + name + " to its bundle's defaults, keeping your files"
+	return "reset " + name + " to its bundle's defaults, keeping your files and environment"
 }
 
 // displayName is what the harness is called on screen: its name, the slug it is

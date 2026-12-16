@@ -75,6 +75,8 @@ func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string) tui.Harness {
 		Run:      cfg.RunCommand,
 		Relaunch: cfg.RelaunchCommand.Or(nil),
 		Updated:  cfg.UpdatedAt,
+
+		EnvOverrides: len(cfg.EnvOverrides.Or(nil)),
 	}
 	for _, secret := range cfg.Secrets.Or(nil) {
 		harness.Secrets = append(harness.Secrets, tui.HarnessSecret{

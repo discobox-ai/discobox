@@ -144,6 +144,7 @@ func seedSourceProject(ctx context.Context, t *testing.T, st *store.Store) *mode
 	config := &model.HarnessConfig{ProjectID: project.ID, Slug: "codex", Name: "Codex", BuiltIn: true, Bundle: "codex:stale",
 		Egress: egress.Policy{Allow: []string{"api.openai.com"}}}
 	config.ConfiguredFiles = []model.HarnessConfigFile{{Path: "/home/user/.codex/config", Content: "hello"}}
+	config.EnvOverrides = map[string]string{"MY_FLAG": "1"}
 	if err := st.CreateHarnessConfig(ctx, config); err != nil {
 		t.Fatalf("create harness config: %v", err)
 	}
@@ -258,6 +259,9 @@ func TestCreateProjectCopiesProvidersPoolsAndConfiguredHarnesses(t *testing.T) {
 	config := configs[0]
 	if len(config.ConfiguredFiles) != 1 {
 		t.Fatalf("copied harness config = %#v; want the saved overlay carried across", config)
+	}
+	if config.EnvOverrides["MY_FLAG"] != "1" {
+		t.Fatalf("copied harness env overrides = %v; want the person's environment carried across", config.EnvOverrides)
 	}
 	if strings.Join(config.Egress.Allow, ",") != "api.openai.com" {
 		t.Fatalf("built-in harness egress = %+v, want the level a person set carried across", config.Egress)

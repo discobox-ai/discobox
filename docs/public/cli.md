@@ -1964,7 +1964,8 @@ Aliases: refresh-image.
 Return the harness to its bundle's defaults: remove the settings files saved
 from discoboxes' harness changes, and the logins those saves created along with
 their bindings. Secrets you bound to the harness by hand are kept, and so are
-the files you added or overrode yourself, unless --include-overrides is given.
+the files you added or overrode and the environment variables you set yourself,
+unless --include-overrides is given.
 New discoboxes on the harness start from the bundle's defaults, signed out; a
 login made in one of them can be saved again.
 ~~~~
@@ -1978,7 +1979,7 @@ discobox admin harness reset HARNESS [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for reset Value when passed without an argument: true. |
-| --include-overrides | bool | false | Also remove the files you added or overrode, leaving nothing but the bundle's Value when passed without an argument: true. |
+| --include-overrides | bool | false | Also remove the files you added or overrode and the environment variables you set, leaving nothing but the bundle's Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -2134,6 +2135,10 @@ discobox admin harness unset-default [flags]
 ~~~~text
 Update a harness config.
 
+--env sets an environment variable every new discobox on the harness gets,
+over the harness bundle's value of it, and a bundle refresh or a plain reset
+keeps it. It holds plain values: a credential is bound with secret bind.
+
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the
 harness's egress level, which every discobox on the harness converges onto,
 running ones included. The hosts the harness bundle declares (imageEgressHosts)
@@ -2167,6 +2172,7 @@ discobox admin harness update HARNESS [flags]
 | --bundle | string |  | Register the harness bundle its manifest is read from, as a harness registered before bundles needs to refresh |
 | --clear-egress-allow | bool | false | Empty the harness's allow list Value when passed without an argument: true. |
 | --clear-egress-passthrough | bool | false | Empty the harness's passthrough list Value when passed without an argument: true. |
+| --clear-env | bool | false | Remove every environment variable you set; the harness's own are kept Value when passed without an argument: true. |
 | --clear-file | bool | false | Remove every file you added or overrode; the harness's own files are kept Value when passed without an argument: true. |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --create-only-file | stringArray | [] | File path that should only be created if it does not already exist. Can be repeated and must match a --file PATH. |
@@ -2174,12 +2180,14 @@ discobox admin harness update HARNESS [flags]
 | --egress-allow | stringSlice | [] | Destinations the harness adds to a restricted discobox's allow list (repeatable or comma-separated) |
 | --egress-deny-by-default | bool | false | Restrict the harness's discoboxes to the allow lists of their levels; --egress-deny-by-default=false lifts this level's restriction Value when passed without an argument: true. |
 | --egress-passthrough | stringSlice | [] | Hosts whose HTTPS CONNECT the harness passes through unread instead of intercepting (repeatable or comma-separated) |
+| --env, -e | stringArray | [] | Set an environment variable in every new discobox on the harness, or override the harness's own value of it, as NAME=VALUE; the other variables you set are kept (repeatable). The value is stored on the harness as plain text, so it is never read from this shell, and a NAME containing KEY, TOKEN, PASS or SECRET is refused unless written NAME!=VALUE: bind a credential with secret bind |
 | --extends | string |  | Follow this parent harness config (slug or ID) for its bundle; keep an independent account |
 | --file | stringArray | [] | Add a file to the harness's home directory, or override the harness's own file at PATH, as PATH=CONTENT or PATH=@LOCALFILE; the harness's other files are kept (repeatable) |
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --name | string |  | Harness config name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --remove-env | stringArray | [] | Remove the environment variable you set as NAME, which brings back the harness's own value, if it has one (repeatable) |
 | --remove-file | stringArray | [] | Remove the file you added or overrode at PATH, which brings back the harness's own file there, if it has one (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |

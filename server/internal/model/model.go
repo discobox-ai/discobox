@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"math"
 	"path"
 	"slices"
@@ -409,6 +410,13 @@ type HarnessConfig struct {
 	// out once, and every config it has seen, or created since, holds a non-nil
 	// set, even an empty one.
 	FileOverrides []HarnessConfigFile `gorm:"column:file_overrides;type:text;serializer:json" json:"fileOverrides,omitempty" doc:"Files a person added or overrode. Each wins by path over a saved file and the bundle's, and survives a bundle refresh, a saved harness change and a plain reset."`
+	// EnvOverrides are the environment variables a person set (ADR
+	// 26-12-15-359 §4), plain values only. Like FileOverrides, only a
+	// person's request writes them: a re-snapshot replaces Env and never
+	// these, a plain reset keeps them, and a variant does not inherit its
+	// parent's. A sandbox is given Env with these over it by name
+	// (EffectiveEnv). nil and empty mean the same: none set.
+	EnvOverrides map[string]string `gorm:"column:env_overrides;type:text;serializer:json" json:"envOverrides,omitempty" doc:"Environment variables a person set. Each wins by name over the bundle's env, and survives a bundle refresh and a plain reset."`
 	// BoundSecrets is not a column: the store counts the config's secret
 	// bindings into it on every read (store.withBoundSecrets), so a client can
 	// tell a harness that runs with no credentials at all from one that has
@@ -432,6 +440,46 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Presentation = parent.Presentation
 	a.HookEvents = parent.HookEvents
 	a.ImageUsageRoutes = parent.ImageUsageRoutes
+}
+
+// EffectiveEnv is the environment a sandbox on the config is given: the
+// bundle's Env with the person's EnvOverrides over it by name. It is a new
+// map, or nil when neither holds anything.
+//
+// An override that names a variable the box runs on, or one the bundle now
+// declares for a credential, is left out (ADR 26-12-15-359 §4). The write
+// refused both, but a refresh can declare a credential, and a release can
+// reserve a runtime variable, after the value was stored; a plain value must
+// never be delivered in either.
+func (a *HarnessConfig) EffectiveEnv() map[string]string {
+	if len(a.Env) == 0 && len(a.EnvOverrides) == 0 {
+		return nil
+	}
+	env := make(map[string]string, len(a.Env)+len(a.EnvOverrides))
+	maps.Copy(env, a.Env)
+	for name, value := range a.EnvOverrides {
+		if _, credential := a.CredentialVariable(name); credential || sandboxconfig.RuntimeEnvVar(name) {
+			continue
+		}
+		env[name] = value
+	}
+	return env
+}
+
+// CredentialVariable returns the variable the config's bundle declares for
+// a credential — a secret, or a save-back provider's variable — that name is,
+// or is a numbered account of (harnesscapture.CredentialVariable).
+func (a *HarnessConfig) CredentialVariable(name string) (string, bool) {
+	declared := make([]string, 0, len(a.Secrets))
+	for _, secret := range a.Secrets {
+		declared = append(declared, secret.Name)
+	}
+	if a.SaveBack != nil {
+		for _, provider := range a.SaveBack.Providers {
+			declared = append(declared, provider.EnvName)
+		}
+	}
+	return harnesscapture.CredentialVariable(name, declared)
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }

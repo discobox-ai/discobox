@@ -205,6 +205,27 @@ func TestResettingAHarnessWithYourFilesAsksWhetherToKeepThem(t *testing.T) {
 	}
 }
 
+// A harness whose only personal state is environment a person set asks the
+// same question, naming it: a reset with overrides removes that environment
+// too (ADR 26-12-15-359 §4).
+func TestResettingAHarnessWithYourEnvironmentAsksWhetherToKeepIt(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.harnesses[0].EnvOverrides = 2
+	m := newTestModel(t, ds)
+	send(t, m, keyPress("f3"), keyPress("r"))
+	if m.dialog == nil || m.dialog.kind != dlgActions || m.dialog.items[0].key != "r" {
+		t.Fatalf("dialog = %s, want keeping your environment offered first", describe(m.dialog))
+	}
+	if got := describe(m.dialog); !strings.Contains(got, "environment variables you set") {
+		t.Fatalf("dialog = %s, want it to name the environment a reset would remove", got)
+	}
+	send(t, m, keyPress("a"))
+	if len(ds.didHarness) != 1 || ds.didHarness[0] != "reset with your files hc_claude" {
+		t.Fatalf("pressing a did %v, want a reset with overrides", ds.didHarness)
+	}
+}
+
 // Every harness can be run, so nothing on the screen offers to set one up.
 func TestHarnessesOfferNoSetup(t *testing.T) {
 	t.Parallel()

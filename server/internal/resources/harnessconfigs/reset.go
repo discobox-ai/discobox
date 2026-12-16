@@ -20,10 +20,11 @@ import (
 // are left as they are. Nothing about whether the harness can run changes:
 // every registered harness can.
 //
-// A person's FileOverrides are theirs, not something a box saved, so a reset
-// keeps them unless includeOverrides asks for a config with nothing but its
-// bundle (ADR 26-11-04-711 §1). Cleared, the set is empty, never nil: nil
-// means a config not yet split.
+// A person's FileOverrides and EnvOverrides are theirs, not something a box
+// saved, so a reset keeps them unless includeOverrides asks for a config with
+// nothing but its bundle (ADR 26-11-04-711 §1, ADR 26-12-15-359 §4).
+// Cleared, the file set is empty, never nil: nil means a config not yet
+// split.
 func (s *Service) ResetHarnessConfig(ctx context.Context, projectID, configID string, includeOverrides bool) (*model.HarnessConfig, error) {
 	if _, err := s.store.GetHarnessConfig(ctx, projectID, configID); err != nil {
 		return nil, apperrors.NotFound(err, "harness config not found")
@@ -53,8 +54,11 @@ func (s *Service) ResetHarnessConfig(ctx context.Context, projectID, configID st
 		}
 		config.ConfiguredFiles = nil
 		config.ConfiguredSecretIDs = nil
-		if includeOverrides && config.FileOverrides != nil {
-			config.FileOverrides = []model.HarnessConfigFile{}
+		if includeOverrides {
+			if config.FileOverrides != nil {
+				config.FileOverrides = []model.HarnessConfigFile{}
+			}
+			config.EnvOverrides = nil
 		}
 		return tx.UpdateHarnessConfig(ctx, config)
 	}); err != nil {
