@@ -23,11 +23,36 @@ func (d *apiDataSource) Pools(ctx context.Context, server string) ([]tui.Pool, e
 	if err != nil {
 		return nil, err
 	}
+	// The server's listing carries each pool's provider instance by ID only
+	// (store.ListPools preloads nothing), so the names come from the
+	// project's instance listing, the one the create form reads. A caller
+	// refused that listing still gets its pools, with the IDs.
+	names := d.providerNames(ctx)
 	pools := make([]tui.Pool, 0, len(sorted))
 	for _, pool := range sorted {
-		pools = append(pools, toTUIPool(pool, defaultID))
+		out := toTUIPool(pool, defaultID)
+		if out.Provider == "" {
+			out.Provider = names[pool.ProviderInstanceId]
+		}
+		pools = append(pools, out)
 	}
 	return pools, nil
+}
+
+// providerNames is the project's provider instances' names by ID, already
+// made safe to draw, or nil when they cannot be read.
+func (d *apiDataSource) providerNames(ctx context.Context) map[string]string {
+	providers, err := d.listProviderInstances(ctx)
+	if err != nil {
+		return nil
+	}
+	names := make(map[string]string, len(providers))
+	for _, p := range providers {
+		if p.Name != "" {
+			names[p.ID] = p.Name
+		}
+	}
+	return names
 }
 
 // toTUIPool is a pool as the console draws it. Every text in it came from the
@@ -60,6 +85,12 @@ func (d *apiDataSource) ProviderInstances(ctx context.Context, server string) ([
 	if err != nil {
 		return nil, err
 	}
+	return d.listProviderInstances(ctx)
+}
+
+// listProviderInstances reads the project's provider instances on a data
+// source already on its server.
+func (d *apiDataSource) listProviderInstances(ctx context.Context) ([]tui.ProviderInstance, error) {
 	res, err := d.client.ListSandboxProviderInstances(ctx, apiclientgen.ListSandboxProviderInstancesParams{ProjectId: d.projectID})
 	if err != nil {
 		return nil, err

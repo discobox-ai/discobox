@@ -134,9 +134,10 @@ type Tokens struct {
 // Resources is what Discobox has on this machine and what it is using of it.
 //
 // It is deliberately not called a pool. A pool is how the system is built —
-// one machine's worth of capacity that discoboxes are scheduled into — and the
-// person reading this window has one and has never heard of it. What they want
-// to know is how much room they have left before starting another discobox.
+// one machine's worth of capacity that discoboxes are scheduled into — and
+// what somebody about to start another discobox wants to know is how much room
+// is left; the word adds nothing to that (ADR 26-12-15-029). The pools
+// themselves are on the Pools page.
 //
 // Used covers everything Discobox runs: the discoboxes themselves and the
 // machinery beside them, the shared builder above all, which on a machine

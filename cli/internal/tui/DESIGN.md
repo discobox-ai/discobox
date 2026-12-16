@@ -1275,7 +1275,9 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
 
 - **The rows.** Each pool's name, the default's `★ default`, its state
   (`ready`, or the server's word for why not), its provider instance, its
-  platform and its sizes. The listing is `DataSource.Pools`, the one the run
+  platform and its sizes. The server's listing names the instance by ID only,
+  so its name comes from the project's instance listing
+  (`DataSource.Pools` reads both); a caller refused that one sees the ID. The listing is `DataSource.Pools`, the one the run
   options' Pool row reads, so the two never disagree. It is re-read on the
   beat while the page is up, because a pool's readiness changes without
   anybody acting. Every read of it is one poll (`poolPoll`): one at a time,
@@ -1304,7 +1306,8 @@ one server's, the server the header names (ADR 0131 §2). See `pools.go`.
   changed, and an edit that changes nothing is said, not written. A new size
   asks first, with No the default answer (`confirmResizePool`): a provider
   that cannot resize a machine in place replaces it, which stops the boxes on
-  it. A rename asks nothing.
+  it. A rename asks nothing, so No to that question is no to the resize
+  alone: a rename typed beside it is still saved.
 - **After every action** the listing is re-read rather than guessed at, a
   refusal is shown in a card, and the wait card is replaced only while it is
   still up.
