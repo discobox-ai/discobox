@@ -20,6 +20,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/execstream/keepalive"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -1391,7 +1392,7 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 	})
 	defer closed()
 	if !exec.onRex() {
-		return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachPingInterval, attachPingTimeout)
+		return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachKeepalive)
 	}
 	// Made before the client is told it is connected, so that one which
 	// then starts the exec misses nothing.
@@ -1401,21 +1402,33 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 		closed()
 		left()
 	}
-	conn, err := shimproxy.AcceptWebSocket(ctx, w, r, attachPingInterval, attachPingTimeout)
+	frames, conn, err := shimproxy.AcceptWebSocket(ctx, w, r, attachKeepalive)
 	if err != nil {
+		return err
+	}
+	if frames != nil {
+		defer func() { _ = frames.Close() }()
+		err := attach.serve(frames, replay)
+		// The client closes an attach whose exit it was sent (ADR
+		// 26-11-24-684 §7): the stream's own close of frames waits for that
+		// (keepalive.Conn.Close), and its reader goes on reading the client
+		// until then.
+		frames.Linger(ctx)
 		return err
 	}
 	defer func() { _ = conn.Close() }()
 	return attach.serve(shimruntime.FrameConn(conn, bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))), replay)
 }
 
-// attachPingInterval paces the keepalive pings on a websocket exec attach, and
-// attachPingTimeout is how long one waits, with the attach idle, before its
-// client is taken for gone (shimproxy.AttachWebSocket).
-const (
-	attachPingInterval = 30 * time.Second
-	attachPingTimeout  = 10 * time.Second
-)
+// attachKeepalive is a websocket exec attach's keepalive: the in-band one's
+// fixed timing, and for a client that did not agree it, websocket pings every
+// 30s, each waiting 10s, with the attach idle, before the client is taken for
+// gone (shimproxy.AttachWebSocket).
+var attachKeepalive = shimproxy.Keepalive{
+	InBand:       keepalive.DefaultTiming,
+	PingInterval: 30 * time.Second,
+	PingTimeout:  10 * time.Second,
+}
 
 // ConnectOneShot opens a one-shot attach to an exec, for callers that want plain
 // request/response rather than a duplex stream (a `cat` in, a `cat` out). The
