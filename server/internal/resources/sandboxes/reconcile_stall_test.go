@@ -179,6 +179,9 @@ func TestReconcileRetriesAnArchiveWhoseStopStalled(t *testing.T) {
 	if err := appStore.ClearSandboxStall(ctx, archiving, 2); err != nil {
 		t.Fatal(err)
 	}
+	if archiving, err = appStore.GetSandbox(ctx, sb.ProjectID, sb.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := appStore.RecordSandboxStall(ctx, archiving, 2, "an earlier stall", time.Now().Add(-2*time.Hour-time.Minute)); err != nil {
 		t.Fatal(err)
 	}

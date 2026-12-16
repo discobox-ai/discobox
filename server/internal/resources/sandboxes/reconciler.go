@@ -355,7 +355,6 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		if updateErr := r.updateAfterCreate(ctx, sandbox, generation); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
-		r.clearStall(ctx, sandbox, generation)
 		return reconcile.Result{}, err
 	}
 
@@ -372,14 +371,6 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
 		return reconcile.Result{}, err
 	}
-	// So does it end the generation's stall: the operation the pool lost
-	// sight of has been done again (ADR 26-12-12-853 §4). A repair's
-	// teardown landing does not end it, since a retry runs the teardown
-	// again and the two share one clock.
-	if err := r.store.ClearSandboxStall(ctx, sandbox, generation); err != nil {
-		return reconcile.Result{}, err
-	}
-
 	// Parked waiting for the client's push. The generation is fully handled —
 	// there is nothing further to do until the client acts — so record it as
 	// observed and arm the give-up timer off StateChangedAt.
@@ -625,6 +616,15 @@ func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandb
 func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
 	if err := r.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		if err := txStore.UpdateSandbox(ctx, sandbox, store.WithGeneration(generation)); err != nil {
+			return err
+		}
+		// A create that landed, or one settled, ends the generation's stall
+		// (ADR 26-12-12-853 §4), in the write that says so: a stall left
+		// on a converged generation would start the clock of a later
+		// rebuild of it already run out. A repair's teardown landing does
+		// not end it, since a retry runs the teardown again and the two
+		// share one clock.
+		if err := txStore.ClearSandboxStall(ctx, sandbox, generation); err != nil {
 			return err
 		}
 		if sandbox.LastSuccessfulCreate > 0 {

@@ -248,14 +248,22 @@ save silently replays a stale value.
   both lists' sandboxes, locked together in ID order. A complete sync covers
   every row of the pool, clearing a record it omits, and stamps the
   watermark whether or not the record moved. An archived box is skipped; the
-  put-down of its observation clears its record. Its event carries the
-  record's kind, outcome and message only.
+  put-down of its observation clears its record. A row the state pass
+  writes carries its record in that write (`takePowerOperation`); only the
+  rows it skips get a write of their own. Its event carries the record's
+  kind, outcome and message only.
   The server takes the list one release before any agent sends it
   (`server/DESIGN.md` "Several Servers on One Database").
 - The reconciler's stall (`stall_generation`, `stalled_since`, `stall_error`,
   `sandboxStallColumns`) is written only by `RecordSandboxStall`, which keeps
   a generation's first stall and its latest message, keyed on the generation
   alone, and cleared by `ClearSandboxStall`. `UpdateSandbox` omits them.
+  Every landing and settle bumps `stall_epoch` through `ClearSandboxStall`,
+  stalled or not, and `RecordSandboxStall` records nothing from a copy of the
+  row whose epoch is older. So a stall answered to a reconcile that lost a
+  race never outlives the one that landed, a rebuild of an observed
+  generation included. A server of the release before this column writes no
+  epoch, so a generation it converges keeps a stall a newer server recorded.
   Readers go through `model.Sandbox.CurrentStall`, which needs no writer to
   have cleared them.
 - A sandbox's model tokens (`model_usage`, `sandboxModelUsageColumn`) are
