@@ -120,7 +120,7 @@ func TestDrainOutputWaitsForWhatRexBringsRoundLate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	output := make(chan []byte, 2)
+	output := make(chan []byte, 3)
 	l := &rexLauncher{logger: logger, outputDone: make(chan struct{}), marked: make(chan struct{}), watchers: map[chan struct{}]struct{}{}}
 	// The echo of the typed command line, well before the exit.
 	l.outputAt = time.Now().Add(-time.Second)
@@ -133,7 +133,9 @@ func TestDrainOutputWaitsForWhatRexBringsRoundLate(t *testing.T) {
 		go func() {
 			time.Sleep(500 * time.Millisecond)
 			output <- []byte("last words")
-			output <- mark
+			// Split, as two of rex's messages may carry it.
+			output <- mark[:len(mark)/2]
+			output <- mark[len(mark)/2:]
 		}()
 		return len(p), nil
 	}))
@@ -164,5 +166,22 @@ func TestTheLaunchersExitOutlastsAnObservationInFlight(t *testing.T) {
 	})
 	if got.Status != StatusExited || got.ExitCode == nil || *got.ExitCode != 3 {
 		t.Fatalf("record = %s, code %v", got.Status, got.ExitCode)
+	}
+}
+
+// A mark that never comes round, from a rex that has stopped sending, holds
+// the run's exit no longer than outputDrain.
+func TestDrainOutputGivesUpOnAMarkThatNeverComes(t *testing.T) {
+	l := &rexLauncher{outputDone: make(chan struct{}), marked: make(chan struct{}), watchers: map[chan struct{}]struct{}{}}
+	go l.copyOutput(fakeRexData(t, make(chan []byte)))
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		l.drainOutput(writerFunc(func(p []byte) (int, error) { return len(p), nil }))
+	}()
+	select {
+	case <-drained:
+	case <-time.After(outputDrain + 5*time.Second):
+		t.Fatalf("still draining %v after its bound of %v", 5*time.Second, outputDrain)
 	}
 }

@@ -568,7 +568,8 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   across its read when it writes back what it read, in whichever process.** A
   write that follows a call to the run's process (a shim's answer to a start)
   re-reads under the lock and leaves an ended record alone
-  (`writeStartAnswer`). The agent takes the lock through `lockRecord`;
+  (`writeStartAnswer`). The agent takes the lock through `lockRecord`, and
+  takes `lockExec`, the mutex alone, where it leaves the file as it is;
   the shim and the rex launcher take it themselves. An in-process mutex alone
   let an agent's observation write a run back over the exit its launcher had
   just recorded, which then read `lost`. The lock file is never removed, and

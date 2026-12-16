@@ -327,8 +327,10 @@ sequenceDiagram
   nothing of when. So the launcher writes an output mark (`rexexec.NewOutputMark`,
   an APC string terminals ignore, with a random name) to the program's terminal
   after it, and drains until its data stream carries the mark, bounded by
-  `outputDrain`. `DataStream` takes marks out, so no transcript or attach sees
-  one. A quiet stream is not the end of the output. An attach still takes a
+  `outputDrain`. `DataStream` takes marks out, so neither the transcript nor
+  an agent's attach sees one. A Rex client's data connection is relayed as it
+  is (`Runtime.ServeData`), so it gets the mark and its terminal ignores it. A
+  quiet stream is not the end of the output. An attach still takes a
   quiet stream for the end of an ended run: it learns of the end after the
   launcher has read the mark, so only delivery on its own connection is left.
 - The scope is the run's unit, made by `UnitManager.Adopt` (the
@@ -864,8 +866,11 @@ absent.
   when the record moved on — a newer unit generation, a run that started or
   settled (`lost` included) since it was read, or an exec that was deleted. Every write to that file takes the same lock,
   in whichever process: the agent, a shim, or a rex launcher. The lock is a
-  file beside the record (`<record>.writelock`, root `internal/filelock`),
-  never removed. Without it a run's exit written between the
+  file beside the record (`<record>.writelock`, root `internal/filelock`). A
+  refresh of a settled record writes only the database row, so it takes no
+  file lock and makes no lock file. A lock file is never removed, `Delete`
+  included, because a writer that holds a removed one excludes nobody. It
+  stays in the runtime directory until a reboot. Without the lock a run's exit written between the
   agent's re-read and its write is written back over, and the run reads `lost`
   once its unit goes. The agent holds it across no systemd or shim call. Stop, Relaunch and Delete
   are what it guards: each stops a unit, which is itself what makes systemd
