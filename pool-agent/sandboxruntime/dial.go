@@ -28,6 +28,20 @@ type Dialer struct {
 	edgeHost    string
 	credential  *machine.Credential
 	resolve     func(context.Context) (*Dialer, error)
+	// wrap, when set, is handed every connection the dialer opens, and what
+	// it returns is the connection used (WithConn).
+	wrap func(net.Conn) net.Conn
+}
+
+// WithConn is d with every connection it opens handed to wrap, and the
+// connection wrap returns used in its place: how a caller watches what goes
+// over a connection it never sees, such as the sandbox proxy keeping the
+// write to the sandbox that failed. A dialer that chooses its route on each
+// request wraps the route it chose.
+func (d *Dialer) WithConn(wrap func(net.Conn) net.Conn) *Dialer {
+	wrapped := *d
+	wrapped.wrap = wrap
+	return &wrapped
 }
 
 // Transport is an HTTP transport whose every connection is one this dialer
@@ -56,7 +70,11 @@ func (d *Dialer) Transport() *AgentTransport {
 }
 
 func (d *Dialer) dialHTTP(ctx context.Context, _, _ string) (net.Conn, error) {
-	return d.DialContext(ctx)
+	conn, err := d.DialContext(ctx)
+	if err != nil || d.wrap == nil {
+		return conn, err
+	}
+	return d.wrap(conn), nil
 }
 
 // AgentTransport carries HTTP requests over the route supplied by a Dialer.
@@ -78,6 +96,9 @@ func (t *AgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 		dial = resolved
+		if t.dial.wrap != nil {
+			dial = resolved.WithConn(t.dial.wrap)
+		}
 		transport = transport.Clone()
 		defer transport.CloseIdleConnections()
 		transport.DialContext = dial.dialHTTP

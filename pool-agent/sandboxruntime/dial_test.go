@@ -184,3 +184,46 @@ func TestCredentialedSandboxAgentThroughEdge(t *testing.T) {
 		t.Fatal("edge transport mutated the original request")
 	}
 }
+
+// A dialer WithConn hands every connection it opens to its wrap, the route a
+// resolving dialer chooses per request included, and uses what wrap returns.
+func TestDialerWithConnWrapsEveryConnection(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	t.Cleanup(server.Close)
+	plain := &Dialer{DialContext: func(ctx context.Context) (net.Conn, error) {
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+	}}
+	resolving := &Dialer{resolve: func(context.Context) (*Dialer, error) { return plain, nil }}
+
+	for name, dial := range map[string]*Dialer{"plain": plain, "resolving": resolving} {
+		var wrapped int
+		var mu sync.Mutex
+		transport := dial.WithConn(func(conn net.Conn) net.Conn {
+			mu.Lock()
+			wrapped++
+			mu.Unlock()
+			return conn
+		}).Transport()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, HTTPURL(80, "/").String(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := (&http.Client{Transport: transport}).Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		mu.Lock()
+		if wrapped != 1 {
+			t.Errorf("%s: wrap saw %d connections, want 1", name, wrapped)
+		}
+		mu.Unlock()
+		if plain.wrap != nil || resolving.wrap != nil {
+			t.Fatalf("%s: WithConn changed the dialer it was called on", name)
+		}
+	}
+}
