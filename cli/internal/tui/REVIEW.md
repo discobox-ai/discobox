@@ -136,10 +136,11 @@
   whether or not the last had answered is how a window open for hours ends up
   holding hundreds of them. It happened twice — the listing (the `poll` type's
   own comment), then the workspace's exec and service listings, which a hung
-  transport grew to some 400 requests in flight (#1275). The harnesses page's
-  beat reload (`loadHarnesses` from the `tickMsg` case) is a known exception,
-  not a pattern: a new page that re-reads on the beat copies the Pools page's
-  `loadPools` (`poolPoll`, `poolsTimeout`) instead.
+  transport grew to some 400 requests in flight (#1275). The rule has no
+  exceptions. The harnesses page's beat reload (`loadHarnesses` from the
+  `tickMsg` case) still breaks it, and the Pools page's first draft copied
+  it. Don't copy it again: a page that re-reads on the beat copies the Pools
+  page's `loadPools` (`poolPoll`, `poolsTimeout`).
 
 - **Bubble Tea's own messages arrive in no order.** The size it opened with,
   the color profile, the environment and every answer to `RequestWindowSize`

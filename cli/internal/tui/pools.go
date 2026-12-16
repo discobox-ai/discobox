@@ -79,9 +79,11 @@ func (l *poolList) setAll(all []Pool) {
 	l.clamp()
 }
 
-// clear forgets the listing, for a server whose pools have not been read yet.
+// clear forgets the listing, for a server whose pools have not been read yet:
+// the last server's failed read and a pool it just created go with it.
 func (l *poolList) clear() {
 	l.all, l.loaded, l.cursor, l.offset = nil, false, 0, 0
+	l.err, l.selectID = "", ""
 }
 
 func (l *poolList) current() *Pool {
@@ -259,8 +261,6 @@ func poolSizes(p Pool) string {
 type poolsLoadedMsg struct {
 	// server is the server the listing was read from; see harnessesLoadedMsg.
 	server string
-	// polled is a read loadPools sent, which lands its poll.
-	polled bool
 	pools  []Pool
 	err    error
 }
@@ -287,7 +287,7 @@ func (m *Model) loadPools() tea.Cmd {
 		ctx, cancel := context.WithTimeout(parent, poolsTimeout)
 		defer cancel()
 		pools, err := m.ds.Pools(ctx, server)
-		return poolsLoadedMsg{server: server, polled: true, pools: pools, err: err}
+		return poolsLoadedMsg{server: server, pools: pools, err: err}
 	}
 }
 
@@ -301,8 +301,9 @@ func (m *Model) loadPools() tea.Cmd {
 // something nobody asked for. On the page, where the pools are what was asked
 // for, it is said.
 func (m *Model) poolsLoaded(msg poolsLoadedMsg) tea.Cmd {
+	// Every listing is loadPools', so every one lands the poll.
 	var again tea.Cmd
-	if msg.polled && m.poolPoll.landed() {
+	if m.poolPoll.landed() {
 		again = m.loadPools()
 	}
 	if m.session.serverName(msg.server) != m.configServer() {
