@@ -1,10 +1,11 @@
 # 26-12-12-853 — A power operation ends on silence, not elapsed time, and an unknown outcome is stalled, not failed
 
-- **Status**: Proposed.
-  Would amend [0034](0034-sandbox-state-and-runtime-state-are-separate-fields.md)
+- **Status**: Accepted.
+  Amends [0034](0034-sandbox-state-and-runtime-state-are-separate-fields.md)
   §7, "a reported error is not recorded", for a power operation's step and
   message on the state report (§5).
 - **Date**: 2026-12-12
+  Accepted by merging #2447, 2026-12-16
 - **Issue**: [#2444](https://github.com/discobox-ai/discobox/issues/2444)
 - **Scope**: the rule and the stalled outcome. Which signal each step
   watches on each driver is #2476. How the power lock is released when a step
