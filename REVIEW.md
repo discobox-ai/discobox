@@ -392,13 +392,10 @@ Global review expectations:
   runs only in the daily Live providers workflow. A change to the smoke's
   bundle set, builder or manifest version changes the copy in the same
   change, or the next scheduled run fails against a live provider.
-- The sweep in `scripts/live-run-ci.sh` copies `scripts/live-run.sh`'s
-  `leftovers()` listing and removal of machines, caches and issued keys, and
-  nothing tests the copy. It lacks two things `leftovers()` does: it never
-  looks in the driver's other region (boxd's fra or nyc), and it does not
-  read the scope again after removing. A change to how `leftovers()` lists,
-  removes or tolerates a refusal changes the sweep in the same change, until
-  the sweep becomes a mode of `live-run.sh` that calls `leftovers()` (#2320).
+- A process a script backgrounds and still needs after an interrupt is
+  started with `setsid`, as `scripts/live-run-ci.sh` starts its server. The
+  shell starts a background job with SIGINT ignored, but a Go program that
+  calls `signal.Notify` takes it again, so Ctrl-C reaches it with the group.
 - A stand-in command answers only the subcommands the pinned component has.
   `test/liverun`'s `disco-vm` went on answering `cache ls` after disco-vm
   dropped it, so the tests passed while every real run failed its teardown.

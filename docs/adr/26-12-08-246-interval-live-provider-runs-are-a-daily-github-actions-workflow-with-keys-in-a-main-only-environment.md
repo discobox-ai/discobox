@@ -5,18 +5,17 @@
   for interval runs alone: §2's "the manager owns the schedule", §3's
   keys held in the manager's store, §4's validation box, and §5's comment
   on a standing issue per driver. It narrows §1 for interval runs:
-  `--harness-check no` lets a run pass without the harness row, and the
-  sweep acts on the provider outside `live-run.sh`. §2's release validation
-  and "never on a pull request", §3's keys dedicated to test accounts, §5's
-  filing of each new failure as an issue, and §6 stand)
+  `--harness-check no` lets a run pass without the harness row, and of §6 an
+  interval run does not remove an earlier run's leftovers before it starts.
+  §2's release validation and "never on a pull request", §3's keys dedicated
+  to testing, §5's filing of each new failure as an issue, and §6's one run
+  per key, within this workflow, stand)
 - **Date**: 2026-12-08
-- Decided by the owner on the Dec 8, 2026 call, and confirmed in writing the
-  same day: he reverses 26-11-18-174's rejection of GitHub Actions secrets.
-  On Dec 10, 2026 he made the `live-providers` environment, limited to
-  `main`, with the keys in it, and asked for this ADR to land Accepted with
-  its implementation (#2320). On the Dec 15, 2026 call he asked for daytona
-  to be dropped from the run until it is linked and known to work, so this
-  can merge.
+- Decided by the owner and recorded on #2320: daily runs in GitHub Actions,
+  with the keys in the `live-providers` environment, limited to `main`, and
+  this ADR landing Accepted with its implementation (2026-12-10); a failed
+  run filed by the factory, a run that tests nothing counted as a skip and
+  never a pass, and one key per provider (2026-12-16).
 
 ## Context
 
@@ -30,7 +29,7 @@ The manager's schedule and its `validate-provider` skill have not been
 built, so no interval run has happened. The owner wants one now, built
 quickly: a daily run of the remote drivers known to work (boxd and archil
 today; daytona joins once discobox links it and it runs green), whose
-failure the automation that watches CI turns into an issue.
+failure the factory turns into an issue.
 
 ## Decision
 
@@ -41,7 +40,8 @@ by hand (`workflow_dispatch`), against the head of `main`; a run by hand of
 another branch is skipped. It has one job per driver, whose work is the
 Taskfile target `ci:live-run DRIVER=<driver>` (`scripts/live-run-ci.sh`),
 with two steps after it: the sweep (`ci:live-run:sweep`, after a failed or
-cancelled run, §4) and the summary.
+cancelled run, §4) and the summary. What either does against the provider is
+`scripts/live-run.sh`, as 26-11-18-174 §1 asks.
 The job builds the commit's server, CLI, disco-vm and bundles, starts its
 own server on a Unix socket, runs §1's procedure (`scripts/live-run.sh`),
 and keeps the evidence as an artifact. The report's table goes to the
@@ -61,26 +61,30 @@ keeps the keys to reviewed code. The job declares the environment. The
 owner adds and rotates the keys. They stay keys of test accounts, as
 26-11-18-174 §3 asks.
 
-A driver whose secret is not set is skipped, and its job says so and
-passes. A driver this build does not link is skipped the same way. With no
+A driver whose secret is not set is skipped: its job stays green and its
+summary says it was skipped and why, so it is not read as a pass. A driver
+this build does not link is skipped the same way. With no
 Anthropic key, the run does not check the harness's credential or ask it a
 prompt (`--harness-check no`): those rows are SKIP, and the rest still run.
 
-### 3. Failures are reported by the CI watcher
+### 3. The factory files a failed run
 
-A failed job is what reports a failure: the automation that watches CI
-files the issue, from the job's summary and evidence. For interval runs
+A failed job is what reports a failure: the factory, watching the scheduled
+runs, files the issue from the job's summary and evidence. For interval runs
 this replaces 26-11-18-174 §5's comment on a standing issue per driver.
 
 ### 4. One run per driver at a time
 
 Each driver's job is in a concurrency group of its own, never cancelled in
-progress, so one key runs one live run at a time (26-11-18-174 §6).
+progress, so the workflow never runs two live runs on one key at once
+(26-11-18-174 §6). Nothing holds it apart from a release run on the same key,
+and it looks for no earlier run's machines before it starts.
 A run cut short anyway, cancelled by hand or past its step's time limit,
 is killed seconds later, before its own cleanup can remove what it made.
 So the procedure records each scope it makes as it makes it, and a last
-step, run only after a failed or cancelled job, removes what is left in
-those scopes (`scripts/live-run-ci.sh DRIVER sweep`).
+step, run only after a failed or cancelled job, stops the run's server if it
+is still up and removes what is left in those scopes, listed and removed as
+the procedure's own cleanup does (`scripts/live-run.sh --sweep`).
 
 ## Consequences
 
@@ -96,7 +100,7 @@ those scopes (`scripts/live-run-ci.sh DRIVER sweep`).
   where GitHub masks the secrets.
 - Release validation is unchanged: the manager's validation box, as
   26-11-18-174 §§3 to 5 say.
-- `scripts/live-run.sh` takes `--harness-check yes|no`.
+- `scripts/live-run.sh` takes `--harness-check yes|no` and `--sweep`.
 
 ## Alternatives rejected
 

@@ -4,8 +4,10 @@
   [26-12-08-246](26-12-08-246-interval-live-provider-runs-are-a-daily-github-actions-workflow-with-keys-in-a-main-only-environment.md):
   §2's schedule by the manager, §3's keys held in the manager's store, §4's
   validation box and §5's standing issue; §1 is narrowed by
-  `--harness-check no` and the sweep. §3's dedicated test accounts, §5's
-  filing of each new failure, and §6 still hold)
+  `--harness-check no`, and of §6 an interval run does not remove an earlier
+  run's leftovers before it starts. §3's dedicated test accounts, §5's filing
+  of each new failure, and §6's one run per key, within the workflow, still
+  hold)
 - **Date**: 2026-11-18
 - Accepted by the owner by merging #1382, 2026-11-19
 - **Replaces** (not an ADR): the remote-drivers plan's

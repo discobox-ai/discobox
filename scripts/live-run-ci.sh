@@ -20,10 +20,11 @@
 # public; the sweep prints the server log's tail to the job log instead,
 # where GitHub masks the secrets. The exit status is live-run.sh's.
 #
-# With sweep, it prints the server log's tail, removes what is left in the
-# scopes a run recorded (evidence/scopes), appends what it removed or could
-# not to summary.md, and exits non-zero if anything could not be listed or
-# removed. The workflow runs it after a job that failed or was cancelled:
+# With sweep, it stops the run's server if it is still running, prints the
+# server log's tail, has live-run.sh --sweep remove what is left in the scopes
+# the run recorded, appends what that prints to summary.md, and exits non-zero
+# if anything could not be listed or removed. The workflow runs it after a job
+# that failed or was cancelled:
 # a run killed past its limit, or cancelled by hand, gets seconds before its
 # processes are killed, too few for live-run.sh's own cleanup.
 set -euo pipefail
@@ -39,13 +40,19 @@ cd "$root"
 out=$root/build/live-run/$driver
 summary=$out/summary.md
 
-# sweep removes what disco-vm still holds in the recorded scopes: machines
-# (committed ones too), caches, and keys issued for the run's pools (named
-# for the pool's scope, as live-run.sh's leftovers reads them).
-# Each step it takes, or could not, is a line of the job log and of the
-# summary's Sweep section, which the issue for a red run is filed from.
+# sweep removes what a run cut short left: it stops that run's server, if the
+# step's end left it running, so nothing more is made, then has live-run.sh
+# remove what is in the scopes the run recorded (--sweep). What that prints is
+# the summary's Sweep section, which the issue for a red run is filed from.
 sweep() {
-	local file=$out/evidence/scopes region kind scope out_ names caches keys prefixes='' rc=0 n
+	local pid cmd
+	pid=$(cat "$out/server.pid" 2>/dev/null) || pid=
+	# Its command line names it, so a reused process ID is left alone.
+	cmd=$([ -z "$pid" ] || tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) || cmd=
+	if [[ $cmd == "$out/bin/discobox-server "* ]]; then
+		echo "sweep: stopping the run's server, still running"
+		stop "$pid"
+	fi
 	# A run cut short never returns to print the server log, and the log is
 	# not uploaded, so the job log is where it is kept.
 	if [ -s "$out/server.log" ]; then
@@ -55,58 +62,15 @@ sweep() {
 	fi
 	mkdir -p "$out"
 	printf '\n## Sweep\n\n' >>"$summary"
-	if [ ! -s "$file" ]; then
-		said "no scopes recorded, so the run made nothing on $driver"
-		return 0
-	fi
-	[ -n "${!key_var:-}" ] || { failed "\$$key_var is not set, so nothing was swept"; return 1; }
-	[ -x ./build/disco-vm ] || { failed "./build/disco-vm was not built, so nothing was swept"; return 1; }
-	region=$(awk '$1 == "region" { print $2 }' "$file")
-	while read -r kind scope; do [ "$kind" = pool ] && prefixes="$prefixes $scope-"; done <"$file"
-	while read -r kind scope; do
-		[ "$kind" = provider ] || [ "$kind" = pool ] || continue
-		dvm() { BOXD_REGION=$region ARCHIL_REGION=$region ./build/disco-vm --driver "$driver" --pool "$scope" "$@"; }
-		if out_=$(dvm ls -a 2>&1); then
-			names=$(printf '%s\n' "$out_" | awk 'NR > 1 && $2 != "" { print $2 }')
-			for n in $names; do
-				if dvm rm --force "$n"; then said "removed machine $n in $scope"; else failed "could not remove machine $n in $scope"; rc=1; fi
-			done
-		else
-			failed "could not list $scope's machines: $out_"; rc=1
-		fi
-		# An answer jq cannot read is reported, and the other scopes are still
-		# swept (set -e would end the sweep at a failed assignment).
-		if out_=$(dvm cache ls --json 2>&1) && caches=$(printf '%s' "$out_" | jq -r '.[]?.key // empty' 2>/dev/null); then
-			for n in $caches; do
-				if dvm cache rm "$n"; then said "removed cache $n in $scope"; else failed "could not remove cache $n in $scope"; rc=1; fi
-			done
-		else
-			failed "could not list $scope's caches: $out_"; rc=1
-		fi
-		# Keys issued for the run's pools. A driver that issues none, or boxd
-		# to an API key, refuses the listing; those refusals are the ones
-		# live-run.sh's leftovers tolerates, and any other failure fails.
-		if [ -z "$prefixes" ]; then
-			:
-		elif out_=$(dvm key ls --json 2>&1); then
-			if keys=$(jq -r --arg p "$prefixes" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' <<<"$out_" 2>&1); then
-				for n in $keys; do
-					if dvm key revoke "$n"; then said "revoked key $n in $scope"; else failed "could not revoke key $n in $scope"; rc=1; fi
-				done
-			else
-				failed "could not read $scope's keys: $keys: $out_"; rc=1
-			fi
-		elif grep -qiE 'PermissionDenied|permission denied|interactive session|not supported' <<<"$out_"; then
-			said "$driver lists no keys in $scope: $out_"
-		else
-			failed "could not list $scope's keys: $out_"; rc=1
-		fi
-	done <"$file"
-	[ "$rc" != 0 ] || said "every listing answered, and everything found was removed"
-	return "$rc"
+	DISCO_VM=./build/disco-vm scripts/live-run.sh --driver "$driver" --sweep \
+		--evidence "$out/evidence" | tee -a "$summary"
 }
-said() { echo "sweep: $*"; printf -- '- %s\n' "$*" >>"$summary"; }
-failed() { echo "sweep: $*" >&2; printf -- '- **Failed:** %s\n' "$*" >>"$summary"; }
+# stop ends process $1, killing it if it takes more than 15s.
+stop() {
+	kill -TERM "$1" 2>/dev/null || return 0
+	for _ in $(seq 15); do kill -0 "$1" 2>/dev/null || return 0; sleep 1; done
+	kill -KILL "$1" 2>/dev/null || true
+}
 if [ "${2:-}" = sweep ]; then
 	sweep
 	exit
@@ -138,11 +102,7 @@ server_pid=
 # shellcheck disable=SC2317,SC2329 # Invoked by the EXIT trap.
 cleanup() {
 	set +e
-	if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
-		kill -TERM "$server_pid"
-		for _ in $(seq 15); do kill -0 "$server_pid" 2>/dev/null || break; sleep 1; done
-		kill -KILL "$server_pid" 2>/dev/null
-	fi
+	[ -z "$server_pid" ] || stop "$server_pid"
 	[ "$builder_made" = 0 ] || docker buildx rm "$builder" >/dev/null 2>&1
 	docker image rm "$base" >/dev/null 2>&1
 	# Build inputs and the server's state (its database holds the sealed
@@ -223,9 +183,12 @@ export DISCOBOX_ENV_FILE=$out/empty.env DISCOBOX_CONFIG_FILE=
 	DISCOBOX_HARNESS_CLAUDE_CODE_BUNDLE=$(jq -r .reference "$out/claude-code.json")
 	export DISCOBOX_POOL_AGENT_BUNDLE DISCOBOX_AGENT_BUNDLE DISCOBOX_PLATFORM_BUNDLE DISCOBOX_HARNESS_CLAUDE_CODE_BUNDLE
 	unset BOXD_API_KEY ARCHIL_API_KEY ANTHROPIC_API_KEY
-	exec "$out/bin/discobox-server"
+	# A session of its own: an interrupt at a terminal goes to the whole
+	# group, and the live run's cleanup still needs the server.
+	exec setsid "$out/bin/discobox-server"
 ) >"$out/server.log" 2>&1 &
 server_pid=$!
+echo "$server_pid" >"$out/server.pid"
 flags=(--server "unix://$sock" --project default --auto-start-server=false)
 dc() { ./build/discobox "${flags[@]}" "$@"; }
 for _ in $(seq 120); do

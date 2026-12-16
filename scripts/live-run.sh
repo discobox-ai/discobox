@@ -47,6 +47,11 @@
 #   --evidence DIR      where what the run saw is kept, the report among it
 #                       (default: ./live-run-<driver>-<nonce>; a dry run's
 #                       is removed when it ends)
+#   --sweep             remove what a run cut short before its cleanup left
+#                       in the scopes its --evidence recorded, print what it
+#                       found and did, and exit non-zero if anything could not
+#                       be listed or removed; it needs the driver's key and
+#                       disco-vm, and no server
 #   --dry-run           print every call the run would make, with stand-in
 #                       answers, and touch nothing: no server, no provider,
 #                       and no key read
@@ -101,6 +106,7 @@ attach_for=10s
 on_demand=yes
 evidence=
 dry=0
+sweep=0
 discobox=${DISCOBOX:-discobox}
 discovm=${DISCO_VM:-disco-vm}
 dc_flags=()
@@ -136,10 +142,17 @@ while [ "$#" -gt 0 ]; do
 	--evidence) need "$@"; evidence=$2; shift 2 ;;
 	--evidence=*) evidence=${1#*=}; shift ;;
 	--dry-run) dry=1; shift ;;
+	--sweep) sweep=1; shift ;;
 	-h|--help) usage; exit 0 ;;
 	*) dc_flags+=("$1"); shift ;;
 	esac
 done
+
+# A sweep works in the region the run it follows recorded.
+if [ "$sweep" = 1 ]; then
+	[ -n "$evidence" ] || { echo "--sweep needs --evidence, the run's" >&2; exit 2; }
+	if [ -s "$evidence/scopes" ]; then region=$(awk '$1 == "region" { print $2 }' "$evidence/scopes"); fi
+fi
 
 # The variable is disco-vm's own name for the driver's key, so the binding
 # serves the provider's config and disco-vm's listing alike. Both drivers
@@ -169,7 +182,7 @@ archil)
 esac
 case $narrowed in
 yes|no) ;;
-'') [ "$dry" = 1 ] || { echo "--egress-narrowed yes|no is required: the report says which" >&2; exit 2; }; narrowed="not stated (dry run)" ;;
+'') [ "$dry" = 1 ] || [ "$sweep" = 1 ] || { echo "--egress-narrowed yes|no is required: the report says which" >&2; exit 2; }; narrowed="not stated (dry run)" ;;
 *) echo "--egress-narrowed takes yes or no" >&2; exit 2 ;;
 esac
 case $on_demand in yes|no) ;; *) echo "--on-demand takes yes or no" >&2; exit 2 ;; esac
@@ -225,12 +238,12 @@ revision=$(revision)
 # names somewhere.
 if [ -z "$evidence" ] && [ "$dry" = 1 ]; then evidence=$work/evidence; fi
 evidence=${evidence:-./live-run-$driver-$nonce}
-mkdir -p "$evidence"
+[ "$sweep" = 1 ] || mkdir -p "$evidence"
 # scopes names the run's region and each disco-vm scope it makes, a line
 # each, as it makes it, so a run killed before its cleanup can still have
-# what is left in them removed (scripts/live-run-ci.sh DRIVER sweep).
+# what is left in them removed (--sweep).
 scopes=$evidence/scopes
-printf 'region %s\n' "$region" >"$scopes"
+[ "$sweep" = 1 ] || printf 'region %s\n' "$region" >"$scopes"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 # --- recording ---------------------------------------------------------
@@ -264,6 +277,12 @@ skip() { record SKIP "$1" "$2"; }
 note() { printf '      %s\n' "$(clean "$*")" >&2; }
 # field JSON FILTER is FILTER's answer on JSON, or nothing when JSON is not.
 field() { printf '%s' "$1" | jq -r "$2" 2>/dev/null || true; }
+# table is every recorded row, as the report's table.
+table() {
+	echo "| Result | Step | Detail |"
+	echo "|---|---|---|"
+	awk -F'\t' '{ gsub(/\|/, "\\|", $3); printf "| %s | %s | %s |\n", $1, $2, $3 }' "$results"
+}
 # provision_failure names what failed in a box answer's provisioning: the
 # document's own error (readiness itself), then each failed feature. Empty
 # when it names nothing.
@@ -381,8 +400,9 @@ gone() {
 }
 
 # issued JSON PREFIXES reads disco-vm's key ls --json: the IDs of keys named
-# for any of PREFIXES (space-separated), each PREFIX….
-issued() { printf '%s' "$1" | jq -r --arg p "$2" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' 2>/dev/null || true; }
+# for any of PREFIXES (space-separated), each PREFIX…. It fails on an answer jq
+# cannot read, which is not an empty listing.
+issued() { printf '%s' "$1" | jq -r --arg p "$2" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' 2>/dev/null; }
 # names reads disco-vm's ls table: the second column, past the header.
 names() { printf '%s\n' "$1" | awk 'NR > 1 && $2 != "" { print $2 }'; }
 
@@ -404,7 +424,7 @@ leftovers() {
 	if [ -z "$prefix" ]; then
 		: # No pool was created, so no key can be identified as ours.
 	elif out=$(dvm 0 '[]' "$scope" key ls --json 2>&1); then
-		keys=$(issued "$out" "$prefix")
+		keys=$(issued "$out" "$prefix") || { keys=; unlisted="$unlisted keys ($out)"; }
 	elif ! printf '%s' "$out" | grep -qiE 'PermissionDenied|permission denied|interactive session|not supported'; then
 		unlisted="$unlisted keys ($out)"
 	fi
@@ -426,11 +446,10 @@ leftovers() {
 	fi
 	machines=$(names "$remaining")
 	if [ -n "$keys" ]; then
-		if ! remaining=$(dvm 0 '[]' "$scope" key ls --json 2>&1); then
+		if ! { remaining=$(dvm 0 '[]' "$scope" key ls --json 2>&1) && keys=$(issued "$remaining" "$prefix"); }; then
 			fail "$step-removed" "could not read issued keys after removal"
 			return
 		fi
-		keys=$(issued "$remaining" "$prefix")
 	fi
 	if [ -n "$machines$keys" ]; then
 		fail "$step-removed" "still left after removing: machines [$(words "$machines")] keys [$(words "$keys")]"
@@ -534,9 +553,7 @@ finish() {
 		echo "- Egress: the discobox allows \`$allow_host\` alone; \`$unlisted_host\` and \`1.1.1.1\` are unlisted"
 		echo "- Evidence: \`$evidence\`"
 		echo
-		echo "| Result | Step | Detail |"
-		echo "|---|---|---|"
-		awk -F'\t' '{ gsub(/\|/, "\\|", $3); printf "| %s | %s | %s |\n", $1, $2, $3 }' "$results"
+		table
 		echo
 		if [ "$failed" = 0 ] && [ "$code" = 0 ] && [ "$dry" = 1 ]; then
 			echo "**The dry run went through every step**; nothing was observed."
@@ -558,6 +575,54 @@ finish() {
 	if [ "$failed" != 0 ] && [ "$code" = 0 ]; then code=1; fi
 	exit "$code"
 }
+
+# sweep_scopes removes what a run cut short left in each scope it recorded,
+# listed and removed as its own cleanup does (leftovers). The provider's scope
+# goes first: the pool's machine is there, and it makes the sandboxes'. A
+# thing found is what a sweep is for, so only a scope it could not list or
+# empty fails it.
+sweep_scopes() {
+	local kind scope providers='' pools='' prefixes=''
+	if [ -s "$scopes" ]; then
+		while read -r kind scope; do
+			case $kind in
+			provider) providers="$providers $scope" ;;
+			pool) pools="$pools $scope" prefixes="${prefixes:+$prefixes }$scope-" ;;
+			esac
+		done <"$scopes"
+	fi
+	if [ -z "$providers$pools" ]; then
+		echo "No scopes were recorded, so the run made nothing on $driver."
+		return 0
+	fi
+	if [ -z "${!key_var:-}" ]; then
+		fail sweep-listed "\$$key_var is not set, so nothing was swept"
+	elif [ "$dry" = 0 ] && ! command -v "$discovm" >/dev/null 2>&1; then
+		fail sweep-listed "$discovm is not there, so nothing was swept"
+	else
+		for scope in $providers; do
+			leftovers "left-$scope" "$scope" "$prefixes"
+			[ -z "$other_region" ] || region=$other_region leftovers "left-$scope-$other_region" "$scope" ""
+		done
+		for scope in $pools; do
+			leftovers "left-$scope" "$scope" "$scope-"
+			[ -z "$other_region" ] || region=$other_region leftovers "left-$scope-$other_region" "$scope" ""
+		done
+	fi
+	table
+	echo
+	if grep -qE $'^FAIL\t[^\t]*-(listed|removed)\t' "$results"; then
+		echo "**Something could not be listed or removed**; see the -listed and -removed rows."
+		return 1
+	fi
+	echo "**Every scope was listed, and what was found is removed.**"
+}
+if [ "$sweep" = 1 ]; then
+	swept=0
+	sweep_scopes || swept=$?
+	rm -rf "$work"
+	exit "$swept"
+fi
 trap finish EXIT
 trap 'exit 130' INT TERM
 
@@ -630,7 +695,7 @@ prompt="Reply with the string $nonce written backwards, and nothing else. Do not
 run_args=()
 run_on() {
 	run_args=(run --no-source --pool "$1" -d)
-	[ "$harness" = claude-code ] || run_args+=(-p "$prompt")
+	[ "$harness" = claude-code ] || [ "$harness_check" = no ] || run_args+=(-p "$prompt")
 	[ -z "$harness" ] || run_args+=(-H "$harness")
 }
 # ask_harness STEP BOX passes STEP when BOX's harness gives the answer, and
