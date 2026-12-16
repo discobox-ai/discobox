@@ -38,13 +38,13 @@ failure the factory turns into an issue.
 `.github/workflows/live-providers.yml` runs once a day on a schedule, and
 by hand (`workflow_dispatch`), against the head of `main`; a run by hand of
 another branch is skipped. It has one job per driver, whose work is the
-Taskfile target `ci:live-run DRIVER=<driver>` (`scripts/live-run-ci.sh`),
-with two steps after it: the sweep (`ci:live-run:sweep`, after a failed or
+Taskfile targets `ci:live-run:build` and then `ci:live-run:run`
+(`scripts/live-run-ci.sh`), with two steps after them: the sweep (`ci:live-run:sweep`, after a failed or
 cancelled run, §4) and the summary. What either does against the provider is
 `scripts/live-run.sh`, as 26-11-18-174 §1 asks.
 The job builds the commit's server, CLI, disco-vm and bundles, starts its
 own server on a Unix socket, runs §1's procedure (`scripts/live-run.sh`),
-and keeps the evidence as an artifact. The report's table goes to the
+and keeps the report and the run's records as an artifact. The report's table goes to the
 run's summary, and a failed procedure fails the job.
 
 It never runs on a pull request.
@@ -58,12 +58,18 @@ deployment-branch policy allows `main` alone and has no required
 reviewers, so a scheduled run does not wait, and a workflow pushed to any
 other branch cannot read the keys. That policy, not the job's `if`, is what
 keeps the keys to reviewed code. The job declares the environment. The
+keys are in the environment of the step that runs the live run, and the
+driver's alone in the sweep's: the build before it has none, since it goes
+through the shared task action, which hands its environment to every step
+inside it and may run its target twice. The
 owner adds and rotates the keys. They stay keys of test accounts, as
 26-11-18-174 §3 asks.
 
 A driver whose secret is not set is skipped: its job stays green and its
-summary says it was skipped and why, so it is not read as a pass. A driver
-this build does not link is skipped the same way. With no
+summary says it was skipped and why, so it is not read as a pass. The build
+before it has no key to ask, so it still runs for that driver, and a build
+that fails fails the job. A driver this build does not link is skipped the
+same way. With no
 Anthropic key, the run does not check the harness's credential or ask it a
 prompt (`--harness-check no`): those rows are SKIP, and the rest still run.
 
@@ -82,8 +88,8 @@ and it looks for no earlier run's machines before it starts.
 A run cut short anyway, cancelled by hand or past its step's time limit,
 is killed seconds later, before its own cleanup can remove what it made.
 So the procedure records each scope it makes as it makes it, and a last
-step, run only after a failed or cancelled job, stops the run's server if it
-is still up and removes what is left in those scopes, listed and removed as
+step, run only after a failed or cancelled job, stops whatever of the run is
+still up, its server among it, and removes what is left in those scopes, listed and removed as
 the procedure's own cleanup does (`scripts/live-run.sh --sweep`).
 
 ## Consequences
@@ -92,12 +98,15 @@ the procedure's own cleanup does (`scripts/live-run.sh --sweep`).
   on a CI runner, next to the keys.
 - What 26-11-18-174 rejected GitHub Actions for still holds: the runner's
   egress is open, and no proxy refuses or redacts a key there. The keys are
-  in the job's environment and the provider config's temporary file, never
+  in those steps' environment and the provider config's temporary file, never
   on a command line. What bounds a leaked key is its test account.
-- The repository is public, so a run's artifacts are too. Only the report
-  and the evidence are uploaded; the server and build logs stay on the
-  runner, and the sweep step prints the server log's tail to the job log,
-  where GitHub masks the secrets.
+- The repository is public, so a run's artifacts are too. Only the report,
+  the recorded scopes, the resource records and the egress answers are
+  uploaded. Pool journals and terminal captures are not, since nothing bounds
+  what is in them, so a failure that needs one is run again by hand; the
+  report quotes a few lines of a screen when a harness check fails. The
+  server and build logs stay on the runner, and the sweep step prints the
+  server log's tail to the job log, where GitHub masks the secrets.
 - Release validation is unchanged: the manager's validation box, as
   26-11-18-174 §§3 to 5 say.
 - `scripts/live-run.sh` takes `--harness-check yes|no` and `--sweep`.
