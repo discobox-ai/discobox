@@ -25,7 +25,10 @@
   §3 (writing a provider instance is the operator's, not any project member's);
   and [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
   §2 and §7 (a member reaches source only through their own sandboxes).
-  Workloads, enrolled peers, and discobot's people are unchanged.
+  Extends [26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
+  to people: what a person holds open ends when their role is removed or
+  narrowed (§9 here). Workloads, enrolled peers, and discobot's people are
+  unchanged.
 - **Date**: 2026-12-15
 - **Issue**: [#2502](https://github.com/discobox-ai/discobox/issues/2502)
 
@@ -348,16 +351,47 @@ their project.
   exists. When one fails it, the server logs an error and marks the issuer
   impaired in its listing.
 
-### 9. Held requests
+### 9. A removed or narrowed role ends what the person holds open
 
-A person's role is read on every request, so the next request after a role is
-removed or narrowed is refused or narrowed. What a person already holds open,
-an event stream, an attach, or a tunnel, finishes as it would have (Deferred).
-Peers stay the operator, so the case #2336 and #2368 describe, a request held
-under a wider principal than the enrollment now gives, does not arise from this
-decision. When ending held requests is built for people, it ends a request once
-its principal is wider than what the person holds now, not only once they hold
-nothing.
+A person's role is read on every request, so their next request after a change
+is refused or narrowed. What they already hold open, an event stream, an
+attach, a tunnel, or HTTP to a port, ends too, the way a revoked peer's does
+(26-12-10-585).
+
+- **Every request a person makes is held**, as a peer's is: served with a
+  context the server cancels when the request is no longer allowed. The
+  registry of held requests moves out of `irohd` (`Admission.Hold`) into
+  `internal/auth`, and peers and people share it.
+- **The re-check runs the route's role check again**, against the person's role
+  now: the role the route needs, and for a member's route, that they still
+  created the sandbox it names. A request ends when that check fails, whether
+  the person was removed or only narrowed, such as a member made
+  `project_view` who holds an attach. This is #2368's requirement: a request
+  ends once its principal is wider than what the person holds now, not only
+  once they hold nothing.
+- **A sandbox's held requests follow its creator.** When a person is cut off
+  (§3), what their sandboxes hold open through the API ends as well.
+- **An event stream ends on any change to its person's role**, because it was
+  filtered by the role it opened with. The client reconnects and gets the new
+  filter. Re-filtering a live stream is not attempted.
+- **When it runs.** Changing or removing a role asks for a re-check at once on
+  the server that made the change. Every server also re-checks every 15
+  seconds, so a change made on another server takes effect there within that
+  time, as a peer's revoke does under 26-12-08-417. No cross-server signal is
+  added. The re-checks read the roles of all the people holding requests in
+  one query.
+- **A re-check that cannot answer ends nothing**, as 26-12-10-585 §3 says for
+  peers: a store that does not answer leaves held requests open, and the next
+  request is still refused.
+- **A hijacked connection is closed when its context ends.** Today an attach,
+  tunnel, or port connection whose handler does not watch the context outlives
+  it (`Admission.Hold`'s comment). Each held route that hijacks its connection
+  closes it on cancel, which also closes this gap for peers. A test covers
+  each such route.
+
+Peers stay the operator, so the case #2336 and #2368 describe for peers, a
+request held under a wider principal than the enrollment now gives, does not
+arise from this decision.
 
 ## Trust within a project
 
@@ -385,8 +419,6 @@ binding and approving.
   complaint.
 - **Operators who sign in with a token.** Revisit when the operator's one
   identity becomes a burden.
-- **Ending what a person holds open when their role is removed or narrowed**
-  (§9). Revisit when a team needs a removal to take effect at once.
 - **SSH for people.** It stays the operator's. Revisit when a member needs it.
 - **Limits on what a person can create.** Revisit when projects or pools cost
   a team more than it expects.
