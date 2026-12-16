@@ -382,6 +382,9 @@ Global review expectations:
   read the scope again after removing. A change to how `leftovers()` lists,
   removes or tolerates a refusal changes the sweep in the same change, until
   the sweep becomes a mode of `live-run.sh` that calls `leftovers()` (#2320).
+- A stand-in command answers only the subcommands the pinned component has.
+  `test/liverun`'s `disco-vm` went on answering `cache ls` after disco-vm
+  dropped it, so the tests passed while every real run failed its teardown.
 - A restart regression proving a running terminal program survived checks its
   process state, such as a nonce kept only in its shell's memory. Terminal IDs
   survive an in-place relaunch, so an unchanged ID and running status cannot

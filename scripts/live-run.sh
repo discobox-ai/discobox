@@ -77,7 +77,7 @@
 # Whatever happens, the evidence is kept and the cleanup runs, in the plan's
 # order: the discoboxes, then the pools (deleting one withdraws its grant of
 # the key), then the provider. disco-vm then lists the pool's scope and the provider's
-# (machines, committed machines, caches, and keys issued for the pool);
+# (machines, committed ones among them, and keys issued for the pool);
 # anything still there is reported, then removed. The exit status is 0 only
 # when every check passed and nothing was left.
 #
@@ -387,21 +387,16 @@ issued() { printf '%s' "$1" | jq -r --arg p "$2" '($p | split(" ") | map(select(
 names() { printf '%s\n' "$1" | awk 'NR > 1 && $2 != "" { print $2 }'; }
 
 # leftovers STEP SCOPE PREFIXES lists what disco-vm still holds in SCOPE:
-# machines, committed machines, caches, and keys issued for a pool (named
-# PREFIX…, poolkey.go keyPrefix; PREFIXES is one per pool, space-separated),
-# then removes it. Anything there is a failure
-# of the cleanup above, so it is reported.
+# machines, committed ones among them (ls -a), and keys issued for a pool
+# (named PREFIX…, poolkey.go keyPrefix; PREFIXES is one per pool,
+# space-separated), then removes it. Anything there is a failure of the cleanup
+# above, so it is reported.
 leftovers() {
-	local step=$1 scope=$2 prefix=$3 out machines='' caches='' keys='' unlisted=''
+	local step=$1 scope=$2 prefix=$3 out machines='' keys='' unlisted=''
 	if out=$(dvm 0 'ID  NAME  FROM  OS  STATE  CREATED' "$scope" ls -a 2>&1); then
 		machines=$(names "$out")
 	else
 		unlisted="machines ($out)"
-	fi
-	if out=$(dvm 0 '[]' "$scope" cache ls --json 2>&1); then
-		caches=$(field "$out" '.[]?.key // empty')
-	else
-		unlisted="$unlisted caches ($out)"
 	fi
 	# A driver that issues no keys says so, and so does boxd to an API key,
 	# which may neither list keys nor issue them (disco-vm docs/drivers/boxd.md):
@@ -416,26 +411,20 @@ leftovers() {
 	if [ -n "$unlisted" ]; then
 		fail "$step-listed" "disco-vm could not list scope $scope's $unlisted"
 	fi
-	if [ -z "$machines$caches$keys" ]; then
+	if [ -z "$machines$keys" ]; then
 		[ -n "$unlisted" ] || pass "$step" "nothing left in scope $scope${region:+ in $region}"
 		return
 	fi
-	fail "$step" "left in scope $scope: machines [$(words "$machines")] caches [$(words "$caches")] keys [$(words "$keys")]; removing them"
+	fail "$step" "left in scope $scope: machines [$(words "$machines")] keys [$(words "$keys")]; removing them"
 	local n
 	for n in $keys; do dvm 0 '' "$scope" key revoke "$n" >&2 || note "could not revoke key $n"; done
 	for n in $machines; do dvm 0 '' "$scope" rm --force "$n" >&2 || note "could not remove $n"; done
-	for n in $caches; do dvm 0 '' "$scope" cache rm "$n" >&2 || note "could not remove cache $n"; done
 	local remaining
 	if ! remaining=$(dvm 0 'ID  NAME  FROM  OS  STATE  CREATED' "$scope" ls -a 2>&1); then
 		fail "$step-removed" "could not read machines after removal"
 		return
 	fi
 	machines=$(names "$remaining")
-	if ! remaining=$(dvm 0 '[]' "$scope" cache ls --json 2>&1); then
-		fail "$step-removed" "could not read caches after removal"
-		return
-	fi
-	caches=$(field "$remaining" '.[]?.key // empty')
 	if [ -n "$keys" ]; then
 		if ! remaining=$(dvm 0 '[]' "$scope" key ls --json 2>&1); then
 			fail "$step-removed" "could not read issued keys after removal"
@@ -443,8 +432,8 @@ leftovers() {
 		fi
 		keys=$(issued "$remaining" "$prefix")
 	fi
-	if [ -n "$machines$caches$keys" ]; then
-		fail "$step-removed" "still left after removing: machines [$(words "$machines")] caches [$(words "$caches")] keys [$(words "$keys")]"
+	if [ -n "$machines$keys" ]; then
+		fail "$step-removed" "still left after removing: machines [$(words "$machines")] keys [$(words "$keys")]"
 	else
 		pass "$step-removed" "removed what was left in scope $scope"
 	fi
