@@ -508,15 +508,15 @@ type HarnessConfig struct {
 	// parent's. A sandbox is given Env with these over it by name
 	// (EffectiveEnv). nil and empty mean the same: none set.
 	EnvOverrides map[string]string `gorm:"column:env_overrides;type:text;serializer:json" json:"envOverrides,omitempty" doc:"Environment variables a person set. Each wins by name over the bundle's env, and survives a bundle refresh and a plain reset."`
-	// BoundSecrets is not a column: the store counts the config's secret
-	// bindings into it on every read (store.withBoundSecrets), so a client can
-	// tell a harness that runs with no credentials at all from one that has
-	// them without a request per harness.
 	// PersonSet records that a person set the bundle this config reads, which
 	// a later fetch has no caller to ask about (ADR 26-12-14-049 §5): it is
 	// never read from the server's daemon or pulled with its logins, and the
 	// registry is dialed only where a person's address may be.
-	PersonSet    bool      `gorm:"column:person_set;not null;default:false" json:"-"`
+	PersonSet bool `gorm:"column:person_set;not null;default:false" json:"-"`
+	// BoundSecrets is not a column: the store counts the config's secret
+	// bindings into it on every read (store.withBoundSecrets), so a client can
+	// tell a harness that runs with no credentials at all from one that has
+	// them without a request per harness.
 	BoundSecrets int       `gorm:"column:bound_secrets;->;-:migration" json:"boundSecrets" doc:"How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out, until a sign-in made in one is saved."`
 	CreatedAt    time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt    time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`

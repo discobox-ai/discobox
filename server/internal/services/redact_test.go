@@ -55,3 +55,22 @@ func TestANameHoldsNothingATerminalActsOn(t *testing.T) {
 		}
 	}
 }
+
+// Below project_member a harness config is read with the names of its
+// environment variables, the bundle's and a person's, and none of the values.
+func TestAViewerReadsNoHarnessEnvironmentValues(t *testing.T) {
+	config := &model.HarnessConfig{Env: map[string]string{"A": "bundle"}, EnvOverrides: map[string]string{"B": "set by a person"}}
+	for role, hidden := range map[string]bool{model.ProjectRoleView: true, model.ProjectRoleMember: false} {
+		ctx := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: role})
+		got := HarnessConfigFor(ctx, config)
+		if value, ok := got.EnvOverrides["B"]; !ok || (value == "") != hidden {
+			t.Errorf("%s: envOverrides = %v", role, got.EnvOverrides)
+		}
+		if value, ok := got.Env["A"]; !ok || (value == "") != hidden {
+			t.Errorf("%s: env = %v", role, got.Env)
+		}
+	}
+	if config.EnvOverrides["B"] == "" {
+		t.Error("the stored config was changed")
+	}
+}
