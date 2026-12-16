@@ -1093,7 +1093,16 @@ stalled unless the machine or container is then read stopped by a read that
 proves it: a container's (the daemon's), or that of a machine driver whose
 read is the host's own view of the machine (`stoppedReadProves`: libkrun,
 vz, disco-vm's docker and fake). Archil's read of stopped can be a stop
-still stuck, and no other driver is trusted until shown not to be (#2476). It answers 503 typed `operation-stalled`. A refusal, a
+still stuck, and no other driver is trusted until shown not to be (#2476).
+A machine stop the driver reports done is stalled too when the machine then
+reads running or paused (`stopContradicted`, at both stop sites). This
+catches a stop that did nothing because the driver answered that the
+machine is not running, which makes `engine.Stop` return nil. It does not
+catch #2518's case: disco-vm's archil driver answers not running for a
+sandbox whose pause is pending (its `Attach`), and reads pending as stopped
+too. That driver is to be fixed in discobox-ai/vm (asked for on #2518). Until
+then the next start's handover covers it (`machineRecord.PoweredDown`,
+below). It answers 503 typed `operation-stalled`. A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
 a new error shape joins the stalled list on purpose. A verdict that needs a
@@ -1657,6 +1666,24 @@ flowchart LR
     pause its provider made, above. Running and frozen was thawed outside the
     pool (Archil, for a request with its port token): the state poll runs its
     after-thaw steps (`settleFrozen`). Stopped clears the record.
+  - **The pool records a power-down on the sandbox's own request**
+    (`machineRecord.PoweredDown`), a confirmed one only, before the freeze
+    or the stop, and only a start that finishes clears it, or a thaw's
+    after-thaw steps. A stop
+    leaves it, as it does not leave `Frozen`: a freeze that timed out
+    and a stop the driver reported done can both leave the guest in the boot
+    it slept in (#2518). A start that finds such a machine running is its
+    wake all the same, and hands over the wakes as a thaw does, naming the
+    wake the start was made for: the runtime-config document and
+    `autostop/resumed` (`tellThawed`), or `autostop/resumed` once an agent
+    restarted in place answers. Neither records `AgentRunStarted`, since
+    nothing booted or thawed; a machine found paused is resumed, and gets
+    `afterThaw` whole. A use goes through that start too
+    (`answersRunning` and `startUnlessRunning` read the record). The record
+    says what a start owes, never how a machine reads: a paused machine with
+    no freeze recorded is still its provider's pause, which the state poll
+    resumes, and that resume is a start that hands over the wakes due by
+    then (#2585).
   - **Every start thaws it** through the one resume a provider's pause has
     (`resumeLocked`: `engine.Start`, detached). It is then a running machine:
     one that holds what it boots on now gets `afterThaw`, shared with the

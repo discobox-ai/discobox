@@ -161,6 +161,15 @@ func (r *DockerSandboxRuntime) resumeLocked(ctx context.Context, sb *Sandbox, wa
 // The caller holds the sandbox's power lock.
 func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string, wake time.Time) {
 	r.ObserveAgentReachability(sandboxID, time.Now(), AgentRunStarted)
+	r.tellThawed(ctx, sandboxID, wake)
+}
+
+// tellThawed is afterThaw's delivery alone: the runtime-config document, and
+// to the agent the news that it resumed, which sets aside the wakes now due.
+// A start that finds running a machine the pool powered down, with nothing
+// thawed or booted, sends it without afterThaw's AgentRunStarted
+// (machineRecord.PoweredDown): no run of this pool's begins there.
+func (r *sandboxCore) tellThawed(ctx context.Context, sandboxID string, wake time.Time) {
 	ctx = context.WithoutCancel(ctx)
 	if err := logRuntimeConfigFailure(ctx, sandboxID, r.deliverRuntimeConfig(ctx, sandboxID, nil)); err != nil {
 		slog.WarnContext(ctx, "deliver runtime config to a resumed sandbox", "sandboxId", sandboxID, "error", err)

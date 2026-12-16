@@ -36,8 +36,10 @@ the pause, is what makes a paused machine `StatusSuspended` instead of a pause
 its provider made (`StatusPaused`). Every start thaws it with `engine.Start`,
 detached, then runs `afterThaw`, which it shares with the Docker runtime's
 unpause. The state poll settles a frozen machine that something else resumed or
-stopped (`settleFrozen`). See `pool-agent/DESIGN.md`, machine runtime, and ADR
-26-11-21-395.
+stopped (`settleFrozen`). The record's `PoweredDown` field, written before a
+power-down on the sandbox's own request and left by a stop, makes the next
+start hand over the wakes even when it finds the machine running in the boot it
+slept in. See `pool-agent/DESIGN.md`, machine runtime, and ADR 26-11-21-395.
 
 ## Managed skills
 

@@ -149,6 +149,15 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 		return Wake{}, err
 	}
 	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "unconfirmed", wake.Unconfirmed, "wakeAt", wake.At)
+	// Recorded before the driver is asked, so whatever the freeze or the
+	// stop leaves, the next start hands over the wakes (PoweredDown). Not
+	// for a power-down carried out unconfirmed: its agent did not answer,
+	// and has nothing to be handed.
+	if !wake.Unconfirmed {
+		if err := r.markPoweredDown(sandboxID); err != nil {
+			return Wake{}, err
+		}
+	}
 	if reason.Freezes() && !wake.Unconfirmed && r.engine.Driver.Capabilities().Pause {
 		err := r.freezeLocked(ctx, sandboxID)
 		if err == nil {
@@ -162,6 +171,36 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 	}
 	slog.Default().Info("stopped sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
 	return wake, nil
+}
+
+// markPoweredDown records that the pool is powering the sandbox's machine down
+// on its own request (machineRecord.PoweredDown). The caller holds the
+// sandbox's power lock.
+func (r *MachineSandboxRuntime) markPoweredDown(sandboxID string) error {
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoContainer
+	}
+	if record.PoweredDown {
+		return nil
+	}
+	record.PoweredDown = true
+	return r.writeMachineRecord(sandboxID, record)
+}
+
+// clearPoweredDown clears the record that the pool powered the sandbox's
+// machine down on its own request, once a start has handed over its wakes.
+// The caller holds the sandbox's power lock.
+func (r *MachineSandboxRuntime) clearPoweredDown(sandboxID string) error {
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil || !ok || !record.PoweredDown {
+		return err
+	}
+	record.PoweredDown = false
+	return r.writeMachineRecord(sandboxID, record)
 }
 
 // machineFreezeTimeout bounds a freeze, which runs detached from its caller:
@@ -228,7 +267,8 @@ func (r *MachineSandboxRuntime) freezeLocked(ctx context.Context, sandboxID stri
 
 // thawedLocked runs the after-thaw steps of a machine the pool froze that runs
 // again, whoever resumed it (ADR 26-11-21-395 §§4–5, ADR 26-10-16-420 §4,
-// afterThaw), then clears the record of the freeze: a pool agent gone part way
+// afterThaw), then clears the record of the freeze, and of the power-down it
+// handed the wakes of (machineRecord.PoweredDown): a pool agent gone part way
 // runs them again at its next look, and each is safe to run twice. The caller
 // holds the sandbox's power lock.
 func (r *MachineSandboxRuntime) thawedLocked(ctx context.Context, sandboxID string, record *machineRecord, wake time.Time) error {
@@ -236,6 +276,7 @@ func (r *MachineSandboxRuntime) thawedLocked(ctx context.Context, sandboxID stri
 	r.publishSandboxState(ctx, sandboxID, StateRunning)
 	r.afterThaw(ctx, sandboxID, wake)
 	record.Frozen = false
+	record.PoweredDown = false
 	return r.writeMachineRecord(sandboxID, *record)
 }
 
@@ -332,7 +373,7 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 		return false
 	}
 	record, ok, err := r.readMachineRecord(sandboxID)
-	if err != nil || !ok || record.Frozen {
+	if err != nil || !ok || record.Frozen || record.PoweredDown {
 		return false
 	}
 	// A create cut short may have left a machine running by the name that
@@ -363,12 +404,13 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 			return true, nil
 		}
 		// One the pool froze, thawed outside it, is owed its after-thaw
-		// steps, which the start below runs.
+		// steps, which the start below runs, and so is one the pool powered
+		// down that runs in the boot it slept in (PoweredDown).
 		record, _, err := r.readMachineRecord(sandboxID)
 		if err != nil {
 			return false, err
 		}
-		if !record.Frozen {
+		if !record.Frozen && !record.PoweredDown {
 			if current, err := r.placementCurrent(ctx, sandboxID, sb.ID); err != nil || current {
 				return false, err
 			}
@@ -412,6 +454,16 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			slog.WarnContext(ctx, "a sandbox machine's start failed", "sandboxId", sandboxID, "error", err)
 		}
 	}()
+	// Every start that finishes has handed the sandbox its wakes: its boot,
+	// a thaw's after-thaw steps, or the resumed call to an agent restarted
+	// in place. One that fails leaves the record for the next start.
+	defer func() {
+		if err == nil {
+			if clearErr := r.clearPoweredDown(sandboxID); clearErr != nil {
+				slog.WarnContext(ctx, "clear a started sandbox machine's record of its power-down", "sandboxId", sandboxID, "error", clearErr)
+			}
+		}
+	}()
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -448,7 +500,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
 	// Logged before any of it, so a start that then fails says what it did.
-	slog.InfoContext(ctx, "starting sandbox machine", "sandboxId", sandboxID, "status", sb.Status, "frozen", record.Frozen)
+	slog.InfoContext(ctx, "starting sandbox machine", "sandboxId", sandboxID, "status", sb.Status, "frozen", record.Frozen, "poweredDown", record.PoweredDown)
 	// One the pool froze that runs again was thawed outside it, and is owed
 	// its after-thaw steps; one stopped since is no longer frozen. One still
 	// frozen is resumed below, as one its provider paused is.
@@ -516,27 +568,42 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 					slog.WarnContext(ctx, "settle a sandbox's imported tree placed in its machine", "sandboxId", sandboxID, "error", err)
 				}
 			}
-			if err == nil && resumed {
-				// The pool's own freeze is thawed with the after-thaw steps
-				// (afterThaw); a provider's pause gets its document alone.
-				if record.Frozen {
-					return r.thawedLocked(ctx, sandboxID, &record, wake)
-				}
+			if err != nil {
+				return err
+			}
+			// The pool's own freeze is thawed with the after-thaw steps
+			// (afterThaw), and so is a paused machine the pool powered
+			// down, whose freeze the pool did not record. One it powered
+			// down that this start finds running was left in the boot it
+			// slept in by its freeze or its stop, and this start is its
+			// wake (PoweredDown): it is told it resumed, but no run of this
+			// pool's begins, so it is not recorded as one (tellThawed). A
+			// provider's pause gets its document alone.
+			switch {
+			case resumed && (record.Frozen || record.PoweredDown):
+				return r.thawedLocked(ctx, sandboxID, &record, wake)
+			case record.PoweredDown:
+				r.tellThawed(ctx, sandboxID, wake)
+			case resumed:
 				r.deliverAfterResume(ctx, sandboxID)
 			}
-			return err
+			return nil
 		}
 		// Placed onto what moved, a frozen machine is no longer frozen: its
 		// agent is restarted onto the placement in place (ADR 26-11-23-458
 		// §4), and told it resumed once it answers, which hands over the
-		// wakes due as the thaw would have. On §6's path the machine is
-		// restarted instead, and its boot hands them over.
+		// wakes due as the thaw would have. So is one the pool powered down
+		// that runs in the boot it slept in (PoweredDown). On §6's path the
+		// machine is restarted instead, and its boot hands them over.
 		if record.Frozen {
-			thawed = true
 			record.Frozen = false
 			if err := r.writeMachineRecord(sandboxID, record); err != nil {
 				return err
 			}
+			thawed = true
+		}
+		if record.PoweredDown {
+			thawed = true
 		}
 		if record.Started {
 			slog.InfoContext(ctx, "placing what a running sandbox machine boots on, which its start did not finish", "sandboxId", sandboxID)
@@ -626,6 +693,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 				return fail(outcomeUnknown(err))
 			}
 			after = restartedForced
+		} else if err := r.stopContradicted(ctx, sandboxID, inst); err != nil {
+			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
 		}
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
@@ -835,6 +904,28 @@ func (r *MachineSandboxRuntime) stopConfirmed(ctx context.Context, inst machine.
 	return ctx.Err() == nil && stoppedReadProves(r.engine.Driver.Name()) && r.engine.State(ctx, inst) == engine.Stopped
 }
 
+// stopContradicted reads the state of a machine whose driver's stop returned
+// no error, at both stop sites (stopMachine and the in-place restart in
+// startLocked), and returns an error whose outcome is unknown when the machine
+// reads running or paused. engine.Stop returns nil without stopping anything
+// when the driver answers that the machine is not running, as archil answered
+// for a sandbox whose pause was still pending (#2518), and recorded stopped,
+// such a machine would read as one its next start boots. A read that fails
+// says nothing against the driver, and the stop stands. On archil, which reads
+// a pending sandbox as stopped, this catches only a machine that runs again
+// already; the next start's handover (machineRecord.PoweredDown) covers the
+// rest.
+func (r *MachineSandboxRuntime) stopContradicted(ctx context.Context, sandboxID string, inst machine.Instance) error {
+	stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStateReadTimeout)
+	state := r.engine.State(stateCtx, inst)
+	cancel()
+	if state != engine.Running && state != engine.Paused {
+		return nil
+	}
+	slog.WarnContext(ctx, "a sandbox machine's stop reported success, but the machine is not stopped", "sandboxId", sandboxID, "state", state)
+	return outcomeUnknown(fmt.Errorf("stop sandbox %s's machine: the driver reported it stopped, but it reads %s", sandboxID, state))
+}
+
 // stoppedReadProves reports whether a driver's read of stopped proves a
 // machine whose stop failed is off (ADR 26-12-12-853 §1). Only the drivers
 // whose read is the host's own view of the machine's process or container do:
@@ -875,6 +966,11 @@ func (r *MachineSandboxRuntime) stopMachine(ctx context.Context, sandboxID strin
 			// when it gave up, which may yet be off: the stop's outcome
 			// is not known (ADR 26-12-12-853 §1).
 			return outcomeUnknown(err)
+		}
+		if err == nil {
+			if err := r.stopContradicted(ctx, sandboxID, inst); err != nil {
+				return err
+			}
 		}
 	}
 	record, ok, err := r.readMachineRecord(sandboxID)
