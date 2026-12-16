@@ -67,6 +67,10 @@ type Image struct {
 	RelaunchCommand []string `json:"relaunchCommand,omitempty"`
 	Files           []File   `json:"files,omitempty"`
 	Secrets         []Secret `json:"secrets,omitempty"`
+	// Providers are the credential providers the harness signs in to (ADR
+	// 26-12-15-359 §1): what a client outside any box signs in with, and
+	// where each login may be sent. Never sent to a pool.
+	Providers []Provider `json:"providers,omitempty"`
 	// EgressHosts are the destinations the harness needs to work at all — its
 	// model API, chiefly — in the egress allow-entry form ("api.anthropic.com",
 	// "*.example.com"). They join the harness level's allow list of every

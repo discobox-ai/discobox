@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 )
 
 // Presentation is how a harness is shown to a person choosing one: what a
@@ -52,10 +50,10 @@ var accentColorPattern = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 // format. Named for what it validates: it is promoted onto every type that
 // embeds a Presentation, and is no validation of the rest of it.
 func (p Presentation) ValidatePresentation() error {
-	if err := harnesscapture.ValidatePlainText(p.Description, MaxDescriptionLength); err != nil {
+	if err := ValidatePlainText(p.Description, MaxDescriptionLength); err != nil {
 		return fmt.Errorf("description: %w", err)
 	}
-	if err := harnesscapture.ValidatePlainText(p.Vendor, MaxVendorLength); err != nil {
+	if err := ValidatePlainText(p.Vendor, MaxVendorLength); err != nil {
 		return fmt.Errorf("vendor: %w", err)
 	}
 	if p.Icon != "" {
@@ -67,7 +65,7 @@ func (p Presentation) ValidatePresentation() error {
 		return fmt.Errorf("accentColor %q must be a six-digit hex color such as #D97757", p.AccentColor)
 	}
 	if p.Homepage != "" {
-		if err := harnesscapture.ValidatePublicURL(p.Homepage); err != nil {
+		if err := ValidatePublicURL(p.Homepage); err != nil {
 			return fmt.Errorf("homepage: %w", err)
 		}
 	}

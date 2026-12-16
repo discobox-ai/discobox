@@ -515,15 +515,15 @@ func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skipped
 		// out of Files (ADR 26-11-04-028 §6): a built-in from before it is
 		// re-snapshotted on the first pass, against the bundle it is on, so
 		// none is left waiting on a bundle that may not move for a while. The
-		// presentation and the providers' sign-in (ADR 26-11-19-641 §4) are
-		// the same case: a built-in's bundle declared its description before
-		// any server kept it.
+		// presentation (ADR 26-11-19-641 §4) and the providers (ADR
+		// 26-12-15-359 §1) are the same case: a built-in's bundle declared
+		// them before any server kept them.
 		// Refresh stale hook snapshots when declarations or canonical names differ.
 		if existing != nil && existing.FileOverrides != nil &&
 			existing.Bundle == bundle && existing.BundleDigest == metadata.BundleDigest &&
 			existing.ManifestDigest == manifestDigest(metadata) &&
 			sameSecretDeclarations(existing.Secrets, declaredSecrets(metadata.Harness)) &&
-			samePresentationAndSaveBack(existing, metadata.Harness) &&
+			sameClientDeclarations(existing, metadata.Harness) &&
 			sameHookEvents(existing.HookEvents, declaredHookEvents(metadata.Harness)) {
 			continue
 		}
@@ -896,6 +896,7 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	}
 	config.SaveBack = image.SaveBack
 	config.Presentation = image.Presentation
+	config.Providers = image.Providers
 	config.RunCommand, config.RelaunchCommand = conventionCommands(config.Slug, *image)
 	config.Files = bundleFiles(inspected)
 	config.Secrets = declaredSecrets(image)
@@ -1110,20 +1111,25 @@ func sameSecretDeclarations(a, b []model.HarnessConfigSecret) bool {
 	})
 }
 
-// samePresentationAndSaveBack reports whether config already holds what
-// image declares for a client to show and sign in with. Save-back compares
-// as its JSON, the form it is stored in, so a sign-in a server before it
-// decoded away reads as a difference.
-func samePresentationAndSaveBack(config *model.HarnessConfig, image *harness.Image) bool {
+// sameClientDeclarations reports whether config already holds what image
+// declares for a client to show and sign in with, and its save-back. Save-back
+// and providers compare as their JSON, the form they are stored in, so a
+// field a server before it decoded away reads as a difference.
+func sameClientDeclarations(config *model.HarnessConfig, image *harness.Image) bool {
 	if image == nil {
 		image = &harness.Image{}
 	}
 	if config.Presentation != image.Presentation {
 		return false
 	}
-	stored, storedErr := json.Marshal(config.SaveBack)
-	declared, declaredErr := json.Marshal(image.SaveBack)
-	return storedErr == nil && declaredErr == nil && bytes.Equal(stored, declared)
+	for _, pair := range [][2]any{{config.SaveBack, image.SaveBack}, {config.Providers, image.Providers}} {
+		stored, storedErr := json.Marshal(pair[0])
+		declared, declaredErr := json.Marshal(pair[1])
+		if storedErr != nil || declaredErr != nil || !bytes.Equal(stored, declared) {
+			return false
+		}
+	}
+	return true
 }
 
 // rejectionScope carries a harness secret's rejection scope onto the config,

@@ -10,12 +10,11 @@ a box on one with no login saved starts it signed out, the person signs in
 there, and that box's save-back offers the login and settings as a harness
 change to save for every box on the harness config.
 
-## Presentation and sign-in
+## Presentation
 
 The `harness` object declares how a client shows it (`Presentation`:
 `description`, `vendor`, `icon`, `accentColor`, `homepage`) beside its
-`name`, and each save-back provider may declare `signIn`, how a client
-outside a box starts its login (ADR 26-11-19-641). A layer overrides each
+`name`. A layer overrides each
 presentation field it declares, and one naming a different harness `id`
 from a layer beneath that named one starts the presentation afresh, so a bundle built from another harness's
 never shows that harness's vendor or mark. All of it is bundle data, validated for
@@ -29,9 +28,46 @@ vendors' marks, unmodified but for a uniform scale into the view box:
 Claude Code's and Copilot's from Simple Icons (CC0 path data), Codex's the
 OpenAI Blossom from OpenAI's brand kit (`cdn.openai.com/brand`), drawn in
 the client's text color with no accent, as OpenAI's guidelines want it in
-black or white. The other harnesses declare no icon. Claude Code, Codex and
-Copilot declare sign-in, on the provider their CLI's own login fills; every
-other provider's login is made in a box.
+black or white. The other harnesses declare no icon.
+
+## Providers
+
+`harness.providers` (`Provider`, ADR 26-12-15-359 §1) lists the credential
+providers a harness signs in to: the variable each login is delivered at, its
+types (`token`, `oauth`), `routes` (with `typeRoutes`) or `manualRoutes`,
+`multipleAccounts`, and an optional `signIn`. A `manualRoutes` entry has no
+fixed destination and takes no sign-in.
+
+`signIn` (`SignIn`) is how a client outside any box signs in: one of three
+fixed protocols (`pkce-paste`, `device-code`, `codex-device-code`) with its
+endpoints, client ID and scopes, the `encoding` of its code exchange and
+renewals (`json` or `form`), and `claims`, values the CLI needs beside the
+token, each read from the token response, a JWT in it, or a `GET` of a
+declared URL with the access token, by a path of keys. The claim named
+`subscriptionType` is the login's plan. `Validate` checks format
+only: bounded text, the fields a flow and a claim source use and no others,
+and absolute HTTPS URLs without user information or a fragment
+(`ValidatePublicURL`). Approving a destination is the client's trust policy,
+never the bundle's.
+
+Until `saveBack` is removed, a bundle declaring both lists declares the same
+providers in each, agreeing on variable, types, accounts and routes, and an
+entry save-back renews by `oauth` has a `signIn` naming the same client ID,
+token URL and encoding (`providersAgreeWithSaveBack`): both name one grant,
+whose renewal is save-back's `oauth` until it is removed and the declaration's
+after, and a mismatched encoding can spend a rotating refresh token. Save-back carries no `signIn`; a
+bundle's older one is not read. `harness.secrets` stays the only source of
+`oneOfGroup` and `delivery`, and a variable in both lists has the same routes
+in each. A layer that declares providers replaces the list, as it does
+save-back.
+
+The built-ins declare their save-back providers here. Sign-in is on the
+entries whose login a client can run: Claude Code's, omp's and pi's
+`anthropic` (`pkce-paste`); Codex's `openai`, omp's `openai-codex` and
+opencode's `openai` (`codex-device-code`, with the account ID and plan read
+from the id_token); and Copilot's `github` and the xAI OAuth entries of omp,
+opencode and pi (`device-code`). Every other provider's login is made in a
+box, or bound as a key.
 
 ## Saving local configuration
 

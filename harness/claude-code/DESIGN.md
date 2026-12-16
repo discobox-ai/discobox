@@ -102,6 +102,14 @@ so Claude Code never tries to rotate a sentinel.
   dead login, and an API key refused there is as stranded
   ([ADR 26-12-01-379](../../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
 
+`harness.providers` declares both providers. `anthropic` carries the
+`signIn` a client outside a box runs (ADR 26-12-15-359 §1): `pkce-paste` at
+claude.ai with Claude Code's client and scopes, `json` encoding. It declares
+no `subscriptionType` claim: the plan `.credentials.json` records (`max`,
+`pro`) is Claude Code's own mapping of what its OAuth profile reports, not a
+value at a path a claim can name. A credential bound with no recorded plan
+is written with its scopes alone (see the launcher, below).
+
 ## Launcher and save-back
 
 - The launcher runs `claude-code-capture init`. It merges onboarding, the

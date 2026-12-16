@@ -121,6 +121,11 @@ something is connected. See
 ChatGPT's browser sign-in calls back to 1455 and DigitalOcean's to 1456;
 ChatGPT also has a headless sign-in, and the rest connect with a key.
 
+`harness.providers` declares the same providers as save-back. Two carry the
+`signIn` a client outside a box runs (ADR 26-12-15-359 §1): `openai`
+(`codex-device-code`, as Codex's) and `xai` (`device-code`, with the client
+and scopes pi's xAI login uses).
+
 - **Every opencode command runs `--standalone`**: the launcher and the
   credentials helper. Without it opencode talks to a per-user background
   service, which outlives the terminal that started it and would run the hook

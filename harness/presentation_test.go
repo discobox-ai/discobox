@@ -2,12 +2,11 @@ package harness
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 )
 
 func TestIconPathAcceptsPathDataAlone(t *testing.T) {
@@ -111,16 +110,20 @@ func TestLayersMergePresentationFieldByField(t *testing.T) {
 	}
 }
 
-// Every built-in bundle's manifest declares a presentation and sign-in that
-// pass the validation a server applies when it registers the bundle, and the
-// three harnesses with a sign-in a client can start declare it.
+// Every built-in bundle's manifest declares a presentation and providers
+// that pass the validation a server applies when it registers the bundle,
+// every save-back provider among them, and exactly the sign-ins ADR
+// 26-12-15-359 §1 names, by flow kind.
 func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
-	signIns := map[string]struct{ provider, kind string }{
-		"claude-code": {"anthropic", harnesscapture.SignInPKCEPaste},
-		"codex-cli":   {"openai", harnesscapture.SignInCodexDeviceCode},
-		"copilot":     {"github", harnesscapture.SignInDeviceCode},
+	signIns := map[string]map[string]string{
+		"claude-code": {"anthropic": SignInPKCEPaste},
+		"codex-cli":   {"openai": SignInCodexDeviceCode},
+		"copilot":     {"github": SignInDeviceCode},
+		"omp":         {"anthropic": SignInPKCEPaste, "openai-codex": SignInCodexDeviceCode, "xai-oauth": SignInDeviceCode},
+		"opencode":    {"openai": SignInCodexDeviceCode, "xai": SignInDeviceCode},
+		"pi":          {"anthropic": SignInPKCEPaste, "xai": SignInDeviceCode},
 	}
-	for _, folder := range []string{"claude-code", "codex-cli", "copilot", "opencode", "omp", "pi"} {
+	for folder, want := range signIns {
 		raw, err := os.ReadFile(filepath.Join(folder, "image.json"))
 		if err != nil {
 			t.Fatal(err)
@@ -135,18 +138,20 @@ func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
 		if m.Harness.Description == "" || m.Harness.Homepage == "" {
 			t.Errorf("%s declares no description or homepage", folder)
 		}
-		want, ok := signIns[folder]
-		for _, p := range m.Harness.SaveBack.Providers {
-			if p.SignIn == nil {
-				continue
-			}
-			if !ok || p.ID != want.provider || p.SignIn.Flow.Kind != want.kind {
-				t.Errorf("%s provider %s declares sign-in %s", folder, p.ID, p.SignIn.Flow.Kind)
-			}
-			ok = false
+		if len(m.Harness.Providers) == 0 || len(m.Harness.Providers) != len(m.Harness.SaveBack.Providers) {
+			t.Errorf("%s declares %d providers for %d save-back providers", folder, len(m.Harness.Providers), len(m.Harness.SaveBack.Providers))
 		}
-		if ok {
-			t.Errorf("%s declares no sign-in on %s", folder, want.provider)
+		got := map[string]string{}
+		for _, p := range m.Harness.Providers {
+			if p.SignIn != nil {
+				got[p.ID] = p.SignIn.Flow.Kind
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%s sign-ins = %v, want %v", folder, got, want)
+		}
+		if strings.Contains(string(raw), `"saveBack"`) && strings.Count(string(raw), `"signIn"`) != len(want) {
+			t.Errorf("%s still declares a sign-in on save-back", folder)
 		}
 	}
 }

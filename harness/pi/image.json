@@ -17,6 +17,410 @@
         "content": "// Discobox's hooks for pi, installed with the image. Removing this file stops them.\nexport { default } from \"/usr/local/libexec/discobox/pi-hook-extension.js\";\n"
       }
     ],
+    "providers": [
+      {
+        "id": "anthropic",
+        "envName": "PI_ANTHROPIC_CREDENTIAL",
+        "types": [
+          "token",
+          "oauth"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.anthropic.com"
+            ]
+          }
+        ],
+        "signIn": {
+          "account": "Claude",
+          "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+          "tokenUrl": "https://console.anthropic.com/v1/oauth/token",
+          "encoding": "json",
+          "scopes": [
+            "org:create_api_key",
+            "user:profile",
+            "user:inference",
+            "user:sessions:claude_code",
+            "user:mcp_servers",
+            "user:file_upload"
+          ],
+          "flow": {
+            "kind": "pkce-paste",
+            "authorizeUrl": "https://claude.ai/oauth/authorize",
+            "redirectUri": "https://platform.claude.com/oauth/code/callback"
+          }
+        }
+      },
+      {
+        "id": "openai",
+        "envName": "PI_OPENAI_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.openai.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "google",
+        "envName": "PI_GOOGLE_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "generativelanguage.googleapis.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "google-vertex",
+        "envName": "PI_GOOGLE_VERTEX_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
+      },
+      {
+        "id": "groq",
+        "envName": "PI_GROQ_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.groq.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "mistral",
+        "envName": "PI_MISTRAL_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.mistral.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "openrouter",
+        "envName": "PI_OPENROUTER_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "openrouter.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "xai",
+        "envName": "PI_XAI_CREDENTIAL",
+        "types": [
+          "token",
+          "oauth"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.x.ai"
+            ]
+          }
+        ],
+        "signIn": {
+          "account": "xAI",
+          "clientId": "b1a00492-073a-47ea-816f-4c329264a828",
+          "tokenUrl": "https://auth.x.ai/oauth2/token",
+          "encoding": "form",
+          "scopes": [
+            "openid",
+            "profile",
+            "email",
+            "offline_access",
+            "grok-cli:access",
+            "api:access"
+          ],
+          "flow": {
+            "kind": "device-code",
+            "deviceAuthorizationUrl": "https://auth.x.ai/oauth2/device/code"
+          }
+        }
+      },
+      {
+        "id": "github-copilot",
+        "envName": "PI_GITHUB_COPILOT_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.github.com"
+            ],
+            "methods": [
+              "GET"
+            ],
+            "paths": [
+              "/copilot_internal/v2/token"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "deepseek",
+        "envName": "PI_DEEPSEEK_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.deepseek.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cerebras",
+        "envName": "PI_CEREBRAS_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.cerebras.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "zai",
+        "envName": "PI_ZAI_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.z.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "kimi-coding",
+        "envName": "PI_KIMI_CODING_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.kimi.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "minimax",
+        "envName": "PI_MINIMAX_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.minimax.io"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "huggingface",
+        "envName": "PI_HUGGINGFACE_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "router.huggingface.co"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "azure",
+        "envName": "PI_AZURE_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
+      },
+      {
+        "id": "amazon-bedrock",
+        "envName": "PI_AMAZON_BEDROCK_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
+      },
+      {
+        "id": "google-gemini-cli",
+        "envName": "PI_GOOGLE_GEMINI_CLI_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "cloudcode-pa.googleapis.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "google-antigravity",
+        "envName": "PI_GOOGLE_ANTIGRAVITY_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "daily-cloudcode-pa.googleapis.com",
+              "daily-cloudcode-pa.sandbox.googleapis.com",
+              "cloudcode-pa.googleapis.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "openai-codex",
+        "envName": "PI_OPENAI_CODEX_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "chatgpt.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "xai-oauth",
+        "envName": "PI_XAI_OAUTH_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.x.ai",
+              "cli-chat-proxy.grok.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "alibaba",
+        "envName": "PI_ALIBABA_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
+      },
+      {
+        "id": "togetherai",
+        "envName": "PI_TOGETHERAI_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.together.xyz"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "fireworks-ai",
+        "envName": "PI_FIREWORKS_AI_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.fireworks.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "perplexity",
+        "envName": "PI_PERPLEXITY_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.perplexity.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "cohere",
+        "envName": "PI_COHERE_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.cohere.ai"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "opencode",
+        "envName": "PI_OPENCODE_CREDENTIAL",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "opencode.ai"
+            ]
+          }
+        ]
+      }
+    ],
     "saveBack": {
       "version": 1,
       "watch": [

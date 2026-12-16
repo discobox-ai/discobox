@@ -154,8 +154,7 @@ true of it, and true *by rule* rather than by slug:
   whenever the resolved reference, its digest or the composed manifest's
   changes, or what is stored differs from what the bundle declares in a
   field an older server dropped (secret declarations, presentation,
-  providers' sign-in: `sameSecretDeclarations`,
-  `samePresentationAndSaveBack`), which is how a dev rebuild (`DISCOBOX_HARNESS_<SLUG>_BUNDLE` →
+  providers: `sameSecretDeclarations`, `sameClientDeclarations`), which is how a dev rebuild (`DISCOBOX_HARNESS_<SLUG>_BUNDLE` →
   `.env` → server restart, or a build-mode save) reaches a running server.
   `NewService` receives the resolved `harnessdefs.References` from server
   configuration; an explicitly selected release manifest replaces the
@@ -293,15 +292,17 @@ This is why the OAuth path uses `/login` rather than `claude setup-token`: only
 `/login` yields a rotating refresh token; `setup-token` mints a single
 long-lived token with nothing to refresh.
 
-## Presentation and sign-in
+## Presentation and providers
 
 A config carries what a client needs to show its harness and start its
 login, so a picker draws from the config list alone, keyed by nothing but
 what the list says (ADR 26-11-19-641). `Presentation` (description, vendor,
 icon, accent color, homepage) is `harness.Presentation`, embedded in the
-model as columns of its own and inline in the API's config; sign-in is
-`signIn` on each save-back provider, inside `SaveBack`. Both are the
-bundle's: every snapshot writer replaces them, clearing what the new
+model as columns of its own and inline in the API's config. `Providers` is
+the bundle's `harness.providers` (ADR 26-12-15-359 §1), each with its
+`signIn`, in a column of its own and read-only in the API. A sandbox and its
+pool are never given it: `ResolvedHarnessConfig` has no field for it. Both are
+the bundle's: every snapshot writer replaces them, clearing what the new
 bundle omits, and a child follows its parent's through `InheritBundle`
 while keeping its own name. Format is checked when the manifest is
 validated (`harness.ImageMetadata.ValidateFor`), so invalid metadata

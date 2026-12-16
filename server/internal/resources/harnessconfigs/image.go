@@ -469,6 +469,11 @@ func validateImageMetadata(metadata harness.ImageMetadata, source string) error 
 			return fmt.Errorf("%s label usage: %w", harness.ImageLabel, err)
 		}
 	}
+	for _, provider := range h.Providers {
+		if err := services.RefuseRuntimeEnvVar(provider.EnvName); err != nil {
+			return fmt.Errorf("%s provider %q: %w", source, provider.ID, err)
+		}
+	}
 	seen := map[string]struct{}{}
 	for _, secret := range h.Secrets {
 		name := strings.TrimSpace(secret.Name)

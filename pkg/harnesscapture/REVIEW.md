@@ -17,7 +17,6 @@
   box's save-back into the pool API's type (`poolruntime.Create`), whose
   schema refuses a field it does not know, in every pool agent already
   released. Either add the field to `pool-agent/api/openapi/pool.yaml` and
-  keep it from pools that predate it, or leave it out of what the pool is
-  sent, as `WithoutSignIn` does for a provider's sign-in. A field missed
-  here fails every box create on the harness that declares it (#1458's
-  first draft did, for `signIn`).
+  keep it from pools that predate it, or declare it outside `Definition`,
+  as `harness.providers` is. A field missed here fails every box create on
+  the harness that declares it (#1458's first draft did, for `signIn`).

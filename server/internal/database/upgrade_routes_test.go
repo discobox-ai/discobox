@@ -106,7 +106,8 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		`UPDATE secret_requests SET routes = '[{"host":"api.github.com"},{"host":"uploads.github.com"}]' WHERE id = 'req-1'`,
 		`UPDATE secret_binding_events SET binding = '{"id":"bind-1","projectId":"project-1","secretId":"sec-legacy","targetKind":"sandbox","targetId":"sbx-1","use":true,"delegate":false,"envVar":"GH_TOKEN","routes":[{"host":"api.github.com"}],"createdAt":"2026-10-01T00:00:00Z","updatedAt":"2026-10-01T00:00:00Z"}' WHERE id = 'bev-1'`,
 		`UPDATE harness_configs SET secrets = '[{"name":"COPILOT_GITHUB_TOKEN","required":true,"routes":[{"host":"githubcopilot.com"},{"host":"githubcopilot.com","path":"/mcp","blocked":true}],"rejectionScope":[{"host":"api.githubcopilot.com"}]}]',
-			save_back = '{"version":1,"watch":null,"exportCommand":null,"handoffCommand":null,"providers":[{"id":"github","envName":"COPILOT_GITHUB_TOKEN","types":["token"],"host":"github.com","routes":[{"host":"githubcopilot.com"},{"host":"github.com","blocked":true}]}],"settings":null}' WHERE id = 'hc-1'`,
+			save_back = '{"version":1,"watch":null,"exportCommand":null,"handoffCommand":null,"providers":[{"id":"github","envName":"COPILOT_GITHUB_TOKEN","types":["token"],"host":"github.com","routes":[{"host":"githubcopilot.com"},{"host":"github.com","blocked":true}]}],"settings":null}',
+			providers = '[{"id":"github","envName":"COPILOT_GITHUB_TOKEN","types":["token","oauth"],"routes":[{"host":"githubcopilot.com"},{"host":"github.com","blocked":true}],"typeRoutes":{"oauth":[{"host":"githubcopilot.com"},{"host":"github.com","blocked":true}]}}]' WHERE id = 'hc-1'`,
 	} {
 		if err := write.Exec(stmt).Error; err != nil {
 			t.Fatalf("seed: %v", err)
@@ -193,6 +194,9 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		if config.SaveBack == nil || len(config.SaveBack.Providers) != 1 || !reflect.DeepEqual(config.SaveBack.Providers[0].Routes, saved) ||
 			config.SaveBack.Providers[0].Host != "github.com" {
 			t.Fatalf("run %d: save-back = %+v, want its providers' routes converted", run, config.SaveBack)
+		}
+		if len(config.Providers) != 1 || !reflect.DeepEqual(config.Providers[0].Routes, saved) || !reflect.DeepEqual(config.Providers[0].TypeRoutes["oauth"], saved) {
+			t.Fatalf("run %d: providers = %+v, want their routes and type routes converted", run, config.Providers)
 		}
 
 		var marks []string

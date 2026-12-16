@@ -60,6 +60,12 @@ browser sign-in (ChatGPT 1455, Anthropic 54545, Gemini CLI 8085, Antigravity
 51121, OpenRouter 54549) also takes the redirect URL pasted back, which is the
 way when its port is taken on the user's machine.
 
+`harness.providers` declares the same providers as save-back. Three carry
+the `signIn` a client outside a box runs (ADR 26-12-15-359 §1): `anthropic`
+(`pkce-paste`, with pi's scopes), `openai-codex` (`codex-device-code`, as
+Codex's) and `xai-oauth` (`device-code`, with the client and scopes pi's xAI
+login uses).
+
 - **Credentials live in SQLite** (`~/.omp/agent/agent.db`), and omp moves them
   with `omp auth export` and `omp auth import`: `{version: 1, credentials:
   [{provider, credential}]}`, where a credential is `{type: api_key, key}` or

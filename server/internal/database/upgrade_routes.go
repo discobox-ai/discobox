@@ -335,11 +335,12 @@ var routeTables = []routeTable{
 		{column: "replaced", places: bindingRoutes},
 	}},
 	// The credentials a harness image declares, each with its routes, and the
-	// save-back providers a harness bundle declares, each with its routes and
-	// its routes by credential type.
+	// providers a harness bundle declares, in harness.providers and in
+	// save-back, each with its routes and its routes by credential type.
 	{table: "harness_configs", columns: []routeColumn{
 		{column: "secrets", places: routeObjects},
 		{column: "save_back", places: []routePlace{{path: []string{"providers"}}, {path: []string{"providers", "typeRoutes", "*"}}}},
+		{column: "providers", places: []routePlace{{path: []string{}}, {path: []string{"typeRoutes", "*"}}}},
 	}},
 }
 
