@@ -128,15 +128,19 @@
   makes shifts every queue by one. Why: at vm 4035d8f `Engine.State` moved
   from `Attach` to the new `Driver.State`, and two tests failed until
   `State` was wrapped too.
-- When the disco-vm pin moves, check what each linked driver's
-  `machine.Process.Close` error means, until disco-vm defines it (the
-  issue to file on #2068: https://github.com/discobox-ai/discobox/issues/2068#issuecomment-7540032867).
-  At `cbde564` archil's is the kill API's answer, while boxd's and the guest
-  agent's close the client's stream and say nothing of the guest. The
-  console never reports a command as ended (128+n) on the strength of a kill
-  that failed, and once disco-vm defines the contract this check goes.
-  Why: otherwise a root command left running on the pool host is reported as
-  stopped.
+- When the disco-vm pin moves, check how each linked driver's
+  `machine.Process.Wait` reports a process `Close` killed: as a stream error,
+  or as an exit code with no error (the guest agent's -1 for a process a
+  signal ended, which races the stream's close since b564aa3). `guestProcess`
+  reads both as the kill's ending; a driver that reports it another way, or
+  a non-negative code for it, reaches the console as the command's own exit.
+  Why: the pin's move to b564aa3 (aa79e6508) made the guest agent's `Close`
+  wait for the kill's answer, ahead of the exit frame, and the check this note
+  replaced (what `Close`'s error means) did not catch it, so the console
+  reported -1 for an interrupted command (#2533).
+- Never report a pool console command as ended (128+n) on the strength of a
+  kill that failed: report the error. Why: otherwise a root command left
+  running on the pool host is reported as stopped.
 - Map a disco-vm sentinel in `unreachable` only when a call that goes
   through `notReachable` can return it. `machine.ErrUnreachable` is a guest
   operation's, which `engine.Start` retries itself and this package keeps
