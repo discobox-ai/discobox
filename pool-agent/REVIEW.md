@@ -414,7 +414,9 @@ sandbox again at once (ADR 26-10-16-420 §4).
   start that changed nothing would then disarm it for good on a box whose
   agent is dead, and a person's `discobox start` on a stuck box, a wake's
   start, or a start refused for repair are exactly the ones such a box gets
-  (#2254). Made once, in review.
+  (#2254). Made once, in review, and again in #2518's review: a start that
+  finds running a machine the pool powered down hands over the wakes with
+  `tellThawed`, never `afterThaw`.
 - Every other transition this pool publishes or observes records
   `AgentStateObserved`, never `AgentRunStarted`. Why: a pool agent's first
   state poll sees every box as a change, and a box whose agent died before
@@ -1049,9 +1051,11 @@ is #2285 again.
 - **Both stop sites classify a failed driver stop the same way**
   (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
   how one reads or marks a failed stop is made at the other in the same
-  change. Why: the in-place restart's stop was left unmarked once, and its
+  change, and so does a stop the driver reports done (`stopContradicted`).
+  Why: the in-place restart's stop was left unmarked once, and its
   failure on archil (`did not stop within … may still be running`, no
-  sentinel) settled a create `failed`, which is #2441's case.
+  sentinel) settled a create `failed`, which is #2441's case. #2518's review
+  found the same gap for a stop reported done.
 - **A driver's errors are read in one place, `sandboxruntime.DriverUnanswered`**,
   which the server's `providers/discovm.unreachable` calls too: a remote
   driver or transport is added there, and each caller keeps only its own

@@ -1552,6 +1552,15 @@ type agentDriver struct {
 	// stateUnknown has every power-state read fail, as a provider that
 	// cannot be asked does.
 	stateUnknown atomic.Bool
+	// pausePending has every pause time out and leave the machine pending,
+	// as archil left a sandbox whose pause did not finish (#2518): until
+	// pending is cleared, its state reads stopped (archil folds pending into
+	// stopped), or running with pendingReadsRunning, and an attach answers
+	// that it is not running, so engine.Stop returns without stopping it.
+	// The machine and its agent run on throughout.
+	pausePending        atomic.Bool
+	pending             atomic.Bool
+	pendingReadsRunning atomic.Bool
 	// resumeLost has a resume of a paused machine end with the machine
 	// stopped, as a host restart or a provider that expired the pause, or
 	// the engine stopping a resume it could not finish, leaves it.
@@ -1756,6 +1765,9 @@ func (m *agentMachine) agentCheck() string {
 }
 
 func (d *agentDriver) Attach(ctx context.Context, inst machine.Instance) (machine.Machine, error) {
+	if d.pending.Load() {
+		return nil, fmt.Errorf("attach %s: pending: %w", inst.Name, machine.ErrNotRunning)
+	}
 	m, err := d.Driver.Attach(ctx, inst)
 	if err != nil {
 		return nil, err
@@ -1905,6 +1917,10 @@ func (m *agentMachine) CopyTo(ctx context.Context, dst string, tree io.Reader) e
 }
 
 func (m *agentMachine) Pause(ctx context.Context) error {
+	if m.driver.pausePending.Load() {
+		m.driver.pending.Store(true)
+		return fmt.Errorf("pause %s: still pending: %w", m.inst.Name, context.DeadlineExceeded)
+	}
 	if m.driver.pauseRefused.Load() {
 		return fmt.Errorf("pause %s: refused: %w", m.inst.Name, machine.ErrUnavailable)
 	}
@@ -1924,6 +1940,12 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 	if d.stateHangs.Load() {
 		<-ctx.Done()
 		return "", ctx.Err()
+	}
+	if d.pending.Load() {
+		if d.pendingReadsRunning.Load() {
+			return machine.StateRunning, nil
+		}
+		return machine.StateStopped, nil
 	}
 	return d.Driver.State(ctx, inst)
 }

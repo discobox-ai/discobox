@@ -264,6 +264,8 @@ func TestMachinePowerDownFinishesWithoutItsAgent(t *testing.T) {
 			}
 			requireStatus(t, runtime, sandboxID, StatusStopped, string(reason))
 			requireFrozenRecord(t, runtime, sandboxID, false, string(reason))
+			// Its agent did not answer, so its next start owes it nothing.
+			requirePoweredDownRecord(t, runtime, sandboxID, false, string(reason))
 		})
 	}
 }
