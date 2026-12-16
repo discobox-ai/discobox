@@ -1,9 +1,11 @@
 # 26-12-15-675 — An instance names the queue its events go to, and a pop reads one queue
 
-- **Status**: Proposed (amends [26-10-31-073](26-10-31-073-a-box-runs-the-monitors-its-agent-enables-and-queues-their-events-until-it-pops-them.md)
+- **Status**: Accepted (amends [26-10-31-073](26-10-31-073-a-box-runs-the-monitors-its-agent-enables-and-queues-their-events-until-it-pops-them.md)
   §6: a box has the one queue §6 laid out, now called `default`, and any
   number of named queues beside it)
 - **Date**: 2026-12-15
+
+  Accepted by merging #2509, 2026-12-16
 - **Relates to**: [ADR 26-11-01-375](26-11-01-375-a-monitor-is-enabled-by-its-path-an-instance-changes-its-options-in-place-and-test-starts-in-the-past.md)
   §2, `enable --update`, which this extends to the queue;
   discobox-ai/discobox#1526, acknowledged delivery and consumer liveness,
