@@ -322,6 +322,15 @@ sequenceDiagram
   instant exit is never overwritten. Signals to the launcher are caught, not
   ignored, so the program does not inherit them ignored; one that ended the
   program ends the launcher too, so rex's report agrees with the record.
+- The transcript is whole before the exit is recorded. The program's last
+  output comes round through rex after the program has exited, and rex says
+  nothing of when. So the launcher writes an output mark (`rexexec.NewOutputMark`,
+  an APC string terminals ignore, with a random name) to the program's terminal
+  after it, and drains until its data stream carries the mark, bounded by
+  `outputDrain`. `DataStream` takes marks out, so no transcript or attach sees
+  one. A quiet stream is not the end of the output. An attach still takes a
+  quiet stream for the end of an ended run: it learns of the end after the
+  launcher has read the mark, so only delivery on its own connection is left.
 - The scope is the run's unit, made by `UnitManager.Adopt` (the
   `Supervisor` refuses: no rex off systemd) with the properties a shim's
   service has (`runUnitProperties`), and `SendSIGHUP` with a

@@ -37,8 +37,10 @@ type RexLauncherStore interface {
 // rex's own report of the block's exit then agrees with the run's record.
 // A program a signal ended is ended the same way: the launcher re-raises it.
 //
-// Its terminal is the program's, so it writes nothing there once the spec
-// arrives: what goes wrong goes to the spec's log file.
+// Its terminal is the program's, so once the spec arrives it writes nothing
+// there to be seen: only what a shell would say of a program that cannot be
+// run, and the mark drainOutput reads back. What goes wrong goes to the spec's
+// log file.
 func RunRexLauncher(launchSocket, execID string, openStore func(context.Context, string) (RexLauncherStore, error)) int {
 	// Caught, not ignored: an ignored signal stays ignored in the program
 	// started after it, and a caught one does not. A termination or job
@@ -69,7 +71,7 @@ func RunRexLauncher(launchSocket, execID string, openStore func(context.Context,
 			removeIfEmpty(spec.LogPath)
 		}()
 	}
-	l := &rexLauncher{spec: spec, conn: conn, closeLogger: func() {}, outputDone: make(chan struct{}), watchers: map[chan struct{}]struct{}{}}
+	l := &rexLauncher{spec: spec, conn: conn, closeLogger: func() {}, outputDone: make(chan struct{}), marked: make(chan struct{}), watchers: map[chan struct{}]struct{}{}}
 	status := l.run(openStore)
 	if status.signal != 0 {
 		signal.Reset(status.signal)
@@ -129,6 +131,10 @@ type rexLauncher struct {
 	finishing bool
 	// outputDone closes once the data connection has ended.
 	outputDone chan struct{}
+	// mark is what drainOutput wrote to the terminal, and marked closes once
+	// the data connection has carried it.
+	mark   []byte
+	marked chan struct{}
 }
 
 type launcherExit struct {
@@ -179,7 +185,7 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 		return fail(err)
 	}
 	defer func() { _ = stream.Close() }()
-	go l.copyOutput(stream)
+	go l.copyOutput(stream.DataStream)
 
 	listener, err := listenRunSocket(l.spec.SocketPath)
 	if err != nil {
@@ -233,7 +239,7 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 	l.mu.Lock()
 	l.programDone = true
 	l.mu.Unlock()
-	l.drainOutput()
+	l.drainOutput(os.Stdout)
 	rexGone := l.rexWentAway(stream)
 	// The transcript is whole before the record says the run ended, as a
 	// shim's is: a caller reads the end as the output being complete.
@@ -299,7 +305,7 @@ func (l *rexLauncher) notRunnable(code int64, message string) launcherExit {
 	l.mu.Lock()
 	l.programDone = true
 	l.mu.Unlock()
-	l.drainOutput()
+	l.drainOutput(os.Stdout)
 	l.closeLogger()
 	now := time.Now().UTC()
 	l.recordExit(Exec{Status: StatusFailed, Error: message, ExitCode: &code, ExitedAt: &now})
@@ -312,35 +318,49 @@ func (l *rexLauncher) notRunnable(code int64, message string) launcherExit {
 const launchRecordWait = 30 * time.Second
 
 // outputDrain bounds the wait, after the program exits, for the output it
-// wrote last to come round through rex; outputSettle is the pause taken for
-// its end.
-const (
-	outputDrain  = 2 * time.Second
-	outputSettle = 100 * time.Millisecond
-)
+// wrote last to come round through rex.
+const outputDrain = 2 * time.Second
 
 // drainOutput waits for the program's last output to reach the transcript:
-// it passes through rex first, so the data connection carries it a moment
-// after the program has gone.
-func (l *rexLauncher) drainOutput() {
-	deadline := time.Now().Add(outputDrain)
-	for time.Now().Before(deadline) {
-		l.mu.Lock()
-		last := l.outputAt
-		l.mu.Unlock()
-		if time.Since(last) >= outputSettle {
-			return
-		}
+// it passes through rex first, so the data connection carries it some time
+// after the program has gone, and rex says nothing of when. So the launcher
+// writes a mark to the program's terminal after it, which the stream carries
+// in the order written, and waits to read it back. A quiet stream says
+// nothing: output that was slow to come round reads as no output.
+func (l *rexLauncher) drainOutput(terminal io.Writer) {
+	mark := rexexec.NewOutputMark()
+	l.mu.Lock()
+	l.mark = mark
+	l.mu.Unlock()
+	written := make(chan error, 1)
+	// A terminal whose output is stopped (XOFF) holds the write.
+	go func() {
+		_, err := terminal.Write(mark)
+		written <- err
+	}()
+	deadline := time.After(outputDrain)
+	for {
 		select {
+		case <-l.marked:
+			return
 		case <-l.outputDone:
 			return
-		case <-time.After(outputSettle):
+		case err := <-written:
+			if err != nil {
+				// The terminal is gone, and the stream's end with it.
+				slog.Warn("mark the end of the run's output", "execID", l.spec.ExecID, "error", err)
+				written = nil
+			}
+		case <-deadline:
+			slog.Warn("the end of the run's output did not come round in time", "execID", l.spec.ExecID)
+			return
 		}
 	}
 }
 
-func (l *rexLauncher) copyOutput(stream *rexexec.RunData) {
+func (l *rexLauncher) copyOutput(stream *rexexec.DataStream) {
 	defer close(l.outputDone)
+	marked := false
 	for {
 		data, err := stream.Read(context.Background())
 		if err != nil {
@@ -349,14 +369,21 @@ func (l *rexLauncher) copyOutput(stream *rexexec.RunData) {
 			slog.Warn("the run's rex data connection ended", "execID", l.spec.ExecID, "error", err)
 			return
 		}
-		if len(data) == 0 {
-			continue
+		if len(data) > 0 {
+			l.logger.Record(LogStreamStdout, data)
+			l.mu.Lock()
+			l.outputAt = time.Now().UTC()
+			l.mu.Unlock()
+			l.notify()
 		}
-		l.logger.Record(LogStreamStdout, data)
+		// After the record: what came before the mark is in the transcript.
 		l.mu.Lock()
-		l.outputAt = time.Now().UTC()
+		mark := l.mark
 		l.mu.Unlock()
-		l.notify()
+		if !marked && stream.Marked(mark) {
+			marked = true
+			close(l.marked)
+		}
 	}
 }
 
