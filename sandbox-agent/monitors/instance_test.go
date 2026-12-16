@@ -11,17 +11,17 @@ import (
 func TestEnableIsIdempotentAndNeverReplacesAnInstance(t *testing.T) {
 	d := HomeDirs(t.TempDir())
 	inst := Instance{Name: "pr-412", Monitor: "github-repo", Options: map[string]string{"repo": "a/b", "pr": "412"}}
-	result, err := Enable(d, inst, false)
-	if err != nil || result != Created {
-		t.Fatalf("first enable = %v, %v", result, err)
+	enabled, err := Enable(d, inst, EnableOptions{})
+	if err != nil || enabled.Result != Created {
+		t.Fatalf("first enable = %v, %v", enabled.Result, err)
 	}
-	result, err = Enable(d, inst, false)
-	if err != nil || result != Unchanged {
-		t.Fatalf("same enable again = %v, %v; want nothing changed", result, err)
+	enabled, err = Enable(d, inst, EnableOptions{})
+	if err != nil || enabled.Result != Unchanged {
+		t.Fatalf("same enable again = %v, %v; want nothing changed", enabled.Result, err)
 	}
 	other := inst
 	other.Options = map[string]string{"repo": "a/b", "pr": "413"}
-	if _, err := Enable(d, other, false); !errors.Is(err, ErrNameTaken) {
+	if _, err := Enable(d, other, EnableOptions{}); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("enable with other options = %v, want ErrNameTaken", err)
 	}
 	got, err := ReadInstance(d, "pr-412")
@@ -33,7 +33,7 @@ func TestEnableIsIdempotentAndNeverReplacesAnInstance(t *testing.T) {
 func TestEnableUpdateChangesOptionsKeepingTheInstanceAndItsState(t *testing.T) {
 	d := HomeDirs(t.TempDir())
 	inst := Instance{Name: "lead", Monitor: "github-repo", Options: map[string]string{"repo": "a/b", "pr": "412"}}
-	if _, err := Enable(d, inst, true); err != nil {
+	if _, err := Enable(d, inst, EnableOptions{Update: true}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := ReadInstance(d, "lead")
@@ -50,8 +50,8 @@ func TestEnableUpdateChangesOptionsKeepingTheInstanceAndItsState(t *testing.T) {
 
 	grown := inst
 	grown.Options = map[string]string{"repo": "a/b", "pr": "412,413"}
-	if result, err := Enable(d, grown, true); err != nil || result != Updated {
-		t.Fatalf("enable --update = %v, %v; want Updated", result, err)
+	if enabled, err := Enable(d, grown, EnableOptions{Update: true}); err != nil || enabled.Result != Updated {
+		t.Fatalf("enable --update = %v, %v; want Updated", enabled.Result, err)
 	}
 	after, err := ReadInstance(d, "lead")
 	if err != nil {
@@ -63,32 +63,32 @@ func TestEnableUpdateChangesOptionsKeepingTheInstanceAndItsState(t *testing.T) {
 	if data, err := os.ReadFile(baseline); err != nil || string(data) != "then" {
 		t.Fatalf("state after update = %q, %v; want it kept", data, err)
 	}
-	if result, err := Enable(d, grown, true); err != nil || result != Unchanged {
-		t.Fatalf("same update again = %v, %v; want Unchanged", result, err)
+	if enabled, err := Enable(d, grown, EnableOptions{Update: true}); err != nil || enabled.Result != Unchanged {
+		t.Fatalf("same update again = %v, %v; want Unchanged", enabled.Result, err)
 	}
 
 	// An update resolves the declaration again: a repository's copy now
 	// replacing the skill's is what the instance runs.
 	moved := grown
 	moved.Path = "/repo/.discobox/monitors/github-repo.sh"
-	if result, err := Enable(d, moved, true); err != nil || result != Updated {
-		t.Fatalf("enable --update with a new declaration = %v, %v; want Updated", result, err)
+	if enabled, err := Enable(d, moved, EnableOptions{Update: true}); err != nil || enabled.Result != Updated {
+		t.Fatalf("enable --update with a new declaration = %v, %v; want Updated", enabled.Result, err)
 	}
 	if got, _ := ReadInstance(d, "lead"); got.Path != moved.Path || got.ID != before.ID {
 		t.Fatalf("instance after a new declaration = %+v", got)
 	}
 	// Without --update, the same options naming another script of that id —
 	// a skill's, named by its path — are refused, not taken for this one.
-	if _, err := Enable(d, grown, false); !errors.Is(err, ErrNameTaken) || !strings.Contains(err.Error(), "running "+moved.Path) {
+	if _, err := Enable(d, grown, EnableOptions{}); !errors.Is(err, ErrNameTaken) || !strings.Contains(err.Error(), "running "+moved.Path) {
 		t.Fatalf("plain enable of another script = %v; want ErrNameTaken naming the script it runs", err)
 	}
-	if result, err := Enable(d, moved, false); err != nil || result != Unchanged {
-		t.Fatalf("plain enable of what runs = %v, %v; want Unchanged", result, err)
+	if enabled, err := Enable(d, moved, EnableOptions{}); err != nil || enabled.Result != Unchanged {
+		t.Fatalf("plain enable of what runs = %v, %v; want Unchanged", enabled.Result, err)
 	}
 
 	other := grown
 	other.Monitor = "url"
-	if _, err := Enable(d, other, true); !errors.Is(err, ErrNameTaken) {
+	if _, err := Enable(d, other, EnableOptions{Update: true}); !errors.Is(err, ErrNameTaken) {
 		t.Fatalf("enable --update of another monitor = %v, want ErrNameTaken", err)
 	}
 }
@@ -102,7 +102,7 @@ func TestANewInstanceStartsFromEmptyState(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("yesterday"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Enable(d, Instance{Name: "ci", Monitor: "github-repo"}, false); err != nil {
+	if _, err := Enable(d, Instance{Name: "ci", Monitor: "github-repo"}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
@@ -112,7 +112,7 @@ func TestANewInstanceStartsFromEmptyState(t *testing.T) {
 
 func TestDisableRemovesTheInstanceAndItsState(t *testing.T) {
 	d := HomeDirs(t.TempDir())
-	if _, err := Enable(d, Instance{Name: "ci", Monitor: "github-repo"}, false); err != nil {
+	if _, err := Enable(d, Instance{Name: "ci", Monitor: "github-repo"}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(d.MonitorStateDir("ci", "x"), 0o755); err != nil {
@@ -135,8 +135,67 @@ func TestDisableRemovesTheInstanceAndItsState(t *testing.T) {
 func TestEnableRefusesANameThatCannotBeAFile(t *testing.T) {
 	d := HomeDirs(t.TempDir())
 	for _, name := range []string{"", "../x", "Has-Caps", "a/b", ".hidden"} {
-		if _, err := Enable(d, Instance{Name: name, Monitor: "m"}, false); err == nil {
+		if _, err := Enable(d, Instance{Name: name, Monitor: "m"}, EnableOptions{}); err == nil {
 			t.Errorf("name %q was accepted", name)
 		}
+	}
+}
+
+func TestEnableKeepsAnInstancesQueueUnlessAnUpdateMovesIt(t *testing.T) {
+	d := HomeDirs(t.TempDir())
+	inst := Instance{Name: "slack", Monitor: "file", Path: "/m/file.sh", Options: map[string]string{"path": "a"}, Queue: "chat"}
+	if enabled, err := Enable(d, inst, EnableOptions{}); err != nil || enabled.Result != Created {
+		t.Fatalf("enable = %v, %v", enabled.Result, err)
+	}
+	created, err := ReadInstance(d, "slack")
+	if err != nil || created.Queue != "chat" {
+		t.Fatalf("instance = %+v, %v", created, err)
+	}
+	// Enabled the same, on the same queue, nothing changes; on another,
+	// it is refused without --update, naming the queue it is on.
+	if enabled, err := Enable(d, inst, EnableOptions{}); err != nil || enabled.Result != Unchanged {
+		t.Fatalf("same enable = %v, %v", enabled.Result, err)
+	}
+	onDefault := inst
+	onDefault.Queue = DefaultQueue
+	if _, err := Enable(d, onDefault, EnableOptions{}); !errors.Is(err, ErrNameTaken) || !strings.Contains(err.Error(), "on queue chat") {
+		t.Fatalf("enable on another queue = %v", err)
+	}
+	// An update that names no queue keeps it, whatever the instance given
+	// says, while its options are replaced.
+	grown := onDefault
+	grown.Options = map[string]string{"path": "b"}
+	enabled, err := Enable(d, grown, EnableOptions{Update: true, KeepQueue: true})
+	if err != nil || enabled.Result != Updated || enabled.Previous.Queue != "chat" {
+		t.Fatalf("update keeping the queue = %v, %+v, %v", enabled.Result, enabled.Previous, err)
+	}
+	if kept, _ := ReadInstance(d, "slack"); kept.Queue != "chat" || kept.Options["path"] != "b" || kept.ID != created.ID {
+		t.Fatalf("after an update keeping the queue: %+v", kept)
+	}
+	// An update naming a queue moves it, keeping its ID; the default is
+	// written as no queue at all.
+	enabled, err = Enable(d, onDefault, EnableOptions{Update: true})
+	if err != nil || enabled.Result != Updated || enabled.Previous.Queue != "chat" {
+		t.Fatalf("update moving the queue = %v, %+v, %v", enabled.Result, enabled.Previous, err)
+	}
+	data, _ := os.ReadFile(d.enabledFile("slack"))
+	if moved, _ := ReadInstance(d, "slack"); moved.Queue != "" || moved.ID != created.ID || strings.Contains(string(data), `"queue"`) {
+		t.Fatalf("after a move to the default queue: %+v\n%s", moved, data)
+	}
+	if _, err := Enable(d, Instance{Name: "x", Monitor: "file", Queue: "../up"}, EnableOptions{}); err == nil {
+		t.Fatal("enable on an invalid queue is no error")
+	}
+}
+
+func TestAnInstanceFileNamingAnInvalidQueueIsUnreadable(t *testing.T) {
+	d := HomeDirs(t.TempDir())
+	if err := os.MkdirAll(d.Enabled, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.enabledFile("bad"), []byte(`{"id":"1","monitor":"m","queue":"../../etc"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadInstance(d, "bad"); err == nil {
+		t.Fatal("an instance on queue ../../etc was read")
 	}
 }

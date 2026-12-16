@@ -30,7 +30,7 @@ func startInstance(t *testing.T, body string, options map[string]string, timeout
 	d := HomeDirs(t.TempDir())
 	path := writeMonitor(t, t.TempDir(), "probe.sh", body)
 	inst := Instance{Name: "probe", Monitor: "probe", Path: path, Workdir: t.TempDir(), Options: options}
-	if _, err := Enable(d, inst, false); err != nil {
+	if _, err := Enable(d, inst, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := ReadInstance(d, inst.Name)
@@ -45,7 +45,7 @@ func startInstance(t *testing.T, body string, options map[string]string, timeout
 
 func pending(t *testing.T, d Dirs) []Event {
 	t.Helper()
-	got, err := d.Queue().Peek(Filter{}, 0)
+	got, err := d.Queue("").Peek(Filter{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestARunnerStopsWhenItsInstanceIsDisabledAndReplaced(t *testing.T) {
 	requireScripts(t)
 	d := HomeDirs(t.TempDir())
 	path := writeMonitor(t, t.TempDir(), "probe.sh", "#!/bin/sh\n#---\n# interval: 1s\n#---\n")
-	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path}, false); err != nil {
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := ReadInstance(d, "probe")
@@ -196,7 +196,7 @@ func TestARunnerStopsWhenItsInstanceIsDisabledAndReplaced(t *testing.T) {
 	if err := Disable(d, "probe"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"other": "yes"}}, false); err != nil {
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"other": "yes"}}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -282,7 +282,7 @@ echo "$n" >"$DISCOBOX_MONITOR_STATE/n"
 echo "run $n pr=$DISCOBOX_OPT_PR"
 `)
 	inst := Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1"}}
-	if _, err := Enable(d, inst, false); err != nil {
+	if _, err := Enable(d, inst, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := ReadInstance(d, "probe")
@@ -295,8 +295,8 @@ echo "run $n pr=$DISCOBOX_OPT_PR"
 	go func() { done <- (&Runner{Dirs: d, Instance: inst}).Run(ctx) }()
 	waitFor(t, "a first run", 5*time.Second, func() bool { return len(pending(t, d)) >= 1 })
 
-	if result, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1,2"}}, true); err != nil || result != Updated {
-		t.Fatalf("update = %v, %v", result, err)
+	if enabled, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1,2"}}, EnableOptions{Update: true}); err != nil || enabled.Result != Updated {
+		t.Fatalf("update = %v, %v", enabled.Result, err)
 	}
 	waitFor(t, "a run with the new options", 5*time.Second, func() bool {
 		for _, ev := range pending(t, d) {
@@ -325,7 +325,7 @@ func TestAnUpdatedStreamingInstanceIsRestartedWithItsNewOptions(t *testing.T) {
 echo "started pr=$DISCOBOX_OPT_PR"
 exec sleep 60
 `)
-	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1"}}, false); err != nil {
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1"}}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := ReadInstance(d, "probe")
@@ -339,7 +339,7 @@ exec sleep 60
 	go func() { done <- r.Run(ctx) }()
 	waitFor(t, "the first start", 5*time.Second, func() bool { return len(pending(t, d)) == 1 })
 
-	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "2"}}, true); err != nil {
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "2"}}, EnableOptions{Update: true}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "a restart with the new options", 5*time.Second, func() bool { return len(pending(t, d)) == 2 })
@@ -450,7 +450,7 @@ else
   echo "watching $DISCOBOX_OPT_PR"
 fi
 `)
-	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1"}}, false); err != nil {
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1"}}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := ReadInstance(d, "probe")
@@ -466,7 +466,7 @@ fi
 		_, err := os.Stat(started)
 		return err == nil
 	})
-	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1,2"}}, true); err != nil {
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Options: map[string]string{"pr": "1,2"}}, EnableOptions{Update: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(gate, nil, 0o644); err != nil {
@@ -485,4 +485,92 @@ fi
 	}
 	cancel()
 	<-done
+}
+
+func TestAStreamingInstanceMovedToAnotherQueueKeepsRunningAndQueuesThere(t *testing.T) {
+	requireScripts(t)
+	d := HomeDirs(t.TempDir())
+	// It counts its lines: a restart would start the count again.
+	path := writeMonitor(t, t.TempDir(), "probe.sh", `#!/bin/sh
+#---
+#---
+i=0
+while :; do i=$((i + 1)); echo "line $i"; sleep 0.1; done
+`)
+	inst := Instance{Name: "probe", Monitor: "probe", Path: path, Queue: "loop"}
+	if _, err := Enable(d, inst, EnableOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := ReadInstance(d, "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- (&Runner{Dirs: d, Instance: inst, OptionsCheck: 50 * time.Millisecond}).Run(ctx) }()
+	count := func(queue string) int {
+		n, err := d.Queue(queue).Count(Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	waitFor(t, "events on queue loop", 5*time.Second, func() bool { return count("loop") >= 2 })
+	if count("") != 0 {
+		t.Fatalf("an instance on queue loop queued %d events to the default queue", count(""))
+	}
+	moved := inst
+	moved.Queue = "chat"
+	if enabled, err := Enable(d, moved, EnableOptions{Update: true}); err != nil || enabled.Result != Updated {
+		t.Fatalf("move = %v, %v", enabled.Result, err)
+	}
+	waitFor(t, "events on queue chat", 5*time.Second, func() bool { return count("chat") >= 3 })
+	// Well past several option checks: a restart would have shown by now.
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	<-done
+
+	var titles []string
+	for _, queue := range []string{"loop", "chat"} {
+		events, err := d.Queue(queue).Peek(Filter{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range events {
+			titles = append(titles, ev.Title)
+		}
+	}
+	for i, title := range titles {
+		if want := "line " + strconv.Itoa(i+1); title != want {
+			t.Fatalf("event %d = %q, want %q: the move replayed or skipped lines (%v)", i, title, want, titles)
+		}
+	}
+	st, ok, err := ReadStatus(d, "probe")
+	if err != nil || !ok || st.Runs != 1 || st.Queue != "chat" {
+		t.Fatalf("status = %+v, %v, %v; want one run, last queuing to chat", st, ok, err)
+	}
+}
+
+func TestAFailingInstanceReportsOnItsOwnQueue(t *testing.T) {
+	requireScripts(t)
+	d := HomeDirs(t.TempDir())
+	path := writeMonitor(t, t.TempDir(), "probe.sh", "#!/bin/sh\n#---\n# interval: 1s\n#---\necho broken >&2\nexit 3\n")
+	if _, err := Enable(d, Instance{Name: "probe", Monitor: "probe", Path: path, Queue: "chat"}, EnableOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := ReadInstance(d, "probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	_ = (&Runner{Dirs: d, Instance: inst}).Run(ctx)
+	got, err := d.Queue("chat").Peek(Filter{}, 0)
+	if err != nil || len(got) != 1 || got[0].Kind != KindFailed {
+		t.Fatalf("chat = %+v, %v; want its monitor.failed", got, err)
+	}
+	if n := len(pending(t, d)); n != 0 {
+		t.Fatalf("the default queue has %d events", n)
+	}
 }

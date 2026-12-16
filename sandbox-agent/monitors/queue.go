@@ -32,14 +32,19 @@ const (
 // again after the event that had it was pruned.
 const seqFile = ".seq"
 
-// Queue is the event queue: one file per event, `e<N>.json`, in Pending until
-// a pop claims it into Read.
+// Queue is one event queue: one file per event, `e<N>.json`, in Pending until
+// a pop claims it into Read. A box has a default queue and any number of named
+// ones beside it (Dirs.Queue), each in its own directories with its own ids,
+// so a pop of one never reads or wakes on another (ADR 26-12-15-675 §1).
 //
 // It needs no lock and no server. An id is taken by hard-linking a written
 // file to its name, which fails when the name exists, so two writers can never
 // take one id; a pop claims an event the same way, linking it into Read, so
 // only one of two pops can take it.
 type Queue struct {
+	// Name is the queue's name, DefaultQueue for the default queue; empty is
+	// taken for the default.
+	Name    string
 	Pending string
 	Read    string
 	// Now is the clock; nil is time.Now.
@@ -198,6 +203,34 @@ func idNumber(id string) (uint64, bool) {
 func ValidID(id string) bool {
 	_, ok := idNumber(id)
 	return ok
+}
+
+// FullID is the box-wide id of the event id names in this queue: id itself in
+// the default queue, `<queue>/<id>` in a named one (ADR 26-12-15-675 §6). An
+// event's file stores only id, since its file name and the queue's sequence
+// are built from it; the queue's name is added where an id is shown, so an
+// agent types back an id that says which queue to read.
+func (q *Queue) FullID(id string) string {
+	if name := QueueName(q.Name); name != DefaultQueue {
+		return name + "/" + id
+	}
+	return id
+}
+
+// SplitID is the queue and the queue-local id that a box-wide id (FullID)
+// names. A bare id is the default queue's, and so is one prefixed `default/`.
+func SplitID(full string) (queue, id string, err error) {
+	queue, id = DefaultQueue, full
+	if i := strings.IndexByte(full, '/'); i >= 0 {
+		queue, id = full[:i], full[i+1:]
+		if err := ValidQueue(queue); err != nil {
+			return "", "", fmt.Errorf("%q is not an event id (e17, or chat/e3 in queue chat): %w", full, err)
+		}
+	}
+	if !ValidID(id) {
+		return "", "", fmt.Errorf("%q is not an event id (e17, or chat/e3 in queue chat)", full)
+	}
+	return queue, id, nil
 }
 
 func (q *Queue) path(dir, id string) string { return filepath.Join(dir, id+".json") }
@@ -361,7 +394,7 @@ func (q *Queue) Count(f Filter) (int, error) {
 	return len(pending), err
 }
 
-// Get is the event with id, pending or already popped.
+// Get is the event with id, queue-local, pending or already popped.
 func (q *Queue) Get(id string) (Event, error) {
 	if !ValidID(id) {
 		return Event{}, fmt.Errorf("%q is not an event id (e17)", id)
@@ -375,7 +408,7 @@ func (q *Queue) Get(id string) (Event, error) {
 			return Event{}, err
 		}
 	}
-	return Event{}, fmt.Errorf("no event %s: it was never queued, or was pruned", id)
+	return Event{}, fmt.Errorf("no event %s: it was never queued, or was pruned", q.FullID(id))
 }
 
 // Wait returns once an event f selects is pending, or ctx ends.

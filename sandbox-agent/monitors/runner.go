@@ -72,9 +72,8 @@ type Runner struct {
 // Run runs the instance until ctx ends, it is disabled, or it ends itself.
 func (r *Runner) Run(ctx context.Context) error {
 	if r.Emit == nil {
-		queue := r.Dirs.Queue()
 		r.Emit = func(ev Event) error {
-			_, err := queue.Add(ev)
+			_, err := r.Dirs.Queue(r.queueNow()).Add(ev)
 			return err
 		}
 	}
@@ -96,7 +95,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			r.status = previous
 		}
 	}
-	r.status.Instance, r.status.Monitor = r.Instance.Name, r.Instance.Monitor
+	r.status.Instance, r.status.Monitor, r.status.Queue = r.Instance.Name, r.Instance.Monitor, r.Instance.Queue
 	r.setState(StateStarting, nil)
 
 	backoff := time.Duration(0)
@@ -111,6 +110,7 @@ func (r *Runner) Run(ctx context.Context) error {
 				return nil
 			}
 			r.Instance = current
+			r.status.Queue = current.Queue
 		}
 		def, err := Load(r.Instance.Path, r.Instance.Builtin)
 		if err == nil && def.Problem != "" {
@@ -410,6 +410,23 @@ func (r *Runner) writeStatus() {
 	}
 	r.status.UpdatedAt = time.Now().UTC()
 	_ = writeJSONFile(filepath.Join(r.Dirs.InstanceStateDir(r.Instance.Name), statusFile), r.status)
+}
+
+// queueNow is the queue the instance's events go to now, read from its file
+// as each event is queued: `enable --update --queue` moves the instance
+// without restarting its run, and a streaming run can last until the box
+// stops, so the queue cannot be the one the run started with
+// (ADR 26-12-15-675 §3). A file gone or replaced leaves the queue the runner
+// last read: the event is this instance's, and its consumer still pops there.
+func (r *Runner) queueNow() string {
+	if current, ok := r.current(); ok {
+		r.Instance.Queue = current.Queue
+	}
+	if r.status.Queue != r.Instance.Queue {
+		r.status.Queue = r.Instance.Queue
+		r.writeStatus()
+	}
+	return r.Instance.Queue
 }
 
 // current is the instance's file, when it is still this instance: one

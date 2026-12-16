@@ -61,7 +61,7 @@ func TestReconcilerRunsOneRunnerPerEnabledInstance(t *testing.T) {
 		t.Fatal(err)
 	}
 	workdir := t.TempDir()
-	if _, err := Enable(r.Dirs, Instance{Name: "pr-412", Monitor: "github-repo", Workdir: workdir}, false); err != nil {
+	if _, err := Enable(r.Dirs, Instance{Name: "pr-412", Monitor: "github-repo", Workdir: workdir}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	r.Sync(ctx, logger)
@@ -98,7 +98,7 @@ func TestReconcilerRelaunchesARunnerThatEnded(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	code := int64(1)
 	units.Exit = &code
-	if _, err := Enable(r.Dirs, Instance{Name: "ci", Monitor: "github-repo"}, false); err != nil {
+	if _, err := Enable(r.Dirs, Instance{Name: "ci", Monitor: "github-repo"}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	r.Sync(ctx, logger)
@@ -119,7 +119,7 @@ func TestReconcilerReplacesARunnerThatIsNotTheEnabledInstances(t *testing.T) {
 	r, units := newTestReconciler(t)
 	ctx := context.Background()
 	logger := slog.New(slog.DiscardHandler)
-	if _, err := Enable(r.Dirs, Instance{Name: "pr", Monitor: "github-repo", Options: map[string]string{"pr": "412"}}, false); err != nil {
+	if _, err := Enable(r.Dirs, Instance{Name: "pr", Monitor: "github-repo", Options: map[string]string{"pr": "412"}}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	r.Sync(ctx, logger)
@@ -129,7 +129,7 @@ func TestReconcilerReplacesARunnerThatIsNotTheEnabledInstances(t *testing.T) {
 	if err := Disable(r.Dirs, "pr"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Enable(r.Dirs, Instance{Name: "pr", Monitor: "github-repo", Options: map[string]string{"pr": "413"}}, false); err != nil {
+	if _, err := Enable(r.Dirs, Instance{Name: "pr", Monitor: "github-repo", Options: map[string]string{"pr": "413"}}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	r.Sync(ctx, logger)
@@ -204,7 +204,7 @@ func TestReconcilerReadsPastAWatchOverflow(t *testing.T) {
 	// carries it: only an event after the overflow can.
 	time.Sleep(2 * time.Second)
 
-	if _, err := Enable(r.Dirs, Instance{Name: "after-flood", Monitor: "github-repo"}, false); err != nil {
+	if _, err := Enable(r.Dirs, Instance{Name: "after-flood", Monitor: "github-repo"}, EnableOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	enabled := time.Now()

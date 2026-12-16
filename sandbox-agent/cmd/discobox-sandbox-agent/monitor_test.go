@@ -129,7 +129,7 @@ func TestMonitorStatusListsInstancesAndPendingEvents(t *testing.T) {
 	if _, err := runMonitorCmd(t, env, "enable", "github-repo", "-o", "repo=a/b"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.dirs.Queue().Add(monitors.Event{Instance: "github-repo", Title: "t"}); err != nil {
+	if _, err := env.dirs.Queue("").Add(monitors.Event{Instance: "github-repo", Title: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := runMonitorCmd(t, env, "status")
@@ -179,7 +179,7 @@ func TestMonitorEmitPopAndRead(t *testing.T) {
 
 func TestMonitorPopJSONCarriesHeadersNotBodies(t *testing.T) {
 	env := testMonitorEnv(t)
-	if _, err := env.dirs.Queue().Add(monitors.Event{Instance: "a", Title: "t", Body: "secret detail"}); err != nil {
+	if _, err := env.dirs.Queue("").Add(monitors.Event{Instance: "a", Title: "t", Body: "secret detail"}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := runMonitorCmd(t, env, "pop", "--json")
@@ -208,7 +208,7 @@ func TestMonitorPopWaitReturnsWhenAnEventArrivesOrItsTimeEnds(t *testing.T) {
 	added := make(chan error, 1)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		_, err := env.dirs.Queue().Add(monitors.Event{Instance: "a", Title: "arrived"})
+		_, err := env.dirs.Queue("").Add(monitors.Event{Instance: "a", Title: "arrived"})
 		added <- err
 	}()
 	out, err = runMonitorCmd(t, env, "pop", "--wait")
@@ -251,7 +251,7 @@ func TestMonitorPopFollowWritesEachEventBeforeTheNext(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = stop() })
 
-	ev, err := env.dirs.Queue().Add(monitors.Event{Instance: "emit", Title: "only one"})
+	ev, err := env.dirs.Queue("").Add(monitors.Event{Instance: "emit", Title: "only one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestMonitorDisableSaysWhatIsStillPending(t *testing.T) {
 	if _, err := runMonitorCmd(t, env, "enable", "hello"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.dirs.Queue().Add(monitors.Event{Instance: "hello", Title: "t"}); err != nil {
+	if _, err := env.dirs.Queue("").Add(monitors.Event{Instance: "hello", Title: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := runMonitorCmd(t, env, "disable", "hello")
@@ -306,7 +306,7 @@ func TestMonitorTestPrintsEventsAndEnablesNothing(t *testing.T) {
 	if instances, _ := monitors.Enabled(env.dirs); len(instances) != 0 {
 		t.Fatalf("test enabled %v", instances)
 	}
-	if n, _ := env.dirs.Queue().Count(monitors.Filter{}); n != 0 {
+	if n, _ := env.dirs.Queue("").Count(monitors.Filter{}); n != 0 {
 		t.Fatalf("test queued %d events", n)
 	}
 }
@@ -398,7 +398,7 @@ func TestMonitorUsageErrors(t *testing.T) {
 func TestMonitorPrintsNoControlCharacterAThirdPartyWrote(t *testing.T) {
 	env := testMonitorEnv(t)
 	hostile := "\x1b]52;c;cGF3bmVk\x07title\x1b[2J"
-	if _, err := env.dirs.Queue().Add(monitors.Event{Instance: "a", Kind: "k\x1b", Title: hostile, URL: "https://x/\x9b", Body: "line one\n\x1b]7501;idle\x07line two\ttab"}); err != nil {
+	if _, err := env.dirs.Queue("").Add(monitors.Event{Instance: "a", Kind: "k\x1b", Title: hostile, URL: "https://x/\x9b", Body: "line one\n\x1b]7501;idle\x07line two\ttab"}); err != nil {
 		t.Fatal(err)
 	}
 	peek, err := runMonitorCmd(t, env, "peek")
@@ -418,5 +418,175 @@ func TestMonitorPrintsNoControlCharacterAThirdPartyWrote(t *testing.T) {
 	}
 	if !strings.Contains(read, `\x1b]52;c;cGF3bmVk\x07title`) || !strings.Contains(read, "line one\n") || !strings.Contains(read, "line two\ttab") {
 		t.Fatalf("read did not show the escapes, or lost the body's lines:\n%s", read)
+	}
+}
+
+// runInstance runs an enabled instance's runner to its end, as its exec would.
+func runInstance(t *testing.T, env monitorEnv, name string) {
+	t.Helper()
+	inst, err := monitors.ReadInstance(env.dirs, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := (&monitors.Runner{Dirs: env.dirs, Instance: inst}).Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMonitorTwoQueuesEachDeliverOnlyToThePopThatNamesThem(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("runs a shell script by its path")
+	}
+	env := testMonitorEnv(t)
+	for _, q := range []string{"loop", "chat"} {
+		out, err := runMonitorCmd(t, env, "enable", "hello", "--name", q+"-hello", "--queue", q)
+		if err != nil || !strings.Contains(out, "on queue "+q) || !strings.Contains(out, "pop --queue "+q) {
+			t.Fatalf("enable on %s = %q, %v", q, out, err)
+		}
+		runInstance(t, env, q+"-hello")
+	}
+	// A pop naming no queue reads the default, which neither fed.
+	if out, err := runMonitorCmd(t, env, "pop"); err != nil || !strings.Contains(out, "no events pending") {
+		t.Fatalf("pop of the default queue = %q, %v", out, err)
+	}
+	for _, q := range []string{"loop", "chat"} {
+		out, err := runMonitorCmd(t, env, "pop", "--queue", q, "--json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var head header
+		if err := json.Unmarshal([]byte(out), &head); err != nil || strings.Count(out, "\n") != 1 {
+			t.Fatalf("pop --queue %s = %q, %v", q, out, err)
+		}
+		if head.Instance != q+"-hello" || head.ID != q+"/e1" {
+			t.Fatalf("pop --queue %s took %+v", q, head)
+		}
+		// The id it was shown reads the event back, with no --queue.
+		if out, err := runMonitorCmd(t, env, "read", head.ID); err != nil || !strings.HasPrefix(out, q+"/e1 ") || !strings.Contains(out, "title:    hello") {
+			t.Fatalf("read %s = %q, %v", head.ID, out, err)
+		}
+	}
+	// Both instances ended themselves; a pop by name still knows their queue.
+	if _, err := runMonitorCmd(t, env, "pop", "--name", "chat-hello"); err == nil || !strings.Contains(err.Error(), "--queue chat --name chat-hello") {
+		t.Fatalf("pop --name of an instance that ended on queue chat = %v", err)
+	}
+	// Status still says which queue each was on.
+	out, err := runMonitorCmd(t, env, "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"QUEUE", "chat-hello  hello    chat", "loop-hello  hello    loop", "0 events pending"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status does not say %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestMonitorWithNoQueueNamedBehavesAsBefore(t *testing.T) {
+	env := testMonitorEnv(t)
+	if _, err := runMonitorCmd(t, env, "enable", "github-repo", "-o", "repo=a/b"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(env.dirs.Enabled, "github-repo.json"))
+	if err != nil || strings.Contains(string(data), "queue") {
+		t.Fatalf("enabled file = %s, %v; the default queue is written as none", data, err)
+	}
+	if out, err := runMonitorCmd(t, env, "emit", "--title", "t", "--name", "github-repo"); err != nil || out != "queued e1\n" {
+		t.Fatalf("emit = %q, %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(env.home, ".discobox", "events", "pending", "e1.json")); err != nil {
+		t.Fatalf("the default queue's event is not where it was: %v", err)
+	}
+	out, err := runMonitorCmd(t, env, "status", "--json")
+	if err != nil || !strings.Contains(out, `"queue":"default"`) {
+		t.Fatalf("status --json = %q, %v", out, err)
+	}
+	if out, _ := runMonitorCmd(t, env, "status"); !strings.HasSuffix(out, "\n1 events pending\n") {
+		t.Fatalf("status closing line:\n%s", out)
+	}
+	if out, err := runMonitorCmd(t, env, "pop", "--name", "github-repo"); err != nil || !strings.Contains(out, "e1 ") || !strings.Contains(out, "1 popped, 0 pending") {
+		t.Fatalf("pop = %q, %v", out, err)
+	}
+	if _, err := os.Stat(env.dirs.Queues); !os.IsNotExist(err) {
+		t.Fatalf("a box naming no queue made %s: %v", env.dirs.Queues, err)
+	}
+}
+
+func TestMonitorPopRefusesAnInstanceOnAnotherQueueAndWarnsOfAnUnfedOne(t *testing.T) {
+	env := testMonitorEnv(t)
+	var warnings bytes.Buffer
+	env.stderr = &warnings
+	if _, err := runMonitorCmd(t, env, "enable", "github-repo", "--name", "slack", "--queue", "chat", "-o", "repo=a/b"); err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"pop", "peek"} {
+		if _, err := runMonitorCmd(t, env, verb, "--name", "slack"); err == nil || !strings.Contains(err.Error(), "--queue chat --name slack") {
+			t.Fatalf("%s --name slack with no queue = %v", verb, err)
+		}
+	}
+	// Named, it reads; a queue the instance feeds is not warned of.
+	if out, err := runMonitorCmd(t, env, "pop", "--queue", "chat", "--name", "slack"); err != nil || !strings.Contains(out, "no events pending in queue chat") || warnings.Len() != 0 {
+		t.Fatalf("pop --queue chat = %q, %v; warned %q", out, err, warnings.String())
+	}
+	// A queue nothing feeds and nothing is pending in is read, with a warning.
+	if out, err := runMonitorCmd(t, env, "pop", "--queue", "chta"); err != nil || !strings.Contains(out, "no events pending in queue chta") {
+		t.Fatalf("pop --queue chta = %q, %v", out, err)
+	}
+	if !strings.Contains(warnings.String(), "no enabled instance sends events to queue chta") {
+		t.Fatalf("warned %q", warnings.String())
+	}
+	warnings.Reset()
+	// One only emit writes to is not warned of once it has events.
+	if out, err := runMonitorCmd(t, env, "emit", "--queue", "build", "--title", "done"); err != nil || out != "queued build/e1\n" {
+		t.Fatalf("emit --queue build = %q, %v", out, err)
+	}
+	if out, err := runMonitorCmd(t, env, "peek", "--queue", "build"); err != nil || !strings.Contains(out, "build/e1") || warnings.Len() != 0 {
+		t.Fatalf("peek --queue build = %q, %v; warned %q", out, err, warnings.String())
+	}
+	for _, bad := range [][]string{{"pop", "--queue", "../x"}, {"emit", "--title", "t", "--queue", "A"}, {"enable", "hello", "--queue", ""}} {
+		var u usageError
+		if _, err := runMonitorCmd(t, env, bad...); !errors.As(err, &u) {
+			t.Errorf("%v = %v, want a usage error", bad, err)
+		}
+	}
+}
+
+func TestMonitorUpdateMovesAnInstanceOnlyWhenItNamesAQueue(t *testing.T) {
+	env := testMonitorEnv(t)
+	if _, err := runMonitorCmd(t, env, "enable", "github-repo", "--name", "w", "-o", "repo=a/b"); err != nil {
+		t.Fatal(err)
+	}
+	// Another queue without --update is refused, and the hint leads to a
+	// name of its own rather than to moving this one.
+	if _, err := runMonitorCmd(t, env, "enable", "github-repo", "--name", "w", "--queue", "chat", "-o", "repo=a/b"); err == nil || !strings.Contains(err.Error(), "pass --name to enable your own on queue chat") || !strings.Contains(err.Error(), "whoever pops queue default") {
+		t.Fatalf("enable on another queue without --update = %v", err)
+	}
+	out, err := runMonitorCmd(t, env, "enable", "github-repo", "--name", "w", "--update", "--queue", "chat", "-o", "repo=a/b")
+	if err != nil || !strings.Contains(out, "discobox-monitor pop --queue default --name w") {
+		t.Fatalf("move = %q, %v", out, err)
+	}
+	// Widened without --queue, it stays where it was moved.
+	out, err = runMonitorCmd(t, env, "enable", "github-repo", "--name", "w", "--update", "-o", "repo=a/b,pr=1")
+	if err != nil || !strings.Contains(out, "on queue chat") || strings.Contains(out, "What it queued before") {
+		t.Fatalf("update with no queue = %q, %v", out, err)
+	}
+	if inst, _ := monitors.ReadInstance(env.dirs, "w"); inst.Queue != "chat" || inst.Options["pr"] != "1" {
+		t.Fatalf("instance = %+v", inst)
+	}
+	// Its events are on chat, and so is where disable points.
+	if _, err := env.dirs.Queue("chat").Add(monitors.Event{Instance: "w", Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.dirs.Queue("").Add(monitors.Event{Instance: "x", Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runMonitorCmd(t, env, "status")
+	if err != nil || !strings.Contains(out, "2 events pending: default 1, chat 1") {
+		t.Fatalf("status = %q, %v", out, err)
+	}
+	if out, err := runMonitorCmd(t, env, "disable", "w"); err != nil || !strings.Contains(out, "pop --queue chat --name w") {
+		t.Fatalf("disable = %q, %v", out, err)
 	}
 }
