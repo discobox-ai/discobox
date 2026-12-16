@@ -349,7 +349,10 @@ The environment is two fields, split the same way (ADR 26-12-15-359 §4):
 box runs on (`sandboxconfig.RuntimeEnvVar`) and a variable the bundle
 declares for a credential — a declared secret or a save-back provider's
 variable — with its numbered forms (`NAME_2`): a credential is bound as a
-secret and reaches a box as a sentinel. Nil and empty both mean none; unlike
+secret and reaches a box as a sentinel. An entry the stored set holds
+unchanged is not judged again, since a client sends the whole set back to
+change one name and a refresh may have declared a credential at a stored name
+since. Nil and empty both mean none; unlike
 `FileOverrides` there is no unsplit state. A variant does not inherit its
 parent's (`InheritBundle` copies `Env` only), and a project copy carries it.
 

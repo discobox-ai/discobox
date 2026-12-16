@@ -232,3 +232,41 @@ func TestAnOverrideTheBundleLaterDeclaresACredentialIsNotDelivered(t *testing.T)
 		t.Fatal("effective env delivers a stored override at a runtime variable")
 	}
 }
+
+// An edit that leaves a held-back value as it was is accepted: the CLI sends
+// the person's whole set back with one name changed, and a value a refresh
+// has since put at a credential's variable must not block an unrelated edit.
+// A changed value at that name is still refused.
+func TestAnUnrelatedEditKeepsAnOverrideTheBundleLaterDeclaresACredential(t *testing.T) {
+	ctx := context.Background()
+	svc, inspector, config := seededEnvClaude(t)
+	config, err := svc.UpdateHarnessConfig(ctx, config.ProjectID, config.ID, setEnvOverrides(config, map[string]string{"OPENAI_API_KEY_2": "plain"}))
+	if err != nil {
+		t.Fatalf("update env: %v", err)
+	}
+	metadata := envBundle("sha256:env-two", map[string]string{"EDITOR": "vi"})
+	metadata.Harness.Secrets = append(metadata.Harness.Secrets, harness.Secret{Name: "OPENAI_API_KEY", OneOfGroup: "openai"})
+	inspector.byImage[overridesBundle] = metadata
+	if err := svc.SeedBuiltIns(ctx, "project-1"); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+	config, err = svc.store.GetHarnessConfig(ctx, "project-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err = svc.UpdateHarnessConfig(ctx, config.ProjectID, config.ID, setEnvOverrides(config, map[string]string{"OPENAI_API_KEY_2": "plain", "EDITOR": "nano"}))
+	if err != nil {
+		t.Fatalf("an edit that leaves the held-back value unchanged = %v, want accepted", err)
+	}
+	if want := map[string]string{"OPENAI_API_KEY_2": "plain", "EDITOR": "nano"}; !reflect.DeepEqual(config.EnvOverrides, want) {
+		t.Fatalf("env overrides = %v, want %v", config.EnvOverrides, want)
+	}
+	if _, held := config.EffectiveEnv()["OPENAI_API_KEY_2"]; held {
+		t.Fatal("effective env delivers the held-back value")
+	}
+	_, err = svc.UpdateHarnessConfig(ctx, config.ProjectID, config.ID, setEnvOverrides(config, map[string]string{"OPENAI_API_KEY_2": "changed", "EDITOR": "nano"}))
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.Status != http.StatusBadRequest {
+		t.Fatalf("changing the held-back value = %v, want a 400", err)
+	}
+}

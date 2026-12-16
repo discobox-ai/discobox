@@ -991,9 +991,9 @@ func fileOverridesFromAPI(files []apimodel.HarnessConfigFile) ([]model.HarnessCo
 // It refuses a name the discobox runs on, which would break every process in
 // it, and a variable the harness declares for a credential, with its numbered
 // accounts (NAME_2): a credential is bound as a secret and reaches a box as a
-// sentinel, never as a plain value written on the config. EffectiveEnv holds
-// a stored value to the same two rules at delivery. An empty set is stored as
-// none.
+// sentinel, never as a plain value written on the config. An entry the
+// stored set holds unchanged is not judged again; EffectiveEnv holds a stored
+// value to the same two rules at delivery. An empty set is stored as none.
 func envOverridesFromAPI(config *model.HarnessConfig, env map[string]string) (map[string]string, error) {
 	if len(env) == 0 {
 		return nil, nil
@@ -1002,6 +1002,15 @@ func envOverridesFromAPI(config *model.HarnessConfig, env map[string]string) (ma
 	for name, value := range env {
 		if !services.EnvVarNamePattern.MatchString(name) {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("environment variable name %q must be letters, digits and underscores, not starting with a digit", name))
+		}
+		// An entry the person's stored set already holds, unchanged, is
+		// accepted as it is: a client sends the whole set back to change one
+		// name, and a refresh that has since declared a credential at a stored
+		// name, or a release that reserved one, must not block an unrelated
+		// edit. EffectiveEnv withholds such an entry from every box.
+		if stored, ok := config.EnvOverrides[name]; ok && stored == value {
+			overrides[name] = value
+			continue
 		}
 		if sandboxconfig.RuntimeEnvVar(name) {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("environment variable %s is one every discobox runs on and cannot be set on a harness", name))
