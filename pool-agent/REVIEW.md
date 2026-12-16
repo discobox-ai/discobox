@@ -172,6 +172,12 @@ so there is no remote", "the check exited nonzero, so it is not there". Ask for
 the value and read the answer, and prefer one write that both creates and
 corrects over deciding between add and update.
 
+Classify a Git failure by Git's own phrase (`returned error: 401`,
+`Authentication failed`), never by bare status digits. Git's message names the
+remote's URL, and a port or path can hold the digits: `needsCredential` once
+read a remote that was down, on port 40107, as one that wanted a credential
+(#2429).
+
 ## Serving a cache to a sandbox
 
 A sandbox's namespace shares an object store with every other sandbox of its
