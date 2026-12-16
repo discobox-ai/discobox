@@ -1,6 +1,6 @@
 # 26-12-15-359 — A client signs in to a harness from its bundle's declaration
 
-- **Status**: Proposed. Narrows
+- **Status**: Accepted. Narrows
   [26-11-02-152](26-11-02-152-a-harness-is-set-up-in-the-box-it-runs-in-and-configure-is-removed.md)
   (a person signs in inside a box and saves the login);
   [26-11-19-641](26-11-19-641-harness-bundles-declare-display-metadata-and-public-sign-in.md)
@@ -28,6 +28,8 @@
   [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md)
   (a save may replace any login).
 - **Date**: 2026-12-15
+
+  Accepted by merging #2522, 2026-12-16
 - **Issue**: [#2408](https://github.com/discobox-ai/discobox/issues/2408)
 
 ## Context
