@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,15 +109,28 @@ func TestARestartOntoAPlacementWhoseStopFailedIsStalled(t *testing.T) {
 }
 
 // A Docker daemon the pool cannot reach is a provider that did not answer:
-// the moby client's own error for it is stalled, though it carries no
-// net.Error (ADR 26-12-12-853 §1).
+// the moby client's own error for a refused connection is stalled, though it
+// carries no net.Error, so DriverUnanswered alone would leave it failed
+// (ADR 26-12-12-853 §1).
 func TestADockerDaemonThatDoesNotAnswerIsStalled(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "docker.sock")
+	// A socket path is bounded (about 100 bytes), which a CI runner's
+	// temporary directory can pass, so a short one is made there instead.
+	dir := t.TempDir()
+	if len(dir) > 64 {
+		short, err := os.MkdirTemp("/tmp", "dsock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(short) })
+		dir = short
+	}
+	path := filepath.Join(dir, "docker.sock")
 	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The socket stays, and nothing listens on it: a daemon gone away.
+	// The socket stays, and nothing listens on it: a daemon gone away, whose
+	// connection is refused.
 	l.SetUnlinkOnClose(false)
 	l.Close()
 	docker, err := client.New(client.WithHost("unix://" + path))
@@ -127,6 +141,9 @@ func TestADockerDaemonThatDoesNotAnswerIsStalled(t *testing.T) {
 	_, err = docker.ContainerStop(context.Background(), "sbx-1", client.ContainerStopOptions{})
 	if err == nil {
 		t.Fatal("a stop through a socket nothing listens on succeeded")
+	}
+	if DriverUnanswered(err) {
+		t.Fatalf("DriverUnanswered(%v): the moby client kept the transport's error, so this tests nothing of its own", err)
 	}
 	if !errors.Is(PowerOutcome(err), ErrStalled) {
 		t.Fatalf("PowerOutcome(%v) is not stalled", err)
