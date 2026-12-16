@@ -591,6 +591,13 @@ travel further than the table, to log shipping and bug reports.
 
 ### 5. Who reads it, and how
 
+**The owner decided how long a snapshot is kept and who reads it**
+([#2445](https://github.com/discobox-ai/discobox/issues/2445#issuecomment-7760710556)):
+"Keep until deletion, project members read". A snapshot, its guest section
+included, is kept until its box is deleted (§2), within §2's retention of
+a box's newest five and its `first`. Project members read it, and so does a
+lead box (below).
+
 **Reads use two routes:**
 - `GET /projects/{projectId}/sandboxes/{sandboxId}/diagnostics` lists a
   box's snapshots, newest first, without their documents;
@@ -717,6 +724,15 @@ could capture at once.
 Under PostgreSQL's read committed isolation a delete that commits between
 the count and the insert leaves a row behind, here one holding a box's
 journal. A foreign key with a cascade closes the race in the database.
+
+**Drop the guest section after 14 days**, keeping the rest of the snapshot.
+The owner chose otherwise (§5). The boxes it would serve, ones left broken for
+weeks, are the ones whose journal is still wanted. §2 already bounds how
+many snapshots a box keeps.
+
+**Let only project admins read the guest section.** The owner
+(§5) chose otherwise. A project member can already read the box's journal through
+`discobox admin exec`.
 
 **Redact the guest's journal.** There is no rule that tells a secret from a
 log line, and a partial redaction would invite trust in it. §5's readers
