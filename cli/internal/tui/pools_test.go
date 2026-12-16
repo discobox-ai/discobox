@@ -506,3 +506,24 @@ func TestPoolsPageCreateRefusedAfterAServerMoveClosesItsWaitCard(t *testing.T) {
 		t.Fatalf("status = %q, want the refusal reported", m.status)
 	}
 }
+
+// A move to another server forgets the last one's failed read and the pool it
+// just created: neither is about the server the header now names.
+func TestPoolsPageServerMoveForgetsTheLastServersErrorAndSelection(t *testing.T) {
+	t.Parallel()
+	m, _ := poolsFixture(t)
+	m.list.server = "alpha"
+	m.poolRows.err = "cannot list the pools: connection refused"
+	m.poolRows.selectID = "pool-made-on-alpha"
+	// A read of alpha still out holds the poll, so beta's waits behind it.
+	held := m.loadPools()
+	m.list.server = "beta"
+	_ = m.configServerChanged("alpha")
+	_ = held
+	if m.poolRows.err != "" || m.poolRows.selectID != "" {
+		t.Fatalf("err %q, selectID %q; want both forgotten", m.poolRows.err, m.poolRows.selectID)
+	}
+	if strings.Contains(plainFrame(m), "cannot list the pools") {
+		t.Fatal("the old server's failure is still drawn")
+	}
+}
