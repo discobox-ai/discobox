@@ -71,8 +71,7 @@ for a direct dial (`hostscope.Normalize`), but `net/http` hands an upstream
 proxy its plain punycode instead, another and registrable name, and a
 `CONNECT` is dialed or handed on as written. A client writes an
 internationalized name in its punycode form. A SOCKS destination so named is
-refused by the rule too, though the SOCKS library's own resolution of it
-fails first.
+refused by the rule too.
 
 A request read from a tunnel is for the `CONNECT` authority's host, while
 policy — the filter, the gateways, and the secret swap — judges its `Host`. So
@@ -947,7 +946,10 @@ Key properties:
   as the literal. An HTTP request is answered 403 and audited once as blocked;
   a SOCKS connect fails. The upstream proxy's own hop is exempt: in a pool
   nested in a sandbox it is that sandbox's forwarder on loopback, and what
-  goes through it is resolved there. The pool hosts and the gate dial their
+  goes through it is resolved there. A client naming the hop's address is
+  refused it (`refuseHop`), and SOCKS, which never dials through it, dials
+  with no exemption at all (`DialDestination`), so an upstream set by a name
+  that resolves to loopback is refused on the address connected to. The pool hosts and the gate dial their
   own upstreams on transports of their own. `Config.AllowLoopbackDestinations`
   turns the refusal off, for tests whose upstreams are on loopback; a pool
   never sets it.
@@ -1730,7 +1732,20 @@ behind the control API's token.
 
 SOCKS5 is a TCP tunnel (no-auth method). It is authenticated by the same mTLS
 listener and records connect attempts, destination, allow/deny, and client
-identity, but it does not inspect tunneled payloads.
+identity, but it does not inspect tunneled payloads. It carries CONNECT
+alone: the rule (`socksRule`) refuses BIND and UDP ASSOCIATE for every client
+and audits them as `command not supported`, since a UDP ASSOCIATE would relay
+datagrams to destinations neither the allow list nor the audit sees (the
+library would serve it by default). The library refuses any other command
+code itself, before the rule runs and with nothing dialed, so that refusal
+leaves no row. The library's
+resolver does no lookup (`socksNoLookup`), so the rule judges a CONNECT's
+name as written before anything resolves it: a client cannot make the pool
+look up a name its allow list refuses, and every request leaves its audit
+row, a lookup that fails included. The destination dialer resolves an
+allowed name and refuses an address of the pool's own, as for HTTP. SOCKS
+dials through `DialDestination`, which gives the upstream proxy's address no
+exemption, since SOCKS never dials through it.
 
 ## Host Trust
 

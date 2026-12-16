@@ -295,6 +295,14 @@
   stripped, and a target's `..;` steps out of its own prefix, which no check
   on the request's path can see. Matching the raw URL lets a sandbox
   step around a gateway or out of its target's prefix with the gateway's key.
+- SOCKS carries CONNECT alone. The SOCKS rule refuses BIND and UDP
+  ASSOCIATE for every client, before the library dispatches them: the library
+  serves UDP ASSOCIATE by default, relaying datagrams the allow list and the
+  audit never see (#2568). It refuses any other command code itself, before
+  the rule runs, unaudited. Never resolve a SOCKS name before the rule judges it (the
+  server's resolver is `socksNoLookup`): a lookup first lets a restricted
+  client make the pool resolve a name it is refused, and a failed lookup
+  answers before anything is audited.
 - A rule keyed by a destination host (a secret route, a report scope, a pool
   host, a gateway's origin) compares both sides in `hostscope.Normalize`
   form, and its test sends every spelling of the host that reaches it
@@ -687,4 +695,9 @@
 - An exemption for the proxy's own next hop (an upstream proxy, loopback) must
   not be reachable by a client naming that address as its destination
   (`refuseHop`). Why: under `PublicOnly`, naming the upstream's address
-  reached it as an ordinary request.
+  reached it as an ordinary request. The exemption is keyed on the address string
+  dialed, and `refuseHop` reads only a loopback literal or `localhost` as
+  loopback, so a client's own dial (`DialDestination`, SOCKS's) gets no
+  exemption at all. Why: SOCKS dials names as written (#2568), and an
+  upstream set by another name that resolves to loopback was one SOCKS
+  CONNECT away.
