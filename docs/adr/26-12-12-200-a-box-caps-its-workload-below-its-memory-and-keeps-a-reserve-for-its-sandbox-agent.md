@@ -12,8 +12,7 @@
   [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
   (a box's memory size); [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md)
   §2 (exec units); [26-12-08-817](26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md)
-  (rex-server runs a box's terminals); [26-12-12-338](https://github.com/discobox-ai/discobox/pull/2436),
-  proposed (rex as the run user, with restore).
+  (rex-server runs a box's terminals); [26-12-12-338](26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md) (rex as the run user, with restore).
 
 ## Context
 

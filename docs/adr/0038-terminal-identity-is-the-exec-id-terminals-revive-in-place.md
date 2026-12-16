@@ -2,6 +2,8 @@
 
 - **Status**: Accepted (Decision items 1, 4–6 clarified by
   [26-10-24-650](26-10-24-650-a-stopped-sandbox-can-change-its-harness.md))
+- **Amended by**: [26-12-12-338](26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md):
+  rex's restore brings a terminal back before revive does.
 - **Date**: 2026-08-13
 
 ## Context
