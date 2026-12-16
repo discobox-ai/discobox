@@ -51,3 +51,18 @@ func TestTheLauncherSendsAWatchTheEndBeforeItExits(t *testing.T) {
 		t.Fatalf("after finishWatches the watch read %+v, %v: the end was not sent before the launcher went on to exit", last, err)
 	}
 }
+
+// The launcher writes a run's record from a process of its own: an agent's
+// observation in flight must not write the run back over its exit, which
+// would then read as lost once its scope had gone.
+func TestTheLaunchersExitOutlastsAnObservationInFlight(t *testing.T) {
+	got := recordDuringObservation(t, func(path string, end Exec) {
+		conn, agent := net.Pipe()
+		_ = agent.Close()
+		l := &rexLauncher{conn: conn, spec: rexexec.LaunchSpec{RuntimePath: path, Unit: end.Unit + ".scope"}}
+		l.recordExit(end)
+	})
+	if got.Status != StatusExited || got.ExitCode == nil || *got.ExitCode != 3 {
+		t.Fatalf("record = %s, code %v", got.Status, got.ExitCode)
+	}
+}

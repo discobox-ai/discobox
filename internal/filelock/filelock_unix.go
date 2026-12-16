@@ -32,6 +32,15 @@ func lockFileNB(file *os.File) error {
 	}
 }
 
+// lockFileWait takes the same lock, waiting for it.
+func lockFileWait(file *os.File) error {
+	for {
+		if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX); !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
+}
+
 func unlockFile(file *os.File) error {
 	return syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 }

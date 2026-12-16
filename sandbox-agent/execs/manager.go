@@ -323,21 +323,17 @@ type Manager struct {
 	// nil runs everything on the shim.
 	rex RexRuntime
 
-	// records serializes this process's writes to each exec's runtime file,
-	// and carries whether the exec was deleted (recordLock).
-	// Every in-process writer takes it for the write, and a refresh holds it
-	// across re-read, compare and write, which is what makes the refresh a
-	// compare-and-swap rather than a check followed by a clobber. The exec's
+	// records serializes the writes to each exec's runtime file, and carries
+	// whether the exec was deleted (recordLock). Every writer in this process
+	// takes it for the write, and a refresh holds it across re-read, compare
+	// and write, which is what makes the refresh a compare-and-swap rather
+	// than a check followed by a clobber. It holds the record's file lock too
+	// (lockRuntime), which the shim and the rex launcher take from their own
+	// processes, so the compare-and-swap holds against them. The exec's
 	// observed status row is written under it too, so a deletion removes that
 	// row after every write already in flight and before any that follows. It
 	// is never held across a systemd or shim call; the store write it does
-	// cover is one row. The shim writes the same file from
-	// its own process — as it starts, once its command runs, if that command
-	// fails to start, and at its exit — and no in-process lock can cover
-	// those writes. What this lock settles is the manager against itself;
-	// the stop-path CAS holds against the shim only because the shim's last
-	// write, the exit, lands before the unit it runs in can be reported
-	// stopped.
+	// cover is one row.
 	recordsMu sync.Mutex
 	records   map[string]*recordLock
 	// rexRetired holds the rex runs whose scope and block this process has
@@ -364,6 +360,14 @@ type recordLock struct {
 	// recreates the file of an exec that no longer exists. Create clears it,
 	// because exec ids are reused: the primary terminal's is fixed.
 	deleted bool
+	// unlockFile releases the record's file lock, held with the mutex.
+	unlockFile func()
+}
+
+// Unlock releases the record's file lock and then the mutex.
+func (r *recordLock) Unlock() {
+	r.unlockFile()
+	r.Mutex.Unlock()
 }
 
 type ManagerConfig struct {
@@ -1102,12 +1106,12 @@ func (m *Manager) Start(ctx context.Context, id string) (Exec, error) {
 		exec.Error = err.Error()
 		exitedAt := time.Now().UTC()
 		exec.ExitedAt = &exitedAt
-		_ = m.writeRecord(ctx, exec)
+		recorded := m.writeStartAnswer(ctx, exec)
 		_ = m.recordEvent(ctx, exec, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
-		return cloneExec(exec), err
+		return cloneExec(recorded), err
 	}
 	current := mergeExecStatus(exec, started)
-	_ = m.writeRecord(ctx, current)
+	recorded := m.writeStartAnswer(ctx, current)
 	if current.StartedAt == nil && current.ExitedAt != nil {
 		// The shim ended it without running anything: its command could not
 		// be run, which the exec reports as that command's exit (#1542).
@@ -1116,10 +1120,31 @@ func (m *Manager) Start(ctx context.Context, id string) (Exec, error) {
 			details["exitCode"] = *current.ExitCode
 		}
 		_ = m.recordEvent(ctx, current, "exec.start.failed", "start failed ("+current.Error+")", details)
-		return cloneExec(current), nil
+		return cloneExec(recorded), nil
 	}
 	_ = m.recordEvent(ctx, current, "exec.started", "started", map[string]any{"unit": current.Unit, "pid": current.PID})
-	return cloneExec(current), nil
+	return cloneExec(recorded), nil
+}
+
+// writeStartAnswer records what a shim's answer to a start says became of the
+// run, and returns the record as it then stands. The shim writes the record
+// itself while it answers, and a stop can land meanwhile, so a run the record
+// already says has ended, or has moved to another unit, is left as it is:
+// writing the answer back over it would lose the exit.
+func (m *Manager) writeStartAnswer(ctx context.Context, answer Exec) Exec {
+	record := m.lockRecord(answer.ID)
+	defer record.Unlock()
+	if record.deleted {
+		return answer
+	}
+	if latest, ok := m.readRuntime(answer.ID); ok && (latest.Unit != answer.Unit || latest.Status.Ended()) {
+		_ = m.observe(ctx, latest)
+		return latest
+	}
+	if err := writeRuntime(answer.RuntimePath, answer); err == nil {
+		_ = m.observe(ctx, answer)
+	}
+	return answer
 }
 
 // RelaunchRequest carries the per-run inputs for reviving an existing exec
@@ -1844,6 +1869,7 @@ func (m *Manager) lockRecord(id string) *recordLock {
 	}
 	m.recordsMu.Unlock()
 	record.Lock()
+	record.unlockFile = lockRuntime(m.runtimePath(id))
 	return record
 }
 
@@ -2096,10 +2122,10 @@ func marshalRuntime(exec Exec) ([]byte, error) {
 }
 
 // writeRuntimeData replaces the runtime file whole: it stages the record in a
-// temporary file beside it and renames that over the target. The shim and the
-// agent both write this file and share no lock, so a write in place — truncate,
-// then write — lets a reader catch it empty, and two of them racing leave one
-// record followed by the tail of the other. Nothing parses that, so the watcher
+// temporary file beside it and renames that over the target. Readers take no
+// lock, so a write in place (truncate, then write) lets one catch it empty,
+// and two writers racing without one leave one record followed by the tail of
+// the other. Nothing parses that, so the watcher
 // would drop the shim's exit and the exec would read running (#203). The staged
 // name does not end in ".json", so neither the watcher nor a listing takes it
 // for an exec; the rename reaches the watcher as a Create, which it handles.

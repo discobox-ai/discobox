@@ -835,7 +835,7 @@ absent.
   writing its own exit — and when systemd reports a change to its unit, which is
   the only way to see an end the shim did not survive. It sweeps once at
   startup, and on an interval only when no subscription could be established.
-  The shim and the agent both write that file and share no lock, so every
+  Readers of that file take no lock, so every
   write replaces it whole — staged beside it, then renamed over it — and a
   reader never meets one truncated or one record spliced with another's tail.
   The shim's write is the sole accurate source of an **exit status**: a
@@ -853,8 +853,12 @@ absent.
   unit costs a D-Bus round trip, so its write is a compare-and-swap: under a
   per-exec record lock it re-reads the runtime file and drops its conclusion
   when the record moved on — a newer unit generation, a run that started or
-  settled (`lost` included) since it was read, or an exec that was deleted. Every in-process write to that file takes the same lock,
-  which is never held across a systemd or shim call. Stop, Relaunch and Delete
+  settled (`lost` included) since it was read, or an exec that was deleted. Every write to that file takes the same lock,
+  in whichever process: the agent, a shim, or a rex launcher. The lock is a
+  file beside the record (`<record>.writelock`, root `internal/filelock`),
+  never removed. Without it a run's exit written between the
+  agent's re-read and its write is written back over, and the run reads `lost`
+  once its unit goes. The agent holds it across no systemd or shim call. Stop, Relaunch and Delete
   are what it guards: each stops a unit, which is itself what makes systemd
   report the change the observation came from, so "no longer loaded" routinely
   arrives after the record says stopped, starting, or nothing. Writing it
