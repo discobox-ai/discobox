@@ -130,8 +130,9 @@ exec*)
 esac
 `
 
-// stubDiscoVM lists what $STUB/left-<scope> names in a scope, and removes
-// it on rm.
+// stubDiscoVM lists what $STUB/left-<scope> names in a scope, and on boxd
+// what $STUB/far-<scope> names in the region that is not the provider's, and
+// removes it on rm.
 const stubDiscoVM = `#!/usr/bin/env bash
 set -eu
 printf '%s\n' "disco-vm $*" >>"$STUB/calls"
@@ -155,7 +156,12 @@ case "$1 ${2:-}" in
 		echo 'disco-vm: archil: list sandboxes: machine: the key was refused: archil: Unauthorized (401)' >&2; exit 1
 	fi
 	echo 'ID  NAME  FROM  OS  STATE  CREATED'
-	if [ "$driver" = boxd ] && [ "$BOXD_REGION" != "$(cat "$STUB/provider-region")" ]; then exit 0; fi
+	if [ "$driver" = boxd ] && [ "$BOXD_REGION" != "$(cat "$STUB/provider-region")" ]; then
+		if [ -e "$STUB/far-$scope" ]; then
+			while read -r n; do echo "abc  $n  -  linux  running  1m"; done <"$STUB/far-$scope"
+		fi
+		exit 0
+	fi
 	if [ "$scope" = pool-t1 ] && [ ! -e "$STUB/pool.deleted" ]; then
 		echo "abc sbx-t1 - linux running 1m"
 	fi
@@ -173,7 +179,10 @@ case "$1 ${2:-}" in
 	# which is all the run holds (disco-vm docs/drivers/boxd.md).
 	cat "$STUB/keys-$scope" 2>/dev/null || { echo 'boxd: list keys: rpc error: code = PermissionDenied desc = this operation requires an interactive session' >&2; exit 1; } ;;
 "key revoke") echo '[]' >"$STUB/keys-$scope" ;;
-"rm --force") grep -vx "$3" "$STUB/left-$scope" >"$STUB/left.tmp" || true; mv "$STUB/left.tmp" "$STUB/left-$scope" ;;
+"rm --force")
+	list=$STUB/left-$scope
+	if [ "$driver" = boxd ] && [ "$BOXD_REGION" != "$(cat "$STUB/provider-region")" ]; then list=$STUB/far-$scope; fi
+	grep -vx "$3" "$list" >"$STUB/left.tmp" || true; mv "$STUB/left.tmp" "$list" ;;
 "url "*)
 	[ ! -e "$STUB/url-err" ] || { cat "$STUB/url-err" >&2; exit 1; }
 	# A sandbox machine's ingress URL is off, and disco-vm url refuses it
@@ -591,12 +600,104 @@ func TestLiveRunWithoutHarnessCheck(t *testing.T) {
 	}
 }
 
+// Another harness is asked by the prompt its discobox starts with, so with
+// --harness-check no it starts with none.
+func TestLiveRunWithoutHarnessCheckSendsNoPrompt(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		write(t, filepath.Join(stub, "args"), "--harness codex --harness-check no", 0o644)
+	})
+	if r.exit != 0 {
+		t.Fatalf("exit %d, want 0:\n%s\n%s", r.exit, r.report, r.out)
+	}
+	for _, call := range r.calls {
+		if strings.Contains(call, " run --no-source ") && strings.Contains(call, " -p ") {
+			t.Fatalf("a harness that is not asked was given a prompt: %s", call)
+		}
+	}
+}
+
 func TestLiveRunRefusesUnknownHarnessCheck(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		write(t, filepath.Join(stub, "args"), "--harness-check maybe", 0o644)
 	})
 	if r.exit != 2 || !strings.Contains(r.out, "--harness-check takes yes or no") {
 		t.Fatalf("expected --harness-check maybe to be refused, exit %d:\n%s", r.exit, r.out)
+	}
+}
+
+// cutShort sets the stubs up as a run killed before its cleanup leaves them:
+// its scopes recorded, and no server to delete anything through.
+func cutShort(t *testing.T, stub, scopes string) {
+	t.Helper()
+	write(t, filepath.Join(stub, "args"), "--sweep", 0o644)
+	write(t, filepath.Join(stub, "evidence", "scopes"), scopes, 0o644)
+	write(t, filepath.Join(stub, "provider-region"), "fra\n", 0o644)
+	write(t, filepath.Join(stub, "pool.deleted"), "", 0o644)
+	write(t, filepath.Join(stub, "od-pool.deleted"), "", 0o644)
+}
+
+const recordedScopes = "region fra\nprovider prov-t1\npool pool-t1\npool pool-t2\n"
+
+// --sweep removes what a run cut short left in the scopes it recorded, the
+// other region's included, and calls no server. What it found does not fail
+// it.
+func TestLiveRunSweepRemovesWhatIsLeft(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		cutShort(t, stub, recordedScopes)
+		write(t, filepath.Join(stub, "left-prov-t1"), "pool-t1\n", 0o644)
+		write(t, filepath.Join(stub, "far-pool-t2"), "sbx-far\n", 0o644)
+		write(t, filepath.Join(stub, "keys-prov-t1"), `[{"id":"k1","name":"pool-t2-key"},{"id":"k2","name":"someone-elses"}]`+"\n", 0o644)
+	})
+	if r.exit != 0 {
+		t.Fatalf("exit %d, want 0:\n%s", r.exit, r.out)
+	}
+	for _, want := range []string{
+		"disco-vm --driver boxd --pool prov-t1 rm --force pool-t1",
+		"disco-vm --driver boxd --pool pool-t2 rm --force sbx-far",
+		"disco-vm --driver boxd --pool prov-t1 key revoke k1",
+	} {
+		assertCall(t, r, want)
+	}
+	if indexOf(r.calls, "key revoke k2") >= 0 || indexOf(r.calls, "discobox ") >= 0 {
+		t.Fatalf("the sweep touched what is not the run's:\n%s", strings.Join(r.calls, "\n"))
+	}
+	for _, want := range []string{"| PASS | left-prov-t1-removed |", "| PASS | left-pool-t2-nyc-removed |", "what was found is removed"} {
+		if !strings.Contains(r.out, want) {
+			t.Errorf("output has no %q:\n%s", want, r.out)
+		}
+	}
+	scopes, err := os.ReadFile(filepath.Join(r.stub, "evidence", "scopes"))
+	if err != nil || string(scopes) != recordedScopes {
+		t.Fatalf("the sweep rewrote the run's scopes: %q %v", scopes, err)
+	}
+}
+
+// A scope the sweep cannot list, or whose listing it cannot read, fails it,
+// and the other scopes are still swept.
+func TestLiveRunSweepFailsOnAScopeItCannotRead(t *testing.T) {
+	for _, tc := range []struct{ name, file, content string }{
+		{"machines refused", "ls-fails-prov-t1", ""},
+		{"keys unreadable", "keys-prov-t1", `{"error":"unauthorized"}` + "\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := liveRun(t, func(stub string) {
+				cutShort(t, stub, recordedScopes)
+				write(t, filepath.Join(stub, tc.file), tc.content, 0o644)
+				write(t, filepath.Join(stub, "left-pool-t2"), "sbx-t3\n", 0o644)
+			})
+			if r.exit == 0 || !strings.Contains(r.out, "| FAIL | left-prov-t1-listed |") {
+				t.Fatalf("exit %d, want the unread scope to fail the sweep:\n%s", r.exit, r.out)
+			}
+			assertCall(t, r, "disco-vm --driver boxd --pool pool-t2 rm --force sbx-t3")
+		})
+	}
+}
+
+// A run that recorded no scope made nothing, so there is nothing to sweep.
+func TestLiveRunSweepWithoutScopes(t *testing.T) {
+	r := liveRun(t, func(stub string) { cutShort(t, stub, "region fra\n") })
+	if r.exit != 0 || !strings.Contains(r.out, "the run made nothing on boxd") || indexOf(r.calls, "disco-vm") >= 0 {
+		t.Fatalf("exit %d, want nothing swept:\n%s", r.exit, r.out)
 	}
 }
 

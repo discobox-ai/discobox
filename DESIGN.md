@@ -376,7 +376,8 @@ flowchart TD
   work: boxd and archil. It runs `scripts/live-run.sh` against the commit's
   own server, with the provider key and the harness's Anthropic key from the
   `live-providers` environment, which only `main` can use. A driver with no
-  key, or one the server does not link, is skipped and passes. Each driver's
+  key, or one the server does not link, is skipped: its job stays green and
+  its summary says so. Each driver's
   report is its job's summary, and its report and evidence an artifact; the
   server and build logs are not uploaded, since artifacts are public. It
   never runs on a pull request.
