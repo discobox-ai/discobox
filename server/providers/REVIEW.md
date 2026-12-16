@@ -373,7 +373,7 @@
 
 - A tree placed in a disco-vm machine (a pool's box, `poolruntime`) goes
   through `provisioner.Place` or `provisioner.Provision`, never a bare
-  `guest.CopyTo`: the archil and boxd guests' copy, cut short, leaves the
+  `guest.CopyTo`: the archil and boxd guests' old copy, cut short, left the
   directories it found `0700` for good, and `Place` restores them after each
   copy. See `pool-agent/REVIEW.md`, "A machine's placement" (#1990).
 
