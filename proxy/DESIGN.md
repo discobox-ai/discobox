@@ -296,11 +296,15 @@ event over its client's queue budget included, so `/audit/dropped` answers a
 totals; a client's counts and budgets go with its purge.
 
 An HTTP row keeps each header set, the request's and the response's, up to
-`Recording.MaxHeaderBytes` (16 KiB by default), measured as the row keeps it.
+`Recording.MaxHeaderBytes` (16 KiB by default), measured as the row keeps it:
+each value counts its name and its text JSON-escaped, as the row stores them,
+and 32 bytes more, as HTTP/2 counts a header field, so empty values are not
+free and a capped set holds no more than the limit says.
 `RecordHTTP` redacts the event's headers whole before it is queued, by the
 client's redactor and by name (`redactHeaderNames`: a sensitive header, or one
 a secret was swapped into, is one `[REDACTED]`), so a credential header costs
-ten bytes and the queue holds no value the row will not.
+what one `[REDACTED]` value does, whatever it held, and the queue holds no
+value the row will not.
 
 A request is held to the limit before it is sent: one whose headers are past
 it is refused 431 (`RequestHeadersFit`) and recorded, blocked. A row that cut a

@@ -47,11 +47,15 @@
   sandbox's flood of cheap refused requests dropped every other sandbox's
   rows, and its large headers grew each row and queued event without bound
   (#2567).
-- A limit on what the audit keeps of what the sandbox sends never lets the
-  sandbox choose what goes unrecorded while the request still goes out: a
-  request past it is refused, not recorded in part. Why: cutting a sent
-  request's headers to the smallest let padding keep the one header the
-  sandbox wanted hidden out of the row (#2567).
+- A size limit on what a row keeps of a request's content never lets the
+  sandbox choose which part goes unrecorded while the request still goes
+  out: a request past it is refused, not recorded in part. Why: cutting a
+  sent request's headers to the smallest let padding keep the one header the
+  sandbox wanted hidden out of the row (#2567). The queue budget gives no
+  such guarantee: a sandbox that floods its own share still sends its next
+  request, whose row is dropped and counted against it. The issue accepted
+  that, and a change that relies on every sent request being recorded must
+  not assume otherwise.
 - A size limit on recorded headers is measured after every redaction the row
   applies. Why: measured on raw values, a long credential header, which the
   row keeps as `[REDACTED]`, was the first left out, and the row lost that it
