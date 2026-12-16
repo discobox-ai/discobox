@@ -1569,3 +1569,17 @@ the helper's stderr is bounded and shown as one first line in an Error frame
 the CLI escapes, since the box that wrote it is not trusted. Why: a stalled
 write must not hide the caller leaving from a root shell, and a frame of the
 route's own would land inside the helper's.
+- A limit on what a sandbox reaches covers every way out of the pool, not the
+  proxy alone: `buildkitd`, its build steps, the agent's Git fetches, and any
+  new process of the pool that dials what a sandbox or a person named
+  (`destfence`). Why: the public-address rule first shipped to review bound
+  only the proxy, so a Dockerfile or a source URL reached the server's network.
+- A change to the shape of a source cache key is checked against everything
+  that parses one, not only what builds it (`sourcecache.SharedKey`). Why: a
+  creator's own cache key was read as a remote URL and its pulls failed.
+- The `destfence` table, which holds the builder and Git fetches, exempts no
+  forwarder for being configured: a proxy they send through is refused unless
+  the operator allows its address. The pool proxy's exemption for its own
+  upstream hop is not such a rule (`proxy/REVIEW.md`). Why: an upstream
+  exempted automatically let a build step, and then `buildkitd`, ask it for any
+  private address.

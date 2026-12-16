@@ -24,6 +24,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/wire"
+	"github.com/discobox-ai/discobox/pool-agent/destfence"
 	"github.com/discobox-ai/discobox/proxy"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
@@ -65,6 +66,10 @@ type secretsDoc struct {
 	// §3): where its model traffic carries a provider's usage, which the
 	// proxy reads each response's tokens on.
 	Usage map[string][]modelusage.Route `json:"usage,omitempty"`
+	// Destinations is, per sandbox, the limit on destinations its policy
+	// carried (ADR 26-12-14-049 §6). The proxy holds the whole pool to
+	// their merge.
+	Destinations map[string]egress.Destinations `json:"destinations,omitempty"`
 	// Environment is, per sandbox, each variable a credential is delivered
 	// in and the sentinel delivered there: the sandbox's secret environment
 	// less what its harness reads from a file. The credentials broker answers
@@ -226,6 +231,47 @@ func SetSandboxEgress(root layout.Root, projectID, poolID string, sandboxID stri
 	})
 }
 
+// SetSandboxDestinations records the limit on destinations a sandbox's policy
+// carried, and holds what leaves the pool past its proxy to the pool's rules
+// (FenceDestinations). One that restricts nothing removes the sandbox's entry.
+func SetSandboxDestinations(ctx context.Context, root layout.Root, projectID, poolID string, sandboxID string, rule egress.Destinations) error {
+	if err := updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
+		if !rule.PublicOnly {
+			delete(doc.Destinations, sandboxID)
+			return true
+		}
+		doc.Destinations[sandboxID] = rule
+		return true
+	}); err != nil {
+		return err
+	}
+	return FenceDestinations(ctx, root, projectID, poolID)
+}
+
+// FenceDestinations loads the rules that hold the pool's builder and Git
+// fetches to the destination rule of its sandboxes (destfence).
+func FenceDestinations(ctx context.Context, root layout.Root, projectID, poolID string) error {
+	return fence(ctx, root, projectID, poolID, false)
+}
+
+// FenceBuilderDestinations is FenceDestinations as the builder starts, whose
+// cgroup the rules must then match.
+func FenceBuilderDestinations(ctx context.Context, root layout.Root, projectID, poolID string) error {
+	return fence(ctx, root, projectID, poolID, true)
+}
+
+func fence(ctx context.Context, root layout.Root, projectID, poolID string, inBuilder bool) error {
+	return destfence.Apply(ctx, func() (egress.Destinations, error) {
+		secretsFileMu.Lock()
+		defer secretsFileMu.Unlock()
+		doc, _, err := readSecretsDoc(root.ProxySecretsFile(projectID, poolID))
+		if err != nil {
+			return egress.Destinations{}, err
+		}
+		return egress.MergeDestinations(slices.Collect(maps.Values(doc.Destinations))...), nil
+	}, inBuilder)
+}
+
 // SetSandboxGateways records a sandbox's gateways for the proxy by updating
 // SecretsFile. None removes the sandbox's entry.
 func SetSandboxGateways(root layout.Root, projectID, poolID string, sandboxID string, routes []gateway.Route) error {
@@ -272,8 +318,9 @@ func SetSandboxEnvironment(root layout.Root, projectID, poolID string, sandboxID
 // A sandbox with nothing in the file is not written for: an archive has
 // already removed its policy, and a delete that follows must not depend on
 // rewriting a file it would leave as it is (ADR 26-12-05-146 §3).
-func RemoveSandboxPolicy(root layout.Root, projectID, poolID string, sandboxID string) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
+func RemoveSandboxPolicy(ctx context.Context, root layout.Root, projectID, poolID string, sandboxID string) error {
+	restricted := false
+	if err := updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		removed := deleteEntry(doc.Clients, sandboxID)
 		removed = deleteEntry(doc.Raw, sandboxID) || removed
 		removed = deleteEntry(doc.Routes, sandboxID) || removed
@@ -281,10 +328,16 @@ func RemoveSandboxPolicy(root layout.Root, projectID, poolID string, sandboxID s
 		removed = deleteEntry(doc.Egress, sandboxID) || removed
 		removed = deleteEntry(doc.Passthrough, sandboxID) || removed
 		removed = deleteEntry(doc.Gateways, sandboxID) || removed
+		restricted = deleteEntry(doc.Destinations, sandboxID)
+		removed = restricted || removed
 		removed = deleteEntry(doc.Usage, sandboxID) || removed
 		removed = deleteEntry(doc.Environment, sandboxID) || removed
 		return removed
-	})
+	}); err != nil || !restricted {
+		return err
+	}
+	// The last restricted discobox takes the pool's rules with it.
+	return FenceDestinations(ctx, root, projectID, poolID)
 }
 
 // deleteEntry deletes key from m and reports whether it was there.
@@ -315,6 +368,9 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	}
 	if doc.Passthrough == nil {
 		doc.Passthrough = map[string][]string{}
+	}
+	if doc.Destinations == nil {
+		doc.Destinations = map[string]egress.Destinations{}
 	}
 	if doc.Gateways == nil {
 		doc.Gateways = map[string][]gateway.Route{}
@@ -1320,6 +1376,8 @@ func (p *policyPublisher) apply() error {
 			}
 		}
 	}
+	destinations := egress.MergeDestinations(slices.Collect(maps.Values(p.file.Destinations))...)
+	slices.Sort(destinations.Allowed)
 	trusts := p.trusts
 	file := p.file
 	p.mu.Unlock()
@@ -1334,6 +1392,7 @@ func (p *policyPublisher) apply() error {
 	cfg.Passthrough = proxy.PassthroughConfig{Clients: passthrough}
 	cfg.Gateways = proxy.GatewaysConfig{Clients: gateways}
 	cfg.Usage = proxy.UsageConfig{Clients: usage}
+	cfg.Destinations = destinations
 	if err := p.server.ApplyConfig(cfg); err != nil {
 		return err
 	}

@@ -85,6 +85,33 @@ func DirectoryKey(dataKey string) string {
 	return directoryPrefix + dataKey
 }
 
+// CreatorKey is key's cache for one creator alone, apart from the cache
+// everyone else's sources share. It keeps key's kind. A person who is not a
+// project's admin delivers into theirs: a push into a shared cache can point
+// refs at any object the cache holds, and records what the remote has for
+// everyone (ADR 26-12-14-049 §2).
+func CreatorKey(key, creator string) string {
+	if key == "" || ForOneSandbox(key) {
+		return key
+	}
+	suffix := creatorMark + creator
+	if strings.HasSuffix(key, suffix) {
+		return key
+	}
+	return key + suffix
+}
+
+// creatorMark starts a creator's part of a key. A normalized remote holds no
+// query, so it cannot occur in the rest of one.
+const creatorMark = "?creator="
+
+// SharedKey is key without the creator it was made for: what the remote or
+// directory it names is read from.
+func SharedKey(key string) string {
+	shared, _, _ := strings.Cut(key, creatorMark)
+	return shared
+}
+
 // SandboxKey is the key of a cache made for one source of one sandbox.
 func SandboxKey(sandboxID, slug string) string {
 	return sandboxPrefix + sandboxID + "/" + slug

@@ -112,6 +112,11 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	if err := proxyagent.WriteUnitEnvironment(root, bootstrap.HostMountPrefix, bootstrap.ControlPlaneURL, bootstrap.ProjectID, bootstrap.PoolID, hop.tunnelURL, bootstrap.Profiling); err != nil {
 		return err
 	}
+	// Before anything builds or fetches: the rules a restart of this box
+	// cleared (ADR 26-12-14-049 §6).
+	if err := proxyagent.FenceDestinations(ctx, root, bootstrap.ProjectID, bootstrap.PoolID); err != nil {
+		return err
+	}
 	bundle, err := proxyagent.PrepareBundle(root, bootstrap.ProjectID, bootstrap.PoolID)
 	if err != nil {
 		return err
@@ -581,6 +586,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SourceDefaultBranch:   true,
 			PoolSyncListAge:       true,
 			UsageRoutes:           true,
+			DestinationRules:      true,
 			SentinelWebSocket:     true,
 			SentinelFormPlaces:    true,
 			SentinelStrictMethods: true,

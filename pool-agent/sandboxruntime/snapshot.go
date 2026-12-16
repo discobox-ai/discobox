@@ -179,6 +179,9 @@ type snapshotPlan struct {
 	Agent  string        `json:"agent"`
 	Off    []string      `json:"off,omitempty"`
 	Egress egress.Policy `json:"egress"`
+	// Destinations is the pool's limit on destinations, which the build's
+	// provisioning is held to as a sandbox is (ADR 26-12-14-049 §6).
+	Destinations egress.Destinations `json:"destinations,omitzero"`
 	// Size is what a machine pool's build is made at, the size of the box
 	// that asked for it, since a machine made from a snapshot keeps the
 	// snapshot's size (ADR 26-11-23-445 §5). Nil is the driver's default, and
@@ -236,14 +239,15 @@ func (r *sandboxCore) newSnapshotPlan(base string, req *workerapimodel.PoolSandb
 		return snapshotPlan{}, err
 	}
 	plan := snapshotPlan{
-		Base:      base,
-		Project:   r.projectID,
-		Pool:      r.poolID,
-		Pins:      pins,
-		Agent:     delivered.Agent.Digest,
-		Egress:    egress.Merge(egressPolicy(req.ProvisionEgress)),
-		features:  map[string]sandboxconfig.Feature{},
-		delivered: delivered,
+		Base:         base,
+		Project:      r.projectID,
+		Pool:         r.poolID,
+		Pins:         pins,
+		Agent:        delivered.Agent.Digest,
+		Egress:       egress.Merge(egressPolicy(req.ProvisionEgress)),
+		Destinations: destinationRule(req.Destinations),
+		features:     map[string]sandboxconfig.Feature{},
+		delivered:    delivered,
 	}
 	if features, ok := req.Config.Features.Get(); ok {
 		for _, name := range slices.Sorted(maps.Keys(features)) {
@@ -640,6 +644,9 @@ func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPla
 	if err != nil {
 		return nil, agentlayer.Agent{}, err
 	}
+	if err := proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, id, plan.Destinations); err != nil {
+		return nil, agentlayer.Agent{}, err
+	}
 	if err := proxyagent.SetSandboxEgress(r.root, r.projectID, r.poolID, id, plan.Egress); err != nil {
 		return nil, agentlayer.Agent{}, err
 	}
@@ -683,9 +690,9 @@ func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPla
 // committed, which never runs again: an identity with no egress entry is
 // unrestricted. The tree goes last, since it is what the next sweep finds a
 // build by to try again.
-func (r *sandboxCore) removeSnapshotBuildMaterial(id string) error {
+func (r *sandboxCore) removeSnapshotBuildMaterial(ctx context.Context, id string) error {
 	if err := errors.Join(
-		proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, id),
+		proxyagent.RemoveSandboxPolicy(ctx, r.root, r.projectID, r.poolID, id),
 		proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, id),
 	); err != nil {
 		return fmt.Errorf("remove build %s's proxy record: %w", id, err)

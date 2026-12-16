@@ -36,6 +36,9 @@ type Config struct {
 	Gateways      GatewaysConfig
 	Secrets       SecretsConfig
 	Usage         UsageConfig
+	// Destinations limits the addresses any client's request is connected
+	// to. ApplyConfig replaces it.
+	Destinations egress.Destinations
 	// PoolHosts are the hosts the pool serves its sandboxes itself — its Git
 	// origins and its bundle assets — which the proxy answers by forwarding to
 	// the pool rather than sending to the internet. Fixed for the life of the

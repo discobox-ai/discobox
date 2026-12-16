@@ -7,7 +7,18 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/discobox-ai/discobox/pool-agent/destfence"
 )
+
+// asFetchGroup runs cmd, a git that reaches a remote, in the group the pool's
+// destination rules know it by (destfence.GitGID). Only root may set a group,
+// and a pool's agent is root.
+func asFetchGroup(cmd *exec.Cmd) {
+	if os.Geteuid() == 0 {
+		cmd.SysProcAttr.Credential = &syscall.Credential{Gid: destfence.GitGID}
+	}
+}
 
 // stopGently has cmd, a git in a cache, started in a process group of its
 // own, and stopped as a group when its context ends: SIGTERM to every process

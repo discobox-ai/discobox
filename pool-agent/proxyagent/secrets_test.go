@@ -38,7 +38,7 @@ func TestUpsertAndRemoveSentinels(t *testing.T) {
 		t.Fatalf("unexpected doc: %#v", doc.Clients)
 	}
 
-	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatalf("remove sb-1: %v", err)
 	}
 	doc, _, _ = readSecretsDoc(root.ProxySecretsFile(testProjectID, testPoolID))
@@ -834,7 +834,7 @@ func TestUpsertSandboxSentinelsKeepsTheirValueGenerations(t *testing.T) {
 	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"SENT-A"}, nil, nil, map[string]string{"SENT-A": "g2"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatal(err)
 	}
 	if doc, _, _ = readSecretsDoc(path); doc.Generations["sb-1"] != nil {
@@ -1041,7 +1041,7 @@ func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
-	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatalf("remove a sandbox with no policy on an unwritable proxy directory: %v", err)
 	}
 }

@@ -533,7 +533,7 @@ func TestASnapshotBuildReachesItsPoolByTheSandboxesHop(t *testing.T) {
 		if doc.Pool != want {
 			t.Errorf("%s: the build's plan names the pool as %+v, want %+v", name, doc.Pool, want)
 		}
-		if err := r.removeSnapshotBuildMaterial(plan.buildID()); err != nil {
+		if err := r.removeSnapshotBuildMaterial(context.WithoutCancel(t.Context()), plan.buildID()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -561,7 +561,7 @@ func TestASnapshotBuildBehindAnEdgeCarriesThePoolsEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = r.removeSnapshotBuildMaterial(plan.buildID()) })
+	t.Cleanup(func() { _ = r.removeSnapshotBuildMaterial(context.WithoutCancel(t.Context()), plan.buildID()) })
 	var doc agentlayer.SnapshotPlan
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
@@ -602,7 +602,7 @@ func TestASnapshotBuildBehindAnEdgeWithoutItsAddressOrCredentialIsRefused(t *tes
 		if _, _, err := r.prepareSnapshotBuild(context.Background(), plan); err == nil {
 			t.Errorf("%s: the build was prepared, want it refused", name)
 		}
-		if err := r.removeSnapshotBuildMaterial(plan.buildID()); err != nil {
+		if err := r.removeSnapshotBuildMaterial(context.WithoutCancel(t.Context()), plan.buildID()); err != nil {
 			t.Fatal(err)
 		}
 	}

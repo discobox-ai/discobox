@@ -127,6 +127,116 @@ func (s *BundlePin) UnmarshalJSON(data []byte) error {
 }
 
 // Encode implements json.Marshaler.
+func (s *Destinations) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *Destinations) encodeFields(e *jx.Encoder) {
+	{
+		if s.PublicOnly.Set {
+			e.FieldStart("publicOnly")
+			s.PublicOnly.Encode(e)
+		}
+	}
+	{
+		if s.Allowed != nil {
+			e.FieldStart("allowed")
+			e.ArrStart()
+			for _, elem := range s.Allowed {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		if s.CheckUpstream.Set {
+			e.FieldStart("checkUpstream")
+			s.CheckUpstream.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfDestinations = [3]string{
+	0: "publicOnly",
+	1: "allowed",
+	2: "checkUpstream",
+}
+
+// Decode decodes Destinations from json.
+func (s *Destinations) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode Destinations to nil")
+	}
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "publicOnly":
+			if err := func() error {
+				s.PublicOnly.Reset()
+				if err := s.PublicOnly.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"publicOnly\"")
+			}
+		case "allowed":
+			if err := func() error {
+				s.Allowed = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Allowed = append(s.Allowed, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"allowed\"")
+			}
+		case "checkUpstream":
+			if err := func() error {
+				s.CheckUpstream.Reset()
+				if err := s.CheckUpstream.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"checkUpstream\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode Destinations")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *Destinations) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *Destinations) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
 func (s *EgressPolicy) Encode(e *jx.Encoder) {
 	e.ObjStart()
 	s.encodeFields(e)
@@ -3966,6 +4076,39 @@ func (s OptDateTime) MarshalJSON() ([]byte, error) {
 func (s *OptDateTime) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d, json.DecodeDateTime)
+}
+
+// Encode encodes Destinations as json.
+func (o OptDestinations) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes Destinations from json.
+func (o *OptDestinations) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptDestinations to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptDestinations) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptDestinations) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
 }
 
 // Encode encodes EgressPolicy as json.
@@ -9554,6 +9697,12 @@ func (s *PoolSandboxCreateRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Destinations.Set {
+			e.FieldStart("destinations")
+			s.Destinations.Encode(e)
+		}
+	}
+	{
 		if s.Gateways.Set {
 			e.FieldStart("gateways")
 			s.Gateways.Encode(e)
@@ -9625,7 +9774,7 @@ func (s *PoolSandboxCreateRequest) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxCreateRequest = [20]string{
+var jsonFieldsNameOfPoolSandboxCreateRequest = [21]string{
 	0:  "pullSources",
 	1:  "$schema",
 	2:  "agent",
@@ -9634,18 +9783,19 @@ var jsonFieldsNameOfPoolSandboxCreateRequest = [20]string{
 	5:  "config",
 	6:  "egress",
 	7:  "provisionEgress",
-	8:  "gateways",
-	9:  "usageRoutes",
-	10: "resolvedHarnessConfig",
-	11: "sandboxId",
-	12: "sentinels",
-	13: "rawSecrets",
-	14: "sentinelRoutes",
-	15: "sentinelGrants",
-	16: "sentinelGenerations",
-	17: "secretEnv",
-	18: "size",
-	19: "secretMetadata",
+	8:  "destinations",
+	9:  "gateways",
+	10: "usageRoutes",
+	11: "resolvedHarnessConfig",
+	12: "sandboxId",
+	13: "sentinels",
+	14: "rawSecrets",
+	15: "sentinelRoutes",
+	16: "sentinelGrants",
+	17: "sentinelGenerations",
+	18: "secretEnv",
+	19: "size",
+	20: "secretMetadata",
 }
 
 // Decode decodes PoolSandboxCreateRequest from json.
@@ -9737,6 +9887,16 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"provisionEgress\"")
 			}
+		case "destinations":
+			if err := func() error {
+				s.Destinations.Reset()
+				if err := s.Destinations.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"destinations\"")
+			}
 		case "gateways":
 			if err := func() error {
 				s.Gateways.Reset()
@@ -9768,7 +9928,7 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"resolvedHarnessConfig\"")
 			}
 		case "sandboxId":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				v, err := d.Str()
 				s.SandboxId = string(v)
@@ -9870,7 +10030,7 @@ func (s *PoolSandboxCreateRequest) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
 		0b00100000,
-		0b00001000,
+		0b00010000,
 		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
@@ -11811,6 +11971,12 @@ func (s *PoolSandboxUpdateRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Destinations.Set {
+			e.FieldStart("destinations")
+			s.Destinations.Encode(e)
+		}
+	}
+	{
 		if s.Gateways.Set {
 			e.FieldStart("gateways")
 			s.Gateways.Encode(e)
@@ -11866,20 +12032,21 @@ func (s *PoolSandboxUpdateRequest) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxUpdateRequest = [13]string{
+var jsonFieldsNameOfPoolSandboxUpdateRequest = [14]string{
 	0:  "$schema",
 	1:  "reserveHarnessChange",
 	2:  "config",
 	3:  "egress",
-	4:  "gateways",
-	5:  "usageRoutes",
-	6:  "sentinels",
-	7:  "rawSecrets",
-	8:  "sentinelRoutes",
-	9:  "sentinelGrants",
-	10: "sentinelGenerations",
-	11: "secretEnv",
-	12: "secretMetadata",
+	4:  "destinations",
+	5:  "gateways",
+	6:  "usageRoutes",
+	7:  "sentinels",
+	8:  "rawSecrets",
+	9:  "sentinelRoutes",
+	10: "sentinelGrants",
+	11: "sentinelGenerations",
+	12: "secretEnv",
+	13: "secretMetadata",
 }
 
 // Decode decodes PoolSandboxUpdateRequest from json.
@@ -11929,6 +12096,16 @@ func (s *PoolSandboxUpdateRequest) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"egress\"")
+			}
+		case "destinations":
+			if err := func() error {
+				s.Destinations.Reset()
+				if err := s.Destinations.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"destinations\"")
 			}
 		case "gateways":
 			if err := func() error {

@@ -1048,6 +1048,22 @@ components:
                 - path
                 - content
             type: object
+        Destinations:
+            additionalProperties: false
+            description: Which addresses the pool's proxy may connect to, whatever a sandbox's allow list admits, as proxy/egress.Destinations reads it. It is one rule for the whole pool; each sandbox's policy carries it.
+            properties:
+                publicOnly:
+                    description: Refuse a destination that resolves to an address that is not public.
+                    type: boolean
+                allowed:
+                    description: Hosts the server's operator lets publicOnly reach all the same, each a HOST or a HOST:PORT.
+                    items:
+                        type: string
+                    type: array
+                checkUpstream:
+                    description: Hold the pool's upstream proxy to the same rule, for one a person set.
+                    type: boolean
+            type: object
         EgressPolicy:
             additionalProperties: false
             description: |-
@@ -1184,6 +1200,9 @@ components:
                 provisionEgress:
                     "$ref": "#/components/schemas/EgressPolicy"
                     description: The egress policy of every level but the sandbox's own -- its project's, its pool's and its harness config's (ADR 26-10-01-032) -- which provisioning the sandbox's platform and harness on no sandbox's behalf runs under, as a snapshot is built (ADR 26-10-16-423 §8). Absent means unrestricted.
+                destinations:
+                    description: The pool's limit on destinations, recorded with the pool proxy beside the egress policy. Absent is none.
+                    "$ref": "#/components/schemas/Destinations"
                 gateways:
                     description: The sandbox's project's gateways (ADR 26-10-16-470), recorded with the pool proxy beside the egress policy. Absent or empty is none.
                     items:
@@ -1980,6 +1999,9 @@ components:
                 egress:
                     "$ref": "#/components/schemas/EgressPolicy"
                     description: Replacement effective egress policy, recorded with the pool proxy for a sandbox whose container exists; one with no container is answered not found and nothing is recorded, since its create carries the policy. This is how a policy change reaches a sandbox (ADR 26-10-01-032 §5); absent leaves the policy as it is.
+                destinations:
+                    description: Replacement limit on destinations, sent with egress and recorded the same way; absent leaves it as it is, and one that restricts nothing removes it.
+                    "$ref": "#/components/schemas/Destinations"
                 gateways:
                     description: Replacement gateways, sent with egress and recorded the same way (ADR 26-10-16-470 §5); absent leaves them as they are, and an empty list removes them.
                     items:

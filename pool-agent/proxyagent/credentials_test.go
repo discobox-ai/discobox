@@ -435,7 +435,7 @@ func TestEnvironmentIsTheCertificatesSandboxsCredentialVariables(t *testing.T) {
 	if got, err := (&credentialBroker{sandboxID: "sb-3", policy: appliedPolicy(t, path)}).Environment(context.Background()); err != nil || len(got) != 0 {
 		t.Fatalf("a sandbox with no credentials read %v (%v), want none", got, err)
 	}
-	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+	if err := RemoveSandboxPolicy(t.Context(), root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := (&credentialBroker{sandboxID: "sb-1", policy: appliedPolicy(t, path)}).Environment(context.Background()); len(got) != 0 {
