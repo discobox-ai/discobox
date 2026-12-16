@@ -147,6 +147,15 @@ type fakeSource struct {
 
 	harnesses []Harness
 	pools     []Pool
+	// providers is what the Pools page's create form picks from, and the
+	// rest record what the page's actions sent. poolErr fails any of them.
+	providers    []ProviderInstance
+	providersErr error
+	createdPools []NewPool
+	poolUpdates  []PoolUpdate
+	poolCalls    []string
+	poolErr      error
+	poolsListErr error
 	// poolSnapshots is the text both pool cards are read as, and
 	// poolSnapshotsErr their failure.
 	poolSnapshots    string
@@ -1528,10 +1537,95 @@ func (f *fakeSource) endExec(execID string) {
 	}
 }
 
-func (f *fakeSource) Pools(_ context.Context, _ string) ([]Pool, error) {
+func (f *fakeSource) Pools(_ context.Context, server string) ([]Pool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "Pools@"+server)
+	if f.poolsListErr != nil {
+		return nil, f.poolsListErr
+	}
 	return append([]Pool(nil), f.pools...), nil
+}
+
+func (f *fakeSource) ProviderInstances(_ context.Context, server string) ([]ProviderInstance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "ProviderInstances@"+server)
+	return append([]ProviderInstance(nil), f.providers...), f.providersErr
+}
+
+// CreatePool records the create and, unless poolErr refuses it, adds the pool
+// so the listing read after it has it.
+func (f *fakeSource) CreatePool(_ context.Context, server string, pool NewPool) (Pool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "CreatePool@"+server)
+	f.createdPools = append(f.createdPools, pool)
+	if f.poolErr != nil {
+		return Pool{}, f.poolErr
+	}
+	created := Pool{ID: "pool-created", Name: pool.Name, ProviderID: pool.ProviderID, State: "pending"}
+	f.pools = append(f.pools, created)
+	return created, nil
+}
+
+func (f *fakeSource) UpdatePool(_ context.Context, server, poolID string, update PoolUpdate) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "UpdatePool@"+server)
+	f.poolCalls = append(f.poolCalls, "update "+poolID)
+	f.poolUpdates = append(f.poolUpdates, update)
+	if f.poolErr != nil {
+		return f.poolErr
+	}
+	for i := range f.pools {
+		if f.pools[i].ID == poolID && update.Name != nil {
+			f.pools[i].Name = *update.Name
+		}
+	}
+	return nil
+}
+
+func (f *fakeSource) DeletePool(_ context.Context, server, poolID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "DeletePool@"+server)
+	f.poolCalls = append(f.poolCalls, "delete "+poolID)
+	if f.poolErr != nil {
+		return f.poolErr
+	}
+	f.pools = slices.DeleteFunc(f.pools, func(p Pool) bool { return p.ID == poolID })
+	return nil
+}
+
+func (f *fakeSource) SetDefaultPool(_ context.Context, server, poolID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "SetDefaultPool@"+server)
+	f.poolCalls = append(f.poolCalls, "set-default "+poolID)
+	if f.poolErr != nil {
+		return f.poolErr
+	}
+	for i := range f.pools {
+		f.pools[i].Default = f.pools[i].ID == poolID
+	}
+	return nil
+}
+
+func (f *fakeSource) UnsetDefaultPool(_ context.Context, server, poolID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "UnsetDefaultPool@"+server)
+	f.poolCalls = append(f.poolCalls, "unset-default "+poolID)
+	if f.poolErr != nil {
+		return f.poolErr
+	}
+	for i := range f.pools {
+		if f.pools[i].ID == poolID {
+			f.pools[i].Default = false
+		}
+	}
+	return nil
 }
 
 func (f *fakeSource) PoolSnapshots(_ context.Context, server string) (string, error) {

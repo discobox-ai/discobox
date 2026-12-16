@@ -75,19 +75,19 @@ func (m *Model) treeAvailable() bool {
 }
 
 // The window right of the tree shows one page: a discobox's workspace, or
-// one of the window's own — the harnesses, the secrets — or the
+// one of the window's own — the harnesses, the secrets, the pools — or the
 // new discobox card standing in place of either. The workspace under a page
 // stays live, just not drawn, and is back the moment the page is put away.
 
 // pageOpen reports whether one of the window's own pages, or the new
 // discobox card, is open.
 func (m *Model) pageOpen() bool {
-	return m.harnessesOpen || m.secretsOpen || m.newOpen
+	return m.harnessesOpen || m.secretsOpen || m.poolsOpen || m.newOpen
 }
 
 // closePages puts every page away.
 func (m *Model) closePages() {
-	m.harnessesOpen, m.secretsOpen, m.optionsOpen = false, false, false
+	m.harnessesOpen, m.secretsOpen, m.poolsOpen, m.optionsOpen = false, false, false, false
 	m.closeNew()
 }
 
@@ -131,6 +131,10 @@ func (m *Model) openPage(a treeAction) tea.Cmd {
 		m.closeNew()
 		m.focus = focusPane
 		return m.openSecrets()
+	case treePools:
+		m.closeNew()
+		m.focus = focusPane
+		return m.openPools()
 	}
 	return nil
 }
@@ -144,6 +148,7 @@ var treePages = []struct {
 	{treeNew, "+ new discobox", "n"},
 	{treeHarnesses, "  harnesses", harnessesKey},
 	{treeSecrets, "  secrets", secretsKey},
+	{treePools, "  pools", poolsKey},
 }
 
 // treePageMsg is a tree entry's key behind the leader in a pane, so the
@@ -190,6 +195,8 @@ func (m *Model) pageShowing() (treeAction, bool) {
 		return treeHarnesses, true
 	case m.secretsOpen:
 		return treeSecrets, true
+	case m.poolsOpen:
+		return treePools, true
 	}
 	return 0, false
 }
@@ -205,6 +212,7 @@ const (
 	treeNew
 	treeHarnesses
 	treeSecrets
+	treePools
 )
 
 // treeAct does what a tree control was pressed for.
@@ -227,7 +235,7 @@ func (m *Model) treeAct(a treeAction) tea.Cmd {
 		m.backToPanes()
 	case treeFocus:
 		m.focusTree()
-	case treeNew, treeHarnesses, treeSecrets:
+	case treeNew, treeHarnesses, treeSecrets, treePools:
 		return m.openPage(a)
 	}
 	return nil
