@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/cli/internal/bytesize"
 )
 
 // commandNamed is the palette's command with id, for box (nil for none).
@@ -108,5 +110,322 @@ func TestPoolCardFailureIsReported(t *testing.T) {
 	drain(t, m, commandNamed(t, m, &box, "startedfrom").run(m, box), 0)
 	if m.dialog == nil || !strings.Contains(m.dialog.body, "cannot read what "+displayName(box)+" started from: 403 forbidden") {
 		t.Fatalf("dialog = %+v, want the box's read failure", m.dialog)
+	}
+}
+
+// poolsFixture is a project with two pools, the first the default, on the
+// Pools page.
+func poolsFixture(t *testing.T) (*Model, *fakeSource) {
+	t.Helper()
+	ds := newFakeSource(testSandboxes()...)
+	ds.pools = []Pool{
+		{ID: "pool-local", Name: "local", Platform: "linux/amd64", Default: true, State: "active", Ready: true, ProviderID: "prov-1", Provider: "lab"},
+		{ID: "pool-gpu", Name: "gpu", State: "registering", ProviderID: "prov-2", CPUVCPUs: 8, MemoryBytes: 16 << 30},
+	}
+	ds.providers = []ProviderInstance{
+		{ID: "prov-1", Name: "lab", Type: "docker"},
+		{ID: "prov-off", Name: "retired", Type: "docker", Disabled: true},
+		{ID: "prov-2", Name: "cloud", Type: "do"},
+	}
+	m := newTestModel(t, ds)
+	send(t, m, sizeMsg(140, 30), keyPress("f5"))
+	if !m.poolsOpen {
+		t.Fatal("F5 should open the Pools page")
+	}
+	return m, ds
+}
+
+// F5 opens the Pools page, which lists the project's pools with the default
+// marked and each one's state, and F5 or Esc put it away (ADR 26-12-15-029 §3).
+func TestPoolsPageOpensListsAndCloses(t *testing.T) {
+	t.Parallel()
+	m, _ := poolsFixture(t)
+	out := plainFrame(m)
+	for _, want := range []string{"Pools", "2 pools", "local", "gpu", "★ default", "ready", "registering", "linux/amd64", "lab", "8 vCPU · 16G", "prov-2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("pools frame is missing %q:\n%s", want, out)
+		}
+	}
+	send(t, m, keyPress("f5"))
+	if m.poolsOpen {
+		t.Fatal("F5 should close the Pools page it opened")
+	}
+	send(t, m, keyPress("f5"), keyPress("esc"))
+	if m.poolsOpen {
+		t.Fatal("Esc should leave the Pools page")
+	}
+	// The pages are peers: opening another puts this one away.
+	send(t, m, keyPress("f5"), keyPress("f3"))
+	if m.poolsOpen || !m.harnessesOpen {
+		t.Fatal("F3 from the Pools page should leave it for the harnesses")
+	}
+}
+
+// The page's palette command opens it; the snapshot cards keep theirs.
+func TestPoolsPageHasItsOwnPaletteCommand(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, newFakeSource(testSandboxes()...))
+	send(t, m, sizeMsg(100, 30))
+	c := commandNamed(t, m, nil, poolPageCommand)
+	if c.label != "pools" || c.key != poolsKey {
+		t.Fatalf("page command = %q on %q, want \"pools\" on %s", c.label, c.key, poolsKey)
+	}
+	drain(t, m, c.run(m, Sandbox{}), 0)
+	if !m.poolsOpen {
+		t.Fatal("the palette command should open the Pools page")
+	}
+}
+
+// A refreshed listing keeps the cursor on the pool it was on, not the row.
+func TestPoolsPageKeepsTheCursorOnThePool(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("j"))
+	ds.pools = append([]Pool{{ID: "pool-new", Name: "new"}}, ds.pools...)
+	send(t, m, keyPress("r"))
+	if got := m.poolRows.current(); got == nil || got.ID != "pool-gpu" {
+		t.Fatalf("cursor on %+v, want pool-gpu", got)
+	}
+}
+
+// Create reads the provider instances, offers only those taking new pools,
+// and sends the name, the instance and the OS; the pool made is selected.
+func TestPoolsPageCreatesAPool(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("n"))
+	if m.dialog == nil || m.dialog.kind != dlgForm {
+		t.Fatalf("dialog = %s, want the create form", describe(m.dialog))
+	}
+	f := m.dialog.form
+	var offered []string
+	for _, row := range f.rows {
+		if row.key == "provider" {
+			for _, c := range row.choices {
+				offered = append(offered, c.key)
+			}
+		}
+	}
+	if !slices.Equal(offered, []string{"prov-1", "prov-2"}) {
+		t.Fatalf("providers offered = %v, want the two open to new pools", offered)
+	}
+	if f.chosen("os") != "linux" {
+		t.Fatalf("os = %q, want linux by default", f.chosen("os"))
+	}
+	// A name is required.
+	send(t, m, keyPress("enter"))
+	if len(ds.createdPools) != 0 || m.dialog == nil || !strings.Contains(m.dialog.form.err, "name") {
+		t.Fatal("a pool with no name was sent")
+	}
+	f.set("name", "mac")
+	f.choose("provider", "prov-2")
+	f.choose("os", "darwin")
+	send(t, m, keyPress("enter"))
+	want := NewPool{Name: "mac", ProviderID: "prov-2", SandboxOS: "darwin"}
+	if len(ds.createdPools) != 1 || ds.createdPools[0] != want {
+		t.Fatalf("creates = %+v, want %+v", ds.createdPools, want)
+	}
+	if m.dialog != nil {
+		t.Fatalf("dialog = %s, want none after the create", describe(m.dialog))
+	}
+	if got := m.poolRows.current(); got == nil || got.ID != "pool-created" {
+		t.Fatalf("cursor on %+v, want the pool just made", got)
+	}
+}
+
+// A refused create reopens the form with what was typed and why.
+func TestPoolsPageCreateRefusalReopensTheForm(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.poolErr = errors.New("a pool named mac already exists")
+	send(t, m, keyPress("n"))
+	m.dialog.form.set("name", "mac")
+	send(t, m, keyPress("enter"))
+	if m.dialog == nil || m.dialog.kind != dlgForm || m.dialog.form.value("name") != "mac" ||
+		!strings.Contains(m.dialog.form.err, "already exists") {
+		t.Fatalf("dialog = %s, want the form back with the refusal", describe(m.dialog))
+	}
+}
+
+// With no provider instance open to new pools there is nothing to create on,
+// and the page says how to get one.
+func TestPoolsPageCreateWithNoProviderSaysSo(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.providers = []ProviderInstance{{ID: "prov-off", Name: "retired", Disabled: true}}
+	send(t, m, keyPress("n"))
+	if m.dialog == nil || !m.dialog.err || !strings.Contains(m.dialog.body, "admin provider create") {
+		t.Fatalf("dialog = %s, want an error naming the remedy", describe(m.dialog))
+	}
+}
+
+// An edit sends only what changed, and an edit that changes nothing is
+// reported, not written.
+func TestPoolsPageEditSendsOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("e"), keyPress("enter"))
+	if len(ds.poolUpdates) != 0 || m.dialog != nil || !strings.Contains(m.status, "unchanged") {
+		t.Fatalf("updates %+v, status %q; want nothing written and \"unchanged\" said", ds.poolUpdates, m.status)
+	}
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("name", "home")
+	send(t, m, keyPress("enter"))
+	if len(ds.poolUpdates) != 1 || ds.poolUpdates[0].Name == nil || *ds.poolUpdates[0].Name != "home" {
+		t.Fatalf("updates = %+v, want the new name only", ds.poolUpdates)
+	}
+	if !strings.Contains(plainFrame(m), "home") {
+		t.Fatal("the listing should be re-read after the edit")
+	}
+}
+
+// s makes the pool under the cursor the default; c clears it again.
+func TestPoolsPageSetsAndClearsTheDefault(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("j"), keyPress("s"))
+	if !slices.Equal(ds.poolCalls, []string{"set-default pool-gpu"}) {
+		t.Fatalf("calls = %v, want gpu made the default", ds.poolCalls)
+	}
+	if got := m.poolRows.current(); got == nil || !got.Default {
+		t.Fatalf("cursor on %+v, want the new default after the re-read", got)
+	}
+	send(t, m, keyPress("c"))
+	if !slices.Equal(ds.poolCalls, []string{"set-default pool-gpu", "unset-default pool-gpu"}) {
+		t.Fatalf("calls = %v, want the default cleared", ds.poolCalls)
+	}
+	// c on a pool that is not the default has nothing to clear.
+	send(t, m, keyPress("c"))
+	if len(ds.poolCalls) != 2 || m.dialog == nil || !m.dialog.err {
+		t.Fatalf("calls = %v, dialog %s; want a refusal and no call", ds.poolCalls, describe(m.dialog))
+	}
+}
+
+// Remove asks first, with No the default answer, and then deletes. The
+// default pool cannot be removed: the server refuses it, so the page says to
+// clear the default first.
+func TestPoolsPageRemoveConfirmsAndRefusesTheDefault(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("d"))
+	if len(ds.poolCalls) != 0 || m.dialog == nil || !m.dialog.err || !strings.Contains(m.dialog.body, "clear the default first") {
+		t.Fatalf("calls %v, dialog %s; want the default's removal refused with the remedy", ds.poolCalls, describe(m.dialog))
+	}
+	send(t, m, keyPress("esc"), keyPress("j"), keyPress("d"))
+	if m.dialog == nil || m.dialog.kind != dlgConfirm || !m.dialog.defaultNo {
+		t.Fatalf("dialog = %s, want a confirmation defaulting to No", describe(m.dialog))
+	}
+	send(t, m, keyPress("enter"))
+	if len(ds.poolCalls) != 0 {
+		t.Fatalf("calls = %v, want Enter to answer No", ds.poolCalls)
+	}
+	send(t, m, keyPress("d"))
+	drain(t, m, m.dialog.action("yes"), 0)
+	if !slices.Equal(ds.poolCalls, []string{"delete pool-gpu"}) {
+		t.Fatalf("calls = %v, want gpu deleted", ds.poolCalls)
+	}
+	if len(m.poolRows.all) != 1 || m.poolRows.all[0].ID != "pool-local" {
+		t.Fatalf("rows = %+v, want the listing re-read without gpu", m.poolRows.all)
+	}
+}
+
+// A refused action is shown in a card, since its message carries the remedy.
+func TestPoolsPageShowsARefusal(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	ds.poolErr = errors.New("pool is busy")
+	send(t, m, keyPress("j"), keyPress("s"))
+	if m.dialog == nil || !m.dialog.err || !strings.Contains(m.dialog.body, "pool is busy") {
+		t.Fatalf("dialog = %s, want the refusal shown", describe(m.dialog))
+	}
+}
+
+// A listing read for a server the header has since moved off is dropped, and
+// the page is read on the server it moved to.
+func TestPoolsPageDropsAnOldServersListing(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	m.list.server = "alpha"
+	read := m.loadPools()
+	m.list.server = "beta"
+	m.poolRows.clear()
+	send(t, m, run(t, read))
+	if m.poolRows.loaded || len(m.poolRows.all) != 0 {
+		t.Fatalf("rows = %+v, want alpha's listing dropped under beta", m.poolRows.all)
+	}
+	if !slices.Contains(ds.onServer, "Pools@alpha") {
+		t.Fatalf("calls = %v, want the read made on alpha", ds.onServer)
+	}
+}
+
+// A create sends the sizes given, read the way the CLI's flags read them, and
+// leaves a blank one to the provider; a size that cannot be read keeps the
+// form up with what was typed.
+func TestPoolsPageCreatesAPoolWithSizes(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("n"))
+	f := m.dialog.form
+	f.set("name", "big")
+	f.choose("provider", "prov-1")
+	f.set("memory", "eight")
+	send(t, m, keyPress("enter"))
+	if len(ds.createdPools) != 0 || m.dialog == nil || !strings.Contains(m.dialog.form.err, "memory") {
+		t.Fatalf("creates %+v, dialog %s; want the bad size refused on the form", ds.createdPools, describe(m.dialog))
+	}
+	f.set("cpus", "2")
+	f.set("memory", "8g")
+	send(t, m, keyPress("enter"))
+	want := NewPool{Name: "big", ProviderID: "prov-1", SandboxOS: "linux", CPUVCPUs: 2, MemoryBytes: 8 << 30}
+	if len(ds.createdPools) != 1 || ds.createdPools[0] != want {
+		t.Fatalf("creates = %+v, want %+v", ds.createdPools, want)
+	}
+}
+
+// A new size asks first, defaulting to No, since the pool's machine may be
+// replaced to take it (ADR 26-12-15-029 §3); only the size that changed is
+// sent, and a rename asks nothing.
+func TestPoolsPageResizeAsksFirst(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("memory", "16g")
+	send(t, m, keyPress("enter"))
+	if len(ds.poolUpdates) != 0 || m.dialog == nil || m.dialog.kind != dlgConfirm || !m.dialog.defaultNo {
+		t.Fatalf("updates %+v, dialog %s; want a confirmation defaulting to No", ds.poolUpdates, describe(m.dialog))
+	}
+	if !strings.Contains(plainFrame(m), "replaced") {
+		t.Fatalf("the confirmation should say the machine may be replaced:\n%s", plainFrame(m))
+	}
+	send(t, m, keyPress("enter"))
+	if len(ds.poolUpdates) != 0 {
+		t.Fatalf("updates = %+v, want Enter to answer No", ds.poolUpdates)
+	}
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("memory", "16g")
+	send(t, m, keyPress("enter"))
+	drain(t, m, m.dialog.action("yes"), 0)
+	u := ds.poolUpdates
+	if len(u) != 1 || u[0].MemoryBytes == nil || *u[0].MemoryBytes != 16<<30 || u[0].Name != nil || u[0].CPUVCPUs != nil || u[0].StorageBytes != nil {
+		t.Fatalf("updates = %+v, want the memory alone", u)
+	}
+}
+
+// A size reads back as the field writes it, so an edit that touches nothing
+// sends nothing.
+func TestSizeFieldRoundTrips(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int64{0, 512, 64 << 10, 512 << 20, 8 << 30, 3 << 29, 2 << 40} {
+		text := sizeField(n)
+		if text == "" {
+			if n != 0 {
+				t.Errorf("sizeField(%d) is blank", n)
+			}
+			continue
+		}
+		got, err := bytesize.Parse(text)
+		if err != nil || got != n {
+			t.Errorf("sizeField(%d) = %q, which reads back as %d, %v", n, text, got, err)
+		}
 	}
 }

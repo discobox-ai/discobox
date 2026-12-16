@@ -119,6 +119,36 @@ func TestWritePoolsTableIncludesStateAndMessage(t *testing.T) {
 	}
 }
 
+// A pool's name and message are written by people and agents, so the table
+// prints an escape sequence in them as text rather than sending it to the
+// terminal.
+func TestWritePoolsTableEscapesNamesAndMessages(t *testing.T) {
+	app := &App{output: "table"}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+
+	err := app.writePools(cmd, []apimodel.Pool{{
+		ID:                 "pool-1",
+		Name:               "evil\x1b]0;owned\x07",
+		ProviderInstanceId: "provider-1",
+		State:              "failed",
+		ErrorMessage:       apiclientgen.NewOptString("boom\x1b[2J"),
+	}})
+	if err != nil {
+		t.Fatalf("writePools: %v", err)
+	}
+	output := out.String()
+	if strings.ContainsRune(output, 0x1b) || strings.ContainsRune(output, 0x07) {
+		t.Fatalf("pools output carries a raw control character: %q", output)
+	}
+	for _, want := range []string{`evil\x1b]0;owned\a`, `boom\x1b[2J`} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("pools output = %q, want %q printed inert", output, want)
+		}
+	}
+}
+
 func TestQuietListWritersPrintFullIDsOnly(t *testing.T) {
 	app := &App{output: "table", quiet: true}
 	tests := []struct {

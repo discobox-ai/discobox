@@ -738,18 +738,21 @@ func (a *App) writePools(cmd *cobra.Command, pools []apimodel.Pool, defaultPoolI
 	fmt.Fprintln(tw, "ID\tNAME\tPROVIDER\tDEFAULT\tSTATE\tHEALTH\tREADY\tCPU\tMEMORY\tSTORAGE\tUPDATED\tMESSAGE")
 	for _, pool := range pools {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%s\n",
-			pool.ID,
+			// A pool's name and message are written by whoever made the pool
+			// or by its agent, so they are escaped before they reach a
+			// terminal (REVIEW.md).
+			terminalSafe(pool.ID),
 			terminalSafe(pool.Name),
-			pool.ProviderInstanceId,
+			terminalSafe(pool.ProviderInstanceId),
 			formatDefaultMarker(pool.ID == defaultID),
-			pool.State,
-			pool.Health.Or("unknown"),
+			terminalSafe(string(pool.State)),
+			terminalSafe(string(pool.Health.Or("unknown"))),
 			pool.Ready,
 			formatPoolCPU(pool.CpuVcpus),
 			formatPoolBytes(pool.MemoryBytes),
 			formatPoolBytes(pool.StorageBytes),
 			formatTime(pool.UpdatedAt),
-			truncateTableValue(poolMessage(pool), 80),
+			truncateTableValue(terminalSafe(poolMessage(pool)), 80),
 		)
 	}
 	return tw.Flush()

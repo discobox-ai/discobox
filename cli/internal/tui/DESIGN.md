@@ -32,6 +32,8 @@ flowchart LR
     WS -->|beat| Push["automatic push → PushSources"]
     L -->|C| Cred["credential dialog → Secrets / CreateSecret / ApproveCredentialRequest / DenyCredentialRequest"]
     M --> S["secretList (F4)"]
+    M --> PL["poolList (F5)"]
+    PL -->|n e s c d| PVerb["Pools / ProviderInstances / CreatePool / UpdatePool / SetDefaultPool / UnsetDefaultPool / DeletePool"]
     S -->|n e d enter b| SVerb["Secrets / Bindings / CreateSecret / UpdateSecret / CreateBinding / DeleteBinding / DeleteSecret"]
     S -->|C| Cred
     WS -->|leader g| Cred
@@ -79,7 +81,7 @@ flowchart LR
     Sw -->|parked| Un["unparkWorkspace"]
     Sw -->|not parked| Open["openFromList → attach"]
     Open --> Park["parkWorkspace (the one on screen)"]
-    T -->|F3 F4| Pg["page right of the tree (pageFrame)"]
+    T -->|F3 F4 F5| Pg["page right of the tree (pageFrame)"]
     T -->|n| New["new discobox card (newOpen)"]
     T -->|leader z| Exp["treeExpanded: the whole home screen"]
 ```
@@ -171,14 +173,14 @@ flowchart LR
   of it give them back. While the list has them, the right side's border is
   drawn unfocused, and the right side's keys are neither answered, offered
   nor pasted into: a page's keys line offers the list's.
-- **The harnesses and secrets are pages right of the tree**, not
+- **The harnesses, secrets and pools are pages right of the tree**, not
   screens over the window: entries under the list, on the same F-keys, drawn
   in a box like the workspace's (`pageFrame`) with the quit key above it
   where the workspace header has it. A page covers the live workspace without
   closing it; choosing the live box again puts the page away (`showLive`).
   An entry shows its key only where the key works.
 - **The tree's entries are leader keys too** (`treePageMsg`, `treeEntry`):
-  `leader n`, `leader F3`/`F4` open the card or a page from a pane, the
+  `leader n`, `leader F3`/`F4`/`F5` open the card or a page from a pane, the
   audit screen, a workspace opening, or another page — wherever the window has
   a tree, and the bare key belongs to something else. The bare keys and the
   leader's go through one `treeEntry`: the page already up is left to its own
@@ -1264,11 +1266,53 @@ drawn in the box a tool window would have and takes the keys and the mouse
   drawn at the foot of the box, so a stopped discobox's in-box trails read as
   missing rather than quiet.
 
+## The Pools page
+
+`F5`, beside the harnesses and secrets pages and built the same way (ADR
+26-12-15-029 §3): a list on a function key, one letter per action, and every
+action the API call the matching `discobox admin pool` command makes. It is
+one server's, the server the header names (ADR 0131 §2). See `pools.go`.
+
+- **The rows.** Each pool's name, the default's `★ default`, its state
+  (`ready`, or the server's word for why not), its provider instance, its
+  platform and its sizes. The listing is `DataSource.Pools`, the one the run
+  options' Pool row reads, so the two never disagree. It is re-read on the
+  beat while the page is up, because a pool's readiness changes without
+  anybody acting. Every text in it is escaped by the data source.
+- **The letters.** `n` creates, `e` edits, `s` makes the pool the default,
+  `c` clears the default, `d` removes; `.` and Enter open them as a menu, and
+  `r` re-reads. `d` asks first, with No the default answer, and is refused on
+  the default pool with the remedy: the server will not delete the project's
+  default, so it is cleared first. It also refuses to delete a pool that
+  still holds boxes, archived ones included, which the page cannot all see:
+  that refusal is shown as the server gives it, and nothing is removed on the
+  person's behalf.
+- **The create form** asks a name, one of the project's provider instances
+  (`DataSource.ProviderInstances`, read behind a wait card; disabled ones are
+  not offered) and the sandbox OS, linux or darwin. A refusal reopens the form
+  with what was typed. CPUs, memory and storage are optional rows: blank is
+  the provider's default and is not sent. Memory and storage are read by
+  `bytesize.Parse`, the parser behind the CLI's size flags, so `512m`, `8g`
+  and `8GiB` mean the same on both; a size it cannot read keeps the form up
+  with the reason.
+- **The edit form** changes the name and the sizes, prefilled so they read
+  back exactly (`sizeField`); the provider is shown, locked. It sends only what
+  changed, and an edit that changes nothing is said, not written. A new size
+  asks first, with No the default answer (`confirmResizePool`): a provider
+  that cannot resize a machine in place replaces it, which stops the boxes on
+  it. A rename asks nothing.
+- **After every action** the listing is re-read rather than guessed at, a
+  refusal is shown in a card, and the wait card is replaced only while it is
+  still up.
+
 ## The pool cards
 
 A pool's snapshots and what each box started from (ADR 26-11-17-316 §7) are two
 cards to read, opened from the palette only and bound to no key. They are for
 somebody who already knows there are pools, as `discobox admin pool get` is.
+They stay palette commands beside the Pools page (ADR 26-12-15-029, Open); the
+snapshots card keeps the palette id `pools` and answers to "snapshots", and
+the page's command is `poolpage`, titled "pools".
 
 - **pool snapshots** lists every pool of the configured server, oldest first:
   its summary as the command prints it (`2 held, 1 building, 0 failed`), then a
@@ -2638,16 +2682,16 @@ harnesses, which are not one at a time. A press while the listing is out asks
 for another when that one lands rather than stacking a second, and once it is
 late (`listingSlowAfter`) the status line says how long it has been out.
 
-**F1, `F3`, `F4` and Ctrl-O are the window's own keys** (`updateKey`), answered
+**F1, `F3`, `F4`, `F5` and Ctrl-O are the window's own keys** (`updateKey`), answered
 ahead of every screen's dispatch *and* ahead of the run options panel. They are
 the way between screens as much as the way into one: the header offers `F3`,
-`F4` from everywhere and the panel's harness row names `F3` in its hint, so a
+`F4`, `F5` from everywhere and the panel's harness row names `F3` in its hint, so a
 surface that swallowed the key to its neighbour would make those offers a lie
 for exactly as long as somebody was reading them. All but F1 are guarded by
 `!m.inPanes()` — inside a pane every key is the sandbox's. Each is a toggle,
-and the three surfaces are peers: the harnesses, the secrets and
+and the four surfaces are peers: the harnesses, the secrets, the pools and
 the run options each put the others away on their way in — `openHarnesses`,
-`openSecrets`, and the `optionsKey` branch of `updateKey` — so Esc from any of
+`openSecrets`, `openPools`, and the `optionsKey` branch of `updateKey` — so Esc from any of
 them goes back to the console rather than to a surface left standing
 underneath. That is not tidiness. A surface left open under another still
 answers its own key from the dispatch above, so the key would close something
@@ -3278,16 +3322,16 @@ art), and every style is the identity. `highlight` writes the row background
 escape by hand and re-asserts it after both spellings of the reset, because a
 style cannot paint across content that carries its own colors.
 
-**The machine gets a row of its own, and is never called a pool.** A pool is
-how the system is built — one machine's worth of capacity that discoboxes are
-scheduled into — and the person reading this window has exactly one and has
-never heard of it (`machineText`). The row under the list says what Discobox has
-here and how much of it is in use, which is what somebody about to start another
-discobox wants to know. The word appears in two places only: the run
-options' Pool row, and only for a project with more than one pool to choose
-between (`optionSet.shown`), since somebody who has made a second pool has
-heard of them; and the pool cards (The pool cards, above), which are reached
-only by asking for them by name in the palette.
+**The machine gets a row of its own, and is never called a pool.** The row
+under the list says what Discobox has here and how much of it is in use
+(`machineText`), which is what somebody about to start another discobox wants
+to know; it does not name the pool it measures, because the word adds nothing
+to that answer (ADR 26-12-15-029). Pools are named where somebody goes looking
+for them: the header's `F5` and the Pools page (offered to every project, one
+pool or many, since the page is where a second pool is made), the
+run options' Pool row when there is more than one pool to choose between
+(`optionSet.shown`), and the pool cards in the palette. Do not add the word to
+the machine row or to the list.
 
 It is a row rather than a third fact on the title band. The band was carrying
 the scope, the count and the machine at once and reading as none of them; the
@@ -3880,6 +3924,7 @@ What `discobox provision` lists and follows, the console shows in two places
 | `narration.go` | what a slow operation is doing, on the busy line |
 | `provisioning.go` | a discobox's provisioning items and log: under the waiting dialog, and the box menu's provisioning view |
 | `tui.go` | `Run`: the program the CLI starts against a `DataSource` |
+| `pools.go` | the Pools page (`F5`): the list, its actions and forms; the listing the run options' Pool row shares; the pool cards |
 | `secrets.go` | the secrets screen (`F4`): the three tables' focus and frame, the secrets table, a secret's card and bindings, the secret and binding forms |
 | `requests.go` | the secrets screen's lower table: the credential, refresh and trust requests waiting on a person |
 | `draft.go` | the unsent prompt, saved per machine and restored |

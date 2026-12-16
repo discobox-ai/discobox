@@ -144,9 +144,9 @@ type Tokens struct {
 // `discobox admin pool resources` is for; here they are one number, because
 // the answer to "can I start another one" does not care which half is busy.
 //
-// The run options' Pool row is one exception, and only for a project with a
-// pool to choose (Pool); the pool cards, asked for by name in the palette, are
-// the other (PoolSnapshots).
+// The run options' Pool row names pools, only for a project with a pool to
+// choose (Pool); so do the pool cards, asked for by name in the palette
+// (PoolSnapshots), and the Pools page (ADR 26-12-15-029 §3).
 type Resources struct {
 	// Known is false until the agent has two samples to difference, which is
 	// the first report after it starts. The window draws nothing rather than
@@ -688,10 +688,9 @@ func (r SecretRejection) Notice() string {
 	return "credential " + r.name() + " refused by " + r.Host
 }
 
-// Pool is one of the project's pools, as the run options' Pool row offers it.
-// It is one of the two places the window names a pool (see Resources), and
-// only where there are several: a create can be sent to any of them, and
-// `discobox run --pool` is how a shell says which.
+// Pool is one of the project's pools, as the run options' Pool row offers it
+// and the Pools page lists it (ADR 26-12-15-029 §3). Every text field came from
+// the server and is made safe to draw by the data source.
 type Pool struct {
 	ID   string
 	Name string
@@ -701,6 +700,54 @@ type Pool struct {
 	// Default is the project's default pool: where a create that names none
 	// goes.
 	Default bool
+	// State is the server's word for where the pool is in its life: pending,
+	// registering, active, offline, failed. Ready is whether its host is alive
+	// and healthy, which an active pool can still not be.
+	State string
+	Ready bool
+	// ProviderID is the provider instance the pool was made on, which never
+	// changes; Provider is that instance's name where the listing carried it.
+	ProviderID string
+	Provider   string
+	// CPUVCPUs, MemoryBytes and StorageBytes are the sizes the pool asks for,
+	// zero where it leaves them to the provider's defaults.
+	CPUVCPUs     float64
+	MemoryBytes  int64
+	StorageBytes int64
+}
+
+// ProviderInstance is one of the project's provider instances, as the Pools
+// page's create form offers it: the listing `discobox admin provider ls`
+// prints.
+type ProviderInstance struct {
+	ID   string
+	Name string
+	// Type is the provider it is an instance of, such as docker.
+	Type string
+	// Disabled is an instance closed to new pools, which the server refuses a
+	// create on.
+	Disabled bool
+}
+
+// NewPool is a pool the Pools page creates: what `discobox admin pool create`
+// is given. A size left zero is not sent, so the provider's default holds.
+type NewPool struct {
+	Name       string
+	ProviderID string
+	// SandboxOS is linux or darwin, and cannot change once the pool is made.
+	SandboxOS    string
+	CPUVCPUs     float64
+	MemoryBytes  int64
+	StorageBytes int64
+}
+
+// PoolUpdate is an edit of a pool: only what is set is sent, as
+// `discobox admin pool update` sends only the flags given.
+type PoolUpdate struct {
+	Name         *string
+	CPUVCPUs     *float64
+	MemoryBytes  *int64
+	StorageBytes *int64
 }
 
 // Harness is one of the project's harness configs, as the harnesses screen
@@ -2455,6 +2502,19 @@ type DataSource interface {
 	// card: escaped, and saying "not reported" for a pool whose agent did not
 	// report them, which is not "none".
 	PoolSnapshots(ctx context.Context, server string) (string, error)
+
+	// ProviderInstances is one server's provider instances for the project,
+	// for the Pools page's create form to pick from.
+	ProviderInstances(ctx context.Context, server string) ([]ProviderInstance, error)
+
+	// CreatePool, UpdatePool, DeletePool, SetDefaultPool and UnsetDefaultPool
+	// are the Pools page's actions, each the API call the matching
+	// `discobox admin pool` command makes (ADR 26-12-15-029 §3).
+	CreatePool(ctx context.Context, server string, pool NewPool) (Pool, error)
+	UpdatePool(ctx context.Context, server, poolID string, update PoolUpdate) error
+	DeletePool(ctx context.Context, server, poolID string) error
+	SetDefaultPool(ctx context.Context, server, poolID string) error
+	UnsetDefaultPool(ctx context.Context, server, poolID string) error
 
 	// StartedFrom is what one discobox was made from — a snapshot, by its key
 	// and its plan, or the base — and its pool's snapshots, ready for a card.
