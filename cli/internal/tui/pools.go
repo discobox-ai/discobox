@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -12,7 +14,7 @@ import (
 )
 
 // The Pools page is the project's pools and what you do to them: create one,
-// rename it, make it the project's default or stop it being one, and remove
+// rename or resize it, make it the project's default or stop it being one, and remove
 // it (ADR 26-12-15-029 §3). It is the friendly way to make and change pools
 // that the CLI keeps under `discobox admin pool`.
 //
@@ -41,6 +43,12 @@ type poolList struct {
 	// loaded is whether the listing has arrived at least once; see
 	// harnessList.loaded.
 	loaded bool
+	// selectID is a pool just created, for the cursor to land on once a
+	// listing holding it is in (poolCreated).
+	selectID string
+	// err is why the last read failed, drawn under the title until a read
+	// lands (poolsLoaded); the rows are the last listing that did.
+	err string
 
 	width, height int
 
@@ -93,6 +101,15 @@ func (l *poolList) moveTo(i int) {
 	l.clamp()
 }
 
+// room is how many rows the list has: its height, less the row a failed
+// read's line takes.
+func (l *poolList) room() int {
+	if l.err != "" && l.height > 1 {
+		return l.height - 1
+	}
+	return l.height
+}
+
 func (l *poolList) clamp() {
 	if l.cursor >= len(l.all) {
 		l.cursor = len(l.all) - 1
@@ -100,15 +117,16 @@ func (l *poolList) clamp() {
 	if l.cursor < 0 {
 		l.cursor = 0
 	}
-	if l.height <= 0 {
+	room := l.room()
+	if room <= 0 {
 		l.offset = 0
 		return
 	}
 	if l.cursor < l.offset {
 		l.offset = l.cursor
 	}
-	if l.cursor >= l.offset+l.height {
-		l.offset = l.cursor - l.height + 1
+	if l.cursor >= l.offset+room {
+		l.offset = l.cursor - room + 1
 	}
 	if l.offset < 0 {
 		l.offset = 0
@@ -118,8 +136,14 @@ func (l *poolList) clamp() {
 func (l *poolList) view(st *styles, z *zones) string {
 	blank := strings.Repeat(" ", max(l.width, 0))
 	out := []string{renderTitle(st.titleList, "Pools", plural(len(l.all), "pool", "pools"), l.width)}
+	// A failed read is said under the title, taking a row from the list, so
+	// the page is the same height either way.
+	room := l.room()
+	if room < l.height {
+		out = append(out, st.stateErr.Render(pad("  "+truncate(l.err, max(l.width-2, 0)), l.width)))
+	}
 
-	body := make([]string, 0, l.height)
+	body := make([]string, 0, room)
 	if len(l.all) == 0 {
 		empty := "  reading the pools…"
 		if l.loaded {
@@ -128,11 +152,11 @@ func (l *poolList) view(st *styles, z *zones) string {
 		body = append(body, st.dimText.Render(pad(empty, l.width)))
 	}
 	l.drawn = drawn{top: len(out), first: l.offset}
-	for i := l.offset; i < len(l.all) && len(body) < l.height; i++ {
+	for i := l.offset; i < len(l.all) && len(body) < room; i++ {
 		body = append(body, l.row(st, l.all[i], i))
 		l.drawn.count++
 	}
-	for len(body) < l.height {
+	for len(body) < room {
 		body = append(body, blank)
 	}
 	block := append(append(out, body...), blank)
@@ -235,22 +259,35 @@ func poolSizes(p Pool) string {
 type poolsLoadedMsg struct {
 	// server is the server the listing was read from; see harnessesLoadedMsg.
 	server string
-	// selectID is the pool to put the cursor on, for a listing read after a
-	// create.
-	selectID string
-	pools    []Pool
-	err      error
+	// polled is a read loadPools sent, which lands its poll.
+	polled bool
+	pools  []Pool
+	err    error
 }
+
+// poolsTimeout is how long one read of the pools may take. A read on the beat
+// against a server that has stopped answering gives up rather than holding
+// the poll for good.
+const poolsTimeout = 15 * time.Second
 
 // loadPools reads the configured server's pools. It is read at startup, on a
 // change of server, whenever the run options or the Pools page are opened,
-// and on the beat while the page is up, where a pool's readiness changes
-// without anybody doing anything.
+// after every action, and on the beat while the page is up, where a pool's
+// readiness changes without anybody doing anything.
+//
+// Every one of those is the same poll (cli/internal/tui/REVIEW.md): while a
+// read is out, another asked for is sent once that one lands, so a server
+// that stops answering is never asked twice at once.
 func (m *Model) loadPools() tea.Cmd {
-	server := m.configServer()
+	if !m.poolPoll.start(m.now()) {
+		return nil
+	}
+	server, parent := m.configServer(), m.ctx
 	return func() tea.Msg {
-		pools, err := m.ds.Pools(m.ctx, server)
-		return poolsLoadedMsg{server: server, pools: pools, err: err}
+		ctx, cancel := context.WithTimeout(parent, poolsTimeout)
+		defer cancel()
+		pools, err := m.ds.Pools(ctx, server)
+		return poolsLoadedMsg{server: server, polled: true, pools: pools, err: err}
 	}
 }
 
@@ -264,30 +301,40 @@ func (m *Model) loadPools() tea.Cmd {
 // something nobody asked for. On the page, where the pools are what was asked
 // for, it is said.
 func (m *Model) poolsLoaded(msg poolsLoadedMsg) tea.Cmd {
+	var again tea.Cmd
+	if msg.polled && m.poolPoll.landed() {
+		again = m.loadPools()
+	}
 	if m.session.serverName(msg.server) != m.configServer() {
 		// Read for a server the header has since moved off. The one it is on
-		// now was asked for when it moved (configServerChanged).
-		return nil
+		// now was asked for when it moved (configServerChanged), and if that
+		// ask came while this read was out, again sends it.
+		return again
 	}
 	if msg.err != nil {
-		if m.poolsOpen {
-			return m.report(true, "cannot list the pools: %v", msg.err)
-		}
-		return nil
+		// Said on the page, under its title, not on the status line: the
+		// beat would say it again every few seconds over whatever else the
+		// line holds, an action's refusal included, and an error status never
+		// expires. The page's line goes when a listing lands.
+		m.poolRows.err = fmt.Sprintf("cannot list the pools: %v", msg.err)
+		m.poolRows.clamp()
+		return again
 	}
+	m.poolRows.err = ""
 	m.pools = msg.pools
 	m.opts.setPools(msg.pools)
 	m.poolRows.setAll(msg.pools)
-	if msg.selectID != "" {
+	if id := m.poolRows.selectID; id != "" {
 		for i, p := range msg.pools {
-			if p.ID == msg.selectID {
+			if p.ID == id {
 				m.poolRows.moveTo(i)
+				m.poolRows.selectID = ""
 				break
 			}
 		}
 	}
 	m.layout()
-	return nil
+	return again
 }
 
 // openPools brings the page up. The other pages are its peers, not what it
@@ -366,7 +413,7 @@ func (m *Model) poolMenu() tea.Cmd {
 func poolActions(p Pool) []action {
 	return []action{
 		{key: "n", press: "n", label: "new pool", detail: "create a pool on one of the project's provider instances", enabled: true},
-		{key: "e", press: "e", label: "edit", detail: "rename it", enabled: true},
+		{key: "e", press: "e", label: "edit", detail: "rename or resize it", enabled: true},
 		{key: "s", press: "s", label: "default", detail: "where a discobox that names no pool is created", enabled: !p.Default,
 			why: "already the default"},
 		{key: "c", press: "c", label: "clear default", detail: "leave the project with no default pool", enabled: p.Default,
@@ -570,6 +617,12 @@ func (m *Model) poolCreated(msg poolCreatedMsg) tea.Cmd {
 			m.dialog = msg.form
 			return nil
 		}
+		// The header has moved to another server, so the form is not
+		// reopened over it; its wait card goes all the same, since a status
+		// card answers no key and would otherwise stay up for good.
+		if waiting {
+			m.dialog = nil
+		}
 		return m.report(true, "pool: %v", msg.err)
 	}
 	if waiting {
@@ -578,10 +631,10 @@ func (m *Model) poolCreated(msg poolCreatedMsg) tea.Cmd {
 	if m.session.serverName(msg.server) != m.configServer() {
 		return nil
 	}
-	return tea.Batch(m.report(false, "created pool %q", msg.pool.Name), func() tea.Msg {
-		pools, err := m.ds.Pools(m.ctx, msg.server)
-		return poolsLoadedMsg{server: msg.server, pools: pools, selectID: msg.pool.ID, err: err}
-	})
+	// The pool made is where the cursor lands, once a listing holding it is
+	// in; the read is the page's poll like any other.
+	m.poolRows.selectID = msg.pool.ID
+	return tea.Batch(m.report(false, "created pool %q", msg.pool.Name), m.loadPools())
 }
 
 // editPoolForm renames and resizes a pool. Its provider is shown and locked:
@@ -791,10 +844,10 @@ func (m *Model) poolHints() []hint {
 // The pool cards are the console's view of a pool's snapshots (ADR
 // 26-11-17-316 §7): what each pool holds, builds and failed to build, and what
 // one discobox was made from. Both are palette commands with no key: they are
-// for somebody who knows there are pools, the way `discobox admin pool get`
-// is. The Pools page lists the pools themselves (ADR 26-12-15-029 §3); the
-// cards stay where they were until the page takes them (that ADR's Open
-// list). The text is the data source's, written by the commands' own code.
+// a diagnosis of snapshot builds, not something a person managing pools needs
+// on a key (ADR 26-12-15-029 §3). The Pools page lists the pools themselves;
+// whether the cards ever move onto it is that ADR's open question. The text is
+// the data source's, written by the commands' own code.
 
 // Their titles.
 const (
