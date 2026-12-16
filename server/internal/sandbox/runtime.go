@@ -595,24 +595,29 @@ type HTTPAuditTunnel struct {
 // proxy swapped into a request was never in the row this returns.
 type HTTPAuditExchangeDetail struct {
 	HTTPAuditExchange
-	EnqueuedAt           time.Time           `json:"enqueuedAt"`
-	WrittenAt            time.Time           `json:"writtenAt"`
-	RequestHeaders       map[string][]string `json:"requestHeaders"`
-	ResponseHeaders      map[string][]string `json:"responseHeaders"`
-	AppliedRuleID        string              `json:"appliedRuleId,omitempty"`
-	AppliedPattern       string              `json:"appliedPattern,omitempty"`
-	ForwardedURL         string              `json:"forwardedUrl,omitempty"`
-	AppliedHeaders       []string            `json:"appliedHeaders"`
-	CacheKey             string              `json:"cacheKey,omitempty"`
-	CacheStored          bool                `json:"cacheStored"`
-	CacheError           string              `json:"cacheError,omitempty"`
-	RequestBodyFormat    string              `json:"requestBodyFormat,omitempty"`
-	RequestBodyError     string              `json:"requestBodyError,omitempty"`
-	RequestBodyRecorded  bool                `json:"requestBodyRecorded"`
-	ResponseBodyFormat   string              `json:"responseBodyFormat,omitempty"`
-	ResponseBodyError    string              `json:"responseBodyError,omitempty"`
-	ResponseBodyRecorded bool                `json:"responseBodyRecorded"`
-	UpgradeC2SBytes      int64               `json:"upgradeC2sBytes"`
+	EnqueuedAt      time.Time           `json:"enqueuedAt"`
+	WrittenAt       time.Time           `json:"writtenAt"`
+	RequestHeaders  map[string][]string `json:"requestHeaders"`
+	ResponseHeaders map[string][]string `json:"responseHeaders"`
+	// RequestHeadersTruncated and ResponseHeadersTruncated are a header set
+	// the proxy kept only the smallest values of, past what an audit row
+	// keeps.
+	RequestHeadersTruncated  bool     `json:"requestHeadersTruncated,omitempty"`
+	ResponseHeadersTruncated bool     `json:"responseHeadersTruncated,omitempty"`
+	AppliedRuleID            string   `json:"appliedRuleId,omitempty"`
+	AppliedPattern           string   `json:"appliedPattern,omitempty"`
+	ForwardedURL             string   `json:"forwardedUrl,omitempty"`
+	AppliedHeaders           []string `json:"appliedHeaders"`
+	CacheKey                 string   `json:"cacheKey,omitempty"`
+	CacheStored              bool     `json:"cacheStored"`
+	CacheError               string   `json:"cacheError,omitempty"`
+	RequestBodyFormat        string   `json:"requestBodyFormat,omitempty"`
+	RequestBodyError         string   `json:"requestBodyError,omitempty"`
+	RequestBodyRecorded      bool     `json:"requestBodyRecorded"`
+	ResponseBodyFormat       string   `json:"responseBodyFormat,omitempty"`
+	ResponseBodyError        string   `json:"responseBodyError,omitempty"`
+	ResponseBodyRecorded     bool     `json:"responseBodyRecorded"`
+	UpgradeC2SBytes          int64    `json:"upgradeC2sBytes"`
 	// UpgradeInspected is a WebSocket connection whose messages were read
 	// for credentials, and UpgradeC2SSentBytes what of the sandbox's bytes
 	// reached the origin there (ADR 26-11-06-442 §4).
