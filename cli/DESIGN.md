@@ -2059,8 +2059,22 @@ session, `pkg/execstream/client`.
   re-declares a frame constant: the compiler cannot catch a mirror that has
   drifted, and a corrupted stream is the first symptom.
   See [ADR 0008](../docs/adr/0008-attach-stream-packages.md).
-- An exec attach's websocket runs `pkg/wskeepalive`'s keepalive, the same
-  one the sandbox agent's end runs (`shimproxy`): `websocketAttachFrames`
+- An exec attach asks for the subprotocol `discobox-exec-keepalive`. When
+  the agent agrees it, the attach is a `pkg/execstream/keepalive` `Conn`
+  ([ADR 26-11-24-684](../docs/adr/26-11-24-684-an-exec-attachs-keepalive-is-a-frame-in-its-own-stream.md)):
+  the keepalive is two frames in the attach's own stream, queued behind input
+  and output with no deadline of its own, so neither a paused consumer nor
+  stdin backed up behind a command can end the attach. It pings every 30s,
+  answers the agent's pings with queued pongs, takes the agent for gone only
+  when a read has waited 40s (plus the grace below) with nothing arriving,
+  and closes the attach once it has read the exit frame. Its `Probe` is a
+  keepalive ping, not skipped up front for a pending write, so a heartbeat's
+  round trip includes the queue ahead of it; one whose ping could not even be
+  written before its timeout, behind stdin a command is not reading, returns
+  `execstream.ErrProbeSkipped`. No websocket ping is sent or answered.
+- An attach whose agent does not agree it (an older agent) runs
+  `pkg/wskeepalive`'s keepalive, the same one the sandbox agent's fallback
+  runs (`shimproxy`): `websocketAttachFrames`
   marks its reads and input writes on the dial's `Watch`, the dial answers
   pings through `Watch.AnswerPing`, and the server is called dead only for a
   ping that failed or went unanswered while the attach was idle the whole

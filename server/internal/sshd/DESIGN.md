@@ -156,6 +156,17 @@ channel data and EOF become `Input`/`CloseInput` one way, and
 channel). `window-change` and `signal` requests become `Resize` and `Signal`
 frames on the same attach connection.
 
+`dialFrameWebSocket` asks for the in-band keepalive (`discobox-exec-keepalive`,
+[ADR 26-11-24-684](../../../docs/adr/26-11-24-684-an-exec-attachs-keepalive-is-a-frame-in-its-own-stream.md) §5).
+An exec attach agrees it, and its frame stream is then a
+`pkg/execstream/keepalive` `Conn`, the CLI's transport: pings every 30s,
+queued pongs, the agent taken for gone only after 40s with nothing arriving
+on a waiting read, and the attach closed once the exit is read. An sftp
+upload or a paste into a command that reads slowly backs up behind the
+command with nothing to time out. An endpoint that does not agree it (the
+tunnel attaches below, an older agent) gets a plain frame stream with the
+websocket's automatic pong and no keepalive of its own.
+
 A session that cannot be started is reported as one that ran and failed:
 accept the request, write the reason to the channel's stderr, and exit
 `sessionSetupExitStatus` (255, ssh's own convention for "the session never

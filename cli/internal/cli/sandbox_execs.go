@@ -13,12 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/keepalive"
 	"github.com/discobox-ai/discobox/pkg/execstream/resume"
 	"github.com/discobox-ai/discobox/pkg/wskeepalive"
 
@@ -647,13 +649,20 @@ func (a *App) openSandboxExecAttach(ctx context.Context, projectID, sandboxID, e
 	if replay {
 		u.RawQuery = "replay=true"
 	}
-	// The attach answers no ping while an input write is pending: the write
-	// holds the websocket's one writer behind a command not reading its
-	// stdin, and a pong that cannot take it within five seconds fails the read.
+	// The attach asks for the in-band keepalive (keepalive.Subprotocol). An
+	// agent that does not agree it gets the websocket keepalive, which
+	// answers no ping while an input write is pending: the write holds the
+	// websocket's one writer behind a command not reading its stdin, and a
+	// pong that cannot take it within five seconds fails the read. On an
+	// attach that agreed it, no websocket ping is answered at all.
 	watch := wskeepalive.NewWatch()
+	var agreed atomic.Bool
 	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
-		HTTPClient:     httpClient,
-		OnPingReceived: watch.AnswerPing,
+		HTTPClient:   httpClient,
+		Subprotocols: []string{keepalive.Subprotocol},
+		OnPingReceived: func(ctx context.Context, payload []byte) bool {
+			return !agreed.Load() && watch.AnswerPing(ctx, payload)
+		},
 	})
 	if err != nil {
 		if resp != nil && resp.Body != nil {
@@ -671,6 +680,10 @@ func (a *App) openSandboxExecAttach(ctx context.Context, projectID, sandboxID, e
 			return nil, attachRejectedError{status: plain.code, statusText: plain.status, message: plain.body}
 		}
 		return nil, fmt.Errorf("attach exec: %w", err)
+	}
+	if conn.Subprotocol() == keepalive.Subprotocol {
+		agreed.Store(true)
+		return keepalive.New(ctx, websocket.NetConn(ctx, conn, websocket.MessageBinary), keepalive.Client, keepalive.DefaultTiming), nil
 	}
 	frames := newWebsocketAttachFrames(ctx, conn, watch)
 	go func() {
@@ -846,9 +859,10 @@ const (
 	sandboxStateFailed           = "failed"
 )
 
-// attachPingInterval paces websocket keepalive pings on an exec attach. The
-// pings keep an idle attach alive across NATs and proxies and detect a dead
-// server, which an idle attach stream never would.
+// attachPingInterval paces websocket keepalive pings on an exec attach whose
+// agent did not agree the in-band keepalive. The pings keep an idle attach
+// alive across NATs and proxies and detect a dead server, which an idle attach
+// stream never would.
 const attachPingInterval = 30 * time.Second
 
 // attachPingTimeout bounds how long a ping waits for the server's pong before
