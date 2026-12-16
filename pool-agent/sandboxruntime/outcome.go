@@ -3,7 +3,10 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"net/url"
+	"syscall"
 
 	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/moby/moby/client"
@@ -100,14 +103,12 @@ func unknownOutcome(err error) bool {
 // DriverUnanswered reports whether err is a disco-vm driver's service not
 // answering, rather than answering with a refusal: machine.ErrUnavailable,
 // which a driver over HTTP gives for a 502, 503 or 504 (archil's REST API),
-// a deadline, and the transports the linked remote drivers use, a network
-// connection (archil's HTTP client fails as one; context.DeadlineExceeded is
-// a net.Error too) and gRPC (boxd's API). It is the one reading of a
-// driver's errors, which the server's discovm provider reads a pool
+// a deadline, gRPC's Unavailable and DeadlineExceeded (boxd's API), and a
+// transport that did not answer (transportUnanswered). It is the one reading
+// of a driver's errors, which the server's discovm provider reads a pool
 // machine's through too: a remote driver on another transport is added here.
 func DriverUnanswered(err error) bool {
-	var netErr net.Error
-	if errors.Is(err, machine.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) {
+	if errors.Is(err, machine.ErrUnavailable) || errors.Is(err, context.DeadlineExceeded) || transportUnanswered(err) {
 		return true
 	}
 	switch status.Code(err) {
@@ -115,4 +116,36 @@ func DriverUnanswered(err error) bool {
 		return true
 	}
 	return false
+}
+
+// transportUnanswered reports whether err is a connection that did not
+// answer: a timeout, a connection refused, reset or closed under the
+// request, or a dial, read or write that failed. It is narrower than "a
+// net.Error": every *url.Error is one, and a certificate the client will not
+// trust, a URL that does not parse, a redirect it will not follow and a name
+// that does not resolve come back as one too. No retry fixes those, so they
+// stay failed and say what they are at once, as the server's reading of its
+// own calls to a pool agent does (poolruntime's poolAgentUnanswered).
+func transportUnanswered(err error) bool {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	// An EOF is a connection closed under the request only inside a
+	// transport's error; on its own it is any reader's end, a body that
+	// would not decode among them.
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		urlErr.Err.Error() == "http: server closed idle connection") {
+		return true
+	}
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "read" || opErr.Op == "write")
 }

@@ -2,6 +2,8 @@ package discovm
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -625,6 +628,8 @@ func TestUnreachableIsATransportFailureOnly(t *testing.T) {
 		{fmt.Errorf("boxd: api: %w", grpcstatus.Error(codes.Unauthenticated, "bad key")), false},
 		{errors.New("boxd: no credentials: set BOXD_API_KEY"), false},
 		{fmt.Errorf("archil: list sandboxes: %w", machine.ErrUnavailable), true},
+		{fmt.Errorf("archil: %w", &url.Error{Op: "Get", URL: "https://archil/api", Err: &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "archil", IsNotFound: true}}}), false},
+		{fmt.Errorf("archil: %w", &url.Error{Op: "Get", URL: "https://archil/api", Err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}}), false},
 	} {
 		if got := unreachable(tc.err); got != tc.want {
 			t.Errorf("unreachable(%v) = %v, want %v", tc.err, got, tc.want)

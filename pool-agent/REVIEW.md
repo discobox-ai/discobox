@@ -1053,8 +1053,12 @@ is #2285 again.
 - **`stoppedReadProves` is an allow-list.** A driver joins it only once it is
   shown to read stopped only for a stopped machine (#2476's question), never
   by being left off a deny-list. Why: archil's read folds a stuck stop into
-  stopped, and a driver trusted by default would settle an archive or repair
-  on a stop that never landed.
+  stopped, and a driver trusted by default would answer the first stop of an
+  archive or repair as landed when it never did. The list protects that
+  first answer only: on the server's retry, archil's attach refuses a
+  machine that is not running or paused, stopping included, so the retried
+  stop reads as done and the stuck stop settles one backoff later. That
+  stays open until #2476 decides what archil's read can prove.
 - **Waiting on an abandoned call ends with the caller's context, as an
   error that wraps it**, never as a refusal. Why: the server settles a
   teardown the agent refuses as `failed`, and retries one it gets no answer

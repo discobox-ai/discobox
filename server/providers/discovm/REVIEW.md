@@ -49,8 +49,10 @@
   the call that failed says so. Map only an unreachable service
   (`unreachable`) to `ErrPoolNotReachable`; a missing, expired, refused or too
   narrow credential is an error the pool shows. A remote driver on a
-  transport `unreachable` does not read (it knows the network, gRPC, and
-  disco-vm's `machine.ErrUnavailable` for an HTTP API's 502, 503 and 504) is
+  transport `unreachable` does not read (it knows a connection that did not
+  answer, not every network error: a certificate refused or a name not found
+  is the pool's; gRPC; and disco-vm's `machine.ErrUnavailable` for an HTTP
+  API's 502, 503 and 504) is
   added to the reading `unreachable` calls, `sandboxruntime.DriverUnanswered`,
   in the same change that links the driver (`pool-agent/REVIEW.md`).
   Why: the reconciler
