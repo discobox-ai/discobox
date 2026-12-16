@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/http"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -60,29 +59,9 @@ func (h *Handler) GetPoolAssetBlob(ctx context.Context, params serverapi.GetPool
 }
 
 // assetHeaders is what every asset response carries: its length, its digest,
-// and a body that is cut off rather than completed when its bytes turn out
-// not to be that digest's.
+// and its body. A body that fails on the way out, its bytes turning out not to
+// be that digest's, is cut off short of its length by problemErrorHandler,
+// which the client reads as a broken response, never a complete one.
 func assetHeaders(content services.AssetContent) (serverapi.OptInt64, serverapi.OptString, io.Reader) {
-	return serverapi.NewOptInt64(content.Size), serverapi.NewOptString(content.Digest), &abortOnMismatch{body: content.Body}
+	return serverapi.NewOptInt64(content.Size), serverapi.NewOptString(content.Digest), content.Body
 }
-
-// abortOnMismatch ends the response, rather than the read, when the body
-// fails. The status line and headers are on the wire by then, so the encoder's
-// error would otherwise be written into the body behind the bytes already
-// sent; aborting the handler closes the connection short of Content-Length,
-// which the client reads as a broken response — never a complete one whose
-// bytes are not the blob's.
-type abortOnMismatch struct {
-	body io.ReadCloser
-}
-
-func (a *abortOnMismatch) Read(p []byte) (int, error) {
-	n, err := a.body.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) {
-		_ = a.body.Close()
-		panic(http.ErrAbortHandler)
-	}
-	return n, err
-}
-
-func (a *abortOnMismatch) Close() error { return a.body.Close() }

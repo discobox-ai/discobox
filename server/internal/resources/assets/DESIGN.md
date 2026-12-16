@@ -155,8 +155,8 @@ flowchart LR
 - **Out:** every body is re-hashed as it is served. A blob or manifest whose
   bytes on disk are not its digest's is removed — a blob when the read that
   would end it fails, a manifest when it is read, and then fetched again — so
-  the next read fetches it rather than failing the same way. The handler
-  aborts the response (`http.ErrAbortHandler`) rather than letting the
-  encoder's error be written into a body already begun, so the client sees a
+  the next read fetches it rather than failing the same way. The body's read
+  fails, and the generated routes' error handler aborts a response already
+  begun ([server design](../../../DESIGN.md#api-boundary)), so the client sees a
   response cut short of its `Content-Length`, never a complete one that is not
   the blob.
