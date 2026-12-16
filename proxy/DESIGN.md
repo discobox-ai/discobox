@@ -271,21 +271,48 @@ Audit persistence uses `gormdb` with SQLite by default. The proxy package owns
 schema migration and repository behavior. `gormdb` owns pool construction and
 SQLite pragmas.
 
-The HTTP request path must not block on audit database writes. Audit calls enqueue
-bounded events to a background writer (`Recording.QueueSize`, shared by HTTP and
-SOCKS rows). If the queue is full, the recorder drops the event and increments
-its drop counter instead of stalling network traffic. DNS rows are recorded
-through `Server.RecordDNS` by the pool's sandbox DNS server, which runs in the
-same process and has no recorder of its own (ADR 0148). They share the
-database's client identity, retention and write-ordered cursor (`dns_<row>`),
-but not the queue: lookups have one of their own, the single writer takes from
-it only when the HTTP and SOCKS queue is empty, and each sandbox has a budget
-for it, a rate limit of 50 lookups a second with bursts of 500 (`dnsAuditRate`,
-`dnsAuditBurst`). A lookup past either is dropped and counted apart (`dnsDropped` beside
-`dropped` on `/audit/dropped`). Every drop counts against its client as well as
-the pool, so `/audit/dropped` answers a `client_id` with that client's own
-counts and a pool-wide reader with the totals; a client's counts and DNS budget
-go with its purge.
+The HTTP request path must not block on audit database writes. Audit calls
+enqueue bounded events to a background writer (`Recording.QueueSize`, shared by
+HTTP and SOCKS rows). Each client has a budget in that queue: it may take a
+slot only while it holds fewer than are free (`clientState.hold`). Alone a
+client can fill half the queue, k clients flooding it a share of 1/(k+1) each,
+and a client holding none always finds a slot, so one sandbox's flood drops its
+own events and not its neighbours' (#2567). The budget has no rate: nothing is
+dropped while the queue has room, so a busy sandbox's burst (an image pull) is
+kept. Past its budget, or with the queue full, the recorder drops the event and
+counts it instead of stalling network traffic.
+
+DNS rows are recorded through `Server.RecordDNS` by the pool's sandbox DNS
+server, which runs in the same process and has no recorder of its own (ADR
+0148). They share the database's client identity, retention and write-ordered
+cursor (`dns_<row>`), but not the queue: lookups have one of their own, the
+single writer takes from it only when the HTTP and SOCKS queue is empty, and
+each sandbox has a budget for it, a rate limit of 50 lookups a second with
+bursts of 500 (`dnsAuditRate`, `dnsAuditBurst`). A lookup past either is
+dropped and counted apart (`dnsDropped` beside `dropped` on `/audit/dropped`).
+Every drop counts against its client as well as the pool, an HTTP or SOCKS
+event over its client's queue budget included, so `/audit/dropped` answers a
+`client_id` with that client's own counts and a pool-wide reader with the
+totals; a client's counts and budgets go with its purge.
+
+An HTTP row keeps each header set, the request's and the response's, up to
+`Recording.MaxHeaderBytes` (16 KiB by default), measured as the row keeps it.
+`RecordHTTP` redacts the event's headers whole before it is queued, by the
+client's redactor and by name (`redactHeaderNames`: a sensitive header, or one
+a secret was swapped into, is one `[REDACTED]`), so a credential header costs
+ten bytes and the queue holds no value the row will not.
+
+A request is held to the limit before it is sent: one whose headers are past
+it is refused 431 (`RequestHeadersFit`) and recorded, blocked. A row that cut a
+sent request's headers would leave out what the sandbox chose, by padding with
+small headers, while the request still went out; so the recorder cuts a
+request's headers only on a blocked row. A response's headers past the limit
+are cut: the smallest values are kept whole, the rest left out, and the row
+marks that set truncated (`RequestHeadersTruncated`,
+`ResponseHeadersTruncated`). A sandbox can control an origin, so the proxy's
+transport also reads at most `http.DefaultMaxHeaderBytes` (1 MB) of a
+response's headers, over HTTP/1.1 and HTTP/2 alike, and fails the exchange past
+it.
 
 The writer commits what is queued in batches (up to `writeBatchMax` rows, one
 transaction each, in queue order), not a row at a time, so a burst costs one

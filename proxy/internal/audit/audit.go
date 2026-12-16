@@ -58,19 +58,24 @@ type HTTPEvent struct {
 	RedactRequestHeaders []string
 	RequestHeaders       http.Header
 	ResponseHeaders      http.Header
-	ResponseBytes        int64
-	RequestBodyFile      string
-	RequestBodyFormat    string
-	RequestBodyBytes     int64
-	RequestBodyError     string
-	ResponseBodyFile     string
-	ResponseBodyFormat   string
-	ResponseBodyBytes    int64
-	ResponseBodyError    string
-	Upgrade              bool
-	UpgradeType          string
-	UpgradeC2SBytes      int64
-	UpgradeS2CBytes      int64
+	// RequestHeadersTruncated and ResponseHeadersTruncated are set by
+	// RecordHTTP when it left values of that header set out of the row, past
+	// the recorder's header limit (capHeaders).
+	RequestHeadersTruncated  bool
+	ResponseHeadersTruncated bool
+	ResponseBytes            int64
+	RequestBodyFile          string
+	RequestBodyFormat        string
+	RequestBodyBytes         int64
+	RequestBodyError         string
+	ResponseBodyFile         string
+	ResponseBodyFormat       string
+	ResponseBodyBytes        int64
+	ResponseBodyError        string
+	Upgrade                  bool
+	UpgradeType              string
+	UpgradeC2SBytes          int64
+	UpgradeS2CBytes          int64
 	// UpgradeInspected is a WebSocket connection whose client messages were
 	// read for credentials (ADR 26-11-06-442), and UpgradeC2SSentBytes what
 	// of them reached the origin: UpgradeC2SBytes is what the client sent,
@@ -215,22 +220,28 @@ type HTTPExchange struct {
 	// 26-10-27-840 §5); each one's secret is in SwappedSecretIDs too. Like
 	// it, never a value and unindexed, and AutoMigrate adds it to a database
 	// written before it, whose rows read it as empty.
-	RawBindingIDs      string
-	RequestHeaders     string
-	ResponseHeaders    string
-	ResponseBytes      int64
-	RequestBodyFile    string
-	RequestBodyFormat  string
-	RequestBodyBytes   int64
-	RequestBodyError   string
-	ResponseBodyFile   string
-	ResponseBodyFormat string
-	ResponseBodyBytes  int64
-	ResponseBodyError  string
-	Upgrade            bool
-	UpgradeType        string
-	UpgradeC2SBytes    int64
-	UpgradeS2CBytes    int64
+	RawBindingIDs   string
+	RequestHeaders  string
+	ResponseHeaders string
+	// RequestHeadersTruncated and ResponseHeadersTruncated are a header set
+	// of which the row keeps only what fit the recorder's header limit
+	// (capHeaders). AutoMigrate adds them to a database written before them,
+	// whose rows read them as whole.
+	RequestHeadersTruncated  bool
+	ResponseHeadersTruncated bool
+	ResponseBytes            int64
+	RequestBodyFile          string
+	RequestBodyFormat        string
+	RequestBodyBytes         int64
+	RequestBodyError         string
+	ResponseBodyFile         string
+	ResponseBodyFormat       string
+	ResponseBodyBytes        int64
+	ResponseBodyError        string
+	Upgrade                  bool
+	UpgradeType              string
+	UpgradeC2SBytes          int64
+	UpgradeS2CBytes          int64
 	// UpgradeInspected and UpgradeC2SSentBytes are HTTPEvent's. AutoMigrate
 	// adds them to a database written before them, whose rows read them as
 	// not inspected.
@@ -367,6 +378,9 @@ type Recorder struct {
 	redactor atomic.Pointer[func(clientID string) Redactor]
 	// usage is the usage extractor's state (extract.go).
 	usage *extractor
+	// headerLimit is how many bytes of each header set an HTTP row keeps
+	// (ConfigureHeaderLimit). Set before the proxy serves and only read after.
+	headerLimit int
 	// retention is how long the age sweep keeps a record (ConfigureRetention),
 	// zero for no age sweep. Set before the proxy serves and only read after.
 	retention time.Duration
@@ -578,6 +592,7 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		flushing:     flushing,
 		stopFlushing: stopFlushing,
 		flushBound:   closeFlushBound,
+		headerLimit:  DefaultHeaderBytes,
 		overBudget:   make(chan struct{}, 1),
 		db:           pools.Write,
 		pools:        pools,
@@ -591,15 +606,28 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 	return r, nil
 }
 
-// RecordHTTP queues an HTTP audit event without blocking on SQLite.
+// RecordHTTP queues an HTTP audit event without blocking on SQLite. Its
+// headers are redacted here, all of it, so that the queue holds no value the
+// row will not, and then cut to the recorder's header limit, measured as the
+// row keeps them (capHeaders). A request's are cut only on a blocked row,
+// which went nowhere: a request that is sent is first held to the limit
+// whole (RequestHeadersFit), so the client never chooses what of what it sent
+// goes unrecorded.
 func (r *Recorder) RecordHTTP(event HTTPEvent) {
-	if r != nil && r.unaudited[event.ClientID] {
+	if !r.records(event.ClientID) {
 		return
 	}
 	if event.EnqueuedAt.IsZero() {
 		event.EnqueuedAt = time.Now().UTC()
 	}
-	r.enqueue(event.ClientID, redactHTTP(event, r.redactorFor(event.ClientID)))
+	event = redactHTTP(event, r.redactorFor(event.ClientID))
+	event.RequestHeaders = redactHeaderNames(event.RequestHeaders, event.RedactRequestHeaders)
+	event.ResponseHeaders = redactHeaderNames(event.ResponseHeaders, nil)
+	if event.Blocked {
+		event.RequestHeaders, event.RequestHeadersTruncated = capHeaders(event.RequestHeaders, r.headerLimit)
+	}
+	event.ResponseHeaders, event.ResponseHeadersTruncated = capHeaders(event.ResponseHeaders, r.headerLimit)
+	r.enqueue(event.ClientID, event)
 }
 
 // DNS audit budget per sandbox: a sustained rate and a burst above it. Past
@@ -629,11 +657,42 @@ func (r *Recorder) RecordDNS(event DNSEvent) {
 	}
 }
 
-// clientState is one client's DNS audit budget and its own drop counts.
+// clientState is one client's DNS audit budget, the slots it holds in the
+// HTTP and SOCKS queue, and its own drop counts.
 type clientState struct {
-	dnsLimit   *rate.Limiter
+	dnsLimit *rate.Limiter
+	// queued is the HTTP and SOCKS events of the client's in the queue now:
+	// taken by hold, given back as the writer takes each (take).
+	queued     atomic.Int64
 	dropped    atomic.Uint64
 	dnsDropped atomic.Uint64
+}
+
+// hold takes one of queue's slots for the client, if it holds fewer than are
+// free. That is each client's budget in the queue every client shares: alone a
+// client can fill half of it, k clients flooding it at once a share of
+// 1/(k+1) each, and a client holding none always finds a slot free. A client
+// past its budget loses its own events, never another client's (#2567). There
+// is no rate to tune, and nothing is dropped while the queue has room for it.
+func (c *clientState) hold(queue chan any) bool {
+	for {
+		held := c.queued.Load()
+		if held >= int64(cap(queue)-len(queue)) {
+			return false
+		}
+		if c.queued.CompareAndSwap(held, held+1) {
+			return true
+		}
+	}
+}
+
+// heldEvent is an HTTP or SOCKS event in the queue, with the client whose slot
+// it holds. The writer gives the slot back as it takes the event (take), to
+// the client state the slot was taken from: a purge drops the client's entry
+// while events of its may still be queued.
+type heldEvent struct {
+	event  any
+	client *clientState
 }
 
 func (r *Recorder) client(clientID string) *clientState {
@@ -652,7 +711,7 @@ func (r *Recorder) client(clientID string) *clientState {
 
 // RecordSOCKS queues a SOCKS audit event without blocking on SQLite.
 func (r *Recorder) RecordSOCKS(event SOCKSEvent) {
-	if r != nil && r.unaudited[event.ClientID] {
+	if !r.records(event.ClientID) {
 		return
 	}
 	if event.EnqueuedAt.IsZero() {
@@ -663,8 +722,11 @@ func (r *Recorder) RecordSOCKS(event SOCKSEvent) {
 
 // Drops counts the audit events dropped rather than written.
 type Drops struct {
-	// Dropped is HTTP and SOCKS events, dropped because their queue was full,
-	// the recorder closed, or the database would not take their row.
+	// Dropped is HTTP and SOCKS events, dropped because their client held its
+	// whole budget of the queue they share (clientState.hold), the queue was
+	// full, the recorder closed, or the database would not take their row. A
+	// client's own count is its events alone: another client's flood drops
+	// only that client's.
 	Dropped uint64 `json:"dropped"`
 	// DNSDropped is lookups, dropped over a sandbox's budget, a full DNS
 	// queue, or a row the database would not take.
@@ -859,15 +921,27 @@ func (r *Recorder) Close() error {
 	return errors.Join(errs...)
 }
 
-// enqueue queues an HTTP or SOCKS event, counting it against the pool and
-// clientID when it is dropped. The client's counter is looked up only then,
-// so an event that is queued never takes clientsMu.
+// enqueue queues an HTTP or SOCKS event within clientID's budget in the queue
+// (clientState.hold), counting it against the pool and clientID when it is
+// dropped: over the budget, or with the queue full or the recorder closed.
 func (r *Recorder) enqueue(clientID string, event any) {
-	if r.enqueueOn(r.ch, event) {
+	if r == nil || !r.enabled {
 		return
 	}
+	client := r.client(clientID)
+	if client.hold(r.ch) {
+		if r.enqueueOn(r.ch, heldEvent{event: event, client: client}) {
+			return
+		}
+		client.queued.Add(-1)
+	} else {
+		_, span := tracer().Start(eventContext(event), "proxy.audit.enqueue")
+		span.SetAttributes(attribute.Bool("proxy.audit.enqueued", false))
+		span.SetStatus(codes.Error, "client over its audit queue budget")
+		span.End()
+	}
 	r.dropped.Add(1)
-	r.client(clientID).dropped.Add(1)
+	client.dropped.Add(1)
 }
 
 // enqueueOn queues event on ch without waiting, and reports whether it was
@@ -964,7 +1038,7 @@ func (r *Recorder) take(ch, dns *chan any, wait bool) (any, bool) {
 				*ch = nil
 				continue
 			}
-			return event, true
+			return release(event), true
 		default:
 		}
 		if !wait {
@@ -985,7 +1059,7 @@ func (r *Recorder) take(ch, dns *chan any, wait bool) (any, bool) {
 				*ch = nil
 				continue
 			}
-			return event, true
+			return release(event), true
 		case event, ok := <-*dns:
 			if !ok {
 				*dns = nil
@@ -995,6 +1069,18 @@ func (r *Recorder) take(ch, dns *chan any, wait bool) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+// release gives back the queue slot an event taken from the HTTP and SOCKS
+// queue held for its client, and returns the event itself. A purge, a
+// handover's end or a usage change held none.
+func release(event any) any {
+	held, ok := event.(heldEvent)
+	if !ok {
+		return event
+	}
+	held.client.queued.Add(-1)
+	return held.event
 }
 
 // writeBatchAttempts bounds how often the writer tries a batch the database
@@ -1107,54 +1193,56 @@ func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
 		writtenAt := time.Now().UTC()
 		row := &HTTPExchange{
-			CreatedAt:           nonZeroTime(e.Time),
-			EnqueuedAt:          nonZeroTime(e.EnqueuedAt),
-			WrittenAt:           writtenAt,
-			ClientID:            e.ClientID,
-			ClientSubject:       e.ClientSubject,
-			ClientSerial:        e.ClientSerial,
-			Method:              e.Method,
-			URL:                 e.URL,
-			Host:                e.Host,
-			Status:              e.Status,
-			DurationMillis:      e.Duration.Milliseconds(),
-			DurationMicros:      e.Duration.Microseconds(),
-			Blocked:             e.Blocked,
-			BlockedReason:       e.BlockedReason,
-			CacheHit:            e.CacheHit,
-			CacheStored:         e.CacheStored,
-			CacheKey:            e.CacheKey,
-			CacheError:          e.CacheError,
-			AppliedRuleID:       e.AppliedRuleID,
-			AppliedPattern:      e.AppliedPattern,
-			AppliedHeaders:      strings.Join(e.AppliedHeaders, ","),
-			ForwardedURL:        e.ForwardedURL,
-			SwappedSecretIDs:    strings.Join(e.SwappedSecretIDs, ","),
-			RawBindingIDs:       strings.Join(e.RawBindingIDs, ","),
-			RequestHeaders:      marshalHeaders(e.RequestHeaders, e.RedactRequestHeaders),
-			ResponseHeaders:     marshalHeaders(e.ResponseHeaders, nil),
-			ResponseBytes:       e.ResponseBytes,
-			RequestBodyFile:     e.RequestBodyFile,
-			RequestBodyFormat:   e.RequestBodyFormat,
-			RequestBodyBytes:    e.RequestBodyBytes,
-			RequestBodyError:    e.RequestBodyError,
-			ResponseBodyFile:    e.ResponseBodyFile,
-			ResponseBodyFormat:  e.ResponseBodyFormat,
-			ResponseBodyBytes:   e.ResponseBodyBytes,
-			ResponseBodyError:   e.ResponseBodyError,
-			Upgrade:             e.Upgrade,
-			UpgradeType:         e.UpgradeType,
-			UpgradeC2SBytes:     e.UpgradeC2SBytes,
-			UpgradeS2CBytes:     e.UpgradeS2CBytes,
-			UpgradeInspected:    e.UpgradeInspected,
-			UpgradeC2SSentBytes: e.UpgradeC2SSentBytes,
-			StreamSessionID:     e.StreamSessionID,
-			StreamFile:          e.StreamFile,
-			StreamFormat:        e.StreamFormat,
-			StreamDroppedChunks: e.StreamDroppedChunks,
-			StreamDroppedBytes:  e.StreamDroppedBytes,
-			Tunnel:              e.Tunnel,
-			Usage:               pendingUsage(e),
+			CreatedAt:                nonZeroTime(e.Time),
+			EnqueuedAt:               nonZeroTime(e.EnqueuedAt),
+			WrittenAt:                writtenAt,
+			ClientID:                 e.ClientID,
+			ClientSubject:            e.ClientSubject,
+			ClientSerial:             e.ClientSerial,
+			Method:                   e.Method,
+			URL:                      e.URL,
+			Host:                     e.Host,
+			Status:                   e.Status,
+			DurationMillis:           e.Duration.Milliseconds(),
+			DurationMicros:           e.Duration.Microseconds(),
+			Blocked:                  e.Blocked,
+			BlockedReason:            e.BlockedReason,
+			CacheHit:                 e.CacheHit,
+			CacheStored:              e.CacheStored,
+			CacheKey:                 e.CacheKey,
+			CacheError:               e.CacheError,
+			AppliedRuleID:            e.AppliedRuleID,
+			AppliedPattern:           e.AppliedPattern,
+			AppliedHeaders:           strings.Join(e.AppliedHeaders, ","),
+			ForwardedURL:             e.ForwardedURL,
+			SwappedSecretIDs:         strings.Join(e.SwappedSecretIDs, ","),
+			RawBindingIDs:            strings.Join(e.RawBindingIDs, ","),
+			RequestHeaders:           marshalHeaders(e.RequestHeaders),
+			ResponseHeaders:          marshalHeaders(e.ResponseHeaders),
+			RequestHeadersTruncated:  e.RequestHeadersTruncated,
+			ResponseHeadersTruncated: e.ResponseHeadersTruncated,
+			ResponseBytes:            e.ResponseBytes,
+			RequestBodyFile:          e.RequestBodyFile,
+			RequestBodyFormat:        e.RequestBodyFormat,
+			RequestBodyBytes:         e.RequestBodyBytes,
+			RequestBodyError:         e.RequestBodyError,
+			ResponseBodyFile:         e.ResponseBodyFile,
+			ResponseBodyFormat:       e.ResponseBodyFormat,
+			ResponseBodyBytes:        e.ResponseBodyBytes,
+			ResponseBodyError:        e.ResponseBodyError,
+			Upgrade:                  e.Upgrade,
+			UpgradeType:              e.UpgradeType,
+			UpgradeC2SBytes:          e.UpgradeC2SBytes,
+			UpgradeS2CBytes:          e.UpgradeS2CBytes,
+			UpgradeInspected:         e.UpgradeInspected,
+			UpgradeC2SSentBytes:      e.UpgradeC2SSentBytes,
+			StreamSessionID:          e.StreamSessionID,
+			StreamFile:               e.StreamFile,
+			StreamFormat:             e.StreamFormat,
+			StreamDroppedChunks:      e.StreamDroppedChunks,
+			StreamDroppedBytes:       e.StreamDroppedBytes,
+			Tunnel:                   e.Tunnel,
+			Usage:                    pendingUsage(e),
 		}
 		err = db.Create(row).Error
 		recordError(span, err)
@@ -1220,6 +1308,8 @@ func tracer() trace.Tracer {
 
 func eventContext(event any) context.Context {
 	switch e := event.(type) {
+	case heldEvent:
+		return eventContext(e.event)
 	case HTTPEvent:
 		if e.Context != nil {
 			return e.Context
@@ -1251,22 +1341,13 @@ func nonZeroTime(t time.Time) time.Time {
 	return t.UTC()
 }
 
-func marshalHeaders(headers http.Header, redactedHeaders []string) string {
-	extraRedacted := make(map[string]struct{}, len(redactedHeaders))
-	for _, header := range redactedHeaders {
-		if header = strings.TrimSpace(header); header != "" {
-			extraRedacted[normalizeHeaderKey(header)] = struct{}{}
-		}
+// marshalHeaders is a header set as a row stores it. It was redacted, and
+// cut to the header limit, when it was recorded (RecordHTTP).
+func marshalHeaders(headers http.Header) string {
+	if headers == nil {
+		headers = http.Header{}
 	}
-	redacted := make(http.Header, len(headers))
-	for key, values := range headers {
-		if isSensitiveHeader(key) || isExtraRedactedHeader(key, extraRedacted) {
-			redacted[key] = []string{"[REDACTED]"}
-			continue
-		}
-		redacted[key] = append([]string(nil), values...)
-	}
-	data, err := json.Marshal(redacted)
+	data, err := json.Marshal(headers)
 	if err != nil {
 		return "{}"
 	}

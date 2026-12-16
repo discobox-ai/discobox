@@ -290,6 +290,12 @@ type requestBodyStream struct {
 	meta   *requestMeta
 }
 
+// maxResponseHeaderBytes bounds the response headers the proxy reads from an
+// origin, over HTTP/1.1 and HTTP/2 alike: Go's own bound for a server reading
+// a request's, well under its 10 MB for a client reading a response's. An
+// origin sending more is answered as one that failed.
+const maxResponseHeaderBytes = http.DefaultMaxHeaderBytes
+
 func newHTTPProxy(certs *CertificateBundle, flt *filter.Filter, gateways map[string]*gateway.Table, resolver SecretResolver, swapper *secrets.Swapper, c *cache.Cache, recorder *audit.Recorder) *httpProxy {
 	p := goproxy.NewProxyHttpServer()
 	p.Verbose = false
@@ -303,6 +309,10 @@ func newHTTPProxy(certs *CertificateBundle, flt *filter.Filter, gateways map[str
 	// proxy's hop aside (applyUpstreamProxy). The pinned and h2c transports
 	// are clones of this one, so they dial the same way.
 	p.Tr.DialContext = h.destinations.DialContext
+	// An origin's response headers are read whole into memory and recorded,
+	// and a sandbox can control an origin: without a bound of its own the
+	// transport takes Go's 10 MB.
+	p.Tr.MaxResponseHeaderBytes = maxResponseHeaderBytes
 	// goproxy's constructor points ConnectDial at HTTPS_PROXY on its own,
 	// ignoring NO_PROXY. This proxy decides its upstream itself
 	// (applyUpstreamProxy), so a passthrough tunnel (ADR 26-10-31-819) to an
@@ -360,6 +370,15 @@ func deniedHostResponse(req *http.Request, authority string) *http.Response {
 // paddedPortReason is the audit reason for an authority whose port is not
 // written as its number.
 const paddedPortReason = "port not written as its number"
+
+// requestHeadersTooLargeReason is the audit reason for a request whose
+// headers are past what its audit row keeps (audit.Recorder.RequestHeadersFit),
+// and requestHeadersTooLargeMessage what the client is answered.
+const (
+	requestHeadersTooLargeReason  = "request headers too large to audit"
+	requestHeadersTooLargeMessage = "request header fields too large: every header a request sends through this proxy is recorded, " +
+		"and these are past what a record keeps; send smaller headers"
+)
 
 // nonASCIIHostReason is the audit reason for an authority whose host is not
 // written in ASCII.
@@ -593,6 +612,31 @@ func (h *httpProxy) setupHandlers() {
 			})
 			span.End()
 			resp.Close = true
+			return req, resp
+		}
+
+		// Every header a request sends is in its row, so one whose headers
+		// are past what a row keeps is refused, not sent: cut, the row would
+		// leave out what the sandbox chose to have left out (#2567).
+		if !h.audit.RequestHeadersFit(client.ID, req.Header) {
+			meta.answered = true
+			resp := refusalResponse(req, http.StatusRequestHeaderFieldsTooLarge, requestHeadersTooLargeMessage)
+			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+			h.audit.RecordHTTP(audit.HTTPEvent{
+				Context:        traceCtx,
+				Time:           time.Now().UTC(),
+				ClientID:       client.ID,
+				ClientSubject:  client.Subject,
+				ClientSerial:   client.Serial,
+				Method:         req.Method,
+				URL:            requestURL(req),
+				Host:           req.Host,
+				Status:         resp.StatusCode,
+				Blocked:        true,
+				BlockedReason:  requestHeadersTooLargeReason,
+				RequestHeaders: req.Header,
+			})
+			span.End()
 			return req, resp
 		}
 

@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -374,9 +375,10 @@ func TestPurgeClientRepeatedAfterItRanAnswersBehindAFullQueue(t *testing.T) {
 		t.Fatalf("PurgeClient() error = %v", err)
 	}
 	release := stallWriter(t, recorder)
-	// More than the queue's eight, behind the writer's one row in hand.
-	for range 2 * cap(recorder.ch) {
-		recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_busy", Method: http.MethodGet, Host: "example.com"})
+	// More than the queue's eight, behind the writer's one row in hand, from
+	// a client each: one client alone fills only half of it.
+	for i := range 2 * cap(recorder.ch) {
+		recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: fmt.Sprintf("sbx_busy%d", i), Method: http.MethodGet, Host: "example.com"})
 	}
 	if len(recorder.ch) != cap(recorder.ch) {
 		t.Fatalf("queue holds %d of %d, want it full", len(recorder.ch), cap(recorder.ch))

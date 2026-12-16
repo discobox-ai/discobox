@@ -16,6 +16,7 @@ import (
 
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
+	"github.com/discobox-ai/discobox/proxy/internal/audit"
 )
 
 // Config controls a pool proxy instance.
@@ -160,8 +161,13 @@ type RecordingConfig struct {
 	// until it exits.
 	SweepGate func(context.Context) error `json:"-" yaml:"-"`
 
-	Enabled         bool
-	QueueSize       int
+	Enabled   bool
+	QueueSize int
+	// MaxHeaderBytes is how many bytes of each header set, the request's and
+	// the response's, an HTTP audit row keeps, measured after redaction. A
+	// request past it is refused, not sent; a response past it keeps its
+	// smallest values and its row is marked truncated. Zero keeps the
+	// default.
 	MaxHeaderBytes  int
 	StreamDir       string
 	StreamQueueSize int
@@ -281,7 +287,7 @@ func DefaultConfig() Config {
 		Recording: RecordingConfig{
 			Enabled:         true,
 			QueueSize:       16384,
-			MaxHeaderBytes:  64 * 1024,
+			MaxHeaderBytes:  audit.DefaultHeaderBytes,
 			StreamDir:       "./proxy-streams",
 			StreamQueueSize: 1024,
 			BodyDir:         "./proxy-bodies",
@@ -313,6 +319,9 @@ func (c Config) Validate() error {
 		}
 		if c.Recording.QueueSize < 0 {
 			return errors.New("recording queue size cannot be negative")
+		}
+		if c.Recording.MaxHeaderBytes < 0 {
+			return errors.New("recording max header bytes cannot be negative")
 		}
 		if c.Recording.StreamQueueSize < 0 {
 			return errors.New("recording stream queue size cannot be negative")
