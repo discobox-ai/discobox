@@ -312,3 +312,29 @@ of these:
 
 Then restart the server with `discobox admin server shutdown`; the next command
 starts it again.
+
+### An elevated terminal on Windows
+
+Discobox keeps its boxes, secrets, and pools in the profile of the Windows
+account it runs as. An elevated terminal can run as another account than the
+one you signed in with, and then it has a profile of its own:
+
+- With Windows Administrator protection turned on, "Run as administrator" runs
+  the terminal as a separate account, `ADMIN_<you>`.
+- When a standard user elevates by typing an administrator's credentials, the
+  terminal runs as that administrator.
+
+While your own server is running, such a terminal uses it, like any other.
+A server started from such a terminal would come up with none of your boxes,
+so when yours is not running, Discobox refuses to start one there and says so.
+Run `discobox` from a terminal that is not elevated.
+
+If you want that account's own separate Discobox, set
+`DISCOBOX_ALLOW_SEPARATE_ACCOUNT=1` in that terminal. Both accounts' servers
+listen on the same local pipe, so only one of them can run at a time. Run
+`discobox admin server shutdown` from an elevated terminal to stop the
+elevated account's server before you use Discobox from a normal terminal
+again: a normal terminal can't reach that server, so it can't stop it either.
+
+An administrator who elevates without Administrator protection keeps their own
+account, and the elevated terminal uses the same Discobox as any other.

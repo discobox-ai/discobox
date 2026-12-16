@@ -77,3 +77,16 @@
   before it unlocks, so a poll in either gap reports an unnamed holder, and a
   record whose pid exited or was reused stops being trusted. A test that
   closed a channel on the phase panicked (#2019).
+
+## One pipe per machine
+
+- **On Windows the default local endpoint, `\\.\pipe\discobox`, is one name
+  for the whole machine, not one per account.** A second account's server
+  (an Administrator protection `ADMIN_<user>`, an administrator elevated into
+  by a standard user) takes the same name, so only one of the two servers can
+  listen at a time. The pipe keeps Windows' default security, which gives
+  Administrators full control, so an elevated CLI can reach the server of
+  the account it elevated from, while that account's CLI can only read the
+  elevated account's pipe. A
+  change that gives an account its own server or state has to say what
+  happens to the other account's on that pipe (discobox-ai/discobox#1535).
