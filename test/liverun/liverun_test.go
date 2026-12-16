@@ -168,7 +168,6 @@ case "$1 ${2:-}" in
 "exec pool-t1") echo true ;;
 "exec --user") echo ready; sleep 2 ;;
 "url --scope") printf 'https://live-run.archil.app\nX-Archil-Token: fixture-port-credential\n2099-01-01T00:00:00Z\n' ;;
-"cache ls") echo '[]' ;;
 "key ls")
 	# boxd refuses key management, the listing included, to an API key,
 	# which is all the run holds (disco-vm docs/drivers/boxd.md).
@@ -1109,7 +1108,7 @@ func TestLiveRunKeyListingRefusedToAnAPIKey(t *testing.T) {
 	if strings.Contains(r.report, "-listed |") {
 		t.Fatalf("a refused key listing was reported as a failed listing:\n%s", r.report)
 	}
-	if !strings.Contains(r.report, "| FAIL | left-pool-scope | left in scope pool-t1: machines [sbx-t1] caches [] keys []") ||
+	if !strings.Contains(r.report, "| FAIL | left-pool-scope | left in scope pool-t1: machines [sbx-t1] keys []") ||
 		!strings.Contains(r.report, "| PASS | left-provider-scope |") {
 		t.Fatalf("the sweep did not run past the key listing:\n%s", r.report)
 	}
@@ -1135,7 +1134,7 @@ func TestLiveRunRevokesLeftoverKeys(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		write(t, filepath.Join(stub, "keys-prov-t1"), `[{"id":"k1","name":"pool-t1-abc"},{"id":"k2","name":"other-pool"}]`, 0o644)
 	})
-	if r.exit == 0 || !strings.Contains(r.report, "| FAIL | left-provider-scope | left in scope prov-t1: machines [] caches [] keys [k1]") {
+	if r.exit == 0 || !strings.Contains(r.report, "| FAIL | left-provider-scope | left in scope prov-t1: machines [] keys [k1]") {
 		t.Fatalf("exit %d, want the pool's key reported:\n%s", r.exit, r.report)
 	}
 	assertCall(t, r, "disco-vm --driver boxd --pool prov-t1 key revoke k1")
