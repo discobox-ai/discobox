@@ -783,10 +783,11 @@ rule set per restart.
   nothing and billed until the box is deleted. Stopping past it stopped a
   box still booting whenever its caller went.
 - **A tree goes into a machine through `provisioner.Place`, never a bare
-  `guest.CopyTo`.** The archil and boxd guests copy with root's GNU tar and
-  `--no-overwrite-dir`, which sets each directory the tree names that is
-  already there to `0700` while it extracts; a copy cut short leaves it so,
-  and every later copy keeps it. `Place` restores the read and search bits
+  `guest.CopyTo`.** The archil and boxd guests copied with root's GNU tar
+  and `--no-overwrite-dir`, which sets each directory the tree names that is
+  already there to `0700` while it extracts; a copy cut short left it so,
+  and every later copy keeps it. Their copy over exec no longer does, but
+  the machines it left so are still running. `Place` restores the read and search bits
   the tree's own entries state after each copy. The repair is the pool's,
   not the box's: the agent in a box is the one its pins name, which can be
   older than this code, so a fix there never reaches the boxes already

@@ -468,8 +468,10 @@ func (g *archilGuest) Exec(ctx context.Context, req machine.ExecRequest) (machin
 	return &dockerProcess{cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr}, nil
 }
 
-// CopyTo extracts the tar in dir, in systemd's namespaces, as the archil
-// driver's copy does.
+// CopyTo extracts the tar in dir, in systemd's namespaces, where the archil
+// driver's copy also unpacks it. It is not that copy, which makes only the
+// directories that are missing and unpacks with tar -o: what this test
+// checks is the units, not the copy, which disco-vm's own tests cover.
 func (g *archilGuest) CopyTo(ctx context.Context, dir string, tarStream io.Reader) error {
 	var stderr bytes.Buffer
 	code, err := machine.Run(ctx, g, machine.ExecRequest{Argv: []string{"sh", "-c", `mkdir -p "$1" && exec tar -x -p -C "$1"`, "sh", dir}}, tarStream, io.Discard, &stderr)

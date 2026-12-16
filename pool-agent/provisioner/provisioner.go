@@ -123,12 +123,14 @@ func (e *PlaceError) Unwrap() error { return e.Err }
 // is a file held open, in the one agent the pool's every sandbox shares, and a
 // run in the guest.
 //
-// A copy is root's tar with --no-overwrite-dir (disco-vm's archil and boxd
-// guests), and GNU tar run by root sets each directory it names that is
-// already there to 0700 while it extracts, putting the old mode back only
-// when it finishes. A copy cut short leaves it 0700, and every later copy
-// keeps the mode it finds: a box's /opt was left so, and every platform tool
-// with it out of the sandbox user's reach (#1990). The bits a tree states are
+// The archil and boxd guests' copy was root's tar with --no-overwrite-dir,
+// and GNU tar run by root sets each directory it names that is already there
+// to 0700 while it extracts, putting the old mode back only when it
+// finishes. A copy cut short left it 0700, and every later copy keeps the
+// mode it finds: a box's /opt was left so, and every platform tool with it
+// out of the sandbox user's reach (#1990). Their copy over exec now makes
+// only the directories that are missing and leaves the rest alone, but a
+// machine an earlier copy left so is still out there. The bits a tree states are
 // what its maker meant everyone to have, so the next placement puts them back
 // whatever an earlier one left. Nothing is taken away, and a directory whose
 // entry states none for others stays as the machine has it.
@@ -137,7 +139,10 @@ func (e *PlaceError) Unwrap() error { return e.Err }
 // guest takes it: the tree, then each restore's paths. A caller judges by it
 // whether a placement as large as a box's tree still moves, through its copy
 // and through the restores after it, which take as long as the tree is
-// large. It is the tree's own bytes, so a caller keeps nothing of them.
+// large. It is the tree's own bytes, so a caller keeps nothing of them. The
+// archil and boxd guests' copy over exec stages a tree larger than a part
+// (8 MiB) in the guest as it reads it, then unpacks it in one run, which
+// writes nothing to progress.
 func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader, spool string, progress io.Writer) error {
 	if progress != nil {
 		tree = io.TeeReader(tree, progress)
