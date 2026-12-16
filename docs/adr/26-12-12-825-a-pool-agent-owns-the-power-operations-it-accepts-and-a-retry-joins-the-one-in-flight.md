@@ -1,8 +1,7 @@
 # 26-12-12-825 — A pool agent owns the power operations it accepts, and a retry joins the one in flight
 
-- **Status**: Proposed. To be implemented with 26-12-12-853 (#2444,
-  [PR #2447](https://github.com/discobox-ai/discobox/pull/2447)) or after
-  it, never before (§4). 853 decides a power operation's
+- **Status**: Proposed. To be implemented with [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)
+  (#2444, merged in PR #2447) or after it, never before (§4). 853 decides a power operation's
   outcomes, succeeded, failed or stalled, and bounds each of its steps. This
   ADR lets an operation outlive the server's wait, and answers that wait
   `operation-running`, as 853 §6 relies on (§3). Narrows
@@ -15,6 +14,10 @@
   wait, no longer the operation (§5).
 - **Date**: 2026-12-12
 - **Issue**: [#2446](https://github.com/discobox-ai/discobox/issues/2446)
+- **Owner's decisions**: where a create is accepted (§1), what an explicit
+  stop behind an accepted start is answered (§3), and what bounds a step that
+  only its request bounds today (§4): "go with recommended answers" (owner,
+  2026-12-16, on #2446).
 - **Relates to**: [26-12-02-430](26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)
   §2, whose waits for an abandoned call, and a restart's stop, take a fixed
   bound on the detached context inside an accepted operation (§4);
@@ -101,7 +104,7 @@ bus, and the box was marked "guest init lost" for good. From the code at
   create, whether the sentinels and grants it carried are still current, and
   marks them for delivery again if not.
 
-ADR 26-12-12-853 (#2444, PR #2447, at `138c196be`) decides how a power
+ADR 26-12-12-853 (#2444, merged from PR #2447 at `d3685893c`) decides how a power
 operation ends and how long each step runs. It ends succeeded, failed (a
 definite "no") or stalled (the outcome is not known), and the pool agent
 answers a stalled one with 503 and the error type `operation-stalled`, which
@@ -138,17 +141,31 @@ context:
   never accepted, and nothing of it runs later, as 853 §6 requires;
 - for an admitted start, the start epoch's authorization, which runs under
   the power lock as today;
-- for a create, the snapshot question asked again under the lock. Both
-  runtimes ask it there, and on some paths only there: a Docker rebuild for
-  sources, pins or agent (`runtime.go:581-586`, `:666`), and a machine
-  create of the same spec that must remake the machine (`machine.go:857-869`).
-  An operation that ends with `ErrSnapshotPending` was never accepted: its
-  "pending" is answered as today, it is not kept, and it drops nothing.
+- for a create, the **early** snapshot question asked again once it holds
+  the lock (`AwaitSnapshot` in Docker's `CreateSandbox`, and the machine
+  create's early check). A create is accepted there, on both runtimes and
+  every path, and an `ErrSnapshotPending` from it means it was never
+  accepted: its "pending" is answered as today, it is not kept, and it
+  drops nothing.
+
+A create asks the snapshot question a second time, **late**, where it
+rebuilds (Docker's `deliveredImage`, and a machine create of the same spec
+that must remake the machine). Steps with effects run before that late
+question: the bundle record, the source adoption and settling, a restart
+into moved pins, Docker's base-image resolution, and on a machine
+`settleCutShortCreate`'s remove-and-remake (ADR 26-12-09-772) and the
+archive marker. They run detached, since a server restart cutting them is
+#2441's and #2443's bug on a create. A late "pending" is therefore the
+outcome of an accepted operation: answered "pending" as today and never
+kept (§2). Its acceptance dropped any kept outcome, as every power
+operation's does. What the steps before it did stays done. The
+next create redoes or finds it, as each step does today on a retry.
 
 `pullSources` starts beside `CreateSandbox` today, before the lock is held.
-It moves inside the accepted operation and starts only once the create is
-past its snapshot question, so that a create cut or answered "pending"
-before acceptance pulls nothing.
+It moves inside the accepted operation and starts at acceptance, after the
+early question, beside the create's steps as today. A create cut or answered
+"pending" before acceptance pulls nothing. One answered a late "pending" may
+have pulled its sources, and the next create reuses what they left.
 
 No step of an accepted operation runs on the request's context. Every step
 takes the detached context, bounded as §4 says.
@@ -169,8 +186,8 @@ lock accepted operations, the boot it began (a `sandboxBoot`, unchanged,
 since its disk mark is what crosses a handover), and a channel closed with
 its outcome. Its operation in flight is what 853 §5's `powerOperations`
 reports as `running`, until it ends. A stalled outcome goes to 853 §5's
-stall record, which is for display: this record never keeps it, and never
-answers with it (below). Nothing is added to the API's requests.
+stall record, which is for display, or for a create to the reconciler's
+(853 §4): this record never keeps it, and never answers with it (below). Nothing is added to the API's requests.
 
 A request's **admission** says which request it is a retry of:
 
@@ -202,7 +219,13 @@ operation in flight when all three hold:
 Today's lock counts no waiters, so the record does. A request for a **power
 operation** registers on the record before it waits for the lock, and the
 join decision and that registration happen under one per-sandbox mutex, the
-record's, so a join and a waiter never pass each other unseen. The power
+record's, so a join and a waiter never pass each other unseen. A waiter's
+registration is removed, under the same mutex, on every way it leaves: once
+it is accepted, and on every exit before that, when its context ends on the
+lock, it reads a kept outcome, it ends "pending", or a fence refuses it (the
+start epoch, a harness fence, `ErrArchived`). A registration that outlived
+its request would keep every later retry from joining, and that retry would
+run the start again, which is #2443. The power
 operations are: a start, an admitted start, a restart, an ensure-running, a
 create, a stop, an archive, a removal, a suspend, a power-down and a harness
 change. They block a join, and their acceptance drops a kept outcome.
@@ -219,7 +242,9 @@ clear.
   - A create joins only a create with the same admission.
   - A restart never joins: it asks for a stop first.
 - **Its own fence holds.** A request carrying a start epoch has it
-  authorized when it joins, as §1 authorizes it. A request whose epoch is no
+  authorized when it joins, by asking the server whether the epoch is still
+  current (`authorizeStart`), not by the rest of `authorizeExplicitStart`:
+  its `finishSuspend` needs the power lock, which the joiner doesn't hold. A request whose epoch is no
   longer current is refused as today (`ErrStartNotAuthorized`).
 
 A joiner waits for the operation's outcome while its own context lives,
@@ -300,16 +325,34 @@ their `ErrPoolNotReachable` handles it as stated:
 
 | Site | On `ErrPoolOperationRunning` |
 | --- | --- |
-| A wake (`startNotTaken`, `power_reconcile.go:306-310`) | keeps its wake, as on a start not answered. Its next attempt carries the same epoch and wake time, and joins or reads |
-| An explicit start (`runtimeRefusal`, `service.go:1322`), and start on use (`use.go:64`) | retried with the same epoch, inside the attach wait (below), and the retry joins or reads |
+| A wake (`startNotTaken`, `power_reconcile.go:302-310`) | keeps its wake, as on a start not answered. Its next attempt carries the same epoch and wake time, and joins or reads |
+| An explicit start (`runtimeRefusal`, `service.go:1303`) | retried with the same epoch, inside the attach wait (below), and the retry joins or reads |
 | An explicit restart (`runtimeRefusal`) | not sent again: a restart never joins, so a second one would queue and restart the box a second time. The person is told the restart goes on on the pool |
-| The attach wait (`attach_wait.go:261`, `:271`), and the gate that decides whether an action's wait goes on (`sandboxCanBecomeReachable`, `attach_wait.go:422-438`) | the gate accepts it, so an explicit start's or an action's ensure-running (exec, attach, port traffic, `attach_wait.go:88-101`) wait goes on. The attempt is not its deadline expiring. The wait reports "starting on the pool", not "waiting for the pool to come online", and doesn't start the pool-host ceiling (`sandboxPoolHostWaitCeiling`), which is for a pool that does not answer. It still ends when its stall deadline does, 2 minutes after the sandbox's progress mark last moved. Whether `powerOperations`' last movement (853 §5) should also re-arm it is left open |
+| The attach wait (`attach_wait.go:261`, `:271`), and the gate that decides whether an action's wait goes on (`sandboxCanBecomeReachable`, `attach_wait.go:422-438`) | the gate accepts it, so an explicit start's or an action's ensure-running (exec, attach, port traffic, `attach_wait.go:88-101`, and its 409 at `use.go:64`) wait goes on. An ensure-running carries no epoch, and its retry joins. The attempt is not its deadline expiring. The wait reports "starting on the pool", not "waiting for the pool to come online", and doesn't start the pool-host ceiling (`sandboxPoolHostWaitCeiling`), which is for a pool that does not answer. It still ends when its stall deadline does, 2 minutes after the sandbox's progress mark last moved. Whether `powerOperations`' last movement (853 §5) should also re-arm it is left open |
 
 A create carries no budget, so it is never answered `operation-running`.
 Its wait ends only with the reconcile's context, as on a server restart. The
 next reconcile's create, with the same admission, joins the create or reads
 its outcome. A stop, archive or removal is outside this ADR and never
 answered it either.
+
+**A stop behind an accepted operation.** A stop, archive or removal still
+runs on its request and queues on the power lock (§1, 853 §6). When its
+budget runs out while an accepted operation holds the lock, the agent
+answers 503 with an error type of its own, `behind-operation`, naming the
+operation's kind, in place of `call-budget-spent`. The provider maps it to a
+sentinel, `sandbox.ErrPoolBehindOperation`, which wraps
+`ErrPoolNotReachable`. The wrapping 853 §3 rejects for a stall is harmless
+here: a stop and a suspend never reach the attach wait
+(`service.go:1291-1292`), and every caller but one should keep reading it
+as not answered, as it reads `call-budget-spent` today. A teardown stays not
+answered and is retried (ADR 26-11-24-783), and a delete retries on any
+error. The one caller is an explicit stop, which is one attempt
+(`service.go:1291-1292`): `runtimeRefusal` checks for the narrower sentinel
+first, and tells the person a start is still running on the pool and the
+stop wasn't done, so they stop again once it ends. Nothing retries it. A
+server from before this ADR reads it as any 503, "the pool's agent is not
+answering", as today.
 
 Compatibility, both ways:
 
@@ -338,30 +381,42 @@ today's bound as its fixed window, and a create and a Docker pull keep no
 bound of their own, as today (`provider.go:704`), so a slow image pull or
 placement is never cut at a length this ADR picks.
 
-Two waits inside an accepted operation are bounded today only by the
-request that makes them. Each gets a fixed window on the detached context,
-`abandonedCallBound`, 5 minutes: the server's teardown deadline, which
-bounds both today when a stop request makes them.
+**A step that only its request bounds today** keeps that bound. Its fixed
+window (853 §2) is the budget of the request that began the operation,
+counted from that request's start, on the detached context: none for a
+create, 30 minutes for a wake's start (`poolAgentStartDeadline`), and the
+attempt's budget for an explicit start, a restart or an action's
+ensure-running. A joiner's budget doesn't lengthen it. That is exactly
+today's bound, so no step is cut sooner or later than today, and no
+constant is added. These steps are:
 
 - ADR 26-12-02-430 §2's wait for an abandoned call of the machine
-  (`awaitAbandoned`, `machinedriver.go:103`), wherever an accepted
-  operation meets one. That is a start's first step, a start's restart onto
-  a moved placement (`machinepower.go:642`), and a create's
-  remove-and-remake (`machine.go:405`, `:1398`).
-- The driver stop inside an accepted operation (`driveDown`,
-  `machinedriver.go:70`). The stop runs on the detached context, so a
+  (`awaitAbandoned`, `machinedriver.go:106`), wherever an accepted
+  operation meets one: a start's first step, a start's restart onto a moved
+  placement (`machinepower.go:642`), and a create's remove-and-remake
+  (`machine.go:405`, `:1398`).
+- The driver stop or removal inside an accepted operation (`driveDown`,
+  `machinedriver.go:64`): a restart's stop, a create's restart into moved
+  pins, and the remove-and-remake. It runs on the detached context, so a
   server restart no longer cuts a restart's ordinary stop. If the driver
-  ignores the context, the stop is abandoned as 26-12-02-430 §1 says once
-  the bound ends.
+  ignores the context, the call is abandoned as 26-12-02-430 §1 says once
+  the window ends.
+- Docker's `startLocked` before its boot: `finishSuspend`, `powerTarget`,
+  `retireContainerWithoutRuntimeConfig`, `placeAgent` and `ContainerStart`,
+  so a wedged daemon call holds the lock no longer than today.
+- Any other step of an accepted operation that has no bound but its
+  request's, on either runtime. The implementation lists them.
 
-These are 853 §2's fixed windows for the two steps until #2476 gives them
-their own, and #2476's rule then replaces this bound.
+Steps with a window of their own keep it: the apply and the imported tree's
+copy (853 §2), the machine start's `machineStartTimeout`, the boot's wait
+for the sandbox agent. #2476's windows replace these fixed ones as it gives
+each step its own (owner, 2026-12-16: "go with recommended answers").
 
 **An accepted operation that ends because its context ended** is stalled
 (853 §1): its outcome is not known. It answers 503 `operation-stalled`,
 never a 500, and its outcome is not kept (§2). Its context ends when one of
-these ends: this bound, a window or ceiling of 853 §2, or the drain's bound
-(§6). The server reads it as `ErrPoolOperationStalled`, site by site as 853
+these ends: a window or ceiling of 853 §2, including the fixed windows
+above, the drain's bound (§6), or the agent's own exit (§6). The server reads it as `ErrPoolOperationStalled`, site by site as 853
 §3 says: a create's generation is left unsettled, its stall recorded, and
 the create retried with backoff (853 §4); a wake spends its wake, and the
 box's next use starts it. A server from before 853 reads it as the pool not
@@ -395,6 +450,16 @@ drain cancels the detached context of every operation still running, which
 is stalled (§4) and answered so if a caller still waits, and the agent
 exits. A step's silence window can run to 853 §2's 2-hour ceiling, past
 `DrainBound`, so a drain can cut an operation (§8).
+
+**An exit outside a handover** (`ctx.Done` in `pool-agent/server/server.go`:
+a 5-second shutdown, `stopFetches`, then exit) stops the detached operations
+too, never leaving them for the exit to kill, as `pool-agent/REVIEW.md`
+requires of work that outlives its request. Beside `stopFetches`, it cancels
+every detached context and waits, within the same 5-second shutdown, for
+each operation to end stalled (§4), answer a caller that still waits, and
+write its stall record to the host (853 §5), which the next agent reads
+back. An operation that hasn't ended by then is cut by the exit, as today,
+and a create cut so is made again (§8).
 
 ### 7. A handover does not carry the operation record
 
@@ -448,9 +513,24 @@ These tests are part of the decision:
   to the end.
 - An action's ensure-running answered `operation-running` is retried and
   reports "starting on the pool", without the pool-host ceiling.
-- A create whose operation answers `ErrSnapshotPending` under the lock is
-  answered "pending", keeps nothing, drops nothing and pulls no sources. Its
-  retry after the snapshot is built runs the create.
+- A create answered `ErrSnapshotPending` at the early question under the
+  lock is answered "pending", keeps nothing, drops nothing and pulls no
+  sources. Its retry after the snapshot is built runs the create.
+- A create answered `ErrSnapshotPending` at the late question is answered
+  "pending" and keeps nothing. A server restart during its moved-pins
+  restart, before the late question, doesn't cut that restart.
+- A request that gives up on the lock, reads a kept outcome, ends "pending"
+  or is refused by a fence leaves no registration: a later retry of a start
+  that is still running joins it rather than queuing.
+- A stop whose budget runs out behind an accepted start is answered
+  `behind-operation`. The provider maps it to `ErrPoolBehindOperation`,
+  which `errors.Is` `ErrPoolNotReachable`, and an explicit stop tells the
+  person a start is still running. A teardown reads it as not answered.
+- A wake's start that meets an abandoned machine call waits for it up to
+  the wake's 30 minutes. A create's restart stop has no bound but its
+  steps'. An explicit start's has its attempt's budget.
+- An agent exit outside a handover cancels a detached start, which ends
+  stalled and writes its stall record before the agent exits.
 - An accepted create whose context ends is answered 503
   `operation-stalled`, keeps nothing, and its reconcile records the stall
   and retries rather than settling `failed`. So does one cut when
@@ -514,7 +594,21 @@ These tests are part of the decision:
   leave the box stopped, which is this ADR's bug. Run under the operation's
   whole ceiling instead, a start behind a hung stop would hold the lock with
   no caller, and every stop and update behind it would be cut at its 5-minute
-  deadline, as in #2319. The fixed `abandonedCallBound` keeps today's length.
+  deadline, as in #2319. The first request's budget keeps today's length.
+- **A fixed 5-minute bound for those waits** (an earlier draft). It would
+  cut a wake's start, which today waits 30 minutes, and spend the wake (853
+  §3), and it would give a create's stop, which today has no bound and on
+  archil can take 10 minutes, a 5-minute one.
+- **Accept a create at the late snapshot question**, or keep the steps
+  before it on the request's context. A server restart would still cut the
+  moved-pins restart and 772's remake, which is this ADR's bug on a create.
+  Moving the late question ahead of every side effect would reorder both
+  runtimes' create paths, and the late question needs what those steps
+  settle.
+- **Retry an explicit stop behind a start**, or answer it as today's "pool
+  not answering". The first holds the person's request for as long as the
+  start's windows allow, up to 2 hours. The second tells them the pool is
+  down when it answered.
 - **Persist the record and the kept outcome on disk,** so a handover or an
   agent restart carries them. An agent that exits has stopped the operation,
   so a persisted "in flight" would be false.
@@ -526,7 +620,8 @@ These tests are part of the decision:
 
 - A server restart no longer cuts off a start, restart, ensure-running or
   create on a pool. The box ends up running if the operation succeeds,
-  whether or not the server came back in time.
+  whether or not the server came back in time. The pool agent's own exit
+  still ends them (§§6, 8).
 - A slow start is no longer cut on the pool at each 2-minute attempt of an
   explicit start: the attempts join it. The person's wait still ends 2
   minutes after the server last saw the progress mark move, and then says
@@ -534,22 +629,34 @@ These tests are part of the decision:
 - A retry of an admission the operation answered reads its known
   outcome. A new admission, or a use, runs the operation again, so a box
   whose start failed can be started again without anything being cleared.
-- A stop or an update sent while a start runs waits for that start to end,
-  for as long as its steps' windows allow (853 §2): until #2476, each step's
-  bound today, and up to 2 hours for an apply that keeps writing output.
-  Today it waits about 2 minutes, the explicit start's attempt. That is the
-  price of not cutting a start partway, and "a stop cancels a start" stays
-  rejected. What a stalled step does with the power lock is #2477's. On
-  Docker the start holds the power lock through its
-  boot's wait for the sandbox agent (`sandboxAgentReadyTimeout`, 5 minutes),
-  as today's start does while its request lives. The server's 5-minute
-  teardown deadline reads a stop that waited past it as not answered, and
-  retries (ADR 26-11-24-783).
+- A stop sent while a start runs waits on the power lock for that start to
+  end, for as long as its steps' windows allow (853 §2): until #2476, each
+  step's bound today, and up to 2 hours for an apply that keeps writing
+  output. Today the start is cut at the explicit start's 2-minute attempt,
+  and the stop then runs. That is the price of not cutting a start partway,
+  and "a stop cancels a start" stays rejected. What a stalled step does with
+  the power lock is #2477's. On Docker the start holds the power lock
+  through its boot's wait for the sandbox agent (`sandboxAgentReadyTimeout`,
+  5 minutes), as today's start does while its request lives.
+- An explicit stop is one attempt. Behind a start that outlasts its 5-minute
+  budget it is answered `behind-operation` (§3): the person is told a start
+  is still running and the stop wasn't done, and the box comes up running.
+  They stop it again once the start ends. Where today the same stop
+  succeeds after about 2 minutes, this is a regression, accepted (owner,
+  2026-12-16). A reconciler's teardown behind it is not answered and
+  retried (ADR 26-11-24-783), and a delete retries.
+- Credential and egress updates never wait on the power lock
+  (`redeliverRuntimeConfig` only tries it, ADR 26-12-10-861), so a long
+  start doesn't hold them up. A harness change's reservation
+  (`reserveHarnessChange`) does wait, and behind a long start its request is
+  answered as waiting on the pool (`waitingOnPool`) and the reconcile
+  retries it.
 - The pool agent holds at most one operation record per sandbox, in memory,
   for as long as its process lives.
-- The pool agent's API gains one error type, `operation-running`, and the
-  server one sentinel, `ErrPoolOperationRunning`. A detached operation's
-  stall uses 853's `operation-stalled`. No request changes.
+- The pool agent's API gains two error types, `operation-running` and
+  `behind-operation`, and the server two sentinels,
+  `ErrPoolOperationRunning` and `ErrPoolBehindOperation`. A detached
+  operation's stall uses 853's `operation-stalled`. No request changes.
 
 ## Open, for implementation
 
