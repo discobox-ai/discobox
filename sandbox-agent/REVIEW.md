@@ -615,6 +615,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   made before the start is fed by the connection `Launch` opened. Opening
   another once the run is recorded drops what the program wrote meanwhile,
   which for a short command is all of it.
+- **Nothing that says a client has gone may wait for `host.Attach` to
+  return.** `Attach` returns after its reader, and a frame still being applied
+  can hold that for minutes: a shim's write to a program that is not reading,
+  or a write rex has been sent, which no cancel releases. The attach count,
+  the access stamp, the autostop hold and the closed event run from
+  `AttachOptions.Ended`; only what `OnFrame` writes into waits for the return.
+  A fake `Write` that returns on its context tests the wrong case.
 - **The program's terminal is not the launcher's to read.** The launcher
   gave it up before starting the program, so `TIOCGPGRP` on it fails there.
   `procio` reads a borrowed terminal's foreground group from the program's

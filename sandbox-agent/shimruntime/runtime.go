@@ -306,7 +306,11 @@ func ListenUnix(ctx context.Context, socketPath string) (net.Listener, error) {
 // after the attacher has joined the broadcast set: a client that sees the
 // upgrade may start the process immediately, and output broadcast before
 // registration would be lost.
-func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool) {
+//
+// ended is called when the client has left. HandleAttach itself returns only
+// once the frame being applied has been, which for input to a program that is
+// not reading it can be much later.
+func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool, ended func()) {
 	netConn, rw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -325,6 +329,7 @@ func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool) {
 			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + r.protocol + "\r\n\r\n")
 			return rw.Flush()
 		},
+		Ended: ended,
 	})
 	// A viewer the stream detached for not keeping up is the one ending worth
 	// a line: its client sees only a dropped connection (and a terminal

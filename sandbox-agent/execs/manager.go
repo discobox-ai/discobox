@@ -1295,7 +1295,13 @@ func (m *Manager) forgetRexRun(exec Exec) {
 	m.recordsMu.Unlock()
 }
 
-func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Request, id string, replay bool) error {
+// Attach serves a websocket attach to an exec. left is called once, when the
+// client has gone, and releases what was held for it. That can be well before
+// Attach returns: input typed into a program that is not reading it is waited
+// for after its client has left.
+func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Request, id string, replay bool, left func()) error {
+	left = sync.OnceFunc(left)
+	defer left()
 	exec, ok := m.Get(id)
 	if !ok {
 		return ErrNotFound
@@ -1308,7 +1314,7 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	opened := time.Now()
 	_ = m.recordEvent(ctx, exec, "exec.attach.opened", "attach opened", map[string]any{"unit": exec.Unit, "replay": replay})
-	defer func() {
+	closed := sync.OnceFunc(func() {
 		// Described as it is now: the title a program sets is often what the
 		// session was doing, and it has usually changed since the attach.
 		if current, ok := m.Get(id); ok {
@@ -1317,7 +1323,8 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 		held := time.Since(opened)
 		_ = m.recordEvent(context.Background(), exec, "exec.attach.closed", "attach closed after "+held.Round(time.Second).String(),
 			map[string]any{"unit": exec.Unit, "durationMs": held.Milliseconds()})
-	}()
+	})
+	defer closed()
 	if !exec.onRex() {
 		return shimproxy.AttachWebSocket(ctx, w, r, exec.SocketPath, "discobox-sandbox-exec", replay, attachPingInterval, attachPingTimeout)
 	}
@@ -1325,6 +1332,10 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 	// then starts the exec misses nothing.
 	attach := m.newRexAttach(ctx, exec)
 	defer attach.close()
+	attach.left = func() {
+		closed()
+		left()
+	}
 	conn, err := shimproxy.AcceptWebSocket(ctx, w, r, attachPingInterval, attachPingTimeout)
 	if err != nil {
 		return err
