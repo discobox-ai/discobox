@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -693,6 +694,13 @@ func (m *Model) confirmResizePool(server string, pool Pool, update PoolUpdate) t
 	d.answerLabel = "resize " + pool.Name + "?"
 	// The costly answer is yes.
 	d.defaultNo = true
+	// No is no to the resize, not to the edit: a rename asks nothing (ADR
+	// 26-12-15-029 §3), so one typed beside the sizes is still saved.
+	if update.Name != nil {
+		d.onCancel = func() tea.Cmd {
+			return m.savePool(server, pool, PoolUpdate{Name: update.Name})
+		}
+	}
 	m.dialog = d
 	return nil
 }
@@ -738,7 +746,7 @@ func poolSizeRows(pool Pool) []formRow {
 func readPoolSizes(f *form) (cpus float64, memory, storage int64, why string) {
 	if text := strings.TrimSpace(f.value("cpus")); text != "" {
 		n, err := strconv.ParseFloat(text, 64)
-		if err != nil || n <= 0 {
+		if err != nil || n <= 0 || math.IsInf(n, 0) || math.IsNaN(n) {
 			return 0, 0, 0, fmt.Sprintf("CPUs: %q is not a positive number of vCPUs", text)
 		}
 		cpus = n

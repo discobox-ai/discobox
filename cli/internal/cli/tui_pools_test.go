@@ -14,9 +14,9 @@ import (
 
 // poolJSON is one pool as the server returns it, named name.
 func poolJSON(id, name string) string {
+	// The server's listing shape: the instance by ID only, never preloaded
+	// (store.ListPools).
 	return `{"id":"` + id + `","projectId":"project-1","name":"` + name + `","providerInstanceId":"provider-1",` +
-		`"providerInstance":{"id":"provider-1","name":"lab","projectId":"project-1","type":"docker","config":{},"disabled":false,` +
-		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},` +
 		`"cpuVcpus":2,"memoryBytes":4294967296,"storageBytes":0,"health":"ready","ready":true,"schedulable":true,"degraded":false,` +
 		`"availableCpuVcpus":0,"availableMemoryBytes":0,"availableStorageBytes":0,"desiredState":"present","state":"active",` +
 		`"generation":1,"observedGeneration":1,"createdAt":"2026-08-27T12:00:00Z","updatedAt":"2026-08-27T12:00:00Z"}`
@@ -24,6 +24,8 @@ func poolJSON(id, name string) string {
 
 const poolsTestProject = `{"id":"project-1","name":"p","defaultPoolId":"pool-1","default":true,"ownerUserId":"user-1",` +
 	`"harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
+
+var poolsTestProviders = `{"providers":[` + providerJSON("provider-1", "lab") + `]}`
 
 // poolsTestSource is a data source on a fake API that answers with handler.
 func poolsTestSource(t *testing.T, handler http.HandlerFunc) *apiDataSource {
@@ -47,6 +49,8 @@ func TestPoolsCarryStateReadinessProviderAndSizes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"pools":[` + poolJSON("pool-1", `evil\u001b[2J`) + `]}`))
 		case "/projects/project-1":
 			_, _ = w.Write([]byte(poolsTestProject))
+		case "/projects/project-1/providers":
+			_, _ = w.Write([]byte(poolsTestProviders))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -203,5 +207,29 @@ func TestPoolActionsCallTheirRoutes(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("requests = %v, want %v", got, want)
+	}
+}
+
+// A caller the server will not list provider instances to still gets its
+// pools: the provider is then shown by its ID (ProviderID), with no name.
+func TestPoolsListWhenProviderNamesAreRefused(t *testing.T) {
+	ds := poolsTestSource(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/projects/project-1/pools":
+			_, _ = w.Write([]byte(`{"pools":[` + poolJSON("pool-1", "work") + `]}`))
+		case "/projects/project-1":
+			_, _ = w.Write([]byte(poolsTestProject))
+		default:
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"forbidden"}`))
+		}
+	})
+	pools, err := ds.Pools(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pools) != 1 || pools[0].ProviderID != "provider-1" || pools[0].Provider != "" {
+		t.Fatalf("pools = %+v, want the pool with its provider by ID only", pools)
 	}
 }

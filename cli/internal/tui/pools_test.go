@@ -527,3 +527,60 @@ func TestPoolsPageServerMoveForgetsTheLastServersErrorAndSelection(t *testing.T)
 		t.Fatal("the old server's failure is still drawn")
 	}
 }
+
+// A pool with sizes opens its edit form holding them, so an untouched edit
+// sends nothing; blanking one sends zero, the provider's default, after the
+// resize question.
+func TestPoolsPageEditsAPoolWithSizes(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("j"), keyPress("e"))
+	f := m.dialog.form
+	if f.value("cpus") != "8" || f.value("memory") != "16g" || f.value("storage") != "" {
+		t.Fatalf("sizes = %q %q %q, want gpu's 8 and 16g and no storage", f.value("cpus"), f.value("memory"), f.value("storage"))
+	}
+	send(t, m, keyPress("enter"))
+	if len(ds.poolUpdates) != 0 || !strings.Contains(m.status, "unchanged") {
+		t.Fatalf("updates = %+v, status %q; want an untouched edit to send nothing", ds.poolUpdates, m.status)
+	}
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("memory", "")
+	send(t, m, keyPress("enter"))
+	drain(t, m, m.dialog.action("yes"), 0)
+	u := ds.poolUpdates
+	if len(u) != 1 || u[0].MemoryBytes == nil || *u[0].MemoryBytes != 0 || u[0].CPUVCPUs != nil {
+		t.Fatalf("updates = %+v, want memory cleared to the provider's default alone", u)
+	}
+}
+
+// No to the resize question is no to the resize alone: a rename typed beside
+// it asks nothing and is still saved.
+func TestPoolsPageNoToResizeStillRenames(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("name", "home")
+	m.dialog.form.set("memory", "16g")
+	send(t, m, keyPress("enter"), keyPress("n"))
+	u := ds.poolUpdates
+	if len(u) != 1 || u[0].Name == nil || *u[0].Name != "home" || u[0].MemoryBytes != nil {
+		t.Fatalf("updates = %+v, want the rename alone", u)
+	}
+}
+
+// CPUs that are not a finite positive number are refused on the form.
+func TestPoolsPageRefusesCPUsThatAreNotANumber(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	for _, bad := range []string{"NaN", "Inf", "-1", "0"} {
+		send(t, m, keyPress("n"))
+		f := m.dialog.form
+		f.set("name", "x")
+		f.set("cpus", bad)
+		send(t, m, keyPress("enter"))
+		if len(ds.createdPools) != 0 || m.dialog == nil || !strings.Contains(m.dialog.form.err, "CPUs") {
+			t.Fatalf("cpus %q: creates %+v, dialog %s; want it refused", bad, ds.createdPools, describe(m.dialog))
+		}
+		send(t, m, keyPress("esc"))
+	}
+}

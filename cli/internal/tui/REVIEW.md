@@ -80,12 +80,13 @@
 
 - **What draws in front takes the keys.** `View`'s precedence is the contract:
   a modal (`modalUp` — a dialog, the run options), then a
-  pane (`inPanes`), then the harnesses/secrets screens, then the console.
+  pane (`inPanes`), then the harnesses/secrets/pools pages, then the console.
   `updateKey`, `updatePaste` and `hints()` must follow the same order.
-  The harnesses and secrets screens are the trap: they stay open behind a
-  workspace drawn over them, so a check on `harnessesOpen`/`secretsOpen` that
-  is not guarded by `!m.inPanes()` steals every key from the terminal drawn
-  over it — and on those screens the stolen keys are commands.
+  The harnesses, secrets and pools pages are the trap: they stay open behind
+  a workspace drawn over them, so a check on
+  `harnessesOpen`/`secretsOpen`/`poolsOpen` that is not guarded by
+  `!m.inPanes()` steals every key from the terminal drawn over it — and on
+  those pages the stolen keys are commands.
   The list in the workspace tree is the same trap from the other side: while
   it has the keys beside a page (`listHasKeys`), the page's keys, hints and
   paste are not the page's, and every one of the three asks it — a page
