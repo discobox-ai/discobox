@@ -19,21 +19,26 @@ import (
 // The secrets saved harness changes create (ConfiguredSecretIDs): how one is
 // named, routed and bound to its config.
 
-// bindHarnessSecret makes envName on the harness config deliver secretID for
+// bindHarnessSecret makes envName on the harness config deliver secret for
 // use: the one binding save-back writes (ADR 26-10-27-880 §5),
-// with no routes of its own — it inherits the secret's — and no expiry. One
+// with no routes of its own — it inherits the secret's — and the secret's
+// binding limit as its lifetime, so no expiry unless a person set a limit. One
 // already standing for another secret is replaced. The sandboxes running the
 // config are marked.
-func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, txDB *gorm.DB, config *model.HarnessConfig, envName, secretID string) error {
+func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, txDB *gorm.DB, config *model.HarnessConfig, envName string, secret *model.Secret) error {
 	actor := auth.ActorFromContext(ctx)
 	binding := &model.SecretBinding{
 		ProjectID:  config.ProjectID,
-		SecretID:   secretID,
+		SecretID:   secret.ID,
 		TargetKind: model.SecretBindingTargetHarnessConfig,
 		TargetID:   config.ID,
 		Use:        true,
 		EnvName:    envName,
 		CreatedBy:  actor,
+	}
+	if secret.MaxBindingTTL > 0 {
+		expires := time.Now().UTC().Add(time.Duration(secret.MaxBindingTTL) * time.Second)
+		binding.ExpiresAt = &expires
 	}
 	removed, err := txStore.PutTargetUseBinding(ctx, binding, store.BindingChange{Actor: actor})
 	if err != nil {

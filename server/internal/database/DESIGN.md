@@ -268,7 +268,7 @@ The pools' image kind column (ADR 26-10-09-106 §4) is backfilled where there
 is nothing to guess: every pool from before kinds is OCI. Its default is empty
 — a pool created since is not known to run OCI images until its agent says —
 so `backfillPoolImageKinds` writes OCI into the pools that existed, only on
-the start that adds the column, which `addsImageKindColumn` reads before
+the start that adds the column, which `addsColumn` reads before
 `AutoMigrate`.
 
 The value generation a pool caches each value by names its secret since ADR

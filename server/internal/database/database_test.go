@@ -1014,6 +1014,9 @@ func TestMigrateLiftsTheLimitOnConfiguredHarnessSecrets(t *testing.T) {
 		t.Fatalf("seed harness config: %v", err)
 	}
 
+	if err := db.Write.WithContext(ctx).Migrator().DropColumn(&model.Secret{}, "saved_env_name"); err != nil {
+		t.Fatalf("drop saved_env_name: %v", err)
+	}
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -1034,6 +1037,77 @@ func TestMigrateLiftsTheLimitOnConfiguredHarnessSecrets(t *testing.T) {
 	}
 	if limits["sec_chosen"] != 900 {
 		t.Fatalf("deliberately limited secret = %d, want the 900 somebody set", limits["sec_chosen"])
+	}
+
+	// An hour a person sets on a saved login after the upgrade is theirs,
+	// though it is the old default: a later start leaves it.
+	if err := db.Write.WithContext(ctx).Model(&model.Secret{}).Where("id = ?", configured.ID).
+		Update("max_binding_ttl_seconds", 3600).Error; err != nil {
+		t.Fatalf("set a limit: %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate again: %v", err)
+	}
+	var kept model.Secret
+	if err := db.Write.WithContext(ctx).First(&kept, "id = ?", configured.ID).Error; err != nil {
+		t.Fatalf("read the limited secret: %v", err)
+	}
+	if kept.MaxBindingTTL != 3600 {
+		t.Fatalf("saved login's limit after a restart = %d, want the 3600 a person set", kept.MaxBindingTTL)
+	}
+}
+
+// A login saved before its secret recorded the variable is given it from the
+// binding that stands, so its limit is still found once the binding is gone.
+// A secret a person bound to the config is not a saved login.
+func TestMigrateRecordsTheVariableOfSavedLogins(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.New(database.Config{
+		Driver: gormdb.DriverSQLite,
+		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
+	})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Fatalf("close database: %v", err)
+		}
+	})
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("initial migrate: %v", err)
+	}
+	create := func(value any) {
+		t.Helper()
+		if err := db.Write.WithContext(ctx).Create(value).Error; err != nil {
+			t.Fatalf("seed %T: %v", value, err)
+		}
+	}
+	create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"})
+	saved := &model.Secret{ID: "sec_saved", ProjectID: "project-1", Name: "saved", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"a"}`)}
+	byHand := &model.Secret{ID: "sec_byhand", ProjectID: "project-1", Name: "mine", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"b"}`)}
+	create(saved)
+	create(byHand)
+	create(&model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", Bundle: "img:1", ConfiguredSecretIDs: []string{saved.ID}})
+	for env, secretID := range map[string]string{"SAVED_TOKEN": saved.ID, "MINE": byHand.ID} {
+		create(&model.SecretBinding{ProjectID: "project-1", SecretID: secretID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: "hc-1", Use: true, EnvName: env})
+	}
+
+	if err := db.Write.WithContext(ctx).Migrator().DropColumn(&model.Secret{}, "saved_env_name"); err != nil {
+		t.Fatalf("drop saved_env_name: %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	for id, want := range map[string]string{saved.ID: "SAVED_TOKEN", byHand.ID: ""} {
+		var secret model.Secret
+		if err := db.Write.WithContext(ctx).First(&secret, "id = ?", id).Error; err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		if secret.SavedEnvName != want {
+			t.Fatalf("%s saved variable = %q, want %q", id, secret.SavedEnvName, want)
+		}
 	}
 }
 

@@ -10195,6 +10195,12 @@ func (s *HarnessCaptureCredentialPreview) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.BindingTtlSeconds.Set {
+			e.FieldStart("bindingTtlSeconds")
+			s.BindingTtlSeconds.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("envName")
 		e.Str(s.EnvName)
 	}
@@ -10208,11 +10214,12 @@ func (s *HarnessCaptureCredentialPreview) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfHarnessCaptureCredentialPreview = [4]string{
+var jsonFieldsNameOfHarnessCaptureCredentialPreview = [5]string{
 	0: "account",
-	1: "envName",
-	2: "provider",
-	3: "type",
+	1: "bindingTtlSeconds",
+	2: "envName",
+	3: "provider",
+	4: "type",
 }
 
 // Decode decodes HarnessCaptureCredentialPreview from json.
@@ -10234,8 +10241,18 @@ func (s *HarnessCaptureCredentialPreview) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"account\"")
 			}
+		case "bindingTtlSeconds":
+			if err := func() error {
+				s.BindingTtlSeconds.Reset()
+				if err := s.BindingTtlSeconds.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindingTtlSeconds\"")
+			}
 		case "envName":
-			requiredBitSet[0] |= 1 << 1
+			requiredBitSet[0] |= 1 << 2
 			if err := func() error {
 				v, err := d.Str()
 				s.EnvName = string(v)
@@ -10247,7 +10264,7 @@ func (s *HarnessCaptureCredentialPreview) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"envName\"")
 			}
 		case "provider":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 3
 			if err := func() error {
 				v, err := d.Str()
 				s.Provider = string(v)
@@ -10259,7 +10276,7 @@ func (s *HarnessCaptureCredentialPreview) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"provider\"")
 			}
 		case "type":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				v, err := d.Str()
 				s.Type = string(v)
@@ -10280,7 +10297,7 @@ func (s *HarnessCaptureCredentialPreview) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001110,
+		0b00011100,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

@@ -587,15 +587,23 @@ func (s *HarnessCaptureCredential) SetValue(val OptHarnessCaptureCredentialValue
 
 // Ref: #/components/schemas/HarnessCaptureCredentialPreview
 type HarnessCaptureCredentialPreview struct {
-	Account  OptString `json:"account"`
-	EnvName  string    `json:"envName"`
-	Provider string    `json:"provider"`
-	Type     string    `json:"type"`
+	Account OptString `json:"account"`
+	// How long a save keeps this login bound to the harness for future boxes, in seconds; 0 is forever.
+	// Set only on a pending change.
+	BindingTtlSeconds OptInt64 `json:"bindingTtlSeconds"`
+	EnvName           string   `json:"envName"`
+	Provider          string   `json:"provider"`
+	Type              string   `json:"type"`
 }
 
 // GetAccount returns the value of Account.
 func (s *HarnessCaptureCredentialPreview) GetAccount() OptString {
 	return s.Account
+}
+
+// GetBindingTtlSeconds returns the value of BindingTtlSeconds.
+func (s *HarnessCaptureCredentialPreview) GetBindingTtlSeconds() OptInt64 {
+	return s.BindingTtlSeconds
 }
 
 // GetEnvName returns the value of EnvName.
@@ -616,6 +624,11 @@ func (s *HarnessCaptureCredentialPreview) GetType() string {
 // SetAccount sets the value of Account.
 func (s *HarnessCaptureCredentialPreview) SetAccount(val OptString) {
 	s.Account = val
+}
+
+// SetBindingTtlSeconds sets the value of BindingTtlSeconds.
+func (s *HarnessCaptureCredentialPreview) SetBindingTtlSeconds(val OptInt64) {
+	s.BindingTtlSeconds = val
 }
 
 // SetEnvName sets the value of EnvName.

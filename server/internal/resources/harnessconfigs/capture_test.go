@@ -513,3 +513,177 @@ func TestCaptureOverASavedLoginMarksItsHolders(t *testing.T) {
 		t.Fatalf("marked = %v, want nothing for the same value saved again", runtime.marked)
 	}
 }
+
+// A login saved again keeps its secret, so the limit a person has since set on
+// that secret must still bound the binding the save writes.
+func TestCaptureOverASavedLoginKeepsTheBindingWithinItsSecretsLimit(t *testing.T) {
+	s, cfg, c := captureFixture(t)
+	ctx := context.Background()
+	if _, err := s.commitCapture(ctx, cfg.ProjectID, "sbx-capture", cfg.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := s.store.GetSecret(ctx, cfg.ProjectID, stored.ConfiguredSecretIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.MaxBindingTTL = 3600
+	if err := s.store.UpdateSecret(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := s.store.CaptureBaseline(ctx, cfg.ProjectID, cfg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := c
+	next.ID, next.Baseline, next.Files = "candidate-2", baseline, nil
+	next.WriteRevision, next.SecretRevisions = baseline.ConfigRevision, baseline.SecretRevisions
+	if _, err := s.commitCapture(ctx, cfg.ProjectID, "sbx-capture", cfg.ID, next); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := s.store.ListTargetUseBindings(ctx, cfg.ProjectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bindings[0].ExpiresAt == nil {
+		t.Fatalf("binding of a secret limited to 3600s never expires")
+	}
+}
+
+// A pending preview says how long a save would keep each login bound, from
+// the secret the save would write and never from what the sandbox sent.
+func TestCapturePreviewSaysHowLongASaveKeepsALoginBound(t *testing.T) {
+	s, cfg, c := captureFixture(t)
+	ctx := context.Background()
+	lifetime := func(state string) *int64 {
+		t.Helper()
+		claimed := int64(60)
+		p := harnesscapture.Preview{HarnessConfigID: cfg.ID, State: state, Credentials: []harnesscapture.CredentialPreview{{Provider: "fixture", EnvName: "API_TOKEN", Type: "token", BindingTTLSeconds: &claimed}}}
+		if err := s.describeCaptureLifetimes(ctx, cfg.ProjectID, "sbx-capture", &p); err != nil {
+			t.Fatal(err)
+		}
+		return p.Credentials[0].BindingTTLSeconds
+	}
+	if got := lifetime("pending"); got == nil || *got != 0 {
+		t.Fatalf("a login not saved yet = %v, want 0 (forever)", got)
+	}
+	if _, err := s.commitCapture(ctx, cfg.ProjectID, "sbx-capture", cfg.ID, c); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := s.store.GetSecret(ctx, cfg.ProjectID, stored.ConfiguredSecretIDs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.MaxBindingTTL = 3600
+	if err := s.store.UpdateSecret(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	if got := lifetime("pending"); got == nil || *got != 3600 {
+		t.Fatalf("a login saved into a limited secret = %v, want 3600", got)
+	}
+	// A save writes a new secret, with no limit, beside one a person bound.
+	stored.ConfiguredSecretIDs = nil
+	if err := s.store.UpdateHarnessConfig(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	if got := lifetime("pending"); got == nil || *got != 0 {
+		t.Fatalf("a login replacing a person's secret = %v, want 0 (forever)", got)
+	}
+	if got := lifetime("saved-handoff-pending"); got != nil {
+		t.Fatalf("a change already saved claims %d", *got)
+	}
+}
+
+// A limited binding lapses and is swept, or a person unbinds it. The next save
+// keeps the limit. It writes the same secret when nothing is bound to it, and
+// otherwise a new one, leaving the old one to whatever holds it.
+func TestCaptureAfterALimitedBindingIsGoneKeepsTheLimit(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held elsewhere %t", held), func(t *testing.T) {
+			s, cfg, c := captureFixture(t)
+			ctx := context.Background()
+			if _, err := s.commitCapture(ctx, cfg.ProjectID, "sbx-capture", cfg.ID, c); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secretID := stored.ConfiguredSecretIDs[0]
+			secret, err := s.store.GetSecret(ctx, cfg.ProjectID, secretID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secret.MaxBindingTTL = 3600
+			if err := s.store.UpdateSecret(ctx, secret); err != nil {
+				t.Fatal(err)
+			}
+			bindings, err := s.store.ListTargetUseBindings(ctx, cfg.ProjectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.store.DeleteSecretBinding(ctx, cfg.ProjectID, bindings[0].ID, store.BindingChange{Actor: "person"}); err != nil {
+				t.Fatal(err)
+			}
+			if held {
+				if err := s.store.CreateSecretBinding(ctx, &model.SecretBinding{ProjectID: cfg.ProjectID, SecretID: secretID, TargetKind: model.SecretBindingTargetSandbox, TargetID: "sbx-capture", Use: true, EnvName: "OTHER"}, store.BindingChange{Actor: "person"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			preview := harnesscapture.Preview{HarnessConfigID: cfg.ID, State: "pending", Credentials: []harnesscapture.CredentialPreview{{Provider: "fixture", EnvName: "API_TOKEN", Type: "token"}}}
+			if err := s.describeCaptureLifetimes(ctx, cfg.ProjectID, "sbx-capture", &preview); err != nil {
+				t.Fatal(err)
+			}
+			if got := preview.Credentials[0].BindingTTLSeconds; got == nil || *got != 3600 {
+				t.Fatalf("preview with the binding gone = %v, want 3600", got)
+			}
+
+			baseline, err := s.store.CaptureBaseline(ctx, cfg.ProjectID, cfg.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := c
+			next.ID, next.Baseline, next.Files = "candidate-2", baseline, nil
+			next.WriteRevision, next.SecretRevisions = baseline.ConfigRevision, baseline.SecretRevisions
+			if _, err := s.commitCapture(ctx, cfg.ProjectID, "sbx-capture", cfg.ID, next); err != nil {
+				t.Fatal(err)
+			}
+			bindings, err = s.store.ListTargetUseBindings(ctx, cfg.ProjectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bindings) != 1 || (bindings[0].SecretID == secretID) == held || bindings[0].ExpiresAt == nil {
+				t.Fatalf("binding = %+v, want an expiring one of %s: %t", bindings, secretID, !held)
+			}
+			saved, err := s.store.GetSecret(ctx, cfg.ProjectID, bindings[0].SecretID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved.MaxBindingTTL != 3600 || saved.SavedEnvName != "API_TOKEN" {
+				t.Fatalf("saved secret limit %d for %q, want 3600 for API_TOKEN", saved.MaxBindingTTL, saved.SavedEnvName)
+			}
+		})
+	}
+}
+
+// Only the newest saved login is ever written into again. With it bound
+// elsewhere, an older unbound one is left alone, whatever limit it has, and the
+// new secret takes the shortest limit saved for the variable.
+func TestLoginTargetConsidersOnlyTheNewestSavedLogin(t *testing.T) {
+	saved := []savedLogin{
+		{secret: &model.Secret{ID: "older", SavedEnvName: "API_TOKEN"}},
+		{secret: &model.Secret{ID: "newest", SavedEnvName: "API_TOKEN", MaxBindingTTL: 3600}, bound: true},
+	}
+	id, limit := loginTarget(&model.HarnessConfig{ConfiguredSecretIDs: []string{"older", "newest"}}, nil, saved, "API_TOKEN")
+	if id != "" || limit != 3600 {
+		t.Fatalf("target = %q limited to %d, want a new secret limited to 3600", id, limit)
+	}
+}

@@ -4076,10 +4076,14 @@ settings, a login — is captured by its agent as a candidate, reviewed with
 `admin harness changes`, and saved with `admin harness save` (or discarded),
 which makes it the default for every discobox on that harness config. Save
 overwrites the chosen saved paths and captured credentials even after a
-concurrent edit, with no force mode or second confirmation (ADR 26-11-04-538). The
+concurrent edit, with no force mode or second confirmation (ADR 26-11-04-538).
+The
 console says the same with its green harness-changes band and, the first time
 a project sees one, an explainer recorded on the project
 (`harnessChangesExplained`, `admin project update --harness-changes-explained`).
+Before the save, `changes` and the console's review card say how long each login
+will stay bound for future boxes, forever said in words
+(`harnessLoginLifetime`, from the preview's `bindingTtlSeconds`).
 
 `admin harness reset` (`internal/cli/harness.go`) forgets what was saved — the
 files and the logins saves created — returning the config to its bundle's

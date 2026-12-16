@@ -463,6 +463,7 @@ func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, so
 		AllowRaw:       sourceSecret.AllowRaw,
 		Account:        sourceSecret.Account,
 		Plan:           sourceSecret.Plan,
+		SavedEnvName:   sourceSecret.SavedEnvName,
 		EncryptedValue: plaintext,
 	}
 	if err := s.store.CreateSecret(ctx, secret); err != nil {

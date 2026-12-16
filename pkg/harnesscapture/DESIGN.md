@@ -18,7 +18,9 @@ extend the provider set, refresh endpoint, settings exclusions, or credential pa
 
 Validate before accepting a candidate or exposing its files as a preview.
 `FileChange.Previous` is the control plane's, set on a preview from its stored
-config; a candidate carrying one is invalid.
+config; a candidate carrying one is invalid. So is
+`CredentialPreview.BindingTTLSeconds`, how long a save keeps the login bound:
+the control plane drops what a sandbox sends and sets it on a pending preview.
 Credential objects and exporter output are private; never log them. Public
 candidate IDs are random, never hashes of credential material. Delivery baselines
 and reconsideration revisions describe their respective snapshots. Save applies

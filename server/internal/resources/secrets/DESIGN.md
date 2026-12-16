@@ -655,10 +655,13 @@ approval, a create — and refuses forever under a limit.
 **Zero is "no limit"**, not an unset field; the column carries no GORM
 `default`, and the service owns the hour a creator who names none receives
 (`defaultMaxBindingTTLSeconds`). Lowering a limit binds what is bound next,
-not what stands. A harness's own credential carries no limit: save-back binds
-it with no expiry (`harnessconfigs.bindHarnessSecret`), and
-`liftConfiguredSecretGrantLimits` zeroes the old 3600 column default on the
-secrets the retired configure flow created.
+not what stands. A harness's first saved login has no limit, so save-back
+binds it forever. Save-back takes the secret's limit as the binding's lifetime
+(`harnessconfigs.bindHarnessSecret`), so a limit a person sets on a saved login
+holds at every later save, after its binding is gone too
+(`harnessconfigs.loginTarget`). `liftConfiguredSecretGrantLimits` zeroes the
+old 3600 column default on the secrets the retired configure flow created,
+once, on the upgrade that adds `saved_env_name`.
 
 ## What a route's host covers
 

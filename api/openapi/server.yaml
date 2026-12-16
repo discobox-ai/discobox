@@ -292,6 +292,10 @@ components:
             properties:
                 account:
                     type: string
+                bindingTtlSeconds:
+                    description: How long a save keeps this login bound to the harness for future boxes, in seconds; 0 is forever. Set only on a pending change.
+                    format: int64
+                    type: integer
                 envName:
                     type: string
                 provider:

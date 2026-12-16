@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"time"
 
 	api "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/hexops/gotextdiff"
 	"github.com/hexops/gotextdiff/myers"
 	"github.com/hexops/gotextdiff/span"
@@ -182,6 +184,19 @@ func unifiedRange(start, count int) string {
 	return fmt.Sprintf("%d,%d", start, count)
 }
 
+// harnessLoginLifetime says how long a save keeps a login bound for future
+// boxes. A server that sends none, as for a change already saved, says nothing.
+func harnessLoginLifetime(c api.HarnessCaptureCredentialPreview) string {
+	seconds, ok := c.BindingTtlSeconds.Get()
+	switch {
+	case !ok:
+		return ""
+	case seconds <= 0:
+		return ", stays bound forever"
+	}
+	return ", stays bound for " + lifetime.Label(time.Duration(seconds)*time.Second)
+}
+
 // The candidate ID is mandatory on writes: saving never silently captures a
 // different login from the immutable candidate a person reviewed.
 func (a *App) newHarnessChangesCommand() *cobra.Command {
@@ -209,7 +224,7 @@ func (a *App) newHarnessChangesCommand() *cobra.Command {
 			}
 		}
 		for _, c := range response.Credentials {
-			fmt.Fprintf(cmd.OutOrStdout(), "credential %s %s (%s)\n", terminalSafe(c.Provider), terminalSafe(c.EnvName), terminalSafe(c.Type))
+			fmt.Fprintf(cmd.OutOrStdout(), "credential %s %s (%s)%s\n", terminalSafe(c.Provider), terminalSafe(c.EnvName), terminalSafe(c.Type), harnessLoginLifetime(c))
 		}
 		if len(response.Files)+len(response.Credentials) == 0 {
 			fmt.Fprintln(cmd.OutOrStdout(), "No saveable settings or credentials.")
