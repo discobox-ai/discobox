@@ -635,7 +635,7 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread b
 // with, places a new bootstrap in the same machine and restarts it, keeping
 // its disk (rebuildInPlace). A create that finds the machine as it is settles
 // it and starts it when asked, as a container's does.
-func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
+func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -655,19 +655,49 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	if !delivery(req).PlacesAgent() {
 		return nil, fmt.Errorf("sandbox %s: %w", sandboxID, ErrUndelivered)
 	}
-	unlock, err := r.lockPower(ctx, sandboxID, "create")
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
+	// A create is an operation the agent owns once it accepts it (ADR
+	// 26-12-12-825 §1): a server restart that ends the request does not cut
+	// it, and the control plane's next create of the same admission joins it
+	// or reads its outcome. It is accepted once it holds the sandbox's power
+	// lock and its plan's snapshot, if it waits for one, is built; the steps
+	// that follow, settling a create cut short among them, run on the agent's
+	// own context.
+	return runOp(ctx, &r.sandboxCore, opRun[*Sandbox]{
+		id: sandboxID, kind: opCreate, admission: createAdmission(req),
+		lock: func(ctx context.Context) (func(), error) { return r.lockPowerRaw(ctx, sandboxID, "create") },
+		fence: func(ctx context.Context) error {
+			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
+				return err
+			}
+			// A box its own egress restricts waits for its plan's snapshot
+			// before anything is written, so a waiting create changes
+			// nothing: its bundle record, which every start reads its pins
+			// from, and the archive marker stay as they were, and each retry
+			// costs nothing.
+			if ownRestricted(req) {
+				normalizeSandboxConfig(r.paths, &req.Config)
+				return r.awaitRestrictedSnapshot(ctx, sandboxID, req)
+			}
+			return nil
+		},
+		stands: func(ctx context.Context) bool {
+			_, err := r.GetSandbox(ctx, sandboxID)
+			return err == nil
+		},
+		body: func(ctx context.Context) (*Sandbox, error) {
+			return withSourcePull(ctx, func(ctx context.Context) (*Sandbox, error) { return r.createAccepted(ctx, sandboxID, req) })
+		},
+	})
+}
+
+// createAccepted is a create from the point it was accepted, run on the
+// agent's own context with the sandbox's power lock held.
+func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
 	// Before anything reads the machine by its name (GetSandbox, below).
 	if err := r.settleCutShortCreate(ctx, sandboxID); err != nil {
 		return nil, err
 	}
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
-		return nil, err
-	}
-	if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
 		return nil, err
 	}
 	defer func() {
@@ -683,16 +713,6 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	if !unarchive {
 		var err error
 		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
-			return nil, err
-		}
-	}
-	// A box its own egress restricts waits for its plan's snapshot before
-	// anything is written, so a waiting create changes nothing: its bundle
-	// record, which every start reads its pins from, and the archive marker
-	// stay as they were, and each retry costs nothing.
-	if ownRestricted(req) {
-		normalizeSandboxConfig(r.paths, &req.Config)
-		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req); err != nil {
 			return nil, err
 		}
 	}
@@ -2203,7 +2223,7 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 // durable tree archiving keeps (ADR 0022 §6). What goes is the proxy
 // material, which the unarchiving create stages again.
 func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "archive")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "archive")
 	if err != nil {
 		return err
 	}
@@ -2264,7 +2284,7 @@ func (r *MachineSandboxRuntime) reapSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID, "removal")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}

@@ -62,7 +62,10 @@
   send.** Clear `WakeAt` with `SpendSandboxWake` once the pool accepted or
   refused the start; `ErrPoolNotReachable`, a canceled context, every
   failure before the send (`errInstructionNotSent`) and a fence refusal
-  (`ErrStartNotAuthorized`) keep it (`startNotTaken`). A fence refusal looks
+  (`ErrStartNotAuthorized`) keep it (`startNotTaken`), and so does
+  `ErrPoolOperationRunning`, the pool going on with the start it accepted: the
+  next attempt carries the same epoch and wake time and joins it or reads its
+  outcome (ADR 26-12-12-825 §3). A fence refusal looks
   like the pool's answer, but the pool agent folds a failed authorization
   callback into it, and a wake really superseded was cleared when its epoch
   moved. A claim before the send loses the wake to

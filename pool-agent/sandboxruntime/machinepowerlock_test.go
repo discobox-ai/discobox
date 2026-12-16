@@ -116,9 +116,13 @@ func TestAStartWaitsForAnAbandonedStopOfItsMachine(t *testing.T) {
 	waiting, cancelWaiting := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancelWaiting()
 	err := r.StartSandbox(waiting, "sbx_9", nil)
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "abandoned") {
-		t.Fatalf("start behind an abandoned stop = %v, want it to wait out its deadline naming the stop", err)
+	// The start is the agent's own once accepted (ADR 26-12-12-825): its caller
+	// is answered that it goes on, and the start itself waits out the bound of
+	// that request, which names the stop.
+	if !errors.Is(err, context.DeadlineExceeded) || (!strings.Contains(err.Error(), "abandoned") && !errors.Is(err, ErrOperationRunning)) {
+		t.Fatalf("start behind an abandoned stop = %v, want it to wait out its deadline", err)
 	}
+	f.awaitOperationEnd(t, "sbx_9")
 
 	close(hang)
 	released = true
@@ -208,9 +212,10 @@ func TestAStartWaitsForAnotherAgentsAbandonedStop(t *testing.T) {
 
 	waiting, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
-	if err := r.RestartSandbox(waiting, "sbx_9", nil); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "another agent") {
+	if err := r.RestartSandbox(waiting, "sbx_9", nil); !errors.Is(err, context.DeadlineExceeded) || (!strings.Contains(err.Error(), "another agent") && !errors.Is(err, ErrOperationRunning)) {
 		t.Fatalf("restart behind another agent's abandoned stop = %v, want it to wait out its deadline", err)
 	}
+	f.awaitOperationEnd(t, "sbx_9")
 
 	_ = mark.Release()
 	released = true

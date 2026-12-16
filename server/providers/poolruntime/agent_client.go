@@ -1497,6 +1497,15 @@ func mapPoolClientError(err error) error {
 		if poolErrorType(statusErr) == poolapimodel.ErrorTypeOperationStalled {
 			return fmt.Errorf("%w: %s", sandbox.ErrPoolOperationStalled, poolClientErrorMessage(statusErr))
 		}
+		// The pool accepted the operation and goes on with it, or a stop waited
+		// behind one (ADR 26-12-12-825 §3): the pool answered, and is not
+		// unreachable.
+		if poolErrorType(statusErr) == poolapimodel.ErrorTypeOperationRunning {
+			return fmt.Errorf("%w: %s", sandbox.ErrPoolOperationRunning, poolClientErrorMessage(statusErr))
+		}
+		if poolErrorType(statusErr) == poolapimodel.ErrorTypeBehindOperation {
+			return fmt.Errorf("%w: %s", sandbox.ErrPoolBehindOperation, poolClientErrorMessage(statusErr))
+		}
 		if poolErrorType(statusErr) == poolapimodel.ErrorTypeCallBudgetSpent {
 			return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, errAgentBudgetSpent)
 		}

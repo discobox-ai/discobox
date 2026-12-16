@@ -96,8 +96,39 @@ func tryAcquireLockFile(semaphore chan struct{}, path string) (func(), bool, err
 
 // lockPower waits, until ctx ends, to hold sandboxID's power lock for op (the
 // operation that will hold it, as the overdue log names it), and returns what
-// lets go of it.
+// lets go of it. It is housekeeping's lock: it takes no place on the sandbox's
+// operation record, so it neither blocks a join nor drops a kept outcome (ADR
+// 26-12-12-825 §2).
 func (r *sandboxCore) lockPower(ctx context.Context, sandboxID, op string) (func(), error) {
+	return r.lockPowerRaw(ctx, sandboxID, op)
+}
+
+// lockPowerOp is lockPower for a power operation that is not one of the four
+// runOp accepts (a stop, archive, removal, suspend, power-down or harness
+// change). It registers on the sandbox's operation record first, so a start
+// that arrives while it queues does not join the operation in flight past it,
+// and its acceptance drops a kept outcome (825 §2). A stop, archive or removal
+// whose wait ends behind an accepted operation says so (BehindOperationError,
+// 825 §3).
+func (r *sandboxCore) lockPowerOp(ctx context.Context, sandboxID, op string) (func(), error) {
+	unregister := r.registerWaiter(sandboxID)
+	defer unregister()
+	unlock, err := r.lockPowerRaw(ctx, sandboxID, op)
+	if err != nil {
+		switch op {
+		case "stop", "archive", "removal":
+			return nil, r.behindOperation(sandboxID, err)
+		}
+		return nil, err
+	}
+	r.dropKept(sandboxID)
+	return unlock, nil
+}
+
+// lockPowerRaw waits for the lock and takes no place on the operation record:
+// housekeeping, and an operation that has registered itself (runOp), wait
+// through it.
+func (r *sandboxCore) lockPowerRaw(ctx context.Context, sandboxID, op string) (func(), error) {
 	release, err := acquireLockFile(ctx, lockSemaphore(&r.powerLocks, sandboxID), r.powerLockPath(sandboxID), sandboxID, "power lock")
 	if err != nil {
 		return nil, err

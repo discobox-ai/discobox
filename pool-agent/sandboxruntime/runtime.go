@@ -36,6 +36,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -197,6 +198,9 @@ type Sandbox struct {
 	// StartedFrom is what its container or machine was made from, nil when
 	// the pool cannot say (ADR 26-11-17-316 §5).
 	StartedFrom *StartedFrom
+	// SourceDeliveries is what a create's source pull delivered (WithSourcePull);
+	// only a create's answer carries it.
+	SourceDeliveries map[string]sourcecache.Delivery
 }
 
 // GitRepositoryLocation is the on-host location of a source's origin
@@ -283,17 +287,19 @@ type Runtime interface {
 	RecordSend(ctx context.Context, sandboxID string, at time.Time) error
 	LastSend(ctx context.Context, sandboxID string) (time.Time, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error)
-	// AwaitSnapshot answers a SnapshotPendingError when CreateSandbox of req
-	// would wait for its plan's snapshot, and nil when it would not, and
-	// changes nothing the create would. A caller that does work beside the
-	// create (pulling its sources) asks first, so a create that waits costs
-	// nothing each time it is asked again.
-	AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
 	// FenceDestinations records req's sandbox's destination rule and loads the
 	// pool's rules for it, so that what the pool does for the sandbox before
 	// its box exists (fetching its Git sources) is held to the rule from the
 	// first request. CreateSandbox does the same, later.
 	FenceDestinations(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
+	// CancelOperations ends the context of every power operation the runtime
+	// accepted and still runs, which leaves each stalled, and waits until ctx
+	// ends for them to finish: what an exiting agent does rather than leave
+	// them for its exit to kill (ADR 26-12-12-825 §6).
+	CancelOperations(ctx context.Context)
+	// CreateSandbox is an operation the runtime owns once it accepts it: it runs
+	// to its end whether or not ctx does, and a source pull marked on ctx
+	// (WithSourcePull) runs beside it from then on (ADR 26-12-12-825 §1).
 	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error)
 	UpdateSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) (*Sandbox, error)
 	// ArchiveSandbox drops the sandbox's container and disposable state and
@@ -674,7 +680,7 @@ func (r *DockerSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapi
 	return nil
 }
 
-func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
+func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -690,45 +696,55 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 	if delivery(req).Delivered() && r.sandboxBaseImage == "" {
 		return nil, fmt.Errorf("sandbox %s is pinned to a platform, and this pool names no sandbox base image to run it on (%s)", sandboxID, EnvSandboxBaseImage)
 	}
-	// A create can start a container, so it waits out a cache clear and holds
-	// one off until it is done (see clearcache.go).
-	leave, err := r.starts.enter(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer leave()
-	// Replacing a container is a power operation on this sandbox as much as a
-	// start or a stop is, and it reads the power state it is preserving
-	// (ADR 0021 §3). Taking the same per-sandbox lock is what stops an auto-start
-	// (ADR 0017 §12) from racing the replacement — starting the container being
-	// removed, or finding none at all.
-	unlock, err := r.lockPower(ctx, sandboxID, "create")
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	if err := r.finishSuspend(ctx, sandboxID); err != nil {
-		return nil, err
-	}
-	if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
-		return nil, err
-	}
+	// A create is an operation the agent owns once it accepts it (ADR
+	// 26-12-12-825 §1): a server restart that ends the request does not cut
+	// it, and the control plane's next create of the same admission joins it
+	// or reads its outcome. It is accepted once it holds the start gate and
+	// the sandbox's power lock and its plan's snapshot, if it waits for one,
+	// is built.
+	return runOp(ctx, &r.sandboxCore, opRun[*Sandbox]{
+		id: sandboxID, kind: opCreate, admission: createAdmission(req),
+		// A create can start a container, so it waits out a cache clear and
+		// holds one off until it is done (see clearcache.go).
+		//
+		// Replacing a container is a power operation on this sandbox as much
+		// as a start or a stop is, and it reads the power state it is
+		// preserving (ADR 0021 §3). Taking the same per-sandbox lock is what
+		// stops an auto-start (ADR 0017 §12) from racing the replacement.
+		lock: func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "create") },
+		fence: func(ctx context.Context) error {
+			if err := r.finishSuspend(ctx, sandboxID); err != nil {
+				return err
+			}
+			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
+				return err
+			}
+			// The bundles it is pinned to, which are all
+			// assets.discobox.internal answers it (ADR 26-10-16-423 §13).
+			// Decided before the record is written, under the sandbox's
+			// lock: every start reads its pins from the record, so one
+			// written for a create that then waits would place its bundles
+			// on the old container's root.
+			return r.AwaitSnapshot(ctx, req)
+		},
+		stands: func(ctx context.Context) bool {
+			_, err := r.GetSandbox(ctx, sandboxID)
+			return err == nil
+		},
+		body: func(ctx context.Context) (*Sandbox, error) {
+			return withSourcePull(ctx, func(ctx context.Context) (*Sandbox, error) { return r.createAccepted(ctx, sandboxID, req) })
+		},
+	})
+}
+
+// createAccepted is a create from the point it was accepted, run on the
+// agent's own context with the start gate and the sandbox's power lock held.
+func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
 	defer func() {
 		if resultErr == nil {
 			resultErr = r.finishHarnessChange(sandboxID, req.HarnessChangeId.Or(""))
 		}
 	}()
-
-	// The bundles it is pinned to, which are all assets.discobox.internal
-	// answers it (ADR 26-10-16-423 §13). Recorded on every create, not only
-	// one that builds, so a sandbox from before the record gets one from the
-	// first create that reaches it.
-	// Decided before the record is written, under the sandbox's lock: every
-	// start reads its pins from the record, so one written for a create that
-	// then waits would place its bundles on the old container's root.
-	if err := r.AwaitSnapshot(ctx, req); err != nil {
-		return nil, err
-	}
 	// The decision is made again where the container is built, and a wait
 	// there leaves the sandbox as it found it, so the record is put back: every start reads its pins from it.
 	prior, priorErr := assetcache.ReadRecord(r.sandboxRoot(sandboxID))
@@ -2312,7 +2328,7 @@ func (r *DockerSandboxRuntime) reapSandbox(ctx context.Context, sandboxID string
 }
 
 func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID, "removal")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}
@@ -3553,9 +3569,12 @@ func (r *MemorySandboxRuntime) StoredSandboxIDs(context.Context) ([]string, erro
 	return ids, nil
 }
 
-// AwaitSnapshot is nil: this runtime builds no snapshots.
-func (r *MemorySandboxRuntime) AwaitSnapshot(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
-	return nil
+// CancelOperations has nothing to cancel: this runtime accepts no operation to
+// run past its request.
+func (r *MemorySandboxRuntime) CancelOperations(context.Context) {}
+
+func (r *MemorySandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
+	return withSourcePull(ctx, func(context.Context) (*Sandbox, error) { return r.createSandbox(req) })
 }
 
 // FenceDestinations does nothing: this runtime has no pool to fence.
@@ -3563,7 +3582,7 @@ func (r *MemorySandboxRuntime) FenceDestinations(context.Context, *workerapimode
 	return nil
 }
 
-func (r *MemorySandboxRuntime) CreateSandbox(_ context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
+func (r *MemorySandboxRuntime) createSandbox(req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if req == nil {

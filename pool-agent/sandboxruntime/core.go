@@ -94,6 +94,9 @@ type sandboxCore struct {
 	// background counts the boots and snapshot builds under way in this
 	// process (AwaitBackground).
 	background handover.InFlight
+	// ops holds each sandbox's accepted power operation and the outcome kept
+	// of its last (operation.go).
+	ops opTable
 	// agentReadyTimeout bounds a boot's wait for its sandbox agent; zero is
 	// sandboxAgentReadyTimeout. Only a test sets it.
 	agentReadyTimeout time.Duration

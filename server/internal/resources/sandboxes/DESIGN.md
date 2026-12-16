@@ -336,7 +336,9 @@ a dirty row no other reconcile returns over.
   - *Spent once the pool answered*: accepted, or refused with an answer of its
     own, which is never retried (ADR 26-10-12-711).
     `SpendSandboxWake` clears it on the epoch and the `WakeAt` read, so neither
-    a cancellation nor a later wake is cleared. `ErrPoolNotReachable`, a
+    a cancellation nor a later wake is cleared. `ErrPoolNotReachable`,
+    `ErrPoolOperationRunning` (the pool goes on with the start; the next
+    attempt joins it or reads its outcome), a
     canceled context, anything failing before the send
     (`errInstructionNotSent`) and a fence refusal (`ErrStartNotAuthorized`)
     keep it and fail the reconcile, so the engine's backoff sends it again;

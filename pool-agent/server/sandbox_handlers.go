@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
@@ -71,28 +70,24 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	if err != nil {
 		return nil, err
 	}
-	// A create that waits for its plan's snapshot pulls nothing: the control
-	// plane asks again every few seconds, and each ask would fetch every remote
-	// source and overwrite the wait's progress with a fetch's.
-	if err := s.runtime.AwaitSnapshot(ctx, &converted); err != nil {
-		return nil, mapRuntimeError(err)
-	}
-	// The pool's destination rule holds the fetches below, so it is loaded
-	// first: the create loads it only when it stages the sandbox, later.
+	// The pool's destination rule holds the fetches the create's pull makes, so it
+	// is loaded first: the create loads it only when it stages the sandbox, later.
 	if err := s.runtime.FenceDestinations(ctx, &converted); err != nil {
 		return nil, mapRuntimeError(err)
 	}
-	// Pull beside runtime creation: neither waits for the other's resources.
-	var deliveries map[string]sourcecache.Delivery
-	var pullErr error
-	var pull sync.WaitGroup
-	pull.Add(1)
-	go func() { defer pull.Done(); deliveries, pullErr = s.pullSources(ctx, &converted) }()
+	// The runtime owns a create once it accepts it (ADR 26-12-12-825 §1): it
+	// pulls the sources beside the create from then on, so a create that
+	// waits for its plan's snapshot, which the control plane asks again every
+	// few seconds, pulls nothing, and one a server restart ends goes on. The
+	// answer is the create's own, the instance with the deliveries.
+	ctx = sandboxruntime.WithSourcePull(ctx, func(ctx context.Context) (map[string]sourcecache.Delivery, error) {
+		return s.pullSources(ctx, &converted)
+	})
 	sb, err := s.runtime.CreateSandbox(ctx, &converted)
 	err = sandboxruntime.PowerOutcome(err)
-	pull.Wait()
-	if err == nil {
-		err = pullErr
+	var deliveries map[string]sourcecache.Delivery
+	if sb != nil {
+		deliveries = sb.SourceDeliveries
 	}
 	out, err := sandboxOutput(sb, err, &converted.Config)
 	if out != nil {
@@ -183,13 +178,16 @@ func (s *sandboxService) PoolClearCache(ctx context.Context, params workerapi.Po
 	return &workerapimodel.PoolClearCacheResponse{StoppedSandboxIds: stopped}, nil
 }
 
-// PoolStartSandbox, PoolStopSandbox, and PoolRestartSandbox accept an
-// instruction and answer with acceptance alone. The resulting state — starting,
-// then running or stopped — is published on the agent's own state-reporting
-// channel, because a response cannot express a transition that has not finished
-// (ADR 0017 §§9-10). A refusal is mapped like any other runtime error, so an id
-// this pool does not hold is a 404 and a sandbox with no container a 409 that
-// says why.
+// PoolStartSandbox, PoolStopSandbox, and PoolRestartSandbox answer with the
+// outcome of the operation they accepted, joined or read (ADR 26-12-12-825 §3),
+// which the pool agent goes on with whether or not the caller still waits: a
+// call whose budget runs out after its operation was accepted is answered
+// operation-running, and its retry joins the operation or reads its outcome.
+// The resulting state — starting, then running or stopped — is published on
+// the agent's own state-reporting channel, because a response cannot express a
+// transition that has not finished (ADR 0017 §10). A refusal is mapped like
+// any other runtime error, so an id this pool does not hold is a 404 and a
+// sandbox with no container a 409 that says why.
 //
 // Every power route's error (these, ensure-running, the create, archive and
 // delete) is classified first (sandboxruntime.PowerOutcome): one whose outcome
@@ -315,7 +313,7 @@ func (s *sandboxService) NewError(ctx context.Context, err error) *workerapi.Err
 	// in time, not a failure of the call, whatever its handler returned as
 	// its context ended: a 500 there would read as the agent's answer, and
 	// settle an archive as failed or spend a wake (ADR 26-12-05-248 §3).
-	if errors.Is(context.Cause(ctx), callbudget.ErrSpent) {
+	if errors.Is(context.Cause(ctx), callbudget.ErrSpent) && !isOperationTyped(err) {
 		err = newTypedStatusError(http.StatusServiceUnavailable, callbudget.ErrSpent.Error(), workerapimodel.ErrorTypeCallBudgetSpent)
 	}
 	status := http.StatusInternalServerError
@@ -371,6 +369,10 @@ func sandboxOutput(sb *sandboxruntime.Sandbox, err error, config *workerapimodel
 }
 
 func sandboxInstanceFromRuntime(sb *sandboxruntime.Sandbox, config *workerapimodel.SandboxConfig) workerapimodel.PoolSandboxInstance {
+	// A copy: a create's answer is shared by every request that joined it or
+	// read it kept, and filling its empty fields in place would race.
+	copied := *sb
+	sb = &copied
 	normalizeSandboxResponse(sb)
 	status := sb.Status
 	if status == sandboxruntime.StatusPaused {
@@ -479,6 +481,15 @@ func mapRuntimeError(err error) error {
 	// Only a power route's error is classified (sandboxruntime.PowerOutcome),
 	// after every refusal above: a stall is the pool answering that it does
 	// not know how the operation ended, not that the pool is away.
+	// An accepted operation the caller's budget stopped waiting for goes on,
+	// and a stop queued behind one was never run (ADR 26-12-12-825 §3). Each is
+	// a 503 of its own, so the server does not read the pool as unreachable.
+	if errors.Is(err, sandboxruntime.ErrOperationRunning) {
+		return newTypedStatusError(http.StatusServiceUnavailable, err.Error(), workerapimodel.ErrorTypeOperationRunning)
+	}
+	if errors.Is(err, sandboxruntime.ErrBehindOperation) {
+		return newTypedStatusError(http.StatusServiceUnavailable, err.Error(), workerapimodel.ErrorTypeBehindOperation)
+	}
 	if errors.Is(err, sandboxruntime.ErrStalled) {
 		return newTypedStatusError(http.StatusServiceUnavailable, err.Error(), workerapimodel.ErrorTypeOperationStalled)
 	}
@@ -533,4 +544,19 @@ func convert[To any](from any) (To, error) {
 		return to, err
 	}
 	return to, nil
+}
+
+// isOperationTyped reports whether err is one of the two 503s a call budget's
+// end is answered with in place of call-budget-spent, because its operation was
+// accepted (ADR 26-12-12-825 §3).
+func isOperationTyped(err error) bool {
+	var typed interface{ ErrorType() string }
+	if !errors.As(err, &typed) {
+		return false
+	}
+	switch typed.ErrorType() {
+	case workerapimodel.ErrorTypeOperationRunning, workerapimodel.ErrorTypeBehindOperation:
+		return true
+	}
+	return false
 }

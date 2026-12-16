@@ -214,14 +214,16 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 		if assetServer != nil {
 			_ = assetServer.Shutdown(shutdownCtx)
 		}
+		stopOperations(ctx, logger, cfg)
 		stopFetches(ctx, logger, cfg)
 		return ctx.Err()
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
-		// A listener failed and the agent exits: its fetches are stopped
-		// first, as on any other way out.
+		// A listener failed and the agent exits: its operations and fetches
+		// are stopped first, as on any other way out.
+		stopOperations(ctx, logger, cfg)
 		stopFetches(ctx, logger, cfg)
 		return err
 	}
@@ -273,9 +275,40 @@ func drain(ctx context.Context, logger *slog.Logger, cfg Config, servers ...*htt
 		})
 	}
 	wg.Wait()
+	if cfg.Runtime != nil {
+		// A request still queued on a power lock when the connections drained
+		// may have been accepted since, so the operations are waited for
+		// again; and what the bound leaves is ended stalled, never left for
+		// the exit to kill (ADR 26-12-12-825 §6).
+		if err := cfg.Runtime.AwaitBackground(bounded); err != nil {
+			logger.Warn("pool agent ending the operations it accepted and has not finished", "error", err)
+		}
+		stopOperations(ctx, logger, cfg)
+	}
 	stopFetches(ctx, logger, cfg)
 	logger.Info("pool agent drained")
 }
+
+// stopOperations ends the context of every power operation the runtime
+// accepted and still runs, which leaves each stalled and answered so to a
+// caller that still waits, and waits for them to end within a bound of its own
+// (ADR 26-12-12-825 §6). An operation that has not ended by then is cut by the
+// exit, and a create so cut is made again (ADR 26-12-09-772).
+func stopOperations(ctx context.Context, logger *slog.Logger, cfg Config) {
+	if cfg.Runtime == nil {
+		return
+	}
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), operationStopBound)
+	defer cancel()
+	cfg.Runtime.CancelOperations(bounded)
+	if bounded.Err() != nil {
+		logger.Warn("pool agent exiting with operations it accepted still ending")
+	}
+}
+
+// operationStopBound is how long an exiting agent waits for the operations it
+// ended to end, within the 5-second shutdown of a stop that is no handover.
+const operationStopBound = 4 * time.Second
 
 // stopFetches stops the git cache fetches no request is waiting on any more,
 // which run past their requests (gitcache.Store.StopFetches), so none is cut

@@ -63,6 +63,11 @@ func (s *Service) ensureRunning(ctx context.Context, sb *model.Sandbox) error {
 		return nil
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		return apperrors.StatusError{Status: http.StatusConflict, Message: err.Error(), Cause: err}
+	case errors.Is(err, sandbox.ErrPoolOperationRunning):
+		// The pool accepted the start and goes on with it. The action's wait
+		// reads the cause as "not yet" and asks again, which joins it (ADR
+		// 26-12-12-825 §3).
+		return apperrors.StatusError{Status: http.StatusConflict, Message: "sandbox is starting on its pool: " + err.Error(), Cause: err}
 	case errors.Is(err, ErrNoContainer), errors.Is(err, ErrArchived), errors.Is(err, sandbox.ErrPoolOperationStalled):
 		return runtimeRefusal(err, "use", sb)
 	case errors.Is(err, ErrNotFound):
