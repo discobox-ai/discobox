@@ -288,6 +288,25 @@ reasons.
   shared on purpose and writable by every box (ADRs 0050, 0094), so nothing
   may trust what is in them.
 
+## The sandbox proxy's failure lines
+
+- Keep each forwarded exchange's record (`proxyExchange`) to the one request
+  `serveSandboxProxy` serves. A proxy that served a second request would log
+  the other's route and progress, which is the confusion the record exists
+  to end (#2416).
+- Take a failed write to the sandbox from the connection as well as from the
+  trace. `WroteRequest` fires before the transport's last flush, and a flush
+  that fails closes the connection with no cancel, the same "use of closed
+  network connection" as any other local close.
+- A wrapper around a connection to the sandbox keeps `CloseWrite`. The
+  transport half-closes an upgraded exchange's connection when its client
+  finishes sending, and a wrapper that hides it ends the attach or tunnel
+  there, with the sandbox's answer still to come.
+- Order a test that cuts an exchange on events (the header written, the
+  transport's `WroteRequest`), never on a sleep. The transport still reads
+  the body for its end after the sandbox has it all, so a cut timed by a
+  sleep logs a request that is still being written.
+
 ## Error responses
 
 A status this API reuses for several conditions needs a `type` to tell them apart.
@@ -716,6 +735,9 @@ rule set per restart.
   poll; unbounded, it fills the pool's journal and pushes out the lines worth
   reading (`boundText`).
 
+- Log a path a caller sent escaped (`URL.EscapedPath()`), never decoded: a
+  `%0A` in it otherwise starts a forged line of its own in the pool's log.
+
 - When classifying Git HTTP authentication from a trace, keep the trace on a
   bounded, drained pipe with data disabled and redaction enabled. Never send
   it to stderr or a file: a lent request may carry real credentials.
@@ -1035,7 +1057,7 @@ is #2285 again.
   operation added without one is reachable with any token minted for the
   pool (`TestEveryPoolOperationRequiresAScope` walks the generated names; a
   route shipped without one twice). A request proxied into a sandbox never carries the token that
-  authorized the hop (`sandboxProxy` drops `Authorization` but the sandbox
+  authorized the hop (`serveSandboxProxy` drops `Authorization` but the sandbox
   agent's own). Why: code in a sandbox could otherwise replay the control
   plane's token at the pool's URL.
 - Nothing of a pool's builder is conditioned on its runtime: the agent

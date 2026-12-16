@@ -2,15 +2,19 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -155,7 +159,7 @@ func (s *sandboxService) sandboxHTTPProxyHandler() http.Handler {
 		unreachable := func(w http.ResponseWriter) {
 			http.Error(w, fmt.Sprintf("port %d in the discobox could not be reached", port), http.StatusBadGateway)
 		}
-		sandboxProxy(dial, sandboxruntime.HTTPURL(port, path), "", unreachable).ServeHTTP(w, r)
+		serveSandboxProxy(w, r, dial, sandboxruntime.HTTPURL(port, path), "", unreachable)
 	})
 }
 
@@ -282,7 +286,7 @@ func (s *sandboxService) forwardToSandboxAgent(w http.ResponseWriter, r *http.Re
 	target := sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, fmt.Sprintf("/api/projects/%s/sandboxes/%s", projectID, sandboxID))
 	target.RawPath = target.EscapedPath() + escapedSuffix
 	target.Path += suffix
-	sandboxProxy(dial, target, downstreamAuth, sandboxAgentUnreachable).ServeHTTP(w, r)
+	serveSandboxProxy(w, r, dial, target, downstreamAuth, sandboxAgentUnreachable)
 }
 
 // sandboxAgentUnreachable answers a sandbox-agent API request whose dial
@@ -459,14 +463,21 @@ func parsePort(value string) (int, bool) {
 	return port, true
 }
 
-// sandboxProxy forwards to target over dial, the connection the runtime
-// supplies (ADR 0126 §5); target names no address, only the path and the Host
-// the sandbox sees. An upgrade — an exec attach, a tunnel — is forwarded on
-// the same connection. A failed dial is answered by unreachable, which is
-// the route's: each route answers in its own contract.
-func sandboxProxy(dial *sandboxruntime.Dialer, target *url.URL, downstreamAuth string, unreachable func(http.ResponseWriter)) *httputil.ReverseProxy {
-	return &httputil.ReverseProxy{
-		Transport: dial.Transport(),
+// serveSandboxProxy forwards r to target over dial, the connection the
+// runtime supplies (ADR 0126 §5); target names no address, only the path and
+// the Host the sandbox sees. An upgrade — an exec attach, a tunnel — is
+// forwarded on the same connection. A failed dial is answered by unreachable,
+// which is the route's: each route answers in its own contract.
+//
+// Every line it logs names the exchange and says how far its request got
+// (proxyExchange): a forwarded answer cut short says nothing of which request
+// it was, or why its connection closed (#2416). That record is r's alone,
+// which is why this serves r rather than handing back a proxy to serve more.
+func serveSandboxProxy(w http.ResponseWriter, r *http.Request, dial *sandboxruntime.Dialer, target *url.URL, downstreamAuth string, unreachable func(http.ResponseWriter)) {
+	exchange := &proxyExchange{}
+	proxy := &httputil.ReverseProxy{
+		Transport: dial.WithConn(exchange.watch).Transport(),
+		ErrorLog:  log.New(exchange, "", 0),
 		Rewrite: func(req *httputil.ProxyRequest) {
 			rawQuery := req.In.URL.RawQuery
 			req.SetURL(target)
@@ -486,6 +497,7 @@ func sandboxProxy(dial *sandboxruntime.Dialer, target *url.URL, downstreamAuth s
 				req.Out.Header.Set("Authorization", downstreamAuth)
 			}
 			req.SetXForwarded()
+			req.Out = exchange.follow(req.Out)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			// The control plane cancels its request here whenever its own
@@ -495,8 +507,166 @@ func sandboxProxy(dial *sandboxruntime.Dialer, target *url.URL, downstreamAuth s
 			if r.Context().Err() != nil {
 				return
 			}
-			log.Printf("http: proxy error: %v", err)
+			exchange.logf("http: proxy error: %v", err)
 			unreachable(w)
 		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+// proxyExchange is what one forwarded exchange's failure lines say of it:
+// which request it was, and how far that request got. ReverseProxy prints the
+// error alone, and a response cut short by this side's own transport reads
+// "use of closed network connection" whatever closed it. The transport closes
+// a connection itself, without a cancel, when writing the request fails, and
+// writing it goes on while its body is still being read from the control
+// plane; so whether the body was read whole, and whether the request was
+// sent, tell the causes apart. Writing ends with a flush the transport makes
+// after its trace has reported the request written, so a failed write is
+// also taken from the connection itself (watch).
+type proxyExchange struct {
+	mu     sync.Mutex
+	method string
+	route  string
+	body   *proxyRequestBody
+	// wrote is set once the transport has written the request, or failed to:
+	// writeErr is then its error.
+	wrote    bool
+	writeErr error
+	// connWriteErr is the first write to the sandbox's connection that
+	// failed.
+	connWriteErr error
+}
+
+// watch is the exchange's view of a connection the transport opened: every
+// write to it whose failure the exchange keeps.
+func (e *proxyExchange) watch(conn net.Conn) net.Conn {
+	return &proxyConn{Conn: conn, exchange: e}
+}
+
+// proxyConn is a connection to the sandbox whose failed writes its exchange
+// keeps.
+type proxyConn struct {
+	net.Conn
+	exchange *proxyExchange
+}
+
+func (c *proxyConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		c.exchange.mu.Lock()
+		if c.exchange.connWriteErr == nil {
+			c.exchange.connWriteErr = err
+		}
+		c.exchange.mu.Unlock()
+	}
+	return n, err
+}
+
+// CloseWrite half-closes the connection to the sandbox, as the transport does
+// when the client of an upgraded exchange — an attach, a tunnel — finishes
+// sending: a wrapper that hid it would end the exchange at that point instead,
+// with the sandbox's answer still to come.
+func (c *proxyConn) CloseWrite() error {
+	if closer, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return closer.CloseWrite()
+	}
+	return errors.New("CloseWrite: not supported")
+}
+
+// follow records out as the exchange's request, and returns it with its body
+// and its write followed.
+func (e *proxyExchange) follow(out *http.Request) *http.Request {
+	e.mu.Lock()
+	// Escaped, as it went to the sandbox: decoded, a caller's %0A would start
+	// a line of its own in the log.
+	e.method, e.route = out.Method, out.URL.EscapedPath()
+	if out.Body != nil && out.Body != http.NoBody {
+		e.body = &proxyRequestBody{ReadCloser: out.Body}
+		out.Body = e.body
+	}
+	e.mu.Unlock()
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.wrote, e.writeErr = true, info.Err
+	}}
+	return out.WithContext(httptrace.WithClientTrace(out.Context(), trace))
+}
+
+// Write is ReverseProxy's error log: each line it prints, with the exchange.
+func (e *proxyExchange) Write(line []byte) (int, error) {
+	e.logf("%s", strings.TrimRight(string(line), "\n"))
+	return len(line), nil
+}
+
+func (e *proxyExchange) logf(format string, args ...any) {
+	log.Printf("sandbox proxy: %s: %s (%s)", e.request(), fmt.Sprintf(format, args...), e.progress())
+}
+
+func (e *proxyExchange) request() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.method == "" {
+		return "request not yet forwarded"
+	}
+	return e.method + " " + e.route
+}
+
+// progress says how far the request got: its body, read from the control
+// plane, and its write to the sandbox.
+func (e *proxyExchange) progress() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	body := "request body: none"
+	if e.body != nil {
+		body = "request body: " + e.body.state()
+	}
+	write := "request write: not finished"
+	switch {
+	case e.wrote && e.writeErr != nil:
+		write = "request write: failed: " + e.writeErr.Error()
+	case e.connWriteErr != nil:
+		write = "request write: failed: " + e.connWriteErr.Error()
+	case e.wrote:
+		write = "request write: sent"
+	}
+	return body + "; " + write
+}
+
+// proxyRequestBody is a forwarded request's body, keeping how its reads
+// ended.
+type proxyRequestBody struct {
+	io.ReadCloser
+	mu      sync.Mutex
+	read    int64
+	sawEOF  bool
+	readErr error
+}
+
+func (b *proxyRequestBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.mu.Lock()
+	b.read += int64(n)
+	switch {
+	case errors.Is(err, io.EOF):
+		b.sawEOF = true
+	case err != nil && b.readErr == nil:
+		b.readErr = err
+	}
+	b.mu.Unlock()
+	return n, err
+}
+
+func (b *proxyRequestBody) state() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.readErr != nil:
+		return fmt.Sprintf("read failed after %d bytes: %v", b.read, b.readErr)
+	case b.sawEOF:
+		return fmt.Sprintf("read whole, %d bytes", b.read)
+	default:
+		return fmt.Sprintf("still being read, %d bytes so far", b.read)
 	}
 }

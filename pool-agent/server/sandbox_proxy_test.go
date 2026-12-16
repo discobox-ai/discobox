@@ -7,13 +7,16 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -626,7 +629,7 @@ func TestSandboxProxyReportsAnUnreachableSandbox(t *testing.T) {
 	upstream.Close()
 
 	recorder := httptest.NewRecorder()
-	sandboxProxy(dialAddress(address), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/"), "", sandboxAgentUnreachable).ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sandbox", nil))
+	serveSandboxProxy(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sandbox", nil), dialAddress(address), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/"), "", sandboxAgentUnreachable)
 
 	if recorder.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadGateway)
@@ -706,7 +709,7 @@ func TestSandboxProxyDoesNotForwardThePoolToken(t *testing.T) {
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sandbox", nil)
 		request.Header.Set("Authorization", "Bearer pool-agent-token")
 		request.Header.Set(sandboxAgentAuthorizationHeader, "Bearer sandbox-agent-token")
-		sandboxProxy(dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(8080, "/"), downstream, sandboxAgentUnreachable).ServeHTTP(httptest.NewRecorder(), request)
+		serveSandboxProxy(httptest.NewRecorder(), request, dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(8080, "/"), downstream, sandboxAgentUnreachable)
 		if got := <-seen; got != downstream {
 			t.Errorf("downstream %q: the sandbox was told Authorization %q", downstream, got)
 		}
@@ -725,7 +728,7 @@ func TestSandboxProxyIgnoresAClientThatWentAway(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/sandbox", nil)
-	sandboxProxy(dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/"), "", sandboxAgentUnreachable).ServeHTTP(httptest.NewRecorder(), request)
+	serveSandboxProxy(httptest.NewRecorder(), request, dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/"), "", sandboxAgentUnreachable)
 
 	if logged.Len() != 0 {
 		t.Fatalf("log = %q, want nothing for a client that went away", logged.String())
@@ -861,4 +864,210 @@ func TestSandboxInputRecordsASendThatTypesText(t *testing.T) {
 	if at, err := runtime.LastSend(t.Context(), "sandbox-1"); err != nil || at.Before(before) {
 		t.Fatalf("last send after typed text = %v, %v; want after %v", at, err, before)
 	}
+}
+
+// An answer the sandbox cuts short is logged with the request it answered,
+// sent whole: the cut is the sandbox's side.
+func TestSandboxProxyNamesAnAnswerTheSandboxCut(t *testing.T) {
+	logged := captureProxyLog(t)
+	// The sandbox cuts its answer only once this side has written the whole
+	// request, as the transport's own trace reports it.
+	wrote := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"exec":`)
+		w.(http.Flusher).Flush()
+		<-wrote
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{WroteRequest: func(httptrace.WroteRequestInfo) { close(wrote) }})
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/execs", strings.NewReader(`{"command":["true"]}`))
+	serveSandboxProxy(httptest.NewRecorder(), request, dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/api/projects/p/sandboxes/s/execs"), "", sandboxAgentUnreachable)
+
+	line := proxyReadErrorLine(t, logged)
+	for _, want := range []string{
+		"sandbox proxy: POST /api/projects/p/sandboxes/s/execs: ",
+		"unexpected EOF",
+		"request body: read whole, 20 bytes; request write: sent",
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("log line %q does not say %q", line, want)
+		}
+	}
+}
+
+// A request body the control plane stops sending while the sandbox is
+// already answering makes the transport close its own connection, which cuts
+// the answer as "use of closed network connection" with no cancel behind it
+// (#2416). The line says that is what happened.
+func TestSandboxProxyNamesARequestCutWhileTheSandboxAnswers(t *testing.T) {
+	logged := captureProxyLog(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Answering while the request still streams in, as an input stream
+		// or a tunnel does.
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		buf := make([]byte, 5)
+		_, _ = io.ReadFull(r.Body, buf)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "streaming ")
+		w.(http.Flusher).Flush()
+		// Keep answering until the request is gone.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(upstream.Close)
+
+	body, send := io.Pipe()
+	answering := &headerSignal{ResponseRecorder: httptest.NewRecorder(), written: make(chan struct{})}
+	go func() {
+		_, _ = io.WriteString(send, "first")
+		// Only once the answer has begun, so the request is cut under it.
+		<-answering.written
+		send.CloseWithError(errors.New("the control plane's connection broke"))
+	}()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/input", body)
+	request.ContentLength = -1
+	serveSandboxProxy(answering, request, dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/api/projects/p/sandboxes/s/execs/e/input"), "", sandboxAgentUnreachable)
+
+	line := proxyReadErrorLine(t, logged)
+	for _, want := range []string{
+		"sandbox proxy: POST /api/projects/p/sandboxes/s/execs/e/input: ",
+		"use of closed network connection",
+		"request body: read failed after 5 bytes: the control plane's connection broke",
+		"request write: failed: the control plane's connection broke",
+	} {
+		if !strings.Contains(line, want) {
+			t.Errorf("log line %q does not say %q", line, want)
+		}
+	}
+}
+
+// A dial that fails is logged with the request that was never forwarded.
+func TestSandboxProxyNamesTheRequestItCouldNotForward(t *testing.T) {
+	logged := captureProxyLog(t)
+	address := closedAddress(t)
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/execs", nil)
+	serveSandboxProxy(httptest.NewRecorder(), request, dialAddress(address), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/api/projects/p/sandboxes/s/execs"), "", sandboxAgentUnreachable)
+
+	for _, want := range []string{
+		"sandbox proxy: GET /api/projects/p/sandboxes/s/execs: http: proxy error: ",
+		"(request body: none; request write: not finished)",
+	} {
+		if !strings.Contains(logged.String(), want) {
+			t.Errorf("log %q does not say %q", logged.String(), want)
+		}
+	}
+}
+
+// A route is logged as it went to the sandbox, escaped: a newline a caller
+// put in it cannot start a line of its own.
+func TestSandboxProxyLogsTheRouteEscaped(t *testing.T) {
+	logged := captureProxyLog(t)
+	address := closedAddress(t)
+
+	target := sandboxruntime.HTTPURL(8080, "/x\nsandbox proxy: forged")
+	serveSandboxProxy(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", nil), dialAddress(address), target, "", sandboxAgentUnreachable)
+
+	if got := strings.Count(logged.String(), "\n"); got != 1 {
+		t.Fatalf("log = %q, want one line", logged.String())
+	}
+	if !strings.Contains(logged.String(), "GET /x%0Asandbox%20proxy:%20forged: ") {
+		t.Fatalf("log = %q, want the route escaped", logged.String())
+	}
+}
+
+// A client that finishes sending on an upgraded exchange — stdin's end on an
+// attach — still reads all the sandbox says after it: the proxy half-closes
+// its connection to the sandbox rather than ending the exchange.
+func TestSandboxProxyKeepsAnUpgradeOpenPastTheClientsHalfClose(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n")
+		sent, _ := io.ReadAll(buffered)
+		_, _ = io.WriteString(conn, "after the end of "+string(sent))
+	}))
+	t.Cleanup(upstream.Close)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveSandboxProxy(w, r, dialAddress(upstream.Listener.Addr().String()), sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, "/attach"), "", sandboxAgentUnreachable)
+	}))
+	t.Cleanup(front.Close)
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", front.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(conn, "GET /attach HTTP/1.1\r\nHost: pool\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n")
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	_, _ = io.WriteString(conn, "stdin")
+	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read after the half-close: %v", err)
+	}
+	if string(got) != "after the end of stdin" {
+		t.Fatalf("read %q after the half-close, want the sandbox's whole answer", got)
+	}
+}
+
+// closedAddress is an address nothing listens on.
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	_ = listener.Close()
+	return address
+}
+
+// headerSignal is a response recorder that says when the answer's header has
+// been written.
+type headerSignal struct {
+	*httptest.ResponseRecorder
+	once    sync.Once
+	written chan struct{}
+}
+
+func (h *headerSignal) WriteHeader(status int) {
+	h.ResponseRecorder.WriteHeader(status)
+	h.once.Do(func() { close(h.written) })
+}
+
+// proxyReadErrorLine is the line logged for the forwarded answer's failed
+// read.
+func proxyReadErrorLine(t *testing.T, logged *bytes.Buffer) string {
+	t.Helper()
+	for line := range strings.Lines(logged.String()) {
+		if strings.Contains(line, "ReverseProxy read error during body copy") {
+			return line
+		}
+	}
+	t.Fatalf("no read error logged; log = %q", logged.String())
+	return ""
 }

@@ -477,11 +477,22 @@ flowchart LR
 - Resolving the dialer is where a sandbox that cannot be reached at all is
   refused (no container, no address — mapped to a status before the proxy sends
   anything); a failed dial after that is a 502, answered in the route's own
-  contract (`sandboxProxy`'s `unreachable`): the sandbox-agent API in its
+  contract (`serveSandboxProxy`'s `unreachable`): the sandbox-agent API in its
   error shape (`{"error": …}`, the discobox may be restarting), which the
   control plane hands on as it is, so a client decodes it; a box's port in
   plain text naming the port, where the commonest cause is nothing listening.
   The dial's own error is only logged.
+- Every line `serveSandboxProxy` logs names the exchange's method and its
+  sandbox-side route, escaped, and says how far its request got
+  (`proxyExchange`). Its body, read from the control plane, was read whole,
+  failed, or is still being read. Its write to the sandbox was sent, failed,
+  or is not finished, with a failed write taken from the connection itself
+  (`Dialer.WithConn`) as well as from the transport's trace. An answer cut by
+  this side reads `use of closed network connection` whatever closed it. The
+  transport closes its own connection, with no cancel, when writing the
+  request fails, so a failed write or body read on the line says that is what
+  happened. A request sent whole, with its body read whole, says the
+  connection was closed some other way (#2416).
 - A request's URL names no address: `HTTPURL(port, path)` is
   `http://localhost:<port>/…`, which is only the `Host` the sandbox's server
   reads — and the name a dev server checking `Host` accepts.
