@@ -151,6 +151,43 @@ func decodeAttachSandboxExecResponse(resp *http.Response) (res *AttachSandboxExe
 				return res, errors.Wrap(err, "parse Connection header")
 			}
 		}
+		// Parse "Sec-WebSocket-Protocol" header.
+		{
+			cfg := uri.HeaderParameterDecodingConfig{
+				Name:    "Sec-WebSocket-Protocol",
+				Explode: false,
+			}
+			if err := func() error {
+				if err := h.HasParam(cfg); err == nil {
+					if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+						var wrapperDotSecWebSocketProtocolVal string
+						if err := func() error {
+							val, err := d.DecodeValue()
+							if err != nil {
+								return err
+							}
+
+							c, err := conv.ToString(val)
+							if err != nil {
+								return err
+							}
+
+							wrapperDotSecWebSocketProtocolVal = c
+							return nil
+						}(); err != nil {
+							return err
+						}
+						wrapper.SecWebSocketProtocol.SetTo(wrapperDotSecWebSocketProtocolVal)
+						return nil
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return res, errors.Wrap(err, "parse Sec-WebSocket-Protocol header")
+			}
+		}
 		// Parse "Upgrade" header.
 		{
 			cfg := uri.HeaderParameterDecodingConfig{

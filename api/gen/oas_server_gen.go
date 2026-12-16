@@ -38,7 +38,18 @@ type Handler interface {
 	//
 	// Opens a websocket carrying the framed bidirectional stream for a running sandbox exec. Input
 	// frames write to exec stdin, output frames stream process output, and close-input frames close
-	// stdin without detaching output.
+	// stdin without detaching output. A client may ask for the websocket subprotocol
+	// discobox-exec-keepalive. When the response agrees it, the keepalive travels in the stream itself,
+	// queued behind the data like any frame, and neither end sends or answers websocket pings: frame
+	// type 15 is a keepalive ping and 16 a keepalive pong, each carrying an 8-byte big-endian counter.
+	// Each end sends a ping at least every 30 seconds, and answers a ping with a pong echoing its
+	// counter; a pong answers every ping up to its counter. Each end takes the other for gone only when
+	// a read has waited 40 seconds with nothing at all arriving, or longer just after its reads were
+	// stopped for a while. Once the server has sent the exit frame it sends nothing more but keepalive
+	// frames and waits for the client to close the websocket, which the client does once it has read the
+	// exit frame. A stream that ends without an exit frame is closed by the server, and the client
+	// reconnects. Without the subprotocol the server keeps the websocket alive with pings, which the
+	// client answers.
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 	AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (AttachSandboxExecRes, error)

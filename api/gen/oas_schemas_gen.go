@@ -705,13 +705,19 @@ func (s AttachSandboxExecOnceReq) Read(p []byte) (n int, err error) {
 
 // AttachSandboxExecSwitchingProtocols is response for AttachSandboxExec operation.
 type AttachSandboxExecSwitchingProtocols struct {
-	Connection OptString
-	Upgrade    OptString
+	Connection           OptString
+	SecWebSocketProtocol OptString
+	Upgrade              OptString
 }
 
 // GetConnection returns the value of Connection.
 func (s *AttachSandboxExecSwitchingProtocols) GetConnection() OptString {
 	return s.Connection
+}
+
+// GetSecWebSocketProtocol returns the value of SecWebSocketProtocol.
+func (s *AttachSandboxExecSwitchingProtocols) GetSecWebSocketProtocol() OptString {
+	return s.SecWebSocketProtocol
 }
 
 // GetUpgrade returns the value of Upgrade.
@@ -722,6 +728,11 @@ func (s *AttachSandboxExecSwitchingProtocols) GetUpgrade() OptString {
 // SetConnection sets the value of Connection.
 func (s *AttachSandboxExecSwitchingProtocols) SetConnection(val OptString) {
 	s.Connection = val
+}
+
+// SetSecWebSocketProtocol sets the value of SecWebSocketProtocol.
+func (s *AttachSandboxExecSwitchingProtocols) SetSecWebSocketProtocol(val OptString) {
+	s.SecWebSocketProtocol = val
 }
 
 // SetUpgrade sets the value of Upgrade.
