@@ -3,8 +3,10 @@ package execs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -125,5 +127,16 @@ func TestAStartsAnswerDoesNotUndoTheRunsEnd(t *testing.T) {
 		if !ok || got.Status != StatusExited || got.ExitCode == nil || *got.ExitCode != 3 {
 			t.Fatalf("after the start: %s, code %v", got.Status, got.ExitCode)
 		}
+	}
+}
+
+// A listing observes every ended run and writes none of their records, so it
+// leaves no lock file beside them.
+func TestObservingAnEndedRunLeavesNoLockFile(t *testing.T) {
+	m := &Manager{runtimeDir: t.TempDir(), records: map[string]*recordLock{}}
+	ended := Exec{ID: "exec_1", Unit: "discobox-exec-exec_1", Status: StatusExited}
+	m.refreshExec(t.Context(), ended, false)
+	if _, err := os.Stat(m.runtimePath(ended.ID) + runtimeLockSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat the lock file after observing an ended run = %v", err)
 	}
 }

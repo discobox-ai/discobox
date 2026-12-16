@@ -328,9 +328,10 @@ type Manager struct {
 	// takes it for the write, and a refresh holds it across re-read, compare
 	// and write, which is what makes the refresh a compare-and-swap rather
 	// than a check followed by a clobber. It holds the record's file lock too
-	// (lockRuntime), which the shim and the rex launcher take from their own
-	// processes, so the compare-and-swap holds against them. The exec's
-	// observed status row is written under it too, so a deletion removes that
+	// (lockRuntime) for a holder that writes or removes the file, which the
+	// shim and the rex launcher take from their own processes, so the
+	// compare-and-swap holds against them. The exec's observed status row is
+	// written under it too, so a deletion removes that
 	// row after every write already in flight and before any that follows. It
 	// is never held across a systemd or shim call; the store write it does
 	// cover is one row.
@@ -360,13 +361,17 @@ type recordLock struct {
 	// recreates the file of an exec that no longer exists. Create clears it,
 	// because exec ids are reused: the primary terminal's is fixed.
 	deleted bool
-	// unlockFile releases the record's file lock, held with the mutex.
+	// unlockFile releases the record's file lock, which only a holder that
+	// writes or removes the file takes (lockRecord); nil otherwise.
 	unlockFile func()
 }
 
-// Unlock releases the record's file lock and then the mutex.
+// Unlock releases the record's file lock, if it was taken, and then the mutex.
 func (r *recordLock) Unlock() {
-	r.unlockFile()
+	if r.unlockFile != nil {
+		r.unlockFile()
+		r.unlockFile = nil
+	}
 	r.Mutex.Unlock()
 }
 
@@ -1736,7 +1741,9 @@ func (m *Manager) refreshExec(ctx context.Context, exec Exec, runtimePresent boo
 // not query systemd a second time per exec. A nil unit means ask.
 func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePresent bool, unit *UnitStatus) Exec {
 	if settled(exec) {
-		record := m.lockRecord(exec.ID)
+		// The file is not touched, so its lock is not taken: an ended run
+		// costs a listing no lock file.
+		record := m.lockExec(exec.ID)
 		if !record.deleted {
 			_ = m.observe(ctx, exec)
 		}
@@ -1855,12 +1862,21 @@ func settled(exec Exec) bool {
 	return exec.Status.Ended()
 }
 
-// lockRecord takes the per-exec lock over the exec's runtime file, and returns
-// it held. Locks are kept for the life of the process rather than removed on
+// lockRecord takes the lock over the exec's runtime file, for a holder that
+// writes or removes it: the per-exec mutex (lockExec) and the file's own lock
+// (lockRuntime).
+func (m *Manager) lockRecord(id string) *recordLock {
+	record := m.lockExec(id)
+	record.unlockFile = lockRuntime(m.runtimePath(id))
+	return record
+}
+
+// lockExec takes the per-exec mutex alone, for a holder that leaves the
+// runtime file as it is, and returns it held. Locks are kept for the life of the process rather than removed on
 // Delete: the lock is where the deletion is recorded, and removing one another
 // goroutine holds would hand the next caller a different lock for the same
 // record. An exec costs one mutex.
-func (m *Manager) lockRecord(id string) *recordLock {
+func (m *Manager) lockExec(id string) *recordLock {
 	m.recordsMu.Lock()
 	record, ok := m.records[id]
 	if !ok {
@@ -1869,7 +1885,6 @@ func (m *Manager) lockRecord(id string) *recordLock {
 	}
 	m.recordsMu.Unlock()
 	record.Lock()
-	record.unlockFile = lockRuntime(m.runtimePath(id))
 	return record
 }
 
