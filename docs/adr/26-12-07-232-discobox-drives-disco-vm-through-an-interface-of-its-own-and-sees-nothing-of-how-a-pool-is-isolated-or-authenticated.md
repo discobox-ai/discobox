@@ -1,7 +1,8 @@
 # 26-12-07-232 — discobox drives disco-vm through an interface of its own, and sees nothing of how a pool is isolated or authenticated
 
 - **Status**: Proposed (would amend the Proposed
-  [26-11-24-077](26-11-24-077-disco-vm-holds-a-pool-discobox-asks-for-its-host-and-members-and-the-driver-fences-them.md):
+  26-11-24-077, since withdrawn and deleted (#1522; its text is at
+  `078ab070d`):
   §1, members are Linux only; §3, one way to reach a host and no protocol
   picked from the reach; §4, disco-vm's predicate as the check, and no
   `MachineToken`)

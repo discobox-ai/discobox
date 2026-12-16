@@ -16,9 +16,10 @@
     readable by root", and the Open item on replaying that token. No mount
     token was found in the guest (§2).
 - **Relates to**:
-  - [26-11-24-077](26-11-24-077-disco-vm-holds-a-pool-discobox-asks-for-its-host-and-members-and-the-driver-fences-them.md)
-    (Proposed), whose archil row restates guarantee 2 as "the host's public
-    name alone". It would carry §1's exception if both are accepted.
+  - 26-11-24-077 (Proposed, since withdrawn and deleted: #1522; its text
+    is at `078ab070d`), whose archil row restates guarantee 2 as "the
+    host's public name alone". It would carry §1's exception if both are
+    accepted.
   - [26-11-02-023](26-11-02-023-every-machine-sandbox-mounts-its-volumes-from-its-own-data-and-cache-roots.md)
     (a machine sandbox's data volume) and
     [26-11-23-458](26-11-23-458-a-machine-sandbox-is-provisioned-in-place-and-only-docker-and-containerd-restart-around-its-mounts.md)

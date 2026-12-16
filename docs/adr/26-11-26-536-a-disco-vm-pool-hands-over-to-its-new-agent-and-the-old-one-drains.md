@@ -32,8 +32,8 @@
   its control-plane socket as HTTP and forwards each request on a stream of
   its own (§4), so a drain can tell a connection between requests from one
   in a request.
-- **Depends on**: [26-11-24-077](26-11-24-077-disco-vm-holds-a-pool-discobox-asks-for-its-host-and-members-and-the-driver-fences-them.md)
-  (Proposed) giving a pool a successor host (§5).
+- **Depends on**: 26-11-24-077 (Proposed, since withdrawn and deleted:
+  #1522; its text is at `078ab070d`) giving a pool a successor host (§5).
 - **Preserves**: the Docker engine and every driver but disco-vm's remote
   drivers, unchanged; [26-11-15-294](26-11-15-294-a-report-after-the-reconcile-started-the-pools-agent-is-the-new-agents.md)
   and 602's first-report rule; 953 §5's "a running pool is never taken down
