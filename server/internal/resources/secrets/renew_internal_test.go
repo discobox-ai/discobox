@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -266,7 +267,7 @@ func newInternalFixture(t *testing.T) (*Service, *store.Store) {
 		t.Fatalf("create project: %v", err)
 	}
 	st := store.New(db.Write, db.Read)
-	return NewService(st, testMember(t, db.Write)), st
+	return NewService(st, testMember(t, db.Write), sandbox.EndpointPolicy{}), st
 }
 
 // A renewal its caller abandoned (the box's request canceled, the pool's
@@ -346,7 +347,7 @@ func TestARefreshSentAndUnansweredIsMarkedPossiblySpent(t *testing.T) {
 	}))
 	t.Cleanup(hangUp.Close)
 	val := &model.SecretValue{RefreshToken: "refresh", TokenURL: hangUp.URL, ClientID: "client-1"}
-	if _, err := refreshOAuthToken(context.Background(), val); !errors.As(err, new(unheardRenewal)) {
+	if _, err := refreshOAuthToken(context.Background(), tokenHTTPClient, val); !errors.As(err, new(unheardRenewal)) {
 		t.Fatalf("refresh the endpoint hung up on = %v, want it marked possibly spent", err)
 	}
 
@@ -359,7 +360,7 @@ func TestARefreshSentAndUnansweredIsMarkedPossiblySpent(t *testing.T) {
 	val.TokenURL = slow.URL
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := refreshOAuthToken(ctx, val); !errors.As(err, new(unheardRenewal)) {
+	if _, err := refreshOAuthToken(ctx, tokenHTTPClient, val); !errors.As(err, new(unheardRenewal)) {
 		t.Fatalf("refresh timed out after it was sent = %v, want it marked possibly spent", err)
 	}
 
@@ -368,14 +369,14 @@ func TestARefreshSentAndUnansweredIsMarkedPossiblySpent(t *testing.T) {
 	}))
 	t.Cleanup(garbled.Close)
 	val.TokenURL = garbled.URL
-	if _, err := refreshOAuthToken(context.Background(), val); !errors.As(err, new(unheardRenewal)) {
+	if _, err := refreshOAuthToken(context.Background(), tokenHTTPClient, val); !errors.As(err, new(unheardRenewal)) {
 		t.Fatalf("refresh answered 200 with no usable pair = %v, want it marked possibly spent", err)
 	}
 
 	closed := httptest.NewServer(http.NotFoundHandler())
 	val.TokenURL = closed.URL
 	closed.Close()
-	_, err := refreshOAuthToken(context.Background(), val)
+	_, err := refreshOAuthToken(context.Background(), tokenHTTPClient, val)
 	if err == nil || errors.As(err, new(unheardRenewal)) {
 		t.Fatalf("refresh that never reached the endpoint = %v, want an error not marked possibly spent", err)
 	}
@@ -578,7 +579,7 @@ func TestTwoServersRenewingOneSecretSpendItsRefreshTokenOnce(t *testing.T) {
 			t.Fatalf("join: %v", err)
 		}
 		t.Cleanup(member.Leave)
-		return NewService(store.New(db.Write, db.Read), member)
+		return NewService(store.New(db.Write, db.Read), member, sandbox.EndpointPolicy{})
 	}
 	a, b := server("a"), server("b")
 	st := store.New(db.Write, db.Read)

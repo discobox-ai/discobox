@@ -24,6 +24,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -80,7 +81,7 @@ func newAgentServiceTestFixture(t *testing.T) (*Service, *poolagentauth.Manager)
 		t.Fatalf("create sandbox-b: %v", err)
 	}
 
-	return NewService(appStore, nil, controlPlane, &recordedDelivery{}), agentAuth
+	return NewService(appStore, nil, controlPlane, &recordedDelivery{}, sandbox.EndpointPolicy{}), agentAuth
 }
 
 // TestMintSandboxAgentStatusTokensScopeIsAlwaysStatusRead is the load-bearing
@@ -1256,7 +1257,7 @@ func TestAReportOfANewSandboxEdgeRefusalReconcilesThePool(t *testing.T) {
 	if err := appStore.CreatePool(ctx, &model.Pool{ID: "pool-1", ProjectID: "project-1", State: model.PoolStateActive, PoolManifest: model.PoolManifest{Name: "pool-1", ProviderInstanceID: "provider-1"}}); err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
-	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{})
+	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{}, sandbox.EndpointPolicy{})
 	principal := auth.WithPrincipal(ctx, auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-1"})
 
 	marks := 0

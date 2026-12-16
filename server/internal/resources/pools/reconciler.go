@@ -420,7 +420,9 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	}
 
 	if pool.OutboundAppliedRevision != pool.Outbound.Revision() || len(pool.OutboundProbes) == 0 {
-		if resolved, resolveErr := pool.Outbound.ResolveLocalForwarder(); resolveErr == nil {
+		// The server does not dial a proxy a person set (ADR 26-12-14-049
+		// §5), so that hop stays untested.
+		if resolved, resolveErr := pool.Outbound.ResolveLocalForwarder(); resolveErr == nil && !pool.PersonSetProxy {
 			pool.OutboundStatus.Probes["server"] = pooloutbound.Check(ctx, resolved)
 			if encoded, marshalErr := json.Marshal(pool.OutboundStatus.Probes); marshalErr == nil {
 				pool.OutboundProbes = encoded

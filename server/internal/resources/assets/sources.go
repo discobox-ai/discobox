@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -14,6 +15,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
 	"github.com/discobox-ai/discobox/server/internal/registryauth"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 )
 
 // errNotHere is a source not holding what it was asked for, which sends the
@@ -96,10 +98,21 @@ func importLayout(bundle devimage.Bundle, blobs *imagecache.Layout) error {
 // offered only for a reference the release names; any other — one a project
 // supplied — is read anonymously, since a project's own registry credentials
 // are not the server's to lend.
-type registrySource struct{}
+type registrySource struct {
+	// person is what a reference a person named is fetched over: it dials
+	// only what the server reaches on a person's word.
+	person http.RoundTripper
+}
 
-func (registrySource) options(ctx context.Context, release bool) []remote.Option {
+func (r registrySource) options(ctx context.Context, release, person bool) []remote.Option {
 	options := []remote.Option{remote.WithContext(ctx)}
+	if person {
+		transport := r.person
+		if transport == nil {
+			transport = sandbox.EndpointPolicy{}.Transport()
+		}
+		options = append(options, remote.WithTransport(transport))
+	}
 	if release {
 		return append(options, remote.WithAuthFromKeychain(registryauth.Keychain()))
 	}
@@ -113,13 +126,13 @@ func (r registrySource) fetch(ctx context.Context, p pin, digest string, isManif
 	}
 	at := ref.Context().Digest(digest)
 	if isManifest {
-		descriptor, err := remote.Get(at, r.options(ctx, p.release)...)
+		descriptor, err := remote.Get(at, r.options(ctx, p.release, p.person)...)
 		if err != nil {
 			return fmt.Errorf("fetch %s: %w", at, registryauth.Explain(ref, err))
 		}
 		return blobs.PutBlob(digest, bytes.NewReader(descriptor.Manifest))
 	}
-	layer, err := remote.Layer(at, r.options(ctx, p.release)...)
+	layer, err := remote.Layer(at, r.options(ctx, p.release, p.person)...)
 	if err != nil {
 		return fmt.Errorf("fetch %s: %w", at, registryauth.Explain(ref, err))
 	}
@@ -139,7 +152,7 @@ func (r registrySource) resolve(ctx context.Context, refName string, release boo
 	// The registry's own top-level manifest, an index for a multi-platform
 	// bundle: no platform is chosen, since pools of every platform it lists
 	// read it.
-	descriptor, err := remote.Get(ref, r.options(ctx, release)...)
+	descriptor, err := remote.Get(ref, r.options(ctx, release, false)...)
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", refName, registryauth.Explain(ref, err))
 	}

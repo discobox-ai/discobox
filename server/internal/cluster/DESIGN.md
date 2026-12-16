@@ -27,7 +27,7 @@ flowchart LR
   member whose own lease lapses (a database out longer than a hold) takes it
   again, so it never runs unlisted.
 - **Lease.** A named row: `name`, `member`, `holder` (a token per hold),
-  `expires_at` (not indexed, so a renewal is a heap-only update).
+  `level`, and `expires_at` (not indexed, so a renewal is a heap-only update).
   `TryAcquire` reads the row first and writes nothing for a lease held, so
   servers waiting on a lease only read; one free or expired it takes in one
   statement (an insert whose conflict updates only an expired row).
@@ -43,6 +43,10 @@ flowchart LR
   third of a TTL before another server may take it, and the duty must stop. `Release`
   deletes its own hold only, so another server takes it at once and a late
   release never drops a newer hold.
+- **Level.** A member records on its lease what its build can be relied on
+  for (`model.ServerLevel`). `MembersBelow` lists the live members under a
+  level, which is how a rule that every running server must apply asks
+  whether it may start: people sign in only once no older server is live.
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
   hold one, so they are an earlier run's. For the same reason a hold there
   never lapses: renewals that fail (SQLite's one writer busy) are tried

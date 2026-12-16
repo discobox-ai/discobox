@@ -8,6 +8,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"gorm.io/gorm"
 )
@@ -43,7 +44,7 @@ func TestDeletePoolSucceedsWhenTheEngineRemovesTheRowFirst(t *testing.T) {
 	}
 	disarm := removePoolOnFirstReadAfterIntent(ctx, t, db, appStore, pool)
 
-	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{})
+	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{}, sandbox.EndpointPolicy{})
 	if err := svc.DeletePool(ctx, pool.ProjectID, pool.ID); err != nil {
 		t.Fatalf("delete pool: %v, want success for a delete the engine finished first", err)
 	}

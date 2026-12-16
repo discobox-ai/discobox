@@ -21,11 +21,21 @@ func (a *App) newOIDCIssuerCommand() *cobra.Command {
 	var input api.CreateOIDCIssuerBody
 	var label string
 	var jwksFile string
+	var kind string
 
 	add := &cobra.Command{
 		Use: "add URL", Args: cobra.ExactArgs(1),
-		Short: "Add a trusted workload issuer",
+		Short: "Add a trusted issuer",
+		Long: `Add an issuer whose tokens this server accepts.
+
+A "workload" issuer (the default) is a CI system or another service; its rules
+say which of its tokens may act in which project. A "people" issuer is an
+identity provider people sign in through; it takes no rules, since a project's
+admins grant each person a role (discobox admin project member).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if kind != "" {
+				input.Kind = api.NewOptCreateOIDCIssuerBodyKind(api.CreateOIDCIssuerBodyKind(kind))
+			}
 			input.Label = api.NewOptString(label)
 			input.URL = args[0]
 			if jwksFile != "" {
@@ -48,6 +58,9 @@ func (a *App) newOIDCIssuerCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if impaired, ok := item.Impaired.Get(); ok && impaired != "" {
+				writeWarnings(cmd, []string{impaired})
+			}
 			if a.output == "json" {
 				return writeJSON(cmd.OutOrStdout(), item)
 			}
@@ -59,6 +72,8 @@ func (a *App) newOIDCIssuerCommand() *cobra.Command {
 	add.Flags().StringVar(&input.Audience, "audience", "", "Required audience")
 	add.Flags().StringSliceVar(&input.Algorithms, "algorithm", nil, "Allowed signing algorithms (default RS256,ES256)")
 	add.Flags().StringVar(&jwksFile, "jwks-file", "", "Use a static public JWKS from this file")
+	add.Flags().StringVar(&kind, "kind", "", `Whose tokens they are: "workload" (default) or "people"`)
+	_ = add.RegisterFlagCompletionFunc("kind", cobra.FixedCompletions([]string{"workload", "people"}, cobra.ShellCompDirectiveNoFileComp))
 	_ = add.MarkFlagRequired("audience")
 
 	list := &cobra.Command{
@@ -83,11 +98,19 @@ func (a *App) newOIDCIssuerCommand() *cobra.Command {
 				return writeJSON(cmd.OutOrStdout(), body)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tURL\tAUDIENCE\tLABEL")
+			fmt.Fprintln(tw, "ID\tKIND\tURL\tAUDIENCE\tLABEL")
 			for _, item := range body.Items {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ID, item.URL, item.Audience, item.Label.Or(""))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Kind.Or(api.OIDCIssuerKindWorkload), item.URL, item.Audience, item.Label.Or(""))
 			}
-			return tw.Flush()
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			for _, item := range body.Items {
+				if impaired, ok := item.Impaired.Get(); ok && impaired != "" {
+					writeWarnings(cmd, []string{item.URL + ": " + impaired})
+				}
+			}
+			return nil
 		},
 	}
 	a.addQuietFlag(list)

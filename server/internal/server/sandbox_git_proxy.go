@@ -106,6 +106,13 @@ func sandboxGitProxyHandler(service services.SandboxService, route gitRoute) htt
 			// A workload delivers into its owned sandbox’s namespace. The
 			// target is the limit of its pool-cache authority.
 			headers.Set(sourcecache.CallerHeader, sandboxModel.ID)
+		case auth.PrincipalTypePerson:
+			// A discobox made while its creator was the project's admin
+			// still has a shared cache; below admin they are held to its
+			// namespace there, as a workload is (ADR 26-12-14-049 §2).
+			if principal.Lacks(model.ProjectRoleAdmin) && cacheKey != sourcecache.CreatorKey(cacheKey, principal.UserID) {
+				headers.Set(sourcecache.CallerHeader, sandboxModel.ID)
+			}
 		}
 
 		target, err := sandboxGitProxyTargetURL(lease.BaseURL, sandboxModel.ProjectID, strings.TrimSpace(sandboxModel.PoolID), sandboxModel.ID, kind, repositoryID, suffix)

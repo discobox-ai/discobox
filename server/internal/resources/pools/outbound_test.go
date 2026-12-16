@@ -58,7 +58,7 @@ func TestRedactedCredentialsArePreservedAndExplicitlyRemoved(t *testing.T) {
 	//nolint:gosec // Synthetic fixture verifies proxy credential handling.
 	old := &pooloutbound.Intent{Mode: "explicit", HTTP: "http://user:private@proxy:3128"}
 	input := apigen.PoolProxy{Mode: apigen.NewOptPoolProxyMode(apigen.PoolProxyModeExplicit), HTTP: apigen.NewOptString("http://proxy:3128")}
-	got, err := proxyWrite(input, old)
+	got, err := proxyWrite(input, old, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestRedactedCredentialsArePreservedAndExplicitlyRemoved(t *testing.T) {
 		t.Fatal("redacted round trip cleared credentials")
 	}
 	input.ClearHttpCredentials = apigen.NewOptBool(true)
-	got, err = proxyWrite(input, old)
+	got, err = proxyWrite(input, old, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRedactedCredentialsArePreservedAndExplicitlyRemoved(t *testing.T) {
 		t.Fatal("explicit removal kept credentials")
 	}
 	input.HTTP = apigen.NewOptString("http://new:replacement@proxy:3128")
-	if _, err := proxyWrite(input, old); err == nil {
+	if _, err := proxyWrite(input, old, false); err == nil {
 		t.Fatal("replacement and clear were accepted together")
 	}
 }

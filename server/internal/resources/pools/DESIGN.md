@@ -175,8 +175,9 @@ flowchart LR
   the account's, never a sandbox's. The sandbox's usage only names those
   secrets (`planSecretIds`, the delivered ones), so a reader takes the
   account's newest windows from each. A pool
-  whose `usageRoutes` declaration flips has its sandboxes' proxy policy
-  re-delivered (`MarkPoolProxyPolicyTx`), so their usage routes reach it.
+  whose `usageRoutes` or `destinationRules` declaration flips has its
+  sandboxes' proxy policy re-delivered (`MarkPoolProxyPolicyTx`), so their
+  usage routes and destination rules reach it.
   A state observation's `startedFrom` (§5) is stored in the client-facing
   `SandboxStartedFrom` shape, and one that omits it hands on nothing, so
   the recorded value stands. `ReconcilePool` (a manual reconcile
@@ -620,6 +621,13 @@ Reconciliation owns applied revisions, restart-required and context-specific
 observations; failed configuration apply retries without repairing/replacing a
 running host. VM boot changes retain the previous applied revision until an
 ordinary restart. A configuration change never deletes sandbox/data/cache state.
+
+A person's pool settings cannot reach the server's own network settings
+([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §5). `checkPersonProxy` refuses
+`inherit` and checks an explicit proxy against `sandbox.EndpointPolicy`, and
+`refuseProfiling` refuses profiling. The pool records `PersonSetProxy`, so the
+server does not probe that proxy itself and the pool's proxy checks what it
+sends through it.
 
 ## A broken host is repaired
 

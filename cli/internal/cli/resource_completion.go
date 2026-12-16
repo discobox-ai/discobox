@@ -28,7 +28,7 @@ func (a *App) completeProjects(cmd *cobra.Command, _ []string, toComplete string
 	completions := []string{completionItem(defaultProjectAlias, "default project")}
 	for _, project := range body.GetProjects() {
 		if project.ID != "" {
-			completions = append(completions, completionItem(project.ID, project.Name))
+			completions = append(completions, completionItem(project.ID, terminalSafe(project.Name)))
 		}
 	}
 	return filterCompletions(completions, toComplete), cobra.ShellCompDirectiveNoFileComp
@@ -282,7 +282,9 @@ func completableBoxID(id string) bool {
 func completionItem(value, description string) string {
 	value = strings.TrimSpace(value)
 	description = strings.TrimSpace(description)
-	if value == "" {
+	// The shell types a value back, so one that cannot be shown as it is would
+	// complete to text that names nothing: it is left out.
+	if value == "" || terminalSafe(value) != value {
 		return ""
 	}
 	if description == "" {
@@ -294,7 +296,8 @@ func completionItem(value, description string) string {
 func completionDescription(parts ...string) string {
 	var out []string
 	for _, part := range parts {
-		part = strings.TrimSpace(part)
+		// A name in it was written by whoever named the thing.
+		part = terminalSafe(strings.TrimSpace(part))
 		if part != "" {
 			out = append(out, part)
 		}

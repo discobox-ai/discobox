@@ -366,7 +366,7 @@ func (s *Service) ResolveAssetName(ctx context.Context, poolID, name string) (se
 		}
 		return s.openManifest(ctx, pin{ref: bundle.ref, digest: digest, release: true}, digest)
 	}
-	pins, err := s.harnessPins(ctx, projectID)
+	pins, _, err := s.harnessPins(ctx, projectID)
 	if err != nil {
 		return services.AssetContent{}, err
 	}

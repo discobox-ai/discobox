@@ -473,3 +473,7 @@
   provider that set one alone would either restart a VM for a guest that a
   network path silenced, or have its pools miss the memory warning.
   `TestPoolVMOnServerHostIsTheHostedHereProviders` pins the set.
+- A new provider type says in its definition whether its pools run on the
+  server's machine (`RunsOnServerHost`) and whether they share one account
+  (`SharedAccount`). Why: a person's discobox on a provider that leaves out the
+  first reaches the server's network (ADR 26-12-14-049 §6).

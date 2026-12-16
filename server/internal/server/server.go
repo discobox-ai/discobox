@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
@@ -203,13 +204,13 @@ func Run(ctx context.Context) error {
 	if err := db.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
-	if cfg.AuthRequired && cfg.DiscobotPublicKey == "" && !config.HasIrohEndpoint(cfg.Listen) {
+	if !config.HasIrohEndpoint(cfg.Listen) {
 		issuers, err := store.New(db.Write, db.CurrentRead()).ListOIDCIssuers(ctx)
 		if err != nil {
 			return fmt.Errorf("read OIDC trust: %w", err)
 		}
-		if len(issuers) == 0 {
-			return errors.New("authRequired requires a trusted OIDC issuer, discobotPublicKey or an iroh endpoint in listen")
+		if err := checkTrustWithoutIroh(cfg, issuers); err != nil {
+			return err
 		}
 	}
 	startup.setPhase("analyzing the database")
@@ -603,4 +604,22 @@ func loadConfig() (*config.Config, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	return cfg, nil
+}
+
+// checkTrustWithoutIroh refuses a configuration with no iroh endpoint that
+// would leave its operator, or a person, no way in. The operator connects
+// over iroh once people sign in with tokens, so a people issuer needs one,
+// and is no substitute for one (ADR 26-12-14-049 §1).
+func checkTrustWithoutIroh(cfg *config.Config, issuers []model.OIDCIssuer) error {
+	workloads := 0
+	for i := range issuers {
+		if issuers[i].People() {
+			return errors.New("a people OIDC issuer requires an iroh endpoint in listen")
+		}
+		workloads++
+	}
+	if cfg.AuthRequired && cfg.DiscobotPublicKey == "" && workloads == 0 {
+		return errors.New("authRequired requires a trusted OIDC issuer, discobotPublicKey or an iroh endpoint in listen")
+	}
+	return nil
 }

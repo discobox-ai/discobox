@@ -1,5 +1,8 @@
 # Auth Review Notes
 
+- A new project route adds its row to `PersonRoutes` in the same change. Give it the least role that may see its answer, `ownSandbox` when it reaches into a sandbox, and `OperatorOnly` when it reaches the server's own machine or network.
+- A new check that branches on the principal type, or falls back to the default user, decides the person case too. A case not decided refuses the person.
+- A new field of a sandbox or harness that can carry a secret is added to the redaction in `internal/services`.
 - Keep credential parsing and validation in `internal/auth` authenticators, not in handlers or services.
 - Authenticators should return `ok=false` only when they do not apply to the request; malformed credentials for an applicable route should return an error.
 - Authorizers should return `ok=false` only when they do not apply to the request; denied access for an applicable route should return an error.
@@ -43,6 +46,10 @@
   segment. Check that the escaped segment decodes to `default` before
   replacing it, and preserve the escaped suffix. A separator within that
   segment can otherwise change the authorized route during dispatch.
+- Server work done while answering a person's request calls
+  `model.AsServerWork` before it writes. Why: the store records whatever is
+  written under `model.WithPersonWrite` as a person's choice, and holds it to
+  the public-address and image rules from then on.
 - Do not store pool private keys centrally: a workload's key lives with the workload, and only the issuer keys the control plane signs with live with it (`Credential Flows` in `DESIGN.md`).
 - Prefer short-lived, audience- and scope-bound tokens. Token validation checks expiry, audience and scope, resource ownership, and revocation where applicable.
 - Do not issue a credential nothing verifies. A key or token added without its verifier in the same change is a second trust root that nobody checks.

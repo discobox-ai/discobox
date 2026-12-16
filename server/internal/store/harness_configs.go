@@ -49,7 +49,7 @@ func (s *Store) ListSandboxBundles(ctx context.Context, projectID string) ([]mod
 		return nil, err
 	}
 	query := read.Model(&model.Sandbox{}).
-		Select("id", "bundle", "bundle_digest", "platform_bundle", "platform_bundle_digest", "bundles", "agent_bundle", "agent_bundle_digest").
+		Select("id", "created_by_user_id", "bundle", "bundle_digest", "platform_bundle", "platform_bundle_digest", "bundles", "agent_bundle", "agent_bundle_digest").
 		Where("bundle_digest <> '' OR platform_bundle_digest <> '' OR agent_bundle_digest <> '' OR NOT " + noBundleList)
 	if projectID != "" {
 		query = query.Where("project_id = ?", projectID)
@@ -93,6 +93,10 @@ func (s *Store) CreateHarnessConfig(ctx context.Context, config *model.HarnessCo
 	write, err := s.getWrite(ctx)
 	if err != nil {
 		return err
+	}
+	// A variant's bundle is its parent's, and so is whose it is.
+	if config.ExtendsID == nil {
+		config.PersonSet = config.PersonSet || model.PersonWrite(ctx)
 	}
 	return write.Create(config).Error
 }
@@ -145,7 +149,7 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 	previousRevision := config.Revision
 	err := s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var previous model.HarnessConfig
-		result := tx.Select("name", "slug").Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Find(&previous)
+		result := tx.Select("name", "slug", "bundle").Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Find(&previous)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -157,6 +161,12 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 			if err := lockSandboxReference(tx, &model.HarnessConfig{}, config.ID, "UPDATE", ""); err != nil {
 				return err
 			}
+		}
+		// Whose bundle it reads is whoever last named one (ADR 26-12-14-049
+		// §5). A write that keeps the bundle keeps the record, and a variant
+		// carries its parent's (HarnessConfig.InheritBundle).
+		if config.Bundle != previous.Bundle && config.ExtendsID == nil {
+			config.PersonSet = model.PersonWrite(ctx)
 		}
 		config.Revision++
 		result = tx.Model(&model.HarnessConfig{}).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Select("*").Omit(egressColumn, "Project", "Sandboxes").Updates(config)

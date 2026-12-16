@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/publicaddr"
 )
 
 func TestConfigPaths(t *testing.T) {
@@ -104,7 +106,7 @@ func TestEndpointDial(t *testing.T) {
 	if strings.Join(dialed, ",") != "127.0.0.1:8443,127.0.0.1:18490,boxd.internal:9443,203.0.113.9:443" {
 		t.Fatalf("dialed %v", dialed)
 	}
-	if PublicAddr(netip.MustParseAddr("::ffff:10.0.0.1")) {
+	if publicaddr.Is(netip.MustParseAddr("::ffff:10.0.0.1")) {
 		t.Fatal("a mapped private address is public")
 	}
 }

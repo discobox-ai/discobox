@@ -80,7 +80,7 @@ func (s *Service) InitializeDefaults(ctx context.Context, userID string, options
 	if _, err := s.store.CreateProjectMemberIfNotExists(ctx, &model.ProjectMember{
 		ProjectID: project.ID,
 		UserID:    userID,
-		Role:      "owner",
+		Role:      model.ProjectRoleAdmin,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}); err != nil {

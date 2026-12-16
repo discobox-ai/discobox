@@ -20,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -879,5 +880,32 @@ func TestImportRefusesAnArchiveWithNoPlatformOnAPoolOfAnotherOS(t *testing.T) {
 				t.Fatalf("the tree was uploaded to %q before the refusal", provider.importedPool)
 			}
 		})
+	}
+}
+
+// A member's import takes none of the archive's secret bindings, since only a
+// project_admin gives a discobox secrets (ADR 26-12-14-049 §2).
+func TestAMembersImportLeavesOutSecretBindings(t *testing.T) {
+	ctx, svc, st, _ := transferFixture(t)
+	configuredHarness(t, st, "codex", "Codex")
+	bearerSecret(t, st, "github", "")
+	archive := exportArchive(t, func(m *sandboxexport.Manifest) {
+		m.Sandbox.Secrets = []sandboxexport.SecretBinding{{Env: "GITHUB_TOKEN", Secret: "github"}}
+	}, nil)
+	ctx = auth.WithPrincipal(ctx, auth.Principal{
+		Type: auth.PrincipalTypePerson, UserID: auth.PersonUserID("https://issuer.example", "member"),
+		ProjectRole: model.ProjectRoleMember,
+	})
+
+	result, err := svc.ImportSandbox(ctx, "project-1", bytes.NewReader(archive), services.SandboxImportOptions{})
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	assignments, err := st.ListSandboxSecrets(ctx, "project-1", result.Sandbox.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assignments) != 0 || len(result.Warnings) != 1 {
+		t.Fatalf("assignments = %#v, warnings = %v, want none bound and one warning", assignments, result.Warnings)
 	}
 }

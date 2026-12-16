@@ -90,6 +90,13 @@ type ProviderDefinition struct {
 	// own reading of that machine's memory is the pool's to carry
 	// (Pool.HostMemoryPressure, ADR 26-12-02-595 §2).
 	PoolVMOnServerHost bool `json:"poolVmOnServerHost,omitempty"`
+	// RunsOnServerHost reports that the provider's pools run on the machine
+	// the server runs on, as containers or VMs, so that their network is the
+	// server's (ADR 26-12-14-049 §6).
+	RunsOnServerHost bool `json:"runsOnServerHost,omitempty"`
+	// SharedAccount reports that every pool of the provider is made with one
+	// account, whose machines can control each other (§6).
+	SharedAccount bool `json:"sharedAccount,omitempty"`
 }
 
 // ProviderStatus describes runtime provider availability.

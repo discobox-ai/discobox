@@ -387,6 +387,9 @@ func (s *Service) ImportSandbox(ctx context.Context, projectID string, archive i
 		agent = release.Agent
 	}
 	sb.SetAgentPin(agent)
+	// The archive names its own caches, which the server does not take a
+	// person's word for.
+	ownImportedCaches(ctx, sb)
 	if root := sb.Source.Root(); root != "" {
 		sb.SourceRoot = &root
 	}
@@ -497,6 +500,11 @@ func (s *Service) importHarnessConfig(ctx context.Context, projectID string, har
 // command away — `discobox admin secret create` — and throwing away a
 // transferred workspace to save the user that command is the wrong trade.
 func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb *model.Sandbox, bindings []sandboxexport.SecretBinding) ([]*model.SecretBinding, []string, error) {
+	// A person below project_admin gives a discobox no secret, an archive's
+	// bindings included (ADR 26-12-14-049 §2).
+	if personBelowAdmin(ctx) && len(bindings) > 0 {
+		return nil, []string{"the archive's secret bindings are left out, since only a project_admin gives a discobox secrets; it starts without them"}, nil
+	}
 	if len(bindings) == 0 {
 		return nil, nil, nil
 	}
@@ -563,7 +571,7 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 // importingUserID is who the imported discobox belongs to: the caller, or the
 // server's default user when the request carries no principal.
 func (s *Service) importingUserID(ctx context.Context) string {
-	if userID, err := auth.UserID(ctx); err == nil && strings.TrimSpace(userID) != "" {
+	if userID, err := auth.ActingUserID(ctx); err == nil && strings.TrimSpace(userID) != "" {
 		return userID
 	}
 	return s.defaultUserID

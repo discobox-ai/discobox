@@ -17,6 +17,8 @@ run your process as a software factory. You collect the work through Git.
 - [Running boxes on boxd](boxd.md): set up a boxd provider, and what its key
   can reach.
 - [Console guide](console.md): workflows, navigation and keybindings.
+- [Sharing a server](people.md): sign people in through an identity provider,
+  and give each a role in a project.
 - [Workload identity](workload-identity.md) covers OpenID Connect for CI and other external workloads.
 - [CLI reference](cli.md): generated public commands and flags.
 

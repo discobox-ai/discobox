@@ -778,6 +778,15 @@ func (UnimplementedHandler) GetTrustRequest(ctx context.Context, params GetTrust
 	return r, ht.ErrNotImplemented
 }
 
+// GetWhoAmI implements get-who-am-i operation.
+//
+// Who this server takes the caller to be, with the ID a project admin adds them by.
+//
+// GET /whoami
+func (UnimplementedHandler) GetWhoAmI(ctx context.Context) (r GetWhoAmIRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // ImportSandboxFiles implements import-sandbox-files operation.
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
@@ -948,6 +957,15 @@ func (UnimplementedHandler) ListPools(ctx context.Context, params ListPoolsParam
 //
 // GET /projects/{projectId}/gateways
 func (UnimplementedHandler) ListProjectGateways(ctx context.Context, params ListProjectGatewaysParams) (r ListProjectGatewaysRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ListProjectMembers implements list-project-members operation.
+//
+// List who holds a role in the project.
+//
+// GET /projects/{projectId}/members
+func (UnimplementedHandler) ListProjectMembers(ctx context.Context, params ListProjectMembersParams) (r ListProjectMembersRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1326,6 +1344,15 @@ func (UnimplementedHandler) ReleaseSandbox(ctx context.Context, params ReleaseSa
 	return r, ht.ErrNotImplemented
 }
 
+// RemoveProjectMember implements remove-project-member operation.
+//
+// Remove a person from the project.
+//
+// DELETE /projects/{projectId}/members
+func (UnimplementedHandler) RemoveProjectMember(ctx context.Context, params RemoveProjectMemberParams) (r RemoveProjectMemberRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // RemoveSandboxFile implements remove-sandbox-file operation.
 //
 // Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
@@ -1552,6 +1579,15 @@ func (UnimplementedHandler) SetDefaultPool(ctx context.Context, params SetDefaul
 //
 // PUT /projects/{projectId}/default
 func (UnimplementedHandler) SetDefaultProject(ctx context.Context, params SetDefaultProjectParams) (r SetDefaultProjectRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// SetProjectMember implements set-project-member operation.
+//
+// Give a person a role in the project, or change the one they hold.
+//
+// PUT /projects/{projectId}/members
+func (UnimplementedHandler) SetProjectMember(ctx context.Context, req *SetProjectMemberBody, params SetProjectMemberParams) (r SetProjectMemberRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

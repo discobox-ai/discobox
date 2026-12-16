@@ -33,7 +33,7 @@ type oauthTokenResponse struct {
 // pair against the credential's token endpoint. The refresh token rotates on each
 // use, so the returned value carries the new refresh token; persisting it is the
 // caller's responsibility and must be atomic.
-func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.SecretValue, error) {
+func refreshOAuthToken(ctx context.Context, client *http.Client, val *model.SecretValue) (*model.SecretValue, error) {
 	tokenURL := strings.TrimSpace(val.TokenURL)
 	clientID := strings.TrimSpace(val.ClientID)
 	if tokenURL == "" || clientID == "" {
@@ -87,7 +87,7 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 		WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
 	}))
 
-	resp, err := tokenHTTPClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		err = fmt.Errorf("oauth refresh request: %w", err)
 		if sent.Load() {

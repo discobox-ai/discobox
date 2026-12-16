@@ -523,6 +523,12 @@ type Handler interface {
 	//
 	// GET /projects/{projectId}/trust-requests/{requestId}
 	GetTrustRequest(ctx context.Context, params GetTrustRequestParams) (GetTrustRequestRes, error)
+	// GetWhoAmI implements get-who-am-i operation.
+	//
+	// Who this server takes the caller to be, with the ID a project admin adds them by.
+	//
+	// GET /whoami
+	GetWhoAmI(ctx context.Context) (GetWhoAmIRes, error)
 	// ImportSandboxFiles implements import-sandbox-files operation.
 	//
 	// Merges a restricted copy archive below the selected directory. Completed files remain after a
@@ -640,6 +646,12 @@ type Handler interface {
 	//
 	// GET /projects/{projectId}/gateways
 	ListProjectGateways(ctx context.Context, params ListProjectGatewaysParams) (ListProjectGatewaysRes, error)
+	// ListProjectMembers implements list-project-members operation.
+	//
+	// List who holds a role in the project.
+	//
+	// GET /projects/{projectId}/members
+	ListProjectMembers(ctx context.Context, params ListProjectMembersParams) (ListProjectMembersRes, error)
 	// ListProjectSkillsSources implements list-project-skills-sources operation.
 	//
 	// List the skills repositories every discobox of the project is created with, in order.
@@ -898,6 +910,12 @@ type Handler interface {
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/release
 	ReleaseSandbox(ctx context.Context, params ReleaseSandboxParams) (ReleaseSandboxRes, error)
+	// RemoveProjectMember implements remove-project-member operation.
+	//
+	// Remove a person from the project.
+	//
+	// DELETE /projects/{projectId}/members
+	RemoveProjectMember(ctx context.Context, params RemoveProjectMemberParams) (RemoveProjectMemberRes, error)
 	// RemoveSandboxFile implements remove-sandbox-file operation.
 	//
 	// Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
@@ -1064,6 +1082,12 @@ type Handler interface {
 	//
 	// PUT /projects/{projectId}/default
 	SetDefaultProject(ctx context.Context, params SetDefaultProjectParams) (SetDefaultProjectRes, error)
+	// SetProjectMember implements set-project-member operation.
+	//
+	// Give a person a role in the project, or change the one they hold.
+	//
+	// PUT /projects/{projectId}/members
+	SetProjectMember(ctx context.Context, req *SetProjectMemberBody, params SetProjectMemberParams) (SetProjectMemberRes, error)
 	// SetSandboxFileMetadata implements set-sandbox-file-metadata operation.
 	//
 	// Sets optional ordinary permission bits and access and modification times on an existing pinned

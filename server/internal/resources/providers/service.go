@@ -19,6 +19,7 @@ import (
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/resources/pools"
 	sandboxesvc "github.com/discobox-ai/discobox/server/internal/resources/sandboxes"
@@ -190,6 +191,66 @@ func (s *Service) CreateSandboxProviderInstance(ctx context.Context, projectID s
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
 	provider := &model.SandboxProviderInstance{ProjectID: projectID, Type: input.Type, Name: input.Name, Config: model.RawJSON(plain)}
+	var warnings []string
+	if marked, ok := input.DefaultForNewProjects.Get(); ok && marked {
+		if warnings, err = s.markDefault(ctx, provider, marked); err != nil {
+			return nil, err
+		}
+	}
+	created, err := s.create(ctx, provider, sealed)
+	if err != nil {
+		return nil, err
+	}
+	created.Warnings = warnings
+	return created, nil
+}
+
+// CopyDefaultProviderInstance gives a project a copy of an instance the
+// operator marked default (ADR 26-12-14-049 §6). The config is the operator's,
+// already held to the endpoint policy, so it is carried as it is stored.
+func (s *Service) CopyDefaultProviderInstance(ctx context.Context, source model.SandboxProviderInstance, projectID string) (*model.SandboxProviderInstance, error) {
+	if !s.HasSandboxProviderType(source.Type) {
+		return nil, fmt.Errorf("this server has no %q provider", source.Type)
+	}
+	sealed, err := s.store.OpenSandboxProviderSecrets(ctx, &source)
+	if err != nil {
+		return nil, err
+	}
+	provider := &model.SandboxProviderInstance{
+		ProjectID:        projectID,
+		Type:             source.Type,
+		Name:             source.Name,
+		Config:           source.Config,
+		CarriedEndpoints: slices.Clone(source.CarriedEndpoints),
+		CopiedDefault:    true,
+	}
+	return s.create(ctx, provider, sealed)
+}
+
+// markDefault sets whether each project a person creates gets a copy of
+// provider, which is the operator's to say, and returns what marking it
+// trusts people with.
+func (s *Service) markDefault(ctx context.Context, provider *model.SandboxProviderInstance, marked bool) ([]string, error) {
+	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type != auth.PrincipalTypeUser || principal.Asserted() {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "only the operator marks a provider as a default for new projects")
+	}
+	provider.DefaultForNewProjects = marked
+	if !marked {
+		return nil, nil
+	}
+	if s.sandboxes.SandboxProviderManager().RunsOnServerHost(provider.Type) {
+		return []string{"every person who can sign in gets this provider, and someone who breaks out of one of its sandboxes reaches the machine this server runs on"}, nil
+	}
+	if definition, _ := s.sandboxes.SandboxProviderManager().GetProviderDefinition(provider.Type); definition.SharedAccount {
+		return []string{"every copy of this provider uses one account, whose machines can control each other: someone who breaks out of a sandbox onto one could reach other people's projects"}, nil
+	}
+	return nil, nil
+}
+
+// create writes provider and resolves it.
+func (s *Service) create(ctx context.Context, provider *model.SandboxProviderInstance, sealed map[string]json.RawMessage) (*model.SandboxProviderInstance, error) {
+	projectID := provider.ProjectID
+	manager := s.sandboxes.SandboxProviderManager()
 	if err := store.SetSandboxProviderSecrets(provider, sealed); err != nil {
 		return nil, err
 	}
@@ -330,6 +391,7 @@ func clearsSecretField(value json.RawMessage) bool {
 }
 
 func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, providerID string, input services.UpdateSandboxProviderInstanceBody) (*model.SandboxProviderInstance, error) {
+	var warnings []string
 	// The row is read locked and written back whole in one transaction: the
 	// sealed fields an update keeps are read from it, and a read on the root
 	// store, which may be a lagging replica, or an unlocked read beside a
@@ -350,6 +412,11 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 		}
 		if disabled, ok := input.Disabled.Get(); ok {
 			provider.Disabled = disabled
+		}
+		if marked, ok := input.DefaultForNewProjects.Get(); ok {
+			if warnings, err = s.markDefault(ctx, provider, marked); err != nil {
+				return err
+			}
 		}
 		if err := tx.UpdateSandboxProviderInstance(ctx, provider); err != nil {
 			return err
@@ -373,7 +440,12 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 	if err != nil {
 		return nil, err
 	}
-	return s.getWithSecretFields(ctx, projectID, providerID)
+	updated, err := s.getWithSecretFields(ctx, projectID, providerID)
+	if err != nil {
+		return nil, err
+	}
+	updated.Warnings = warnings
+	return updated, nil
 }
 
 // updateConfig replaces provider's config with config, keeping each secret

@@ -150,6 +150,7 @@ func (s *Store) SentinelFormat(ctx context.Context, secret *model.Secret) string
 }
 
 func (s *Store) CreateSecret(ctx context.Context, secret *model.Secret) error {
+	secret.PersonSet = secret.PersonSet || model.PersonWrite(ctx)
 	// A new secret's value is written now, whichever writer made it — the
 	// secrets service, harness save-back, an anonymous inline value.
 	if secret.ValueUpdatedAt == nil {
@@ -296,6 +297,9 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 	if err != nil {
 		return err
 	}
+	if secret.PersonSet, err = s.tokenURLSetByPerson(ctx, stored, secret, replacedValue); err != nil {
+		return err
+	}
 	// A replaced value is a new value, and its lifetime starts now
 	// (ADR 26-09-25-122 §1). A writer that stamped it already — with the
 	// expiry the value carries — keeps its stamp; every other writer gets one
@@ -362,6 +366,31 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 	}
 	*secret = *sealed
 	return nil
+}
+
+// tokenURLSetByPerson is the PersonSet a write of secret over stored records:
+// whether a person set where the value renews (ADR 26-12-14-049 §5). A write
+// that keeps the value keeps the record. One by anybody else that replaces it
+// is theirs, and a person's is a person's only when it moves the token URL.
+func (s *Store) tokenURLSetByPerson(ctx context.Context, stored, secret *model.Secret, replaced bool) (bool, error) {
+	if !replaced {
+		return stored.PersonSet, nil
+	}
+	if !model.PersonWrite(ctx) {
+		return false, nil
+	}
+	before, err := s.OpenSecretValue(ctx, stored)
+	if err != nil {
+		return false, err
+	}
+	after, err := s.OpenSecretValue(ctx, secret)
+	if err != nil {
+		return false, err
+	}
+	if before != nil && after != nil && before.TokenURL == after.TokenURL {
+		return stored.PersonSet, nil
+	}
+	return true, nil
 }
 
 // stampedSince reports whether the writer stamped the value's write time

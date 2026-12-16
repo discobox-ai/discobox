@@ -9,6 +9,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -47,7 +48,7 @@ func TestUpdatePoolCutsAFailureBackoff(t *testing.T) {
 		t.Fatalf("seed failing row: %v", err)
 	}
 
-	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{})
+	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{}, sandbox.EndpointPolicy{})
 	if _, err := svc.UpdatePool(ctx, "project-1", "pool-1", services.UpdatePoolBody{
 		DisableAgentEndpointTls: serverapi.NewOptBool(true),
 	}); err != nil {

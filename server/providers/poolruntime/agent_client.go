@@ -80,6 +80,10 @@ type poolAgentClient struct {
 	// (model.Pool.UsageRoutes, ADR 26-12-01-953 §3): any other is sent none,
 	// since its decoder refuses a field it does not know, and counts nothing.
 	takesUsage bool
+	// takesDestinations is whether it declared it takes a limit on the
+	// addresses its proxy connects to (model.Pool.DestinationRules). A
+	// sandbox that must be held to one is not placed where it does not.
+	takesDestinations bool
 }
 
 // sentinelShape is what of a sentinel's grants a pool's agent declared it
@@ -108,7 +112,7 @@ func sentinelShapeOf(pool *model.Pool) sentinelShape {
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts, takesUsage: pool.UsageRoutes}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts, takesUsage: pool.UsageRoutes, takesDestinations: pool.DestinationRules}
 }
 
 type poolAgentTokenIssuer interface {
@@ -122,6 +126,9 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
+	if opts.Destinations.PublicOnly && !p.takesDestinations {
+		return nil, state, errDestinationsNotTaken
+	}
 	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata, p.takesUsage)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
@@ -599,6 +606,9 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
+	if opts.Destinations != nil && opts.Destinations.PublicOnly && !p.takesDestinations {
+		return nil, state, errDestinationsNotTaken
+	}
 	req := p.updateRequest(opts)
 	poolSandbox, err := client.PoolUpdateSandbox(ctx, req, poolclient.PoolUpdateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
 	if err != nil {
@@ -628,6 +638,9 @@ func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimode
 	}
 	if opts.Gateways != nil {
 		req.Gateways = poolclient.NewOptNilGatewayArray(poolGateways(opts.Gateways))
+	}
+	if opts.Destinations != nil && p.takesDestinations {
+		req.Destinations = poolclient.NewOptDestinations(poolDestinations(*opts.Destinations))
 	}
 	if opts.UsageRoutes != nil && p.takesUsage {
 		req.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
@@ -1160,6 +1173,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	}
 	out.Egress = poolclient.NewOptEgressPolicy(poolEgressPolicy(opts.Egress))
 	out.ProvisionEgress = poolclient.NewOptEgressPolicy(poolEgressPolicy(opts.ProvisionEgress))
+	if opts.Destinations.PublicOnly {
+		out.Destinations = poolclient.NewOptDestinations(poolDestinations(opts.Destinations))
+	}
 	if len(opts.Gateways) > 0 {
 		out.Gateways = poolclient.NewOptNilGatewayArray(poolGateways(opts.Gateways))
 	}
@@ -1722,6 +1738,18 @@ func poolSentinelWebSocket(block *secretroute.WebSocket) poolclient.SentinelRout
 		out.Places = append(out.Places, next)
 	}
 	return out
+}
+
+// errDestinationsNotTaken refuses a delivery that would leave a sandbox able
+// to reach addresses it must not: the pool's agent is older than the rule.
+var errDestinationsNotTaken = errors.New("this pool's agent cannot limit the addresses its discoboxes reach, which this project requires; the pool needs the server's current agent")
+
+func poolDestinations(rule egress.Destinations) poolclient.Destinations {
+	return poolclient.Destinations{
+		PublicOnly:    poolclient.NewOptBool(rule.PublicOnly),
+		Allowed:       slices.Clone(rule.Allowed),
+		CheckUpstream: poolclient.NewOptBool(rule.CheckUpstream),
+	}
 }
 
 // poolUsageRoutes is the pool's shape of a sandbox's usage routes; never nil,

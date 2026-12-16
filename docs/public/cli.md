@@ -2360,7 +2360,12 @@ discobox admin oidc issuer [flags]
 ## discobox admin oidc issuer add
 
 ~~~~text
-Add a trusted workload issuer
+Add an issuer whose tokens this server accepts.
+
+A "workload" issuer (the default) is a CI system or another service; its rules
+say which of its tokens may act in which project. A "people" issuer is an
+identity provider people sign in through; it takes no rules, since a project's
+admins grant each person a role (discobox admin project member).
 ~~~~
 
 ```text
@@ -2375,6 +2380,7 @@ discobox admin oidc issuer add URL [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for add Value when passed without an argument: true. |
 | --jwks-file | string |  | Use a static public JWKS from this file |
+| --kind | string |  | Whose tokens they are: "workload" (default) or "people" |
 | --label | string |  | Optional label |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
@@ -3430,6 +3436,109 @@ Aliases: list.
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
+## discobox admin project member
+
+~~~~text
+Manage who may use a project.
+
+project_view sees the project and changes nothing. project_member also creates
+discoboxes and works in its own. project_admin also changes the project,
+including who may use it.
+
+A project_member is trusted with the whole project: what its discobox runs can
+reach what any discobox of the project can.
+
+A person is named by their user ID, which they read with
+"discobox admin whoami".
+~~~~
+
+```text
+discobox admin project member [flags]
+```
+
+Aliases: members.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for member Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin project member ls
+
+~~~~text
+List a project's members
+~~~~
+
+```text
+discobox admin project member ls PROJECT [flags]
+```
+
+Aliases: list.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for ls Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --quiet, -q | bool | false | Only display resource IDs Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin project member rm
+
+~~~~text
+Remove a member.
+
+They lose the project at once, and their discoboxes stop being given its
+secrets. Those discoboxes keep running: archive them with "discobox rm".
+~~~~
+
+```text
+discobox admin project member rm PROJECT USER_ID [flags]
+```
+
+Aliases: remove, delete.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for rm Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin project member set
+
+~~~~text
+Add a member, or change their role
+~~~~
+
+```text
+discobox admin project member set PROJECT USER_ID --role ROLE [flags]
+```
+
+Aliases: add.
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for set Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --role | string |  | Role: project_view, project_member, or project_admin |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
 ## discobox admin project rm
 
 ~~~~text
@@ -3755,6 +3864,7 @@ discobox admin provider update PROVIDER [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --config | string |  | Provider config JSON or @path |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --default-for-new-projects | bool | false | Copy this provider instance into every project a person creates (the server's operator only) Value when passed without an argument: true. |
 | --disabled | bool | false | Close the provider instance to new pools; its existing pools keep running until deleted Value when passed without an argument: true. |
 | --help | bool | false | Show update help; use --help=PROVIDER for provider-specific flags Value when passed without an argument: true. |
 | --name | string |  | Provider instance name |
@@ -4971,6 +5081,27 @@ discobox admin uninstall [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for uninstall Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin whoami
+
+~~~~text
+Show who the server takes you to be
+~~~~
+
+```text
+discobox admin whoami [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for whoami Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |

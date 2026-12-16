@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path"
 	"slices"
@@ -18,9 +19,12 @@ import (
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/registryauth"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -62,6 +66,9 @@ type defaultImageInspector struct {
 	// whiteout, by digest, so each is read once rather than on every seed.
 	// Nil reads every time.
 	verified *verifiedBundles
+	// person is what a bundle a person named is fetched over: it dials only
+	// what the server reaches on a person's word.
+	person http.RoundTripper
 }
 
 // verifiedBundles remembers successful whiteout checks in memory and in the
@@ -109,8 +116,14 @@ func (d defaultImageInspector) InspectBundle(ctx context.Context, bundleRef stri
 	// A locally present bundle is authoritative once found: its metadata is
 	// what was built here, and an error reading it is surfaced rather than
 	// masked by a doomed registry fetch of the same (often :local) reference.
-	if local, found, err := inspectLocalBundle(ctx, bundleRef, admit, d.verified); found {
-		return local, err
+	// A bundle a person named is read from neither the server's own daemon
+	// nor with its registry logins (ADR 26-12-14-049 §5): both are the
+	// operator's.
+	person := model.PersonWrite(ctx)
+	if !person {
+		if local, found, err := inspectLocalBundle(ctx, bundleRef, admit, d.verified); found {
+			return local, err
+		}
 	}
 	ref, err := name.ParseReference(bundleRef)
 	if err != nil {
@@ -121,10 +134,20 @@ func (d defaultImageInspector) InspectBundle(ctx context.Context, bundleRef stri
 	// header, which go-containerregistry rejects. The platform is always
 	// named: go-containerregistry answers linux/amd64 when nothing says
 	// otherwise.
-	descriptor, err := remote.Get(ref,
+	options := []remote.Option{
 		remote.WithContext(ctx),
-		remote.WithAuthFromKeychain(registryauth.Keychain()),
-		remote.WithPlatform(v1.Platform{OS: platform.Pool().OS, Architecture: platform.Pool().Arch}))
+		remote.WithPlatform(v1.Platform{OS: platform.Pool().OS, Architecture: platform.Pool().Arch}),
+	}
+	if person {
+		transport := d.person
+		if transport == nil {
+			transport = sandbox.EndpointPolicy{}.Transport()
+		}
+		options = append(options, remote.WithAuth(authn.Anonymous), remote.WithTransport(transport))
+	} else {
+		options = append(options, remote.WithAuthFromKeychain(registryauth.Keychain()))
+	}
+	descriptor, err := remote.Get(ref, options...)
 	if err != nil {
 		return bundleInspection{}, fmt.Errorf("inspect bundle %q: %w", bundleRef, registryauth.Explain(ref, err))
 	}

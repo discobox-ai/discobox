@@ -18,6 +18,9 @@ type pin struct {
 	ref     string
 	digest  string
 	release bool
+	// person is whether a person named the reference, which limits where it
+	// is fetched from.
+	person bool
 }
 
 func (p pin) name() string { return model.BundleName(p.ref) }
@@ -45,7 +48,7 @@ func (s *Service) scope(ctx context.Context, poolID string) (pins []pin, release
 			pins = append(pins, pin{ref: bundle.ref, digest: digest, release: true})
 		}
 	}
-	harnesses, err := s.harnessPins(ctx, projectID)
+	harnesses, named, err := s.harnessPins(ctx, projectID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -62,6 +65,10 @@ func (s *Service) scope(ctx context.Context, poolID string) (pins []pin, release
 				continue
 			}
 			p.release = s.release[p.ref]
+			// A sandbox keeps its pin after its harness config moves off it, and
+			// then only its creator says whose word the reference is.
+			personNamed, configured := named[p.ref]
+			p.person = !p.release && (personNamed || (!configured && model.IsPersonID(sb.CreatedByUserID)))
 			pins = append(pins, p)
 		}
 	}
@@ -71,21 +78,26 @@ func (s *Service) scope(ctx context.Context, poolID string) (pins []pin, release
 // harnessPins is the bundle each harness config of a project is pinned to. A
 // pin whose digest is no content digest — a build-mode development image,
 // which is its own reference until a pool's daemon builds it — has no content
-// here, and is left out.
-func (s *Service) harnessPins(ctx context.Context, projectID string) ([]pin, error) {
+// here, and is left out. named is each reference a config of the project has,
+// and whether a person named it.
+func (s *Service) harnessPins(ctx context.Context, projectID string) (pins []pin, named map[string]bool, err error) {
 	configs, err := s.store.ListHarnessConfigs(ctx, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("list harness configs: %w", err)
+		return nil, nil, fmt.Errorf("list harness configs: %w", err)
 	}
-	var pins []pin
+	named = map[string]bool{}
 	for _, config := range configs {
 		ref := strings.TrimSpace(config.Bundle)
-		if ref == "" || !imagecache.IsDigest(config.BundleDigest) {
+		if ref == "" {
 			continue
 		}
-		pins = append(pins, pin{ref: ref, digest: config.BundleDigest, release: s.release[ref]})
+		named[ref] = named[ref] || config.PersonSet
+		if !imagecache.IsDigest(config.BundleDigest) {
+			continue
+		}
+		pins = append(pins, pin{ref: ref, digest: config.BundleDigest, release: s.release[ref], person: !s.release[ref] && config.PersonSet})
 	}
-	return pins, nil
+	return pins, named, nil
 }
 
 // manifest reads digest, a manifest of p, fetching it into the store when it

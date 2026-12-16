@@ -156,9 +156,15 @@ var errValueReplaced = errors.New("secret value replaced since it was refused")
 // refresh token, to whatever the Location names — another host, or plain
 // http — past every check made on the URL the secret holds. A token endpoint
 // that redirects is answered as the error it is.
-var tokenHTTPClient = &http.Client{
-	Timeout:       tokenRenewTimeout,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+var tokenHTTPClient = newTokenHTTPClient(nil)
+
+// newTokenHTTPClient is that client over transport; nil is the default one.
+func newTokenHTTPClient(transport http.RoundTripper) *http.Client {
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       tokenRenewTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // refusedStatus reports whether a token endpoint's answer is a verdict on the
@@ -414,7 +420,13 @@ func (s *Service) renewLocked(caller context.Context, projectID, secretID string
 
 	attempt := renewalAttempt{secret: *secret, val: val, ask: ask, started: time.Now()}
 	refreshCtx, cancelRefresh := context.WithTimeout(ctx, tokenRenewTimeout)
-	renewed, err := refreshOAuthToken(refreshCtx, val)
+	// A token address a person set is dialed only as far as the server
+	// reaches on a person's word (ADR 26-12-14-049 §5).
+	client := tokenHTTPClient
+	if secret.PersonSet {
+		client = s.personTokens
+	}
+	renewed, err := refreshOAuthToken(refreshCtx, client, val)
 	cancelRefresh()
 	attempt.took = time.Since(attempt.started)
 	if err != nil {

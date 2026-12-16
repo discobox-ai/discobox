@@ -80,14 +80,17 @@ func authorizeSandboxManagement(ctx context.Context, db *store.Store, projectID,
 		_, err := (auth.SandboxRoleAuthorizer{Store: db}).AuthorizeChild(ctx, principal, sandboxID, write, "manage sandbox runtime intent")
 		return err
 	}
-	if principal.Type != auth.PrincipalTypeUser || principal.UserID == "" {
+	if !principal.Person() {
 		return apperrors.NewStatusError(http.StatusForbidden, "user or lead access required")
 	}
 	box, err := db.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary())
 	if err != nil {
 		return apperrors.NotFound(err, "sandbox not found")
 	}
-	if box.CreatedByUserID != principal.UserID {
+	// A person who is the project's admin manages everyone's (ADR
+	// 26-12-14-049 §2).
+	adminPerson := principal.Type == auth.PrincipalTypePerson && !principal.Lacks(model.ProjectRoleAdmin)
+	if box.CreatedByUserID != principal.UserID && !adminPerson {
 		return apperrors.NewStatusError(http.StatusForbidden, "sandbox owner access required")
 	}
 	return nil

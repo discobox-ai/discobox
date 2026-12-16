@@ -49,7 +49,7 @@ func (s *Service) GetAPIAccessRequest(ctx context.Context, projectID, requestID 
 // ApproveAPIAccessRequest answers a request yes. Only a person may.
 func (s *Service) ApproveAPIAccessRequest(ctx context.Context, projectID, requestID string) (*model.APIAccessRequest, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.Type != auth.PrincipalTypeUser {
+	if !ok || !principal.Person() || principal.Lacks(model.ProjectRoleAdmin) {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer API access requests")
 	}
 	var result *model.APIAccessRequest
@@ -68,7 +68,7 @@ func (s *Service) ApproveAPIAccessRequest(ctx context.Context, projectID, reques
 // box that asked, if any (ADR 26-12-04-993). Only a person may.
 func (s *Service) DenyAPIAccessRequest(ctx context.Context, projectID, requestID, message string) (*model.APIAccessRequest, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.Type != auth.PrincipalTypeUser {
+	if !ok || !principal.Person() || principal.Lacks(model.ProjectRoleAdmin) {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer API access requests")
 	}
 	message, err := services.DenialMessage(message)

@@ -114,7 +114,7 @@ type Config struct {
 
 	// discobot, the team-facing control plane in front of this server (ADR
 	// 26-10-07-005).
-	AuthRequired      bool   `yaml:"authRequired" env:"DISCOBOX_AUTH_REQUIRED" doc:"Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: a discobot assertion, an enrolled iroh peer, an OIDC workload bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted OIDC issuer, discobotPublicKey, or an iroh endpoint in listen. A workload bearer reaches its fixed project role."`
+	AuthRequired      bool   `yaml:"authRequired" env:"DISCOBOX_AUTH_REQUIRED" doc:"Never serve the default user, who holds every scope, on any listener. Every request must then authenticate: a discobot assertion, an enrolled iroh peer, an OIDC workload or person bearer, or a pool agent's or sandbox's own credential. CLI requests over local IPC or HTTP require a bearer or other accepted credential. SSH is reachable only over iroh. Health, the API spec, and docs still answer. An enrolled iroh peer authenticates as the operator's own client, so the CLI still reaches the server over iroh. Requires a trusted workload issuer, discobotPublicKey, or an iroh endpoint in listen. A workload bearer reaches its fixed project role, and a person reaches the projects they hold a role in. A people issuer requires this setting and an iroh endpoint."`
 	DiscobotPublicKey string `yaml:"discobotPublicKey" env:"DISCOBOX_DISCOBOT_PUBLIC_KEY" doc:"Base64 of discobot's Ed25519 public key. When set, a request carrying a discobot assertion acts as the person it names, in the project it names; discobox keeps no users of its own. Unset, every assertion is refused." example:"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="`
 
 	// Reconcile engine settings.
@@ -162,10 +162,11 @@ type Config struct {
 
 	// ProviderEndpoints are the endpoints, private ones included, that a
 	// provider's Privileged fields may name beyond public https hosts (ADR
-	// 26-11-11-080 §3): a private boxd cluster, say. Any project member may
-	// write a provider, and the server dials these from its own network
-	// with the provider's key, so nothing else that is not public is.
-	ProviderEndpoints []string `yaml:"providerEndpoints" env:"DISCOBOX_PROVIDER_ENDPOINTS" doc:"Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. The environment variable takes a comma-separated list." example:"[boxd.internal.example.com, 10.0.0.5:9443]"`
+	// 26-11-11-080 §3): a private boxd cluster, say. The server dials these
+	// from its own network with the provider's key, so nothing else that is
+	// not public is. It is also the allow list for the private addresses a
+	// person's settings and discoboxes may reach (ADR 26-12-14-049 §§5, 6).
+	ProviderEndpoints []string `yaml:"providerEndpoints" env:"DISCOBOX_PROVIDER_ENDPOINTS" doc:"Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. The environment variable takes a comma-separated list." example:"[boxd.internal.example.com, 10.0.0.5:9443]"`
 
 	// RetiredDockerPoolImage is server.yaml's dockerPoolImage, which named the
 	// pool-agent image a Docker pool's container ran. A pool's container runs

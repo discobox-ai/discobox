@@ -451,7 +451,7 @@ func (d *apiDataSource) Secrets(ctx context.Context, server string) ([]tui.Secre
 	for _, s := range secrets {
 		row := tui.Secret{
 			ID:       s.ID,
-			Name:     s.Name,
+			Name:     terminalSafe(s.Name),
 			Type:     string(s.Type),
 			MaxTTL:   time.Duration(s.MaxBindingTTLSeconds) * time.Second,
 			AllowRaw: s.AllowRaw.Or(false),
@@ -652,7 +652,7 @@ func (d *apiDataSource) HeldGrants(ctx context.Context, server, sandboxID, envVa
 		grant := tui.HeldGrant{
 			BindingID:  bound.BindingId,
 			SecretID:   bound.SecretId,
-			SecretName: bound.SecretName.Or(""),
+			SecretName: terminalSafe(bound.SecretName.Or("")),
 			Adds:       bound.Adds.Or(false),
 			From:       string(bound.From),
 			Routes:     tuiRoutes(grantRoutes(bound)),

@@ -266,6 +266,7 @@ discobox's own egress level.
 			for _, secret := range body.Config.Value.Secrets {
 				fmt.Fprintln(cmd.ErrOrStderr(), terminalSafe(sandboxcreate.InlineSecretLine(secret)))
 			}
+			writeWarnings(cmd, sandbox.Warnings)
 			if opts.wait {
 				sandbox, err = a.waitForSandbox(cmd, client, projectID, sandbox.ID, opts.waitTimeout)
 				if err != nil {

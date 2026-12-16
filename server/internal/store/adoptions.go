@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -71,6 +72,27 @@ func checkAdoptionTx(tx *gorm.DB, projectID, requesterID, childID string, lockRo
 			return nil, err
 		}
 		parent = ancestor.ParentSandboxID
+	}
+	// Adoption cannot move a sandbox under a member (ADR 26-12-14-049 §3):
+	// what leads a sandbox reaches its terminal, files and ports, and so any
+	// value it holds. A requester led by, or itself, a discobox of a person
+	// who is not an admin takes only a subtree made wholly by such people.
+	below, err := belowAdmin(tx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	chain, err := leadChain(tx, requester)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(chain, func(s model.Sandbox) bool { return below(s.CreatedByUserID) }) {
+		creators, err := subtreeCreators(tx, child)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(creators, func(creator string) bool { return !below(creator) }) {
+			return nil, apperrors.NewStatusError(http.StatusForbidden, "a discobox led by a project member's may adopt only discoboxes made by project members, the ones it leads included")
+		}
 	}
 	return child, nil
 }

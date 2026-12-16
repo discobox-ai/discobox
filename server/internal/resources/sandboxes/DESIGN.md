@@ -159,6 +159,12 @@ flowchart LR
 - Provider runtime operations belong in reconciliation or in an explicit
   instruction, never in handlers or raw stores.
 
+A person below `project_admin` cannot give a sandbox more access, even their
+own ([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §2).
+`person.go` refuses secrets, bindings, discobox API access, egress, and
+passthrough in a create or update, and import drops bindings with a warning.
+Their sources get a cache key of their own (`sourcecache.CreatorKey`).
+
 ## Power is not orchestrated
 
 `start`, `stop`, and `restart` are instructions forwarded to the pool agent
@@ -1186,6 +1192,14 @@ one a discobox created (`CreatedBySandboxID`), restricted or not
   would otherwise put the old level back.
 - **Not in the manifest.** The manifest's fingerprint rebuilds the container,
   and a policy change must not.
+
+The policy also carries the addresses the sandbox may reach (`destinations.go`,
+[ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §6). It is public addresses and the operator's
+`providerEndpoints` only, when the pool's provider runs on the server's machine
+(`ProviderManager.RunsOnServerHost`) and either the provider is a copied default
+or a person holds a role in the project. A pool agent that does not declare
+`destinationRules` is not given such a sandbox: its create or update is refused
+(`errDestinationsNotTaken`).
 
 ## Box size
 

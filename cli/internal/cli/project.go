@@ -31,6 +31,7 @@ func (a *App) newProjectCommand() *cobra.Command {
 	cmd.AddCommand(a.newProjectUpdateCommand())
 	cmd.AddCommand(a.newProjectSetDefaultCommand())
 	cmd.AddCommand(a.newProjectDeleteCommand())
+	cmd.AddCommand(a.newProjectMemberCommand())
 	return cmd
 }
 
@@ -111,6 +112,7 @@ provider instance in its own project.`, Args: cobra.ExactArgs(1), RunE: func(cmd
 		if err != nil {
 			return err
 		}
+		writeWarnings(cmd, project.Warnings)
 		return a.writeProject(cmd, project)
 	}}
 	cmd.Flags().StringVar(&opts.from, "from", "", "Project to copy configuration from")

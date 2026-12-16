@@ -162,7 +162,9 @@ func RefreshCommandDigest(command []string) string {
 // a vault path or carry a credential of its own; it is a person's client's to
 // run, and no discobox's to see.
 func withholdRenewalFromSandbox(ctx context.Context, sec *model.Secret) {
-	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Type == auth.PrincipalTypeSandbox {
+	// A person below project_admin reads no secret value either, and cannot
+	// run the renewal (ADR 26-12-14-049 §2).
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && (principal.Type == auth.PrincipalTypeSandbox || principal.Lacks(model.ProjectRoleAdmin)) {
 		sec.RefreshCommand = nil
 	}
 }

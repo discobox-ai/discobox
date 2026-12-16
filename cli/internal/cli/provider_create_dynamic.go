@@ -32,9 +32,14 @@ type dynamicProviderUpdateOptions struct {
 	Config     string
 	Secrets    []string
 	Disabled   bool
-	Stdin      io.Reader
-	Flags      *pflag.FlagSet
+	// DefaultForNewProjects copies the provider into each project a person
+	// creates.
+	DefaultForNewProjects bool
+	Stdin                 io.Reader
+	Flags                 *pflag.FlagSet
 }
+
+const defaultForNewProjectsUsage = "Copy this provider instance into every project a person creates (the server's operator only)"
 
 // secretFlagUsage describes --secret, the one way a secret field's value is
 // given: from a file or stdin, never on the command line, where ps shows it
@@ -193,6 +198,7 @@ func (a *App) runProviderUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	writeWarnings(cmd, updated.Warnings)
 	return a.writeProvider(cmd, updated)
 }
 
@@ -376,6 +382,7 @@ func providerUpdateFlagSet(cmd *cobra.Command, provider apimodel.SandboxProvider
 	flags.StringVar(&opts.Name, "name", "", "Provider instance name")
 	flags.StringVar(&opts.Config, "config", "", "Provider config JSON or @path; cannot be combined with provider-specific flags")
 	flags.BoolVar(&opts.Disabled, "disabled", false, "Close the provider instance to new pools; its existing pools keep running until deleted")
+	flags.BoolVar(&opts.DefaultForNewProjects, "default-for-new-projects", false, defaultForNewProjectsUsage)
 	flags.StringArrayVar(&opts.Secrets, "secret", nil, secretFlagUsage)
 	for _, field := range sortedProviderConfigFields(provider) {
 		flagName := providerFieldFlagName(field.Key)
@@ -561,6 +568,9 @@ func dynamicProviderUpdateBody(opts dynamicProviderUpdateOptions, provider apimo
 	}
 	if opts.Flags.Changed("name") {
 		body.SetName(apiclientgen.NewOptString(opts.Name))
+	}
+	if opts.Flags.Changed("default-for-new-projects") {
+		body.SetDefaultForNewProjects(apiclientgen.NewOptBool(opts.DefaultForNewProjects))
 	}
 	if opts.Flags.Changed("disabled") {
 		body.SetDisabled(apiclientgen.NewOptBool(opts.Disabled))

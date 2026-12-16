@@ -33,7 +33,7 @@ func captureDefinitionConflict() error {
 // captureRequest never includes the agent's error body in an error: capture is
 // a credential-bearing transport and even a malformed response is private.
 func (s *Service) captureRequest(ctx context.Context, projectID, sandboxID, method, suffix string, input, output any) error {
-	if _, err := auth.UserID(ctx); err != nil {
+	if principal, _ := auth.PrincipalFromContext(ctx); !principal.Person() {
 		return apperrors.NewStatusError(http.StatusForbidden, "authenticated user is required")
 	}
 	if s.sandboxes == nil {
@@ -343,8 +343,9 @@ func (s *Service) ReconsiderSandboxHarnessConfigChanges(ctx context.Context, p, 
 	return out, err
 }
 func (s *Service) SaveSandboxHarnessConfigChanges(ctx context.Context, p, b string, r harnesscapture.CandidateRequest) (harnesscapture.SaveResult, error) {
-	if _, err := auth.UserID(ctx); err != nil {
-		return harnesscapture.SaveResult{}, apperrors.NewStatusError(http.StatusForbidden, "authenticated user is required")
+	// Saving changes the project's harness.
+	if principal, _ := auth.PrincipalFromContext(ctx); !principal.Person() || principal.Lacks(model.ProjectRoleAdmin) {
+		return harnesscapture.SaveResult{}, apperrors.NewStatusError(http.StatusForbidden, "saving a harness change takes a person who is project_admin")
 	}
 	box, err := s.store.GetSandbox(ctx, p, b)
 	if err != nil {
@@ -529,6 +530,12 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 	provider, ok := cfg.SaveBack.Provider(c.Provider, c.EnvName)
 	if !ok {
 		return captureConflict()
+	}
+	// Where the value renews is the bundle's to say, so whose address it is is
+	// whoever named the bundle, not whoever signed in (ADR 26-12-14-049 §5).
+	ctx = model.AsServerWork(ctx)
+	if cfg.PersonSet {
+		ctx = model.WithPersonWrite(ctx)
 	}
 	if c.Keep {
 		if existingID, _ := boundSecret(cfg, bindings, c.EnvName); existingID == "" {

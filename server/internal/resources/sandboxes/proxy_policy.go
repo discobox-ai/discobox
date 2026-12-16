@@ -75,11 +75,15 @@ func (r *sandboxProxyPolicyReconciler) Reconcile(ctx context.Context, id string)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	destinations, err := destinationRule(ctx, r.store, r.providers, sb)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
 	provider, err := r.providers.ResolveForSandbox(ctx, sb)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	_, _, err = provider.Update(ctx, sandboxRefFromSandbox(sb), sb.ProviderState, UpdateOptions{Egress: &policy, Gateways: gateways, UsageRoutes: usage})
+	_, _, err = provider.Update(ctx, sandboxRefFromSandbox(sb), sb.ProviderState, UpdateOptions{Egress: &policy, Gateways: gateways, UsageRoutes: usage, Destinations: &destinations})
 	if errors.Is(err, ErrNotFound) {
 		// Its pool holds nothing by its id yet: its create carries the
 		// policy, and marks this again once it has run.

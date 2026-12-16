@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -31,6 +32,9 @@ type ProviderInstances interface {
 	// type: a row of a retired type (a vm row its upgrade disabled, ADR
 	// 26-11-11-080 §8) is kept, but nothing can be made of it.
 	HasSandboxProviderType(providerType string) bool
+	// CopyDefaultProviderInstance gives a project a copy of an instance the
+	// operator marked default.
+	CopyDefaultProviderInstance(ctx context.Context, source model.SandboxProviderInstance, projectID string) (*model.SandboxProviderInstance, error)
 }
 
 type Pools interface {
@@ -61,10 +65,12 @@ type Service struct {
 	harnesses HarnessConfigs
 	sandboxes Sandboxes
 	gateways  Gateways
+	// rolesChanged asks what people hold open to be checked again now.
+	rolesChanged func()
 }
 
-func NewService(store *store.Store, providers ProviderInstances, pools Pools, harnesses HarnessConfigs, sandboxes Sandboxes, gateways Gateways) *Service {
-	return &Service{store: store, providers: providers, pools: pools, harnesses: harnesses, sandboxes: sandboxes, gateways: gateways}
+func NewService(store *store.Store, providers ProviderInstances, pools Pools, harnesses HarnessConfigs, sandboxes Sandboxes, gateways Gateways, rolesChanged func()) *Service {
+	return &Service{store: store, providers: providers, pools: pools, harnesses: harnesses, sandboxes: sandboxes, gateways: gateways, rolesChanged: rolesChanged}
 }
 
 func (s *Service) ListProjects(ctx context.Context) ([]model.Project, error) {
@@ -74,8 +80,11 @@ func (s *Service) ListProjects(ctx context.Context) ([]model.Project, error) {
 	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Asserted() {
 		return s.store.ListProjects(ctx)
 	}
-	if userID, err := auth.UserID(ctx); err == nil {
-		return s.store.ListProjectsForUser(ctx, userID)
+	// A person sees the projects they hold a role in; the operator, and every
+	// other caller this route admits, sees every project (ADR 26-12-14-049
+	// §5).
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Type == auth.PrincipalTypePerson {
+		return s.store.ListProjectsForUser(ctx, principal.UserID)
 	}
 	return s.store.ListProjects(ctx)
 }
@@ -93,9 +102,14 @@ func (s *Service) GetProject(ctx context.Context, projectID string) (*model.Proj
 // project, so a new project starts with the same harness catalog. Everything
 // else is opt-in through the copy inputs; see copy.go.
 func (s *Service) CreateProject(ctx context.Context, input services.CreateProjectBody) (*model.Project, error) {
-	userID, err := auth.UserID(ctx)
-	if err != nil {
-		return nil, apperrors.NewStatusError(http.StatusForbidden, "creating a project requires a user")
+	principal, ok := auth.PrincipalFromContext(ctx)
+	person := ok && principal.Type == auth.PrincipalTypePerson
+	userID := principal.UserID
+	if !person {
+		var err error
+		if userID, err = auth.UserID(ctx); err != nil {
+			return nil, apperrors.NewStatusError(http.StatusForbidden, "creating a project requires a user")
+		}
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
@@ -120,11 +134,11 @@ func (s *Service) CreateProject(ctx context.Context, input services.CreateProjec
 	// A person discobot vouches for is a member of whatever discobot says, so
 	// no member row is written for them (ADR 26-10-07-005 §2); they own the
 	// project, and are in it once discobot asserts it.
-	if principal, _ := auth.PrincipalFromContext(ctx); !principal.Asserted() {
+	if !principal.Asserted() {
 		if _, err := s.store.CreateProjectMemberIfNotExists(ctx, &model.ProjectMember{
 			ProjectID: project.ID,
 			UserID:    userID,
-			Role:      "owner",
+			Role:      model.ProjectRoleAdmin,
 		}); err != nil {
 			return nil, s.abandon(ctx, project.ID, err)
 		}
@@ -132,10 +146,42 @@ func (s *Service) CreateProject(ctx context.Context, input services.CreateProjec
 	if err := s.harnesses.SeedBuiltIns(ctx, project.ID); err != nil {
 		return nil, s.abandon(ctx, project.ID, err)
 	}
+	var warnings []string
+	if person {
+		if warnings, err = s.copyDefaultProviders(ctx, project.ID); err != nil {
+			return nil, s.abandon(ctx, project.ID, err)
+		}
+	}
 	if err := s.copyInto(ctx, project, plan); err != nil {
 		return nil, err
 	}
-	return s.GetProject(ctx, project.ID)
+	created, err := s.GetProject(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	created.Warnings = warnings
+	return created, nil
+}
+
+// copyDefaultProviders gives a person's new project a copy of each provider
+// instance the operator marked default (ADR 26-12-14-049 §6). One that cannot
+// be copied is skipped and named in the answer: the project is still theirs,
+// and the operator can add it later.
+func (s *Service) copyDefaultProviders(ctx context.Context, projectID string) ([]string, error) {
+	defaults, err := s.store.ListDefaultSandboxProviderInstances(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var warnings []string
+	for _, source := range defaults {
+		if _, err := s.providers.CopyDefaultProviderInstance(ctx, source, projectID); err != nil {
+			// Why it failed may name the operator's endpoints, so the person
+			// is told which and the log says why.
+			slog.WarnContext(ctx, "a default provider was not copied into a new project", "projectId", projectID, "provider", source.ID, "error", err)
+			warnings = append(warnings, fmt.Sprintf("the default provider %q was not copied; ask the server's operator", source.Name))
+		}
+	}
+	return warnings, nil
 }
 
 // UpdateProject edits a project's own settings — its name, how long its
@@ -228,7 +274,9 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*model.Project, error) {
 	userID, err := auth.UserID(ctx)
 	if err != nil {
-		return nil, apperrors.NewStatusError(http.StatusForbidden, "setting the default project requires a user")
+		// A person has none: the default is a flag on the project, not on
+		// them (ADR 26-12-14-049 §7).
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "setting the default project requires the operator")
 	}
 	// For a person discobot vouches for, "default" is the project their
 	// assertion names, and the flag is a column every member of the project
@@ -239,6 +287,15 @@ func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*mod
 	}
 	if _, err := s.store.GetProject(ctx, projectID); err != nil {
 		return nil, apperrors.NotFound(err, "project not found")
+	}
+	// The operator's default project stays one they are a member of: the
+	// server finds it through their membership when it starts.
+	role, err := s.store.ProjectRole(ctx, projectID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if role == "" {
+		return nil, apperrors.NewStatusError(http.StatusConflict, "you are not a member of that project; add yourself to it before making it the default")
 	}
 	var project *model.Project
 	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
@@ -258,6 +315,9 @@ func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*mod
 // a project has besides its ID, and the CLI resolves it, so two projects
 // sharing one would make every name-based selection ambiguous.
 func (s *Service) requireFreeName(ctx context.Context, ownerUserID, name string) error {
+	if err := services.CheckName("project", name); err != nil {
+		return err
+	}
 	_, err := s.store.GetProjectByOwnerAndName(ctx, ownerUserID, name)
 	switch {
 	case err == nil:

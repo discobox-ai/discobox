@@ -35,6 +35,8 @@ import (
 // yamlEnumAliases maps API-only schema properties to the model field that owns
 // the value set. Both sides must stay identical.
 var yamlEnumAliases = map[string]string{
+	"CreateOIDCIssuerBody.kind": "OIDCIssuer.kind",
+	"SetProjectMemberBody.role": "ProjectMember.role",
 	// A pool reports a power operation's outcome with the vocabulary the
 	// sandbox event reports it with (ADR 26-12-12-853 §5).
 	"PoolPowerOperation.outcome": "SandboxEventPowerOperation.outcome",
@@ -80,6 +82,7 @@ var yamlEnumAliases = map[string]string{
 //
 //nolint:gosec // G101: these are contract enum names, not credentials.
 var yamlOwnedEnums = map[string]string{
+	"WhoAmI.kind":                            "which authenticator admitted the caller; no model stores it",
 	"HarnessCaptureSignInFlow.kind":          "Owned by pkg/harnesscapture (SignInPKCEPaste, SignInDeviceCode, SignInCodexDeviceCode), which validates a bundle's declaration; the model stores the save-back definition whole.",
 	"SandboxSkillMutation.operation":         "A request operation classified by the managed skills transition code.",
 	"ProviderCheck.outcome":                  "A check's answer is never stored (ADR 26-11-15-089 §2), so no model holds it; the providers service reads it from the provider's error.",

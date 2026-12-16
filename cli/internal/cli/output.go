@@ -562,6 +562,9 @@ func (a *App) writeProvider(cmd *cobra.Command, provider *apimodel.SandboxProvid
 	fmt.Fprintf(tw, "NAME\t%s\n", provider.Name)
 	fmt.Fprintf(tw, "TYPE\t%s\n", provider.Type)
 	fmt.Fprintf(tw, "DISABLED\t%t\n", provider.Disabled)
+	if provider.DefaultForNewProjects.Or(false) {
+		fmt.Fprintf(tw, "DEFAULT FOR NEW PROJECTS\ttrue\n")
+	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(provider.UpdatedAt))
 	fmt.Fprintf(tw, "CONFIG\t%s\n", formatRawJSON(provider.GetConfig()))
 	// A secret field's value is never returned (ADR 26-10-31-694 §2): what
@@ -570,6 +573,14 @@ func (a *App) writeProvider(cmd *cobra.Command, provider *apimodel.SandboxProvid
 		fmt.Fprintf(tw, "%s\t(set)\n", key)
 	}
 	return tw.Flush()
+}
+
+// writeWarnings says what the server answered a successful write with, on
+// stderr so it stays out of what a script reads.
+func writeWarnings(cmd *cobra.Command, warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+terminalSafe(warning))
+	}
 }
 
 func (a *App) writeProviderCheck(cmd *cobra.Command, check *apimodel.ProviderCheck) error {
@@ -625,7 +636,7 @@ func (a *App) writeProjects(cmd *cobra.Command, projects []apimodel.Project) err
 	for _, project := range projects {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
 			project.ID,
-			project.Name,
+			terminalSafe(project.Name),
 			formatDefaultMarker(project.Default),
 			formatTime(project.CreatedAt),
 		)
@@ -643,7 +654,7 @@ func (a *App) writeProject(cmd *cobra.Command, project *apimodel.Project) error 
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintf(tw, "ID\t%s\n", project.ID)
-	fmt.Fprintf(tw, "NAME\t%s\n", project.Name)
+	fmt.Fprintf(tw, "NAME\t%s\n", terminalSafe(project.Name))
 	fmt.Fprintf(tw, "DEFAULT\t%t\n", project.Default)
 	if poolID := project.DefaultPoolId.Or(""); poolID != "" {
 		fmt.Fprintf(tw, "DEFAULT POOL\t%s\n", poolID)
@@ -666,7 +677,7 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintf(tw, "ID\t%s\n", pool.ID)
-	fmt.Fprintf(tw, "NAME\t%s\n", pool.Name)
+	fmt.Fprintf(tw, "NAME\t%s\n", terminalSafe(pool.Name))
 	fmt.Fprintf(tw, "PROVIDER\t%s\n", pool.ProviderInstanceId)
 	fmt.Fprintf(tw, "CPU\t%s\n", formatPoolCPU(pool.CpuVcpus))
 	fmt.Fprintf(tw, "MEMORY\t%s\n", formatPoolBytes(pool.MemoryBytes))
@@ -728,7 +739,7 @@ func (a *App) writePools(cmd *cobra.Command, pools []apimodel.Pool, defaultPoolI
 	for _, pool := range pools {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\t%s\n",
 			pool.ID,
-			pool.Name,
+			terminalSafe(pool.Name),
 			pool.ProviderInstanceId,
 			formatDefaultMarker(pool.ID == defaultID),
 			pool.State,
@@ -965,7 +976,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")
 	fmt.Fprintf(tw, "ID\t%s\n", secret.ID)
-	fmt.Fprintf(tw, "NAME\t%s\n", secret.Name)
+	fmt.Fprintf(tw, "NAME\t%s\n", terminalSafe(secret.Name))
 	fmt.Fprintf(tw, "TYPE\t%s\n", secret.Type)
 	fmt.Fprintf(tw, "SENT TO\t%s\n", routesText(secret.Routes.Or(nil)))
 	fmt.Fprintf(tw, "MAX BINDING TTL\t%s\n", formatBindingLimit(secret.MaxBindingTTLSeconds))
@@ -1038,7 +1049,7 @@ func (a *App) writeSecrets(cmd *cobra.Command, secrets []apimodel.Secret) error 
 	for _, secret := range secrets {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			secret.ID,
-			secret.Name,
+			terminalSafe(secret.Name),
 			secret.Type,
 			routesText(secret.Routes.Or(nil)),
 			formatBindingLimit(secret.MaxBindingTTLSeconds),
@@ -1337,7 +1348,7 @@ func (a *App) writeHarness(cmd *cobra.Command, harness *apimodel.HarnessConfig) 
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tEXTENDS\tBUNDLE\tBUNDLE DIGEST\tMANIFEST DIGEST\tRUN COMMAND\tSECRETS\tUPDATED")
-	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", harness.ID, harness.Slug, harness.Name, harness.Extends.Or(""), harness.Bundle.Or(""), harness.BundleDigest.Or(""), harness.ManifestDigest.Or(""), strings.Join(harness.RunCommand, " "), formatHarnessSecrets(harness.Secrets.Or(nil)), formatTime(harness.UpdatedAt))
+	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", harness.ID, harness.Slug, terminalSafe(harness.Name), harness.Extends.Or(""), terminalSafe(harness.Bundle.Or("")), harness.BundleDigest.Or(""), harness.ManifestDigest.Or(""), terminalSafe(strings.Join(harness.RunCommand, " ")), formatHarnessSecrets(harness.Secrets.Or(nil)), formatTime(harness.UpdatedAt))
 	if err := tw.Flush(); err != nil {
 		return err
 	}
@@ -1448,7 +1459,7 @@ func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessCon
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSLUG\tNAME\tDEFAULT\tRUN COMMAND\tUPDATED\tEXTENDS")
 	for _, harness := range harnesses {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", harness.ID, harness.Slug, harness.Name, formatDefaultMarker(harness.ID == defaultID), strings.Join(harness.RunCommand, " "), formatTime(harness.UpdatedAt), harness.Extends.Or(""))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", harness.ID, harness.Slug, terminalSafe(harness.Name), formatDefaultMarker(harness.ID == defaultID), terminalSafe(strings.Join(harness.RunCommand, " ")), formatTime(harness.UpdatedAt), harness.Extends.Or(""))
 	}
 	return tw.Flush()
 }
@@ -1477,7 +1488,7 @@ func (a *App) writeHarnessSecretBindings(cmd *cobra.Command, declarations []apim
 			fmt.Fprintln(tw, decl.Name)
 			continue
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", decl.Name, formatRequired(decl.Required.Or(false)), formatOneOfGroup(decl.OneOfGroup.Or("")), formatBoundSecret(boundByEnv[decl.Name]))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", terminalSafe(decl.Name), formatRequired(decl.Required.Or(false)), formatOneOfGroup(decl.OneOfGroup.Or("")), formatBoundSecret(boundByEnv[decl.Name]))
 	}
 	for _, b := range bindings {
 		env := b.EnvVar.Or("")
@@ -1514,7 +1525,7 @@ func formatBoundSecret(secretID string) string {
 	if secretID == "" {
 		return "—"
 	}
-	return secretID
+	return terminalSafe(secretID)
 }
 
 func formatHarnessSecrets(secrets []apimodel.HarnessConfigSecret) string {
@@ -1524,9 +1535,9 @@ func formatHarnessSecrets(secrets []apimodel.HarnessConfigSecret) string {
 	parts := make([]string, 0, len(secrets))
 	for _, secret := range secrets {
 		if secret.Required.Or(false) {
-			parts = append(parts, secret.Name+" (required)")
+			parts = append(parts, terminalSafe(secret.Name)+" (required)")
 		} else {
-			parts = append(parts, secret.Name+" (optional)")
+			parts = append(parts, terminalSafe(secret.Name)+" (optional)")
 		}
 	}
 	return strings.Join(parts, ", ")

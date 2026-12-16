@@ -228,12 +228,12 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 		}
 		// A pool that has not reported is not an idle pool. Saying so beats a
 		// table of zeroes that reads like a measurement.
-		fmt.Fprintf(out, "%s (%s) has not reported resource usage yet.\n", pool.ID, pool.Name)
+		fmt.Fprintf(out, "%s (%s) has not reported resource usage yet.\n", pool.ID, terminalSafe(pool.Name))
 		fmt.Fprintln(out, "A pool reports every 30s once its agent is up; a pool that is not ready never will.")
 		return nil
 	}
 
-	fmt.Fprintf(out, "POOL %s  %s   reported %s\n\n", pool.ID, pool.Name, formatAge(report.ReportedAt))
+	fmt.Fprintf(out, "POOL %s  %s   reported %s\n\n", pool.ID, terminalSafe(pool.Name), formatAge(report.ReportedAt))
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	if sized {

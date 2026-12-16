@@ -623,10 +623,13 @@ never derived from a transport. Unset (the default, single-user mode), every
 listener answers a request with no credential as the default user. Set,
 `authRequired` (`DISCOBOX_AUTH_REQUIRED`), every listener — local IPC, HTTP,
 iroh — answers only a proven identity: discobot's assertions, an enrolled iroh
-peer (the CLI over iroh, rechecked per request), an OIDC workload bearer, and
+peer (the CLI over iroh, rechecked per request), an OIDC bearer from a workload
+or person, and
 the pool and sandbox callers' own credentials (ADR 26-10-07-005; [auth](internal/auth/DESIGN.md)).
-Startup requires a trusted OIDC issuer, `discobotPublicKey`, or an iroh
-endpoint in `listen`. A starting
+Startup requires a trusted workload issuer, `discobotPublicKey`, or an iroh
+endpoint in `listen`. A people issuer needs `authRequired` and an iroh endpoint,
+because the operator then connects over iroh
+([auth](internal/auth/DESIGN.md#people)). A starting
 server cannot then ask the one it replaces to shut down (`/shutdown` is the
 default user's), so that one must be stopped first.
 
@@ -1335,7 +1338,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/resources/pools` | Pool resource API, the pool-agent surface (status, observation and resource reports), the pool and pool-image reconcilers, and the trusted control plane provider drivers call. |
 | `internal/resources/providers` | Provider-instance API service behavior (backend identity only) and startup reconciliation. |
 | `internal/resources/secrets` | Secret CRUD, bindings (the authorization, with their history and expiry sweep), requests answered with bindings, static delegation (ADR 26-10-27-880), sentinel resolution for the proxy, and the agent credentials broker (ADR 0031). |
-| [`internal/resources/oidc`](internal/resources/oidc/DESIGN.md) | Trusted workload issuers and project mapping rules. |
+| [`internal/resources/oidc`](internal/resources/oidc/DESIGN.md) | Trusted workload and people issuers, and workload project mapping rules. |
 | `internal/resources/peers` | Enrolled iroh peers (ADR 0095): the managed half of peer admission. |
 | `internal/resources/skillssources` | A project's skills repositories, which the creating client copies into every create; the server validates and keeps the list and never adds it to a create itself (ADR 26-10-14-894). |
 | `internal/resources/sshkeys` | Project-scoped SSH keys authorizing SSH to a project's sandboxes (ADR 0024 §5). |

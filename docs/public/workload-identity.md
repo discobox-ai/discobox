@@ -1,5 +1,8 @@
 # Workload identity with OpenID Connect
 
+This page covers CI jobs and other services. For people, see
+[Sharing a server](people.md).
+
 An external workload can use a signed OIDC token to call the Discobox API in
 one project. An operator enrolls the issuer and adds a rule that matches
 claims in its tokens. The workload can create discoboxes and operate the ones

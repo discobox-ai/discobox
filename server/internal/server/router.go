@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/handlers"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
 	"github.com/discobox-ai/discobox/server/internal/rexproject"
@@ -226,8 +227,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if opts.UserID == "" {
 		opts.UserID = service.DefaultUserID
 	}
-	if strings.HasPrefix(strings.TrimSpace(opts.UserID), auth.WorkloadUserPrefix) {
-		return nil, services.Services{}, nil, nil, errors.New("default user ID uses the workload namespace")
+	if id := strings.TrimSpace(opts.UserID); strings.HasPrefix(id, auth.WorkloadUserPrefix) || auth.IsPersonID(id) {
+		return nil, services.Services{}, nil, nil, errors.New("default user ID uses the workload or person namespace")
 	}
 	appStore := store.New(writeDB, readDB, store.WithKeyring(opts.Keyring))
 	// Before anything the app owns reads a sealed value: every stored one is
@@ -267,7 +268,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
-	member, err := cluster.Join(ctx, writeDB, cluster.Options{ID: memberID, SingleNode: singleNode})
+	member, err := cluster.Join(ctx, writeDB, cluster.Options{ID: memberID, Level: model.ServerLevel, SingleNode: singleNode})
 	if err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("join the servers sharing the database: %w", err)
 	}
@@ -333,6 +334,9 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		peerRevoked = opts.IrohAdmission.Recheck
 	}
 	oidcStore := store.New(writeDB, currentReadDB)
+	// What people, and the sandboxes they created, hold open. Roles are read
+	// on currentReadDB, so the check a change asks for sees the change.
+	personHolds := auth.NewHolds(auth.PersonRoles{Store: store.New(writeDB, currentReadDB)})
 	appServices = service.New(appStore, oidcStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
@@ -348,6 +352,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		ServerPeerID:                        addressPeerID,
 		PeerRevoked:                         peerRevoked,
 		SSHKeyRevoked:                       sshGrants.Recheck,
+		AuthRequired:                        opts.AuthRequired,
+		RolesChanged:                        personHolds.Recheck,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
 		PoolOutbound:                        opts.PoolOutbound,
@@ -415,12 +421,17 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		// First, so a sandbox is held to its role before any authorizer that
 		// admits every authenticated principal.
 		auth.SandboxRoleAuthorizer{Store: appStore},
+		// Next, so a person is answered by their roles alone.
+		auth.PersonAuthorizer{Store: appStore},
 		auth.WorkloadRoleAuthorizer{Store: oidcStore},
 		auth.ProjectAuthorizer{Store: appStore},
 		auth.PoolRouteAuthorizer{},
 		auth.SSHConnectAuthorizer{},
 		auth.AuthenticatedAuthorizer{},
 	))
+	// Once the request is authorized, so what a person holds open ends when
+	// their role no longer allows it.
+	router.Use(auth.HoldPersonRequests(personHolds))
 	RegisterHealthRoutes(router)
 	RegisterDocsRoutes(router)
 	registerSandboxGitRoutes(router, appServices)

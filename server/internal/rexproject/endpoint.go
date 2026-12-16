@@ -215,7 +215,7 @@ func (e *Endpoint) enforce() {
 // (client.verify), so an outage that lasts fails closed.
 func (e *Endpoint) recheckClients() {
 	type who struct {
-		projectID, userID, issuer, assertedProject string
+		projectID, userID, issuer, assertedProject, role string
 	}
 	e.mu.Lock()
 	callers := map[who][]*client{}
@@ -224,7 +224,7 @@ func (e *Endpoint) recheckClients() {
 		c.mu.Lock()
 		principal := c.principal
 		c.mu.Unlock()
-		key := who{c.caller.projectID, principal.UserID, principal.Issuer, principal.ProjectID}
+		key := who{c.caller.projectID, principal.UserID, principal.Issuer, principal.ProjectID, principal.ProjectRole}
 		callers[key] = append(callers[key], c)
 		principals[key] = principal
 	}
@@ -322,14 +322,14 @@ const (
 // was made with starts a client of its own, rather than inherit the box
 // connections the other opened.
 type caller struct {
-	projectID, userID, issuer, scopes string
+	projectID, userID, issuer, scopes, role string
 }
 
 func callerOf(r *http.Request) caller {
 	principal, _ := auth.PrincipalFromContext(r.Context())
 	scopes := slices.Clone(principal.Scopes)
 	slices.Sort(scopes)
-	return caller{projectID: chi.URLParam(r, "projectId"), userID: principal.UserID, issuer: principal.Issuer, scopes: strings.Join(scopes, " ")}
+	return caller{projectID: chi.URLParam(r, "projectId"), userID: principal.UserID, issuer: principal.Issuer, scopes: strings.Join(scopes, " "), role: principal.ProjectRole}
 }
 
 // namedID is a project-wide ID derived from a box's: its session's, which

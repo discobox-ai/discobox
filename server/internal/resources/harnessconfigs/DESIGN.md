@@ -550,3 +550,11 @@ Conversion and reparenting preserve identity and personal state. Legacy files
 are split against the old bundle before conversion, refusing if it cannot be
 read. A bundle update explicitly detaches a child. Parents with children cannot
 be deleted or converted into children. Relationships never cross projects.
+
+## Images a person names
+
+An image a person names is read from its registry anonymously, through
+`sandbox.EndpointPolicy`, never from the server's Docker daemon or with its
+registry logins ([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §5). The config records
+`PersonSet`, so a later re-inspection, which has no caller, reads it the same
+way. The server's own seeds and platform image run as `model.AsServerWork`.

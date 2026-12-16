@@ -632,6 +632,11 @@ func CreatePromptSandbox(ctx context.Context, client promptSandboxCreator, proje
 					opts.ReportInlineSecret(InlineSecretLine(secret))
 				}
 			}
+			if opts.Warn != nil {
+				for _, warning := range sandbox.Warnings {
+					opts.Warn(warning)
+				}
+			}
 			return sandbox, local, nil
 		}
 		if attempt >= nameConflictAttempts || !isNameConflict(res) {

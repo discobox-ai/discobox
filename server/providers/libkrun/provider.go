@@ -339,6 +339,7 @@ func Definition() sandbox.ProviderDefinition {
 		SizeFields:         dockerworker.SizeFields(),
 		BoxesInPoolVM:      true,
 		PoolVMOnServerHost: true,
+		RunsOnServerHost:   true,
 		ConfigFields: append([]sandbox.ProviderConfigField{
 			{Key: "guestImage", Label: "Guest Image", Type: "string", Placeholder: guestimage.DefaultVMImage, Description: "Published guest image carrying the root filesystem.", Advanced: true},
 			{Key: "guestImageDir", Label: "Guest Artifact Directory", Type: "string", Description: "Boot these artifacts instead of the published image, and fail if they are missing.", Advanced: true},

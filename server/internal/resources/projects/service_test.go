@@ -32,6 +32,11 @@ type stubProviders struct{ st *store.Store }
 // 26-11-11-080 §8).
 func (s stubProviders) HasSandboxProviderType(providerType string) bool { return providerType != "vm" }
 
+func (s stubProviders) CopyDefaultProviderInstance(ctx context.Context, source model.SandboxProviderInstance, projectID string) (*model.SandboxProviderInstance, error) {
+	provider := &model.SandboxProviderInstance{ProjectID: projectID, Type: source.Type, Name: source.Name, Config: source.Config, CopiedDefault: true}
+	return provider, s.st.CreateSandboxProviderInstance(ctx, provider)
+}
+
 func (s stubProviders) CreateSandboxProviderInstance(ctx context.Context, projectID string, input services.CreateSandboxProviderInstanceBody) (*model.SandboxProviderInstance, error) {
 	provider := &model.SandboxProviderInstance{
 		ProjectID: projectID,
@@ -115,7 +120,7 @@ func newServiceMarking(t *testing.T, marked *[]string, applied *int) (*projects.
 		t.Fatalf("migrate db: %v", err)
 	}
 	st := store.New(db.Write, db.Read)
-	svc := projects.NewService(st, stubProviders{st}, stubPools{st}, stubHarnesses{st}, stubSandboxes{marked}, stubGateways{applied})
+	svc := projects.NewService(st, stubProviders{st}, stubPools{st}, stubHarnesses{st}, stubSandboxes{marked}, stubGateways{applied}, func() {})
 	return svc, st, ctx
 }
 
@@ -189,9 +194,9 @@ func TestCreateProjectSeedsBuiltIns(t *testing.T) {
 	if project.Default {
 		t.Fatal("a new project must not steal the default flag")
 	}
-	member, err := st.IsProjectMember(ctx, project.ID, testUserID)
-	if err != nil || !member {
-		t.Fatalf("IsProjectMember = %v, %v; want true", member, err)
+	role, err := st.ProjectRole(ctx, project.ID, testUserID)
+	if err != nil || role != model.ProjectRoleAdmin {
+		t.Fatalf("ProjectRole = %q, %v; want the creator its admin", role, err)
 	}
 	configs, err := st.ListHarnessConfigs(ctx, project.ID)
 	if err != nil {
@@ -487,13 +492,16 @@ func TestCreateProjectRejectsUnauthorizedSource(t *testing.T) {
 	if err := st.CreateProject(ctx, other); err != nil {
 		t.Fatalf("create other project: %v", err)
 	}
+	// A person copies only a project they are project_admin of; the operator
+	// reaches every project.
+	ctx = auth.WithPrincipal(ctx, auth.Principal{Type: auth.PrincipalTypePerson, UserID: auth.PersonUserID("https://issuer.example", "sneaky")})
 	_, err := svc.CreateProject(ctx, services.CreateProjectBody{
 		Name:              "Sneaky",
 		CopyFromProjectId: apigen.NewOptString(other.ID),
 	})
-	statusOf(t, err, http.StatusForbidden)
+	statusOf(t, err, http.StatusNotFound)
 	// The failed create must not leave a project behind.
-	if _, err := st.GetProjectByOwnerAndName(ctx, testUserID, "Sneaky"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := st.GetProjectByOwnerAndName(ctx, auth.PersonUserID("https://issuer.example", "sneaky"), "Sneaky"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("GetProjectByOwnerAndName = %v, want not found", err)
 	}
 }
@@ -533,8 +541,8 @@ func TestADiscobotAssertedPersonListsEveryProjectAndCopiesOnlyFromTheirs(t *test
 		t.Fatalf("owner = %q, want the asserted person", created.OwnerUserID)
 	}
 	// discobox keeps no membership for them, even of what they created.
-	if member, err := st.IsProjectMember(ctx, created.ID, "usr_priya"); err != nil || member {
-		t.Fatalf("IsProjectMember = %v, %v; want no member row", member, err)
+	if role, err := st.ProjectRole(ctx, created.ID, "usr_priya"); err != nil || role != "" {
+		t.Fatalf("ProjectRole = %q, %v; want no member row", role, err)
 	}
 
 	// Their default is the project their assertion names; the flag on the row

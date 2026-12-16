@@ -163,3 +163,12 @@ flowchart LR
   check could not run (no such instance). Nothing is stored: there is no
   health field and no background check, since an answer is true only when
   given and each check spends a call of the provider's account.
+
+## Defaults for new projects
+
+Writing a provider instance is the operator's, because a provider can name the
+server's Docker daemon or its files ([ADR 26-12-14-049](../../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)
+§§5, 6). `defaultForNewProjects` marks an instance that each project a person
+creates gets a copy of. Marking one that runs on the server's machine, or one
+whose copies share an account (`boxd`, `archil`), is allowed and returns a
+warning saying what it trusts everyone who signs in with.

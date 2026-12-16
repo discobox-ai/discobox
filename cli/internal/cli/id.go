@@ -73,10 +73,20 @@ func (a *App) resolveProjectID(ctx context.Context, client *apiclientgen.Client,
 		return "", err
 	}
 	projects := body.GetProjects()
+	// A name is unique only to whoever made the project, and more than one
+	// person's can be listed: guessing would act on someone else's.
+	var named []string
 	for _, project := range projects {
 		if project.Name == value {
-			return project.ID, nil
+			named = append(named, project.ID)
 		}
+	}
+	switch len(named) {
+	case 0:
+	case 1:
+		return named[0], nil
+	default:
+		return "", fmt.Errorf("%d projects are named %q: name one by its ID (%s)", len(named), value, strings.Join(named, ", "))
 	}
 	if !isResolvableShortID(id) {
 		return id, nil

@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -43,6 +44,8 @@ type Service struct {
 	// runs only while this server holds the secret's renewal lease (ADR
 	// 26-12-08-417 §3).
 	members *cluster.Member
+	// personTokens renews the OAuth secrets whose token address a person set.
+	personTokens *http.Client
 	// lifeMu guards stopped; work counts the renewals running detached from
 	// the callers that started them, which Stop waits for. See renew.
 	lifeMu  sync.Mutex
@@ -79,11 +82,11 @@ type SecretHolders interface {
 	MarkRequestAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error
 }
 
-func NewService(store *store.Store, members *cluster.Member) *Service {
+func NewService(store *store.Store, members *cluster.Member, endpoints sandbox.EndpointPolicy) *Service {
 	if members == nil {
 		panic("secrets: a cluster member is required")
 	}
-	return &Service{store: store, members: members}
+	return &Service{store: store, members: members, personTokens: newTokenHTTPClient(endpoints.Transport())}
 }
 
 // SetSecretHolders gives the service what marks a secret's holders for
@@ -201,6 +204,9 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if name == "" {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "secret name is required")
 	}
+	if err := services.CheckName("secret", name); err != nil {
+		return nil, err
+	}
 	secretType := string(input.Type)
 	if !validSecretType(secretType) {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "invalid secret type")
@@ -296,6 +302,9 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 			name := strings.TrimSpace(nameVal)
 			if name == "" {
 				return apperrors.NewStatusError(http.StatusBadRequest, "secret name is required")
+			}
+			if err := services.CheckName("secret", name); err != nil {
+				return err
 			}
 			sec.Name = name
 		}
@@ -1235,6 +1244,13 @@ func (s *Service) ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID
 	if !r.ok || r.assignment.Raw == "" || r.binding.Raw != r.assignment.Raw || !r.secret.AllowRaw || (r.parent != nil && !r.parent.PassesOnRaw()) {
 		return deniedResolution(), nil
 	}
+	// The value itself never reaches a discobox of, or led by, a person who
+	// is not the project's admin, checked at each handover.
+	if mayHold, err := s.store.WithPrimaryRead().MayHoldRawValue(ctx, r.sandbox); err != nil {
+		return nil, err
+	} else if !mayHold {
+		return deniedResolution(), nil
+	}
 	out, err := s.handOut(ctx, r)
 	if err != nil {
 		return nil, err
@@ -1293,6 +1309,13 @@ func (s *Service) resolution(ctx context.Context, poolID, sandboxID, sentinel st
 	binding, parent, ok, err := s.standingBinding(ctx, sandbox, assignment, time.Now().UTC())
 	if err != nil {
 		return resolved{}, err
+	}
+	// Nothing is resolved for a discobox whose creator was removed from the
+	// project (ADR 26-12-14-049 §3).
+	if ok {
+		if ok, err = s.store.WithPrimaryRead().CreatorMayResolve(ctx, sandbox); err != nil {
+			return resolved{}, err
+		}
 	}
 	r := resolved{assignment: assignment, sandbox: sandbox, secret: secret, binding: binding, parent: parent, ok: ok}
 	if ok {

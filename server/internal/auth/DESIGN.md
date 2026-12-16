@@ -27,7 +27,9 @@ that serves every listener, in this order:
 - `HoldIrohPeerRequests`, after authentication because it reads the
   principal: a request authenticated as an enrolled iroh peer is served with a
   context the admission gate ends once that peer is revoked
-- `Authorization(SandboxRoleAuthorizer, WorkloadRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
+- `Authorization(SandboxRoleAuthorizer, PersonAuthorizer, WorkloadRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
+- `HoldPersonRequests`, after authorization because it holds a request for
+  what authorization admitted it for (see [People](#people))
 
 Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
 `/openapi.yaml`, `/docs`, `/docs/*`, and `/ssh` (the SSH endpoint discovery
@@ -252,15 +254,18 @@ Current authorizers:
   creator.
 - `ProjectAuthorizer` authorizes `/projects/{projectId}/...` routes, and a
   project's Rex endpoint `/rex/{projectId}/...` (ADR 26-12-08-817 §9), by user
-  principal and project membership. It resolves `default` in either to the
+  principal and project membership (a person's project routes are
+  `PersonAuthorizer`'s; see [People](#people)). It resolves `default` in either to the
   user's default project and rewrites the path before the handler sees the
   request. No role route is under `/rex/`, so a sandbox or a workload is
   refused there. A person discobot asserted is authorized by the signed project
   instead: that project and no other, `default` meaning it, and no member row
   read (membership is discobot's). An assertion naming no project reaches no
-  project route. `Member` is the same decision for a project already
-  resolved, which what acts for a caller after its request (a project's Rex
-  endpoint client) asks again. An asserted principal carries the
+  project route. `Member` asks the same of a project already resolved, which
+  what acts for a caller after its request (a project's Rex endpoint client)
+  asks again. It also answers for a person, who may while they hold the role
+  they were admitted with. The operator needs no member row. `Holds` asks
+  what a principal holds in a project that is not the request's own. An asserted principal carries the
   assertion's expiry (`Principal.Expires`). Only a project's Rex endpoint
   reads it, ending its connections then; every other connection that stays
   open (attach, a box's own Rex route, events, tunnels) lasts past it.
@@ -268,6 +273,8 @@ Current authorizers:
   pool runtime routes `PoolAuthenticator` applies to. Services still verify
   resource-specific authorization, such as matching the authenticated
   principal's `PoolID` to the path `poolId`.
+- `PersonAuthorizer` answers every request a person makes, from the
+  `PersonRoutes` table, and never steps aside ([People](#people)).
 - `AuthenticatedAuthorizer` authorizes explicitly allow-listed routes for any
   authenticated principal. It exists for routes that require authentication but
   do not have a resource-specific authorizer. A person discobot asserted holds
@@ -284,9 +291,15 @@ path equality:
 - `/peers`
 - `/peers/`
 - `/server/peer`
+- `/server`
+- `/oidc-issuers`
+- `/oidc-issuers/`
+- `/oidc-rules`
+- `/oidc-rules/`
 - `/projects`
 - `/providers/catalog`
 - `/shutdown`
+- `/whoami`
 
 `/peers` is the enrolled-peer resource
 ([ADR 0095 §1](../../../docs/adr/0095-an-enrolled-iroh-id-is-a-managed-resource.md)).
@@ -321,6 +334,69 @@ its agent starts
 ([ADR 26-10-24-953](../../../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md)
 §4).
 
+## People
+
+A token from a people issuer makes a `PrincipalTypePerson`
+([ADR 26-12-14-049](../../../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)).
+`OIDCAuthenticator` verifies it as it verifies a workload's, needs no rule, and
+refuses it while `authRequired` is off. The ID is `PersonUserID(issuer, sub)`,
+in a namespace of its own. A discobot assertion naming that namespace is
+refused, and so is configuring it as the default user.
+
+### Roles
+
+`project_members` holds `project_view`, `project_member`, or `project_admin`
+for each person in a project. Only people are held to them: the operator is
+`project_admin` everywhere, and workloads, discobot's people, and sandboxes
+keep their own rules. `Principal.HeldToRole`, `Lacks`, and `MayReadPrivate`
+are how a service or handler asks about the request's own project, and
+`ProjectAuthorizer.Holds` about another one. Nothing outside this package and
+the store reads the table to decide what a principal may do. A service reads a
+row where the row is the subject: a member being changed, and the membership
+the operator's default project is found through.
+
+`PersonRoutes` (`person.go`) is every project route and the role it takes,
+with `OperatorOnly` for what reaches the server's own machine, files, or
+network. `PersonAuthorizer` answers every request a person makes and never
+steps aside, so a route that is not in the table is refused. A test in
+`internal/server` walks the OpenAPI document and the hand-wired routes and
+fails for a project route the table lacks. A new project route adds its row
+in the same change.
+
+The authorizer decides what the path and query say: the role, and for a member,
+whether they created the sandbox named. Services decide what the body says:
+
+| Where | What is refused or removed below `project_admin` |
+| --- | --- |
+| `resources/sandboxes` | setting secrets, bindings, discobox API access, egress, or passthrough; an import drops bindings with a warning |
+| `services` redaction | environment values, the prompt, the agent's report, and credentials in a source URL, except on the person's own sandbox |
+| `services` redaction, below `project_member` | harness file contents and environment values |
+| `services` redaction | gateway header values |
+| `rexproject` | sandboxes the person did not create |
+| sandbox Git proxy and source cache keys | a source cache shared with other creators |
+
+### A sandbox a person created
+
+The sandbox role reads the creator's role on each request
+(`SandboxRoleAuthorizer.creatorRole`). A creator below `project_member` cuts the
+sandbox off from the discobox API. Its listings and events are filtered by the
+creator's role. The store applies the same rule to secrets
+(`sandbox_creators.go`): no value is resolved for a removed creator's sandbox,
+and no raw value reaches a sandbox whose lead chain holds a creator below
+`project_admin`. `checkAdoptionTx` refuses an adoption that would put such a
+creator above a sandbox someone else created.
+
+### Held requests
+
+Every request a person makes, and every request of a sandbox a person created,
+is registered in `Holds` (`holds.go`), which peers share through `irohd`. A
+membership change calls `Recheck`, and each server also checks every 15
+seconds, reading all holders' roles in one query (`PersonRoles.Refused`). A
+request ends when its route's check would now fail, when a role it was
+filtered by changes, or when its people issuer is deleted.
+`HoldPersonRequests` closes a hijacked connection when its context ends. A
+check that cannot read the store ends nothing.
+
 ## Principal Context
 
 `Principal` (`Type`, `UserID`, `PoolID`, `SandboxID`, `ProjectID`, `Issuer`,
@@ -333,6 +409,13 @@ workload. `Asserted()` identifies the discobot user case. Use `WithPrincipal`,
 Rules:
 
 - Authentication writes the principal once at the HTTP boundary.
+- `Principal` is the request's identity. One other request fact is in context,
+  for the store to record what it writes: `model.WithPersonWrite` marks a
+  request of a person's, or of a discobox one created, and `model.PersonWrite`
+  reads it. An address or image recorded that way is held to the rules for
+  what a person named, by the renewal or fetch that later uses it with no
+  caller to ask. Server work done while answering such a request, such as
+  seeding a new project's harnesses, calls `model.AsServerWork` first.
 - Project alias resolution happens only in `ProjectAuthorizer`; downstream
   handlers, services, stores, and resource managers must receive concrete
   project IDs and must not branch on the literal `default` alias or the fixed
@@ -419,7 +502,8 @@ Rules:
 The sandbox role files adoption requests and reads only its own; it cannot
 approve or deny any. The listing is requester-filtered in the service.
 `release` is a child check without `withinCaller`, since giving up authority
-sends nothing into the child. Approval is exclusively a user principal's.
+sends nothing into the child. Approval is a human's: the operator's, or a
+person's who is `project_admin` of the project.
 The ancestor check forbids cycles, so parents cannot approve one another's
 credential requests. Create-time bounds and passthrough keep reading the creator.
 

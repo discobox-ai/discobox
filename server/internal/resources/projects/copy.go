@@ -32,6 +32,9 @@ type copyPlan struct {
 	providers bool
 	pools     bool
 	harnesses bool
+	// person is a copy a person asked for: what it takes counts as set by
+	// them (ADR 26-12-14-049 §5).
+	person bool
 }
 
 func (p copyPlan) empty() bool {
@@ -64,6 +67,10 @@ func (s *Service) resolveCopyPlan(ctx context.Context, userID string, input serv
 	// POST /projects carries no project path parameter, so the "default" alias
 	// the project authorizer resolves for project-scoped routes has to be
 	// resolved here instead.
+	person := principal.Type == auth.PrincipalTypePerson
+	if sourceID == "default" && person {
+		return copyPlan{}, apperrors.NewStatusError(http.StatusForbidden, "name the project to copy by its ID")
+	}
 	if sourceID == "default" {
 		source, err = s.store.GetDefaultProjectForUser(ctx, userID)
 	} else {
@@ -72,19 +79,23 @@ func (s *Service) resolveCopyPlan(ctx context.Context, userID string, input serv
 	if err != nil {
 		return copyPlan{}, apperrors.NotFound(err, "source project not found")
 	}
-	if !principal.Asserted() {
-		member, err := s.store.IsProjectMember(ctx, source.ID, userID)
-		if err != nil {
-			return copyPlan{}, err
-		}
-		if !member {
-			return copyPlan{}, apperrors.NewStatusError(http.StatusForbidden, "source project access denied")
-		}
+	// The operator reaches every project. A person copies one they are
+	// project_admin of, and is told nothing of one they are not in.
+	in, allowed, err := auth.ProjectAuthorizer{Store: s.store}.Holds(ctx, source.ID, principal, model.ProjectRoleAdmin)
+	switch {
+	case err != nil:
+		return copyPlan{}, err
+	case !in:
+		return copyPlan{}, apperrors.NewStatusError(http.StatusNotFound, "source project not found")
+	case !allowed:
+		return copyPlan{}, apperrors.NewStatusError(http.StatusForbidden, "copying a project needs project_admin in it")
 	}
 
-	plan := copyPlan{source: source}
+	plan := copyPlan{source: source, person: person}
 	if !input.Copy.Set || input.Copy.Null {
-		plan.providers, plan.pools, plan.harnesses = true, true, true
+		// A person's copy takes no providers or pools, so a provider the
+		// operator gave one project does not spread (ADR 26-12-14-049 §6).
+		plan.providers, plan.pools, plan.harnesses = !person, !person, true
 		return plan, nil
 	}
 	for _, item := range input.Copy.Value {
@@ -98,6 +109,9 @@ func (s *Service) resolveCopyPlan(ctx context.Context, userID string, input serv
 		default:
 			return copyPlan{}, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("unknown copy item %q", item))
 		}
+	}
+	if person && (plan.providers || plan.pools) {
+		return copyPlan{}, apperrors.NewStatusError(http.StatusForbidden, "only the operator copies providers and pools; copy harnesses, and the project gets the default providers")
 	}
 	// A pool binds to a provider instance in its own project, so there is
 	// nothing to bind copied pools to unless the providers come along.
@@ -126,7 +140,7 @@ func (s *Service) copyInto(ctx context.Context, project *model.Project, plan cop
 		}
 	}
 	if plan.harnesses {
-		defaultHarnessConfigID, err := s.copyHarnessConfigs(ctx, source, project.ID)
+		defaultHarnessConfigID, err := s.copyHarnessConfigs(ctx, source, project.ID, plan.person)
 		if err != nil {
 			return s.abandon(ctx, project.ID, fmt.Errorf("copy harness configs: %w", err))
 		}
@@ -262,7 +276,7 @@ func (s *Service) copyPools(ctx context.Context, source *model.Project, project 
 // egress level a person set, and
 // never the image or its snapshotted label metadata, which would otherwise pin
 // the new project to whatever image the source happened to be seeded from.
-func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project, projectID string) (string, error) {
+func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project, projectID string, person bool) (string, error) {
 	sourceConfigs, err := s.store.ListHarnessConfigs(ctx, source.ID)
 	if err != nil {
 		return "", err
@@ -293,7 +307,7 @@ func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project,
 			}
 			sourceConfig.ExtendsID = &parent.ID
 		}
-		config, err := s.copyHarnessConfig(ctx, sourceConfig, projectID, secretIDs)
+		config, err := s.copyHarnessConfig(ctx, sourceConfig, projectID, secretIDs, person)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", sourceConfig.Slug, err)
 		}
@@ -302,17 +316,17 @@ func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project,
 			defaultHarnessConfigID = config.ID
 		}
 	}
-	return defaultHarnessConfigID, s.copyProjectBindings(ctx, source.ID, projectID, secretIDs)
+	return defaultHarnessConfigID, s.copyProjectBindings(ctx, source.ID, projectID, secretIDs, person)
 }
 
-func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.HarnessConfig, projectID string, secretIDs map[string]string) (*model.HarnessConfig, error) {
+func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.HarnessConfig, projectID string, secretIDs map[string]string, person bool) (*model.HarnessConfig, error) {
 	bindings, err := s.store.ListSecretBindings(ctx, sourceConfig.ProjectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: sourceConfig.ID})
 	if err != nil {
 		return nil, err
 	}
 	configuredSecretIDs := make([]string, 0, len(sourceConfig.ConfiguredSecretIDs))
 	for _, sourceSecretID := range sourceConfig.ConfiguredSecretIDs {
-		secretID, err := s.copySecret(ctx, sourceConfig.ProjectID, projectID, sourceSecretID, secretIDs)
+		secretID, err := s.copySecret(ctx, sourceConfig.ProjectID, projectID, sourceSecretID, secretIDs, person)
 		if err != nil {
 			return nil, err
 		}
@@ -333,6 +347,7 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 		config.ID = id.NewString(id.PrefixHarnessConfig)
 		config.ProjectID = projectID
 		config.ConfiguredSecretIDs = configuredSecretIDs
+		config.PersonSet = config.PersonSet || person
 		if err := s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
 			if config.ExtendsID != nil {
 				parent, err := tx.GetHarnessConfig(ctx, projectID, *config.ExtendsID)
@@ -361,6 +376,7 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 			config.FileOverrides = sourceConfig.FileOverrides
 		}
 		config.EnvOverrides = sourceConfig.EnvOverrides
+		config.PersonSet = config.PersonSet || person
 		if err := s.store.UpdateHarnessConfig(ctx, config); err != nil {
 			return nil, err
 		}
@@ -371,7 +387,7 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 		}
 	}
 
-	return config, s.copyBindings(ctx, sourceConfig.ProjectID, projectID, bindings, config.ID, secretIDs)
+	return config, s.copyBindings(ctx, sourceConfig.ProjectID, projectID, bindings, config.ID, secretIDs, person)
 }
 
 // copyBindings carries bindings across onto the copy of their target, each a
@@ -379,10 +395,10 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 // purpose, recorded as made by the system for the copy. A harness config's
 // and the project's are copied; a discobox's are not: the new project has no
 // discoboxes.
-func (s *Service) copyBindings(ctx context.Context, sourceProjectID, projectID string, bindings []model.SecretBinding, targetID string, secretIDs map[string]string) error {
+func (s *Service) copyBindings(ctx context.Context, sourceProjectID, projectID string, bindings []model.SecretBinding, targetID string, secretIDs map[string]string, person bool) error {
 	for i := range bindings {
 		source := &bindings[i]
-		secretID, err := s.copySecret(ctx, sourceProjectID, projectID, source.SecretID, secretIDs)
+		secretID, err := s.copySecret(ctx, sourceProjectID, projectID, source.SecretID, secretIDs, person)
 		if err != nil {
 			return err
 		}
@@ -411,18 +427,18 @@ func (s *Service) copyBindings(ctx context.Context, sourceProjectID, projectID s
 }
 
 // copyProjectBindings carries the source project's own bindings across.
-func (s *Service) copyProjectBindings(ctx context.Context, sourceProjectID, projectID string, secretIDs map[string]string) error {
+func (s *Service) copyProjectBindings(ctx context.Context, sourceProjectID, projectID string, secretIDs map[string]string, person bool) error {
 	bindings, err := s.store.ListSecretBindings(ctx, sourceProjectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetProject, TargetID: sourceProjectID})
 	if err != nil {
 		return err
 	}
-	return s.copyBindings(ctx, sourceProjectID, projectID, bindings, projectID, secretIDs)
+	return s.copyBindings(ctx, sourceProjectID, projectID, bindings, projectID, secretIDs, person)
 }
 
 // copySecret duplicates one secret into the new project, once. Sealing binds
 // ciphertext to project and secret ID, so the value is opened and re-sealed
 // under the copy's identity rather than moved as bytes.
-func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, sourceSecretID string, secretIDs map[string]string) (string, error) {
+func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, sourceSecretID string, secretIDs map[string]string, person bool) (string, error) {
 	sourceSecretID = strings.TrimSpace(sourceSecretID)
 	if sourceSecretID == "" {
 		return "", nil
@@ -466,6 +482,7 @@ func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, so
 		Plan:           sourceSecret.Plan,
 		SavedEnvName:   sourceSecret.SavedEnvName,
 		EncryptedValue: plaintext,
+		PersonSet:      sourceSecret.PersonSet || person,
 	}
 	if err := s.store.CreateSecret(ctx, secret); err != nil {
 		return "", err
