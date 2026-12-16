@@ -68,6 +68,21 @@ var (
 	// own account of where it was lost.
 	ErrPoolOperationStalled = errors.New("the pool lost sight of the operation, and does not know how it ended")
 
+	// ErrPoolOperationRunning is the pool answering that it accepted a start,
+	// restart or ensure-running and is going on with it, though the call's wait
+	// ran out (ADR 26-12-12-825 §3). The pool answered, so it does not wrap
+	// ErrPoolNotReachable, and nothing that waits for a pool to come online
+	// runs on it. A retry of a start or an ensure-running joins the operation or
+	// reads its outcome; a restart is not sent again.
+	ErrPoolOperationRunning = errors.New("the pool is going on with the operation")
+
+	// ErrPoolBehindOperation is the pool answering that a stop, archive or
+	// removal waited behind an operation it accepted until its budget ran out,
+	// and did nothing (ADR 26-12-12-825 §3). It wraps ErrPoolNotReachable:
+	// every caller but an explicit stop reads it as not answered, as it reads a
+	// call that ran out of budget on the lock, and retries.
+	ErrPoolBehindOperation = fmt.Errorf("the pool's agent is running an operation on the sandbox: %w", ErrPoolNotReachable)
+
 	// ErrPoolHostUnresponsive marks an ErrPoolNotReachable whose provider
 	// answered: it reports the pool's host up, and the host does not answer
 	// (a machine its driver calls running whose guest cannot be reached).

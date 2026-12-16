@@ -1432,7 +1432,9 @@ var errAgentBudgetSpent = errors.New("the pool agent stopped at the call's budge
 // call's own: the caller's end is waited for, at most that margin, and
 // reported as itself, as it would have been with no budget sent.
 func expiredCallError(ctx, callCtx context.Context, err error, operation, poolID, sandboxID string, deadline time.Duration) error {
-	if err == nil {
+	if err == nil || errors.Is(err, sandbox.ErrPoolOperationRunning) {
+		// The pool accepted the operation and goes on with it: its answer, at
+		// once, not the call's deadline expiring (ADR 26-12-12-825 §3).
 		return nil
 	}
 	select {

@@ -17,13 +17,16 @@ type pendingRuntime struct {
 	asked int
 }
 
-func (p *pendingRuntime) AwaitSnapshot(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
+// CreateSandbox answers as a create does when it waits for its plan's snapshot
+// before it is accepted: with nothing run, so the source pull marked on its
+// context is never started.
+func (p *pendingRuntime) CreateSandbox(context.Context, *workerapimodel.PoolSandboxCreateRequest) (*sandboxruntime.Sandbox, error) {
 	p.asked++
-	return &sandboxruntime.SnapshotPendingError{Reason: "its plan's snapshot is being built"}
+	return nil, &sandboxruntime.SnapshotPendingError{Reason: "its plan's snapshot is being built"}
 }
 
 // A create that waits for its plan's snapshot answers the wait before it pulls
-// a source or reaches the runtime's create: the control plane asks again every
+// a source (the runtime starts the pull once it accepts the create): the control plane asks again every
 // few seconds, and each ask would otherwise fetch every remote source.
 func TestAWaitingCreatePullsNothingAndCreatesNothing(t *testing.T) {
 	runtime := &pendingRuntime{}

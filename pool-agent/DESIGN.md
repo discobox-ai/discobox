@@ -1050,7 +1050,7 @@ Archived sandboxes are exempt from that latch and fail those routes with 409.
 only once the work is done rather than accepting it: each is a destructive act
 on state only this agent can see, and for `delete` the control plane removes
 its row on the strength of the response (ADR 0022 §§3, 5-6). They wait for that
-lock only while their request lives (`lockPower` takes the request's context): the
+lock only while their request lives (`lockPowerOp` takes the request's context): the
 server stops waiting for a teardown's answer after a deadline, and a teardown
 queued behind a start that never finishes would otherwise run later, unasked,
 once for every retry the server sent (ADR 26-11-24-783 §3). Every holder names
@@ -1069,7 +1069,9 @@ does not carry the server's going away (an edge in front of the agent) would
 otherwise leave the call queued on the lock after the server cut it, to run
 after the retry the server sends and undo what that retry delivered. A
 request without the header (a create, a read, an older server) is served as
-it came.
+it came. A start, restart or ensure-running accepted before its budget ended
+is not cut by it: the answer is 503 `operation-running`, and the operation goes on
+([An accepted power operation outlives its request](#an-accepted-power-operation-outlives-its-request)).
 
 - `archive` removes the container and the sandbox's proxy material, keeps
   `data/config/secrets/sources`, and writes a `.discobox-archived` marker.
@@ -1118,6 +1120,59 @@ stopped answering while its init was awaited. A stalled step lets go of the
 power lock when it returns, as a failed one does. Every step keeps a fixed
 bound but a placement's apply and its imported tree's copy, which are cut
 on silence, under `placeApplyCeiling`.
+
+### An accepted power operation outlives its request
+
+A start, admitted start, restart, ensure-running and create is an operation the
+agent owns once it accepts it (ADR 26-12-12-825): a server restart that ends the
+request does not cut it. `runOp` (`sandboxruntime/operation.go`) takes each
+through acceptance, the same for both runtimes. The request registers on the
+sandbox's record, waits for the start gate and the power lock, and is accepted
+once the fence under the lock passes: the start epoch's authorization, and for a
+create its early snapshot question (a create still waiting on it answers
+"pending" and was never accepted). The body then runs on a context made with
+`context.WithoutCancel`, holding the lock until it ends, and counted in the
+runtime's background set. A create's source pull (`WithSourcePull`) starts at
+acceptance, beside the create, and its deliveries are on the create's answer.
+
+The record is one per sandbox, in memory:
+
+```mermaid
+flowchart TD
+    R[request] --> B{begin, under the record's mutex}
+    B -- kept failure for its admission --> K[answer the kept outcome]
+    B -- same kind, nothing queued behind --> J[join the operation in flight]
+    B -- otherwise --> W[register as a waiter]
+    W --> L[wait for the lock, on the request's context]
+    L --> F{fence}
+    F -- refused or pending --> X[answer it, run nothing]
+    F -- passed --> A[accepted: run on the agent's own context]
+    A --> O[outcome: kept if succeeded-create or failed-with-admission, never if stalled]
+    J --> O
+```
+
+- **Admission** says which request a retry is of: an admitted start's epoch and
+  wake time, a create's digest of what decides what is built (never its
+  credentials or egress, which the server delivers again). A start without an
+  epoch, a restart and an ensure-running have none, and never read a kept
+  outcome.
+- **A join needs nothing queued behind the operation.** Every power operation
+  registers before it waits for the lock (`runOp` does it for the four it
+  accepts, `lockPowerOp` for the rest; housekeeping takes `lockPower`, which
+  neither blocks a join nor drops a kept outcome), so a stop queued behind a start keeps a later start from joining.
+  Every way a waiter leaves removes its registration.
+- **A call whose wait ends after acceptance** is answered 503 `operation-running`
+  (a start, restart or ensure-running; a create has no budget). A stop,
+  archive or removal whose wait for the lock ends behind an accepted operation
+  is answered 503 `behind-operation`; `call-budget-spent` stays for a request
+  that gave up before it was accepted.
+- **Bounds.** A step only its request bounded keeps that bound: the request's
+  deadline travels on the operation's context (`requestBound`) to
+  `awaitAbandoned`, `driveDown` and Docker's steps before the boot. Steps with a
+  window of their own keep it. An operation whose context ends is stalled.
+- **Exit.** A drain waits for the background set after the connections drain,
+  then ends the operations' contexts (`CancelOperations`), as does an exit with
+  no handover. A new agent of a handover cannot join the old one's operation.
 
 ### The durable tree travels
 
@@ -2913,8 +2968,8 @@ flowchart LR
   place on the root it has, so a create that finds one waits for nothing. A Docker pool decides it, for a new container or one whose spec changed, under the sandbox's lock before the
   record is written, and puts the record back if the decision made where the
   container is built is a wait after all. Both runtimes answer the wait
-  ahead of the create (`Runtime.AwaitSnapshot`) so the handler pulls no source
-  for a create that will wait. A cache clear forgets every plan's wait with
+  at the create's acceptance, before its source pull starts, so a create that
+  will wait pulls no source (ADR 26-12-12-825 §1). A cache clear forgets every plan's wait with
   its failures. A build's
   timeout runs from its start, never its request. In-place provisioning under the box's own level
   (`snapshot: false` steps, a reprovision, a Docker pin move) is unchanged.

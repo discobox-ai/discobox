@@ -62,7 +62,12 @@ func (r *MachineSandboxRuntime) abandonedMarkPath(name string) string {
 // machine, removed with no lock of its own, may have two, each marked and
 // each waited for.
 func (r *MachineSandboxRuntime) driveDown(ctx context.Context, name, op string, call func(context.Context) error) error {
+	// Inside an accepted operation the bound is that of the request that
+	// began it (ADR 26-12-12-825 §4). An abandoned call keeps it, and its
+	// timer ends with it.
+	ctx, cancel := requestBound(ctx)
 	if err := r.awaitAbandoned(ctx, name); err != nil {
+		cancel()
 		return err
 	}
 	began := time.Now()
@@ -70,12 +75,14 @@ func (r *MachineSandboxRuntime) driveDown(ctx context.Context, name, op string, 
 	go func() { result <- call(ctx) }()
 	select {
 	case err := <-result:
+		cancel()
 		return err
 	case <-ctx.Done():
 	}
 	// A call that returned as ctx ended is not abandoned.
 	select {
 	case err := <-result:
+		cancel()
 		return err
 	default:
 	}
@@ -104,6 +111,10 @@ func (r *MachineSandboxRuntime) driveDown(ctx context.Context, name, op string, 
 // machine named name to return, if it has one, in this process or another of
 // the pool.
 func (r *MachineSandboxRuntime) awaitAbandoned(ctx context.Context, name string) error {
+	// Inside an accepted operation the wait is bound by the request that began
+	// it, as it was on that request's own context (ADR 26-12-12-825 §4).
+	ctx, cancel := requestBound(ctx)
+	defer cancel()
 	for {
 		value, ok := r.abandoned.Load(name)
 		if !ok {

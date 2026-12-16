@@ -1384,6 +1384,16 @@ func runtimeRefusal(err error, verb string, sb *model.Sandbox) error {
 		// know how it ended, so the box may yet come up, or go down. Asked
 		// again, the pool may know (ADR 26-12-12-853 §3).
 		message = fmt.Sprintf("cannot %s sandbox: %v; try again shortly", verb, err)
+	case errors.Is(err, sandbox.ErrPoolBehindOperation):
+		// A stop, or any call that is one attempt, queued behind a start the
+		// pool accepted and is still running, and nothing of it was done. The
+		// person stops it again once the start ends (ADR 26-12-12-825 §3).
+		message = fmt.Sprintf("cannot %s sandbox: an operation the pool accepted is still running on it, and the %s was not done; %s it again once it ends", verb, verb, verb)
+	case errors.Is(err, sandbox.ErrPoolOperationRunning):
+		// A restart is not sent again: it never joins, so a second one would
+		// queue behind the first and restart the box twice (ADR
+		// 26-12-12-825 §3).
+		message = fmt.Sprintf("the %s of sandbox goes on on its pool, which finishes it whether or not this request waits; the sandbox comes up there on its own", verb)
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		// The pool's agent is not there to ask: its container is being
 		// replaced or restarted, as every pool's is by a server upgrade, or

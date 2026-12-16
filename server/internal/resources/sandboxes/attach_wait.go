@@ -268,7 +268,7 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 			if budget.poolSince.IsZero() {
 				budget.poolSince = sandboxWaitNow()
 			}
-		} else if wait == waitForStartPool && errors.Is(err, sandbox.ErrPoolNotReachable) && sandboxModel != nil && sandboxModel.DesiredState == model.DesiredStatePresent {
+		} else if wait == waitForStartPool && (errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolOperationRunning)) && sandboxModel != nil && sandboxModel.DesiredState == model.DesiredStatePresent {
 			waiting = true
 		} else if !waiting || (wait == waitForStartPool && !hasRebuild) || !sandboxCanBecomeReachable(err, sandboxModel) {
 			return sandboxModel, err
@@ -292,6 +292,15 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 				return sandboxModel, waitEnded(err)
 			}
 			report(fmt.Sprintf("%s (pool %s): %s", sandboxID, sandboxModel.PoolID, stallAccount(err)))
+		} else if errors.Is(err, sandbox.ErrPoolOperationRunning) {
+			// The pool accepted the start and is going on with it: the attempt
+			// ended, not the operation, and the retry joins it. Neither the
+			// pool-host ceiling, which is for a pool that does not answer, nor
+			// the stall ceiling starts: this wait ends when its stall deadline
+			// does, as long after the sandbox's progress mark last moved (ADR
+			// 26-12-12-825 §3).
+			budget.poolSince = time.Time{}
+			report(fmt.Sprintf("%s (pool %s): starting on the pool", sandboxID, sandboxModel.PoolID))
 		} else if errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolProtocolTransition) {
 			if budget.poolSince.IsZero() {
 				budget.poolSince = sandboxWaitNow()
@@ -458,6 +467,7 @@ func sandboxCanBecomeReachable(err error, sb *model.Sandbox) bool {
 	if !errors.Is(err, sandbox.ErrNotFound) &&
 		!errors.Is(err, sandbox.ErrPoolNotReachable) &&
 		!errors.Is(err, sandbox.ErrPoolOperationStalled) &&
+		!errors.Is(err, sandbox.ErrPoolOperationRunning) &&
 		!errors.Is(err, ErrSandboxProvisioning) {
 		return false
 	}
