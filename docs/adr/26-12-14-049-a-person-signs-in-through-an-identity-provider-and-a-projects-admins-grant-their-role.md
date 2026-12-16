@@ -1,6 +1,6 @@
 # 26-12-14-049 — A person signs in through an identity provider, and a project's admins grant their role
 
-- **Status**: Proposed. Supersedes
+- **Status**: Accepted. Supersedes
   [26-10-07-005](26-10-07-005-discobot-asserts-who-a-person-is-and-discobox-keeps-no-users.md)
   §1 where it says discobox gains no membership or roles for people, and
   [26-12-02-549](26-12-02-549-an-external-workload-presents-an-oidc-id-token-and-acts-in-one-project-with-a-fixed-role.md)
@@ -30,6 +30,7 @@
   narrowed (§9 here). Workloads, enrolled peers, and discobot's people are
   unchanged.
 - **Date**: 2026-12-15
+  Accepted by merging #2525, 2026-12-16
 - **Issue**: [#2502](https://github.com/discobox-ai/discobox/issues/2502)
 
 ## Context
