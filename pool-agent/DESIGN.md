@@ -1427,6 +1427,14 @@ flowchart LR
   (`machineRecord.GuestRepairNeeded`, logged with its cause), and every
   later start refuses the sandbox with the repair it needs
   ([ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)).
+  Before it is recorded, what the driver reports of the machine
+  (`engine.Report`) is logged with the sandbox, within `guestReportWait`, a
+  record per component and per detail, each detail within
+  `guestReportDetailLimit`, its line under journald's `LineMax` escaped:
+  on archil the supervisor's state, events and logs of `disco-vm-systemd`,
+  read outside systemd's namespaces, which a repair wipes (#2283). A driver
+  with nothing to say logs nothing; a report that fails is a warning and
+  changes nothing of the start.
   A caller gone during the wait records nothing. A start logs what it finds
   (status, frozen) before it acts, and a start that fails logs
   why.
