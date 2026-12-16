@@ -447,13 +447,14 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 			})
 			return nil
 		}
-		// A person's own files are not what a box saved, so a reset keeps
-		// them unless asked, and keeping them comes first (ADR 26-11-04-711 §1).
+		// A person's own files and environment are not what a box saved, so
+		// a reset keeps them unless asked, and keeping them comes first (ADR
+		// 26-11-04-711 §1, ADR 26-12-15-359 §4).
 		items := []action{
-			{key: "r", press: "r", label: "Reset, keep your files", detail: "the files you added or overrode stay", enabled: true},
-			{key: "a", press: "a", label: "Reset your files too", detail: "nothing but the bundle's files is left", enabled: true},
+			{key: "r", press: "r", label: "Reset, keep your files and environment", detail: "the files you added or overrode, and the environment variables you set, stay", enabled: true},
+			{key: "a", press: "a", label: "Reset your files and environment too", detail: "nothing but the bundle's files and environment is left", enabled: true},
 		}
-		m.dialog = actionsDialog("Reset", question+"\n\nIt has files you added or overrode yourself.", items, func(key string) tea.Cmd {
+		m.dialog = actionsDialog("Reset", question+"\n\n"+harness.overridesNote(), items, func(key string) tea.Cmd {
 			verb := HarnessReset
 			if key == "a" {
 				verb = HarnessResetOverrides
@@ -624,14 +625,30 @@ func (m *Model) harnessFilesDialog(harness Harness) *dialog {
 }
 
 // hasOverrides is whether a person added or overrode any of the harness's
-// files, which a plain reset keeps.
+// files, or set any of its environment, which a plain reset keeps.
 func (h Harness) hasOverrides() bool {
+	return h.hasFileOverrides() || h.EnvOverrides > 0
+}
+
+func (h Harness) hasFileOverrides() bool {
 	for _, file := range h.Files {
 		if file.Source == HarnessFileOverride {
 			return true
 		}
 	}
 	return false
+}
+
+// overridesNote says what of the person's own the harness holds, for the
+// reset dialog that offers to remove it.
+func (h Harness) overridesNote() string {
+	switch {
+	case h.hasFileOverrides() && h.EnvOverrides > 0:
+		return "It has files you added or overrode, and environment variables you set, yourself."
+	case h.EnvOverrides > 0:
+		return "It has environment variables you set yourself."
+	}
+	return "It has files you added or overrode yourself."
 }
 
 func harnessFileDetail(file HarnessFile) string {

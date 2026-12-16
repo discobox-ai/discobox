@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,8 +27,10 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
@@ -1337,6 +1341,9 @@ func (a *App) writeHarness(cmd *cobra.Command, harness *apimodel.HarnessConfig) 
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := writeHarnessEnv(cmd, harness); err != nil {
+		return err
+	}
 	files := harnessEffectiveFiles(harness)
 	if len(files) == 0 {
 		return nil
@@ -1349,6 +1356,57 @@ func (a *App) writeHarness(cmd *cobra.Command, harness *apimodel.HarnessConfig) 
 	fmt.Fprintln(tw, "FILE\tFROM\tCREATE-ONLY")
 	for _, file := range files {
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(file.Path), formatHarnessFileSource(file), formatRequired(file.CreateOnly.Or(false)))
+	}
+	return tw.Flush()
+}
+
+// writeHarnessEnv lists the environment a new discobox on harness gets, each
+// variable once, and whether it is the bundle's or one the person set: what
+// --remove-env can take back is what says "yours". A value the person set
+// that the server holds back — at a variable the discobox runs on, or one the
+// harness has since declared for a credential — is listed as not delivered,
+// with the bundle's value, if any, that a discobox gets instead.
+func writeHarnessEnv(cmd *cobra.Command, harness *apimodel.HarnessConfig) error {
+	bundle, overrides := harness.Env.Or(nil), harness.EnvOverrides.Or(nil)
+	if len(bundle) == 0 && len(overrides) == 0 {
+		return nil
+	}
+	var declared []string
+	for _, secret := range harness.Secrets.Or(nil) {
+		declared = append(declared, secret.Name)
+	}
+	if saveBack, ok := harness.SaveBack.Get(); ok {
+		for _, provider := range saveBack.Providers {
+			declared = append(declared, provider.EnvName)
+		}
+	}
+	names := slices.Sorted(maps.Keys(bundle))
+	for name := range overrides {
+		if _, ok := bundle[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	fmt.Fprintln(cmd.OutOrStdout())
+	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ENV\tVALUE\tFROM")
+	for _, name := range names {
+		bundleValue, inBundle := bundle[name]
+		override, overridden := overrides[name]
+		_, credential := harnesscapture.CredentialVariable(name, declared)
+		switch {
+		case overridden && (credential || sandboxconfig.RuntimeEnvVar(name)):
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(override), "yours, not delivered: the harness holds this variable for a credential or the discobox runs on it")
+			if inBundle {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(bundleValue), "bundle")
+			}
+		case overridden && inBundle:
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(override), "yours (over bundle)")
+		case overridden:
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(override), "yours")
+		default:
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(bundleValue), "bundle")
+		}
 	}
 	return tw.Flush()
 }

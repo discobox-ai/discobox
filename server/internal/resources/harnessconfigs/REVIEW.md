@@ -45,3 +45,4 @@
   here and bound it elsewhere. Why: reading only the standing binding bound the
   login forever after a lapse, and reusing any unbound secret would have sent
   the new token to its other holders (#2539 review).
+- **A rule on a person's stored value is held again where the value is delivered, not only where it is written.** A person's `EnvOverrides` are refused at a runtime variable or a declared credential's variable on write, and `EffectiveEnv` leaves such a name out at delivery. Why: the refresh that declares a credential, or the release that reserves a runtime variable, never rewrites the person's set, so a check on write alone delivers a plain value there later. Bindings learned this first (#1545, `store/effective_bindings.go`); the env layer's review found it again (#2408).

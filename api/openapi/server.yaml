@@ -733,7 +733,13 @@ components:
                 env:
                     additionalProperties:
                         type: string
-                    description: Default environment variables declared by the registered image label.
+                    description: Default environment variables declared by the registered image label. Rewritten whenever the bundle is re-read; envOverrides win over them by name.
+                    nullable: true
+                    type: object
+                envOverrides:
+                    additionalProperties:
+                        type: string
+                    description: Environment variables a person set. Each wins by name over the bundle's env, and survives a bundle refresh and a plain reset.
                     nullable: true
                     type: object
                 fileOverrides:
@@ -8203,6 +8209,12 @@ components:
                         $ref: '#/components/schemas/HarnessConfigFile'
                     nullable: true
                     type: array
+                envOverrides:
+                    additionalProperties:
+                        type: string
+                    description: A person's environment variables, replacing the current set. Each adds a variable to every new discobox on the harness or overrides the bundle's value of it; the bundle's own env is never written. Plain values only; a credential is bound as a secret, and a variable the discobox runs on, or one the harness declares for a credential, is refused.
+                    nullable: true
+                    type: object
                 fileOverrides:
                     description: A person's files, replacing the current set. Each adds a path to the harness's home directory or overrides the saved or the bundle's file at it; the bundle's own files are never written.
                     items:
@@ -11590,7 +11602,7 @@ paths:
             description: |-
                 Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
                 harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152 §3).
-                The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a person's fileOverrides unless includeOverrides is set (ADR 26-11-04-028).
+                The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
             operationId: reset-harness-config
             parameters:
                 - description: Project ID
@@ -11608,7 +11620,7 @@ paths:
                   schema:
                     description: Harness config ID
                     type: string
-                - description: Also remove a person's fileOverrides, for a config with nothing but its bundle. By default a reset keeps them.
+                - description: Also remove a person's fileOverrides and envOverrides, for a config with nothing but its bundle. By default a reset keeps them.
                   in: query
                   name: includeOverrides
                   schema:

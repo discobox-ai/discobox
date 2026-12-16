@@ -355,6 +355,33 @@ func (d Definition) Validate() error {
 	return nil
 }
 
+// NumberedAccount reports whether env is a numbered account of the
+// variable base: base, an underscore, and digits (CLAUDE_CODE_OAUTH_TOKEN_2).
+// Case matters; a caller that holds names in any case folds both first.
+func NumberedAccount(env, base string) bool {
+	suffix, ok := strings.CutPrefix(env, base+"_")
+	return ok && base != "" && suffix != "" && strings.Trim(suffix, "0123456789") == ""
+}
+
+// CredentialVariable returns the variable of declared — the variables a
+// harness declares for a credential — that name is, or is a numbered
+// account of (NAME_2). Case does not matter: a Windows discobox's variables
+// are one name in any case. It decides where a plain value set on a harness
+// is refused and never delivered (ADR 26-12-15-359 §4), so it errs toward a
+// match: every declared variable counts, multiple accounts or not.
+func CredentialVariable(name string, declared []string) (string, bool) {
+	upper := strings.ToUpper(name)
+	for _, base := range declared {
+		if base == "" {
+			continue
+		}
+		if folded := strings.ToUpper(base); upper == folded || NumberedAccount(upper, folded) {
+			return base, true
+		}
+	}
+	return "", false
+}
+
 func (d Definition) Provider(id, env string) (Provider, bool) {
 	for _, p := range d.Providers {
 		if p.ID != id {
@@ -363,11 +390,8 @@ func (d Definition) Provider(id, env string) (Provider, bool) {
 		if env == p.EnvName {
 			return p, true
 		}
-		if p.MultipleAccounts && strings.HasPrefix(env, p.EnvName+"_") {
-			suffix := strings.TrimPrefix(env, p.EnvName+"_")
-			if suffix != "" && strings.Trim(suffix, "0123456789") == "" {
-				return p, true
-			}
+		if p.MultipleAccounts && NumberedAccount(env, p.EnvName) {
+			return p, true
 		}
 	}
 	return Provider{}, false

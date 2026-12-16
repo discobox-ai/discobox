@@ -6607,8 +6607,12 @@ type HarnessConfig struct {
 	ConfiguredFiles OptNilHarnessConfigFileArray `json:"configuredFiles"`
 	// Creation timestamp.
 	CreatedAt time.Time `json:"createdAt"`
-	// Default environment variables declared by the registered image label.
+	// Default environment variables declared by the registered image label. Rewritten whenever the
+	// bundle is re-read; envOverrides win over them by name.
 	Env OptNilHarnessConfigEnv `json:"env"`
+	// Environment variables a person set. Each wins by name over the bundle's env, and survives a bundle
+	// refresh and a plain reset.
+	EnvOverrides OptNilHarnessConfigEnvOverrides `json:"envOverrides"`
 	// Files a person added or overrode. Each wins by path over a saved file and the bundle's, and
 	// survives a bundle refresh, a saved harness change and a plain reset.
 	FileOverrides OptNilHarnessConfigFileArray `json:"fileOverrides"`
@@ -6743,6 +6747,11 @@ func (s *HarnessConfig) GetCreatedAt() time.Time {
 // GetEnv returns the value of Env.
 func (s *HarnessConfig) GetEnv() OptNilHarnessConfigEnv {
 	return s.Env
+}
+
+// GetEnvOverrides returns the value of EnvOverrides.
+func (s *HarnessConfig) GetEnvOverrides() OptNilHarnessConfigEnvOverrides {
+	return s.EnvOverrides
 }
 
 // GetFileOverrides returns the value of FileOverrides.
@@ -6908,6 +6917,11 @@ func (s *HarnessConfig) SetCreatedAt(val time.Time) {
 // SetEnv sets the value of Env.
 func (s *HarnessConfig) SetEnv(val OptNilHarnessConfigEnv) {
 	s.Env = val
+}
+
+// SetEnvOverrides sets the value of EnvOverrides.
+func (s *HarnessConfig) SetEnvOverrides(val OptNilHarnessConfigEnvOverrides) {
+	s.EnvOverrides = val
 }
 
 // SetFileOverrides sets the value of FileOverrides.
@@ -7086,10 +7100,24 @@ func (*HarnessConfigChanges) discardSandboxHarnessConfigChangesRes()    {}
 func (*HarnessConfigChanges) getSandboxHarnessConfigChangesRes()        {}
 func (*HarnessConfigChanges) reconsiderSandboxHarnessConfigChangesRes() {}
 
-// Default environment variables declared by the registered image label.
+// Default environment variables declared by the registered image label. Rewritten whenever the
+// bundle is re-read; envOverrides win over them by name.
 type HarnessConfigEnv map[string]string
 
 func (s *HarnessConfigEnv) init() HarnessConfigEnv {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
+// Environment variables a person set. Each wins by name over the bundle's env, and survives a bundle
+// refresh and a plain reset.
+type HarnessConfigEnvOverrides map[string]string
+
+func (s *HarnessConfigEnvOverrides) init() HarnessConfigEnvOverrides {
 	m := *s
 	if m == nil {
 		m = map[string]string{}
@@ -12995,6 +13023,69 @@ func (o OptNilHarnessConfigEnv) Or(d HarnessConfigEnv) HarnessConfigEnv {
 	return d
 }
 
+// NewOptNilHarnessConfigEnvOverrides returns new OptNilHarnessConfigEnvOverrides with value set to v.
+func NewOptNilHarnessConfigEnvOverrides(v HarnessConfigEnvOverrides) OptNilHarnessConfigEnvOverrides {
+	return OptNilHarnessConfigEnvOverrides{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilHarnessConfigEnvOverrides is optional nullable HarnessConfigEnvOverrides.
+type OptNilHarnessConfigEnvOverrides struct {
+	Value HarnessConfigEnvOverrides
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilHarnessConfigEnvOverrides was set.
+func (o OptNilHarnessConfigEnvOverrides) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilHarnessConfigEnvOverrides) Reset() {
+	var v HarnessConfigEnvOverrides
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilHarnessConfigEnvOverrides) SetTo(v HarnessConfigEnvOverrides) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilHarnessConfigEnvOverrides) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilHarnessConfigEnvOverrides) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v HarnessConfigEnvOverrides
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilHarnessConfigEnvOverrides) Get() (v HarnessConfigEnvOverrides, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilHarnessConfigEnvOverrides) Or(d HarnessConfigEnvOverrides) HarnessConfigEnvOverrides {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptNilHarnessConfigFileArray returns new OptNilHarnessConfigFileArray with value set to v.
 func NewOptNilHarnessConfigFileArray(v []HarnessConfigFile) OptNilHarnessConfigFileArray {
 	return OptNilHarnessConfigFileArray{
@@ -14123,6 +14214,69 @@ func (o OptNilStringArray) Get() (v []string, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilStringArray) Or(d []string) []string {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilUpdateHarnessConfigBodyEnvOverrides returns new OptNilUpdateHarnessConfigBodyEnvOverrides with value set to v.
+func NewOptNilUpdateHarnessConfigBodyEnvOverrides(v UpdateHarnessConfigBodyEnvOverrides) OptNilUpdateHarnessConfigBodyEnvOverrides {
+	return OptNilUpdateHarnessConfigBodyEnvOverrides{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilUpdateHarnessConfigBodyEnvOverrides is optional nullable UpdateHarnessConfigBodyEnvOverrides.
+type OptNilUpdateHarnessConfigBodyEnvOverrides struct {
+	Value UpdateHarnessConfigBodyEnvOverrides
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilUpdateHarnessConfigBodyEnvOverrides was set.
+func (o OptNilUpdateHarnessConfigBodyEnvOverrides) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilUpdateHarnessConfigBodyEnvOverrides) Reset() {
+	var v UpdateHarnessConfigBodyEnvOverrides
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilUpdateHarnessConfigBodyEnvOverrides) SetTo(v UpdateHarnessConfigBodyEnvOverrides) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilUpdateHarnessConfigBodyEnvOverrides) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilUpdateHarnessConfigBodyEnvOverrides) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v UpdateHarnessConfigBodyEnvOverrides
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilUpdateHarnessConfigBodyEnvOverrides) Get() (v UpdateHarnessConfigBodyEnvOverrides, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilUpdateHarnessConfigBodyEnvOverrides) Or(d UpdateHarnessConfigBodyEnvOverrides) UpdateHarnessConfigBodyEnvOverrides {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -40878,6 +41032,11 @@ type UpdateHarnessConfigBody struct {
 	Schema OptURI `json:"$schema"`
 	// Saved files to write into the harness's home directory over the bundle's, replacing the current set.
 	ConfiguredFiles OptNilHarnessConfigFileArray `json:"configuredFiles"`
+	// A person's environment variables, replacing the current set. Each adds a variable to every new
+	// discobox on the harness or overrides the bundle's value of it; the bundle's own env is never
+	// written. Plain values only; a credential is bound as a secret, and a variable the discobox runs on,
+	//  or one the harness declares for a credential, is refused.
+	EnvOverrides OptNilUpdateHarnessConfigBodyEnvOverrides `json:"envOverrides"`
 	// A person's files, replacing the current set. Each adds a path to the harness's home directory or
 	// overrides the saved or the bundle's file at it; the bundle's own files are never written.
 	FileOverrides OptNilHarnessConfigFileArray `json:"fileOverrides"`
@@ -40911,6 +41070,11 @@ func (s *UpdateHarnessConfigBody) GetSchema() OptURI {
 // GetConfiguredFiles returns the value of ConfiguredFiles.
 func (s *UpdateHarnessConfigBody) GetConfiguredFiles() OptNilHarnessConfigFileArray {
 	return s.ConfiguredFiles
+}
+
+// GetEnvOverrides returns the value of EnvOverrides.
+func (s *UpdateHarnessConfigBody) GetEnvOverrides() OptNilUpdateHarnessConfigBodyEnvOverrides {
+	return s.EnvOverrides
 }
 
 // GetFileOverrides returns the value of FileOverrides.
@@ -40953,6 +41117,11 @@ func (s *UpdateHarnessConfigBody) SetConfiguredFiles(val OptNilHarnessConfigFile
 	s.ConfiguredFiles = val
 }
 
+// SetEnvOverrides sets the value of EnvOverrides.
+func (s *UpdateHarnessConfigBody) SetEnvOverrides(val OptNilUpdateHarnessConfigBodyEnvOverrides) {
+	s.EnvOverrides = val
+}
+
 // SetFileOverrides sets the value of FileOverrides.
 func (s *UpdateHarnessConfigBody) SetFileOverrides(val OptNilHarnessConfigFileArray) {
 	s.FileOverrides = val
@@ -40966,6 +41135,22 @@ func (s *UpdateHarnessConfigBody) SetBundle(val OptString) {
 // SetName sets the value of Name.
 func (s *UpdateHarnessConfigBody) SetName(val OptString) {
 	s.Name = val
+}
+
+// A person's environment variables, replacing the current set. Each adds a variable to every new
+// discobox on the harness or overrides the bundle's value of it; the bundle's own env is never
+// written. Plain values only; a credential is bound as a secret, and a variable the discobox runs on,
+//
+//	or one the harness declares for a credential, is refused.
+type UpdateHarnessConfigBodyEnvOverrides map[string]string
+
+func (s *UpdateHarnessConfigBodyEnvOverrides) init() UpdateHarnessConfigBodyEnvOverrides {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
 }
 
 // Ref: #/components/schemas/UpdateOIDCIssuerBody

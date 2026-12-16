@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
@@ -192,7 +193,7 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 	}
 
 	if input.Extends.Set {
-		if input.Bundle.Set || input.Name.Set || input.FileOverrides.Set || input.ConfiguredFiles.Set || input.Egress.Set {
+		if input.Bundle.Set || input.Name.Set || input.FileOverrides.Set || input.EnvOverrides.Set || input.ConfiguredFiles.Set || input.Egress.Set {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "a harness bundle source is changed on its own")
 		}
 		return s.extendConfig(ctx, config, input.Extends.Value)
@@ -202,7 +203,7 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 	// takes rewrites the files and the egress hosts a person would be setting
 	// beside it, and one request saved as two writes could keep half of it.
 	if bundle, ok := input.Bundle.Get(); ok {
-		if input.Name.Set || input.FileOverrides.Set || input.ConfiguredFiles.Set || input.Egress.Set {
+		if input.Name.Set || input.FileOverrides.Set || input.EnvOverrides.Set || input.ConfiguredFiles.Set || input.Egress.Set {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "a harness bundle is registered on its own, with no other change beside it")
 		}
 		if strings.TrimSpace(bundle) == "" {
@@ -239,6 +240,13 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 			return nil, unsplitConflict(config)
 		}
 		config.FileOverrides = overrides
+	}
+	if env, ok := input.EnvOverrides.Get(); ok {
+		overrides, err := envOverridesFromAPI(config, env)
+		if err != nil {
+			return nil, err
+		}
+		config.EnvOverrides = overrides
 	}
 	if apiFiles, ok := input.ConfiguredFiles.Get(); ok {
 		config.ConfiguredFiles = services.HarnessConfigFilesToModel(apiFiles)
@@ -974,6 +982,37 @@ func fileOverridesFromAPI(files []apimodel.HarnessConfigFile) ([]model.HarnessCo
 		}
 		seen[path] = struct{}{}
 		overrides = append(overrides, model.HarnessConfigFile{Path: path, Content: file.Content, CreateOnly: file.CreateOnly.Or(false)})
+	}
+	return overrides, nil
+}
+
+// envOverridesFromAPI validates a person's environment for config (ADR
+// 26-12-15-359 §4): plain values a sandbox's terminals and execs are given.
+// It refuses a name the discobox runs on, which would break every process in
+// it, and a variable the harness declares for a credential, with its numbered
+// accounts (NAME_2): a credential is bound as a secret and reaches a box as a
+// sentinel, never as a plain value written on the config. EffectiveEnv holds
+// a stored value to the same two rules at delivery. An empty set is stored as
+// none.
+func envOverridesFromAPI(config *model.HarnessConfig, env map[string]string) (map[string]string, error) {
+	if len(env) == 0 {
+		return nil, nil
+	}
+	overrides := make(map[string]string, len(env))
+	for name, value := range env {
+		if !services.EnvVarNamePattern.MatchString(name) {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("environment variable name %q must be letters, digits and underscores, not starting with a digit", name))
+		}
+		if sandboxconfig.RuntimeEnvVar(name) {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("environment variable %s is one every discobox runs on and cannot be set on a harness", name))
+		}
+		if base, ok := config.CredentialVariable(name); ok {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("environment variable %s holds the harness's %s credential; bind a secret to it instead", name, base))
+		}
+		if strings.ContainsRune(value, 0) {
+			return nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("environment variable %s has a NUL byte in its value", name))
+		}
+		overrides[name] = value
 	}
 	return overrides, nil
 }

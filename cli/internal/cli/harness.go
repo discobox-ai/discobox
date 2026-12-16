@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -12,6 +14,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 )
 
 type harnessCreateOptions struct {
@@ -30,6 +33,8 @@ type harnessUpdateOptions struct {
 	files          []string
 	createOnlyFile []string
 	removeFiles    []string
+	env            []string
+	removeEnv      []string
 }
 
 func (a *App) newHarnessCommand() *cobra.Command {
@@ -222,7 +227,8 @@ func (a *App) newHarnessResetCommand() *cobra.Command {
 		Long: "Return the harness to its bundle's defaults: remove the settings files saved\n" +
 			"from discoboxes' harness changes, and the logins those saves created along with\n" +
 			"their bindings. Secrets you bound to the harness by hand are kept, and so are\n" +
-			"the files you added or overrode yourself, unless --include-overrides is given.\n" +
+			"the files you added or overrode and the environment variables you set yourself,\n" +
+			"unless --include-overrides is given.\n" +
 			"New discoboxes on the harness start from the bundle's defaults, signed out; a\n" +
 			"login made in one of them can be saved again.",
 		Args:              cobra.ExactArgs(1),
@@ -246,7 +252,7 @@ func (a *App) newHarnessResetCommand() *cobra.Command {
 			return a.writeHarness(cmd, harness)
 		},
 	}
-	cmd.Flags().BoolVar(&includeOverrides, "include-overrides", false, "Also remove the files you added or overrode, leaving nothing but the bundle's")
+	cmd.Flags().BoolVar(&includeOverrides, "include-overrides", false, "Also remove the files you added or overrode and the environment variables you set, leaving nothing but the bundle's")
 	return cmd
 }
 
@@ -289,6 +295,10 @@ func (a *App) newHarnessUpdateCommand() *cobra.Command {
 	var opts harnessUpdateOptions
 	var egressOpts egressFlags
 	cmd := &cobra.Command{Use: "update HARNESS", Short: "Update a harness config", Long: `Update a harness config.
+
+--env sets an environment variable every new discobox on the harness gets,
+over the harness bundle's value of it, and a bundle refresh or a plain reset
+keeps it. It holds plain values: a credential is bound with secret bind.
 
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the
 harness's egress level, which every discobox on the harness converges onto,
@@ -345,6 +355,9 @@ are part of this level already and need not be listed.
 	cmd.Flags().StringArrayVar(&opts.createOnlyFile, "create-only-file", nil, "File path that should only be created if it does not already exist. Can be repeated and must match a --file PATH.")
 	cmd.Flags().StringArrayVar(&opts.removeFiles, "remove-file", nil, "Remove the file you added or overrode at PATH, which brings back the harness's own file there, if it has one (repeatable)")
 	addClearFlag(cmd, "file", "Remove every file you added or overrode; the harness's own files are kept")
+	cmd.Flags().StringArrayVarP(&opts.env, "env", "e", nil, "Set an environment variable in every new discobox on the harness, or override the harness's own value of it, as NAME=VALUE; the other variables you set are kept (repeatable). The value is stored on the harness as plain text, so it is never read from this shell, and a NAME containing KEY, TOKEN, PASS or SECRET is refused unless written NAME!=VALUE: bind a credential with secret bind")
+	cmd.Flags().StringArrayVar(&opts.removeEnv, "remove-env", nil, "Remove the environment variable you set as NAME, which brings back the harness's own value, if it has one (repeatable)")
+	addClearFlag(cmd, "env", "Remove every environment variable you set; the harness's own are kept")
 	addEgressUpdateFlags(cmd, &egressOpts, "the harness")
 	return cmd
 }
@@ -510,10 +523,11 @@ func createHarnessBody(opts harnessCreateOptions) (*apimodel.CreateHarnessConfig
 	return body, nil
 }
 
-// updateHarnessBody builds the update of current. A person's files are one set
-// the server replaces whole (ADR 26-11-04-028 §4), so --file and
-// --remove-file change the paths they name in the set current holds and send
-// the rest back as it was, under the revision read with it.
+// updateHarnessBody builds the update of current. A person's files, and
+// their environment, are each one set the server replaces whole (ADR
+// 26-11-04-028 §4, ADR 26-12-15-359 §4), so --file, --remove-file, --env and
+// --remove-env change the entries they name in the set current holds and
+// send the rest back as it was, under the revision read with it.
 func updateHarnessBody(cmd *cobra.Command, opts harnessUpdateOptions, current *apimodel.HarnessConfig) (*apimodel.UpdateHarnessConfigBody, error) {
 	body := &apimodel.UpdateHarnessConfigBody{Revision: current.Revision.Or(0)}
 	if cmd.Flags().Changed("extends") {
@@ -525,31 +539,41 @@ func updateHarnessBody(cmd *cobra.Command, opts harnessUpdateOptions, current *a
 	if cmd.Flags().Changed("bundle") {
 		body.SetBundle(apiclientgen.NewOptString(opts.bundle))
 	}
+	if err := updateHarnessFiles(cmd, opts, current, body); err != nil {
+		return nil, err
+	}
+	if err := updateHarnessEnv(cmd, opts, current, body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+func updateHarnessFiles(cmd *cobra.Command, opts harnessUpdateOptions, current *apimodel.HarnessConfig, body *apimodel.UpdateHarnessConfigBody) error {
 	if listCleared(cmd.Flags(), "file") {
 		if len(opts.removeFiles) > 0 {
-			return nil, fmt.Errorf("--clear-file and --remove-file cannot be used together")
+			return fmt.Errorf("--clear-file and --remove-file cannot be used together")
 		}
 		body.SetFileOverrides(apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{}))
-		return body, nil
+		return nil
 	}
 	if !cmd.Flags().Changed("file") && len(opts.removeFiles) == 0 {
-		return body, nil
+		return nil
 	}
 	added, err := parseHarnessFileFlags(opts.files, opts.createOnlyFile)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	overrides := append([]apimodel.HarnessConfigFile{}, current.FileOverrides.Or(nil)...)
 	for _, path := range opts.removeFiles {
 		n := slices.IndexFunc(overrides, func(f apimodel.HarnessConfigFile) bool { return f.Path == path })
 		if n < 0 {
-			return nil, fmt.Errorf("--remove-file %q: %s has no file you added or overrode there", path, harnessDisplayName(*current))
+			return fmt.Errorf("--remove-file %q: %s has no file you added or overrode there", path, harnessDisplayName(*current))
 		}
 		overrides = slices.Delete(overrides, n, n+1)
 	}
 	for _, file := range added {
 		if slices.Contains(opts.removeFiles, file.Path) {
-			return nil, fmt.Errorf("--file and --remove-file both name %q", file.Path)
+			return fmt.Errorf("--file and --remove-file both name %q", file.Path)
 		}
 		if n := slices.IndexFunc(overrides, func(f apimodel.HarnessConfigFile) bool { return f.Path == file.Path }); n >= 0 {
 			overrides[n] = file
@@ -558,7 +582,53 @@ func updateHarnessBody(cmd *cobra.Command, opts harnessUpdateOptions, current *a
 		}
 	}
 	body.SetFileOverrides(apiclientgen.NewOptNilHarnessConfigFileArray(overrides))
-	return body, nil
+	return nil
+}
+
+// updateHarnessEnv applies --env, --remove-env and --clear-env to the
+// person's environment current holds. The server validates the names.
+func updateHarnessEnv(cmd *cobra.Command, opts harnessUpdateOptions, current *apimodel.HarnessConfig, body *apimodel.UpdateHarnessConfigBody) error {
+	if listCleared(cmd.Flags(), "env") {
+		if len(opts.removeEnv) > 0 {
+			return fmt.Errorf("--clear-env and --remove-env cannot be used together")
+		}
+		body.SetEnvOverrides(apiclientgen.NewOptNilUpdateHarnessConfigBodyEnvOverrides(apiclientgen.UpdateHarnessConfigBodyEnvOverrides{}))
+		return nil
+	}
+	if !cmd.Flags().Changed("env") && len(opts.removeEnv) == 0 {
+		return nil
+	}
+	env := apiclientgen.UpdateHarnessConfigBodyEnvOverrides{}
+	maps.Copy(env, current.EnvOverrides.Or(nil))
+	for _, name := range opts.removeEnv {
+		if _, ok := env[name]; !ok {
+			return fmt.Errorf("--remove-env %q: %s has no environment variable you set by that name", name, harnessDisplayName(*current))
+		}
+		delete(env, name)
+	}
+	for _, value := range opts.env {
+		name, val, ok := strings.Cut(value, "=")
+		name, forcePlain := strings.CutSuffix(name, "!")
+		if !ok || strings.TrimSpace(name) == "" {
+			// Unlike run's --env, a bare NAME is not read from this shell:
+			// the value is stored on the harness for every project member's
+			// boxes, which a value in a local environment rarely means.
+			return fmt.Errorf("--env must be NAME=VALUE, got %q; a harness stores the value, so it is never read from this shell", value)
+		}
+		// A credential written here would be stored as plain text, shown by
+		// harness get to the whole project and given to every box as the
+		// real value. The name rule is run's --env's, where such a name
+		// becomes a secret; here it is refused unless forced plain.
+		if !forcePlain && sandboxcreate.KeyLooksSecret(name) {
+			return fmt.Errorf("--env %s: the name looks like a credential, and a harness stores its environment as plain text for everyone in the project; bind it with \"discobox secret bind SECRET --harness %s --as %s\", or write %s!=VALUE to store a plain value", name, cmp.Or(current.Slug, current.ID), name, name)
+		}
+		if slices.Contains(opts.removeEnv, name) {
+			return fmt.Errorf("--env and --remove-env both name %q", name)
+		}
+		env[name] = val
+	}
+	body.SetEnvOverrides(apiclientgen.NewOptNilUpdateHarnessConfigBodyEnvOverrides(env))
+	return nil
 }
 
 func parseHarnessFileFlags(values []string, createOnlyFiles []string) ([]apimodel.HarnessConfigFile, error) {

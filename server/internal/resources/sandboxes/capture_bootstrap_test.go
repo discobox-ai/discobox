@@ -77,3 +77,28 @@ func TestCreateOptionsRefuseConfigRevisionChangedBetweenSnapshots(t *testing.T) 
 		t.Fatalf("mixed revision delivery accepted: %v (%d reads)", err, queries)
 	}
 }
+
+// A person's environment on the harness config reaches a new sandbox over
+// the bundle's by name (ADR 26-12-15-359 §4), in the one field the pool
+// already reads.
+func TestCreateOptionsCarryAPersonsEnvironmentOverTheBundles(t *testing.T) {
+	_, st := newUpgradeEngineFixture(t)
+	ctx := context.Background()
+	sb := egressFixture(t, st, egress.Policy{}, egress.Policy{}, egress.Policy{}, egress.Policy{})
+	cfg, err := st.GetHarnessConfig(ctx, sb.ProjectID, *sb.HarnessConfigID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Env = map[string]string{"EDITOR": "vi", "PAGER": "less"}
+	cfg.EnvOverrides = map[string]string{"EDITOR": "nano", "MY_FLAG": "1"}
+	if err := st.UpdateHarnessConfig(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := (&SandboxReconciler{store: st}).createOptionsFromSandbox(ctx, sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"EDITOR": "nano", "PAGER": "less", "MY_FLAG": "1"}; !reflect.DeepEqual(opts.ResolvedHarnessConfig.Env, want) {
+		t.Fatalf("resolved env = %v, want %v", opts.ResolvedHarnessConfig.Env, want)
+	}
+}

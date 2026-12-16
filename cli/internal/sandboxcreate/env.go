@@ -74,7 +74,7 @@ func EnvAndSecretsFromOptions(envArgs, secretArgs []string) (map[string]string, 
 		if err := claim(key); err != nil {
 			return nil, nil, err
 		}
-		if !forcePlain && keyLooksSecret(key) {
+		if !forcePlain && KeyLooksSecret(key) {
 			secrets = append(secrets, apimodel.SandboxSecretInput{Env: key, Value: value})
 			continue
 		}
@@ -168,7 +168,9 @@ func inlineSecretHost(text string) (string, error) {
 	return host, nil
 }
 
-func keyLooksSecret(key string) bool {
+// KeyLooksSecret reports whether an --env variable's name marks it as
+// sensitive: it contains KEY, TOKEN, PASS or SECRET, in any case.
+func KeyLooksSecret(key string) bool {
 	upper := strings.ToUpper(key)
 	for _, hint := range secretNameHints {
 		if strings.Contains(upper, hint) {

@@ -20100,8 +20100,8 @@ type ResetHarnessConfigParams struct {
 	ProjectId string
 	// Harness config ID.
 	HarnessConfigId string
-	// Also remove a person's fileOverrides, for a config with nothing but its bundle. By default a reset
-	// keeps them.
+	// Also remove a person's fileOverrides and envOverrides, for a config with nothing but its bundle.
+	// By default a reset keeps them.
 	IncludeOverrides OptBool `json:",omitempty,omitzero"`
 }
 

@@ -47,3 +47,23 @@ func TestDeclaredRouteRejectsRetiredPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestNumberedAccount(t *testing.T) {
+	for _, tc := range []struct {
+		env, base string
+		want      bool
+	}{
+		{"TOKEN_2", "TOKEN", true},
+		{"TOKEN_12", "TOKEN", true},
+		{"TOKEN", "TOKEN", false},
+		{"TOKEN_", "TOKEN", false},
+		{"TOKEN_2X", "TOKEN", false},
+		{"TOKEN_FILE", "TOKEN", false},
+		{"token_2", "TOKEN", false},
+		{"_2", "", false},
+	} {
+		if got := NumberedAccount(tc.env, tc.base); got != tc.want {
+			t.Errorf("NumberedAccount(%q, %q) = %v, want %v", tc.env, tc.base, got, tc.want)
+		}
+	}
+}

@@ -336,6 +336,32 @@ by hand. Until then a write of the set is refused (409, naming the refresh),
 since it would end the split. Every config created since holds a non-nil set,
 so code that writes one must never write nil.
 
+## A person's environment
+
+The environment is two fields, split the same way (ADR 26-12-15-359 §4):
+
+| Field | Owner | Written by | Never written by |
+| --- | --- | --- | --- |
+| `Env` | the bundle | `snapshotImageMetadata` | any request |
+| `EnvOverrides` | a person | `envOverrides` on update (`harness update --env`, `--remove-env`, `--clear-env`); cleared only by `reset --include-overrides` | seed, refresh, save-back, a plain reset |
+
+`EnvOverrides` holds plain values. `envOverridesFromAPI` refuses a name the
+box runs on (`sandboxconfig.RuntimeEnvVar`) and a variable the bundle
+declares for a credential — a declared secret or a save-back provider's
+variable — with its numbered forms (`NAME_2`): a credential is bound as a
+secret and reaches a box as a sentinel. Nil and empty both mean none; unlike
+`FileOverrides` there is no unsplit state. A variant does not inherit its
+parent's (`InheritBundle` copies `Env` only), and a project copy carries it.
+
+`HarnessConfig.EffectiveEnv` merges the two by name, the person's winning,
+and holds a stored override to the write's rules again: one at a runtime
+variable or at what the bundle now declares a credential
+(`HarnessConfig.CredentialVariable`) is left out, since a refresh or a release
+can make a stored name one of those. The reconciler sends the result in `ResolvedHarnessConfig.Env`, the field
+the pool already reads, so no pool or agent changes. A sandbox's own
+environment still wins over both. Like the files, it reaches a box when its
+container is created.
+
 ## Delivering a config's files to a sandbox
 
 This package only stores the split; a later sandbox create resolves it into
@@ -379,9 +405,10 @@ Reset (`ResetHarnessConfig`, `POST .../reset`; ADR 26-11-02-152 §3) returns a
 config to its bundle's defaults: it deletes the secrets saved changes created
 (`ConfiguredSecretIDs`, cascading their bindings, their holders marked) and
 clears `ConfiguredFiles`, leaving the bundle baseline and any secret a person
-bound to the config by hand. A person's `FileOverrides` are kept too, unless
-the caller asks for them to go (`includeOverrides`, `admin harness reset
---include-overrides`; ADR 26-11-04-711 §1). It claims the row's revision first, so a save in
+bound to the config by hand. A person's `FileOverrides` and `EnvOverrides`
+are kept too, unless the caller asks for them to go (`includeOverrides`,
+`admin harness reset --include-overrides`; ADR 26-11-04-711 §1, ADR
+26-12-15-359 §4). It claims the row's revision first, so a save in
 flight against the old overlay conflicts. Nothing about whether the harness can
 run changes, so reset is allowed on the project default and on a harness with
 nothing saved, which it leaves as it is. The refusal to delete a built-in

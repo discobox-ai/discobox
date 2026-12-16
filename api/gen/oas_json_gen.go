@@ -12187,6 +12187,12 @@ func (s *HarnessConfig) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.EnvOverrides.Set {
+			e.FieldStart("envOverrides")
+			s.EnvOverrides.Encode(e)
+		}
+	}
+	{
 		if s.FileOverrides.Set {
 			e.FieldStart("fileOverrides")
 			s.FileOverrides.Encode(e)
@@ -12266,7 +12272,7 @@ func (s *HarnessConfig) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfHarnessConfig = [33]string{
+var jsonFieldsNameOfHarnessConfig = [34]string{
 	0:  "extends",
 	1:  "saveBack",
 	2:  "revision",
@@ -12286,20 +12292,21 @@ var jsonFieldsNameOfHarnessConfig = [33]string{
 	16: "configuredFiles",
 	17: "createdAt",
 	18: "env",
-	19: "fileOverrides",
-	20: "files",
-	21: "id",
-	22: "bundle",
-	23: "bundleDigest",
-	24: "manifestDigest",
-	25: "name",
-	26: "projectId",
-	27: "relaunchCommand",
-	28: "runCommand",
-	29: "secrets",
-	30: "slug",
-	31: "updatedAt",
-	32: "volumes",
+	19: "envOverrides",
+	20: "fileOverrides",
+	21: "files",
+	22: "id",
+	23: "bundle",
+	24: "bundleDigest",
+	25: "manifestDigest",
+	26: "name",
+	27: "projectId",
+	28: "relaunchCommand",
+	29: "runCommand",
+	30: "secrets",
+	31: "slug",
+	32: "updatedAt",
+	33: "volumes",
 }
 
 // Decode decodes HarnessConfig from json.
@@ -12505,6 +12512,16 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"env\"")
 			}
+		case "envOverrides":
+			if err := func() error {
+				s.EnvOverrides.Reset()
+				if err := s.EnvOverrides.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"envOverrides\"")
+			}
 		case "fileOverrides":
 			if err := func() error {
 				s.FileOverrides.Reset()
@@ -12526,7 +12543,7 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"files\"")
 			}
 		case "id":
-			requiredBitSet[2] |= 1 << 5
+			requiredBitSet[2] |= 1 << 6
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -12568,7 +12585,7 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"manifestDigest\"")
 			}
 		case "name":
-			requiredBitSet[3] |= 1 << 1
+			requiredBitSet[3] |= 1 << 2
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -12580,7 +12597,7 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"name\"")
 			}
 		case "projectId":
-			requiredBitSet[3] |= 1 << 2
+			requiredBitSet[3] |= 1 << 3
 			if err := func() error {
 				v, err := d.Str()
 				s.ProjectId = string(v)
@@ -12631,7 +12648,7 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"secrets\"")
 			}
 		case "slug":
-			requiredBitSet[3] |= 1 << 6
+			requiredBitSet[3] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Slug = string(v)
@@ -12643,7 +12660,7 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"slug\"")
 			}
 		case "updatedAt":
-			requiredBitSet[3] |= 1 << 7
+			requiredBitSet[4] |= 1 << 0
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -12676,9 +12693,9 @@ func (s *HarnessConfig) Decode(d *jx.Decoder) error {
 	for i, mask := range [5]uint8{
 		0b00000000,
 		0b10000000,
-		0b00100010,
-		0b11000110,
-		0b00000000,
+		0b01000010,
+		0b10001100,
+		0b00000001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -13112,6 +13129,62 @@ func (s HarnessConfigEnv) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *HarnessConfigEnv) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s HarnessConfigEnvOverrides) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s HarnessConfigEnvOverrides) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		e.Str(elem)
+	}
+}
+
+// Decode decodes HarnessConfigEnvOverrides from json.
+func (s *HarnessConfigEnvOverrides) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode HarnessConfigEnvOverrides to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem string
+		if err := func() error {
+			v, err := d.Str()
+			elem = string(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode HarnessConfigEnvOverrides")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s HarnessConfigEnvOverrides) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *HarnessConfigEnvOverrides) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -22459,6 +22532,56 @@ func (s *OptNilHarnessConfigEnv) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes HarnessConfigEnvOverrides as json.
+func (o OptNilHarnessConfigEnvOverrides) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	if o.Null {
+		e.Null()
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes HarnessConfigEnvOverrides from json.
+func (o *OptNilHarnessConfigEnvOverrides) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptNilHarnessConfigEnvOverrides to nil")
+	}
+	if d.Next() == jx.Null {
+		if err := d.Null(); err != nil {
+			return err
+		}
+
+		var v HarnessConfigEnvOverrides
+		o.Value = v
+		o.Set = true
+		o.Null = true
+		return nil
+	}
+	o.Set = true
+	o.Null = false
+	o.Value = make(HarnessConfigEnvOverrides)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptNilHarnessConfigEnvOverrides) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptNilHarnessConfigEnvOverrides) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes []HarnessConfigFile as json.
 func (o OptNilHarnessConfigFileArray) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -23500,6 +23623,56 @@ func (s OptNilStringArray) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptNilStringArray) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes UpdateHarnessConfigBodyEnvOverrides as json.
+func (o OptNilUpdateHarnessConfigBodyEnvOverrides) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	if o.Null {
+		e.Null()
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes UpdateHarnessConfigBodyEnvOverrides from json.
+func (o *OptNilUpdateHarnessConfigBodyEnvOverrides) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptNilUpdateHarnessConfigBodyEnvOverrides to nil")
+	}
+	if d.Next() == jx.Null {
+		if err := d.Null(); err != nil {
+			return err
+		}
+
+		var v UpdateHarnessConfigBodyEnvOverrides
+		o.Value = v
+		o.Set = true
+		o.Null = true
+		return nil
+	}
+	o.Set = true
+	o.Null = false
+	o.Value = make(UpdateHarnessConfigBodyEnvOverrides)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptNilUpdateHarnessConfigBodyEnvOverrides) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptNilUpdateHarnessConfigBodyEnvOverrides) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -69802,6 +69975,12 @@ func (s *UpdateHarnessConfigBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.EnvOverrides.Set {
+			e.FieldStart("envOverrides")
+			s.EnvOverrides.Encode(e)
+		}
+	}
+	{
 		if s.FileOverrides.Set {
 			e.FieldStart("fileOverrides")
 			s.FileOverrides.Encode(e)
@@ -69821,15 +70000,16 @@ func (s *UpdateHarnessConfigBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdateHarnessConfigBody = [8]string{
+var jsonFieldsNameOfUpdateHarnessConfigBody = [9]string{
 	0: "extends",
 	1: "revision",
 	2: "egress",
 	3: "$schema",
 	4: "configuredFiles",
-	5: "fileOverrides",
-	6: "bundle",
-	7: "name",
+	5: "envOverrides",
+	6: "fileOverrides",
+	7: "bundle",
+	8: "name",
 }
 
 // Decode decodes UpdateHarnessConfigBody from json.
@@ -69837,7 +70017,7 @@ func (s *UpdateHarnessConfigBody) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode UpdateHarnessConfigBody to nil")
 	}
-	var requiredBitSet [1]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -69893,6 +70073,16 @@ func (s *UpdateHarnessConfigBody) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"configuredFiles\"")
 			}
+		case "envOverrides":
+			if err := func() error {
+				s.EnvOverrides.Reset()
+				if err := s.EnvOverrides.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"envOverrides\"")
+			}
 		case "fileOverrides":
 			if err := func() error {
 				s.FileOverrides.Reset()
@@ -69932,8 +70122,9 @@ func (s *UpdateHarnessConfigBody) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
+	for i, mask := range [2]uint8{
 		0b00000010,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -69975,6 +70166,62 @@ func (s *UpdateHarnessConfigBody) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *UpdateHarnessConfigBody) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s UpdateHarnessConfigBodyEnvOverrides) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s UpdateHarnessConfigBodyEnvOverrides) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		e.Str(elem)
+	}
+}
+
+// Decode decodes UpdateHarnessConfigBodyEnvOverrides from json.
+func (s *UpdateHarnessConfigBodyEnvOverrides) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode UpdateHarnessConfigBodyEnvOverrides to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem string
+		if err := func() error {
+			v, err := d.Str()
+			elem = string(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode UpdateHarnessConfigBodyEnvOverrides")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s UpdateHarnessConfigBodyEnvOverrides) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *UpdateHarnessConfigBodyEnvOverrides) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

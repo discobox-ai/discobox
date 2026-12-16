@@ -1427,7 +1427,7 @@ func (UnimplementedHandler) ReprovisionSandbox(ctx context.Context, params Repro
 // harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152
 // §3).
 // The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
-// person's fileOverrides unless includeOverrides is set (ADR 26-11-04-028).
+// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
 //
 // POST /projects/{projectId}/harness-configs/{harnessConfigId}/reset
 func (UnimplementedHandler) ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (r ResetHarnessConfigRes, _ error) {

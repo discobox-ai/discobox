@@ -897,7 +897,7 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 				ConfiguredFiles:  cfg.ConfiguredFiles,
 				FileOverrides:    cfg.FileOverrides,
 				Secrets:          cfg.Secrets,
-				Env:              cfg.Env,
+				Env:              cfg.EffectiveEnv(),
 				Volumes:          cfg.Volumes,
 				AdditionalGroups: cfg.AdditionalGroups,
 			}
