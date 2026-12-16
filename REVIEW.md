@@ -163,6 +163,13 @@ Global review expectations:
   A doc off that path goes on describing what no longer exists, and an agent
   follows it: retiring harness images left `AGENTS.md`, the pools design and
   several verify recipes naming targets and images that were gone.
+- Deleting or renaming an ADR (a declined one is marked `Rejected` and kept,
+  `docs/adr/README.md`; delete one only on the owner's word): grep the whole
+  tree for its bare number and its `§` citations, not only its links. Each
+  ADR that cites it gets a note naming the commit that last holds its text;
+  a code comment, `DESIGN.md` or `REVIEW.md` drops or replaces the citation.
+  `adr:check` sees only inline links in `docs/adr`, so the rest go on
+  pointing at a file nobody can find.
 - Preserve desired-state reconciliation semantics for orchestrated resources.
 - Persist accepted intent and resource changes in the same transaction as the
   reconcile dirty mark that drives them (`MarkDirtyTx`); there is no separate
