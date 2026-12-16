@@ -32,8 +32,12 @@ const (
 // Status is an instance's status file, `status.json` in its state directory.
 // Only its runner writes it.
 type Status struct {
-	Instance  string    `json:"instance"`
-	Monitor   string    `json:"monitor"`
+	Instance string `json:"instance"`
+	Monitor  string `json:"monitor"`
+	// Queue is the named queue the runner last queued to, empty for the
+	// default: once an instance ends itself its file is gone, and this is
+	// where its last events are.
+	Queue     string    `json:"queue,omitempty"`
 	State     State     `json:"state"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	// Runs counts the times the monitor was started.
@@ -67,6 +71,10 @@ func ReadStatus(d Dirs, name string) (Status, bool, error) {
 	var st Status
 	if err := json.Unmarshal(data, &st); err != nil {
 		return Status{}, false, err
+	}
+	if st.Queue, err = storedQueue(st.Queue); err != nil {
+		// A queue is a directory name; one that is not valid names none.
+		st.Queue = ""
 	}
 	return st, true, nil
 }

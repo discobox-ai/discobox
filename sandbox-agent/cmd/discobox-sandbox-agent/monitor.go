@@ -28,15 +28,15 @@ import (
 const monitorUsage = `usage:
   discobox-monitor list [--json]
   discobox-monitor show MONITOR [--json]
-  discobox-monitor enable MONITOR [--name NAME] [--update] [-o KEY=VALUE]...
+  discobox-monitor enable MONITOR [--name NAME] [--queue QUEUE] [--update] [-o KEY=VALUE]...
   discobox-monitor disable NAME
   discobox-monitor status [NAME] [--json]
   discobox-monitor logs NAME [--lines N]
-  discobox-monitor pop [--wait[=DUR]] [--follow] [--name NAME] [--max N] [--json]
-  discobox-monitor peek [--name NAME] [--max N] [--json]
+  discobox-monitor pop [--queue QUEUE] [--wait[=DUR]] [--follow] [--name NAME] [--max N] [--json]
+  discobox-monitor peek [--queue QUEUE] [--name NAME] [--max N] [--json]
   discobox-monitor read ID [--json]
   discobox-monitor emit --title TEXT [--kind KIND] [--key KEY] [--summary TEXT]
-                        [--url URL] [--body-file FILE|-] [--name NAME]
+                        [--url URL] [--body-file FILE|-] [--name NAME] [--queue QUEUE]
   discobox-monitor test MONITOR [-o KEY=VALUE]... [--for DUR] [--since DUR]
 
 Enabling a monitor watches; only a running pop ('pop --follow', or 'pop
@@ -49,6 +49,12 @@ its id, or anywhere, named by its path (a skill's own: enable
 
 'enable --update' gives an enabled instance new options in place, keeping what
 it already watched; the options given replace its options whole.
+
+Events go to the box's default queue, which a pop reads unless it names
+another. Two sessions in one box that each want their own events enable their
+instances with '--queue NAME' and each pop its own ('pop --follow --queue
+NAME'). 'enable --update --queue NAME' moves an instance; without --queue,
+an update keeps the instance's queue.
 
 -o takes KEY=VALUE, repeated or joined by commas (-o repo=foo/bar,pr=412).
 DUR is a Go duration (30m, 2h).`
@@ -64,6 +70,17 @@ type monitorEnv struct {
 	sourceRoot string
 	now        func() time.Time
 	ctx        context.Context
+	// stderr takes the warnings a command prints beside its output; nil is
+	// os.Stderr.
+	stderr io.Writer
+}
+
+func (env monitorEnv) warn(format string, args ...any) {
+	w := env.stderr
+	if w == nil {
+		w = os.Stderr
+	}
+	fmt.Fprintf(w, "discobox-monitor: "+format+"\n", args...)
 }
 
 // runMonitor is discobox-monitor (ADR 26-10-31-073 §1). Like discobox-power it
@@ -448,6 +465,7 @@ func monitorShow(env monitorEnv, args []string, out io.Writer) error {
 func monitorEnable(env monitorEnv, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("enable", flag.ContinueOnError)
 	name := fs.String("name", "", "")
+	queueName := fs.String("queue", "", "")
 	update := fs.Bool("update", false, "")
 	var opts stringList
 	fs.Var(&opts, "o", "")
@@ -458,6 +476,12 @@ func monitorEnable(env monitorEnv, args []string, out io.Writer) error {
 	}
 	if len(rest) != 1 {
 		return usageError{"enable takes one monitor"}
+	}
+	queueGiven := flagGiven(fs, "queue")
+	if queueGiven {
+		if err := monitors.ValidQueue(*queueName); err != nil {
+			return usageError{err.Error()}
+		}
 	}
 	def, err := env.definition(rest[0])
 	if err != nil {
@@ -486,38 +510,91 @@ func monitorEnable(env monitorEnv, args []string, out io.Writer) error {
 		Workdir:   workdir,
 		Options:   options,
 		EnabledAt: env.now().UTC(),
+		Queue:     *queueName,
 	}
 	if len(inst.Options) == 0 {
 		inst.Options = nil
 	}
-	result, err := monitors.Enable(env.dirs, inst, *update)
+	enabled, err := monitors.Enable(env.dirs, inst, monitors.EnableOptions{Update: *update, KeepQueue: !queueGiven})
 	if err != nil {
 		if errors.Is(err, monitors.ErrNameTaken) {
 			// It names the instance's monitor, a declaration's id.
 			if *update {
-				return errors.New(oneLine(err.Error()) + "; --update changes an instance's options, not its monitor: pass --name to enable another")
+				return errors.New(oneLine(err.Error()) + "; --update changes an instance's options and queue, not its monitor: pass --name to enable another")
 			}
-			return errors.New(oneLine(err.Error()) + "; pass --update to change its options, or --name to enable another")
+			if existing, readErr := monitors.ReadInstance(env.dirs, instName); readErr == nil && queueGiven && monitors.QueueName(existing.Queue) != monitors.QueueName(*queueName) {
+				// Another session's instance, most likely: moving it would
+				// take its events from the pop that consumes them.
+				return errors.New(oneLine(err.Error()) + "; pass --name to enable your own on queue " + monitors.QueueName(*queueName) +
+					" (--update --queue would move this one away from whoever pops queue " + monitors.QueueName(existing.Queue) + ")")
+			}
+			return errors.New(oneLine(err.Error()) + "; pass --update to change its options or queue, or --name to enable another")
 		}
 		return err
 	}
-	switch result {
+	// What the file holds now: an update that names no queue kept the one
+	// the instance was on.
+	inst, previous := enabled.Instance, enabled.Previous
+	switch enabled.Result {
 	case monitors.Unchanged:
-		fmt.Fprintf(out, "%s is already enabled: %s\n", inst.Name, oneLine(inst.Describe()))
+		fmt.Fprintf(out, "%s is already enabled: %s%s\n", inst.Name, oneLine(inst.Describe()), onQueue(inst.Queue))
 		return nil
 	case monitors.Updated:
-		fmt.Fprintf(out, "updated %s: %s; it keeps what it already watched\n", inst.Name, oneLine(inst.Describe()))
+		fmt.Fprintf(out, "updated %s: %s%s; it keeps what it already watched\n", inst.Name, oneLine(inst.Describe()), onQueue(inst.Queue))
+		if previous.Queue != inst.Queue {
+			// No count: an event the runner was queuing as the file changed
+			// may still land in the old queue after it is taken.
+			old := monitors.QueueName(previous.Queue)
+			fmt.Fprintf(out, "Its new events go to queue %s. What it queued before stays in queue %s: discobox-monitor pop --queue %s --name %s\n",
+				monitors.QueueName(inst.Queue), old, old, inst.Name)
+		}
 		return nil
 	}
-	fmt.Fprintf(out, "enabled %s: %s, %s\n", inst.Name, oneLine(inst.Describe()), mode(def, options))
-	fmt.Fprintln(out, "Its events wait for 'discobox-monitor pop'. A pop already running delivers them too; with none, keep one running to be woken ('pop --follow', or 'pop --wait').")
+	fmt.Fprintf(out, "enabled %s: %s, %s%s\n", inst.Name, oneLine(inst.Describe()), mode(def, options), onQueue(inst.Queue))
+	if inst.Queue == "" {
+		fmt.Fprintln(out, "Its events wait for 'discobox-monitor pop'. A pop already running delivers them too; with none, keep one running to be woken ('pop --follow', or 'pop --wait').")
+		return nil
+	}
+	pop := "pop --queue " + inst.Queue
+	fmt.Fprintf(out, "Its events wait for 'discobox-monitor %s'; a pop with no --queue never takes them. A pop of queue %s already running delivers them too; with none, keep one running to be woken ('%s --follow', or '%s --wait').\n", pop, inst.Queue, pop, pop)
 	return nil
+}
+
+// flagGiven reports whether the flag named name was set on the command line.
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			given = true
+		}
+	})
+	return given
+}
+
+// queueArg is the --queue a command needs to reach queue, none for the
+// default.
+func queueArg(queue string) string {
+	if monitors.QueueName(queue) == monitors.DefaultQueue {
+		return ""
+	}
+	return " --queue " + queue
+}
+
+// onQueue says a named queue in a line about an instance, and nothing for the
+// default, so a box that names no queue reads as it did.
+func onQueue(queue string) string {
+	if monitors.QueueName(queue) == monitors.DefaultQueue {
+		return ""
+	}
+	return ", on queue " + queue
 }
 
 func monitorDisable(env monitorEnv, args []string, out io.Writer) error {
 	if len(args) != 1 {
 		return usageError{"disable takes one instance name"}
 	}
+	// Its queue, read before its file goes: where its pending events are.
+	queue := env.instanceQueue(args[0])
 	if err := monitors.Disable(env.dirs, args[0]); err != nil {
 		if errors.Is(err, monitors.ErrNotEnabled) {
 			return fmt.Errorf("%w (discobox-monitor status)", err)
@@ -525,8 +602,8 @@ func monitorDisable(env monitorEnv, args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "disabled %s\n", args[0])
-	if n, err := env.dirs.Queue().Count(monitors.Filter{Instance: args[0]}); err == nil && n > 0 {
-		fmt.Fprintf(out, "%d of its events are still pending: discobox-monitor pop --name %s\n", n, args[0])
+	if n, err := env.dirs.Queue(queue).Count(monitors.Filter{Instance: args[0]}); err == nil && n > 0 {
+		fmt.Fprintf(out, "%d of its events are still pending: discobox-monitor pop%s --name %s\n", n, queueArg(queue), args[0])
 	}
 	return nil
 }
@@ -536,8 +613,11 @@ type instanceStatus struct {
 	Name    string            `json:"name"`
 	Monitor string            `json:"monitor"`
 	Options map[string]string `json:"options,omitempty"`
-	Enabled bool              `json:"enabled"`
-	Pending int               `json:"pending"`
+	// Queue is the queue its events go to, DefaultQueue for the default. It
+	// is the row's, over the runner's own record in Status.
+	Queue   string `json:"queue"`
+	Enabled bool   `json:"enabled"`
+	Pending int    `json:"pending"`
 	monitors.Status
 }
 
@@ -553,9 +633,8 @@ func monitorStatus(env monitorEnv, args []string, out io.Writer) error {
 	}
 	instances, problems := monitors.Enabled(env.dirs)
 	var rows []instanceStatus
-	queue := env.dirs.Queue()
 	for _, inst := range instances {
-		row := instanceStatus{Name: inst.Name, Monitor: inst.Monitor, Options: inst.Options, Enabled: true}
+		row := instanceStatus{Name: inst.Name, Monitor: inst.Monitor, Options: inst.Options, Queue: monitors.QueueName(inst.Queue), Enabled: true}
 		st, ok, err := monitors.ReadStatus(env.dirs, inst.Name)
 		if err != nil {
 			return err
@@ -571,7 +650,8 @@ func monitorStatus(env monitorEnv, args []string, out io.Writer) error {
 		return err
 	}
 	for _, st := range finished {
-		rows = append(rows, instanceStatus{Name: st.Instance, Monitor: st.Monitor, Status: st})
+		// Its file is gone; its last events went where the runner says.
+		rows = append(rows, instanceStatus{Name: st.Instance, Monitor: st.Monitor, Queue: monitors.QueueName(st.Queue), Status: st})
 	}
 	if len(rest) == 1 {
 		rows = slicesFilter(rows, func(r instanceStatus) bool { return r.Name == rest[0] })
@@ -580,10 +660,9 @@ func monitorStatus(env monitorEnv, args []string, out io.Writer) error {
 		}
 	}
 	for i := range rows {
-		rows[i].Pending, _ = queue.Count(monitors.Filter{Instance: rows[i].Name})
+		rows[i].Pending, _ = env.dirs.Queue(rows[i].Queue).Count(monitors.Filter{Instance: rows[i].Name})
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
-	total, _ := queue.Count(monitors.Filter{})
 	if *asJSON {
 		return writeJSONLines(out, rows)
 	}
@@ -594,7 +673,7 @@ func monitorStatus(env monitorEnv, args []string, out io.Writer) error {
 		fmt.Fprintln(out, "no monitors enabled (discobox-monitor list, then enable)")
 	} else {
 		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tMONITOR\tSTATE\tRUNS\tEVENTS\tPENDING\tLAST EVENT\tOPTIONS")
+		fmt.Fprintln(tw, "NAME\tMONITOR\tQUEUE\tSTATE\tRUNS\tEVENTS\tPENDING\tLAST EVENT\tOPTIONS")
 		for _, row := range rows {
 			state := string(row.State)
 			if row.Failing && row.State != monitors.StateFailed {
@@ -604,7 +683,7 @@ func monitorStatus(env monitorEnv, args []string, out io.Writer) error {
 			if row.LastEventAt != nil {
 				last = age(env.now(), *row.LastEventAt)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n", row.Name, row.Monitor, state, row.Runs, row.Events, row.Pending, last, optionsText(row.Options))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n", row.Name, row.Monitor, row.Queue, state, row.Runs, row.Events, row.Pending, last, optionsText(row.Options))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -618,8 +697,30 @@ func monitorStatus(env monitorEnv, args []string, out io.Writer) error {
 			}
 		}
 	}
-	fmt.Fprintf(out, "%d events pending\n", total)
+	fmt.Fprintln(out, env.pendingLine())
 	return nil
+}
+
+// pendingLine is status's closing line: the events pending in the box, and,
+// once a named queue has any, how many in each queue that has some
+// (ADR 26-12-15-675 §7).
+func (env monitorEnv) pendingLine() string {
+	names, _ := env.dirs.QueueNames()
+	total, named := 0, false
+	var parts []string
+	for _, name := range names {
+		n, _ := env.dirs.Queue(name).Count(monitors.Filter{})
+		if n == 0 {
+			continue
+		}
+		total += n
+		named = named || name != monitors.DefaultQueue
+		parts = append(parts, fmt.Sprintf("%s %d", name, n))
+	}
+	if !named {
+		return fmt.Sprintf("%d events pending", total)
+	}
+	return fmt.Sprintf("%d events pending: %s", total, strings.Join(parts, ", "))
 }
 
 func slicesFilter[T any](in []T, keep func(T) bool) []T {
@@ -688,6 +789,7 @@ func monitorPop(env monitorEnv, args []string, out io.Writer, take bool) error {
 	}
 	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
 	name := fs.String("name", "", "")
+	queueName := fs.String("queue", "", "")
 	limit := fs.Int("max", 0, "")
 	asJSON := fs.Bool("json", false, "")
 	var wait waitFlag
@@ -703,7 +805,10 @@ func monitorPop(env monitorEnv, args []string, out io.Writer, take bool) error {
 	if len(rest) > 0 {
 		return usageError{verb + " takes no arguments"}
 	}
-	queue := env.dirs.Queue()
+	queue, err := env.popQueue(verb, *queueName, flagGiven(fs, "queue"), *name)
+	if err != nil {
+		return err
+	}
 	filter := monitors.Filter{Instance: *name}
 	if follow {
 		// Each batch as it arrives, until interrupted: for a harness tool that
@@ -719,7 +824,7 @@ func monitorPop(env monitorEnv, args []string, out io.Writer, take bool) error {
 			if err != nil {
 				return err
 			}
-			if err := printHeaders(env, out, events, *asJSON); err != nil {
+			if err := printHeaders(env, out, queue, events, *asJSON); err != nil {
 				return err
 			}
 			if f, ok := out.(interface{ Sync() error }); ok {
@@ -757,24 +862,79 @@ func monitorPop(env monitorEnv, args []string, out io.Writer, take bool) error {
 			break
 		}
 	}
-	if err := printHeaders(env, out, events, *asJSON); err != nil {
+	if err := printHeaders(env, out, queue, events, *asJSON); err != nil {
 		return err
 	}
 	if *asJSON {
 		return nil
 	}
 	left, _ := queue.Count(filter)
+	in := ""
+	if queue.Name != monitors.DefaultQueue {
+		in = " in queue " + queue.Name
+	}
 	switch {
 	case len(events) == 0 && wait.set && wait.dur > 0:
-		fmt.Fprintf(out, "no events in %s; %d pending\n", wait.dur, left)
+		fmt.Fprintf(out, "no events%s in %s; %d pending\n", in, wait.dur, left)
 	case len(events) == 0:
-		fmt.Fprintln(out, "no events pending")
+		fmt.Fprintf(out, "no events pending%s\n", in)
 	case take:
 		fmt.Fprintf(out, "%d popped, %d pending. 'discobox-monitor read ID' shows one whole.\n", len(events), left)
 	default:
 		fmt.Fprintf(out, "%d pending, none taken. 'discobox-monitor read ID' shows one whole.\n", left)
 	}
 	return nil
+}
+
+// instanceQueue is the queue the instance named name sends its events to,
+// empty for the default: its enabled file's, or for an instance that ended
+// itself, the one its runner last queued to.
+func (env monitorEnv) instanceQueue(name string) string {
+	if inst, err := monitors.ReadInstance(env.dirs, name); err == nil {
+		return inst.Queue
+	}
+	if st, ok, _ := monitors.ReadStatus(env.dirs, name); ok {
+		return st.Queue
+	}
+	return ""
+}
+
+// popQueue is the one queue a pop or peek reads: the one it names, or the
+// default (ADR 26-12-15-675 §5).
+//
+// A --name on a named queue — enabled there, or ended there — with no
+// --queue, is refused: its events never reach the default queue, and the pop
+// would wait for nothing. A named
+// queue nothing feeds and nothing is pending in is only warned of: a queue
+// only emit writes to is normal, and a pop may start before the enable that
+// feeds it.
+func (env monitorEnv) popQueue(verb, name string, given bool, instance string) (*monitors.Queue, error) {
+	if !given {
+		if instance != "" {
+			if queue := env.instanceQueue(instance); queue != "" {
+				return nil, fmt.Errorf("%s is on queue %s, and a %s with no --queue reads the default queue: discobox-monitor %s --queue %s --name %s",
+					instance, queue, verb, verb, queue, instance)
+			}
+		}
+		return env.dirs.Queue(""), nil
+	}
+	if err := monitors.ValidQueue(name); err != nil {
+		return nil, usageError{err.Error()}
+	}
+	queue := env.dirs.Queue(name)
+	if queue.Name == monitors.DefaultQueue {
+		return queue, nil
+	}
+	instances, _ := monitors.Enabled(env.dirs)
+	for _, inst := range instances {
+		if inst.Queue == queue.Name {
+			return queue, nil
+		}
+	}
+	if n, err := queue.Count(monitors.Filter{}); err == nil && n == 0 {
+		env.warn("no enabled instance sends events to queue %s, and none are pending in it; reading it anyway (discobox-monitor status shows each instance's queue)", queue.Name)
+	}
+	return queue, nil
 }
 
 // header is what pop says of an event: everything but its body and data.
@@ -793,12 +953,14 @@ type header struct {
 	BodyTruncated bool      `json:"bodyTruncated,omitempty"`
 }
 
-func printHeaders(env monitorEnv, out io.Writer, events []monitors.Event, asJSON bool) error {
+// printHeaders prints events popped from queue, each under its box-wide id,
+// so what an agent types back to read says which queue to look in.
+func printHeaders(env monitorEnv, out io.Writer, queue *monitors.Queue, events []monitors.Event, asJSON bool) error {
 	if asJSON {
 		heads := make([]header, 0, len(events))
 		for _, ev := range events {
 			heads = append(heads, header{
-				ID: ev.ID, Time: ev.Time, Instance: ev.Instance, Monitor: ev.Monitor, Kind: ev.Kind,
+				ID: queue.FullID(ev.ID), Time: ev.Time, Instance: ev.Instance, Monitor: ev.Monitor, Kind: ev.Kind,
 				Title: ev.Title, Summary: ev.Summary, URL: ev.URL, Count: ev.Count,
 				BodyBytes: len(ev.Body), HasData: len(ev.Data) > 0, BodyTruncated: ev.BodyTruncated,
 			})
@@ -811,7 +973,7 @@ func printHeaders(env monitorEnv, out io.Writer, events []monitors.Event, asJSON
 		if kind == "" {
 			kind = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ev.ID, age(env.now(), ev.Time), oneLine(ev.Instance), oneLine(kind), headline(ev))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", queue.FullID(ev.ID), age(env.now(), ev.Time), oneLine(ev.Instance), oneLine(kind), headline(ev))
 	}
 	return tw.Flush()
 }
@@ -906,10 +1068,18 @@ func monitorRead(env monitorEnv, args []string, out io.Writer) error {
 	if len(rest) != 1 {
 		return usageError{"read takes one event id"}
 	}
-	ev, err := env.dirs.Queue().Get(rest[0])
+	// The id says its queue: a bare one is the default queue's, and one in
+	// a named queue carries its name (chat/e3).
+	queueName, id, err := monitors.SplitID(rest[0])
 	if err != nil {
 		return err
 	}
+	queue := env.dirs.Queue(queueName)
+	ev, err := queue.Get(id)
+	if err != nil {
+		return err
+	}
+	ev.ID = queue.FullID(ev.ID)
 	if *asJSON {
 		return writeJSONLines(out, []monitors.Event{ev})
 	}
@@ -955,6 +1125,7 @@ func monitorEmit(env monitorEnv, args []string, out io.Writer) error {
 	url := fs.String("url", "", "")
 	bodyFile := fs.String("body-file", "", "")
 	name := fs.String("name", "emit", "")
+	queueName := fs.String("queue", "", "")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -967,6 +1138,13 @@ func monitorEmit(env monitorEnv, args []string, out io.Writer) error {
 	}
 	if err := monitors.ValidName(*name); err != nil {
 		return usageError{err.Error()}
+	}
+	// --name is only the event's label, never looked up among the enabled
+	// instances: the queue is the one --queue names, or the default.
+	if flagGiven(fs, "queue") {
+		if err := monitors.ValidQueue(*queueName); err != nil {
+			return usageError{err.Error()}
+		}
 	}
 	ev := monitors.Event{Instance: *name, Kind: *kind, Key: *key, Title: strings.TrimSpace(*title), Summary: *summary, URL: *url}
 	if *bodyFile != "" {
@@ -984,11 +1162,12 @@ func monitorEmit(env monitorEnv, args []string, out io.Writer) error {
 			ev.Body, ev.BodyTruncated = ev.Body[:monitors.MaxBody], true
 		}
 	}
-	queued, err := env.dirs.Queue().Add(ev)
+	queue := env.dirs.Queue(*queueName)
+	queued, err := queue.Add(ev)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "queued %s\n", queued.ID)
+	fmt.Fprintf(out, "queued %s\n", queue.FullID(queued.ID))
 	return nil
 }
 

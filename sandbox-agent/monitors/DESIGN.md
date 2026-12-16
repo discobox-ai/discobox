@@ -4,7 +4,8 @@ An agent enables a **monitor** (a declared script) as an **instance**. The
 instance's **runner** runs the script and queues each line it prints as an
 **event**, and the agent pops events when it chooses
 ([ADR 26-10-31-073](../../docs/adr/26-10-31-073-a-box-runs-the-monitors-its-agent-enables-and-queues-their-events-until-it-pops-them.md),
-amended by [ADR 26-11-01-375](../../docs/adr/26-11-01-375-a-monitor-is-enabled-by-its-path-an-instance-changes-its-options-in-place-and-test-starts-in-the-past.md)).
+amended by [ADR 26-11-01-375](../../docs/adr/26-11-01-375-a-monitor-is-enabled-by-its-path-an-instance-changes-its-options-in-place-and-test-starts-in-the-past.md)
+and [ADR 26-12-15-675](../../docs/adr/26-12-15-675-an-instance-names-the-queue-its-events-go-to-and-a-pop-reads-one-queue.md)).
 
 ```mermaid
 flowchart LR
@@ -13,9 +14,9 @@ flowchart LR
   Rec -->|"one pipe exec per instance"| Runner["monitor-run NAME (Runner)"]
   Runner -->|"runs, per interval or kept running"| Script["monitor script"]
   Script -->|"stdout lines"| Runner
-  Runner -->|"link e&lt;N&gt;.json"| Pending[("~/.discobox/events/pending")]
+  Runner -->|"link e&lt;N&gt;.json, to the instance's queue"| Pending[("default: ~/.discobox/events/pending<br/>named: ~/.discobox/events/queues/Q/pending")]
   Runner -->|"status.json, stderr.log"| State[("~/.discobox/monitors/state/NAME")]
-  CLI -->|"pop: link, then remove"| Read[("~/.discobox/events/read")]
+  CLI -->|"pop [--queue Q]: link, then remove"| Read[("the same queue's read/")]
   Pending --> CLI
 ```
 
@@ -86,6 +87,26 @@ flowchart LR
   replaces the name it moves onto and both pops would take the event. A
   keyed event replacing a pending one that a pop has already claimed does
   not count it.
+- **A box has a default queue and any number of named ones** (ADR
+  26-12-15-675). The
+  default queue keeps `events/pending` and `events/read`, so a box that
+  names no queue has the layout it always had; a named queue has its own
+  pair under `events/queues/<name>/`, made when first queued to or popped
+  from. Everything below holds per queue: ids, `.seq`, the cap, keyed
+  replacement, `Wait` and pruning. A pop reads one queue, the one it names
+  or the default, and never another.
+  - An instance's queue is the enabled file's `queue`, absent for the
+    default (`Instance.Queue`). `sameRun` leaves it out, so a move restarts
+    no run: the runner reads the queue from the file as it queues each
+    event, its own `monitor.*` events included, and records it in its
+    status, which is where a finished instance's queue is read from.
+  - `enable --update` without `--queue` keeps the queue (`KeepQueue`); the
+    queue says who consumes the instance, and is not an option.
+  - An event's file stores its queue-local id (`e3`); the CLI shows and
+    takes `<queue>/e3` for a named queue (`FullID`, `SplitID`), so `read`
+    needs no `--queue`.
+  - A queue name read from a file is validated (`ValidQueue`) before it
+    becomes a path.
 - **Ids come from the queue's own files, with no lock.**
   - An event is written under a dot name, then hard-linked to `e<N>.json`.
     The link fails if the name exists, and the writer moves on to `N+1`.
@@ -101,12 +122,15 @@ flowchart LR
 - **The pending cap is per instance.** Past `PendingCap`, the oldest events
   are dropped and one keyed `monitor.dropped` event reports how many.
 - **`enable --update` keeps the instance and its state.** It rewrites the
-  enabled file as that enable resolved it — options, and the declaration,
-  the file its id resolves to now or the path given — under the same
-  `ID`, so the reconciler keeps the exec and the runner keeps running it.
+  enabled file as that enable resolved it — options, the declaration (the
+  file its id resolves to now or the path given), and the queue when
+  `--queue` names one — under the same `ID`, so the reconciler keeps the
+  exec and the runner keeps running it.
   - The runner reads its instance from the file before each run. A
     streaming run checks the file every few seconds and is restarted — not
-    counted as a failure, no backoff — when it changes.
+    counted as a failure, no backoff — when what it runs changes
+    (`sameRun`). A change of queue alone restarts nothing: the runner
+    takes it up at its next event (above).
   - A run that ends the instance (a final event, a streaming exit zero)
     removes the file only if it still holds what that run ran with
     (`finishIf`); after an update it runs again instead.

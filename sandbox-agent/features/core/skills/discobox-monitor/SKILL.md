@@ -37,6 +37,13 @@ Go down this list and stop at the first step that fits:
    enable a duplicate, and don't disable an instance you didn't start: it
    may be the user's, or another session's. To make it watch more, run
    `enable --update` with the options it already has, plus yours.
+   In a box where each session pops its own queue (below), an instance
+   counts only when the `QUEUE` column shows your queue. Another session's
+   events go to that session's pop, never yours, and an update without
+   `--queue` leaves them there. Enable your own instance instead, under a
+   name of its own and on your queue (`enable github-repo --name
+   chat-repo --queue chat …`). Never `--update --queue` another session's
+   instance: that moves it, and its own session stops hearing from it.
 2. **A monitor exists for it.** `discobox-monitor list` shows the built-ins
    and the repository's `.discobox/monitors`. The built-ins cover a GitHub
    repository, a PR, a CI run, a command's output, a file's new lines and a
@@ -57,7 +64,7 @@ Why monitors beat a script of your own:
 
 ## In Claude Code: one Monitor tool runs the pop
 
-Start one Monitor tool on the whole queue, not one per instance:
+Start one Monitor tool on the queue, not one per instance:
 
 ```
 Monitor(
@@ -82,17 +89,31 @@ Monitor(
   another instance needs nothing more: its events come through the same
   stream.
 - **A box shared by sessions.** A box normally runs one agent, so stream
-  the whole queue. When you know other sessions in this box watch too (a
-  lead and its helpers, the user's second terminal), every session streams
-  only the instances it started or was handed, one Monitor tool per
-  instance (`pop --follow --name pr-412`). Each one looks at the rest with
-  `peek`, which takes nothing. A whole-queue pop would take their events.
+  the default queue with a pop that names none. When other sessions in this
+  box watch too (a lead and its helpers, a loop and a chat), give each
+  session its own **named queue**, named for its job. Enable that session's
+  instances with `--queue <job>`, and run its Monitor tool on
+  `pop --follow --queue <job>`. A pop reads only the queue it names, or the
+  default queue when it names none, so the sessions never take each
+  other's events. Still run only one pop per queue.
+
+  ```bash
+  discobox-monitor enable file --name slack --queue chat -o path="$HOME/slack.log"
+  discobox-monitor pop --follow --queue chat          # the chat session's Monitor tool
+  discobox-monitor emit --queue chat --title 'reply sent'
+  discobox-monitor enable file --name slack --update --queue loop -o path="$HOME/slack.log"  # move it
+  ```
+
+  `enable --update` without `--queue` keeps an instance on its queue, so
+  widening another session's instance never takes it away from that
+  session. `status` shows each instance's queue.
 - **Keep the stream quiet.** The Monitor tool stops a command that prints
   too much, and events popped while it was suppressing output are no
   longer pending, so nothing re-delivers them. Narrow a busy instance
   (`watch`, ids, `match`) rather than streaming everything. If the tool
   stopped the stream, `read` still shows each event by its id. Ids count up
-  (`e17`, `e18`, …), so read on from the last one you were shown.
+  within a queue (`e17`, `e18`, …, or `chat/e3`, `chat/e4`, …), so read on
+  from the last one you were shown.
 - **Run `pop --follow` unpiped.** Narrow at the source (above), not with a
   filter after it. A stage after `pop --follow` that holds a line back
   loses that event when the Monitor tool stops the stream: `pop` already
@@ -122,8 +143,7 @@ fresh session may find instances and pending events it didn't start. Run
 `discobox-monitor status` before you begin. Pop what is pending. If you
 are still waiting on something, start the Monitor tool. Leave instances
 you didn't start alone unless the user says otherwise. In a box shared by
-sessions, pop only your own instances (`--name`) and `peek` the rest, here
-and after a wake.
+sessions, pop only your own queue (`--queue`), here and after a wake.
 
 Monitors don't keep the box up, and their events don't count as activity.
 A box that is only watching still goes idle and stops. Instances resume at
@@ -247,6 +267,8 @@ e18  just now  pr-412  pr.review  alice requested changes on #412 — this leaks
 - `read` still works after a pop. Popped events are kept for a while.
 - `peek` shows headers without taking them. `--name` narrows to one
   instance. `--json` gives JSON lines.
+- An event in a named queue has the queue in its id (`chat/e3`). Pass the
+  id as shown: `read chat/e3` needs no `--queue`.
 - `monitor.failed` means an instance started failing. It includes the end
   of its stderr. `discobox-monitor logs NAME` shows all of it.
   `monitor.recovered` follows when it works again.

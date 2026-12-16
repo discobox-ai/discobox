@@ -29,10 +29,15 @@ type Dirs struct {
 	// State holds a directory per instance: its status, its stderr log, and
 	// the monitor's own state directory.
 	State string
-	// Pending holds the events no pop has returned yet.
+	// Pending holds the default queue's events no pop has returned yet.
 	Pending string
-	// Read holds the events a pop returned, so `read` still finds them.
+	// Read holds the default queue's events a pop returned, so `read` still
+	// finds them.
 	Read string
+	// Queues holds a directory per named queue, each with its own pending/
+	// and read/ (ADR 26-12-15-675 §1). The default queue stays in Pending
+	// and Read, where it was before there were others, so it needs no move.
+	Queues string
 }
 
 // HomeDirs is Dirs under home.
@@ -42,6 +47,7 @@ func HomeDirs(home string) Dirs {
 		State:   filepath.Join(home, ".discobox", "monitors", "state"),
 		Pending: filepath.Join(home, ".discobox", "events", "pending"),
 		Read:    filepath.Join(home, ".discobox", "events", "read"),
+		Queues:  filepath.Join(home, ".discobox", "events", "queues"),
 	}
 }
 
@@ -59,8 +65,39 @@ func (d Dirs) MonitorStateDir(name, id string) string {
 
 func (d Dirs) enabledFile(name string) string { return filepath.Join(d.Enabled, name+".json") }
 
-// Queue is the event queue in these directories.
-func (d Dirs) Queue() *Queue { return &Queue{Pending: d.Pending, Read: d.Read} }
+// Queue is the event queue named name in these directories: the default
+// queue for "" or DefaultQueue. The name must be valid (ValidQueue).
+func (d Dirs) Queue(name string) *Queue {
+	name = QueueName(name)
+	if name == DefaultQueue {
+		return &Queue{Name: DefaultQueue, Pending: d.Pending, Read: d.Read}
+	}
+	dir := filepath.Join(d.Queues, name)
+	return &Queue{Name: name, Pending: filepath.Join(dir, "pending"), Read: filepath.Join(dir, "read")}
+}
+
+// QueueNames is every queue in these directories: the default queue first,
+// then each named queue that has a directory, by name. A named queue's
+// directory is made the first time something queues to it or pops from it,
+// and never removed.
+func (d Dirs) QueueNames() ([]string, error) {
+	names := []string{DefaultQueue}
+	entries, err := os.ReadDir(d.Queues)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return names, nil
+		}
+		return names, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || name == DefaultQueue || ValidQueue(name) != nil {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
 
 // instanceName is what an instance may be called: a filename and an exec's
 // metadata, typed back by an agent.
@@ -72,6 +109,42 @@ func ValidName(name string) error {
 		return fmt.Errorf("instance name %q must be 1-64 lowercase letters, digits, '.', '-' and '_', starting with a letter or digit", name)
 	}
 	return nil
+}
+
+// DefaultQueue names the box's default queue wherever a queue is named. No
+// named queue may take it.
+const DefaultQueue = "default"
+
+// ValidQueue reports why name cannot name a queue, or nil. A queue name is a
+// directory name an agent types back, so it is held to what an instance name
+// is; DefaultQueue is valid, and names the default queue.
+func ValidQueue(name string) error {
+	if !instanceName.MatchString(name) {
+		return fmt.Errorf("queue name %q must be 1-64 lowercase letters, digits, '.', '-' and '_', starting with a letter or digit", name)
+	}
+	return nil
+}
+
+// storedQueue is a queue name as an instance or a status stores it: empty
+// for the default queue, so a file written before there were named queues
+// means what it meant, and a name that is not valid is an error, since a
+// queue name becomes a directory name.
+func storedQueue(name string) (string, error) {
+	if name == "" || name == DefaultQueue {
+		return "", nil
+	}
+	if err := ValidQueue(name); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+// QueueName is name as a queue is shown: DefaultQueue for "".
+func QueueName(name string) string {
+	if name == "" {
+		return DefaultQueue
+	}
+	return name
 }
 
 // Instance is an enabled monitor: the file in Dirs.Enabled.
@@ -95,6 +168,12 @@ type Instance struct {
 	EnabledAt time.Time         `json:"enabledAt"`
 	// UpdatedAt is when `enable --update` last changed the options.
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	// Queue is the named queue the instance's events go to; empty is the
+	// default queue, which is never written as a name, so a file written
+	// before there were named queues means what it meant (ADR 26-12-15-675
+	// §3). It says which session consumes the instance, not how it runs:
+	// sameRun leaves it out, and a move restarts no run.
+	Queue string `json:"queue,omitempty"`
 }
 
 // ErrNameTaken is an enable under a name another instance already holds: a
@@ -119,64 +198,106 @@ const (
 	Updated
 )
 
+// Enablement is what Enable did.
+type Enablement struct {
+	Result EnableResult
+	// Instance is the instance as the file holds it now: for Unchanged, as it
+	// already was. Its Queue is the one its events go to, whichever queue
+	// the enable named or kept.
+	Instance Instance
+	// Previous is the instance as it was before, zero when it is Created: an
+	// update that moved it to another queue left the events it already
+	// queued in Previous.Queue.
+	Previous Instance
+}
+
+// EnableOptions are how Enable treats an instance already enabled under the
+// name.
+type EnableOptions struct {
+	// Update rewrites it as this enable resolved it, keeping its ID and state
+	// (ADR 26-11-01-375 §2). Without it, anything that differs is
+	// ErrNameTaken.
+	Update bool
+	// KeepQueue, with Update, keeps the queue it is on, whatever the
+	// instance given names: the options given replace the old ones whole,
+	// but the queue is not an option, and an update that names none must not
+	// move the instance away from the session that consumes it
+	// (ADR 26-12-15-675 §3).
+	KeepQueue bool
+}
+
 // Enable puts the instance's file in place. When the same monitor is already
-// enabled under the name, running the same script with the same options, it
-// changes nothing. With other options, or another script of that id, it is
-// ErrNameTaken, so an instance is never replaced by accident —
-// unless update is set, when the instance is rewritten as this enable resolved
-// it — options and declaration — keeping its ID, so the reconciler and its
-// runner see the same instance, and its state, so nothing it already watched
-// starts again at a baseline (ADR 26-11-01-375 §2). A name holding another
-// monitor is ErrNameTaken either way.
+// enabled under the name, running the same script with the same options on
+// the same queue, it changes nothing. With other options, another script of
+// that id or another queue, it is ErrNameTaken, so an instance is never
+// replaced or moved by accident — unless opts.Update is set, when the
+// instance is rewritten as this enable resolved it — options, declaration
+// and queue — keeping its ID, so the reconciler and its runner see the same
+// instance, and its state, so nothing it already watched starts again at a
+// baseline (ADR 26-11-01-375 §2). A name holding another monitor is
+// ErrNameTaken either way.
+//
+// It returns what it did, the instance as it is now, and as it was before.
 //
 // A new instance starts from an empty state directory, so it reports only what
 // happens after it is enabled (ADR 26-10-31-073 §3) rather than comparing
 // against whatever a previous instance of the name last saw.
-func Enable(d Dirs, inst Instance, update bool) (EnableResult, error) {
+func Enable(d Dirs, inst Instance, opts EnableOptions) (Enablement, error) {
 	if err := ValidName(inst.Name); err != nil {
-		return 0, err
+		return Enablement{}, err
 	}
+	queue, err := storedQueue(inst.Queue)
+	if err != nil {
+		return Enablement{}, err
+	}
+	inst.Queue = queue
 	existing, err := ReadInstance(d, inst.Name)
 	switch {
 	case err == nil:
-		if existing.Monitor == inst.Monitor && existing.sameRun(inst) {
-			return Unchanged, nil
+		if opts.Update && opts.KeepQueue {
+			inst.Queue = existing.Queue
 		}
-		if !update || existing.Monitor != inst.Monitor {
+		if existing.Monitor == inst.Monitor && existing.sameRun(inst) && existing.Queue == inst.Queue {
+			return Enablement{Result: Unchanged, Instance: existing, Previous: existing}, nil
+		}
+		if !opts.Update || existing.Monitor != inst.Monitor {
 			// Another script of the same id — one named by path — is
 			// another instance too, unless --update asks for the switch.
 			what := describe(existing)
 			if existing.Path != inst.Path {
 				what += ", running " + existing.Path
 			}
-			return 0, fmt.Errorf("%w: %q is %s", ErrNameTaken, inst.Name, what)
+			if existing.Queue != inst.Queue {
+				what += ", on queue " + QueueName(existing.Queue)
+			}
+			return Enablement{}, fmt.Errorf("%w: %q is %s", ErrNameTaken, inst.Name, what)
 		}
-		// The instance becomes what this enable resolved — its options, and
-		// the declaration it runs, the file its id resolves to now or the
-		// path given — and keeps its ID, state and enable time.
+		// The instance becomes what this enable resolved — its options, the
+		// declaration it runs, the file its id resolves to now or the path
+		// given, and its queue — and keeps its ID, state and enable time.
 		updated := inst
 		updated.ID, updated.EnabledAt = existing.ID, existing.EnabledAt
 		at := inst.EnabledAt
 		updated.UpdatedAt = &at
 		if err := writeJSONFile(d.enabledFile(inst.Name), updated); err != nil {
-			return 0, err
+			return Enablement{}, err
 		}
-		return Updated, nil
+		return Enablement{Result: Updated, Instance: updated, Previous: existing}, nil
 	case !errors.Is(err, ErrNotEnabled):
-		return 0, err
+		return Enablement{}, err
 	}
 	if err := os.RemoveAll(d.InstanceStateDir(inst.Name)); err != nil {
-		return 0, err
+		return Enablement{}, err
 	}
 	id := make([]byte, 8)
 	if _, err := rand.Read(id); err != nil {
-		return 0, err
+		return Enablement{}, err
 	}
 	inst.ID = hex.EncodeToString(id)
 	if err := writeJSONFile(d.enabledFile(inst.Name), inst); err != nil {
-		return 0, err
+		return Enablement{}, err
 	}
-	return Created, nil
+	return Enablement{Result: Created, Instance: inst}, nil
 }
 
 // Disable removes the instance's file, and with it the instance: the agent
@@ -252,6 +373,11 @@ func ReadInstance(d Dirs, name string) (Instance, error) {
 	// The file's name is the instance's name, whatever the file says: it is
 	// what disable removes.
 	inst.Name = name
+	// The queue is a directory name: a file edited by hand must not name one
+	// outside the queues' directory.
+	if inst.Queue, err = storedQueue(inst.Queue); err != nil {
+		return Instance{}, fmt.Errorf("%s: %w", d.enabledFile(name), err)
+	}
 	return inst, nil
 }
 
@@ -306,7 +432,9 @@ func describe(inst Instance) string {
 
 // sameRun reports whether two files of one instance run it the same way: the
 // same declaration, workdir and options. `enable --update` changes any of
-// them and nothing else.
+// them, or the queue, and nothing else. The queue is left out: it says where
+// events go, not what the monitor watches, and restarting a streaming run for
+// it would make a `tail` replay or skip lines (ADR 26-12-15-675 §3).
 func (inst Instance) sameRun(other Instance) bool {
 	return inst.Path == other.Path && inst.Workdir == other.Workdir && maps.Equal(inst.Options, other.Options)
 }

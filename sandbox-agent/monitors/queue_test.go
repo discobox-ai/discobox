@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,7 +13,7 @@ import (
 )
 
 func testQueue(t *testing.T) *Queue {
-	return HomeDirs(t.TempDir()).Queue()
+	return HomeDirs(t.TempDir()).Queue("")
 }
 
 func TestAddGivesIncreasingIDsAndPopTakesThemInOrder(t *testing.T) {
@@ -276,5 +277,87 @@ func TestAnEventGivenAClaimedIDIsRenumberedNotLost(t *testing.T) {
 	}
 	if first, err := q.Get("e1"); err != nil || first.Title != "first" {
 		t.Fatalf("e1 = %+v, %v; want the first event still readable", first, err)
+	}
+}
+
+func TestTheDefaultQueueStaysWhereItWasAndANamedQueueHasItsOwnDirectories(t *testing.T) {
+	home := t.TempDir()
+	d := HomeDirs(home)
+	for _, name := range []string{"", DefaultQueue} {
+		q := d.Queue(name)
+		if q.Name != DefaultQueue || q.Pending != filepath.Join(home, ".discobox", "events", "pending") || q.Read != filepath.Join(home, ".discobox", "events", "read") {
+			t.Fatalf("Queue(%q) = %+v; the default queue must stay in events/pending and events/read", name, q)
+		}
+	}
+	chat := d.Queue("chat")
+	if chat.Pending != filepath.Join(home, ".discobox", "events", "queues", "chat", "pending") || chat.Read != filepath.Join(home, ".discobox", "events", "queues", "chat", "read") {
+		t.Fatalf("Queue(chat) = %+v", chat)
+	}
+	if names, err := d.QueueNames(); err != nil || strings.Join(names, ",") != "default" {
+		t.Fatalf("names before any named queue = %v, %v", names, err)
+	}
+	// Each queue numbers its own events, and a pop of one sees none of
+	// another's.
+	for _, q := range []*Queue{d.Queue(""), chat, d.Queue("loop"), chat} {
+		if _, err := q.Add(Event{Instance: "a", Title: q.Name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := chat.Pop(Filter{}, 0)
+	if err != nil || len(got) != 2 || got[0].ID != "e1" || got[1].ID != "e2" || got[0].Title != "chat" {
+		t.Fatalf("chat popped %+v, %v", got, err)
+	}
+	if got, _ := d.Queue("").Pop(Filter{}, 0); len(got) != 1 || got[0].Title != DefaultQueue {
+		t.Fatalf("default popped %+v", got)
+	}
+	if names, err := d.QueueNames(); err != nil || strings.Join(names, ",") != "default,chat,loop" {
+		t.Fatalf("names = %v, %v", names, err)
+	}
+}
+
+func TestAWaitOnOneQueueIsNotWokenByAnother(t *testing.T) {
+	d := HomeDirs(t.TempDir())
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	woke := make(chan error, 1)
+	go func() { woke <- d.Queue("chat").Wait(ctx, Filter{}) }()
+	if _, err := d.Queue("").Add(Event{Instance: "a", Title: "the loop's"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-woke:
+		t.Fatalf("chat's wait returned on a default-queue event: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if _, err := d.Queue("chat").Add(Event{Instance: "b", Title: "chat's"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-woke; err != nil {
+		t.Fatalf("chat's wait = %v", err)
+	}
+}
+
+func TestAnIDCarriesItsQueueOutsideTheDefault(t *testing.T) {
+	d := HomeDirs(t.TempDir())
+	if got := d.Queue("").FullID("e3"); got != "e3" {
+		t.Fatalf("default FullID = %q", got)
+	}
+	if got := d.Queue("chat").FullID("e3"); got != "chat/e3" {
+		t.Fatalf("chat FullID = %q", got)
+	}
+	for full, want := range map[string][2]string{
+		"e17":         {DefaultQueue, "e17"},
+		"default/e17": {DefaultQueue, "e17"},
+		"chat/e3":     {"chat", "e3"},
+	} {
+		queue, id, err := SplitID(full)
+		if err != nil || queue != want[0] || id != want[1] {
+			t.Errorf("SplitID(%q) = %q, %q, %v", full, queue, id, err)
+		}
+	}
+	for _, bad := range []string{"", "chat/", "/e3", "../x/e3", "Chat/e3", "chat/e3/e4", "e"} {
+		if _, _, err := SplitID(bad); err == nil {
+			t.Errorf("SplitID(%q) is no error", bad)
+		}
 	}
 }
