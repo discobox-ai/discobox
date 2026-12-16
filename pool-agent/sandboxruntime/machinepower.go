@@ -9,6 +9,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/vm/pkg/engine"
+	"github.com/discobox-ai/vm/pkg/machine"
 
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
@@ -617,10 +618,12 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			return r.engine.Stop(ctx, inst, machineStopTimeout)
 		})
 		if err != nil {
-			// As stopMachine's: a stop whose caller has gone confirms
-			// nothing by a read under the same context.
-			if ctx.Err() != nil || r.engine.State(ctx, inst) != engine.Stopped {
-				return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
+			if !r.stopConfirmed(ctx, inst) {
+				err = fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err)
+				if errors.Is(err, machine.ErrUnsupported) {
+					return fail(err)
+				}
+				return fail(outcomeUnknown(err))
 			}
 			after = restartedForced
 		}
@@ -822,6 +825,32 @@ func (r *MachineSandboxRuntime) stopLocked(ctx context.Context, sandboxID string
 	return r.stopMachine(ctx, sandboxID)
 }
 
+// stopConfirmed reports whether a machine whose driver's stop returned an
+// error is stopped all the same: forced off after its orderly shutdown timed
+// out, which disco-vm returns as an error too. Only a read of stopped can say
+// so, and only where that read proves it (stoppedReadProves). A stop whose
+// caller has gone, abandoned or not, confirms nothing by a read under the
+// same context: a driver may answer a canceled read with what it last knew.
+func (r *MachineSandboxRuntime) stopConfirmed(ctx context.Context, inst machine.Instance) bool {
+	return ctx.Err() == nil && stoppedReadProves(r.engine.Driver.Name()) && r.engine.State(ctx, inst) == engine.Stopped
+}
+
+// stoppedReadProves reports whether a driver's read of stopped proves a
+// machine whose stop failed is off (ADR 26-12-12-853 §1). Only the drivers
+// whose read is the host's own view of the machine's process or container do:
+// libkrun, vz, disco-vm's docker and its fake. Any other is not trusted until
+// shown to read stopped only for a stopped machine (#2476): archil folds a
+// sandbox stuck in stopping, and every status but running and paused, into
+// stopped, boxd and hcs are treated the same, and a served driver reports
+// whatever name its server gives.
+func stoppedReadProves(driver string) bool {
+	switch driver {
+	case "libkrun", "vz", "docker", "fake":
+		return true
+	}
+	return false
+}
+
 // stopMachine shuts the machine down in order, forcing it off after
 // machineStopTimeout, and reports it stopped. Forced off is still off. A
 // machine the pool froze is frozen no longer. The driver's stop is abandoned
@@ -837,10 +866,15 @@ func (r *MachineSandboxRuntime) stopMachine(ctx context.Context, sandboxID strin
 		err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
 			return r.engine.Stop(ctx, inst, machineStopTimeout)
 		})
-		// A stop whose caller has gone, abandoned or not, confirms nothing
-		// by a read under the same context.
-		if err != nil && (ctx.Err() != nil || r.engine.State(ctx, inst) != engine.Stopped) {
-			return fmt.Errorf("stop sandbox %s's machine: %w", sandboxID, err)
+		if err != nil && !r.stopConfirmed(ctx, inst) {
+			err = fmt.Errorf("stop sandbox %s's machine: %w", sandboxID, err)
+			if errors.Is(err, machine.ErrUnsupported) {
+				return err
+			}
+			// A driver's stop that failed leaves the machine as it was
+			// when it gave up, which may yet be off: the stop's outcome
+			// is not known (ADR 26-12-12-853 §1).
+			return outcomeUnknown(err)
 		}
 	}
 	record, ok, err := r.readMachineRecord(sandboxID)

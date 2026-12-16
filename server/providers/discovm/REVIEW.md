@@ -51,7 +51,9 @@
   narrow credential is an error the pool shows. A remote driver on a
   transport `unreachable` does not read (it knows the network, gRPC, and
   disco-vm's `machine.ErrUnavailable` for an HTTP API's 502, 503 and 504) is
-  added to it in the same change that links the driver. Why: the reconciler
+  added to the reading `unreachable` calls, `sandboxruntime.DriverUnanswered`,
+  in the same change that links the driver (`pool-agent/REVIEW.md`).
+  Why: the reconciler
   waits on `ErrPoolNotReachable` forever, so a server started without its key
   would leave every pool waiting with the cause hidden.
 - `checkDriver` takes the marker for a service that does not answer: a
