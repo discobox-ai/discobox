@@ -264,6 +264,10 @@ type killableProcess struct {
 	// exited is a command that ended on its own just as the kill went out:
 	// Wait reads its exit 0.
 	exited bool
+	// signaled is the guest's exit frame for the killed command read before
+	// the session closed: Wait reads the -1 disco-vm's agent sends for a
+	// process a signal ended, with no error.
+	signaled bool
 }
 
 func (p *killableProcess) Write(b []byte) (int, error) { return len(b), nil }
@@ -272,6 +276,9 @@ func (p *killableProcess) Wait(io.Writer, io.Writer) (int, error) {
 	<-p.ended
 	if p.exited {
 		return 0, nil
+	}
+	if p.signaled {
+		return -1, nil
 	}
 	return -1, errors.New("the process's connection closed")
 }
@@ -283,21 +290,29 @@ func (p *killableProcess) Close() error {
 // A signal reports the command killed only when the kill worked. One that
 // failed may have left a root command running on the pool host, and says so
 // rather than reporting 130; but a command that exited on its own as the kill
-// went out keeps its own exit, whatever the kill answered.
+// went out keeps its own exit, whatever the kill answered. The guest's exit
+// frame for a process a signal ended (-1, no error) is the kill's ending too:
+// 130 when the kill worked, and an error that says the command ended when it
+// did not.
 func TestGuestProcessSignalReportsAFailedKill(t *testing.T) {
 	failed := errors.New("archil: kill timed out")
 	for name, tc := range map[string]struct {
 		killErr  error
 		exited   bool
+		signaled bool
 		wantCode int
 		wantErr  error
+		// wantSays is what a failed kill's error says of the command.
+		wantSays string
 	}{
 		"killed":                  {wantCode: 130},
-		"kill failed":             {killErr: failed, wantCode: -1, wantErr: failed},
+		"kill failed":             {killErr: failed, wantCode: -1, wantErr: failed, wantSays: "may still be running"},
 		"exited as kill went out": {killErr: failed, exited: true, wantCode: 0},
+		"killed, exit read first": {signaled: true, wantCode: 130},
+		"kill failed, exit read":  {killErr: failed, signaled: true, wantCode: -1, wantErr: failed, wantSays: "ended on a signal"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := newGuestProcess(&killableProcess{ended: make(chan struct{}), killErr: tc.killErr, exited: tc.exited}, true)
+			p := newGuestProcess(&killableProcess{ended: make(chan struct{}), killErr: tc.killErr, exited: tc.exited, signaled: tc.signaled}, true)
 			defer p.Close()
 			if err := p.Signal(t.Context(), "INT"); !errors.Is(err, tc.killErr) {
 				t.Fatalf("Signal() = %v, want %v", err, tc.killErr)
@@ -306,8 +321,8 @@ func TestGuestProcessSignalReportsAFailedKill(t *testing.T) {
 			if code != tc.wantCode || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil) != (err == nil) {
 				t.Fatalf("Wait() = %d, %v, want %d, %v", code, err, tc.wantCode, tc.wantErr)
 			}
-			if err != nil && !strings.Contains(err.Error(), "may still be running") {
-				t.Fatalf("Wait() error %q does not say the command may still be running", err)
+			if err != nil && !strings.Contains(err.Error(), tc.wantSays) {
+				t.Fatalf("Wait() error %q does not say %q", err, tc.wantSays)
 			}
 		})
 	}

@@ -372,12 +372,14 @@ guard that exits 127 when provisioning never placed the agent. A console with
 neither a command nor a terminal is refused. Exec does not deliver signals: `Stream.Signal` ends the
 command on INT, TERM, HUP or QUIT by closing it, reporting the status a shell
 gives a process killed by that signal (128+n) once the driver's `Close` says
-the kill worked (an error from it ends the session saying the command may
-still be running), and refuses the rest. disco-vm does not yet define what
-that error proves: at its `cbde564` pin archil's kill waits for the API's
-answer, while `Close` on boxd and on the guest agent closes the client's own
-stream and reports nothing of the guest. A command that exited on its own as
-the kill went out keeps its own exit. Local host consoles remain refused.
+the kill worked, as disco-vm's `machine.Process` defines its error, and
+refuses the rest. A failed kill is an error: the command may still be running,
+or, when the guest's exit frame came, it ended on a signal the kill did not
+confirm. A command that exited on its own as the kill went out keeps its own
+exit. The guest agent sends -1, with no error, for a process a signal ended,
+and that frame can reach `Wait` before the stream closes, so a negative status
+reads as the kill's: a command a signal of its own ended as the kill went out
+(an OOM kill) reports the kill's status too. Local host consoles remain refused.
 
 ## The Pool's Box
 

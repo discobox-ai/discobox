@@ -1296,17 +1296,31 @@ func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	go func() {
 		defer close(p.done)
 		p.code, p.err = process.Wait(writer, errOutput)
-		if n := p.ended.Load(); n != 0 && p.err != nil {
+		if n := p.ended.Load(); n != 0 && (p.err != nil || p.code < 0) {
 			// What Wait reports for a process Close killed is how the
 			// session ended, not how the command did: it is the signal's
 			// status once the driver's kill says it worked. A failed kill is
 			// said, never reported as the command having ended. A command
 			// that exited on its own as the kill went out keeps the exit
 			// Wait read, whatever the kill answered.
+			//
+			// The session's end reaches Wait as the stream closing (an
+			// error) or as the guest's exit frame read first: disco-vm's
+			// guest agent sends -1, with no error, for a process a signal
+			// ended, and its client's Close returns on the kill's answer
+			// before that frame, so which one Wait sees is a race. A
+			// negative code is read as the kill's too. It cannot tell the
+			// kill's signal from one the command died of on its own as the
+			// kill went out (an OOM kill), which reads as the kill's.
 			<-p.killed
-			if p.killErr == nil {
+			switch {
+			case p.killErr == nil:
 				p.code, p.err = 128+int(n), nil
-			} else {
+			case p.err == nil:
+				// The guest's exit frame says the command is gone, but not
+				// that the kill ended it.
+				p.code, p.err = -1, fmt.Errorf("the command ended on a signal, but its kill failed: %w", p.killErr)
+			default:
 				p.code, p.err = -1, fmt.Errorf("the command was not killed, and may still be running in the pool's machine: %w", p.killErr)
 			}
 		}
