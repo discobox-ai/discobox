@@ -1,36 +1,80 @@
-package harnesscapture
+package harness
 
 import (
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// SignIn is how a client outside any box starts a provider's login (ADR
-// 26-11-19-641 §2): the public half of the grant whose renewal OAuth
-// declares. It is data for a client implementing one of the fixed protocols
-// SignInFlow names, and confers nothing on the server: no refresh, capture
-// or route follows from it. It carries no secret and no per-attempt
-// material, and listing it never calls any URL in it.
+// SignIn is how a client outside any box signs in to a provider (ADR
+// 26-11-19-641 §2, ADR 26-12-15-359 §1): the public half of the grant,
+// naming the endpoint, client and encoding it is renewed with. It is
+// data for a client implementing one of the fixed protocols SignInFlow
+// names. It carries no secret and no per-attempt material, and listing it
+// never calls any URL in it.
 //
 // Whether a client may send a person to these endpoints is the client's
-// trust policy, never the bundle's (§3): this is only checked for format.
+// trust policy, never the bundle's (641 §3): this is only checked for format.
 type SignIn struct {
 	// Account is what the person signs in with, as a button says it: "Sign
 	// in with <Account>".
 	Account  string `json:"account"`
 	ClientID string `json:"clientId"`
 	// TokenURL is the final exchange endpoint, or for the standard device
-	// grant the endpoint it polls.
+	// grant the endpoint it polls, and the endpoint a refresh token is
+	// renewed at.
 	TokenURL string `json:"tokenUrl"`
+	// Encoding is the body encoding of pkce-paste's code exchange and of
+	// every renewal: SignInEncodingJSON or SignInEncodingForm. A wrong one
+	// can spend a rotating refresh token, so it is declared, never guessed.
+	// codex-device-code fixes its own exchange's.
+	Encoding string `json:"encoding"`
 	// Scopes are requested in order, each its own string.
 	Scopes []string   `json:"scopes,omitempty"`
 	Flow   SignInFlow `json:"flow"`
+	// Claims are values the harness's CLI needs beside the token, by name.
+	// The one named ClaimSubscriptionType is the login's plan.
+	Claims map[string]Claim `json:"claims,omitempty"`
+}
+
+// The encodings a SignIn's token requests take.
+const (
+	SignInEncodingJSON = "json"
+	SignInEncodingForm = "form"
+)
+
+// ClaimSubscriptionType names the claim that is a sign-in's plan, its
+// subscriptionType, as a saved login carries one.
+const ClaimSubscriptionType = "subscriptionType"
+
+// The sources a Claim is read from.
+const (
+	// ClaimFromTokenResponse reads Path in the token response's JSON.
+	ClaimFromTokenResponse = "token-response"
+	// ClaimFromJWT reads Path in the payload of the JWT the token
+	// response's top-level Field holds (Codex's id_token). The client
+	// reads it unverified: the token came straight from TokenURL.
+	ClaimFromJWT = "jwt"
+	// ClaimFromURL reads Path in the JSON a GET of URL answers, sent the
+	// access token as a bearer token.
+	ClaimFromURL = "url"
+)
+
+// Claim is one value a client reads at sign-in and the server stores with
+// it. The server never fetches one (ADR 26-12-15-359 §2).
+type Claim struct {
+	Source string `json:"source"`
+	// Field is the token response's field holding the JWT (jwt only).
+	Field string `json:"field,omitempty"`
+	// URL is fetched with the access token (url only).
+	URL string `json:"url,omitempty"`
+	// Path is the value's keys from the document's root, one segment each:
+	// a key may hold dots or slashes ("https://api.openai.com/auth").
+	Path []string `json:"path"`
 }
 
 // The protocols a SignInFlow names. A client that implements none of a
@@ -72,6 +116,19 @@ const (
 	MaxClientIDLength = 256
 	MaxScopes         = 32
 	MaxScopeLength    = 256
+	// MaxClaims and MaxClaimPath bound a sign-in's claims; a claim's name
+	// and each path segment are at most MaxClaimSegmentLength characters.
+	MaxClaims             = 16
+	MaxClaimPath          = 16
+	MaxClaimSegmentLength = 256
+)
+
+// claimNamePattern and tokenFieldPattern are a claim's name and a token
+// response's top-level field: identifiers, which a writer and a launcher
+// can use as they are.
+var (
+	claimNamePattern  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+	tokenFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 )
 
 // scopeTokenPattern is RFC 6749 §3.3's scope-token: printable ASCII but
@@ -93,6 +150,9 @@ func (s SignIn) Validate() error {
 	if err := ValidatePublicURL(s.TokenURL); err != nil {
 		return fmt.Errorf("sign-in tokenUrl: %w", err)
 	}
+	if s.Encoding != SignInEncodingJSON && s.Encoding != SignInEncodingForm {
+		return fmt.Errorf("sign-in encoding must be %q or %q", SignInEncodingJSON, SignInEncodingForm)
+	}
 	if len(s.Scopes) > MaxScopes {
 		return fmt.Errorf("sign-in declares more than %d scopes", MaxScopes)
 	}
@@ -106,7 +166,55 @@ func (s SignIn) Validate() error {
 		}
 		seen[scope] = true
 	}
-	return s.Flow.validate()
+	if err := s.Flow.validate(); err != nil {
+		return err
+	}
+	if len(s.Claims) > MaxClaims {
+		return fmt.Errorf("sign-in declares more than %d claims", MaxClaims)
+	}
+	for name, claim := range s.Claims {
+		if !claimNamePattern.MatchString(name) {
+			return fmt.Errorf("sign-in claim %q must be a name of letters and digits", name)
+		}
+		if err := claim.validate(); err != nil {
+			return fmt.Errorf("sign-in claim %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (c Claim) validate() error {
+	if len(c.Path) == 0 || len(c.Path) > MaxClaimPath {
+		return fmt.Errorf("requires a path of 1 to %d keys", MaxClaimPath)
+	}
+	for _, key := range c.Path {
+		if key == "" {
+			return errors.New("path has an empty key")
+		}
+		if err := ValidatePlainText(key, MaxClaimSegmentLength); err != nil {
+			return fmt.Errorf("path key: %w", err)
+		}
+	}
+	switch c.Source {
+	case ClaimFromTokenResponse:
+		if c.Field != "" || c.URL != "" {
+			return errors.New("a token-response claim names no field or url")
+		}
+	case ClaimFromJWT:
+		if !tokenFieldPattern.MatchString(c.Field) || c.URL != "" {
+			return errors.New("a jwt claim names the token response field holding the JWT, and no url")
+		}
+	case ClaimFromURL:
+		if c.Field != "" {
+			return errors.New("a url claim names no field")
+		}
+		if err := ValidatePublicURL(c.URL); err != nil {
+			return fmt.Errorf("url: %w", err)
+		}
+	default:
+		return fmt.Errorf("unsupported claim source %q", c.Source)
+	}
+	return nil
 }
 
 func (f SignInFlow) validate() error {
@@ -193,20 +301,4 @@ func ValidatePublicURL(raw string) error {
 		return fmt.Errorf("URL %q must not carry a fragment", raw)
 	}
 	return nil
-}
-
-// WithoutSignIn is d with no provider's sign-in: the capture protocol a box
-// and its pool are given. Sign-in is for clients outside any box and
-// confers nothing in one, and a pool's protocol has no field for it, so a
-// pool agent of any release refuses a definition that carries it.
-func (d *Definition) WithoutSignIn() *Definition {
-	if d == nil {
-		return nil
-	}
-	out := *d
-	out.Providers = slices.Clone(d.Providers)
-	for i := range out.Providers {
-		out.Providers[i].SignIn = nil
-	}
-	return &out
 }

@@ -320,6 +320,11 @@ func mergeHarness(base, over *Image) *Image {
 	if over.SaveBack != nil {
 		merged.SaveBack = over.SaveBack
 	}
+	// A layer declaring providers declares them all, as save-back: the two
+	// lists must agree, and a merge of one would not agree with the other.
+	if over.Providers != nil {
+		merged.Providers = over.Providers
+	}
 	merged.Files = mergeFiles(merged.Files, over.Files)
 	merged.Secrets = mergeSecrets(merged.Secrets, over.Secrets)
 	// A host is its own identity, so egress hosts accumulate: a layer adds the

@@ -45,15 +45,7 @@ type; otherwise `routes` applies. `manualRoutes` explains an explicit refusal
 to automatically capture an endpoint-specific credential. These are trusted
 manifest metadata, never supplied by a candidate.
 
-A provider's `signIn` is the public half of its grant: how a client outside
-any box starts the login (`SignIn`, ADR 26-11-19-641 §2), as one of three
-fixed protocols (`pkce-paste`, `device-code`, `codex-device-code`). It is
-independent of `oauth`, which is renewal: a token provider may declare
-sign-in alone, and one declaring both must name the same client ID and token
-URL. Sign-in confers nothing on the server (no refresh, capture or route), and
-`Validate` checks format only: bounded text, the fields its flow uses and no
-others, and absolute HTTPS URLs without user information or a fragment
-(`ValidatePublicURL`). Approving a destination is the client's trust policy,
-never the bundle's.
-A box and its pool are sent the definition `WithoutSignIn`: the pool API
-has no field for it, and nothing in a box signs in from it.
+A provider has no sign-in here: a client signs in from the harness's
+`harness.providers` (`harness.Provider`, see [harness](../../harness/DESIGN.md#providers)),
+which the pool is never sent. A save-back `signIn` an older bundle declares is
+not decoded.

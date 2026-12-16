@@ -440,7 +440,10 @@ components:
                 oauth:
                     $ref: '#/components/schemas/HarnessCaptureOAuth'
                 signIn:
-                    $ref: '#/components/schemas/HarnessCaptureSignIn'
+                    additionalProperties: true
+                    deprecated: true
+                    description: Never sent. A server before providers sent a provider's sign-in here; a client reads providers[].signIn on the harness config instead, and ignores this.
+                    type: object
                 routes:
                     items:
                         $ref: '#/components/schemas/HarnessCaptureRoute'
@@ -466,10 +469,49 @@ components:
                 - envName
                 - types
             type: object
-        HarnessCaptureSignIn:
+        HarnessProvider:
+            additionalProperties: false
+            description: A credential provider the harness bundle declares, as registration snapshotted it. A manualRoutes provider has no fixed destination and is bound with routes of a person's own; any other whose types include token takes an API key; one with signIn offers an OAuth login a client outside any discobox can run.
+            properties:
+                id:
+                    description: The provider's ID within the harness.
+                    type: string
+                envName:
+                    description: The environment variable a login is delivered at. With multipleAccounts, further accounts are delivered at the variable with a numbered suffix (NAME_2).
+                    type: string
+                types:
+                    description: The credential types it takes, token, oauth, or both.
+                    items:
+                        type: string
+                    type: array
+                multipleAccounts:
+                    type: boolean
+                routes:
+                    description: Where the credential may be sent.
+                    items:
+                        $ref: '#/components/schemas/HarnessCaptureRoute'
+                    type: array
+                typeRoutes:
+                    description: Routes for one delivered credential type, in place of routes.
+                    type: object
+                    additionalProperties:
+                        type: array
+                        items:
+                            $ref: '#/components/schemas/HarnessCaptureRoute'
+                manualRoutes:
+                    description: Why the provider has no fixed destination, so a person binds it with routes of their own.
+                    type: string
+                signIn:
+                    $ref: '#/components/schemas/HarnessSignIn'
+            required:
+                - id
+                - envName
+                - types
+            type: object
+        HarnessSignIn:
             additionalProperties: false
             description: |-
-                How a client outside any discobox starts this provider's login, as the harness bundle declares it. Data only: a client implements the protocol flow.kind names, and skips a kind it does not implement, leaving the login to a discobox. Every URL is an absolute https URL without user information or a fragment, checked for format alone. Before opening any of them or sending anything to one, a client checks the flow, client ID, scopes, redirect URI and endpoints against its own trust policy; a bundle cannot approve itself. Listing a harness config never calls any of them. It carries nothing secret, and confers no ability to renew, save or route a credential; when the provider also declares oauth, both name the same clientId and tokenUrl.
+                How a client outside any discobox signs in to this provider, as the harness bundle declares it, and the settings a sign-in is renewed with. Data only: a client implements the protocol flow.kind names, and skips a kind it does not implement, leaving the login to a discobox. Every URL is an absolute https URL without user information or a fragment, checked for format alone. Before opening any of them or sending anything to one, a client shows the person the account and every host it will reach, claim URLs included, and asks them to confirm; a bundle cannot approve itself. Listing a harness config never calls any of them. It carries nothing secret.
             properties:
                 account:
                     description: What the person signs in with, as a button names it ("Sign in with ChatGPT").
@@ -479,7 +521,13 @@ components:
                     description: The public OAuth client the login is made with.
                     type: string
                 tokenUrl:
-                    description: The endpoint that exchanges the authorization code, or for the device-code flow the one it polls.
+                    description: The endpoint that exchanges the authorization code, or for the device-code flow the one it polls, and where the login's refresh token is renewed.
+                    type: string
+                encoding:
+                    description: The body encoding of pkce-paste's code exchange and of every renewal. codex-device-code's exchange fixes its own.
+                    enum:
+                        - json
+                        - form
                     type: string
                 scopes:
                     description: Scopes to request, in order, each one scope.
@@ -487,14 +535,49 @@ components:
                         type: string
                     type: array
                 flow:
-                    $ref: '#/components/schemas/HarnessCaptureSignInFlow'
+                    $ref: '#/components/schemas/HarnessSignInFlow'
+                claims:
+                    description: Values the harness's CLI needs beside the token, by name, which the client reads at sign-in. The one named subscriptionType is the login's plan.
+                    type: object
+                    additionalProperties:
+                        $ref: '#/components/schemas/HarnessSignInClaim'
             required:
                 - account
                 - clientId
                 - tokenUrl
+                - encoding
                 - flow
             type: object
-        HarnessCaptureSignInFlow:
+        HarnessSignInClaim:
+            additionalProperties: false
+            description: |-
+                Where a client reads one claim, by source:
+                - token-response: path in the token response.
+                - jwt: path in the payload of the JWT the token response's field holds.
+                - url: path in the JSON a GET of url answers, sent the access token as a bearer token.
+            properties:
+                source:
+                    enum:
+                        - token-response
+                        - jwt
+                        - url
+                    type: string
+                field:
+                    description: The token response field holding the JWT (jwt).
+                    type: string
+                url:
+                    description: The https URL fetched with the access token (url).
+                    type: string
+                path:
+                    description: The value's keys from the document's root, one key each, since a key may hold dots or slashes.
+                    items:
+                        type: string
+                    type: array
+            required:
+                - source
+                - path
+            type: object
+        HarnessSignInFlow:
             additionalProperties: false
             description: |-
                 The sign-in protocol and the endpoints only it uses; a field another kind uses is absent.
@@ -712,6 +795,12 @@ components:
                 saveBack:
                     $ref: '#/components/schemas/HarnessConfigSaveBack'
                     readOnly: true
+                providers:
+                    description: The credential providers the registered bundle declares, and how a client signs in to each. Absent when the bundle declares none.
+                    items:
+                        $ref: '#/components/schemas/HarnessProvider'
+                    readOnly: true
+                    type: array
                 revision:
                     type: integer
                     format: int64

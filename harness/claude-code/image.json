@@ -90,6 +90,55 @@
         ]
       }
     ],
+    "providers": [
+      {
+        "id": "anthropic-key",
+        "envName": "ANTHROPIC_API_KEY",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.anthropic.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "anthropic",
+        "envName": "CLAUDE_CODE_OAUTH_TOKEN",
+        "types": [
+          "oauth"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.anthropic.com",
+              "claude.ai",
+              "mcp-proxy.anthropic.com"
+            ]
+          }
+        ],
+        "signIn": {
+          "account": "Claude",
+          "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+          "tokenUrl": "https://console.anthropic.com/v1/oauth/token",
+          "encoding": "json",
+          "scopes": [
+            "user:profile",
+            "user:inference",
+            "user:sessions:claude_code",
+            "user:mcp_servers"
+          ],
+          "flow": {
+            "kind": "pkce-paste",
+            "authorizeUrl": "https://claude.ai/oauth/authorize",
+            "redirectUri": "https://platform.claude.com/oauth/code/callback"
+          }
+        }
+      }
+    ],
     "saveBack": {
       "version": 1,
       "watch": [
@@ -130,22 +179,6 @@
           "oauth": {
             "tokenUrl": "https://console.anthropic.com/v1/oauth/token",
             "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-          },
-          "signIn": {
-            "account": "Claude",
-            "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-            "tokenUrl": "https://console.anthropic.com/v1/oauth/token",
-            "scopes": [
-              "user:profile",
-              "user:inference",
-              "user:sessions:claude_code",
-              "user:mcp_servers"
-            ],
-            "flow": {
-              "kind": "pkce-paste",
-              "authorizeUrl": "https://claude.ai/oauth/authorize",
-              "redirectUri": "https://platform.claude.com/oauth/code/callback"
-            }
           },
           "host": "api.anthropic.com",
           "routes": [

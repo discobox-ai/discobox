@@ -19,34 +19,52 @@ var acmePresentation = harness.Presentation{
 	Icon: "M0 0h24v24H0z", AccentColor: "#123ABC", Homepage: "https://acme.example/agent",
 }
 
-// acmeSaveBack has a refresh-only provider, a sign-in-only token provider,
-// and one declaring both for one grant.
+func acmeRoutes(host string) []harnesscapture.Route {
+	return []harnesscapture.Route{{Hosts: []string{host}}}
+}
+
+// acmeSaveBack has a key provider, a token provider, and one renewed by
+// OAuth, as its save-back declares them.
 //
 //nolint:gosec // G101: synthetic public client metadata, no credential.
 func acmeSaveBack() *harnesscapture.Definition {
-	oauth := &harnesscapture.OAuth{TokenURL: "https://auth.acme.example/token", ClientID: "acme-cli"}
 	return &harnesscapture.Definition{
 		Version: harnesscapture.Version, Watch: []string{".acme/auth.json"},
 		ExportCommand: []string{"/usr/bin/acme-export"}, HandoffCommand: []string{"/usr/bin/acme-handoff"},
 		Providers: []harnesscapture.Provider{
-			{ID: "renew", EnvName: "ACME_RENEW", Types: []string{"oauth"}, OAuth: oauth},
-			{ID: "github", EnvName: "ACME_GITHUB", Types: []string{"token"}, SignIn: &harnesscapture.SignIn{
-				Account: "GitHub", ClientID: "Ov23acme", TokenURL: "https://github.com/login/oauth/access_token",
-				Scopes: []string{"read:user", "repo"},
-				Flow:   harnesscapture.SignInFlow{Kind: harnesscapture.SignInDeviceCode, DeviceAuthorizationURL: "https://github.com/login/device/code"},
-			}},
-			{ID: "acme", EnvName: "ACME_TOKEN", Types: []string{"oauth"}, OAuth: oauth, SignIn: &harnesscapture.SignIn{
-				Account: "Acme", ClientID: "acme-cli", TokenURL: "https://auth.acme.example/token",
-				Flow: harnesscapture.SignInFlow{Kind: harnesscapture.SignInPKCEPaste, AuthorizeURL: "https://acme.example/authorize", RedirectURI: "https://acme.example/callback"},
-			}},
+			{ID: "key", EnvName: "ACME_KEY", Types: []string{"token"}, Routes: acmeRoutes("api.acme.example")},
+			{ID: "github", EnvName: "ACME_GITHUB", Types: []string{"token"}, Routes: acmeRoutes("api.github.com")},
+			{ID: "acme", EnvName: "ACME_TOKEN", Types: []string{"oauth"}, Routes: acmeRoutes("api.acme.example"),
+				OAuth: &harnesscapture.OAuth{TokenURL: "https://auth.acme.example/token", ClientID: "acme-cli"}},
 		},
 	}
 }
 
-func declarePresentation(inspector *stubInspector, bundle string, presentation harness.Presentation, saveBack *harnesscapture.Definition) {
+// acmeProviders are the same providers in harness.providers: the key takes
+// no sign-in, GitHub's is a device code that is never renewed, and Acme's
+// is the grant its save-back renews, with a claim beside the token.
+//
+//nolint:gosec // G101: synthetic public client metadata, no credential.
+func acmeProviders() []harness.Provider {
+	return []harness.Provider{
+		{ID: "key", EnvName: "ACME_KEY", Types: []string{"token"}, Routes: acmeRoutes("api.acme.example")},
+		{ID: "github", EnvName: "ACME_GITHUB", Types: []string{"token"}, Routes: acmeRoutes("api.github.com"), SignIn: &harness.SignIn{
+			Account: "GitHub", ClientID: "Ov23acme", TokenURL: "https://github.com/login/oauth/access_token", Encoding: harness.SignInEncodingForm,
+			Scopes: []string{"read:user", "repo"},
+			Flow:   harness.SignInFlow{Kind: harness.SignInDeviceCode, DeviceAuthorizationURL: "https://github.com/login/device/code"},
+		}},
+		{ID: "acme", EnvName: "ACME_TOKEN", Types: []string{"oauth"}, Routes: acmeRoutes("api.acme.example"), SignIn: &harness.SignIn{
+			Account: "Acme", ClientID: "acme-cli", TokenURL: "https://auth.acme.example/token", Encoding: harness.SignInEncodingJSON,
+			Flow:   harness.SignInFlow{Kind: harness.SignInPKCEPaste, AuthorizeURL: "https://acme.example/authorize", RedirectURI: "https://acme.example/callback"},
+			Claims: map[string]harness.Claim{harness.ClaimSubscriptionType: {Source: harness.ClaimFromJWT, Field: "id_token", Path: []string{"https://acme.example/auth", "plan"}}},
+		}},
+	}
+}
+
+func declarePresentation(inspector *stubInspector, bundle string, presentation harness.Presentation, saveBack *harnesscapture.Definition, providers []harness.Provider) {
 	metadata := inspector.byImage[bundle]
 	image := *metadata.Harness
-	image.Presentation, image.SaveBack = presentation, saveBack
+	image.Presentation, image.SaveBack, image.Providers = presentation, saveBack, providers
 	metadata.Harness = &image
 	inspector.byImage[bundle] = metadata
 }
@@ -69,12 +87,13 @@ func apiConfig(t *testing.T, cfg *model.HarnessConfig) map[string]any {
 	return out
 }
 
-// A newly registered bundle's presentation and sign-in reach the API's
-// config, beside the config's own name, from the stored snapshot alone.
+// A newly registered bundle's presentation and providers reach the API's
+// config, beside the config's own name, from the stored snapshot alone, and
+// save-back carries no sign-in.
 func TestRegisteredBundlePublishesPresentationAndSignIn(t *testing.T) {
 	ctx := context.Background()
 	svc, inspector := bundleService(t)
-	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeSaveBack())
+	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeSaveBack(), acmeProviders())
 	created := variantRoot(t, svc)
 	if created.Presentation != acmePresentation {
 		t.Fatalf("presentation = %+v", created.Presentation)
@@ -92,19 +111,33 @@ func TestRegisteredBundlePublishesPresentationAndSignIn(t *testing.T) {
 			t.Errorf("%s = %v, want %q", field, got[field], want)
 		}
 	}
-	providers := got["saveBack"].(map[string]any)["providers"].([]any)
+	for _, p := range got["saveBack"].(map[string]any)["providers"].([]any) {
+		if _, ok := p.(map[string]any)["signIn"]; ok {
+			t.Errorf("save-back provider has a sign-in: %v", p)
+		}
+	}
+	providers := got["providers"].([]any)
+	if len(providers) != 3 {
+		t.Fatalf("providers = %v", providers)
+	}
 	if _, ok := providers[0].(map[string]any)["signIn"]; ok {
-		t.Error("refresh-only provider has a sign-in")
+		t.Error("key provider has a sign-in")
 	}
 	signIn := providers[1].(map[string]any)["signIn"].(map[string]any)
-	if signIn["account"] != "GitHub" || signIn["flow"].(map[string]any)["kind"] != "device-code" {
+	if signIn["account"] != "GitHub" || signIn["encoding"] != "form" || signIn["flow"].(map[string]any)["kind"] != "device-code" {
 		t.Errorf("token provider sign-in = %v", signIn)
 	}
-	if _, ok := providers[1].(map[string]any)["oauth"]; ok {
-		t.Error("sign-in-only provider grew a refresh definition")
+	acme := providers[2].(map[string]any)
+	if acme["envName"] != "ACME_TOKEN" || acme["routes"].([]any)[0].(map[string]any)["hosts"].([]any)[0] != "api.acme.example" {
+		t.Errorf("acme provider = %v", acme)
 	}
-	if providers[2].(map[string]any)["signIn"].(map[string]any)["flow"].(map[string]any)["authorizeUrl"] != "https://acme.example/authorize" {
-		t.Errorf("pkce provider = %v", providers[2])
+	signIn = acme["signIn"].(map[string]any)
+	if signIn["flow"].(map[string]any)["authorizeUrl"] != "https://acme.example/authorize" {
+		t.Errorf("pkce provider = %v", acme)
+	}
+	claim := signIn["claims"].(map[string]any)["subscriptionType"].(map[string]any)
+	if claim["source"] != "jwt" || claim["field"] != "id_token" || claim["path"].([]any)[0] != "https://acme.example/auth" {
+		t.Errorf("claim = %v", claim)
 	}
 }
 
@@ -113,7 +146,7 @@ func TestRegisteredBundlePublishesPresentationAndSignIn(t *testing.T) {
 func TestOlderBundleHasNoPresentation(t *testing.T) {
 	svc, _ := bundleService(t)
 	got := apiConfig(t, variantRoot(t, svc))
-	for _, field := range []string{"description", "vendor", "icon", "accentColor", "homepage", "saveBack"} {
+	for _, field := range []string{"description", "vendor", "icon", "accentColor", "homepage", "saveBack", "providers"} {
 		if _, ok := got[field]; ok {
 			t.Errorf("%s present: %v", field, got[field])
 		}
@@ -125,27 +158,27 @@ func TestOlderBundleHasNoPresentation(t *testing.T) {
 func TestRefreshReplacesPresentationAndChildFollows(t *testing.T) {
 	ctx := context.Background()
 	svc, inspector := bundleService(t)
-	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeSaveBack())
+	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeSaveBack(), acmeProviders())
 	parent := variantRoot(t, svc)
 	child := newVariant(t, svc, parent, "acme-work")
 	if child.Presentation != acmePresentation || child.Name == parent.Name {
 		t.Fatalf("child = %q %+v", child.Name, child.Presentation)
 	}
 	svc.sandboxes = &stubSandboxRuntime{}
-	declarePresentation(inspector, "example.com/acme:v1", harness.Presentation{Description: "Renamed."}, nil)
+	declarePresentation(inspector, "example.com/acme:v1", harness.Presentation{Description: "Renamed."}, nil, nil)
 	refreshed, err := svc.RefreshHarnessConfigImage(ctx, parent.ProjectID, parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := harness.Presentation{Description: "Renamed."}
-	if refreshed.Presentation != want || refreshed.SaveBack != nil {
-		t.Fatalf("refreshed = %+v %+v", refreshed.Presentation, refreshed.SaveBack)
+	if refreshed.Presentation != want || refreshed.SaveBack != nil || refreshed.Providers != nil {
+		t.Fatalf("refreshed = %+v %+v %+v", refreshed.Presentation, refreshed.SaveBack, refreshed.Providers)
 	}
 	got, err := svc.store.GetHarnessConfig(ctx, child.ProjectID, child.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Presentation != want || got.SaveBack != nil || got.Name != child.Name {
+	if got.Presentation != want || got.SaveBack != nil || got.Providers != nil || got.Name != child.Name {
 		t.Fatalf("child = %q %+v %+v", got.Name, got.Presentation, got.SaveBack)
 	}
 }
@@ -156,20 +189,35 @@ func TestInvalidPresentationOrSignInIsRefused(t *testing.T) {
 	ctx := context.Background()
 	for name, declare := range map[string]func(*stubInspector){
 		"markup icon": func(i *stubInspector) {
-			declarePresentation(i, "example.com/acme:v1", harness.Presentation{Icon: `<svg onload="x"/>`}, nil)
+			declarePresentation(i, "example.com/acme:v1", harness.Presentation{Icon: `<svg onload="x"/>`}, nil, nil)
 		},
 		"http homepage": func(i *stubInspector) {
-			declarePresentation(i, "example.com/acme:v1", harness.Presentation{Homepage: "http://acme.example"}, nil)
+			declarePresentation(i, "example.com/acme:v1", harness.Presentation{Homepage: "http://acme.example"}, nil, nil)
 		},
 		"drifted grant": func(i *stubInspector) {
-			saveBack := acmeSaveBack()
-			saveBack.Providers[2].SignIn.ClientID = "other"
-			declarePresentation(i, "example.com/acme:v1", harness.Presentation{}, saveBack)
+			providers := acmeProviders()
+			providers[2].SignIn.ClientID = "other"
+			declarePresentation(i, "example.com/acme:v1", harness.Presentation{}, acmeSaveBack(), providers)
+		},
+		"drifted encoding": func(i *stubInspector) {
+			providers := acmeProviders()
+			providers[2].SignIn.Encoding = harness.SignInEncodingForm
+			declarePresentation(i, "example.com/acme:v1", harness.Presentation{}, acmeSaveBack(), providers)
+		},
+		"provider at a runtime variable": func(i *stubInspector) {
+			providers := acmeProviders()[:1]
+			providers[0].EnvName = "HTTPS_PROXY"
+			declarePresentation(i, "example.com/acme:v1", harness.Presentation{}, nil, providers)
+		},
+		"provider without routes": func(i *stubInspector) {
+			providers := acmeProviders()[:1]
+			providers[0].Routes = nil
+			declarePresentation(i, "example.com/acme:v1", harness.Presentation{}, nil, providers)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, inspector := bundleService(t)
-			declarePresentation(inspector, "example.com/acme:v1", acmePresentation, nil)
+			declarePresentation(inspector, "example.com/acme:v1", acmePresentation, nil, nil)
 			cfg := variantRoot(t, svc)
 			declare(inspector)
 			if _, err := svc.RefreshHarnessConfigImage(ctx, cfg.ProjectID, cfg.ID); err == nil {
@@ -195,7 +243,7 @@ func TestSeedingFillsPresentationAtTheSamePin(t *testing.T) {
 	ctx := context.Background()
 	svc, inspector := bundleService(t)
 	svc.harnesses = bundleReferences(map[string]string{"shell": "example.com/acme:v1"})
-	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeSaveBack())
+	declarePresentation(inspector, "example.com/acme:v1", acmePresentation, acmeSaveBack(), acmeProviders())
 	if err := svc.SeedBuiltIns(ctx, "project-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -204,17 +252,14 @@ func TestSeedingFillsPresentationAtTheSamePin(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := newVariant(t, svc, builtIn, "shell-work")
-	// What an older server stored: the same pin and manifest, no
-	// presentation, and save-back decoded without its sign-ins.
+	// What an older server stored: the same pin and manifest, and no
+	// presentation or providers.
 	for _, cfg := range []*model.HarnessConfig{builtIn, child} {
 		cfg, err := svc.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		cfg.Presentation = harness.Presentation{}
-		for i := range cfg.SaveBack.Providers {
-			cfg.SaveBack.Providers[i].SignIn = nil
-		}
+		cfg.Presentation, cfg.Providers = harness.Presentation{}, nil
 		if err := svc.store.UpdateHarnessConfig(ctx, cfg); err != nil {
 			t.Fatal(err)
 		}
@@ -228,7 +273,7 @@ func TestSeedingFillsPresentationAtTheSamePin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Presentation != acmePresentation || got.SaveBack.Providers[1].SignIn == nil {
+		if got.Presentation != acmePresentation || len(got.Providers) != 3 || got.Providers[1].SignIn == nil {
 			t.Fatalf("%s not refilled: %+v", got.Slug, got.Presentation)
 		}
 	}

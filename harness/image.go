@@ -102,6 +102,9 @@ func (m ImageMetadata) ValidateFor(goos string) error {
 		if err := m.Harness.ValidatePresentation(); err != nil {
 			return fmt.Errorf("harness %w", err)
 		}
+		if err := m.Harness.ValidateProviders(); err != nil {
+			return fmt.Errorf("harness providers: %w", err)
+		}
 	}
 	if m.Harness != nil && m.Harness.SaveBack != nil {
 		if err := m.Harness.SaveBack.Validate(); err != nil {

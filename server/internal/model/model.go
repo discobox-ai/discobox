@@ -471,6 +471,12 @@ type HarnessConfig struct {
 	// API's config. A row from before them holds none until a snapshot
 	// writes them.
 	harness.Presentation `gorm:"embedded;embeddedPrefix:presentation_"`
+	// Providers are the credential providers the bundle declares (ADR
+	// 26-12-15-359 §1): what a client signs in with, snapshotted like the
+	// rest of the manifest and published read-only. A sandbox and its pool
+	// are never given them. nil is a bundle declaring none, or a config
+	// snapshotted before the field.
+	Providers []harness.Provider `gorm:"column:providers;type:text;serializer:json" json:"providers,omitempty" doc:"Credential providers the registered bundle declares, and how a client signs in to each, snapshotted from its label."`
 	// HookEvents are the hook events the registered bundle declares its
 	// wiring publishes, each with its canonical name (ADR 26-12-01-879 §2).
 	// nil (a NULL column) is undeclared — a bundle that names none, or a
@@ -535,7 +541,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Files, a.Secrets, a.Env = parent.Files, parent.Secrets, parent.Env
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
 	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
-	a.Presentation = parent.Presentation
+	a.Presentation, a.Providers = parent.Presentation, parent.Providers
 	a.HookEvents = parent.HookEvents
 	a.ImageUsageRoutes = parent.ImageUsageRoutes
 }
@@ -576,6 +582,9 @@ func (a *HarnessConfig) CredentialVariable(name string) (string, bool) {
 		for _, provider := range a.SaveBack.Providers {
 			declared = append(declared, provider.EnvName)
 		}
+	}
+	for _, provider := range a.Providers {
+		declared = append(declared, provider.EnvName)
 	}
 	return harnesscapture.CredentialVariable(name, declared)
 }

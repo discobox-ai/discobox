@@ -67,6 +67,11 @@ browser sign-in completes against a callback server on the box's
 localhost:1455; device code is the way when that port is taken on the user's
 machine.
 
+`harness.providers` declares both providers. `openai` carries the `signIn`
+a client outside a box runs (ADR 26-12-15-359 §1): `codex-device-code`, with
+the `accountId` and `subscriptionType` claims read from the id_token's
+`https://api.openai.com/auth` object, as the normalizer reads them.
+
 - **Both credentials are delivered as a file, never an environment variable**
   (`delivery: file`). Codex leaves no choice: the interactive TUI reads no
   credential variable at all (only `codex exec` honors `CODEX_API_KEY`), and a

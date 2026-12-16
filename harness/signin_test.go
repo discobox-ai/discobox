@@ -1,55 +1,16 @@
-package harnesscapture
+package harness
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
 
-func signInDefinition(p Provider) Definition {
-	return Definition{
-		Version: Version, Watch: []string{".vendor/auth.json"},
-		ExportCommand: []string{"/bin/export"}, HandoffCommand: []string{"/bin/handoff"},
-		Providers: []Provider{p},
-	}
-}
-
 func pkceSignIn() *SignIn {
 	// #nosec G101 -- synthetic public client metadata, no credential.
 	return &SignIn{
-		Account: "Vendor", ClientID: "client", TokenURL: "https://auth.vendor.example/token",
+		Account: "Vendor", ClientID: "client", TokenURL: "https://auth.vendor.example/token", Encoding: SignInEncodingJSON,
 		Scopes: []string{"user:profile", "user:inference"},
 		Flow:   SignInFlow{Kind: SignInPKCEPaste, AuthorizeURL: "https://vendor.example/authorize", RedirectURI: "https://vendor.example/callback"},
-	}
-}
-
-// A provider declares sign-in, renewal, both naming one grant, or neither;
-// sign-in alone on a token provider is how a non-renewing login is started.
-func TestSignInIsIndependentOfRenewal(t *testing.T) {
-	// #nosec G101 -- synthetic provider metadata, no credential.
-	oauth := &OAuth{TokenURL: "https://auth.vendor.example/token", ClientID: "client"}
-	for name, p := range map[string]Provider{
-		"refresh only":         {ID: "v", EnvName: "TOKEN", Types: []string{"oauth"}, OAuth: oauth},
-		"sign-in only (token)": {ID: "v", EnvName: "TOKEN", Types: []string{"token"}, SignIn: pkceSignIn()},
-		"both, one grant":      {ID: "v", EnvName: "TOKEN", Types: []string{"oauth"}, OAuth: oauth, SignIn: pkceSignIn()},
-	} {
-		if err := signInDefinition(p).Validate(); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	drifted := pkceSignIn()
-	drifted.ClientID = "other"
-	if err := signInDefinition(Provider{ID: "v", EnvName: "TOKEN", Types: []string{"oauth"}, OAuth: oauth, SignIn: drifted}).Validate(); err == nil {
-		t.Error("accepted a sign-in whose client differs from the renewal's")
-	}
-	drifted = pkceSignIn()
-	drifted.TokenURL = "https://elsewhere.example/token"
-	if err := signInDefinition(Provider{ID: "v", EnvName: "TOKEN", Types: []string{"oauth"}, OAuth: oauth, SignIn: drifted}).Validate(); err == nil {
-		t.Error("accepted a sign-in whose token URL differs from the renewal's")
-	}
-	// Sign-in confers no renewal: an oauth-typed provider still needs one.
-	if err := signInDefinition(Provider{ID: "v", EnvName: "TOKEN", Types: []string{"oauth"}, SignIn: pkceSignIn()}).Validate(); err == nil {
-		t.Error("accepted an oauth capture provider with a sign-in and no refresh definition")
 	}
 }
 
@@ -109,7 +70,9 @@ func TestSignInBoundsItsText(t *testing.T) {
 				s.Scopes = append(s.Scopes, "s"+strings.Repeat("x", i))
 			}
 		},
-		"token over http": func(s *SignIn) { s.TokenURL = "http://auth.vendor.example/token" },
+		"token over http":  func(s *SignIn) { s.TokenURL = "http://auth.vendor.example/token" },
+		"no encoding":      func(s *SignIn) { s.Encoding = "" },
+		"unknown encoding": func(s *SignIn) { s.Encoding = "multipart" },
 	} {
 		s := pkceSignIn()
 		mutate(s)
@@ -119,23 +82,45 @@ func TestSignInBoundsItsText(t *testing.T) {
 	}
 }
 
-// A bundle written before sign-in existed decodes and validates unchanged,
-// and one declaring it round-trips the declaration.
-func TestSignInDecodesFromBundleMetadata(t *testing.T) {
-	var d Definition
-	raw := `{"version":1,"watch":["a"],"exportCommand":["/x"],"handoffCommand":["/y"],"providers":[
-	  {"id":"old","envName":"OLD","types":["oauth"],"oauth":{"tokenUrl":"https://t.example/token","clientId":"c"}},
-	  {"id":"gh","envName":"GH","types":["token"],"signIn":{"account":"GitHub","clientId":"Ov23","tokenUrl":"https://github.com/login/oauth/access_token","scopes":["repo"],"flow":{"kind":"device-code","deviceAuthorizationUrl":"https://github.com/login/device/code"}}}]}`
-	if err := json.Unmarshal([]byte(raw), &d); err != nil {
-		t.Fatal(err)
+// A claim names one source and what only that source reads, and a path of
+// keys that may hold dots and slashes.
+func TestSignInClaims(t *testing.T) {
+	auth := []string{"https://api.openai.com/auth", "chatgpt_account_id"}
+	for name, claim := range map[string]Claim{
+		"token response": {Source: ClaimFromTokenResponse, Path: []string{"account", "uuid"}},
+		"jwt":            {Source: ClaimFromJWT, Field: "id_token", Path: auth},
+		"url":            {Source: ClaimFromURL, URL: "https://api.vendor.example/profile", Path: []string{"plan"}},
+	} {
+		s := pkceSignIn()
+		s.Claims = map[string]Claim{"accountId": claim}
+		if err := s.Validate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
-	if err := d.Validate(); err != nil {
-		t.Fatal(err)
+	for name, claim := range map[string]Claim{
+		"no source":          {Path: []string{"a"}},
+		"unknown source":     {Source: "header", Path: []string{"a"}},
+		"no path":            {Source: ClaimFromTokenResponse},
+		"empty key":          {Source: ClaimFromTokenResponse, Path: []string{""}},
+		"control in key":     {Source: ClaimFromTokenResponse, Path: []string{"a\n"}},
+		"jwt without field":  {Source: ClaimFromJWT, Path: auth},
+		"jwt field not name": {Source: ClaimFromJWT, Field: "id token", Path: auth},
+		"jwt with url":       {Source: ClaimFromJWT, Field: "id_token", URL: "https://v.example/p", Path: auth},
+		"response with url":  {Source: ClaimFromTokenResponse, URL: "https://v.example/p", Path: auth},
+		"url without url":    {Source: ClaimFromURL, Path: auth},
+		"url over http":      {Source: ClaimFromURL, URL: "http://v.example/p", Path: auth},
+		"url with field":     {Source: ClaimFromURL, URL: "https://v.example/p", Field: "id_token", Path: auth},
+		"long path":          {Source: ClaimFromTokenResponse, Path: make([]string, MaxClaimPath+1)},
+	} {
+		s := pkceSignIn()
+		s.Claims = map[string]Claim{"accountId": claim}
+		if err := s.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
-	if d.Providers[0].SignIn != nil {
-		t.Fatal("refresh-only provider grew a sign-in")
-	}
-	if got := d.Providers[1].SignIn; got == nil || got.Flow.Kind != SignInDeviceCode || got.Scopes[0] != "repo" {
-		t.Fatalf("sign-in = %+v", got)
+	s := pkceSignIn()
+	s.Claims = map[string]Claim{"account-id": {Source: ClaimFromTokenResponse, Path: []string{"a"}}}
+	if err := s.Validate(); err == nil {
+		t.Error("accepted a claim name that is not an identifier")
 	}
 }

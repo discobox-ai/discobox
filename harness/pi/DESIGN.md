@@ -40,6 +40,11 @@ sign-in (Anthropic 53692, OpenAI 1455, Radius 1456, OpenRouter on a port of
 its own) also takes the redirect URL pasted back, and Copilot, xAI, Kimi and
 Meta sign in by device code.
 
+`harness.providers` declares the same providers as save-back. Two carry the
+`signIn` a client outside a box runs (ADR 26-12-15-359 §1): `anthropic`
+(`pkce-paste`, with pi's own scopes) and `xai` (`device-code`, with pi's
+client and scopes).
+
 - **Credentials live in `~/.pi/agent/auth.json`**, one entry per provider:
   `{type: api_key, key, env?}` or `{type: oauth, access, refresh, expires, …}`.
   pi leaves a valid file as it is, through a run and through a 401.

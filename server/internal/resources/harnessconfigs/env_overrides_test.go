@@ -200,6 +200,30 @@ func TestAnEnvironmentOverrideRefusesRuntimeAndCredentialVariables(t *testing.T)
 	}
 }
 
+// A bundle that declares a credential's variable only in harness.providers,
+// as omp's, opencode's and pi's will once save-back is removed, has that
+// variable refused as a plain value and held back at delivery, numbered
+// accounts too.
+func TestAProviderOnlyVariableIsACredential(t *testing.T) {
+	ctx := context.Background()
+	svc, _, config := seededEnvClaude(t)
+	config.Providers = []harness.Provider{{ID: "openai", EnvName: "OPENCODE_OPENAI_CREDENTIAL", Types: []string{"token"}, MultipleAccounts: true}}
+	if err := svc.store.UpdateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"OPENCODE_OPENAI_CREDENTIAL", "OPENCODE_OPENAI_CREDENTIAL_2"} {
+		_, err := svc.UpdateHarnessConfig(ctx, config.ProjectID, config.ID, setEnvOverrides(config, map[string]string{name: "sk-plain"}))
+		var status apperrors.StatusError
+		if !errors.As(err, &status) || status.Status != http.StatusBadRequest || !strings.Contains(err.Error(), "bind a secret") {
+			t.Fatalf("update %s = %v, want a 400 saying to bind a secret", name, err)
+		}
+	}
+	config.EnvOverrides = map[string]string{"OPENCODE_OPENAI_CREDENTIAL_3": "sk-stored", "MY_FLAG": "1"}
+	if got := config.EffectiveEnv(); got["OPENCODE_OPENAI_CREDENTIAL_3"] != "" || got["MY_FLAG"] != "1" {
+		t.Fatalf("effective env = %v, want the stored credential value held back", got)
+	}
+}
+
 // A value the person set before the bundle declared its name a credential is
 // kept on the config but never delivered: the box gets the bundle's
 // credential binding there, never a plain value (ADR 26-12-15-359 §4).

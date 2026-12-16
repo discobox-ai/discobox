@@ -19,6 +19,12 @@
   ADR's Consequences, a `!` commit). `configured` on the harness config was
   removed with configure, and the first draft claimed only configure's own
   routes broke.
+- Removing an optional field from a response schema under
+  `additionalProperties: false` breaks a client generated after it against
+  every server that still sends it: ogen refuses an unexpected field, and the
+  CLI explains only a newer server's. Keep the property, `deprecated` and
+  free-form, until no supported server sends it. Save-back's `signIn` was
+  first removed outright, which broke `harness ls` against v0.21.0-rc servers.
 - A test that drives a streaming handler without a server (a recorder over
   `io.Pipe`, as under `testing/synctest`) gives back what the server did: the
   recorder hands bytes to the reader on `Flush`, and when the handler returns

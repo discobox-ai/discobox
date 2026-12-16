@@ -37,6 +37,67 @@
         ]
       }
     ],
+    "providers": [
+      {
+        "id": "openai-key",
+        "envName": "OPENAI_API_KEY",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "api.openai.com"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "openai",
+        "envName": "CODEX_OAUTH_TOKEN",
+        "types": [
+          "oauth"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "chatgpt.com"
+            ]
+          }
+        ],
+        "signIn": {
+          "account": "ChatGPT",
+          "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
+          "tokenUrl": "https://auth.openai.com/oauth/token",
+          "encoding": "json",
+          "flow": {
+            "kind": "codex-device-code",
+            "deviceAuthorizationUrl": "https://auth.openai.com/api/accounts/deviceauth/usercode",
+            "verificationUrl": "https://auth.openai.com/codex/device",
+            "pollUrl": "https://auth.openai.com/api/accounts/deviceauth/token",
+            "redirectUri": "https://auth.openai.com/deviceauth/callback"
+          },
+          "claims": {
+            "accountId": {
+              "source": "jwt",
+              "field": "id_token",
+              "path": [
+                "https://api.openai.com/auth",
+                "chatgpt_account_id"
+              ]
+            },
+            "subscriptionType": {
+              "source": "jwt",
+              "field": "id_token",
+              "path": [
+                "https://api.openai.com/auth",
+                "chatgpt_plan_type"
+              ]
+            }
+          }
+        }
+      }
+    ],
     "saveBack": {
       "version": 1,
       "watch": [
@@ -76,18 +137,6 @@
           "oauth": {
             "tokenUrl": "https://auth.openai.com/oauth/token",
             "clientId": "app_EMoamEEZ73f0CkXaXp7hrann"
-          },
-          "signIn": {
-            "account": "ChatGPT",
-            "clientId": "app_EMoamEEZ73f0CkXaXp7hrann",
-            "tokenUrl": "https://auth.openai.com/oauth/token",
-            "flow": {
-              "kind": "codex-device-code",
-              "deviceAuthorizationUrl": "https://auth.openai.com/api/accounts/deviceauth/usercode",
-              "verificationUrl": "https://auth.openai.com/codex/device",
-              "pollUrl": "https://auth.openai.com/api/accounts/deviceauth/token",
-              "redirectUri": "https://auth.openai.com/deviceauth/callback"
-            }
           },
           "routes": [
             {

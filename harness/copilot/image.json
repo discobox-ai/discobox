@@ -46,6 +46,59 @@
         ]
       }
     ],
+    "providers": [
+      {
+        "id": "github",
+        "envName": "COPILOT_GITHUB_TOKEN",
+        "types": [
+          "token"
+        ],
+        "routes": [
+          {
+            "hosts": [
+              "*.githubcopilot.com",
+              "githubcopilot.com"
+            ],
+            "paths": [
+              "/agents/swe/internal/memory/**",
+              "/chat/completions/**",
+              "/embeddings/**",
+              "/mcp/readonly/**",
+              "/models/**",
+              "/responses/**",
+              "/telemetry/**",
+              "/v1/messages/**"
+            ]
+          },
+          {
+            "hosts": [
+              "*.api.github.com",
+              "api.github.com"
+            ],
+            "paths": [
+              "/copilot_internal/**",
+              "/repos/github/copilot-cli/releases/**"
+            ]
+          }
+        ],
+        "signIn": {
+          "account": "GitHub",
+          "clientId": "Ov23ctDVkRmgkPke0Mmm",
+          "tokenUrl": "https://github.com/login/oauth/access_token",
+          "encoding": "form",
+          "scopes": [
+            "read:user",
+            "read:org",
+            "repo",
+            "gist"
+          ],
+          "flow": {
+            "kind": "device-code",
+            "deviceAuthorizationUrl": "https://github.com/login/device/code"
+          }
+        }
+      }
+    ],
     "saveBack": {
       "version": 1,
       "watch": [
@@ -67,21 +120,6 @@
           "types": [
             "token"
           ],
-          "signIn": {
-            "account": "GitHub",
-            "clientId": "Ov23ctDVkRmgkPke0Mmm",
-            "tokenUrl": "https://github.com/login/oauth/access_token",
-            "scopes": [
-              "read:user",
-              "read:org",
-              "repo",
-              "gist"
-            ],
-            "flow": {
-              "kind": "device-code",
-              "deviceAuthorizationUrl": "https://github.com/login/device/code"
-            }
-          },
           "routes": [
             {
               "hosts": [

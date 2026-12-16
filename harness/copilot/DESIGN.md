@@ -38,6 +38,11 @@ that port is taken on the user's machine. Its token is an OAuth App `gho_`
 token with `repo` scope among others; a fine-grained PAT with only "Copilot
 Requests" is the least-privilege alternative.
 
+`harness.providers` declares `github` with the `signIn` a client outside a
+box runs (ADR 26-12-15-359 §1): GitHub's `device-code` flow with Copilot's
+OAuth App client and scopes. GitHub's device grant issues no refresh token,
+so the entry is `token`-typed and declares no renewal.
+
 - **Storage is `~/.copilot/config.json`**, Copilot's own state file (JSON
   under `//` comment lines): `authTokens["<host>:<login>"].token`, for the
   account `lastLoggedInUser` names. A sandbox has no keychain, and Copilot

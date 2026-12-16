@@ -61,3 +61,17 @@ These apply to every harness; a harness's own pitfalls are in its
   the digest it recorded), and a change to it must keep that rule.
   Claude Code also needs `scopes` beside a file-read token, or it answers
   "Not logged in".
+
+- A manifest field a server snapshots that holds routes (`harnesscapture.Route`,
+  as `secrets`, `saveBack.providers` and `providers` do) needs its column in
+  `routeTables` (`server/internal/database/upgrade_routes.go`), with where in
+  it the routes sit, typeRoutes included. Otherwise the next route upgrade
+  converts its siblings and not it, and `providers` must agree with save-back
+  on routes. `providers` was first added without one.
+- Every place a manifest declares a credential's variable (`secrets`,
+  `saveBack.providers`, `providers`) feeds `HarnessConfig.CredentialVariable`.
+  Otherwise a person's plain value at that variable is accepted and delivered
+  past the proxy. `secrets` and `providers` are also refused at a runtime
+  variable (`RefuseRuntimeEnvVar`) at registration; save-back's list is not,
+  and agrees with `providers` whenever both are declared. `providers` first
+  did neither.
