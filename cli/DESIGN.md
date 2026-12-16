@@ -1207,9 +1207,13 @@ appears on a command line another local user can read.
 
 Advanced configuration and low-level resource commands are grouped beneath the
 visible `discobox admin` command (`internal/cli/admin.go`): `project`, `box`,
-`terminal`, `exec`, `service`, `provider`, `pool`, `job`, `harness`, `skills`,
+`terminal`, `exec`, `service`, `provider`, `job`, `harness`, `skills`,
 `hooks`, `server`, `remote`, `peer`, `gateway`, `ssh-key`, `ssh-config`,
-`ssh-proxy` and `uninstall` are not root commands.
+`ssh-proxy` and `uninstall` are not root commands. `pool` is both
+([ADR 26-12-15-029](../docs/adr/26-12-15-029-pools-get-a-console-page-and-the-top-level-lists-them.md)):
+the root's `pool` (`pools`) only lists, bare or as `ls`, so somebody can find
+the pool to pass to `run --pool`; making and changing a pool is
+`admin pool`'s.
 
 `admin gateway` manages the project's gateways (ADR 26-10-16-470 §6): `set`
 is the API's `PUT`, so it replaces a gateway whole from its flags, which take

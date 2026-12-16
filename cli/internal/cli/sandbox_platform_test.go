@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -188,5 +189,41 @@ func TestPoolListFromADiscoboxListsWithoutTheDefault(t *testing.T) {
 	}
 	if got := strings.Fields(out.String()); !slices.Equal(got, []string{"pool_default", "pool_win"}) {
 		t.Fatalf("pool ls = %q, want both pools", out.String())
+	}
+}
+
+// The top level's pool lists what `admin pool ls` lists, bare, as its plural
+// and as `ls`, and makes nothing: creating a pool stays under `admin pool`
+// (ADR 26-12-15-029 §§1-2).
+func TestRootPoolOnlyListsThePools(t *testing.T) {
+	setHome(t, t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var posted map[string]any
+	server := placementServer(t, &posted, false)
+
+	for _, args := range [][]string{{"pool", "-q"}, {"pools", "-q"}, {"pool", "ls", "-q"}, {"admin", "pool", "ls", "-q"}} {
+		cmd := NewRootCommand()
+		var out, errOut bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1"}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%q: %v\n%s", args, err, errOut.String())
+		}
+		if got := strings.Fields(out.String()); !slices.Equal(got, []string{"pool_default", "pool_win"}) {
+			t.Fatalf("%q = %q, want both pools", args, out.String())
+		}
+	}
+	for _, args := range [][]string{{"pool", "create", "gpu"}, {"pool", "rm", "pool_win"}} {
+		cmd := NewRootCommand()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1"}, args...))
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unknown command") {
+			t.Fatalf("%q: err = %v, want an unknown command", args, err)
+		}
+	}
+	if posted != nil {
+		t.Fatalf("the top level's pool wrote: %v", posted)
 	}
 }
