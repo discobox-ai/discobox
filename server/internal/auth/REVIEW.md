@@ -62,3 +62,8 @@
   role must check its exact ID and recorded creator. A prefix can resolve to a
   different row on a replica. Never admit workloads to operator
   trust-management routes or to routes for secrets and delegation.
+- Every role, `project_view` included, reads a discobox's `errorMessage`, and
+  the event stream's `powerOperation.message`, unredacted. Keep environment
+  values, credentials in URLs, and new command output out of pool and provider
+  error text, or redact it for whoever may not read the value (`redactSandbox`
+  for a discobox's, `HarnessConfigFor` for a harness's).
