@@ -76,6 +76,22 @@ func TryAcquire(path string) (*Lock, error) {
 	return &Lock{file: file, recorded: ownedRegularFile(file) && writeHolder(file)}, nil
 }
 
+// Acquire takes the lock at path, waiting for whoever holds it, and creating
+// the file if it does not exist. It records no Holder: it is for a lock held
+// for a moment, where nobody is told whom they wait for. The directory must
+// already exist.
+func Acquire(path string) (*Lock, error) {
+	file, err := openLockFile(path, os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		return nil, fmt.Errorf("open lock file: %w", err)
+	}
+	if err := lockFileWait(file); err != nil {
+		_ = file.Close()
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return &Lock{file: file}, nil
+}
+
 // writeHolder records this process in file. Best effort: the record only feeds
 // a waiter's message, so failing to write it must not fail an otherwise good
 // lock.

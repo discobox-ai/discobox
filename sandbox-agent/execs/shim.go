@@ -967,5 +967,6 @@ func (r *shimRuntime) writeStatus() error {
 }
 
 func (r *shimRuntime) writeStatusValue(status Exec) error {
+	defer lockRuntime(r.cfg.RuntimePath)()
 	return writeRuntime(r.cfg.RuntimePath, status)
 }

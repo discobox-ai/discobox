@@ -557,13 +557,22 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   a lost terminal over the run still going.
 - **Write a runtime file only through `writeRuntime`/`writeRuntimeIfChanged`,
   and read it only through `readRuntime`/`readRuntimeFile`, never
-  `os.ReadFile`.** The shim and the agent write it without a common lock;
+  `os.ReadFile`.** Readers take no lock, so
   anything that writes it in place (`os.WriteFile`, `O_TRUNC`) can leave it
   torn, and a torn file silently loses the shim's exit (#203). On Windows a
   plain read racing the replace can fail for an instant too, which loses the
   exit the same way; `readRuntimeFile` waits it out. Anything staged in the
   runtime directory must not end in `.json`, or the watcher takes it for an
   exec.
+- **Every writer of a runtime record holds `lockRuntime` for its write, and
+  across its read when it writes back what it read, in whichever process.** A
+  write that follows a call to the run's process (a shim's answer to a start)
+  re-reads under the lock and leaves an ended record alone
+  (`writeStartAnswer`). The agent takes the lock through `lockRecord`;
+  the shim and the rex launcher take it themselves. An in-process mutex alone
+  let an agent's observation write a run back over the exit its launcher had
+  just recorded, which then read `lost`. The lock file is never removed, and
+  ends in neither `.json` nor `.lock` (the supervisor's units).
 - **Two stops of one systemd unit are one job; only one of them may listen
   for it.** systemd merges a stop into the one already queued and answers
   with that job's path, and go-systemd keeps a single listener per path, so

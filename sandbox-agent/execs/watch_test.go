@@ -413,9 +413,10 @@ func TestRuntimeFileIgnoresLiveShimFields(t *testing.T) {
 	}
 }
 
-// The shim and the agent write the same runtime file with no lock in common:
-// the shim its exit, the agent "running" from Start or a refresh. A write in
-// place lets a reader catch the file truncated, and two of them racing leave
+// The shim and the agent write the same runtime file: the shim its exit, the
+// agent "running" from Start or a refresh. Readers take no lock, so a write in
+// place lets one catch the file truncated, and two of them racing without the
+// writers' lock leave
 // one record followed by the tail of the other — a file nothing can parse, so
 // the watcher drops the shim's exit and the exec reads running (#203). Every
 // read, whatever the ordering, must find one whole record.

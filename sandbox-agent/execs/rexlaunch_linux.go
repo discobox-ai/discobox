@@ -368,6 +368,9 @@ func (l *rexLauncher) recordExit(end Exec) {
 	_ = l.conn.SetReadDeadline(time.Now().Add(launchRecordWait))
 	_, _ = io.Copy(io.Discard, l.conn)
 	_ = l.conn.Close()
+	// Held across the read and the write: an agent's observation of the run
+	// still going must not land after this and write it back.
+	defer lockRuntime(l.spec.RuntimePath)()
 	current, err := readRuntime(l.spec.RuntimePath)
 	if err != nil {
 		slog.Error("read the exec's runtime record", "execID", l.spec.ExecID, "error", err)
