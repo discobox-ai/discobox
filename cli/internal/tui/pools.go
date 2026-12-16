@@ -687,6 +687,11 @@ func (m *Model) confirmResizePool(server string, pool Pool, update PoolUpdate) t
 		{label: "pool", value: pool.Name, tone: toneAccent},
 	}}
 	what.lines = []line{{text: "its machine may be replaced to take the new size, which stops the boxes on it", tone: toneAlert}}
+	// The card asks about the size alone, so it says what happens to a
+	// rename typed with it: saved whatever the answer, Esc included.
+	if update.Name != nil {
+		what.lines = append(what.lines, line{text: "the new name " + strconv.Quote(*update.Name) + " is saved either way"})
+	}
 	d := confirmDialog("Resize pool", "", func(string) tea.Cmd {
 		return m.savePool(server, pool, update)
 	})

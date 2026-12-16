@@ -545,8 +545,7 @@ func TestPoolsPageEditsAPoolWithSizes(t *testing.T) {
 	}
 	send(t, m, keyPress("e"))
 	m.dialog.form.set("memory", "")
-	send(t, m, keyPress("enter"))
-	drain(t, m, m.dialog.action("yes"), 0)
+	send(t, m, keyPress("enter"), keyPress("y"))
 	u := ds.poolUpdates
 	if len(u) != 1 || u[0].MemoryBytes == nil || *u[0].MemoryBytes != 0 || u[0].CPUVCPUs != nil {
 		t.Fatalf("updates = %+v, want memory cleared to the provider's default alone", u)
@@ -561,10 +560,29 @@ func TestPoolsPageNoToResizeStillRenames(t *testing.T) {
 	send(t, m, keyPress("e"))
 	m.dialog.form.set("name", "home")
 	m.dialog.form.set("memory", "16g")
-	send(t, m, keyPress("enter"), keyPress("n"))
+	send(t, m, keyPress("enter"))
+	if !strings.Contains(plainFrame(m), `the new name "home" is saved either way`) {
+		t.Fatalf("the card should say the rename is saved whatever the answer:\n%s", plainFrame(m))
+	}
+	send(t, m, keyPress("n"))
 	u := ds.poolUpdates
 	if len(u) != 1 || u[0].Name == nil || *u[0].Name != "home" || u[0].MemoryBytes != nil {
 		t.Fatalf("updates = %+v, want the rename alone", u)
+	}
+}
+
+// Esc on the resize question is the question's default, No: the resize goes
+// and the rename typed with it is saved, as the card says.
+func TestPoolsPageEscOnResizeStillRenames(t *testing.T) {
+	t.Parallel()
+	m, ds := poolsFixture(t)
+	send(t, m, keyPress("e"))
+	m.dialog.form.set("name", "home")
+	m.dialog.form.set("memory", "16g")
+	send(t, m, keyPress("enter"), keyPress("esc"))
+	u := ds.poolUpdates
+	if len(u) != 1 || u[0].Name == nil || *u[0].Name != "home" || u[0].MemoryBytes != nil {
+		t.Fatalf("updates = %+v, want the rename alone after Esc", u)
 	}
 }
 
