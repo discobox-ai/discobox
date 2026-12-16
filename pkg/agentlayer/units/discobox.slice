@@ -10,9 +10,16 @@
 # share of this. In a container box the protection holds against the box's
 # own workload, not against the pool's memory, since the container's own
 # group has none.
+#
+# journald runs in it, so like journald it is not stopped at shutdown or on
+# an isolate: a slice's default dependencies would stop it, and with it
+# journald, early in a poweroff, losing the rest of the shutdown's log.
 [Unit]
 Description=Discobox sandbox agent
 Documentation=https://github.com/discobox-ai/discobox
+DefaultDependencies=no
+Before=slices.target
+IgnoreOnIsolate=yes
 
 [Slice]
 MemoryMin=256M

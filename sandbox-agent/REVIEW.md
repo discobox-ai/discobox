@@ -1470,9 +1470,15 @@ user waits on every single start.
   terminals, `discobox-terminals.slice`; anything else names no slice.** A
   unit that names another slice is outside the cap, and one of a person's
   runs (an exec unit or a run scope) never does (§6).
-- **Of the units and drop-ins discobox ships, only the agent's sets
-  `OOMScoreAdjust` below 0.** What a protected unit starts inherits its
-  score, so the global out-of-memory killer would never choose it; the agent
-  takes its score off its children (`workload.Unprotect`, `workload.Start`).
+- **No unit or drop-in discobox ships sets `OOMScoreAdjust` below 0, the
+  agent's included.** What a protected unit starts inherits its score, so
+  the global out-of-memory killer would never choose it. The agent sets its
+  own -1000 (`workload.Protect`) and takes it off its children
+  (`workload.Unprotect`, `workload.Start`). A unit is placed beside whichever
+  agent the box is pinned to, and an older agent takes nothing off.
   `dbus.service` (-900) and `systemd-journald.service` (-250) keep their
   distribution units' own scores, and start no one's code.
+- **A slice that holds journald or dbus has `DefaultDependencies=no` and
+  `IgnoreOnIsolate=yes`.** A service requires its slice, so a slice stopped
+  at shutdown or on an isolate stops them early, and the rest of the
+  shutdown's log is lost.

@@ -22,5 +22,8 @@ const HoldCommand = "workload-hold"
 // RunHold is never started off Linux.
 func RunHold([]string) int { return 2 }
 
+// Protect sets nothing: only Linux has an oom_score_adj (§2).
+func Protect(*slog.Logger) {}
+
 // Unprotect has no protected agent to take a score off.
 func Unprotect(context.Context) {}
