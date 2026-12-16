@@ -890,6 +890,11 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 // variable its harness config binds it as, for the rows saved before
 // Secret.SavedEnvName. A later save takes the secret's binding limit by it
 // after the binding itself is gone.
+//
+// A secret bound under more than one variable is not recorded while it is: a
+// person added one of them, and nothing says which the save made. It runs on
+// every start, for the logins an older server saves during a rolling upgrade,
+// so a start after a person removes a binding records the variable left.
 func backfillSavedSecretEnvNames(db *gorm.DB) error {
 	migrator := db.Migrator()
 	if !migrator.HasTable(&model.HarnessConfig{}) || !migrator.HasTable(&model.Secret{}) || !migrator.HasTable(&model.SecretBinding{}) {
@@ -899,6 +904,8 @@ func backfillSavedSecretEnvNames(db *gorm.DB) error {
 	if err := db.Select("id", "configured_secret_ids").Find(&configs).Error; err != nil {
 		return err
 	}
+	// The variables each saved secret is bound as.
+	envs := map[string]map[string]bool{}
 	for _, config := range configs {
 		if len(config.ConfiguredSecretIDs) == 0 {
 			continue
@@ -910,10 +917,21 @@ func backfillSavedSecretEnvNames(db *gorm.DB) error {
 			return err
 		}
 		for _, binding := range bindings {
+			if envs[binding.SecretID] == nil {
+				envs[binding.SecretID] = map[string]bool{}
+			}
+			envs[binding.SecretID][binding.EnvName] = true
+		}
+	}
+	for secretID, names := range envs {
+		if len(names) != 1 {
+			continue
+		}
+		for name := range names {
 			// UpdateColumn: this records where the value came from and is no
 			// write of the secret, so its generation and updated_at stand.
-			if err := db.Model(&model.Secret{}).Where("id = ? AND saved_env_name = ?", binding.SecretID, "").
-				UpdateColumn("saved_env_name", binding.EnvName).Error; err != nil {
+			if err := db.Model(&model.Secret{}).Where("id = ? AND saved_env_name = ?", secretID, "").
+				UpdateColumn("saved_env_name", name).Error; err != nil {
 				return err
 			}
 		}

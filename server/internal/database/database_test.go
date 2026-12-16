@@ -1086,10 +1086,13 @@ func TestMigrateRecordsTheVariableOfSavedLogins(t *testing.T) {
 	create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"})
 	saved := &model.Secret{ID: "sec_saved", ProjectID: "project-1", Name: "saved", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"a"}`)}
 	byHand := &model.Secret{ID: "sec_byhand", ProjectID: "project-1", Name: "mine", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"b"}`)}
+	// A saved login a person also bound under a variable of their own.
+	twice := &model.Secret{ID: "sec_twice", ProjectID: "project-1", Name: "twice", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"c"}`)}
 	create(saved)
 	create(byHand)
-	create(&model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", Bundle: "img:1", ConfiguredSecretIDs: []string{saved.ID}})
-	for env, secretID := range map[string]string{"SAVED_TOKEN": saved.ID, "MINE": byHand.ID} {
+	create(twice)
+	create(&model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", Bundle: "img:1", ConfiguredSecretIDs: []string{saved.ID, twice.ID}})
+	for env, secretID := range map[string]string{"SAVED_TOKEN": saved.ID, "MINE": byHand.ID, "TWICE_TOKEN": twice.ID, "ALSO_MINE": twice.ID} {
 		create(&model.SecretBinding{ProjectID: "project-1", SecretID: secretID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: "hc-1", Use: true, EnvName: env})
 	}
 
@@ -1100,7 +1103,7 @@ func TestMigrateRecordsTheVariableOfSavedLogins(t *testing.T) {
 		t.Fatalf("migrate: %v", err)
 	}
 
-	for id, want := range map[string]string{saved.ID: "SAVED_TOKEN", byHand.ID: ""} {
+	for id, want := range map[string]string{saved.ID: "SAVED_TOKEN", byHand.ID: "", twice.ID: ""} {
 		var secret model.Secret
 		if err := db.Write.WithContext(ctx).First(&secret, "id = ?", id).Error; err != nil {
 			t.Fatalf("read %s: %v", id, err)

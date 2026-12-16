@@ -84,6 +84,21 @@ func testMigrateFromRelease(t *testing.T, release string) {
 			"scope_key": "sbx_2", "host": "uploads.example.com", "hosts": `["uploads.example.com"]`, "uses": `["upload a file"]`, "env_name": "UPLOAD_TOKEN",
 			"created_at": now, "updated_at": now})
 	}
+	// A login a harness's configure flow saved: a secret under the default
+	// limit of the time, bound to its config, with a grant covering it where
+	// the release took one.
+	savedLogin := has("harness_configs", "configured_secret_ids") && db.Write.Migrator().HasTable("harness_config_secret_bindings")
+	if savedLogin {
+		insert("secrets", map[string]any{"id": "sec_login", "project_id": "prj_1", "name": "CLAUDE_CODE_OAUTH_TOKEN", "type": "token",
+			"host": "api.anthropic.com", "unique_key": "sec_login", "default_grant_ttl_seconds": 3600, "max_grant_ttl_seconds": 3600,
+			"created_at": now, "updated_at": now})
+		insert("harness_configs", map[string]any{"id": "hc_1", "project_id": "prj_1", "slug": "claude-code", "name": "Claude Code", //nolint:gosec // G101: a column name, not a credential.
+			"configured_secret_ids": `["sec_login"]`, "created_at": now, "updated_at": now})
+		insert("harness_config_secret_bindings", map[string]any{"id": "hcsb_login", "project_id": "prj_1", "harness_config_id": "hc_1",
+			"env_name": "CLAUDE_CODE_OAUTH_TOKEN", "secret_id": "sec_login", "created_at": now, "updated_at": now})
+		insert("secret_grants", map[string]any{"id": "sgr_login", "project_id": "prj_1", "secret_id": "sec_login", "scope": "harnessConfig",
+			"scope_key": "hc_1", "host": "api.anthropic.com", "hosts": `["api.anthropic.com"]`, "created_at": now, "updated_at": now})
+	}
 	request := func(id string, more map[string]any) {
 		row := map[string]any{"id": id, "project_id": "prj_1", "requested_by": "agent:sbx_1", "sandbox_id": "sbx_1",
 			"type": "token", "host": "npm.example.com", "hosts": `["npm.example.com"]`, "status": "pending", "created_at": now, "updated_at": now}
@@ -129,8 +144,18 @@ func testMigrateFromRelease(t *testing.T, release string) {
 	if secret.MaxBindingTTL != 7200 {
 		t.Fatalf("secret limit = %d, want 7200", secret.MaxBindingTTL)
 	}
+	if savedLogin {
+		var login model.Secret
+		if err := db.Write.First(&login, "id = ?", "sec_login").Error; err != nil {
+			t.Fatal(err)
+		}
+		if login.MaxBindingTTL != 0 || login.SavedEnvName != "CLAUDE_CODE_OAUTH_TOKEN" {
+			t.Fatalf("saved login: limit %d, variable %q, want no limit and CLAUDE_CODE_OAUTH_TOKEN", login.MaxBindingTTL, login.SavedEnvName)
+		}
+	}
+	// The harness's binding is the saved login's, checked above by its variable.
 	var bindings []model.SecretBinding
-	if err := db.Write.Find(&bindings).Error; err != nil {
+	if err := db.Write.Where("target_kind <> ?", model.SecretBindingTargetHarnessConfig).Find(&bindings).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(bindings) != 1 || bindings[0].TargetID != "sbx_1" || bindings[0].SecretID != "sec_use" || !bindings[0].Use ||
@@ -204,6 +229,55 @@ func TestMoveRetiredRequestsAfterAPartialDrop(t *testing.T) {
 	}
 	if got.Routes != routes || got.TTLSeconds != 600 || got.BindingID != "sbn_1" {
 		t.Fatalf("the second run rewrote the request: %+v", got)
+	}
+}
+
+// A database v0.20.0 made holds saved logins as bindings, with the limit under
+// its present name: the upgrade lifts the old default and records the variable
+// without any grant to convert.
+func TestMigrateSavedLoginFromAReleaseWithBindings(t *testing.T) {
+	ctx := context.Background()
+	db, err := New(Config{DSN: filepath.Join(t.TempDir(), "legacy.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	schema, err := os.ReadFile(filepath.Join("testdata", "releases", "v0.20.0.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Exec(string(schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, insert := range []struct {
+		table string
+		row   map[string]any
+	}{
+		{"users", map[string]any{"id": "usr_1", "email": "a@example.com", "provider": "local", "subject": "a"}},
+		{"projects", map[string]any{"id": "prj_1", "owner_user_id": "usr_1", "name": "default"}},
+		{"secrets", map[string]any{"id": "sec_login", "project_id": "prj_1", "name": "CLAUDE_CODE_OAUTH_TOKEN", "type": "token",
+			"max_binding_ttl_seconds": 3600, "created_at": now, "updated_at": now}},
+		{"harness_configs", map[string]any{"id": "hc_1", "project_id": "prj_1", "slug": "claude-code", "name": "Claude Code", //nolint:gosec // G101: a column name, not a credential.
+			"configured_secret_ids": `["sec_login"]`, "created_at": now, "updated_at": now}},
+		{"secret_bindings", map[string]any{"id": "bind_1", "project_id": "prj_1", "secret_id": "sec_login", "target_kind": "harnessConfig",
+			"target_id": "hc_1", "use": true, "env_name": "CLAUDE_CODE_OAUTH_TOKEN", "created_at": now, "updated_at": now}},
+	} {
+		if err := db.Write.Table(insert.table).Create(insert.row).Error; err != nil {
+			t.Fatalf("insert into %s: %v", insert.table, err)
+		}
+	}
+	for pass := range 2 {
+		if err := db.Migrate(ctx); err != nil {
+			t.Fatalf("migrate, start %d: %v", pass+1, err)
+		}
+	}
+	var login model.Secret
+	if err := db.Write.First(&login, "id = ?", "sec_login").Error; err != nil {
+		t.Fatal(err)
+	}
+	if login.MaxBindingTTL != 0 || login.SavedEnvName != "CLAUDE_CODE_OAUTH_TOKEN" {
+		t.Fatalf("saved login: limit %d, variable %q, want no limit and CLAUDE_CODE_OAUTH_TOKEN", login.MaxBindingTTL, login.SavedEnvName)
 	}
 }
 
