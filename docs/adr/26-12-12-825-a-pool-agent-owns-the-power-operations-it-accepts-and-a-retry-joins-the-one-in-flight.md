@@ -1,6 +1,6 @@
 # 26-12-12-825 — A pool agent owns the power operations it accepts, and a retry joins the one in flight
 
-- **Status**: Proposed. To be implemented with [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)
+- **Status**: Accepted. To be implemented with [26-12-12-853](26-12-12-853-a-power-operation-fails-on-silence-not-elapsed-time-and-an-unknown-outcome-is-stalled-not-failed.md)
   (#2444, merged in PR #2447) or after it, never before (§4). 853 decides a power operation's
   outcomes, succeeded, failed or stalled, and bounds each of its steps. This
   ADR lets an operation outlive the server's wait, and answers that wait
@@ -13,6 +13,7 @@
   §1's deadlines and §3's call budget bound for those calls: the caller's
   wait, no longer the operation (§5).
 - **Date**: 2026-12-12
+  Accepted by merging #2451, 2026-12-16
 - **Issue**: [#2446](https://github.com/discobox-ai/discobox/issues/2446)
 - **Owner's decisions**: where a create is accepted (§1), what an explicit
   stop behind an accepted start is answered (§3), and what bounds a step that
