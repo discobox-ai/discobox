@@ -1496,6 +1496,11 @@ type Sandbox struct {
 	StallGeneration int64      `gorm:"column:stall_generation;not null;default:0" json:"-"`
 	StalledSince    *time.Time `gorm:"column:stalled_since" json:"-"`
 	StallError      *string    `gorm:"column:stall_error;type:text" json:"-"`
+	// StallEpoch counts the landings and settles that ended a stall clock
+	// (store.ClearSandboxStall bumps it on each, stalled or not), so a stall
+	// answered to a reconcile whose copy of the row predates one is not
+	// recorded (store.RecordSandboxStall).
+	StallEpoch int64 `gorm:"column:stall_epoch;not null;default:0" json:"-"`
 	// PowerOperation is the power operation the sandbox's pool reports in
 	// flight on it, or stalled (ADR 26-12-12-853 §5), and the three
 	// PowerOperationReport columns its own report watermark, compared as the

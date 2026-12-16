@@ -119,6 +119,7 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 		if err != nil {
 			return err
 		}
+		written := make(map[string]struct{}, len(hosted))
 		for i := range hosted {
 			sandbox := &hosted[i]
 			// An archived sandbox has no container by intent, so every complete
@@ -232,6 +233,12 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				sandbox.PoolRestart = nil
 				columns = append(slices.Clip(columns), sandboxPoolRestartColumn)
 			}
+			// The batch's power operation record rides on this write, so a
+			// row the state pass writes is written once.
+			if takePowerOperation(sandbox, batch, operations) {
+				columns = append(slices.Clip(columns), sandboxPowerOperationColumns...)
+			}
+			written[sandbox.ID] = struct{}{}
 			if err := tx.Model(&model.Sandbox{}).
 				Where("id = ?", sandbox.ID).
 				Select(columns).
@@ -249,7 +256,7 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				changed = append(changed, SandboxObservation{Sandbox: *sandbox, RuntimeMissing: missing})
 			}
 		}
-		return applySandboxPowerOperations(tx, txStore, batch, hosted, operations)
+		return applySandboxPowerOperations(tx, txStore, batch, hosted, operations, written)
 	})
 	if err != nil {
 		return nil, err
@@ -277,35 +284,25 @@ func poolRestartOver(sandbox *model.Sandbox, previous string, reportedAt time.Ti
 var sandboxPowerOperationColumns = []string{"power_operation", "power_operation_report_boot", "power_operation_report_seq", "power_operation_reported_at"}
 
 // applySandboxPowerOperations records the batch's power operation records
-// (ADR 26-12-12-853 §5) on the rows the batch covers: every sandbox of the
-// pool on a complete sync, whose record is cleared when the batch omits it,
-// and on a delta the sandboxes its list names. It writes the record and its
-// own watermark and nothing else: a record is the agent's, not an
-// observation of the machine, so it changes no runtime state, settles
-// nothing, and hands nothing to the reconciler. Every covered row is stamped
-// whether or not its record changed, as every accepted report stamps the
-// runtime state's watermark, so a delayed delta cannot bring back a record a
-// later batch dropped or left as it was. An archived sandbox is skipped, as
-// the state pass skips it: only that pass's put-down clears its record.
+// (ADR 26-12-12-853 §5) on the rows the batch covers that the state pass did
+// not write (written): that pass's write carries the record of a row it
+// writes (takePowerOperation). It writes the record and its own watermark
+// and nothing else: a record is the agent's, not an observation of the
+// machine, so it changes no runtime state, settles nothing, and hands
+// nothing to the reconciler. An archived sandbox is skipped, as the state
+// pass skips it: only that pass's put-down clears its record.
 //
-// A row is written only when its record or watermark moves, and noted for
-// the event record, which reports the record's kind, outcome and message
-// alone: a change of step makes no event.
-func applySandboxPowerOperations(tx *gorm.DB, txStore *Store, batch SandboxStateReportBatch, hosted []model.Sandbox, operations map[string]*model.SandboxPowerOperation) error {
+// Each row written is noted for the event record, which reports the
+// record's kind, outcome and message alone: a change of step makes no event.
+func applySandboxPowerOperations(tx *gorm.DB, txStore *Store, batch SandboxStateReportBatch, hosted []model.Sandbox, operations map[string]*model.SandboxPowerOperation, written map[string]struct{}) error {
 	for i := range hosted {
 		sandbox := &hosted[i]
-		if sandbox.DesiredState == model.DesiredStateArchived {
+		if _, done := written[sandbox.ID]; done || sandbox.DesiredState == model.DesiredStateArchived {
 			continue
 		}
-		next, named := operations[sandbox.ID]
-		if !batch.Complete && !named {
+		if !takePowerOperation(sandbox, batch, operations) {
 			continue
 		}
-		if !acceptPowerOperationReport(sandbox, batch) {
-			continue
-		}
-		sandbox.PowerOperation = next
-		stampPowerOperationReport(sandbox, batch)
 		if err := tx.Model(&model.Sandbox{}).
 			Where("id = ?", sandbox.ID).
 			Select(sandboxPowerOperationColumns).
@@ -315,6 +312,27 @@ func applySandboxPowerOperations(tx *gorm.DB, txStore *Store, batch SandboxState
 		txStore.sandboxChanged(sandbox.ID)
 	}
 	return nil
+}
+
+// takePowerOperation sets the batch's power operation record on a sandbox
+// the batch covers, and stamps its watermark, reporting whether it did, so
+// the caller writes sandboxPowerOperationColumns: a complete sync covers
+// every sandbox of the pool, and clears the record of one it omits; a delta
+// covers the sandboxes its list names. A covered row is stamped whether or
+// not its record changed, as every accepted report stamps the runtime
+// state's watermark, so a delayed delta cannot bring back a record a later
+// batch dropped or left as it was.
+func takePowerOperation(sandbox *model.Sandbox, batch SandboxStateReportBatch, operations map[string]*model.SandboxPowerOperation) bool {
+	next, named := operations[sandbox.ID]
+	if !batch.Complete && !named {
+		return false
+	}
+	if !acceptPowerOperationReport(sandbox, batch) {
+		return false
+	}
+	sandbox.PowerOperation = next
+	stampPowerOperationReport(sandbox, batch)
+	return true
 }
 
 // acceptPowerOperationReport is acceptSandboxStateReport's rule for the power

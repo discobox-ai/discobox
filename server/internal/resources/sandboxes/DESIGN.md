@@ -781,7 +781,9 @@ settles on it before its time.
   backoff, its generation unobserved (or a rebuild's unsettled) and its state
   and failure untouched, so a box that has never run is still started by the
   create that lands. `store.RecordSandboxStall` keeps the generation's first
-  stall and its latest message; a create that lands clears it.
+  stall and its latest message; a create that lands, or is settled, clears
+  it in the write that converges the generation (`updateAfterCreate`), so no
+  clock outlives it into a later rebuild of that generation.
 - **A teardown** (an archive's, a repair's) is retried as one not answered,
   with its teardown error and the stall recorded. A repair's teardown and its
   create share one clock: the teardown landing does not clear it.

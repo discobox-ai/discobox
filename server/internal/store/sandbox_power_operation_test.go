@@ -258,3 +258,54 @@ func TestASandboxStallKeepsItsFirstTime(t *testing.T) {
 		t.Fatalf("after clearing: since %v, error %v, message %v; want none", cleared.StalledSince, cleared.StallError, cleared.RuntimeMessage())
 	}
 }
+
+// A stall answered to a reconcile whose copy of the row predates another
+// reconcile's landing is not recorded: that one landed the operation, and a
+// clock recorded then would outlive its stall into a later rebuild of the
+// generation (ADR 26-12-12-853 §4). The landing is told by the epoch it
+// bumps, since a rebuild of an observed generation writes nothing else that
+// moves.
+func TestASandboxStallIsNotRecordedFromACopyALandingPredates(t *testing.T) {
+	ctx := context.Background()
+	s := powerOperationFixture(t)
+	sb := readSandbox(t, s, "sandbox-1")
+	sb.IncrementGeneration()
+	if err := s.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		sawStall bool
+	}{
+		{"a first stall", false},
+		{"a stall the copy saw", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.sawStall {
+				fresh := readSandbox(t, s, "sandbox-1")
+				if _, ok, err := s.RecordSandboxStall(ctx, fresh, fresh.Generation, "first", time.Now().Add(-time.Hour)); err != nil || !ok {
+					t.Fatalf("the stall = %v, %v; want it recorded", ok, err)
+				}
+			}
+			loser := readSandbox(t, s, "sandbox-1")
+			// The winner's rebuild lands on the observed generation.
+			if err := s.ClearSandboxStall(ctx, loser, loser.Generation); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok, err := s.RecordSandboxStall(ctx, loser, loser.Generation, "late", time.Now()); err != nil || ok {
+				t.Fatalf("a stall from a copy read before the landing = %v, %v; want nothing recorded", ok, err)
+			}
+			if got := readSandbox(t, s, "sandbox-1"); got.StalledSince != nil {
+				t.Fatalf("stall since %v recorded after the landing", got.StalledSince)
+			}
+			after := readSandbox(t, s, "sandbox-1")
+			if _, ok, err := s.RecordSandboxStall(ctx, after, after.Generation, "next", time.Now()); err != nil || !ok {
+				t.Fatalf("a stall from a copy read after the landing = %v, %v; want it recorded", ok, err)
+			}
+			if err := s.ClearSandboxStall(ctx, after, after.Generation); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

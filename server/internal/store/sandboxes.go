@@ -887,7 +887,7 @@ func (s *Store) RecordSandboxPoolWait(ctx context.Context, sandbox *model.Sandbo
 // teardown the pool answered stalled (model.Sandbox.StallGeneration), which
 // RecordSandboxStall alone writes and ClearSandboxStall clears: the reconcile
 // that recorded one holds a copy of the row read before it did.
-var sandboxStallColumns = []string{"stall_generation", "stalled_since", "stall_error"}
+var sandboxStallColumns = []string{"stall_generation", "stalled_since", "stall_error", "stall_epoch"}
 
 // RecordSandboxStall records that the create or teardown of generation was
 // answered stalled with message, at at, and returns since when that
@@ -899,9 +899,20 @@ var sandboxStallColumns = []string{"stall_generation", "stalled_since", "stall_e
 // newer intent superseded it, and nothing is recorded. The stall's message
 // is shown (model.Sandbox.RuntimeMessage), so the sandbox is noted for an
 // event.
+//
+// sandbox is the caller's copy of the row, read before its operation ran,
+// and nothing is recorded (ok false) once a landing or settle has ended a
+// stall clock since (stall_epoch moved, ClearSandboxStall): another
+// reconcile of the generation landed the operation, so a stall answered to
+// this one is not the generation's, and recorded, its clock would outlive
+// it: a later rebuild of the generation would find it already run out. The
+// epoch is what tells it, since a rebuild of an observed generation lands
+// writing nothing else that moves. The caller retries an unrecorded stall,
+// and a later reconcile reads the row afresh.
 func (s *Store) RecordSandboxStall(ctx context.Context, sandbox *model.Sandbox, generation int64, message string, at time.Time) (since time.Time, ok bool, err error) {
 	err = s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		current := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ? AND generation = ?", sandbox.ProjectID, sandbox.ID, generation)
+		current := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ? AND generation = ? AND stall_epoch = ?",
+			sandbox.ProjectID, sandbox.ID, generation, sandbox.StallEpoch)
 		result := current.Session(&gorm.Session{}).
 			Where("stalled_since IS NOT NULL AND stall_generation = ?", generation).
 			UpdateColumn("stall_error", message)
@@ -932,13 +943,19 @@ func (s *Store) RecordSandboxStall(ctx context.Context, sandbox *model.Sandbox, 
 	return since, ok, err
 }
 
-// ClearSandboxStall clears the stall recorded for generation, once a create
-// of it lands or the reconciler settles or converges it (ADR 26-12-12-853
-// §4). It is a no-op when none is recorded for it.
+// ClearSandboxStall ends generation's stall clock, once a create of it
+// lands or the reconciler settles or converges it (ADR 26-12-12-853 §4): it
+// clears the stall recorded for generation, if any, and bumps stall_epoch
+// whether or not one was, so a stall a racing reconcile answers after this
+// is not recorded (RecordSandboxStall).
 func (s *Store) ClearSandboxStall(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		result := tx.Model(&model.Sandbox{}).
-			Where("project_id = ? AND id = ? AND stall_generation = ? AND stalled_since IS NOT NULL", sandbox.ProjectID, sandbox.ID, generation).
+		row := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", sandbox.ProjectID, sandbox.ID)
+		if err := row.Session(&gorm.Session{}).UpdateColumn("stall_epoch", gorm.Expr("stall_epoch + 1")).Error; err != nil {
+			return err
+		}
+		result := row.Session(&gorm.Session{}).
+			Where("stall_generation = ? AND stalled_since IS NOT NULL", generation).
 			UpdateColumns(map[string]any{"stall_generation": 0, "stalled_since": nil, "stall_error": nil})
 		if result.Error == nil && result.RowsAffected != 0 {
 			txStore.sandboxChanged(sandbox.ID)
