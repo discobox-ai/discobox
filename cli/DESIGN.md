@@ -1625,6 +1625,11 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   prints one line per entry, and the line is what the group's other verbs take:
   an ID, a remote's name, a harness secret's env name, a skills entry as `rm`
   takes it, a record ID `admin audit get` takes.
+- **A bare group prints its help**, except where the group exists only to
+  list: the root's `pool` runs its listing bare, the same as `pool ls`, with
+  the same flags ([ADR 26-12-15-029](../docs/adr/26-12-15-029-pools-get-a-console-page-and-the-top-level-lists-them.md) §1). It takes no
+  argument, so a stray word, `pool create` included, is refused as an unknown
+  command rather than read as a filter (`TestRootPoolOnlyListsThePools`).
 - **Aliases are shown.** Help lists every spelling a command answers to, as
   `run`'s does (`new`, `create`, `r`, `n`). A spelling kept working but not
   taught is a hidden second registration instead (`hiddenSpelling`): `tui`
@@ -1652,7 +1657,8 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
 - **One kind of value, one type** (ADR 26-10-24-254 §2). A length of time is
   `lifetime.Flag` (`forever` only where it is allowed, `NewLapsingFlag`
   otherwise) and `--since` its words back from now; a size is
-  `byteSizeFlag` (`8g`); switching off is `--disabled[=false]`; `--harness` is
+  `byteSizeFlag` (`8g`), which the console's size fields share through
+  `bytesize.Parse`; switching off is `--disabled[=false]`; `--harness` is
   a slug, a name or an ID; a `--secret` is a name or an ID, except
   `admin provider`'s `--secret KEY=@path` (or `KEY=-`), which gives a
   provider's own credential field from a file or stdin and names no project
