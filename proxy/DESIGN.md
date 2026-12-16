@@ -568,7 +568,10 @@ flowchart LR
   once it has passed it, so a record the sweep has yet to reach is not counted
   under a start that leaves it out. The sums read by a (client, created_at)
   index on each table, so they cost what the task recorded, not what the
-  client has in retention: they run on the writer's one connection. The
+  client has in retention. A read's queries share one transaction on the
+  read pool, a WAL snapshot that takes no lock, so it never reports a count
+  without the series the writer created with it, or a purged series beside a
+  new rollup, and never holds the writer up. The
   index is built once, by AutoMigrate at the first open of a database written
   before it, over every retained row (measured at about 0.7s a million rows
   of `http_exchanges` on tmpfs; more on a slow disk). A proxy draining beside

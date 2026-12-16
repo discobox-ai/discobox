@@ -909,20 +909,37 @@ type TaskUsage struct {
 // Usage returns a client's totals and, when since is set, the sums of its
 // records at or after it. A task's range cannot reach before the oldest a
 // record can be (ConfigureRetention).
+//
+// Its reads share one transaction, so they see one state of the database: the
+// writer moves a client's rollup and creates its series in one transaction
+// (rollUp), and two separate reads could fall either side of its commit and
+// report a count without its series, or a purged series beside a new rollup.
+// The transaction is on the read pool, where it begins deferred and holds a
+// WAL snapshot: on the write pool it would begin IMMEDIATE and take the write
+// lock every proxy on the database waits for.
 func (r *Recorder) Usage(ctx context.Context, clientID string, since time.Time) (ClientUsage, error) {
 	out := ClientUsage{Models: []modelusage.ModelCounts{}}
 	if r == nil || !r.enabled {
 		return out, nil
 	}
-	db := r.db.WithContext(contextOrBackground(ctx))
+	err := r.pools.Read.WithContext(contextOrBackground(ctx)).Transaction(func(tx *gorm.DB) error {
+		return r.readUsage(tx, clientID, since, &out)
+	})
+	if err != nil {
+		return ClientUsage{Models: []modelusage.ModelCounts{}}, err
+	}
+	return out, nil
+}
+
+func (r *Recorder) readUsage(tx *gorm.DB, clientID string, since time.Time, out *ClientUsage) error {
 	var series UsageSeries
-	if err := db.Where("client_id = ?", clientID).Limit(1).Find(&series).Error; err != nil {
-		return out, err
+	if err := tx.Where("client_id = ?", clientID).Limit(1).Find(&series).Error; err != nil {
+		return err
 	}
 	out.SeriesID = series.SeriesID
 	var rollups []UsageRollup
-	if err := db.Where("client_id = ?", clientID).Order("model ASC").Find(&rollups).Error; err != nil {
-		return out, err
+	if err := tx.Where("client_id = ?", clientID).Order("model ASC").Find(&rollups).Error; err != nil {
+		return err
 	}
 	for _, rollup := range rollups {
 		if rollup.Requests == 0 {
@@ -934,15 +951,15 @@ func (r *Recorder) Usage(ctx context.Context, clientID string, since time.Time) 
 		}})
 	}
 	if !since.IsZero() {
-		task, err := r.taskUsage(db, clientID, since.UTC(), r.retainedFrom().UTC())
+		task, err := r.taskUsage(tx, clientID, since.UTC(), r.retainedFrom().UTC())
 		if err != nil {
-			return out, err
+			return err
 		}
 		out.Task = &task
 	}
 	var observations []PlanObservation
-	if err := db.Where("client_id = ?", clientID).Order("secret_id ASC").Find(&observations).Error; err != nil {
-		return out, err
+	if err := tx.Where("client_id = ?", clientID).Order("secret_id ASC").Find(&observations).Error; err != nil {
+		return err
 	}
 	for _, observation := range observations {
 		var windows []modelusage.PlanWindow
@@ -951,7 +968,7 @@ func (r *Recorder) Usage(ctx context.Context, clientID string, since time.Time) 
 		}
 		out.Plans = append(out.Plans, modelusage.Plan{SecretID: observation.SecretID, ObservedAt: observation.ObservedAt.UTC(), Windows: windows})
 	}
-	return out, nil
+	return nil
 }
 
 func (r *Recorder) taskUsage(db *gorm.DB, clientID string, since, retainedFrom time.Time) (TaskUsage, error) {
@@ -991,8 +1008,7 @@ func (r *Recorder) taskUsage(db *gorm.DB, clientID string, since, retainedFrom t
 // taskSums is the query taskUsage runs on each table that holds model
 // responses: one client's records from start on, summed by model. It reads
 // by the table's client and creation time index, so it costs what the task
-// recorded, not what the client has in retention; the write pool it runs on
-// has one connection, which the audit writer waits on meanwhile.
+// recorded, not what the client has in retention.
 func taskSums(db *gorm.DB, model any, clientID string, start time.Time) *gorm.DB {
 	return db.Model(model).
 		Select("usage_model AS model, COUNT(*) AS requests, SUM(usage_input_tokens) AS input_tokens, SUM(usage_cache_read_tokens) AS cache_read_tokens, "+

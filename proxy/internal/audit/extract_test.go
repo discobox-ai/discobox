@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -210,6 +211,33 @@ func TestRollupOutlivesTheSweepAndGoesWithAPurge(t *testing.T) {
 	again := waitForUsage(t, r, "sbx-1", time.Time{}, oneModel(1))
 	if again.SeriesID == "" || again.SeriesID == first.SeriesID {
 		t.Fatalf("series after the purge = %q, want a new one (was %q)", again.SeriesID, first.SeriesID)
+	}
+}
+
+// A read of a client's usage sees its rollup and its series together: a count
+// is never reported without the series it belongs to.
+func TestUsageNeverReportsACountWithoutItsSeries(t *testing.T) {
+	r := openUsageRecorder(t)
+	for i := range 20 {
+		clientID := fmt.Sprintf("sbx-%d", i)
+		r.SetUsageRoutes(map[string][]modelusage.Route{clientID: anthropicRoutes})
+		recordModelResponse(t, r, clientID, usageSSE, nil)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			got, err := r.Usage(context.Background(), clientID, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Models) > 0 {
+				if got.SeriesID == "" {
+					t.Fatalf("usage of %s = %+v: a count with no series", clientID, got)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("usage of %s never counted", clientID)
+			}
+		}
 	}
 }
 

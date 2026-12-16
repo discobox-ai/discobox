@@ -57,6 +57,11 @@
   never by what was read before it: a purge, or another proxy on the database,
   may have changed or removed the record since. The age sweep must never touch
   `usage_rollups` or `usage_series`; only a purge takes them.
+- Read what one transaction writes together in one transaction, on the read
+  pool (`r.pools.Read`), as `Usage` does. Why: separate statements can fall
+  either side of the writer's commit (a count reported without its series),
+  and a transaction on `r.db`, the write pool, begins IMMEDIATE and takes the
+  write lock a draining proxy beside this one waits for.
 - A record that is not one model response never takes a state `counted()`
   accepts. A WebSocket connection's own row was first marked `recorded`, so a
   route's removal took one request per connection off the rollup and the task
