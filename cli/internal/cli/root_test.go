@@ -292,6 +292,7 @@ func TestListSubcommandsUseLSWithListAlias(t *testing.T) {
 		{"admin", "terminal", "ls"},
 		{"admin", "exec", "ls"},
 		{"admin", "pool", "ls"},
+		{"pool", "ls"},
 		{"admin", "provider", "ls"},
 		{"admin", "job", "ls"},
 		{"secret", "ls"},
