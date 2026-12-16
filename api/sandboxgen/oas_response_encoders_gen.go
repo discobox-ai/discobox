@@ -30,7 +30,7 @@ func encodeAcknowledgeSandboxHarnessConfigResponse(response *HarnessConfigChange
 }
 
 func encodeAttachSandboxExecResponse(response *AttachSandboxExecSwitchingProtocols, w http.ResponseWriter, span trace.Span) error {
-	w.Header().Set("Access-Control-Expose-Headers", "Connection,Upgrade")
+	w.Header().Set("Access-Control-Expose-Headers", "Connection,Sec-Websocket-Protocol,Upgrade")
 	// Encoding response headers.
 	{
 		h := uri.NewHeaderEncoder(w.Header())
@@ -47,6 +47,21 @@ func encodeAttachSandboxExecResponse(response *AttachSandboxExecSwitchingProtoco
 				return nil
 			}); err != nil {
 				return errors.Wrap(err, "encode Connection header")
+			}
+		}
+		// Encode "Sec-WebSocket-Protocol" header.
+		{
+			cfg := uri.HeaderParameterEncodingConfig{
+				Name:    "Sec-WebSocket-Protocol",
+				Explode: false,
+			}
+			if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
+				if val, ok := response.SecWebSocketProtocol.Get(); ok {
+					return e.EncodeValue(conv.StringToString(val))
+				}
+				return nil
+			}); err != nil {
+				return errors.Wrap(err, "encode Sec-WebSocket-Protocol header")
 			}
 		}
 		// Encode "Upgrade" header.
