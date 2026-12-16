@@ -594,7 +594,7 @@ func TestManagerAttachEndedExecWithoutShim(t *testing.T) {
 		t.Fatalf("write runtime: %v", err)
 	}
 
-	err = manager.Attach(context.Background(), nil, nil, created.ID, true)
+	err = manager.Attach(context.Background(), nil, nil, created.ID, true, func() {})
 	if !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("attach ended exec err = %v, want ErrSessionGone", err)
 	}
@@ -670,7 +670,7 @@ func TestManagerReconcilesNeverStartedExecWithVanishedUnit(t *testing.T) {
 	}
 	// Lost is terminal, so an attach says the session is gone instead of dialing
 	// a socket that will never appear.
-	if err := manager.Attach(context.Background(), nil, nil, created.ID, true); !errors.Is(err, ErrSessionGone) {
+	if err := manager.Attach(context.Background(), nil, nil, created.ID, true, func() {}); !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("attach err = %v, want ErrSessionGone", err)
 	}
 }

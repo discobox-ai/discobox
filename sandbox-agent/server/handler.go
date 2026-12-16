@@ -207,8 +207,7 @@ func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID 
 	// held here rather than left to the shim's count, which ends with the
 	// exec (ADR 0108 §2).
 	release := h.autostop.Hold("attach to exec " + execID)
-	defer release()
-	if err := h.execs.Attach(r.Context(), w, r, execID, replay); err != nil {
+	if err := h.execs.Attach(r.Context(), w, r, execID, replay, release); err != nil {
 		h.writeAttachError(w, execID, err)
 	}
 }

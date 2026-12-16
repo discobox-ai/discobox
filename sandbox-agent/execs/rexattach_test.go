@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -559,5 +560,66 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 	}
 	if _, err := os.Stat(after.rexRunPath(exec.ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a deleted exec's attach state: %v", err)
+	}
+}
+
+// An attach whose client has gone lets go of the client at once, whether or not
+// its input has been released: a wait for a session ends with the attach, and a
+// write rex has been sent is waited for whatever becomes of the attach.
+func TestRexAttachEndsWhileItsInputIsWritten(t *testing.T) {
+	for name, sent := range map[string]bool{"waiting for a session": false, "sent to rex": true} {
+		t.Run(name, func(t *testing.T) {
+			writing, release := make(chan struct{}), make(chan struct{})
+			rex := &fakeRex{ready: true, writing: func(ctx context.Context) error {
+				close(writing)
+				if sent {
+					ctx = context.WithoutCancel(ctx)
+				}
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}}
+			manager, _ := newRexManager(t, rex)
+			exec := startRex(t, manager)
+			attach := manager.newRexAttach(t.Context(), exec)
+			left := make(chan struct{})
+			attach.left = func() { close(left) }
+			client, server := net.Pipe()
+			t.Cleanup(func() { _ = client.Close() })
+			served := make(chan struct{})
+			go func() {
+				defer close(served)
+				defer attach.close()
+				_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
+			}()
+			go func() { _, _ = io.Copy(io.Discard, client) }()
+			if err := frame.Write(client, frame.Input, []byte("x")); err != nil {
+				t.Fatal(err)
+			}
+			<-writing
+			for _, attacher := range attach.stream.Attachers() {
+				attacher.Close()
+			}
+			<-left
+			if current, _ := manager.Get(exec.ID); current.AttacherCount != 0 {
+				t.Errorf("%d attachers counted after the client left", current.AttacherCount)
+			}
+			if sent {
+				select {
+				case <-served:
+					t.Error("serve returned with a write still under way")
+				default:
+				}
+				close(release)
+			}
+			select {
+			case <-served:
+			case <-time.After(rexAttachCall / 2):
+				t.Fatal("the attach is over and its input still waits on rex")
+			}
+		})
 	}
 }

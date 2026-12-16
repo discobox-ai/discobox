@@ -806,3 +806,70 @@ func TestRetryEndsADirectAttachWithItsError(t *testing.T) {
 		t.Fatalf("answered frame %d, %v", next.Type, err)
 	}
 }
+
+// An attach is over once what its client sent has been applied: a frame still
+// in OnFrame, or the resume state saved after it, must not outlive Attach,
+// whose caller then releases what that work writes into.
+func TestAttachReturnsOnlyAfterTheFrameBeingApplied(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	applying, release := make(chan struct{}), make(chan struct{})
+	s := New(Options{Done: done, OnFrame: func(frame.Frame) error {
+		close(applying)
+		<-release
+		return nil
+	}})
+	conn, client := newPipe(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		_ = s.Attach(ctx, conn, AttachOptions{})
+	}()
+	if err := frame.Write(client, frame.Input, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	<-applying
+	cancel()
+	select {
+	case <-returned:
+		close(release)
+		t.Fatal("Attach returned while its client's frame was still being applied")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-returned
+}
+
+// An attach over while its client's frame is still being applied has left the
+// set and said so, which is what releases an OnFrame waiting on the attach.
+func TestAttachIsEndedBeforeItWaitsForTheFrameBeingApplied(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	applying, release := make(chan struct{}), make(chan struct{})
+	s := New(Options{Done: done, OnFrame: func(frame.Frame) error {
+		close(applying)
+		<-release
+		return nil
+	}})
+	conn, client := newPipe(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	returned := make(chan struct{})
+	attached := true
+	go func() {
+		defer close(returned)
+		_ = s.Attach(ctx, conn, AttachOptions{Ended: func() {
+			attached = s.HasAttachers()
+			close(release)
+		}})
+	}()
+	if err := frame.Write(client, frame.Input, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	<-applying
+	cancel()
+	<-returned
+	if attached {
+		t.Error("the attacher was still in the set when the attach ended")
+	}
+}

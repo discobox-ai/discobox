@@ -36,6 +36,8 @@ type fakeRex struct {
 	// program's exit, as the run's end reaching a wait in flight does.
 	awaiting func()
 	release  int
+	// writing, when set, runs in place of each write.
+	writing func(context.Context) error
 	// open opens an attach's data connection; nil has none to give.
 	open func(context.Context, rexexec.RunRef) (*rexexec.RunData, error)
 	// done is closed by a test to end the run.
@@ -140,7 +142,10 @@ func (f *fakeRex) Done(rexexec.RunRef) <-chan struct{} { return f.done }
 
 func (f *fakeRex) Touch(rexexec.RunRef) {}
 
-func (f *fakeRex) Write(_ context.Context, _ rexexec.RunRef, text string) error {
+func (f *fakeRex) Write(ctx context.Context, _ rexexec.RunRef, text string) error {
+	if f.writing != nil {
+		return f.writing(ctx)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.writeErrs) > 0 {

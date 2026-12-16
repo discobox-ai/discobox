@@ -28,7 +28,7 @@ func (b box) attachServer(t *testing.T) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		replay, _ := strconv.ParseBool(r.URL.Query().Get("replay"))
-		if err := b.manager.Attach(r.Context(), w, r, r.URL.Query().Get("id"), replay); err != nil {
+		if err := b.manager.Attach(r.Context(), w, r, r.URL.Query().Get("id"), replay, func() {}); err != nil {
 			http.Error(w, err.Error(), http.StatusConflict)
 		}
 	}))

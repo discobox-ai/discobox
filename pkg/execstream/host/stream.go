@@ -216,6 +216,12 @@ type AttachOptions struct {
 	// command that is its entire output. Registration happens first and cannot
 	// be reordered by a caller.
 	Ready func() error
+	// Ended is called once the attach is over, after the connection is closed
+	// and the attacher has left the broadcast set, and before Attach waits for
+	// the frame still in OnFrame. An OnFrame that waits on something that ends
+	// with the attach, a context say, is released here; canceling it only after
+	// Attach returns would be too late.
+	Ended func()
 }
 
 // Attach joins conn to the broadcast set and serves it until the process exits,
@@ -223,13 +229,16 @@ type AttachOptions struct {
 //
 // Attach owns conn while it serves and closes it before returning, which is
 // what releases this attach's reader and a writer blocked on a viewer that
-// stopped reading. It returns once the writer has stopped. An attach that is
-// closed (Attacher.Close) first writes what is queued for it, however long its
-// client takes, unless it is detached meanwhile or Options.Done closes. The
-// error is nil for an attach that ended normally — the frames queued for it
-// were written — and otherwise says why it did not: Ready's error, ctx's, the
-// process being gone, or the reason it was detached (ErrFellBehind,
-// ErrStalled, or the write that failed).
+// stopped reading. It returns once both have stopped, so what a client sent has
+// been applied and its resume state saved, and the caller may release what
+// OnFrame writes into. An OnFrame that blocks therefore holds Attach for as
+// long as it does, though the attacher has already left the set (see
+// AttachOptions.Ended). An attach that is closed (Attacher.Close) first writes
+// what is queued for it, however long its client takes, unless it is detached
+// meanwhile or Options.Done closes. The error is nil for an attach that ended
+// normally — the frames queued for it were written — and otherwise says why it
+// did not: Ready's error, ctx's, the process being gone, or the reason it was
+// detached (ErrFellBehind, ErrStalled, or the write that failed).
 func (s *Stream) Attach(ctx context.Context, conn execstream.Conn, opts AttachOptions) error {
 	attach := s.newAttacher(conn)
 
@@ -246,10 +255,15 @@ func (s *Stream) Attach(ctx context.Context, conn execstream.Conn, opts AttachOp
 		if err := opts.Ready(); err != nil {
 			attach.detach(err)
 			_ = attach.finish(nil)
+			s.leave(attach, opts)
 			return err
 		}
 	}
-	go s.readFrames(attach)
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		s.readFrames(attach)
+	}()
 
 	if wantReplay {
 		// Hold the repaint until the client says it is attached and reading, so
@@ -279,7 +293,19 @@ func (s *Stream) Attach(ctx context.Context, conn execstream.Conn, opts AttachOp
 	case <-ctx.Done():
 		attach.detach(ctx.Err())
 	}
-	return attach.finish(s.done)
+	err := attach.finish(s.done)
+	s.leave(attach, opts)
+	<-read
+	return err
+}
+
+// leave takes an attach that is over out of the broadcast set and tells its
+// caller so.
+func (s *Stream) leave(attach *Attacher, opts AttachOptions) {
+	s.removeAttacher(attach)
+	if opts.Ended != nil {
+		opts.Ended()
+	}
 }
 
 // repaint replays the current screen to one client that is already attached.

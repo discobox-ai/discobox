@@ -1696,6 +1696,16 @@ signer. Error output never includes exporter stderr or parse fragments.
   `AttachOptions.Ready`, which is where `HandleAttach` writes its `101`, so a
   caller cannot reorder the two. The attacher registers holding its output, so
   live frames cannot race the handshake bytes onto the wire.
+- `host.Attach` returns only after its reader has, so no frame is being applied
+  and no resume state being saved once the caller releases what they write
+  into: a rex attach closes its input logger, and its input is no longer in
+  flight. A handler can block for as long as its program does not read (a shim's
+  write to stdin, or a write rex has been sent, which outlives the attach's
+  context), so what follows the client leaving runs from `AttachOptions.Ended`,
+  which `Attach` calls before that wait, with the attacher already out of the
+  set. The shim records the access there. A rex attach cancels its context,
+  leaves the exec's attach count, records the access and the closed event, and
+  releases the box's autostop hold.
 - Terminal attach supports `?replay=true`, which repaints the current screen
   before live output so a client that connects after a program has been running
   sees its state, not just output produced from the attach onward. The repaint

@@ -164,6 +164,13 @@ type rexAttach struct {
 	size *frame.ResizePayload
 
 	logger *AsyncLogger
+
+	// leave takes the attach off the exec's count and records the access,
+	// once. left, when set, is what else the client's going releases. Both
+	// run when the client has gone, which is before serve returns when input
+	// is still being written for it.
+	leave func()
+	left  func()
 }
 
 // newRexAttach prepares an attach to an exec's current run. It is made before
@@ -175,6 +182,7 @@ func (m *Manager) newRexAttach(ctx context.Context, exec Exec) *rexAttach {
 		joined: make(chan struct{}), repaint: make(chan struct{}, 1), up: make(chan struct{}),
 		forget: func() {},
 	}
+	a.leave = sync.OnceFunc(a.uncount)
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	if exec.Status == StatusStarting {
 		a.launched, a.forget = m.rex.AwaitData(a.unit)
@@ -207,6 +215,10 @@ func (a *rexAttach) close() {
 	if a.logger != nil {
 		a.logger.Close()
 	}
+	a.leave()
+}
+
+func (a *rexAttach) uncount() {
 	a.m.recordsMu.Lock()
 	if a.m.rexAttached[a.id]--; a.m.rexAttached[a.id] <= 0 {
 		delete(a.m.rexAttached, a.id)
@@ -224,8 +236,18 @@ func (a *rexAttach) serve(conn execstream.Conn, replay bool) error {
 	err := a.stream.Attach(a.ctx, conn, host.AttachOptions{
 		Replay: replay,
 		Ready:  func() error { close(a.joined); return nil },
+		// The client has gone. Input still waiting for a start or a session
+		// gives up; a write rex has been sent is waited for whatever its
+		// context (rexexec.Runtime.Write), so what the client's going
+		// releases cannot wait for serve to return.
+		Ended: func() {
+			a.cancel()
+			a.leave()
+			if a.left != nil {
+				a.left()
+			}
+		},
 	})
-	a.cancel()
 	wg.Wait()
 	// A viewer the stream detached for not keeping up is the one ending worth
 	// a line, as a shim's is.
