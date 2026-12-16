@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"net/http"
+	"strings"
 )
 
 // Redactor keeps values out of what a client's audit trail records: the raw
@@ -17,7 +18,7 @@ type Redactor interface {
 }
 
 // redactedBytes is what a pattern is spooled as.
-var redactedBytes = []byte("[REDACTED]")
+var redactedBytes = []byte(redactedValue)
 
 // SetRedactor installs what each client's trail is kept clean of. A nil
 // answer for a client is nothing to keep out. It applies to rows recorded,
@@ -59,6 +60,34 @@ func redactHTTP(event HTTPEvent, redactor Redactor) HTTPEvent {
 	event.Tunnel.ALPN = redactor.Redact(event.Tunnel.ALPN)
 	event.Tunnel.Error = redactor.Redact(event.Tunnel.Error)
 	return event
+}
+
+// redactedValue is what a row keeps of a header value it never keeps.
+const redactedValue = "[REDACTED]"
+
+// redactHeaderNames is headers with every value of a sensitive header
+// (isSensitiveHeader), and of each header named in extra, replaced by one
+// redactedValue: the headers whose values no row keeps, whatever they hold.
+// headers is never changed.
+func redactHeaderNames(headers http.Header, extra []string) http.Header {
+	if headers == nil {
+		return nil
+	}
+	extraRedacted := make(map[string]struct{}, len(extra))
+	for _, header := range extra {
+		if header = strings.TrimSpace(header); header != "" {
+			extraRedacted[normalizeHeaderKey(header)] = struct{}{}
+		}
+	}
+	out := make(http.Header, len(headers))
+	for key, values := range headers {
+		if isSensitiveHeader(key) || isExtraRedactedHeader(key, extraRedacted) {
+			out[key] = []string{redactedValue}
+			continue
+		}
+		out[key] = append([]string(nil), values...)
+	}
+	return out
 }
 
 func redactHeaders(headers http.Header, redactor Redactor) http.Header {

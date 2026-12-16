@@ -89,6 +89,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	}
 	recorder.ConfigureStreamSpool(cfg.Recording.StreamDir, cfg.Recording.StreamQueueSize)
 	recorder.ConfigureBodySpool(cfg.Recording.BodyDir)
+	recorder.ConfigureHeaderLimit(cfg.Recording.MaxHeaderBytes)
 	recorder.ConfigureUnaudited(cfg.Recording.UnauditedClients)
 	recorder.ConfigureRetention(cfg.Recording.Retention)
 	recorder.ConfigureSpoolBudget(audit.SpoolBudget{

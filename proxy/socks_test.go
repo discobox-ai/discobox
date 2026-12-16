@@ -20,7 +20,8 @@ import (
 // tell the rule's refusal from the failed lookup.
 func TestSOCKSRuleRefusesAHostNotWrittenInASCII(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "audit.db")
-	recorder, err := audit.Open(context.Background(), dsn, 8, true)
+	// Room for the five connects: a client alone holds half the queue.
+	recorder, err := audit.Open(context.Background(), dsn, 16, true)
 	if err != nil {
 		t.Fatal(err)
 	}

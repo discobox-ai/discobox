@@ -39,6 +39,23 @@
 - The proxied request path must never synchronously wait on SQLite audit writes.
   New audit data must go through the bounded async recorder or an equivalent
   non-blocking spool.
+- A client's HTTP or SOCKS event goes on the shared queue only through
+  `enqueue`, which holds one of the client's budgeted slots for it, and a
+  client-chosen size it carries (headers, today) is bounded before it is
+  queued: a request that would still go out is refused, and only a request
+  that went nowhere, or a response, is cut. Why: on one unbudgeted queue, one
+  sandbox's flood of cheap refused requests dropped every other sandbox's
+  rows, and its large headers grew each row and queued event without bound
+  (#2567).
+- A limit on what the audit keeps of what the sandbox sends never lets the
+  sandbox choose what goes unrecorded while the request still goes out: a
+  request past it is refused, not recorded in part. Why: cutting a sent
+  request's headers to the smallest let padding keep the one header the
+  sandbox wanted hidden out of the row (#2567).
+- A size limit on recorded headers is measured after every redaction the row
+  applies. Why: measured on raw values, a long credential header, which the
+  row keeps as `[REDACTED]`, was the first left out, and the row lost that it
+  was sent at all.
 - Audit rows and their spool files must stay reclaimable together. A new spool
   kind must be swept by `Recorder.Sweep`, and anything that holds one open past
   the retention window must be tracked open so the sweep skips it.

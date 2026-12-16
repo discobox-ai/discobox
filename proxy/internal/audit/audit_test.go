@@ -584,3 +584,32 @@ func TestRecorderKeepsNothingOfAnUnauditedClient(t *testing.T) {
 		t.Fatalf("Drops(\"\") = %+v, want an unaudited client's traffic not counted as dropped", got)
 	}
 }
+
+// One sandbox flooding the HTTP and SOCKS queue loses its own rows, never
+// another sandbox's: each client has a budget in the shared queue, as each
+// has for DNS.
+func TestRecorderBoundsEachSandboxsHTTPAndSOCKS(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "audit.db")
+	recorder, err := Open(context.Background(), dsn, 64, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold the writer off the database so the flood fills the queue instead
+	// of draining as it arrives; released well inside the busy timeout.
+	release := holdWriteLock(t, dsn)
+	for i := range 2000 {
+		recorder.RecordHTTP(HTTPEvent{ClientID: "flooder", Method: http.MethodGet, URL: fmt.Sprintf("https://denied.example/%d", i), Host: "denied.example", Blocked: true})
+	}
+	recorder.RecordHTTP(HTTPEvent{ClientID: "neighbor", Method: http.MethodGet, URL: "https://api.example.com/", Host: "api.example.com"})
+	recorder.RecordSOCKS(SOCKSEvent{ClientID: "neighbor", Destination: "db.example.com", Port: 5432, Allowed: true})
+	release()
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorder.Drops("flooder").Dropped; got == 0 {
+		t.Fatal("the flooder lost none of 2000 events to a 64-event queue")
+	}
+	if got := recorder.Drops("neighbor"); got != (Drops{}) {
+		t.Fatalf("Drops(neighbor) = %+v, want none: another sandbox's flood dropped its rows", got)
+	}
+}
