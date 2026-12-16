@@ -521,7 +521,7 @@ flowchart TB
   sys --> execs["exec units, rex run scopes"]
   sys --> other["Docker's containers, nix builds, feature services"]
   sys --> contained["discobox-provision-PID.scope, discobox-once-PID.scope"]
-  agent --> a["discobox-sandbox-agent.service<br/>OOMScoreAdjust=-1000, MemoryMin=192M"]
+  agent --> a["discobox-sandbox-agent.service<br/>oom_score_adj -1000, MemoryMin=192M"]
   agent --> bus["dbus.service, systemd-journald.service<br/>MemoryMin=32M each"]
   agent --> term["discobox-terminals.slice<br/>MemoryMax = reserve / 2"]
   term --> rex["discobox-rex.service"]
@@ -549,14 +549,23 @@ flowchart TB
   container's group has no protection on the pool.
 - **Only an agent in its own slice acts.** An agent whose group is not
   `discobox.slice/discobox-sandbox-agent.service` (a unit placed before this,
-  not yet reloaded and restarted; a test) sets no cap, contains nothing and
-  unprotects nothing: the cap would cover the agent itself.
+  not yet reloaded and restarted; a test) sets no cap, contains nothing,
+  protects nothing and unprotects nothing: the cap would cover the agent
+  itself.
+- **The agent protects itself, not its unit.** `workload.Protect` sets the
+  agent's own `oom_score_adj` to -1000 as it starts, before it forks
+  anything. The pool places the units beside whichever agent the box is
+  pinned to, so a unit's `OOMScoreAdjust=-1000` would reach an agent from
+  before, which takes it off none of its children: provisioning, git and
+  the files helper would run at -1000, and a global kill would choose
+  another box's processes instead.
 - **The units.** `pkg/agentlayer/units` holds `discobox.slice`,
-  `discobox-terminals.slice`, the agent's `Slice=` and `OOMScoreAdjust=-1000`,
-  and an `agent-slice.conf` drop-in that moves `dbus.service` and
+  `discobox-terminals.slice`, the agent's `Slice=`, and an `agent-slice.conf` drop-in that moves `dbus.service` and
   `systemd-journald.service`. A running box placed new units moves those two
   only when they next start, normally its next boot. The rex feature's unit
-  names `discobox-terminals.slice`. The proxy bridges stay in the workload:
+  names `discobox-terminals.slice`. `discobox.slice` has journald's own
+  `DefaultDependencies=no` and `IgnoreOnIsolate=yes`: a slice's default
+  dependencies stop it at shutdown, and journald in it, early. The proxy bridges stay in the workload:
   they carry the box's egress, not the agent's answer to its pool.
 - **What the agent starts that runs the box's code goes back in the
   workload.** A feature's provisioning command and a run-once command

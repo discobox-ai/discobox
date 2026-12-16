@@ -10,9 +10,10 @@
 //     dbus and journald, and discobox-terminals.slice, nested in it, for what
 //     serves the box's terminals (rex-server) under one limit of its own
 //     (§§2, 6). The units say so; this package sets the limits at runtime.
-//   - What the agent starts that runs the box's code is put back in the
-//     workload, in a scope of its own (Start), and every child of the agent
-//     has the agent's oom_score_adj of -1000 taken off it (Unprotect).
+//   - The agent sets its own oom_score_adj to -1000 as it starts (Protect).
+//     What it starts that runs the box's code is put back in the workload,
+//     in a scope of its own (Start), and every child of the agent has the
+//     agent's -1000 taken off it (Unprotect).
 //
 // Each is done only by an agent running in its own slice: anywhere else (a
 // test, an agent whose unit is from before) the children are where they would

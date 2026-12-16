@@ -199,6 +199,26 @@ func RunHold(args []string) int {
 	return 127
 }
 
+// Protect makes the agent never a global out-of-memory kill's choice (§2):
+// it sets its own oom_score_adj to -1000, which only root may. It is the
+// agent's to set, not its unit's, because the pool places the units beside
+// whichever agent the box is pinned to, and an agent from before, which does
+// not Unprotect its children, would pass a unit's -1000 to all of them. Call
+// it first, before Apply: every child forked after it inherits the score,
+// and Unprotect and Start take it off them. Only an agent in its own slice
+// protects itself.
+func Protect(logger *slog.Logger) {
+	if _, ok := ownAgentGroup(); !ok {
+		return
+	}
+	if err := os.WriteFile(filepath.Join(procRoot, "self", "oom_score_adj"), []byte(strconv.Itoa(protectedScore)), 0); err != nil {
+		logger.Warn("the sandbox agent could not protect itself from an out-of-memory kill", "error", err)
+	}
+}
+
+// protectedScore is the oom_score_adj no global out-of-memory kill chooses.
+const protectedScore = -1000
+
 // Unprotect takes the agent's oom_score_adj of -1000 off every child of the
 // agent until ctx ends (§2): the agent's own short tool calls stay in its
 // group, outside the cap, but a global out-of-memory kill may choose them.

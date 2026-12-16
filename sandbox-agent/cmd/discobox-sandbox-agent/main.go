@@ -184,10 +184,11 @@ func run(name string, args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// Before anything the agent starts: the box's workload is capped below its
-	// memory, so the agent keeps a reserve the workload cannot reach, and
-	// what the agent starts does not keep its protection from a kill (ADR
-	// 26-12-12-200 §§1, 2).
+	// Before anything the agent starts: the agent is protected from a global
+	// out-of-memory kill, the box's workload is capped below its memory, so
+	// the agent keeps a reserve the workload cannot reach, and what the agent
+	// starts does not keep its protection (ADR 26-12-12-200 §§1, 2).
+	workload.Protect(slog.Default())
 	workloadLimits := workload.Apply(ctx, slog.Default())
 	go workload.Unprotect(ctx)
 	// The agent is a service of the guest's own init, not necessarily started
