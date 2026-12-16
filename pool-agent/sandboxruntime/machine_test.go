@@ -1506,6 +1506,9 @@ type agentDriver struct {
 	// shutdownRefused has a machine refuse to power off in order, so its
 	// stop is forced.
 	shutdownRefused atomic.Bool
+	// killRefused has a forced stop fail and leave the machine running, as
+	// a provider that fails the kill with an error of its own does.
+	killRefused atomic.Bool
 	// killHangs, when set, has a forced stop block until it is closed,
 	// whatever its context, as a driver whose kill waits on a watcher that
 	// never sees the machine stop does. killHangsOff does the same once it
@@ -1525,6 +1528,10 @@ type agentDriver struct {
 	// initGone has every command in a guest fail with
 	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
 	initGone atomic.Bool
+	// guestSilent has the guest's liveness check (true, run by
+	// awaitGuestInit) fail with machine.ErrUnreachable, as a guest that has
+	// stopped answering does.
+	guestSilent atomic.Bool
 	// applyHangs has every apply in place run without ever answering, as a
 	// guest exec archil's process API never ends does.
 	applyHangs atomic.Bool
@@ -1777,6 +1784,9 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	if m.driver.initGone.Load() {
 		return nil, fmt.Errorf("systemd is not running in the guest: %w", machine.ErrGuestNotRunning)
 	}
+	if m.driver.guestSilent.Load() && slices.Equal(req.Argv, []string{"true"}) {
+		return nil, fmt.Errorf("guest of %s: %w", m.inst.Name, machine.ErrUnreachable)
+	}
 	if (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) && m.driver.applyGaps.Add(-1) >= 0 {
 		m.driver.record(m.inst.Name, "apply in an init gap")
 		return nil, fmt.Errorf("nsenter: reassociate to namespaces failed: No such process: %w", machine.ErrGuestNotRunning)
@@ -1941,6 +1951,9 @@ func (m *agentMachine) Shutdown(ctx context.Context, reboot bool) error {
 }
 
 func (m *agentMachine) Kill(ctx context.Context) error {
+	if m.driver.killRefused.Load() {
+		return fmt.Errorf("kill %s: the provider did not kill it", m.inst.Name)
+	}
 	if reached := m.driver.killReached; reached != nil {
 		select {
 		case reached <- struct{}{}:

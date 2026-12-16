@@ -89,3 +89,12 @@ const ErrorTypeSandboxStartNotAuthorized = "https://discobox.ai/errors/sandbox-s
 // deliberately not a 409, which an older control plane reads as "already
 // exists" and settles as a healthy sandbox.
 const ErrorTypeSandboxSnapshotPending = "https://discobox.ai/errors/sandbox-snapshot-pending"
+
+// ErrorTypeOperationStalled is the RFC 7807 `type` a pool agent sets on the
+// 503 it returns for a power operation whose outcome it does not know: a step
+// whose bound ran out, a provider or guest that did not answer, a stop it
+// could not confirm (ADR 26-12-12-853 §1). The pool answered, so it is not the
+// pool unreachable. Nor is it a failure: the box may come up, or go down,
+// after all. The control plane records it apart from a failure, settles
+// nothing on it, and asks again.
+const ErrorTypeOperationStalled = "https://discobox.ai/errors/operation-stalled"

@@ -2,6 +2,7 @@ package sandboxruntime
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -143,6 +144,10 @@ func TestStopOfAContainerThatNeverExitsReportsItRunning(t *testing.T) {
 	err := runtime.StopSandbox(ctx, "sbx_1", nil)
 	if err == nil || !strings.Contains(err.Error(), "did not exit after it was stopped") {
 		t.Fatalf("StopSandbox = %v, want a stop that says the container did not exit", err)
+	}
+	// It may yet exit: the stop's outcome is not known (ADR 26-12-12-853 §1).
+	if !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("PowerOutcome(%v) is not stalled", err)
 	}
 	got := states()
 	if len(got) == 0 || got[len(got)-1] != StateRunning {

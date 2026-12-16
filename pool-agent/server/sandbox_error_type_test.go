@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	workerapi "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
+	"github.com/discobox-ai/vm/pkg/machine"
 )
 
 // Archived and already-exists are both 409, and the control plane has to tell
@@ -194,6 +196,75 @@ func TestEveryPowerOperationNeedsSandboxWrite(t *testing.T) {
 	} {
 		if got := requiredPoolOperationScope(operation); got != ScopeSandboxWrite {
 			t.Errorf("%s scope = %q, want %q", operation, got, ScopeSandboxWrite)
+		}
+	}
+}
+
+func (r *refusingRuntime) ArchiveSandbox(context.Context, string) error {
+	return r.err
+}
+
+func (r *refusingRuntime) DeleteSandbox(context.Context, string) error {
+	return r.err
+}
+
+// A power operation whose outcome the pool does not know is a 503 typed
+// operation-stalled on every power route, which the control plane records
+// apart from a failure; one the pool does know failed stays the 500 it was
+// (ADR 26-12-12-853 §1). Power-down is not a power operation here and keeps
+// its own mapping.
+func TestPowerRoutesAnswerAStallAsOperationStalled(t *testing.T) {
+	identity := Identity{ProjectID: "proj_a", PoolID: "pool_a"}
+	params := struct{ project, pool, sandbox string }{"proj_a", "pool_a", "sbx_1"}
+	for name, want := range map[string]struct {
+		cause     error
+		status    int
+		errorType string
+	}{
+		"provider unavailable":  {fmt.Errorf("archil: GET /api/sandboxes: %w", machine.ErrUnavailable), http.StatusServiceUnavailable, workerapimodel.ErrorTypeOperationStalled},
+		"provider timed out":    {fmt.Errorf("archil: GET /api/sandboxes: %w", context.DeadlineExceeded), http.StatusServiceUnavailable, workerapimodel.ErrorTypeOperationStalled},
+		"an unclassified fault": {errors.New("the apply exited 1"), http.StatusInternalServerError, ""},
+	} {
+		service := &sandboxService{identity: identity, runtime: &refusingRuntime{err: want.cause}}
+		ctx := context.Background()
+		req := &workerapimodel.PoolSandboxOperationRequest{}
+		for route, operate := range map[string]func() error{
+			"start": func() error {
+				_, err := service.PoolStartSandbox(ctx, req, workerapi.PoolStartSandboxParams{ProjectId: params.project, PoolId: params.pool, SandboxId: params.sandbox})
+				return err
+			},
+			"stop": func() error {
+				_, err := service.PoolStopSandbox(ctx, req, workerapi.PoolStopSandboxParams{ProjectId: params.project, PoolId: params.pool, SandboxId: params.sandbox})
+				return err
+			},
+			"restart": func() error {
+				_, err := service.PoolRestartSandbox(ctx, req, workerapi.PoolRestartSandboxParams{ProjectId: params.project, PoolId: params.pool, SandboxId: params.sandbox})
+				return err
+			},
+			"ensure-running": func() error {
+				_, err := service.PoolEnsureSandboxRunning(ctx, req, workerapi.PoolEnsureSandboxRunningParams{ProjectId: params.project, PoolId: params.pool, SandboxId: params.sandbox})
+				return err
+			},
+			"archive": func() error {
+				return service.PoolArchiveSandbox(ctx, workerapi.PoolArchiveSandboxParams{ProjectId: params.project, PoolId: params.pool, SandboxId: params.sandbox})
+			},
+			"delete": func() error {
+				return service.PoolDeleteSandbox(ctx, workerapi.PoolDeleteSandboxParams{ProjectId: params.project, PoolId: params.pool, SandboxId: params.sandbox})
+			},
+		} {
+			t.Run(name+"/"+route, func(t *testing.T) {
+				response := service.NewError(ctx, operate())
+				if response.StatusCode != want.status {
+					t.Fatalf("status = %d, want %d", response.StatusCode, want.status)
+				}
+				errorType, _ := response.Response.Type.Get()
+				if got := errorType.String(); got != want.errorType {
+					t.Fatalf("type = %q, want %q", got, want.errorType)
+				}
+				if detail, _ := response.Response.Detail.Get(); detail != want.cause.Error() {
+					t.Fatalf("detail = %q, want the operation's own %q", detail, want.cause.Error())
+				}
+			})
 		}
 	}
 }

@@ -1293,6 +1293,13 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			if ctx.Err() != nil {
 				return false, nil, errors.Join(err, waitErr)
 			}
+			// Only a guest that kept answering that its init is not
+			// running has lost it. One that stopped answering is a
+			// stalled outcome, and no verdict that needs a person is
+			// recorded from one (ADR 26-12-12-853 §1).
+			if !errors.Is(waitErr, machine.ErrGuestNotRunning) {
+				return false, nil, outcomeUnknown(errors.Join(err, waitErr))
+			}
 			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, errors.Join(err, waitErr))
 		}
 		slog.InfoContext(ctx, "a sandbox machine's guest init runs again; placing it again", "sandboxId", sandboxID)

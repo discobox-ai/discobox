@@ -1033,7 +1033,9 @@ func (r *DockerSandboxRuntime) stopContainer(ctx context.Context, sandboxID, con
 			return nil
 		}
 	}
-	return err
+	// Docker failed the stop and the container is not read stopped: it may
+	// still exit, so the stop's outcome is not known (ADR 26-12-12-853 §1).
+	return outcomeUnknown(err)
 }
 
 // stopWaitingOutExit stops a container, giving it timeoutSeconds before the

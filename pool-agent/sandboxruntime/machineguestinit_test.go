@@ -76,6 +76,26 @@ func TestAGuestInitThatStaysGoneNeedsARepair(t *testing.T) {
 	}
 }
 
+// A guest that stops answering while the start waits for its init has not
+// said its init is gone: the start's outcome is not known, and nothing that
+// needs a repair is recorded (ADR 26-12-12-853 §1).
+func TestAGuestThatStopsAnsweringWhileItsInitIsAwaitedIsStalled(t *testing.T) {
+	shortenGuestInitWait(t, 50*time.Millisecond)
+	f, _ := freezeFixture(t, nil, "sbx_45")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_45", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.applyGaps.Store(1)
+	f.driver.guestSilent.Store(true)
+	err := r.StartSandbox(ctx, "sbx_45", nil)
+	if !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("start of a guest that stopped answering = %v, want it stalled", err)
+	}
+	requireGuestRepair(t, r, "sbx_45", false)
+}
+
 // A start whose caller goes away while it waits for the guest's init records
 // nothing: a caller gone says nothing of the guest.
 func TestACallerGoneWhileWaitingForTheGuestsInitRecordsNothing(t *testing.T) {

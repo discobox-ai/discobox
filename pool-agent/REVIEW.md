@@ -1016,6 +1016,22 @@ is #2285 again.
   `startLocked`). Why: a driver may answer a cancelled read with what it last
   knew (disco-vm's fake driver reads stopped), which made an abandoned stop
   read as done and let a start follow it. The second site was missed once.
+- **Both stop sites classify a failed driver stop the same way**
+  (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
+  how one reads or marks a failed stop is made at the other in the same
+  change. Why: the in-place restart's stop was left unmarked once, and its
+  failure on archil (`did not stop within … may still be running`, no
+  sentinel) settled a create `failed`, which is #2441's case.
+- **A driver's errors are read in one place, `sandboxruntime.DriverUnanswered`**,
+  which the server's `providers/discovm.unreachable` calls too: a remote
+  driver or transport is added there, and each caller keeps only its own
+  exceptions (the server's `ErrEndpointRefused`). Why: the two modules once
+  held two copies, which had already begun to differ.
+- **`stoppedReadProves` is an allow-list.** A driver joins it only once it is
+  shown to read stopped only for a stopped machine (#2476's question), never
+  by being left off a deny-list. Why: archil's read folds a stuck stop into
+  stopped, and a driver trusted by default would settle an archive or repair
+  on a stop that never landed.
 - **Waiting on an abandoned call ends with the caller's context, as an
   error that wraps it**, never as a refusal. Why: the server settles a
   teardown the agent refuses as `failed`, and retries one it gets no answer

@@ -84,6 +84,7 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	pull.Add(1)
 	go func() { defer pull.Done(); deliveries, pullErr = s.pullSources(ctx, &converted) }()
 	sb, err := s.runtime.CreateSandbox(ctx, &converted)
+	err = sandboxruntime.PowerOutcome(err)
 	pull.Wait()
 	if err == nil {
 		err = pullErr
@@ -129,7 +130,7 @@ func (s *sandboxService) PoolArchiveSandbox(ctx context.Context, params workerap
 		return err
 	}
 	if err := s.runtime.ArchiveSandbox(ctx, params.SandboxId); err != nil {
-		return mapRuntimeError(err)
+		return mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return nil
 }
@@ -139,7 +140,7 @@ func (s *sandboxService) PoolDeleteSandbox(ctx context.Context, params workerapi
 		return err
 	}
 	if err := s.runtime.DeleteSandbox(ctx, params.SandboxId); err != nil {
-		return mapRuntimeError(err)
+		return mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return nil
 }
@@ -184,6 +185,11 @@ func (s *sandboxService) PoolClearCache(ctx context.Context, params workerapi.Po
 // (ADR 0017 §§9-10). A refusal is mapped like any other runtime error, so an id
 // this pool does not hold is a 404 and a sandbox with no container a 409 that
 // says why.
+//
+// Every power route's error (these, ensure-running, the create, archive and
+// delete) is classified first (sandboxruntime.PowerOutcome): one whose outcome
+// the pool does not know is a 503 typed operation-stalled, which the control
+// plane records apart from a failure (ADR 26-12-12-853 §1).
 func (s *sandboxService) PoolStartSandbox(ctx context.Context, req *workerapimodel.PoolSandboxOperationRequest, params workerapi.PoolStartSandboxParams) (*workerapimodel.PoolSandboxOperationAccepted, error) {
 	if err := s.authorize(params.ProjectId, params.PoolId); err != nil {
 		return nil, err
@@ -193,7 +199,7 @@ func (s *sandboxService) PoolStartSandbox(ctx context.Context, req *workerapimod
 		return nil, err
 	}
 	if err := s.runtime.StartSandbox(ctx, params.SandboxId, &converted); err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return &workerapimodel.PoolSandboxOperationAccepted{SandboxId: params.SandboxId}, nil
 }
@@ -210,7 +216,7 @@ func (s *sandboxService) PoolStartAdmittedSandbox(ctx context.Context, req *work
 		return nil, err
 	}
 	if err := s.runtime.StartSandbox(ctx, params.SandboxId, &converted); err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return &workerapimodel.PoolSandboxOperationAccepted{SandboxId: params.SandboxId}, nil
 }
@@ -227,7 +233,7 @@ func (s *sandboxService) PoolEnsureSandboxRunning(ctx context.Context, _ *worker
 		return nil, err
 	}
 	if err := s.runtime.EnsureSandboxRunning(ctx, params.SandboxId); err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return &workerapimodel.PoolSandboxRunning{SandboxId: params.SandboxId}, nil
 }
@@ -241,7 +247,7 @@ func (s *sandboxService) PoolStopSandbox(ctx context.Context, req *workerapimode
 		return nil, err
 	}
 	if err := s.runtime.StopSandbox(ctx, params.SandboxId, &converted); err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return &workerapimodel.PoolSandboxOperationAccepted{SandboxId: params.SandboxId}, nil
 }
@@ -294,7 +300,7 @@ func (s *sandboxService) PoolRestartSandbox(ctx context.Context, req *workerapim
 		return nil, err
 	}
 	if err := s.runtime.RestartSandbox(ctx, params.SandboxId, &converted); err != nil {
-		return nil, mapRuntimeError(err)
+		return nil, mapRuntimeError(sandboxruntime.PowerOutcome(err))
 	}
 	return &workerapimodel.PoolSandboxOperationAccepted{SandboxId: params.SandboxId}, nil
 }
@@ -464,6 +470,12 @@ func mapRuntimeError(err error) error {
 	}
 	if errors.Is(err, sandboxruntime.ErrUnsupported) {
 		return newStatusError(http.StatusNotImplemented, err.Error())
+	}
+	// Only a power route's error is classified (sandboxruntime.PowerOutcome),
+	// after every refusal above: a stall is the pool answering that it does
+	// not know how the operation ended, not that the pool is away.
+	if errors.Is(err, sandboxruntime.ErrStalled) {
+		return newTypedStatusError(http.StatusServiceUnavailable, err.Error(), workerapimodel.ErrorTypeOperationStalled)
 	}
 	return newStatusError(http.StatusInternalServerError, err.Error())
 }

@@ -1066,6 +1066,31 @@ the archived one refuses an on-demand start. It is not what keeps the tree —
 both are sandboxes the control plane holds, and the volume reaper keeps every
 tree the control plane holds (below).
 
+A power operation ends succeeded, failed or stalled (ADR 26-12-12-853 §1).
+Each power route (create, start, restart, ensure-running, stop, archive,
+delete) classifies its error with `sandboxruntime.PowerOutcome` before it is
+mapped. Stalled is an outcome the pool does not know: a step its window cut
+(`placeStepCut`), a provider or guest that did not answer (disco-vm's
+`ErrUnavailable`, `ErrUnreachable`, a transport error, a deadline, boxd's
+gRPC `Unavailable`/`DeadlineExceeded`), `machine.ErrExists`, and a stop
+whose driver failed, which the stop marks where it is made (`stopMachine`,
+the in-place restart in `startLocked`, `stopContainer`). Such a stop is
+stalled unless the machine or container is then read stopped by a read that
+proves it: a container's (the daemon's), or that of a machine driver whose
+read is the host's own view of the machine (`stoppedReadProves`: libkrun,
+vz, disco-vm's docker and fake). Archil's read of stopped can be a stop
+still stuck, and no other driver is trusted until shown not to be (#2476). It answers 503 typed `operation-stalled`. A refusal, a
+known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
+whatever else they carry, and an error nothing classifies stays failed, so
+a new error shape joins the stalled list on purpose. A verdict that needs a
+person (`GuestRepairNeeded`) is recorded from a failed outcome only: a guest
+that kept answering that its init is not running, or an apply that exits
+on a refused bus (#2443 decides which exits count), never a guest that
+stopped answering while its init was awaited. A stalled step lets go of the
+power lock when it returns, as a failed one does. Every step keeps a fixed
+bound but a placement's apply and its imported tree's copy, which are cut
+on silence, under `placeApplyCeiling`.
+
 ### The durable tree travels
 
 `GET`/`PUT .../sandboxes/{id}/tree` (`sandboxruntime/tree.go`) are the two halves
