@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -355,9 +356,14 @@ func TestCreateAgentTerminalRequiresWriteScope(t *testing.T) {
 		t.Fatalf("starts = %#v", runner.starts)
 	}
 	// The exec's command is the login shell it actually runs as (real job
-	// control); the harness command is what got typed into it, reported
-	// separately as startupCommand.
-	if body := resp.Body.String(); !strings.Contains(body, `"status":"starting"`) || !strings.Contains(body, `"startupCommand":["codex"]`) {
+	// control); what got typed into it is reported separately as
+	// startupCommand: on Linux the runner, which reads the harness command from
+	// its environment.
+	typed, command := `"startupCommand":["codex"]`, `"startupCommand":["codex"]`
+	if runtime.GOOS == "linux" {
+		typed, command = `"startupCommand":["discobox-primary-run"]`, `"DISCOBOX_HARNESS_COMMAND":"'codex'"`
+	}
+	if body := resp.Body.String(); !strings.Contains(body, `"status":"starting"`) || !strings.Contains(body, typed) || !strings.Contains(body, command) {
 		t.Fatalf("body = %q", body)
 	}
 }
@@ -626,6 +632,7 @@ func (r *sandboxAgentFakeRunner) List(context.Context) ([]execs.UnitStatus, erro
 
 // Watch reports no unit changes: these tests drive the manager directly rather
 // than through the watcher.
+func (r *sandboxAgentFakeRunner) Keep(context.Context, execs.KeepRequest) error       { return nil }
 func (r *sandboxAgentFakeRunner) Adopt(context.Context, execs.AdoptRequest) error     { return nil }
 func (r *sandboxAgentFakeRunner) Contain(context.Context, execs.ContainRequest) error { return nil }
 

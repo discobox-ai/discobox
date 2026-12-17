@@ -3,6 +3,7 @@ package execs
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -35,7 +36,6 @@ type fakeRex struct {
 	// awaiting, when set, runs inside each wait, which then ends on the
 	// program's exit, as the run's end reaching a wait in flight does.
 	awaiting func()
-	release  int
 	// writing, when set, runs in place of each write.
 	writing func(context.Context) error
 	// open opens an attach's data connection; nil has none to give.
@@ -51,12 +51,11 @@ type fakeRex struct {
 	// before any succeeds.
 	written   []string
 	writeErrs []error
-	// typedUnreleased counts typing calls made while the launch was still
-	// unreleased: its launcher holding the run's end.
-	typedUnreleased int
 }
 
-func (f *fakeRex) Ready(context.Context) bool { return f.ready }
+func (f *fakeRex) Accepts(context.Context, uint32, uint32, []uint32) bool { return f.ready }
+
+func (f *fakeRex) AwaitRelease(context.Context) error { return nil }
 
 func (f *fakeRex) Launch(_ context.Context, req rexexec.LaunchRequest) (rexexec.Launched, error) {
 	if f.launching != nil {
@@ -72,12 +71,7 @@ func (f *fakeRex) Launch(_ context.Context, req rexexec.LaunchRequest) (rexexec.
 	if f.fail != nil {
 		return rexexec.Launched{}, f.fail
 	}
-	// Once, as rexexec's release is.
-	launched := rexexec.Launched{BlockID: "block-" + req.Label, Release: sync.OnceFunc(func() {
-		f.mu.Lock()
-		f.release++
-		f.mu.Unlock()
-	})}
+	launched := rexexec.Launched{BlockID: "block-" + req.Label}
 	if f.notRun != nil {
 		launched.NotRunnable, launched.Error = f.notRun, "no such file"
 		return launched, nil
@@ -107,9 +101,6 @@ func (f *fakeRex) Input(_ context.Context, _ rexexec.RunRef, parts []shimruntime
 func (f *fakeRex) Type(_ context.Context, _ rexexec.RunRef, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.release < len(f.specs) {
-		f.typedUnreleased++
-	}
 	if len(f.typeErrs) > 0 {
 		err := f.typeErrs[0]
 		f.typeErrs = f.typeErrs[1:]
@@ -265,9 +256,6 @@ func TestPlaceRun(t *testing.T) {
 	spec := rex.specs[0]
 	if spec.Unit != terminal.Unit+".scope" || spec.ExecID != terminal.ID || rex.sizes[0] != [2]uint16{30, 90} {
 		t.Fatalf("spec %+v, size %v", spec, rex.sizes[0])
-	}
-	if rex.release != 1 {
-		t.Fatalf("the launch was released %d times", rex.release)
 	}
 	got, _ := manager.Get(context.Background(), terminal.ID)
 	if got.Title != "live title" || got.Runtime != RuntimeRex || got.BlockID != started.BlockID {
@@ -454,12 +442,12 @@ func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The start's own stop of what an earlier start left is the first; the
-	// Stop's is held until the launch has recorded its run.
+	// The start's own stops of what an earlier start left, the run's scope and
+	// keeper, are the first two; the Stop's is held until the launch has recorded its run.
 	held, holding := make(chan struct{}), make(chan struct{})
 	units.mu.Lock()
 	units.hold = func(n int) {
-		if n == 1 {
+		if n == 2 {
 			close(holding)
 			<-held
 		}
@@ -558,11 +546,6 @@ func TestRexStartupCommandFailureLeavesTheRun(t *testing.T) {
 			if got := len(rex.typed) == 1; got != tc.typed {
 				t.Fatalf("typed %q", rex.typed)
 			}
-			// The launcher may record the run's end while the command is
-			// typed: a rex that never comes back cannot hold it.
-			if rex.typedUnreleased != 0 {
-				t.Fatalf("%d typing calls before the launch was released", rex.typedUnreleased)
-			}
 		})
 	}
 }
@@ -605,7 +588,8 @@ func TestStartRexStopsWhatAnEarlierStartLeft(t *testing.T) {
 	if _, err := manager.Start(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(units.stopped) != 1 || units.stopped[0] != created.Unit+".scope" {
+	want := []string{created.Unit + ".scope", keeperUnit(created.Unit)}
+	if !slices.Equal(units.stopped, want) {
 		t.Fatalf("stopped before the launch: %q", units.stopped)
 	}
 }

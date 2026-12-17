@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
-	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -47,9 +46,6 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) == 3 && os.Args[1] == sizeRecorderCommand {
 		os.Exit(runSizeRecorder(os.Args[2]))
-	}
-	if len(os.Args) > 1 && os.Args[1] == primaryRunCommand {
-		os.Exit(primaryrun.Run(os.Args[2:]))
 	}
 	os.Exit(m.Run())
 }

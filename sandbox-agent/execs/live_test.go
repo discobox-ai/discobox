@@ -37,7 +37,7 @@ func TestLiveReadsWhatRunningProgramsShow(t *testing.T) {
 	exited := Exec{ID: "exited", Status: StatusExited, SocketPath: socket, Title: "kept"}
 	given := []Exec{
 		{ID: "shim", Status: StatusRunning, SocketPath: socket},
-		{ID: "rex", Status: StatusRunning, Runtime: RuntimeRex, BlockID: "block-1"},
+		{ID: "rex", Status: StatusRunning, Runtime: RuntimeRex, BlockID: "block-1", StartedAt: &changed},
 		{ID: "gone", Status: StatusRunning, SocketPath: filepath.Join(t.TempDir(), "missing.sock")},
 		exited,
 	}

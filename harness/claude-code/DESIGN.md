@@ -39,6 +39,11 @@ The image bakes this file beside the Claude Code binary, making the hook
 definition an image-owned compatibility unit; the Go driver does not
 construct or merge Claude Code's hook format.
 
+A second `SessionStart` group runs rex's hook with its output discarded.
+In a terminal on rex it has Claude Code report how to resume its session, and
+elsewhere it does nothing. It discards the output because rex's hook also
+tells the agent about rex, and the image does not run `rex skill setup`.
+
 Claude Code's hook vocabulary is the canonical one, so `claude-code` is absent
 from `CanonicalHookEvent`'s table and passes through (see
 [Canonical hook event names](../DESIGN.md#canonical-hook-event-names)).
@@ -128,7 +133,12 @@ entry for a variable a sign-in holds or displaces.
 
 ## Launcher
 
-- The launcher runs `claude-code-capture init`. It merges onboarding, the
+- The launcher runs `claude-code-prepare`, which writes the memory setting and
+  runs `claude-code-capture init`. `harness-restart.json` declares that Claude
+  Code reports and names the same script as its preparation, so a session rex
+  resumes without the launcher gets both
+  ([restart declarations](../DESIGN.md#image-contract)).
+- `claude-code-capture init` merges onboarding, the
   auto-mode nudge marker, and trust for the actual current directory into
   `.claude.json`, preserving other projects, preferences and newer local
   credentials. Malformed state is left intact and startup fails. The

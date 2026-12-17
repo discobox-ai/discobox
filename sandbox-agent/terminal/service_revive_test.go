@@ -168,7 +168,7 @@ func TestReviveResumesDeadTerminalInPlace(t *testing.T) {
 	if !strings.HasSuffix(start.Unit, "-g2") {
 		t.Fatalf("unit = %q, want a new generation of the same exec", start.Unit)
 	}
-	if len(start.StartupCommand) != 3 || start.StartupCommand[1] != "resume" {
+	if got := harnessArgv(start.StartupCommand, units.envs[1]); len(got) != 3 || got[1] != "resume" {
 		t.Fatalf("startupCommand = %v, want the harness relaunch command", start.StartupCommand)
 	}
 	if units.envs[1]["DISCOBOX_TERMINAL_ID"] != created.ID {
@@ -220,7 +220,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if !ok {
 		t.Fatal("no primary after first ensure")
 	}
-	if got := harnessArgv(units.starts[0].StartupCommand); !slices.Equal(got, []string{"codex"}) {
+	if got := harnessArgv(units.starts[0].StartupCommand, units.envs[0]); !slices.Equal(got, []string{"codex"}) {
 		t.Fatalf("first startupCommand = %v, want the run command with nothing after it", got)
 	}
 	assertPromptFile(t, units.envs[0][PromptFileEnv], "build the thing")
@@ -247,7 +247,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if len(units.starts) != 2 {
 		t.Fatalf("unit starts = %d, want create plus revive", len(units.starts))
 	}
-	if got := harnessArgv(units.starts[1].StartupCommand); len(got) != 3 || got[1] != "resume" {
+	if got := harnessArgv(units.starts[1].StartupCommand, units.envs[1]); len(got) != 3 || got[1] != "resume" {
 		t.Fatalf("revive startupCommand = %v, want the relaunch command, never the prompt", got)
 	}
 	if list := svc.List(context.Background()); len(list) != 1 {
@@ -311,8 +311,8 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 	if len(fx.units.starts) != 4 {
 		t.Fatalf("unit starts = %d, want two launches and two revivals", len(fx.units.starts))
 	}
-	for _, start := range fx.units.starts[2:] {
-		if got := harnessArgv(start.StartupCommand); len(got) < 2 || got[0] != "claude" || got[1] != "--continue" {
+	for i, start := range fx.units.starts[2:] {
+		if got := harnessArgv(start.StartupCommand, fx.units.envs[2+i]); len(got) < 2 || got[0] != "claude" || got[1] != "--continue" {
 			t.Fatalf("%s startupCommand = %v, want the harness relaunch command", start.ID, got)
 		}
 	}
@@ -375,12 +375,19 @@ func TestReviveWaitsForProvisioning(t *testing.T) {
 	}
 }
 
-// harnessArgv is the harness command a startup command types: on Linux a
-// primary's runs under the platform's runner, which takes the source root
-// first (ADR 26-12-01-895).
-func harnessArgv(startup []string) []string {
-	if len(startup) >= 2 && startup[0] == "discobox-primary-run" {
-		return startup[2:]
+// harnessArgv is the harness command a terminal runs: on Linux the shell is
+// typed the platform's runner, which reads the command from its environment.
+func harnessArgv(startup []string, env map[string]string) []string {
+	if len(startup) == 0 || startup[0] != Runner {
+		return startup
 	}
-	return startup
+	quoted := env[HarnessCommandEnv]
+	if slices.Contains(startup, ResumeFlag) {
+		quoted = env[HarnessRelaunchEnv]
+	}
+	argv := strings.Fields(quoted)
+	for i := range argv {
+		argv[i] = strings.Trim(argv[i], "'")
+	}
+	return argv
 }

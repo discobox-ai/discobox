@@ -33,26 +33,15 @@ type Options struct {
 	// and stderr are merged by the kernel onto the PTY, so Stderr is nil.
 	TTY     bool
 	Winsize *pty.Winsize
-	// Terminal starts the process on a terminal the caller already holds,
-	// as its controlling terminal and the foreground of a session of its
-	// own, instead of on pipes or a new PTY. The caller keeps the terminal:
-	// it is neither read nor closed here, and its output is the terminal's
-	// owner's to read. A rex launcher starts its program on the terminal rex
-	// gave the launcher (ADR 26-12-08-817 §4); the launcher must have given
-	// that terminal up as its own controlling terminal first.
-	Terminal *os.File
 }
 
 // Process is a started process and the descriptors the parent holds for it.
 type Process struct {
-	cmd *exec.Cmd
-	tty *os.File
-	// borrowed marks a tty the caller holds (Options.Terminal): Hangup and
-	// Close leave it open.
-	borrowed bool
-	stdin    io.WriteCloser
-	stdout   *os.File
-	stderr   *os.File
+	cmd    *exec.Cmd
+	tty    *os.File
+	stdin  io.WriteCloser
+	stdout *os.File
+	stderr *os.File
 
 	// handleMu guards handle, which Signal uses while Close may release it.
 	handleMu sync.Mutex
@@ -76,8 +65,6 @@ func Start(opts Options) (*Process, error) {
 
 	start := startPipes
 	switch {
-	case opts.Terminal != nil:
-		start = func(cmd *exec.Cmd) (*Process, error) { return startOnTerminal(cmd, opts.Terminal) }
 	case opts.TTY:
 		start = func(cmd *exec.Cmd) (*Process, error) { return startTTY(cmd, opts.Winsize) }
 	}
@@ -206,7 +193,7 @@ func (p *Process) CloseInput() {
 // pending on it returns: the hangup lands with the next output the program
 // writes, or at once when nothing is reading.
 func (p *Process) Hangup() {
-	if p.tty == nil || p.borrowed {
+	if p.tty == nil {
 		return
 	}
 	_ = p.tty.Close()
@@ -220,9 +207,7 @@ func (p *Process) Close() {
 	p.handle = processHandle{}
 	p.handleMu.Unlock()
 	if p.tty != nil {
-		if !p.borrowed {
-			closeAll(p.tty)
-		}
+		closeAll(p.tty)
 		return
 	}
 	if p.stdin != nil {
@@ -269,15 +254,8 @@ func (p *Process) Signal(name string) (Delivery, error) {
 	return signalProcessGroup(p.cmd, p.handle, p.foregroundGroup, name)
 }
 
-// foregroundGroup is the group in front on the process's terminal, or zero. A
-// borrowed terminal is one this process does not control, which only the
-// program's own view of it tells.
-func (p *Process) foregroundGroup() int {
-	if p.borrowed {
-		return foregroundGroupOf(int(p.PID()))
-	}
-	return ForegroundGroup(p.tty)
-}
+// foregroundGroup is the group in front on the process's terminal, or zero.
+func (p *Process) foregroundGroup() int { return ForegroundGroup(p.tty) }
 
 // Terminate asks the process group to stop.
 func (p *Process) Terminate() { terminateProcessGroup(p.cmd) }

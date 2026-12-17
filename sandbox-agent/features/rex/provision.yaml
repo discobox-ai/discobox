@@ -1,4 +1,4 @@
-# rex-server, run by discobox-rex.service (ADR 26-12-08-817 §§2, 8). The
+# rex-server, run by discobox-rex-user.service (ADR 26-12-12-338 §1). The
 # bundle carries no rex: a box that asks for the feature installs it with
 # rex's own installer. Off unless .discobox/settings.json turns it on
 # (ADR 26-12-13-257). Once it is ready, the box's terminal execs run on it; if
@@ -24,8 +24,8 @@ steps:
     apt: true
     check: check-rex.sh
     run: install-rex.sh
-  - name: unit
-    file: {path: /etc/systemd/system/discobox-rex.service, source: systemd/discobox-rex.service, restart: [discobox-rex.service]}
-  - name: service
-    systemd:
-      enable: [discobox-rex.service]
+  # Installed, and neither enabled nor started: the agent starts it.
+  - name: user-unit
+    file: {path: /etc/systemd/system/discobox-rex-user.service, source: systemd/discobox-rex-user.service}
+  - name: disable-root-rex
+    run: disable-root-rex.sh

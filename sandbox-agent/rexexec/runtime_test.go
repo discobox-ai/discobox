@@ -144,7 +144,7 @@ func TestAdmitOnlyTheBlocksOwnLauncher(t *testing.T) {
 			p := &pending{spec: LaunchSpec{ExecID: "ex_1", Unit: "discobox-exec-ex_1.scope"}, block: "block-1"}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			spec, err := r.admit(ctx, launcherConn(t), p)
+			spec, _, err := r.admit(ctx, launcherConn(t), p)
 			mu.Lock()
 			defer mu.Unlock()
 			if tc.refused != "" {
@@ -213,12 +213,86 @@ func TestAwaitFeatureIsBounded(t *testing.T) {
 	if err := runtime.AwaitFeature(t.Context()); err != nil || time.Since(began) >= 100*time.Millisecond {
 		t.Fatalf("a second wait took %v: %v", time.Since(began), err)
 	}
-	if runtime.Ready(t.Context()) {
+	if runtime.Accepts(t.Context(), 0, 0, nil) {
 		t.Error("ready while the feature is pending")
 	}
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := runtime.AwaitFeature(ended); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the caller's context ended: %v", err)
+	}
+}
+
+// Who a launcher is, is the kernel's word: a second report says only why the
+// program did not start.
+func TestALaunchersSecondReportDoesNotNameTheProgram(t *testing.T) {
+	socket := filepath.Join(shorttmp.Dir(t), "launch.sock")
+	var config net.ListenConfig
+	listener, err := config.Listen(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	r := New(Config{
+		InRexGroup: func(int) bool { return true },
+		Adopt:      func(context.Context, string, int) error { return nil },
+	})
+	r.current = &session{ctl: fakeControl(t, os.Getpid()), id: "session-1"}
+	p := &pending{spec: LaunchSpec{ExecID: "ex_1", Unit: "discobox-exec-ex_1.scope"}, block: "block-1", blockReady: make(chan struct{}), result: make(chan launchResult, 1)}
+	close(p.blockReady)
+	r.pending["ex_1"] = p
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			r.handleLaunch(t.Context(), conn)
+		}
+	}()
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := WriteLine(conn, LaunchHello{ExecID: "ex_1"}); err != nil {
+		t.Fatal(err)
+	}
+	var spec LaunchSpec
+	if err := NewLineReader(conn).Read(&spec); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := WriteLine(conn, LaunchReport{Started: &LaunchStarted{PID: 1, Identity: "another's"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case result := <-p.result:
+		if started := result.report.Started; started != nil {
+			t.Fatalf("a second report named the program: %+v", started)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no result")
+	}
+}
+
+// With no hold, a start made before rex is up still places by who rex turns
+// out to run as, its groups included.
+func TestATerminalIsPlacedOnceRexsGroupsAreRead(t *testing.T) {
+	r := New(Config{
+		Unit:    &deadUnit{},
+		Feature: func() (provisionspec.State, bool) { return provisionspec.StateReady, true },
+	})
+	r.release()
+	r.planned = Plan{UID: 1000, GID: 1000}
+	accepted := make(chan bool, 1)
+	go func() { accepted <- r.Accepts(t.Context(), 1000, 1000, []uint32{27}) }()
+	time.Sleep(50 * time.Millisecond)
+	// As keepUnit does: the groups, then the session.
+	r.mu.Lock()
+	r.planned.Groups = []uint32{27}
+	r.mu.Unlock()
+	r.setSession(&session{id: "session-1"})
+	if !<-accepted {
+		t.Error("a terminal with rex's own groups went to the shim")
 	}
 }
