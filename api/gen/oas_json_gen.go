@@ -73081,6 +73081,12 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.SignIns.Set {
+			e.FieldStart("signIns")
+			s.SignIns.Encode(e)
+		}
+	}
+	{
 		if s.WakeStarts.Set {
 			e.FieldStart("wakeStarts")
 			s.WakeStarts.Encode(e)
@@ -73130,7 +73136,7 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [25]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [26]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -73148,14 +73154,15 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [25]string{
 	14: "sentinelStrictMethods",
 	15: "sentinelFormPlaces",
 	16: "secretMetadata",
-	17: "wakeStarts",
-	18: "sentinelGenerations",
-	19: "sentinelGrantMarks",
-	20: "sentinelGrants",
-	21: "sourceDefaultBranch",
-	22: "poolSyncListAge",
-	23: "usageRoutes",
-	24: "destinationRules",
+	17: "signIns",
+	18: "wakeStarts",
+	19: "sentinelGenerations",
+	20: "sentinelGrantMarks",
+	21: "sentinelGrants",
+	22: "sourceDefaultBranch",
+	23: "poolSyncListAge",
+	24: "usageRoutes",
+	25: "destinationRules",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -73356,6 +73363,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"secretMetadata\"")
+			}
+		case "signIns":
+			if err := func() error {
+				s.SignIns.Reset()
+				if err := s.SignIns.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"signIns\"")
 			}
 		case "wakeStarts":
 			if err := func() error {

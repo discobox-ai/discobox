@@ -246,6 +246,9 @@ type Advertised struct {
 	// SecretMetadata: it takes each secret-bound variable's recorded scopes
 	// and plan (ADR 26-12-03-730).
 	SecretMetadata bool
+	// SignIns: it takes what that metadata says of a sign-in (ADR
+	// 26-12-15-359 §5).
+	SignIns bool
 }
 
 // rawSecretsOf is the document's raw secrets, variable to delivery: the raw
@@ -296,7 +299,15 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 	var snapshot *sandboxconfig.PublishedSandboxRuntime
 	// Optional intent must not hold base runtime configuration at boot or
 	// resume. Only attach freshly confirmed intent to a compatible agent.
-	if r.getRuntimeIntent != nil {
+	//
+	// The same answer says whether the agent takes sign-ins: a box's first
+	// harness launch has to see them, and this is before its first status.
+	// One that does not answer counts as older (ADR 26-12-15-359 §5).
+	metadata, err := r.readSecretMetadata(sandboxID)
+	if err != nil {
+		return err
+	}
+	if r.getRuntimeIntent != nil || sandboxconfig.HasSignIn(metadata) {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
 		dial, err := r.boxes.SandboxDialer(probe, sandboxID, SandboxAgentPort)
 		var health agentlayer.Health
@@ -304,7 +315,12 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 			health, err = sandboxAgentHealth(probe, dial)
 		}
 		cancel()
-		if err == nil && health.ManagedSkills {
+		r.signInsTaken.Store(sandboxID, err == nil && health.SignIns)
+		if err == nil && health.SignIns {
+			// An agent that takes sign-ins takes the metadata they ride in.
+			r.secretMetadataTaken.Store(sandboxID, true)
+		}
+		if err == nil && health.ManagedSkills && r.getRuntimeIntent != nil {
 			snapshot, err = r.refreshRuntimeIntent(ctx, sandboxID, false)
 		}
 		if err != nil {
@@ -344,6 +360,7 @@ func (r *sandboxCore) ConvergeRuntimeConfig(ctx context.Context, sandboxID strin
 	r.powerHandover.Store(sandboxID, advertised.ControlPlanePower)
 	r.rawSecretsTaken.Store(sandboxID, advertised.RawSecrets)
 	r.secretMetadataTaken.Store(sandboxID, advertised.SecretMetadata)
+	r.signInsTaken.Store(sandboxID, advertised.SignIns)
 	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config convergence")
 	if err != nil || !locked {
 		return err

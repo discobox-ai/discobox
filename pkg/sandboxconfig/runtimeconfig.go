@@ -281,9 +281,12 @@ func (c RuntimeConfig) Validate(paths sandboxpath.Paths) error {
 			errs = append(errs, fmt.Errorf("secretEnv name %q is not an environment variable name", name))
 		}
 	}
-	for name := range c.SecretMetadata {
+	for name, metadata := range c.SecretMetadata {
 		if name == "" || strings.ContainsAny(name, "=\x00") {
 			errs = append(errs, fmt.Errorf("secretMetadata name %q is not an environment variable name", name))
+		}
+		if signIn := metadata.SignIn; signIn != nil && (signIn.Provider == "" || signIn.Type == "") {
+			errs = append(errs, fmt.Errorf("secretMetadata %s names a sign-in without its provider or type", name))
 		}
 	}
 	for name, delivery := range c.RawSecrets {

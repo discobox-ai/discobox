@@ -115,6 +115,11 @@ type Health struct {
 	// reads it to learn whether the agent now running is that layer's.
 	Layer         string `json:"layer,omitempty"`
 	ManagedSkills bool   `json:"managedSkills,omitempty"`
+	// SignIns is whether the agent takes a runtime-config document's sign-in
+	// metadata (sandboxconfig.SecretSignIn). It is asked before the first
+	// document is delivered, which is before the agent's first status, so a
+	// new box's first launch already has it (ADR 26-12-15-359 §5).
+	SignIns bool `json:"signIns,omitempty"`
 }
 
 // Pin is one bundle a box is pinned to, as the asset API addresses it.

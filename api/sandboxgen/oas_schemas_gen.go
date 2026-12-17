@@ -3575,6 +3575,98 @@ func (o OptSandboxRuntimeConfigSourceResets) Or(d SandboxRuntimeConfigSourceRese
 	return d
 }
 
+// NewOptSandboxSecretSignIn returns new OptSandboxSecretSignIn with value set to v.
+func NewOptSandboxSecretSignIn(v SandboxSecretSignIn) OptSandboxSecretSignIn {
+	return OptSandboxSecretSignIn{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSecretSignIn is optional SandboxSecretSignIn.
+type OptSandboxSecretSignIn struct {
+	Value SandboxSecretSignIn
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSecretSignIn was set.
+func (o OptSandboxSecretSignIn) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSecretSignIn) Reset() {
+	var v SandboxSecretSignIn
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSecretSignIn) SetTo(v SandboxSecretSignIn) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSecretSignIn) Get() (v SandboxSecretSignIn, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSecretSignIn) Or(d SandboxSecretSignIn) SandboxSecretSignIn {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxSecretSignInClaims returns new OptSandboxSecretSignInClaims with value set to v.
+func NewOptSandboxSecretSignInClaims(v SandboxSecretSignInClaims) OptSandboxSecretSignInClaims {
+	return OptSandboxSecretSignInClaims{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxSecretSignInClaims is optional SandboxSecretSignInClaims.
+type OptSandboxSecretSignInClaims struct {
+	Value SandboxSecretSignInClaims
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxSecretSignInClaims was set.
+func (o OptSandboxSecretSignInClaims) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxSecretSignInClaims) Reset() {
+	var v SandboxSecretSignInClaims
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxSecretSignInClaims) SetTo(v SandboxSecretSignInClaims) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxSecretSignInClaims) Get() (v SandboxSecretSignInClaims, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxSecretSignInClaims) Or(d SandboxSecretSignInClaims) SandboxSecretSignInClaims {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxServicePortProtocol returns new OptSandboxServicePortProtocol with value set to v.
 func NewOptSandboxServicePortProtocol(v SandboxServicePortProtocol) OptSandboxServicePortProtocol {
 	return OptSandboxServicePortProtocol{
@@ -6463,6 +6555,9 @@ type SandboxAgentStatusResponse struct {
 	// Terminal sessions only, live and ended alike - every terminal a record still exists for, typically
 	// just the primary. One-shot execs are not sessions and never appear.
 	Sessions []SandboxAgentSessionStatus `json:"sessions"`
+	// Always true from a sandbox agent that takes what secretMetadata says of a sign-in (ADR
+	// 26-12-15-359 §5). The pool sends it only to a sandbox that says so, here or on /healthz.
+	SignIns OptBool `json:"signIns"`
 	// How far the sandbox has converged each source the applied runtime-config document names (ADR 0126
 	// §4). Absent while no document names a source.
 	SourceStates []SandboxAgentSourceState     `json:"sourceStates"`
@@ -6552,6 +6647,11 @@ func (s *SandboxAgentStatusResponse) GetSecretMetadata() OptBool {
 // GetSessions returns the value of Sessions.
 func (s *SandboxAgentStatusResponse) GetSessions() []SandboxAgentSessionStatus {
 	return s.Sessions
+}
+
+// GetSignIns returns the value of SignIns.
+func (s *SandboxAgentStatusResponse) GetSignIns() OptBool {
+	return s.SignIns
 }
 
 // GetSourceStates returns the value of SourceStates.
@@ -6647,6 +6747,11 @@ func (s *SandboxAgentStatusResponse) SetSecretMetadata(val OptBool) {
 // SetSessions sets the value of Sessions.
 func (s *SandboxAgentStatusResponse) SetSessions(val []SandboxAgentSessionStatus) {
 	s.Sessions = val
+}
+
+// SetSignIns sets the value of SignIns.
+func (s *SandboxAgentStatusResponse) SetSignIns(val OptBool) {
+	s.SignIns = val
 }
 
 // SetSourceStates sets the value of SourceStates.
@@ -9195,6 +9300,9 @@ func (s *SandboxRuntimeConfigSourceResets) init() SandboxRuntimeConfigSourceRese
 type SandboxSecretMetadata struct {
 	// What the grant may do, as recorded with the credential.
 	Scopes []string `json:"scopes"`
+	// Set when the credential is a sign-in that applies to the sandbox. Sent only to an agent that
+	// declared signIns, since an older one refuses a field it does not know.
+	SignIn OptSandboxSecretSignIn `json:"signIn"`
 	// The plan or account kind the grant belongs to.
 	SubscriptionType OptString `json:"subscriptionType"`
 }
@@ -9202,6 +9310,11 @@ type SandboxSecretMetadata struct {
 // GetScopes returns the value of Scopes.
 func (s *SandboxSecretMetadata) GetScopes() []string {
 	return s.Scopes
+}
+
+// GetSignIn returns the value of SignIn.
+func (s *SandboxSecretMetadata) GetSignIn() OptSandboxSecretSignIn {
+	return s.SignIn
 }
 
 // GetSubscriptionType returns the value of SubscriptionType.
@@ -9214,9 +9327,81 @@ func (s *SandboxSecretMetadata) SetScopes(val []string) {
 	s.Scopes = val
 }
 
+// SetSignIn sets the value of SignIn.
+func (s *SandboxSecretMetadata) SetSignIn(val OptSandboxSecretSignIn) {
+	s.SignIn = val
+}
+
 // SetSubscriptionType sets the value of SubscriptionType.
 func (s *SandboxSecretMetadata) SetSubscriptionType(val OptString) {
 	s.SubscriptionType = val
+}
+
+// A bound credential that is a sign-in a person made from a client, which wins over every other
+// login of its provider (ADR 26-12-15-359 §3). It carries no credential. The Go type is
+// sandboxconfig.SecretSignIn.
+// Ref: #/components/schemas/SandboxSecretSignIn
+type SandboxSecretSignIn struct {
+	// The values the sign-in's declaration names beside the token.
+	Claims OptSandboxSecretSignInClaims `json:"claims"`
+	// The variables the sign-in displaces, which no process is given.
+	Displaces []string `json:"displaces"`
+	// The provider's id in the harness's bundle.
+	Provider string `json:"provider"`
+	// The credential's type, token or oauth.
+	Type string `json:"type"`
+}
+
+// GetClaims returns the value of Claims.
+func (s *SandboxSecretSignIn) GetClaims() OptSandboxSecretSignInClaims {
+	return s.Claims
+}
+
+// GetDisplaces returns the value of Displaces.
+func (s *SandboxSecretSignIn) GetDisplaces() []string {
+	return s.Displaces
+}
+
+// GetProvider returns the value of Provider.
+func (s *SandboxSecretSignIn) GetProvider() string {
+	return s.Provider
+}
+
+// GetType returns the value of Type.
+func (s *SandboxSecretSignIn) GetType() string {
+	return s.Type
+}
+
+// SetClaims sets the value of Claims.
+func (s *SandboxSecretSignIn) SetClaims(val OptSandboxSecretSignInClaims) {
+	s.Claims = val
+}
+
+// SetDisplaces sets the value of Displaces.
+func (s *SandboxSecretSignIn) SetDisplaces(val []string) {
+	s.Displaces = val
+}
+
+// SetProvider sets the value of Provider.
+func (s *SandboxSecretSignIn) SetProvider(val string) {
+	s.Provider = val
+}
+
+// SetType sets the value of Type.
+func (s *SandboxSecretSignIn) SetType(val string) {
+	s.Type = val
+}
+
+// The values the sign-in's declaration names beside the token.
+type SandboxSecretSignInClaims map[string]string
+
+func (s *SandboxSecretSignInClaims) init() SandboxSecretSignInClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
 }
 
 // A service the sandbox's primary source declares under .discobox/services, together with the state

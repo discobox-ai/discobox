@@ -719,6 +719,9 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	// It takes the per-variable secret metadata too, so the pool may send it
 	// (ADR 26-12-03-730).
 	response.SecretMetadata = sandboxapi.NewOptBool(true)
+	// And what that metadata says of sign-ins (ADR 26-12-15-359 §5), as
+	// /healthz says too.
+	response.SignIns = sandboxapi.NewOptBool(true)
 	if kills, ok := sandboxAgentOOMKills(h.oomKills.Kills(), terminals); ok {
 		response.OomKills = sandboxapi.NewOptSandboxAgentOOMKills(kills)
 	}

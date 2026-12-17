@@ -105,13 +105,14 @@ func readSentinelSend(ctx context.Context, st *store.Store, sb *model.Sandbox) (
 	}
 	var send sentinelSend
 	send.Sentinels, send.SecretEnv, send.RawSecrets = sentinelDelivery(assignments)
-	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, time.Now().UTC()); err != nil {
+	now := time.Now().UTC()
+	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, now); err != nil {
 		return sentinelSend{}, fmt.Errorf("list sentinel grants: %w", err)
 	}
 	if send.Generations, err = st.SentinelGenerations(ctx, sb.ProjectID, assignments); err != nil {
 		return sentinelSend{}, fmt.Errorf("list sentinel value generations: %w", err)
 	}
-	if send.Metadata, err = st.SecretMetadata(ctx, sb.ProjectID, assignments); err != nil {
+	if send.Metadata, err = st.SecretMetadata(ctx, sb, assignments, now); err != nil {
 		return sentinelSend{}, fmt.Errorf("list secret metadata: %w", err)
 	}
 	return send, nil
@@ -125,9 +126,7 @@ func (a sentinelSend) same(b sentinelSend) bool {
 		maps.Equal(a.RawSecrets, b.RawSecrets) &&
 		maps.EqualFunc(a.Grants, b.Grants, func(x, y []secretroute.Grant) bool { return slices.EqualFunc(x, y, sameGrant) }) &&
 		maps.Equal(a.Generations, b.Generations) &&
-		maps.EqualFunc(a.Metadata, b.Metadata, func(x, y sandboxconfig.SecretMetadata) bool {
-			return slices.Equal(x.Scopes, y.Scopes) && x.SubscriptionType == y.SubscriptionType
-		})
+		maps.EqualFunc(a.Metadata, b.Metadata, sandboxconfig.SecretMetadata.Equal)
 }
 
 // markSentinelsIfStale marks a sandbox's sentinel delivery when what a send

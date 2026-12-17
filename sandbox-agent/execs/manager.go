@@ -329,6 +329,7 @@ type Manager struct {
 	env            map[string]string
 	secretEnv      func() map[string]string
 	fileSecrets    []string
+	secretMetadata func() map[string]sandboxconfig.SecretMetadata
 	rawSecrets     func() map[string]string
 	rawSecretPath  func(string) string
 	awaitRaw       func(context.Context) error
@@ -409,6 +410,9 @@ type ManagerConfig struct {
 	SecretEnv func() map[string]string
 	// FileSecrets are delivered through harness files, never automatically exported.
 	FileSecrets []string
+	// SecretMetadata returns the per-variable secret metadata beside
+	// SecretEnv, which says what a sign-in displaces. Nil is none.
+	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
 	// RawSecrets reads the raw secrets held now, variable to delivery
 	// (rawsecrets.Holder.Deliveries), and RawSecretPath the file each is kept
 	// in. Nil holds none.
@@ -452,6 +456,7 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 		env:            cloneMap(cfg.Env),
 		secretEnv:      cfg.SecretEnv,
 		fileSecrets:    append([]string(nil), cfg.FileSecrets...),
+		secretMetadata: cfg.SecretMetadata,
 		rawSecrets:     cfg.RawSecrets,
 		rawSecretPath:  cfg.RawSecretPath,
 		awaitRaw:       cfg.AwaitRawSecrets,
@@ -470,7 +475,8 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 
 // Environment resolves the common execution environment. Live secret sentinels
 // override the base environment; explicit request variables override both.
-// File-delivered credentials remain available to file templates only. A
+// File-delivered credentials remain available to file templates only, and a
+// variable a sign-in displaces reaches no process (ADR 26-12-15-359 §3). A
 // file-delivered raw secret's variable is the path of its file; an
 // env-delivered one's is absent, because its value is put only into the
 // started process's environment (rawEnv).
@@ -478,9 +484,13 @@ func (m *Manager) Environment(override map[string]string, user *User) map[string
 	base := m.env
 	if m.secretEnv != nil {
 		secrets := m.secretEnv()
+		var displaced []string
+		if m.secretMetadata != nil {
+			displaced = sandboxconfig.DisplacedVariables(m.secretMetadata())
+		}
 		exported := make(map[string]string, len(secrets))
 		for name, sentinel := range secrets {
-			if !slices.Contains(m.fileSecrets, name) {
+			if !slices.Contains(m.fileSecrets, name) && !slices.Contains(displaced, name) {
 				exported[name] = sentinel
 			}
 		}

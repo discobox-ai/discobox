@@ -78,6 +78,11 @@ type sandboxCore struct {
 	// advertised that its agent takes secret metadata (ADR 26-12-03-730), as
 	// rawSecretsTaken does for raw secrets.
 	secretMetadataTaken sync.Map
+	// signInsTaken holds, per sandbox, whether its agent last said it takes
+	// what that metadata says of a sign-in (ADR 26-12-15-359 §5): in its
+	// status, or in its health as a document was about to be delivered. One
+	// with no entry is taken for older.
+	signInsTaken sync.Map
 	// booting holds the boot under way of each sandbox whose box is started
 	// and whose sandbox agent has not answered yet (see beginBoot); bootMu
 	// orders its changes with the boot marks they hand over.

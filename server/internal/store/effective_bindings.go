@@ -71,6 +71,24 @@ func (a AppliedSignIn) Displaces(envName string) bool {
 	return envName != a.Binding.EnvName && a.Config.SignInCovers(a.Binding.EnvName, envName)
 }
 
+// displaces names the variables the sign-in displaces, sorted: those its
+// config declares, bound or not, and the numbered forms among rows.
+func (a AppliedSignIn) displaces(rows []model.SandboxSecret) []string {
+	var out []string
+	for _, secret := range a.Config.Secrets {
+		if a.Displaces(secret.Name) {
+			out = append(out, secret.Name)
+		}
+	}
+	for _, row := range rows {
+		if a.Displaces(row.EnvName) {
+			out = append(out, row.EnvName)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Displaced reports whether a sign-in that applies displaces envName.
 func (e EffectiveBindings) Displaced(envName string) bool {
 	return slices.ContainsFunc(e.SignIns, func(a AppliedSignIn) bool { return a.Displaces(envName) })

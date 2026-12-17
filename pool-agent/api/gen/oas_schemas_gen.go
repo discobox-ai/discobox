@@ -4937,6 +4937,98 @@ func (o OptSandboxUser) Or(d SandboxUser) SandboxUser {
 	return d
 }
 
+// NewOptSecretSignIn returns new OptSecretSignIn with value set to v.
+func NewOptSecretSignIn(v SecretSignIn) OptSecretSignIn {
+	return OptSecretSignIn{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretSignIn is optional SecretSignIn.
+type OptSecretSignIn struct {
+	Value SecretSignIn
+	Set   bool
+}
+
+// IsSet returns true if OptSecretSignIn was set.
+func (o OptSecretSignIn) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretSignIn) Reset() {
+	var v SecretSignIn
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretSignIn) SetTo(v SecretSignIn) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretSignIn) Get() (v SecretSignIn, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretSignIn) Or(d SecretSignIn) SecretSignIn {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSecretSignInClaims returns new OptSecretSignInClaims with value set to v.
+func NewOptSecretSignInClaims(v SecretSignInClaims) OptSecretSignInClaims {
+	return OptSecretSignInClaims{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSecretSignInClaims is optional SecretSignInClaims.
+type OptSecretSignInClaims struct {
+	Value SecretSignInClaims
+	Set   bool
+}
+
+// IsSet returns true if OptSecretSignInClaims was set.
+func (o OptSecretSignInClaims) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSecretSignInClaims) Reset() {
+	var v SecretSignInClaims
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSecretSignInClaims) SetTo(v SecretSignInClaims) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSecretSignInClaims) Get() (v SecretSignInClaims, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSecretSignInClaims) Or(d SecretSignInClaims) SecretSignInClaims {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSentinelRouteBody returns new OptSentinelRouteBody with value set to v.
 func NewOptSentinelRouteBody(v SentinelRouteBody) OptSentinelRouteBody {
 	return OptSentinelRouteBody{
@@ -9011,6 +9103,9 @@ func (s *SandboxUser) SetUID(val OptInt64) {
 type SecretMetadata struct {
 	// What the grant may do, as recorded with the credential.
 	Scopes []string `json:"scopes"`
+	// Set when the credential is a sign-in that applies to the sandbox. Sent only to an agent that
+	// declared signIns, since an older one refuses a field it does not know.
+	SignIn OptSecretSignIn `json:"signIn"`
 	// The plan or account kind the grant belongs to.
 	SubscriptionType OptString `json:"subscriptionType"`
 }
@@ -9018,6 +9113,11 @@ type SecretMetadata struct {
 // GetScopes returns the value of Scopes.
 func (s *SecretMetadata) GetScopes() []string {
 	return s.Scopes
+}
+
+// GetSignIn returns the value of SignIn.
+func (s *SecretMetadata) GetSignIn() OptSecretSignIn {
+	return s.SignIn
 }
 
 // GetSubscriptionType returns the value of SubscriptionType.
@@ -9030,9 +9130,81 @@ func (s *SecretMetadata) SetScopes(val []string) {
 	s.Scopes = val
 }
 
+// SetSignIn sets the value of SignIn.
+func (s *SecretMetadata) SetSignIn(val OptSecretSignIn) {
+	s.SignIn = val
+}
+
 // SetSubscriptionType sets the value of SubscriptionType.
 func (s *SecretMetadata) SetSubscriptionType(val OptString) {
 	s.SubscriptionType = val
+}
+
+// A bound credential that is a sign-in a person made from a client, which wins over every other
+// login of its provider (ADR 26-12-15-359 §3). It carries no credential. The Go type is
+// sandboxconfig.SecretSignIn.
+// Ref: #/components/schemas/SecretSignIn
+type SecretSignIn struct {
+	// The values the sign-in's declaration names beside the token.
+	Claims OptSecretSignInClaims `json:"claims"`
+	// The variables the sign-in displaces, which no process is given.
+	Displaces []string `json:"displaces"`
+	// The provider's id in the harness's bundle.
+	Provider string `json:"provider"`
+	// The credential's type, token or oauth.
+	Type string `json:"type"`
+}
+
+// GetClaims returns the value of Claims.
+func (s *SecretSignIn) GetClaims() OptSecretSignInClaims {
+	return s.Claims
+}
+
+// GetDisplaces returns the value of Displaces.
+func (s *SecretSignIn) GetDisplaces() []string {
+	return s.Displaces
+}
+
+// GetProvider returns the value of Provider.
+func (s *SecretSignIn) GetProvider() string {
+	return s.Provider
+}
+
+// GetType returns the value of Type.
+func (s *SecretSignIn) GetType() string {
+	return s.Type
+}
+
+// SetClaims sets the value of Claims.
+func (s *SecretSignIn) SetClaims(val OptSecretSignInClaims) {
+	s.Claims = val
+}
+
+// SetDisplaces sets the value of Displaces.
+func (s *SecretSignIn) SetDisplaces(val []string) {
+	s.Displaces = val
+}
+
+// SetProvider sets the value of Provider.
+func (s *SecretSignIn) SetProvider(val string) {
+	s.Provider = val
+}
+
+// SetType sets the value of Type.
+func (s *SecretSignIn) SetType(val string) {
+	s.Type = val
+}
+
+// The values the sign-in's declaration names beside the token.
+type SecretSignInClaims map[string]string
+
+func (s *SecretSignInClaims) init() SecretSignInClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
 }
 
 // One binding's say over a sentinel - its route lists, every one of which a request must pass, and

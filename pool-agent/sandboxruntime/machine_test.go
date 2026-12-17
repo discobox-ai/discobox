@@ -2045,6 +2045,8 @@ type fakeMachineAgents struct {
 	// unnamed has every agent name no layer on /healthz, as one older than
 	// agentlayer.Health's layer does.
 	unnamed bool
+	// signIns has every agent say on /healthz that it takes sign-ins.
+	signIns bool
 	// healthzHeld, when set, holds every agent's /healthz until it is
 	// closed, as an agent still coming up does; healthzAsked is told of
 	// each request it holds.
@@ -2113,7 +2115,7 @@ func (a *fakeMachineAgents) start(name string, cfg sandboxconfig.Config, layer s
 	if a.unnamed {
 		layer = ""
 	}
-	agent := &fakeMachineAgent{sandboxID: cfg.SandboxID, poolKey: a.poolKey, layer: layer, healthzHeld: a.healthzHeld, healthzAsked: a.healthzAsked}
+	agent := &fakeMachineAgent{sandboxID: cfg.SandboxID, poolKey: a.poolKey, layer: layer, signIns: a.signIns, healthzHeld: a.healthzHeld, healthzAsked: a.healthzAsked}
 	if a.servers == nil {
 		a.servers = map[string]*fakeMachineAgent{}
 	}
@@ -2191,12 +2193,15 @@ type fakeMachineAgent struct {
 	poolKey   ed25519.PublicKey
 	// layer is the agent layer it runs from, which its /healthz names.
 	layer string
-	// healthzHeld and healthzAsked are fakeMachineAgents'.
+	// signIns, healthzHeld and healthzAsked are fakeMachineAgents'.
+	signIns                   bool
 	healthzHeld, healthzAsked chan struct{}
 
 	mu        sync.Mutex
 	delivered []int64
-	clears    int
+	// metadata is the secret metadata of the last document delivered.
+	metadata map[string]sandboxconfig.SecretMetadata
+	clears   int
 	// confirms and resumes are the power-downs it confirmed and the thaws
 	// it was told of (autostop/confirm, autostop/resumed).
 	confirms int
@@ -2249,7 +2254,7 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if err := json.NewEncoder(w).Encode(agentlayer.Health{OK: true, Layer: a.layer}); err != nil {
+		if err := json.NewEncoder(w).Encode(agentlayer.Health{OK: true, Layer: a.layer, SignIns: a.signIns}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 	case r.Method == http.MethodPut && r.URL.Path == prefix+"/runtime-config":
@@ -2264,6 +2269,7 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		a.delivered = append(a.delivered, doc.Revision)
+		a.metadata = doc.SecretMetadata
 		a.calls = append(a.calls, "runtime-config")
 		a.mu.Unlock()
 		if err := json.NewEncoder(w).Encode(doc); err != nil {
@@ -2890,5 +2896,33 @@ func TestARefusedResumeIsNoStopAndIsBackedOff(t *testing.T) {
 	r.resumeInBackground(ctx, slog.Default(), "sbx_12")
 	if _, resuming := r.resuming.Load("sbx_12"); resuming {
 		t.Fatal("the state poll resumed again within resumeRetryInterval of a refused resume")
+	}
+}
+
+// The first document a box gets names its sign-ins, before the agent's first
+// status report: its first harness launch reads them. An agent whose
+// /healthz does not say it takes them is sent none (ADR 26-12-15-359 §5).
+func TestABoxesFirstDocumentCarriesItsSignIns(t *testing.T) {
+	for _, takes := range []bool{true, false} {
+		t.Run(fmt.Sprint(takes), func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			f.agents.signIns = takes
+			req := machineCreate("sbx_s")
+			req.SecretMetadata = workerclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(workerclient.PoolSandboxCreateRequestSecretMetadata{
+				"OAUTH_TOKEN": {SignIn: workerclient.NewOptSecretSignIn(workerclient.SecretSignIn{Provider: "vendor", Type: "oauth"})},
+			})
+			if _, err := f.runtime.CreateSandbox(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+			agent := f.agents.get(t, "sbx_s")
+			if got := agent.revisions(); len(got) != 1 {
+				t.Fatalf("deliveries = %v, want one", got)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if got := agent.metadata["OAUTH_TOKEN"].SignIn; (got != nil) != takes {
+				t.Fatalf("sign-in delivered = %+v to an agent that takes them: %v", got, takes)
+			}
+		})
 	}
 }

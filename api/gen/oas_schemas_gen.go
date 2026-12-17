@@ -42808,6 +42808,10 @@ type UpdatePoolStatusBody struct {
 	// them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends
 	// none, and is sent none.
 	SecretMetadata OptBool `json:"secretMetadata"`
+	// The agent takes what secretMetadata says of a sign-in, and hands it to a sandbox whose agent takes
+	// it. Declared on every report; an agent from before it sends none, and is sent secretMetadata
+	// without it.
+	SignIns OptBool `json:"signIns"`
 	// The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it
 	// boots or thaws which wake the start was for. Declared on every report; an agent from before sends
 	// none, and is sent no wakeAt, which its decoder would refuse.
@@ -42922,6 +42926,11 @@ func (s *UpdatePoolStatusBody) GetSentinelFormPlaces() OptBool {
 // GetSecretMetadata returns the value of SecretMetadata.
 func (s *UpdatePoolStatusBody) GetSecretMetadata() OptBool {
 	return s.SecretMetadata
+}
+
+// GetSignIns returns the value of SignIns.
+func (s *UpdatePoolStatusBody) GetSignIns() OptBool {
+	return s.SignIns
 }
 
 // GetWakeStarts returns the value of WakeStarts.
@@ -43047,6 +43056,11 @@ func (s *UpdatePoolStatusBody) SetSentinelFormPlaces(val OptBool) {
 // SetSecretMetadata sets the value of SecretMetadata.
 func (s *UpdatePoolStatusBody) SetSecretMetadata(val OptBool) {
 	s.SecretMetadata = val
+}
+
+// SetSignIns sets the value of SignIns.
+func (s *UpdatePoolStatusBody) SetSignIns(val OptBool) {
+	s.SignIns = val
 }
 
 // SetWakeStarts sets the value of WakeStarts.
