@@ -31,7 +31,9 @@ go tool task test:rex REX=/path/rex   # against another build
 ```
 
 The live tests are skipped unless `DISCOBOX_TEST_REX` names a rex binary, and
-the scope test also needs root on a systemd host.
+the scope test also needs root on a systemd host. The restore tests are the
+opposite: a root rex-server records no resume command for what its shells run,
+so they skip as root, and `ci:rex` runs them again as the caller.
 
 ## Offline fixtures
 
