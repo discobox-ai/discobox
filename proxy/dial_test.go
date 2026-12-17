@@ -354,7 +354,8 @@ func TestPoolProxySOCKSCannotReachTheUpstreamProxy(t *testing.T) {
 // machine's own name.
 func TestDestinationDialerGivesAClientNoHopExemption(t *testing.T) {
 	name, addr := loopbackAlias(t)
-	listener, err := net.Listen("tcp", net.JoinHostPort(addr.String(), "0"))
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(context.Background(), "tcp", net.JoinHostPort(addr.String(), "0"))
 	if err != nil {
 		t.Fatal(err)
 	}
