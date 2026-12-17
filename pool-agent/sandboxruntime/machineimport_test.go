@@ -386,9 +386,6 @@ func TestAnImportedTreeIsNotPlacedAgainByARebuild(t *testing.T) {
 	if _, err := r.CreateSandbox(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want the machine rebuilt on its own root", f.driver.upgrades)
-	}
 	if inst, err = f.owner.Instance(ctx, "sbx-importcut"); err != nil {
 		t.Fatal(err)
 	}

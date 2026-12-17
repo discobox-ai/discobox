@@ -917,13 +917,14 @@ was meant to show (#1523).
 ## A machine's root
 
 - **The pool never gives a machine a new root.** A rebuild is always in
-  place, on the root the machine has (`rebuildInPlace`), and nothing calls
-  `engine.Upgrade`. Why: disco-vm makes every VM with its workspace on its
+  place, on the root the machine has (`rebuildInPlace`). disco-vm has no
+  call that gives a machine a new root since it removed `Upgrade` (disco-vm
+  ADR 26-12-17-654). Why: disco-vm makes every VM with its workspace on its
   root (disco-vm ADR 26-12-09-169), so a new root would take the sandbox
-  with it; archil refuses one for a VM without a data disk, and keeps an
-  older VM's data disk without the pool knowing of it (disco-vm ADR
-  26-12-09-454). Nothing in the pool reads whether a machine has a data
-  disk: a branch on one is disco-vm's to make.
+  with it. archil keeps an older VM's data disk until the VM is destroyed,
+  without the pool knowing of it (disco-vm ADR 26-12-17-654 §2). Nothing in
+  the pool reads whether a machine has a data disk: a branch on one is
+  disco-vm's to make.
 
 - **What the pool reads from a guest is bounded, and it runs nothing there
   to learn it.** A record the agent leaves in a machine is read with the
