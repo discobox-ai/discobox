@@ -606,9 +606,11 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
-	if opts.Destinations != nil && opts.Destinations.PublicOnly && !p.takesDestinations {
-		return nil, state, errDestinationsNotTaken
-	}
+	// What the agent does take is sent either way: an egress narrowed or a
+	// gateway removed must reach the pool though the rule cannot. The refusal
+	// follows, so the sandbox's condition says the rule was not delivered and
+	// the update is tried again.
+	ruleNotTaken := opts.Destinations != nil && opts.Destinations.PublicOnly && !p.takesDestinations
 	req := p.updateRequest(opts)
 	poolSandbox, err := client.PoolUpdateSandbox(ctx, req, poolclient.PoolUpdateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
 	if err != nil {
@@ -618,6 +620,9 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 	state, err = json.Marshal(runtimeSandbox)
 	if err != nil {
 		return nil, state, err
+	}
+	if ruleNotTaken {
+		return runtimeSandbox, state, errDestinationsNotTaken
 	}
 	return runtimeSandbox, state, nil
 }

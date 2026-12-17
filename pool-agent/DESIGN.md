@@ -3942,7 +3942,10 @@ reaches.
 
 The agent loads the table when it starts and each time a sandbox's destination
 rule is written or removed, and a create or update fails if a restricting rule cannot be
-loaded. The builder's unit loads it again as an `ExecStartPre`
+loaded. A create loads its rule (`Runtime.FenceDestinations`) before it pulls
+a source, since the Git fetch runs beside the create and the create loads the
+rule only when it stages the sandbox. A running builder whose cgroup cannot be
+matched (cgroup v1) is refused the same way: the rule is not loaded without it. The builder's unit loads it again as an `ExecStartPre`
 (`destination-fence`), because a restart gives the unit a new cgroup, and fails
 if the rules restrict and there is no cgroup v2 to match. A pool
 with no restriction has no table. Allowed host names are resolved when the

@@ -46,6 +46,10 @@ type Options struct {
 	// Development are the development bundles, read from their OCI image
 	// layouts, which a development server's release references name.
 	Development *devbundles.Set
+	// Endpoints is where a reference a person named may be fetched from: the
+	// operator's policy, which a plain default of public addresses only
+	// leaves out. Release references are not held to it.
+	Endpoints sandbox.EndpointPolicy
 }
 
 // Service answers a pool's asset reads.
@@ -87,7 +91,7 @@ const fetchTimeout = 10 * time.Minute
 // layouts and registries.
 func New(store *store.Store, opts Options) *Service {
 	layouts := layoutSource{bundles: opts.Development}
-	registry := registrySource{}
+	registry := registrySource{person: opts.Endpoints.Transport()}
 	// The layouts first, as harness registration reads a bundle: what they
 	// hold is what was built here.
 	return newService(store, opts, []source{layouts, registry}, []source{layouts, registry})

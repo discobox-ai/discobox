@@ -79,6 +79,13 @@ func HoldPersonRequests(holds *Holds) func(http.Handler) http.Handler {
 			}
 			ctx, release := holds.Hold(r.Context(), subject)
 			defer release()
+			// A held request ends with the credential that opened it, as well
+			// as with the role that allows it.
+			if principal, ok := PrincipalFromContext(ctx); ok && !principal.Expires.IsZero() {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithDeadline(ctx, principal.Expires)
+				defer cancel()
+			}
 			serveHeld(next, w, r.WithContext(ctx))
 		})
 	}

@@ -288,7 +288,7 @@ func MatchPersonRoute(method, rest string, rex bool) (PersonRoute, bool) {
 			}
 			continue
 		}
-		if matchRolePath(route.Path, rest) {
+		if matchRolePath(route.Path, rest, true) {
 			return route, true
 		}
 	}
@@ -325,8 +325,9 @@ func (a PersonAuthorizer) Authorize(r *http.Request) (bool, error) {
 	prefix, _ := projectPrefix(path)
 	rex := prefix == "/rex/"
 	rest := strings.TrimPrefix(path, prefix+projectID)
-	// A trailing slash names another route to the router, and none of these.
-	if rest != "" && (strings.HasSuffix(rest, "/") || !strings.HasPrefix(rest, "/")) {
+	// A trailing slash names another route to the router, and none of these
+	// but one that proxies the rest of its path (MatchPersonRoute).
+	if rest != "" && (rest == "/" || !strings.HasPrefix(rest, "/")) {
 		return false, denied("%s %s is not a route a person reaches", r.Method, path)
 	}
 	rest = strings.TrimPrefix(rest, "/")
@@ -390,14 +391,14 @@ func (a PersonAuthorizer) owns(ctx context.Context, projectID, sandboxID, userID
 	if sandboxID == "" {
 		return false, nil
 	}
-	box, err := a.Store.WithPrimaryRead().GetSandbox(ctx, projectID, sandboxID)
+	creator, err := a.Store.WithPrimaryRead().SandboxCreator(ctx, projectID, sandboxID)
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return box.ID == sandboxID && box.CreatedByUserID == userID, nil
+	return creator == userID, nil
 }
 
 // readsOneWay reports whether the escaped path splits into the same segments

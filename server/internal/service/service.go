@@ -214,6 +214,7 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 		PoolBundle:     dockerworker.EffectivePoolAgentBundle(options.ServerDefaults),
 		ReleaseBundles: releaseBundles,
 		Development:    options.DevelopmentBundles,
+		Endpoints:      options.ProviderEndpoints,
 	})
 	// A development bundle a pool's daemon built is a new digest for what it
 	// names: the built-in harnesses are seeded again onto it, and the platform

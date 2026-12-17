@@ -81,6 +81,20 @@ func (a *App) resolveProjectID(ctx context.Context, client *apiclientgen.Client,
 			named = append(named, project.ID)
 		}
 	}
+	ids := make([]string, 0, len(projects))
+	for _, project := range projects {
+		ids = append(ids, project.ID)
+	}
+	var short []string
+	if isResolvableShortID(id) {
+		short = idpkg.ResolveShort(id, ids)
+	}
+	// A name someone else's project may carry must not stand in for an ID
+	// the operator typed: when one value is both a name and a short ID, act
+	// on neither.
+	if len(named) > 0 && len(short) > 0 && (len(named) != 1 || len(short) != 1 || named[0] != short[0]) {
+		return "", fmt.Errorf("%q is the name of %s and the short ID of %s: use a full ID", value, strings.Join(named, ", "), strings.Join(short, ", "))
+	}
 	switch len(named) {
 	case 0:
 	case 1:
@@ -90,10 +104,6 @@ func (a *App) resolveProjectID(ctx context.Context, client *apiclientgen.Client,
 	}
 	if !isResolvableShortID(id) {
 		return id, nil
-	}
-	ids := make([]string, 0, len(projects))
-	for _, project := range projects {
-		ids = append(ids, project.ID)
 	}
 	return resolveShortID(id, "project ID", ids)
 }

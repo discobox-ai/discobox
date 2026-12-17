@@ -115,7 +115,7 @@ func (a ProjectAuthorizer) Member(ctx context.Context, projectID string, princip
 	// The operator counts as project_admin in every project, whether or not
 	// it has a row there (ADR 26-12-14-049 §§2, 5). A project that is gone is
 	// nobody's, so what outlives its request ends.
-	if _, err := a.Store.GetProject(ctx, projectID); errors.Is(err, store.ErrNotFound) {
+	if err := a.Store.ProjectExists(ctx, projectID); errors.Is(err, store.ErrNotFound) {
 		return authorizationError{status: http.StatusForbidden, err: errors.New("project access denied")}
 	} else if err != nil {
 		return authorizationError{status: http.StatusInternalServerError, err: err}
@@ -342,7 +342,7 @@ func (a SandboxRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 		return ok, err
 	}
 	for _, route := range sandboxRole {
-		if (route.method != anyMethod && route.method != r.Method) || !matchRolePath(route.path, rest) {
+		if (route.method != anyMethod && route.method != r.Method) || !matchRolePath(route.path, rest, false) {
 			continue
 		}
 		if route.service != "" && r.URL.Query().Get("service") != route.service {
@@ -430,7 +430,7 @@ func (a SandboxRoleAuthorizer) authorizeDiscoboxAPI(r *http.Request, principal P
 		return false, authorizationError{status: http.StatusInternalServerError, err: err}
 	}
 	_, rest, _ := projectRoute(r.URL.Path)
-	requestAccess := (rest == "api-access-requests" && (r.Method == http.MethodPost || r.Method == http.MethodGet)) || (matchRolePath("api-access-requests/*", rest) && r.Method == http.MethodGet)
+	requestAccess := (rest == "api-access-requests" && (r.Method == http.MethodPost || r.Method == http.MethodGet)) || (matchRolePath("api-access-requests/*", rest, false) && r.Method == http.MethodGet)
 	if caller.DesiredState == model.DesiredStateDeleted {
 		return false, authorizationError{status: http.StatusForbidden, err: errCallerDeleted}
 	}
@@ -542,16 +542,26 @@ func projectRoute(path string) (string, string, bool) {
 // matchRolePath matches a role route's path, where "*" is exactly one segment
 // and a final "**" one or more. No segment of the path may be empty, "." or
 // "..": what a route names is where the path goes, and a dot segment resolved
-// further along would go somewhere the route never named.
-func matchRolePath(pattern, path string) bool {
+// further along would go somewhere the route never named. A trailing slash is
+// an empty last segment: with trailingSlash, a pattern ending in "**" takes it
+// as the root of what it proxies, and no other pattern does.
+func matchRolePath(pattern, path string, trailingSlash bool) bool {
 	want, got := strings.Split(pattern, "/"), strings.Split(path, "/")
+	rest := len(want) - 1
+	// A trailing slash is an empty last segment. Where the caller allows it, a
+	// pattern ending in ** takes it as the root of what the route proxies; no
+	// other pattern does.
+	rooted := trailingSlash && want[rest] == "**" && got[len(got)-1] == ""
+	if rooted {
+		got = got[:len(got)-1]
+	}
 	for _, segment := range got {
 		if segment == "" || segment == "." || segment == ".." {
 			return false
 		}
 	}
-	if rest := len(want) - 1; want[rest] == "**" {
-		if len(got) <= rest {
+	if want[rest] == "**" {
+		if len(got) < rest || (len(got) == rest && !rooted) {
 			return false
 		}
 		want, got = want[:rest], got[:rest]

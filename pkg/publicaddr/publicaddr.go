@@ -12,9 +12,10 @@ import (
 )
 
 // notPublic is every range that is not public: this host, private and shared
-// (CGNAT, RFC 6598) networks, loopback, link-local, multicast, reserved, and
-// the local-use NAT64 prefix (RFC 8215), which may carry any of them.
-var notPublic = []netip.Prefix{
+// (CGNAT, RFC 6598) networks, loopback, link-local, multicast, reserved, the
+// local-use NAT64 prefix (RFC 8215), which may carry any of them, and the
+// well-known NAT64 prefix's image of each IPv4 range.
+var notPublic = withNAT64Images([]netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
@@ -30,6 +31,27 @@ var notPublic = []netip.Prefix{
 	netip.MustParsePrefix("fc00::/7"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("ff00::/8"),
+})
+
+// nat64 is the well-known NAT64 prefix (RFC 6052): its addresses are public
+// as the IPv4 address they embed is, so each IPv4 range above is also refused
+// as written in it. On an IPv6-only network with DNS64, a name that has only
+// an IPv4 address in a private range answers with that address in this prefix.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+// withNAT64Images adds to ranges the NAT64 image of each IPv4 range.
+func withNAT64Images(ranges []netip.Prefix) []netip.Prefix {
+	base := nat64.Addr().As16()
+	out := slices.Clone(ranges)
+	for _, p := range ranges {
+		if !p.Addr().Is4() {
+			continue
+		}
+		v4 := p.Addr().As4()
+		copy(base[12:], v4[:])
+		out = append(out, netip.PrefixFrom(netip.AddrFrom16(base), 96+p.Bits()))
+	}
+	return out
 }
 
 // NotPublic is the ranges Is answers false for, for what refuses them without

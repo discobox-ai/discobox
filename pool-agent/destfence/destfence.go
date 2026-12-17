@@ -39,7 +39,9 @@ const (
 	buildBridge = "buildkit0"
 	// builderCgroup is the builder unit's cgroup: every socket buildkitd and
 	// the processes it starts in the pool's own network namespace open.
-	builderCgroup = "system.slice/discobox-buildkitd.service"
+	builderCgroup = "system.slice/" + builderUnit
+	// builderUnit is the builder's systemd unit.
+	builderUnit = "discobox-buildkitd.service"
 	// cgroupLevels bounds the depth the builder's cgroup is matched at. The
 	// level the kernel compares at counts from the machine's cgroup root on
 	// some versions and from the pool's on others, and a pool that is a
@@ -80,6 +82,13 @@ func Apply(ctx context.Context, read func() (egress.Destinations, error), inBuil
 		if inBuilder && rule.PublicOnly && !builder {
 			return fmt.Errorf("the builder's cgroup %s is not there to match: this pool needs cgroup v2", builderCgroup)
 		}
+		if rule.PublicOnly && !builder && !inBuilder && builderActive(ctx) {
+			// A builder running where its cgroup cannot be matched (cgroup
+			// v1), started while the pool was unrestricted, would keep
+			// pulling from private registries and fetching private build
+			// contexts. Nothing of this pool may carry on unfenced.
+			return fmt.Errorf("the builder is running and its cgroup %s is not there to match: this pool needs cgroup v2 to restrict destinations", builderCgroup)
+		}
 		if err := load(ctx, rule, builder); err != nil {
 			return err
 		}
@@ -98,6 +107,11 @@ func Apply(ctx context.Context, read func() (egress.Destinations, error), inBuil
 func same(a, b egress.Destinations) bool {
 	return a.PublicOnly == b.PublicOnly && a.CheckUpstream == b.CheckUpstream &&
 		slices.Equal(slices.Sorted(slices.Values(a.Allowed)), slices.Sorted(slices.Values(b.Allowed)))
+}
+
+// builderActive is whether the builder's unit is running, a seam for tests.
+var builderActive = func(ctx context.Context) bool {
+	return childproc.Run(exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", builderUnit)) == nil
 }
 
 func builderExists() bool {

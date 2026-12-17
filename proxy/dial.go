@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -49,9 +50,72 @@ type destinationDialer struct {
 	// rule is the pool's limit on destinations, replaced whole while the
 	// proxy runs; nil is none.
 	rule atomic.Pointer[egress.Destinations]
+	// open is every connection this dialer made that is still open, by the
+	// rule it was dialed under.
+	openMu sync.Mutex
+	open   map[*dialedConn]struct{}
 	// lookup resolves a name bound for the upstream proxy. Nil is the
 	// system's resolver; only tests set it.
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+	// answers is what lookup said lately, so that a request through the
+	// upstream proxy does not wait on a resolver each time.
+	answersMu sync.Mutex
+	answers   map[string]lookupAnswer
+	// now is the clock the answers expire by. Nil is time.Now; only tests set it.
+	now func() time.Time
+}
+
+// A lookup's answer, a failed one included, is kept this long, and at most
+// this many names are kept.
+const (
+	lookupAnswerTTL = 30 * time.Second
+	lookupAnswerMax = 1024
+)
+
+type lookupAnswer struct {
+	addrs   []netip.Addr
+	failed  bool
+	expires time.Time
+}
+
+// resolveNamed answers what the pool resolves name to. A name that did not
+// resolve answers failed.
+func (d *destinationDialer) resolveNamed(ctx context.Context, name string) (addrs []netip.Addr, failed bool) {
+	now := time.Now
+	if d.now != nil {
+		now = d.now
+	}
+	d.answersMu.Lock()
+	cached, ok := d.answers[name]
+	d.answersMu.Unlock()
+	if ok && now().Before(cached.expires) {
+		return cached.addrs, cached.failed
+	}
+	lookup := d.lookup
+	if lookup == nil {
+		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, upstreamLookupTimeout)
+	defer cancel()
+	addrs, err := lookup(ctx, name)
+	// Only an answer, or the resolver's "no such host", is kept. A lookup that
+	// ended on a canceled request, the deadline, or a resolver error ended on
+	// something the caller can cause, and would make a private name pass the
+	// check for as long as it is kept.
+	var notFound *net.DNSError
+	if err != nil && (!errors.As(err, &notFound) || !notFound.IsNotFound) {
+		return nil, true
+	}
+	answer := lookupAnswer{addrs: addrs, failed: err != nil, expires: now().Add(lookupAnswerTTL)}
+	d.answersMu.Lock()
+	if d.answers == nil || len(d.answers) >= lookupAnswerMax {
+		d.answers = map[string]lookupAnswer{}
+	}
+	d.answers[name] = answer
+	d.answersMu.Unlock()
+	return answer.addrs, answer.failed
 }
 
 // upstreamLookupTimeout bounds resolving a name bound for the upstream proxy.
@@ -94,17 +158,9 @@ func (d *destinationDialer) refuseNamed(ctx context.Context, addr string) error 
 	if name == "localhost" || strings.HasSuffix(name, ".localhost") || !hostName(name) {
 		return refused
 	}
-	lookup := d.lookup
-	if lookup == nil {
-		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
-			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, upstreamLookupTimeout)
-	defer cancel()
-	addrs, err := lookup(ctx, name)
-	if err != nil {
-		return nil //nolint:nilerr // Unresolved here is the upstream's to decide.
+	addrs, failed := d.resolveNamed(ctx, name)
+	if failed {
+		return nil // Unresolved here is the upstream's to decide.
 	}
 	for _, resolved := range addrs {
 		if !publicaddr.Is(resolved) {
@@ -192,7 +248,8 @@ func (d *destinationDialer) DialContext(ctx context.Context, network, addr strin
 	if !d.allowLoopback && !isVia {
 		controls = append(controls, refuseOwnAddress)
 	}
-	if rule := d.rule.Load(); rule != nil && rule.PublicOnly && (!isVia || rule.CheckUpstream) {
+	rule := d.rule.Load()
+	if rule != nil && rule.PublicOnly && (!isVia || rule.CheckUpstream) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("dial %s: %w", addr, err)
@@ -214,7 +271,75 @@ func (d *destinationDialer) DialContext(ctx context.Context, network, addr strin
 			return nil
 		}
 	}
-	return dialer.DialContext(ctx, network, addr)
+	conn, err := dialer.DialContext(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	return d.track(conn, rule), nil
+}
+
+// dialedConn is a connection made under a destination rule.
+type dialedConn struct {
+	net.Conn
+	d    *destinationDialer
+	rule *egress.Destinations
+}
+
+func (c *dialedConn) Close() error {
+	c.d.openMu.Lock()
+	delete(c.d.open, c)
+	c.d.openMu.Unlock()
+	return c.Conn.Close()
+}
+
+// halfClosableConn is a dialedConn whose connection can half-close, which the
+// relays check for (proxy/REVIEW.md): the wrapper has CloseWrite exactly when
+// what it wraps does.
+type halfClosableConn struct{ *dialedConn }
+
+func (c halfClosableConn) CloseWrite() error {
+	half, ok := c.Conn.(interface{ CloseWrite() error })
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return half.CloseWrite()
+}
+
+// track records conn as made under rule. A rule that moved while it was dialed
+// leaves it closed.
+func (d *destinationDialer) track(conn net.Conn, rule *egress.Destinations) net.Conn {
+	tracked := &dialedConn{Conn: conn, d: d, rule: rule}
+	d.openMu.Lock()
+	if d.open == nil {
+		d.open = map[*dialedConn]struct{}{}
+	}
+	d.open[tracked] = struct{}{}
+	d.openMu.Unlock()
+	if d.rule.Load() != rule {
+		_ = tracked.Close()
+	}
+	if _, ok := conn.(interface{ CloseWrite() error }); ok {
+		return halfClosableConn{tracked}
+	}
+	return tracked
+}
+
+// closeStale closes every open connection made under a rule that is not the
+// current one, a busy one included: an HTTP/2 connection with a stream open is
+// reused by later requests with no dial, so no check of the address.
+func (d *destinationDialer) closeStale() {
+	current := d.rule.Load()
+	d.openMu.Lock()
+	var stale []*dialedConn
+	for c := range d.open {
+		if c.rule != current {
+			stale = append(stale, c)
+		}
+	}
+	d.openMu.Unlock()
+	for _, c := range stale {
+		_ = c.Close()
+	}
 }
 
 // refuseNonPublicAddress is a net.Dialer Control: it sees the address each
@@ -308,9 +433,11 @@ func (h *httpProxy) refuseOwnLoopback(req, outbound *http.Request, meta *request
 	return resp
 }
 
-// closeIdleConnections drops the pooled upstream connections of every
-// transport, so a destination rule just narrowed decides the next request.
-func (h *httpProxy) closeIdleConnections() {
+// closeConnectionsMadeUnderOldRule closes the upstream connections made before
+// the destination rule changed, busy ones too, and the pooled ones of every
+// transport, so the rule just applied decides the next request.
+func (h *httpProxy) closeConnectionsMadeUnderOldRule() {
+	h.destinations.closeStale()
 	if h.proxy.Tr != nil {
 		h.proxy.Tr.CloseIdleConnections()
 	}

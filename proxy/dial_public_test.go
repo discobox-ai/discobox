@@ -3,12 +3,14 @@ package proxy
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/elazarl/goproxy"
 
@@ -144,5 +146,122 @@ func TestAnUpstreamIsNotToldAPortThePoolDoesNotAllow(t *testing.T) {
 		if _, err := h.proxy.Tr.Proxy(req); (err != nil) != refused {
 			t.Errorf("Host %s: %v, want refused %t", host, err, refused)
 		}
+	}
+}
+
+// A connection that is busy when the rule narrows is closed, not left for
+// later requests to reuse with no dial and no check of the address.
+func TestANarrowedRuleClosesAConnectionMadeUnderTheOldOne(t *testing.T) {
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	accepted := make(chan net.Conn, 2)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- conn
+		}
+	}()
+	d := &destinationDialer{allowLoopback: true}
+	conn, err := d.DialContext(t.Context(), "tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	server := <-accepted
+	defer server.Close()
+
+	// The rule is the same one: the connection stays.
+	d.closeStale()
+	if _, err := conn.Write([]byte("x")); err != nil {
+		t.Fatalf("a connection made under the current rule was closed: %v", err)
+	}
+	d.rule.Store(&egress.Destinations{PublicOnly: true})
+	d.closeStale()
+	if _, err := conn.Write([]byte("x")); err == nil {
+		t.Fatal("a connection made before the rule narrowed is still open")
+	}
+}
+
+// A name bound for the upstream proxy is looked up once in a while, not on
+// every request, and a name that did not resolve is remembered too.
+func TestANamedDestinationIsLookedUpOncePerWhile(t *testing.T) {
+	now := time.Now()
+	lookups := map[string]int{}
+	d := &destinationDialer{
+		now: func() time.Time { return now },
+		lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
+			lookups[host]++
+			if host == "gone.example" {
+				return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+			}
+			if host == "slow.example" {
+				return nil, context.DeadlineExceeded
+			}
+			return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+		},
+	}
+	d.rule.Store(&egress.Destinations{PublicOnly: true})
+	for range 3 {
+		if err := d.refuseNamed(t.Context(), "internal.example:443"); !errors.Is(err, errPrivateDestination) {
+			t.Fatalf("a name that resolves to 10.0.0.1 = %v, want it refused", err)
+		}
+		if err := d.refuseNamed(t.Context(), "gone.example:443"); err != nil {
+			t.Fatalf("a name that does not resolve here = %v, want the upstream to decide", err)
+		}
+	}
+	if lookups["internal.example"] != 1 || lookups["gone.example"] != 1 {
+		t.Fatalf("lookups = %v, want one each", lookups)
+	}
+	// A lookup that ended on something else is asked again, never kept.
+	for range 2 {
+		if err := d.refuseNamed(t.Context(), "slow.example:443"); err != nil {
+			t.Fatalf("a name whose lookup timed out = %v, want the upstream to decide", err)
+		}
+	}
+	if lookups["slow.example"] != 2 {
+		t.Fatalf("lookups = %v, want a failed lookup asked again each time", lookups)
+	}
+	now = now.Add(lookupAnswerTTL + time.Second)
+	_ = d.refuseNamed(t.Context(), "internal.example:443")
+	if lookups["internal.example"] != 2 {
+		t.Fatalf("lookups = %v, want a new one after the answer expired", lookups)
+	}
+}
+
+// A connection the dialer made half-closes where the one it wraps does, which
+// the relays decide what to wait for by.
+func TestADialedConnectionHalfClosesAsTheOneItWrapsDoes(t *testing.T) {
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			defer conn.Close()
+			_, _ = io.Copy(io.Discard, conn)
+		}
+	}()
+	d := &destinationDialer{allowLoopback: true}
+	conn, err := d.DialContext(t.Context(), "tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	half, ok := conn.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatal("a TCP connection the dialer made cannot half-close")
+	}
+	if err := half.CloseWrite(); err != nil {
+		t.Fatal(err)
 	}
 }

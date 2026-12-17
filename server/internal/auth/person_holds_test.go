@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -72,5 +74,60 @@ func TestAPersonsHeldRequestsEndWhenTheirRoleDoes(t *testing.T) {
 	}
 	if got := refused(); got != [4]bool{true, true, true, true} {
 		t.Fatalf("holds after the identity provider was removed: %v", got)
+	}
+}
+
+// A request a person holds open ends when the token they made it with expires,
+// not only when their role does.
+func TestAPersonsHeldRequestEndsWhenTheirTokenExpires(t *testing.T) {
+	holds := NewHolds(PersonRoles{Store: roleStore(t)})
+	ended := make(chan struct{})
+	handler := HoldPersonRequests(holds)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+			t.Error("the held request outlived the token")
+		}
+		close(ended)
+	}))
+	ctx := WithPrincipal(context.Background(), Principal{Type: PrincipalTypePerson, Expires: time.Now().Add(100 * time.Millisecond)})
+	ctx = WithHeldSubject(ctx, PersonHold{UserID: "person", ProjectID: "proj-1", Need: model.ProjectRoleView})
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/x", nil))
+	<-ended
+}
+
+// A handler that hijacks its connection and ignores the request's context
+// still loses the connection when the context ends.
+func TestAHeldHijackedConnectionClosesWhenTheContextEnds(t *testing.T) {
+	holds := NewHolds(PersonRoles{Store: roleStore(t)})
+	handler := HoldPersonRequests(holds)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// Reads until the connection is closed under it, never watching a context.
+		_, _ = io.Copy(io.Discard, conn)
+		_ = conn.Close()
+	}))
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := WithPrincipal(r.Context(), Principal{Type: PrincipalTypePerson, Expires: time.Now().Add(100 * time.Millisecond)})
+		ctx = WithHeldSubject(ctx, PersonHold{UserID: "person", ProjectID: "proj-1", Need: model.ProjectRoleView})
+		handler.ServeHTTP(w, r.WithContext(ctx))
+	}))
+	server.Start()
+	t.Cleanup(server.Close)
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(t.Context(), "tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("GET /x HTTP/1.1\r\nHost: x\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Fatalf("the connection was not closed by the server: %v", err)
 	}
 }

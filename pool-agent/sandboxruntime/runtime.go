@@ -288,6 +288,11 @@ type Runtime interface {
 	// create (pulling its sources) asks first, so a create that waits costs
 	// nothing each time it is asked again.
 	AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
+	// FenceDestinations records req's sandbox's destination rule and loads the
+	// pool's rules for it, so that what the pool does for the sandbox before
+	// its box exists (fetching its Git sources) is held to the rule from the
+	// first request. CreateSandbox does the same, later.
+	FenceDestinations(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
 	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error)
 	UpdateSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) (*Sandbox, error)
 	// ArchiveSandbox drops the sandbox's container and disposable state and
@@ -3537,6 +3542,11 @@ func (r *MemorySandboxRuntime) StoredSandboxIDs(context.Context) ([]string, erro
 
 // AwaitSnapshot is nil: this runtime builds no snapshots.
 func (r *MemorySandboxRuntime) AwaitSnapshot(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
+	return nil
+}
+
+// FenceDestinations does nothing: this runtime has no pool to fence.
+func (r *MemorySandboxRuntime) FenceDestinations(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
 	return nil
 }
 
