@@ -2,6 +2,8 @@ package secretswatch
 
 import (
 	"context"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,5 +58,17 @@ func TestWatchReadsTheSecretMetadataBesideTheSecrets(t *testing.T) {
 			t.Fatalf("metadata outlived its file: %v", w.Metadata())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// kqueue stats each new entry in the watched directory, and a temp file
+// renamed into place is gone by then: that watch error is not a failure.
+func TestVanishedEntryIsNotAWatchError(t *testing.T) {
+	gone := &fs.PathError{Op: "lstat", Path: "metadata.json.tmp", Err: fs.ErrNotExist}
+	if !vanished(fmt.Errorf("kqueue: %w", gone)) {
+		t.Fatal("a vanished entry was reported")
+	}
+	if vanished(fs.ErrPermission) {
+		t.Fatal("a permission error was swallowed")
 	}
 }
