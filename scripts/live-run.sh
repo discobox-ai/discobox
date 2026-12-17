@@ -687,9 +687,15 @@ elif [ "$harness" = claude-code ]; then
 fi
 
 # The prompt asks for something its own text does not hold, so finding the
-# answer on the screen shows the harness reached its model.
-want=$(printf '%s' "$nonce" | awk '{ s = ""; for (i = length($0); i > 0; i--) s = s substr($0, i, 1); print s }')
-prompt="Reply with the string $nonce written backwards, and nothing else. Do not run any tool."
+# answer on the screen shows the harness reached its model. It is a sum of
+# two four-digit numbers, which a model gets right: the nonce written
+# backwards, asked before, came back with a character or two wrong (archil,
+# Dec 17, 2026). The sum is larger than either number, so it is no part of
+# the prompt.
+addend1=$((1000 + 16#${nonce:0:4} % 9000))
+addend2=$((1000 + 16#${nonce:4:4} % 9000))
+want=$((addend1 + addend2))
+prompt="Reply with the sum of $addend1 and $addend2, in digits, and nothing else. Do not run any tool."
 # run_on POOL sets run_args to start a discobox on POOL running the harness:
 # Claude Code is asked once it is up (ask_harness), any other with the prompt.
 run_args=()
