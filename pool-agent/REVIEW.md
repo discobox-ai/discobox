@@ -1365,8 +1365,9 @@ resource report's 30s deadline on every pass (#1686). `imagereap`'s
 `labeledImages` is the one exception, not a pattern to copy: its images span
 an open set of repositories, so it filters by its reclaim label alone and can
 spend its whole `imageReclaimTimeout` listing. Keep every other step of the
-cache clear on a deadline of its own (`snapshotClearTimeout`), never on the
-reclaim's, so a slow reclaim list cannot starve it (#1699).
+cache clear that waits on another process (the prune, the snapshot clear) on a
+deadline of its own (`buildPruneTimeout`, `snapshotClearTimeout`), never on
+the reclaim's, so a slow reclaim list cannot starve it (#1699).
 
 ## A handover
 
