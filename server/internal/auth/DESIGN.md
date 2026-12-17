@@ -266,9 +266,11 @@ Current authorizers:
   asks again. It also answers for a person, who may while they hold the role
   they were admitted with. The operator needs no member row. `Holds` asks
   what a principal holds in a project that is not the request's own. An asserted principal carries the
-  assertion's expiry (`Principal.Expires`). Only a project's Rex endpoint
-  reads it, ending its connections then; every other connection that stays
-  open (attach, a box's own Rex route, events, tunnels) lasts past it.
+  assertion's expiry (`Principal.Expires`), and a person's the token's. A
+  project's Rex endpoint ends its connections then, and so does
+  `HoldPersonRequests` for what a person holds open (attach, events, tunnels,
+  the port proxy); every other connection that stays open (a box's own Rex
+  route) lasts past it.
 - `PoolRouteAuthorizer` authorizes pool principals on the same allow-listed
   pool runtime routes `PoolAuthenticator` applies to. Services still verify
   resource-specific authorization, such as matching the authenticated
@@ -394,7 +396,8 @@ membership change calls `Recheck`, and each server also checks every 15
 seconds, reading all holders' roles in one query (`PersonRoles.Refused`). A
 request ends when its route's check would now fail, when a role it was
 filtered by changes, or when its people issuer is deleted.
-`HoldPersonRequests` closes a hijacked connection when its context ends. A
+`HoldPersonRequests` closes a hijacked connection when its context ends, and
+the context ends at the person's token expiry. A
 check that cannot read the store ends nothing.
 
 ## Principal Context

@@ -67,3 +67,13 @@
   values, credentials in URLs, and new command output out of pool and provider
   error text, or redact it for whoever may not read the value (`redactSandbox`
   for a discobox's, `HarnessConfigFor` for a harness's).
+- A person's `Principal.Expires` is their token's expiry, and `HoldPersonRequests`
+  ends what they hold open then. Authentication builds no principal without it:
+  without it an attach, events stream, tunnel, or port connection outlives the
+  token and an identity provider's disabling of the person.
+- A trailing slash is refused for every person route except one ending in `**`
+  (`matchRolePath` with `trailingSlash`), which takes it as the root of what it
+  proxies, such as `sandboxes/*/http/*/` for a port's root. The project's own
+  root (`/projects/ID/`) and every other route stay refused, since the router
+  reads a trailing slash as another route. Test it through `Authorize`, not
+  only `MatchPersonRoute`.

@@ -62,6 +62,9 @@ func checkProjectRoles(t *testing.T, db *DB, timeType string) {
 				t.Fatalf("role of %s = %q, want %q", user, got[user], role)
 			}
 		}
+		if !db.Write.Migrator().HasIndex(&model.ProjectMember{}, "UserID") {
+			t.Fatal("project_members lost its user_id index")
+		}
 		if err := db.Write.Exec(`INSERT INTO project_members (project_id, user_id) VALUES ('p', 'none')`).Error; err == nil {
 			t.Fatal("a row that names no role was accepted")
 		}

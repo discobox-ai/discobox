@@ -77,6 +77,11 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	if err := s.runtime.AwaitSnapshot(ctx, &converted); err != nil {
 		return nil, mapRuntimeError(err)
 	}
+	// The pool's destination rule holds the fetches below, so it is loaded
+	// first: the create loads it only when it stages the sandbox, later.
+	if err := s.runtime.FenceDestinations(ctx, &converted); err != nil {
+		return nil, mapRuntimeError(err)
+	}
 	// Pull beside runtime creation: neither waits for the other's resources.
 	var deliveries map[string]sourcecache.Delivery
 	var pullErr error

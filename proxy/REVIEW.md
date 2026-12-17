@@ -191,6 +191,17 @@
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
   a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). A transport for
   client traffic is a clone of the proxy's `Tr`, which carries it.
+- `destinationDialer` records each connection it makes with the rule it was
+  made under, and `closeStale` closes every one made under an earlier rule,
+  busy ones too, when the rule narrows. Closing the idle pool alone leaves an
+  HTTP/2 connection with an open stream in the transport, which later requests
+  reuse with no dial and so no check of the address. A wrapper over a dialed
+  connection has `CloseWrite` only if the connection has it
+  (`halfClosableConn`), since the relays decide what to wait for by it.
+- The lookup `refuseNamed` caches (`resolveNamed`) keeps an answer and "no such
+  host" only. A failure the caller can cause (a cancelled request, a timeout
+  against a name server it controls) passes the check for the request it ended,
+  so keeping it would pass the name for as long as it is kept.
 - A limit on destinations applies to what goes to an upstream proxy too, which
   never passes `destinationDialer.Control`: `refuseNamed` reads the name
   through `hostscope.Normalize` and resolves it before handing it over. A check

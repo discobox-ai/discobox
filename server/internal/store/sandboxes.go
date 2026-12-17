@@ -452,6 +452,24 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 	return sandbox, nil
 }
 
+// SandboxCreator is the ID of the user who created a sandbox of a project,
+// read alone: authorization asks it on every request a person makes about a
+// discobox, which GetSandbox's preloads would answer with five queries.
+func (s *Store) SandboxCreator(ctx context.Context, projectID, sandboxID string) (string, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return "", err
+	}
+	var creators []string
+	if err := read.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, sandboxID).Limit(1).Pluck("created_by_user_id", &creators).Error; err != nil {
+		return "", err
+	}
+	if len(creators) == 0 {
+		return "", ErrNotFound
+	}
+	return creators[0], nil
+}
+
 // FindSandboxByIDPrefix resolves a sandbox ID or ID-prefix across all
 // projects, unscoped by project ID. It exists for the SSH ingress's bare
 // `sbx_...` username form (ADR 0024 §1), which names a sandbox before the

@@ -1198,8 +1198,10 @@ The policy also carries the addresses the sandbox may reach (`destinations.go`,
 `providerEndpoints` only, when the pool's provider runs on the server's machine
 (`ProviderManager.RunsOnServerHost`) and either the provider is a copied default
 or a person holds a role in the project. A pool agent that does not declare
-`destinationRules` is not given such a sandbox: its create or update is refused
-(`errDestinationsNotTaken`).
+`destinationRules` is not given such a sandbox: its create is refused, and its
+update sends the parts the agent takes (an egress narrowed, a gateway removed)
+and then answers `errDestinationsNotTaken`, so the rule not delivered shows as
+the sandbox's error and is tried again.
 
 ## Box size
 

@@ -3,6 +3,7 @@ package sandboxruntime
 import (
 	"context"
 	"crypto/ed25519"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -10,8 +11,10 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
+	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 )
 
 // sandboxCore is the half of a runtime that is the same whatever a sandbox
@@ -150,4 +153,16 @@ type boxes interface {
 	// layer now recorded for it, with no create request in hand
 	// (settleConverged). The caller holds the sandbox's power lock.
 	rebuildForProjectLayer(ctx context.Context, sb *Sandbox) error
+}
+
+// FenceDestinations records the destination rule of req's sandbox and loads
+// the pool's rules (destfence) before the sandbox's Git sources are fetched:
+// the rules are otherwise loaded when the sandbox is staged, after the image
+// and volumes, and a fetch that began beside the create would reach private
+// addresses on the first restricted box of a pool.
+func (r *sandboxCore) FenceDestinations(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if req == nil {
+		return nil
+	}
+	return proxyagent.SetSandboxDestinations(ctx, r.root, r.projectID, r.poolID, strings.TrimSpace(req.SandboxId), destinationRule(req.Destinations))
 }

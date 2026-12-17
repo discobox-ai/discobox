@@ -38,7 +38,7 @@ type Principal struct {
 	ProjectRole string
 	Scopes      []string
 	// Expires is when the credential the principal was authenticated by
-	// stops vouching for it: a discobot assertion's expiry. Zero for one that
+	// stops vouching for it: a discobot assertion's or a person's token's expiry. Zero for one that
 	// does not expire, or is checked again per request by its own means. What
 	// the server does for the principal after its request, such as a
 	// project's Rex endpoint acting for a client that outlives the request,

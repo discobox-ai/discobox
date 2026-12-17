@@ -87,7 +87,7 @@ func (a WorkloadRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 		return false, denied
 	}
 	for _, route := range workloadRole {
-		if (route.method != anyMethod && route.method != r.Method) || !matchRolePath(route.path, rest) {
+		if (route.method != anyMethod && route.method != r.Method) || !matchRolePath(route.path, rest, false) {
 			continue
 		}
 		if route.service != "" && r.URL.Query().Get("service") != route.service {

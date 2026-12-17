@@ -180,6 +180,8 @@ echo "$token" | jq -er .refresh_token > "$HOME/.discobox/refresh-token"
 Access tokens expire quickly. Refresh the token the same way, with the saved
 refresh token, and rewrite the file. The CLI reads the file for every request.
 
+A connection a person holds open, such as an attach, an event stream, or a tunnel, ends when the token it was opened with expires. Refresh the token and start it again.
+
 Then point the CLI at the server:
 
 ```sh

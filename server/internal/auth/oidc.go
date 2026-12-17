@@ -126,6 +126,8 @@ func (a *OIDCAuthenticator) authenticate(ctx context.Context, raw string) (Princ
 		return Principal{
 			Type: PrincipalTypePerson, Issuer: issuer.URL,
 			UserID: PersonUserID(issuer.URL, claims.Subject),
+			// What a person holds open ends with the token that opened it.
+			Expires: claims.Expiry.Time(),
 		}, nil
 	}
 	rules, err := a.Store.ListOIDCRules(ctx, issuer.ID)

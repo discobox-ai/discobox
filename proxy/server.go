@@ -244,7 +244,13 @@ func (s *Server) ApplyConfig(cfg Config) error {
 	s.cfg.Usage = cfg.Usage
 	s.cfg.Destinations = cfg.Destinations
 	destinations := cfg.Destinations
-	before := s.http.destinations.rule.Swap(&destinations)
+	// The rule's pointer changes only with the rule: connections are tied to
+	// the one they were made under.
+	before := s.http.destinations.rule.Load()
+	changed := before == nil || !reflect.DeepEqual(*before, destinations)
+	if changed {
+		s.http.destinations.rule.Store(&destinations)
+	}
 	s.audit.SetUsageRoutes(cfg.Usage.Clients)
 	s.http.setPolicy(flt, gateways)
 	s.http.swapper.Reconfigure(swapperConfig(cfg))
@@ -252,8 +258,8 @@ func (s *Server) ApplyConfig(cfg Config) error {
 	s.socks.setFilter(flt)
 	// A connection made before the pool was held to public addresses is not
 	// used again.
-	if destinations.PublicOnly && (before == nil || !reflect.DeepEqual(*before, destinations)) {
-		s.http.closeIdleConnections()
+	if destinations.PublicOnly && changed {
+		s.http.closeConnectionsMadeUnderOldRule()
 	}
 	return nil
 }

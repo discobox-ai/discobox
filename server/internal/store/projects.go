@@ -123,6 +123,23 @@ func (s *Store) GetProject(ctx context.Context, projectID string) (*model.Projec
 	return firstByID[model.Project](read.Preload("SandboxProviderInstances"), "id", projectID)
 }
 
+// ProjectExists answers ErrNotFound for a project that is gone, reading no
+// more of it than its ID: authorization asks it on every request.
+func (s *Store) ProjectExists(ctx context.Context, projectID string) error {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	if err := read.Model(&model.Project{}).Where("id = ?", projectID).Limit(1).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // GetProjectByOwnerAndName resolves a project by the pair that uniquely
 // identifies it for a user. Name is the only human-facing handle a project
 // has, so it is unique per owner and callers check it before create/rename to
