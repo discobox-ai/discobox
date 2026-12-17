@@ -449,16 +449,25 @@ sequenceDiagram
   `/etc/zsh/zshenv` and a fish `conf.d` file. It acts only in a shell with
   `DISCOBOX_EXEC_ID` in the rex unit's cgroup. A takeover that fails ends the
   shell with status 119, the block closes, and revive starts the terminal, so
-  the box does not power off on it.
+  the box does not power off on it. A takeover that fails after the agent
+  confirmed it is a failed start too: the record's start is cleared, as the
+  agent's own `failTakeover` clears it, and the keeper's last watch line says
+  it was a takeover, which makes the agent revive the terminal.
 - **Declarations.** A harness's image says in
   `/usr/local/libexec/discobox/harness-restart.json`, a file only root can
   write, whether its CLI reports, the preparation a resume that skips the
-  launcher would lose, and rex rules of its own (`terminal.Restart`).
+  launcher would lose, and rex rules of its own (`terminal.Restart`). Every
+  harness installs its own, with a `check` as its launcher has, because a
+  switch removes nothing the last harness installed and a step whose record
+  matches is skipped: the check is what puts the selected harness's declaration
+  back, on a switch and on a switch back.
 - **The hold** waits at most a minute for a list of blocks. A lost instance
   that stays away that long is killed and started again from its saved state.
   A new instance that lists nothing has its state discarded, and its
   terminals run on the shim. A connection that returns to the same instance
-  releases the hold at once.
+  releases the hold at once. The whole hold is bounded from its first new
+  instance (`holdCap`, 2.5 minutes), which a listing does not reset, so a rex
+  that lists and crashes on every restart cannot keep it open.
 - **The window** gives expected shells 30 seconds to call in and a taken-back
   shell a minute to confirm.
 - **Across an agent restart** the instance last restored is kept under
@@ -490,6 +499,7 @@ sequenceDiagram
   participant A as rexAttach
   participant X as rex-server
   participant L as keeper
+  participant P as the run's program
   C->>A: websocket, Resize, Ready
   A->>X: a client of its own: data ticket, data connection
   X-->>A: GHOSTSNP snapshot, then output
@@ -500,8 +510,8 @@ sequenceDiagram
   C->>A: Resize
   A->>X: own_block, terminal.resize
   C->>A: Signal
-  A->>L: the run's socket
-  L-->>A: exit, in the run's runtime record
+  A->>P: the signal, to its foreground group in the run's scope
+  L-->>A: exit, on the keeper's watch
   A-->>C: Exit
 ```
 

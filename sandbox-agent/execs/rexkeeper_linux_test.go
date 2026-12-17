@@ -162,10 +162,33 @@ func TestDrainOutputWaitsForWhatRexBringsRoundLate(t *testing.T) {
 func TestTheKeepersExitOutlastsAnObservationInFlight(t *testing.T) {
 	got := recordDuringObservation(t, func(path string, end Exec) {
 		k := &rexKeeper{spec: rexexec.KeeperSpec{RuntimePath: path, Unit: end.Unit + ".scope"}}
-		k.recordExit(t.Context(), discardRexEnd{}, end)
+		k.recordExit(t.Context(), discardRexEnd{}, end, false)
 	})
 	if got.Status != StatusExited || got.ExitCode == nil || *got.ExitCode != 3 {
 		t.Fatalf("record = %s, code %v", got.Status, got.ExitCode)
+	}
+}
+
+// A restored shell that exited as a failed takeover was a failed start, even
+// when it had been confirmed running: recorded failed with its start kept, it
+// would read as the primary exiting.
+func TestAFailedTakeoverIsAFailedStart(t *testing.T) {
+	started := time.Now().UTC()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "exec_1.json")
+	running := Exec{ID: "exec_1", Unit: "discobox-exec-exec_1", Status: StatusRunning, PID: 42, ProcessIdentity: "boot:1", StartedAt: &started}
+	if err := writeRuntime(path, running); err != nil {
+		t.Fatal(err)
+	}
+	k := &rexKeeper{spec: rexexec.KeeperSpec{RuntimePath: path, Unit: running.Unit + ".scope"}}
+	now := time.Now().UTC()
+	k.recordExit(t.Context(), discardRexEnd{}, Exec{Status: StatusFailed, Error: "the restored shell was not taken back", ExitedAt: &now}, true)
+	got, err := readRuntime(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != StatusFailed || got.StartedAt != nil || got.PID != 0 || got.ProcessIdentity != "" {
+		t.Fatalf("record = %s, started %v, pid %d, identity %q", got.Status, got.StartedAt, got.PID, got.ProcessIdentity)
 	}
 }
 

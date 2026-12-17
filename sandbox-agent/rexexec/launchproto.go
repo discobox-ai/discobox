@@ -156,6 +156,9 @@ type WatchUpdate struct {
 	// its terminal for a line editor in time.
 	LineEditor *bool `json:"lineEditor,omitempty"`
 	Exited     bool  `json:"exited,omitempty"`
+	// TakeoverFailed is set with Exited on a restored shell that exited as a
+	// failed takeover: the agent revives its terminal.
+	TakeoverFailed bool `json:"takeoverFailed,omitempty"`
 	// Signaled answers the connection's RunRequest to signal the program.
 	Signaled *Signaled `json:"signaled,omitempty"`
 }
