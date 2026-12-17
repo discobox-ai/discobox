@@ -350,7 +350,14 @@ flowchart LR
   rather than storing a refresh token that may have rotated since.
 - **Signing in again** to the same provider writes over the sign-in in place,
   keeping its secret, binding and every holder's sentinel, with the routes of
-  the declaration as it is now; its holders are marked.
+  the declaration as it is now; its holders are marked. It is bound at the
+  provider's variable alone: a binding a bundle's rename left at another is
+  removed, with the saved entries referencing it. Its binding never lapses.
+- **Where a sign-in is judged.** `signInVariables` is every variable its
+  config bindings deliver it at (its provider's only when none does); save-back,
+  sign-out and the sign-out of a sign-in of the same group judge each. After a
+  bundle renames the provider's variable, the new one is free until the next
+  sign-in moves it there.
 - **Signing out** (`DELETE .../sign-ins/{provider}`, a sign-in of the same
   group, reset) goes through `signOutTx`: it deletes the secret with its
   bindings and sentinels, marking its holders, and leaves out of
@@ -364,8 +371,9 @@ flowchart LR
   provider.
 
 Only these two routes change a sign-in. `resources/secrets` refuses to edit
-its value, routes or raw opt-in, to delete it, or to change or remove its
-binding on its config (`refuseSignIn`, `refuseSignInBinding`). Save-back
+its value, routes, raw opt-in, binding limit, lifetime, refresh command or
+value expiry, to delete it, or to make, change or remove a binding of it on
+its config (`refuseSignIn`, `refuseSignInBinding`). Save-back
 refuses to save a credential for a variable a sign-in covers
 (`HarnessConfig.SignInCovers`: its own, the other variables of its
 `oneOfGroup`, and their numbered forms). Reset and deletion of the config sign
