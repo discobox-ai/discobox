@@ -69,11 +69,12 @@ from the id_token); and Copilot's `github` and the xAI OAuth entries of omp,
 opencode and pi (`device-code`). Every other provider's login is made in a
 box, or bound as a key.
 
-A login a client makes is stored on the harness config as a sign-in, sealed
-with the token URL, client ID and encoding of the declaration as the config
-snapshotted it then, and held to its routes; a later bundle never changes
-where it renews (see
-[harness configs](../server/internal/resources/harnessconfigs/DESIGN.md#sign-ins-from-a-client)).
+The server stores a login a person makes from a client on the harness
+config as a sign-in. The sign-in's secret holds the token URL, client ID and
+encoding from the config's snapshot of the provider's declaration at that
+moment, and its routes come from the same snapshot. A later bundle never
+changes where the sign-in renews. See
+[harness configs](../server/internal/resources/harnessconfigs/DESIGN.md#sign-ins-from-a-client).
 
 ## Saving local configuration
 

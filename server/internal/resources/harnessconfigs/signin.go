@@ -49,8 +49,8 @@ func (s *Service) SignInHarnessConfig(ctx context.Context, projectID, configID s
 
 // SignOutHarnessConfig removes the config's sign-in for provider: its secret, with every
 // binding of it, and from the config's saved credential documents each entry
-// that references its variable, so a new box installs no reference to
-// nothing. The binding the sign-in replaced, and a sign-in it signed out,
+// that references its variable, so a new box never installs an entry for a
+// variable nothing binds. The binding the sign-in replaced, and a sign-in it signed out,
 // stay gone.
 func (s *Service) SignOutHarnessConfig(ctx context.Context, projectID, configID, provider string) (*model.HarnessConfig, error) {
 	config, err := s.signOut(ctx, projectID, configID, provider)
@@ -290,8 +290,8 @@ func (s *Service) signOut(ctx context.Context, projectID, configID, providerID s
 // signOutTx deletes a sign-in's secret, its bindings and its sentinels,
 // marking the sandboxes that held it first, and leaves out of cfg's saved
 // credential documents every entry that references one of envs, the
-// variables it was delivered at, so a new box installs no reference to
-// nothing. The caller saves cfg. Every path that ends a sign-in comes
+// variables it was delivered at, so a new box never installs an entry for a
+// variable nothing binds. The caller saves cfg. Every path that ends a sign-in comes
 // through here.
 func (s *Service) signOutTx(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, signIn *model.Secret, envs []string) error {
 	if err := withoutCredentialEntries(cfg, envs); err != nil {
