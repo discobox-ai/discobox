@@ -62,6 +62,36 @@ func TestEveryHarnessFeatureLoadsAndIsCopiedWhole(t *testing.T) {
 	}
 }
 
+// Every harness installs its own restart declaration, with a check, because
+// the file is at one path for the whole box and a switch of harness removes
+// nothing the last harness installed. A harness without the step would inherit
+// the last one's.
+func TestEveryHarnessInstallsItsOwnRestartDeclaration(t *testing.T) {
+	specs, err := filepath.Glob(filepath.Join("*", provisionspec.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range specs {
+		dir := filepath.Dir(spec)
+		t.Run(dir, func(t *testing.T) {
+			feature := featuretest.Load(t, dir)
+			var found bool
+			for _, step := range feature.Spec.Steps {
+				if step.File == nil || step.File.Path != "/usr/local/libexec/discobox/harness-restart.json" {
+					continue
+				}
+				found = true
+				if step.Check == "" {
+					t.Errorf("step %q installs the declaration with no check, so a switch back is not put right", step.Name)
+				}
+			}
+			if !found {
+				t.Error("installs no /usr/local/libexec/discobox/harness-restart.json: after a switch it would keep the last harness's declaration")
+			}
+		})
+	}
+}
+
 // copiedInto is each path, relative to tree, that a COPY in dockerfile puts
 // there from the build context.
 func copiedInto(dockerfile, tree string) []string {
