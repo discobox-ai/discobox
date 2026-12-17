@@ -332,9 +332,14 @@ coding harnesses; shell carries no capture implementation.
   `/usr/local/libexec/discobox/harness-restart.json`, a root-owned file of the
   bundle's, says whether the CLI reports how to resume it (`reports`, OSC
   7577), the command every start needs that a resume skipping the launcher
-  would lose (`prepare`), and rex rules of its own (`rules`). Without the file
-  the harness does not report, and rex runs the runner with `--resume`. Claude
-  Code is the one built-in that reports. See
+  would lose (`prepare`), and rex rules of its own (`rules`). Every harness
+  bundle installs its own, `{}` when it reports nothing, in a `restart` step
+  with a `check` that `cmp`s the bundled file against the installed one: the
+  path is one for the box, and a switch of harness removes nothing the last
+  harness installed, so a bundle with none would inherit the last one's.
+  `{}` means rex runs the runner with `--resume`. Claude Code is the one
+  built-in that reports. The shell harness has no bundle and installs none:
+  rex's restore never reads the file for it, so a stale one is harmless. See
   [Restore](../sandbox-agent/DESIGN.md#restore).
 - **A wrapper reads the prompt from a file** (ADR 26-12-01-209). The sandbox
   agent writes a terminal's prompt to a file of the run user's alone and

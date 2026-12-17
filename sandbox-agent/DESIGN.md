@@ -459,7 +459,7 @@ sequenceDiagram
   harness installs its own, with a `check` as its launcher has, because a
   switch removes nothing the last harness installed and a step whose record
   matches is skipped: the check is what puts the selected harness's declaration
-  back, on a switch and on a switch back.
+  back, on a switch and on a switch back. The shell harness is the one exception: it has no feature, and `Restores` returns false for it before the file is read, so a stale declaration is never used.
 - **The hold** waits at most a minute for a list of blocks. A lost instance
   that stays away that long is killed and started again from its saved state.
   A new instance that lists nothing has its state discarded, and its
