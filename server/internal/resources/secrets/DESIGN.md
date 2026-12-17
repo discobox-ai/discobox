@@ -927,18 +927,24 @@ already spent. See ADR 0127 §3.
 
 A secret marked as a harness sign-in (`Secret.SignInHarnessConfigID`,
 `SignInProvider`; ADR 26-12-15-359 §2) is written and removed only by the
-harness config's sign-in routes (see
-[harness configs](../harnessconfigs/DESIGN.md#sign-ins-from-a-client)). Here,
-`UpdateSecret` refuses to change its value, routes, `allowRaw`, binding
-limit, lifetime, refresh command or value expiry (a limit would lapse its config binding,
-and a lifetime, command or expiry asks for a value only signing in gives),
-`RefreshSecret` its value, and `DeleteSecret` to remove it. A binding of it
-on its own config is refused to `CreateSecretBinding`, `UpdateSecretBinding`
-and `DeleteSecretBinding`: signing in makes its one binding there, at the
-provider's variable. Each answers 409, naming the config and provider. Its
-name, format and account are a person's to edit, and so is any binding of it
-elsewhere: only the destination of its refresh token, its lifetime, and the
-config's use of it, are held.
+harness config's sign-in routes. See
+[harness configs](../harnessconfigs/DESIGN.md#sign-ins-from-a-client).
+
+This package refuses the following changes with a 409 that names the config
+and provider:
+
+- `UpdateSecret` refuses a change to the value, routes, `allowRaw`, binding
+  limit, lifetime, refresh command or value expiry. A binding limit would
+  make the sign-in's config binding expire. A lifetime, a refresh command or
+  a value expiry would ask for a new value that only signing in gives.
+- `RefreshSecret` refuses a new value, and `DeleteSecret` refuses to delete
+  it.
+- `CreateSecretBinding`, `UpdateSecretBinding` and `DeleteSecretBinding`
+  refuse a binding of the sign-in on its own config. Signing in makes the one
+  binding there, at the provider's variable.
+
+A person can still rename the sign-in's secret, set its format and account,
+and bind it anywhere other than its own config.
 
 ## A retired exchange secret
 

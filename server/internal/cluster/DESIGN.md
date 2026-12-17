@@ -46,9 +46,9 @@ flowchart LR
 - **Level.** A member records on its lease what its build can be relied on
   for (`model.ServerLevel`). `MembersBelow` lists the live members under a
   level, which is how a rule that every running server must apply asks
-  whether it may start: people sign in only once no older server is live, and
-a harness sign-in is stored only once every live server honors one
-(`model.ServerLevelSignIns`).
+  whether it may start: people sign in only once no older server is live. A
+  harness sign-in is stored only once every live server is at
+  `model.ServerLevelSignIns`.
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
   hold one, so they are an earlier run's. For the same reason a hold there
   never lapses: renewals that fail (SQLite's one writer busy) are tried

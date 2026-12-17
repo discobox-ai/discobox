@@ -50,11 +50,13 @@ A provider has no sign-in here: a client signs in from the harness's
 which the pool is never sent. A save-back `signIn` an older bundle declares is
 not decoded.
 
-A credential **entry** is one login in a credential document:
-`WithoutCredentialEntries` leaves out every entry that references a variable,
-whole, keeping every other field. The entry is the subtree up to the first `*`
-of the field pattern that matches the reference (one of omp's `credentials`,
-one provider's object in pi's `auth.json`), else the reference's top-level key
-(Codex's `tokens`, a lone `primaryApiKey`): leaving out one field of a login
-would leave a broken or mixed one. Signing out uses it on a config's saved
-documents (ADR 26-12-15-359 §2).
+A credential entry is one login in a credential document.
+`WithoutCredentialEntries` removes every whole entry that references a given
+variable and keeps every other field. An entry is the subtree up to the first
+`*` in the field pattern that matches the reference, such as one of omp's
+`credentials` or one provider's object in pi's `auth.json`. When no pattern
+with a `*` matches, the entry is the reference's top-level key, such as
+Codex's `tokens` or a lone `primaryApiKey`. Removing one field of a login
+would leave a broken login, or a login mixed from two accounts. Sign-out runs
+`WithoutCredentialEntries` on a config's saved documents (ADR 26-12-15-359
+§2).

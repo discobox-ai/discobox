@@ -13,10 +13,9 @@ These apply to every harness; a harness's own pitfalls are in its
   silently break a delivered login.
 - A bundle declaring `harness.config` is refused at registration; do not
   reintroduce a setup command, configure ports, or a script that writes a
-  harness config's result. A sign-in reaches the config only as a saved
-  harness change or through the config's sign-in route, with the destination
-  the provider's `signIn` declares (ADR 26-12-15-359 §2), never from a script
-  in the bundle.
+  harness config's result. A sign-in reaches the config in only two ways: a
+  saved harness change, or the config's sign-in route, which takes its
+  destination from the provider's `signIn` declaration (ADR 26-12-15-359 §2).
 - Hold `~/.config/discobox/harness-capture.lock` around every Discobox-owned
   read/modify/write of credential-bearing state, including startup initialization.
   Otherwise a stale initializer snapshot can restore a raw login after handoff
