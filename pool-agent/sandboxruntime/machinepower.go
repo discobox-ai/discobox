@@ -48,7 +48,7 @@ var machineStateReadTimeout = 30 * time.Second
 func (r *MachineSandboxRuntime) StartSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
 	_, err := runOp(ctx, &r.sandboxCore, opRun[struct{}]{
 		id: sandboxID, kind: opStart, admission: startAdmission(req),
-		lock:      func(ctx context.Context) (func(), error) { return r.lockPowerRaw(ctx, sandboxID, "start") },
+		lock:      func(ctx context.Context) (func(), error) { return r.lockPower(ctx, sandboxID, "start") },
 		fence:     func(ctx context.Context) error { return r.authorizeExplicitStart(ctx, sandboxID, req) },
 		joinFence: r.joinFence(sandboxID, req),
 		body: func(ctx context.Context) (struct{}, error) {
@@ -70,7 +70,7 @@ func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID strin
 func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
 	_, err := runOp(ctx, &r.sandboxCore, opRun[struct{}]{
 		id: sandboxID, kind: opRestart,
-		lock: func(ctx context.Context) (func(), error) { return r.lockPowerRaw(ctx, sandboxID, "restart") },
+		lock: func(ctx context.Context) (func(), error) { return r.lockPower(ctx, sandboxID, "restart") },
 		body: func(ctx context.Context) (struct{}, error) {
 			record, ok, err := r.readMachineRecord(sandboxID)
 			if err != nil {
@@ -79,7 +79,9 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 			if ok && record.GuestRepairNeeded {
 				return struct{}{}, errors.New(guestRepairMessage(sandboxID))
 			}
-			if err := r.stopLocked(ctx, sandboxID); err != nil {
+			stepCtx, endStep := requestBound(ctx)
+			defer endStep()
+			if err := r.stopLocked(stepCtx, sandboxID); err != nil {
 				return struct{}{}, err
 			}
 			return struct{}{}, r.startLocked(ctx, sandboxID, time.Time{}, false)
@@ -437,9 +439,11 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID string) (bool, error) {
 	return runOp(ctx, &r.sandboxCore, opRun[bool]{
 		id: sandboxID, kind: opEnsure,
-		lock: func(ctx context.Context) (func(), error) { return r.lockPowerRaw(ctx, sandboxID, "start") },
+		lock: func(ctx context.Context) (func(), error) { return r.lockPower(ctx, sandboxID, "start") },
 		body: func(ctx context.Context) (bool, error) {
-			sb, err := r.powerTarget(ctx, sandboxID)
+			stepCtx, endStep := requestBound(ctx)
+			defer endStep()
+			sb, err := r.powerTarget(stepCtx, sandboxID)
 			if err != nil {
 				return false, err
 			}
@@ -455,7 +459,7 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 					return false, err
 				}
 				if !record.Frozen && !record.PoweredDown {
-					if current, err := r.placementCurrent(ctx, sandboxID, sb.ID); err != nil || current {
+					if current, err := r.placementCurrent(stepCtx, sandboxID, sb.ID); err != nil || current {
 						return false, err
 					}
 				}
@@ -519,17 +523,21 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			}
 		}
 	}()
-	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
+	// The steps before the boot are bound by the request that began an accepted
+	// operation, as they were on its own context (ADR 26-12-12-825 §4).
+	stepCtx, endStep := requestBound(ctx)
+	defer endStep()
+	if err := r.awaitSandboxMachine(stepCtx, sandboxID); err != nil {
 		return err
 	}
 	// What a create cut short left by the machine's name is not this
 	// sandbox's machine: it is made again before anything reads it (ADR
 	// 26-12-09-772 §3). A sandbox with no record is left with none, and
 	// answers ErrNoContainer below.
-	if err := r.settleCutShortCreate(ctx, sandboxID); err != nil {
+	if err := r.settleCutShortCreate(stepCtx, sandboxID); err != nil {
 		return err
 	}
-	if err := r.finishSuspend(ctx, sandboxID); err != nil {
+	if err := r.finishSuspend(stepCtx, sandboxID); err != nil {
 		return err
 	}
 	if err := r.harnessStartAllowed(sandboxID); err != nil {
@@ -538,7 +546,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if r.isArchived(sandboxID) {
 		return ErrArchived
 	}
-	sb, err := r.powerTarget(ctx, sandboxID)
+	sb, err := r.powerTarget(stepCtx, sandboxID)
 	if err != nil {
 		return err
 	}
@@ -584,7 +592,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// answers on what was placed (below).
 	thawed := false
 	if sb.Status == StatusPaused || sb.Status == StatusSuspended {
-		if err := r.resumeLocked(ctx, sandboxID, record); err != nil {
+		if err := r.resumeLocked(stepCtx, sandboxID, record); err != nil {
 			// A resume that left the machine stopped (its host restarted,
 			// its provider expired the pause, or the engine stopped what it
 			// could not finish resuming) has lost what the pause kept: it
@@ -592,7 +600,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			// One still paused stays so, its memory kept for a start that
 			// resumes it: disco-vm cannot stop a paused machine it cannot
 			// resume (disco-vm ADR 26-11-21-438 §6).
-			inst, instErr := r.instance(ctx, sandboxID)
+			inst, instErr := r.instance(stepCtx, sandboxID)
 			if instErr != nil {
 				return err
 			}
@@ -700,7 +708,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		// places it again. Detached, since the caller going away is one way
 		// to get here.
 		if started {
-			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStopTimeout+time.Minute)
+			stopCtx, cancel := context.WithTimeout(detach(ctx), machineStopTimeout+time.Minute)
 			if stopErr := r.stopMachine(stopCtx, sandboxID); stopErr != nil {
 				slog.WarnContext(stopCtx, "stop a sandbox machine whose start failed", "sandboxId", sandboxID, "error", stopErr)
 			}

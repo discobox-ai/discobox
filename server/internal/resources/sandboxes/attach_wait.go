@@ -270,6 +270,12 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 			}
 		} else if wait == waitForStartPool && (errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolOperationRunning)) && sandboxModel != nil && sandboxModel.DesiredState == model.DesiredStatePresent {
 			waiting = true
+		} else if wait == waitOnceRebuilding && errors.Is(err, sandbox.ErrPoolOperationRunning) {
+			// A restart the pool goes on with is answered, not asked again:
+			// restarts never join, so another would restart the sandbox twice
+			// (ADR 26-12-12-825 §3). Only a start and an action's wait go on
+			// waiting for it.
+			return sandboxModel, err
 		} else if !waiting || (wait == waitForStartPool && !hasRebuild) || !sandboxCanBecomeReachable(err, sandboxModel) {
 			return sandboxModel, err
 		}

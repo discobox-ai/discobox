@@ -207,6 +207,14 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		// The operations end beside the shutdown, not after it: a handler
+		// parked on one holds the shutdown until the operation ends, so
+		// waiting to cancel them would add their bound to its own.
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			stopOperations(ctx, logger, cfg)
+		}()
 		_ = cfg.Front.Shutdown(shutdownCtx)
 		if originServer != nil {
 			_ = originServer.Shutdown(shutdownCtx)
@@ -214,7 +222,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 		if assetServer != nil {
 			_ = assetServer.Shutdown(shutdownCtx)
 		}
-		stopOperations(ctx, logger, cfg)
+		<-stopped
 		stopFetches(ctx, logger, cfg)
 		return ctx.Err()
 	case err := <-errCh:

@@ -59,7 +59,7 @@ func (r *DockerSandboxRuntime) lockGated(ctx context.Context, sandboxID, op stri
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := r.lockPowerRaw(ctx, sandboxID, op)
+	unlock, err := r.lockPower(ctx, sandboxID, op)
 	if err != nil {
 		leave()
 		return nil, err
@@ -87,10 +87,12 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 		id: sandboxID, kind: opRestart,
 		lock: func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "restart") },
 		body: func(ctx context.Context) (struct{}, error) {
-			if err := r.finishSuspend(ctx, sandboxID); err != nil {
+			stepCtx, endStep := requestBound(ctx)
+			defer endStep()
+			if err := r.finishSuspend(stepCtx, sandboxID); err != nil {
 				return struct{}{}, err
 			}
-			if err := r.stopLocked(ctx, sandboxID); err != nil {
+			if err := r.stopLocked(stepCtx, sandboxID); err != nil {
 				return struct{}{}, err
 			}
 			return struct{}{}, r.startLocked(ctx, sandboxID, time.Time{})
@@ -529,7 +531,9 @@ func (r *DockerSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID
 		id: sandboxID, kind: opEnsure,
 		lock: func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "start") },
 		body: func(ctx context.Context) (bool, error) {
-			sb, err := r.powerTarget(ctx, sandboxID)
+			stepCtx, endStep := requestBound(ctx)
+			defer endStep()
+			sb, err := r.powerTarget(stepCtx, sandboxID)
 			if err != nil {
 				return false, err
 			}
@@ -599,7 +603,7 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 	case StatusRunning:
 		return nil
 	case StatusSuspended:
-		return r.resumeLocked(ctx, sb, wake)
+		return r.resumeLocked(stepCtx, sb, wake)
 	}
 	if err := r.retireContainerWithoutRuntimeConfig(stepCtx, sb); err != nil {
 		return err
@@ -897,7 +901,7 @@ func (r *sandboxCore) restateWaitingForAgent(ctx context.Context, sandboxID stri
 // not.
 func (r *sandboxCore) finishBoot(ctx context.Context, sandboxID string, boot *sandboxBoot, wake time.Time) error {
 	go func() {
-		detached := context.WithoutCancel(ctx)
+		detached := detach(ctx)
 		stopRestating := r.restateWaitingForAgent(detached, sandboxID)
 		err := r.boxes.waitForSandboxAgent(detached, sandboxID)
 		refused := false

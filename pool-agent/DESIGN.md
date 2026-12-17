@@ -1168,11 +1168,21 @@ flowchart TD
   that gave up before it was accepted.
 - **Bounds.** A step only its request bounded keeps that bound: the request's
   deadline travels on the operation's context (`requestBound`) to
-  `awaitAbandoned`, `driveDown` and Docker's steps before the boot. Steps with a
-  window of their own keep it. An operation whose context ends is stalled.
+  `awaitAbandoned`, `driveDown`, and the steps before a boot on both runtimes
+  (`finishSuspend`, `powerTarget`, `stopLocked` of a restart, a resume, the
+  machine's `awaitSandboxMachine`). Steps with a window of their own keep it. A
+  cleanup that runs because that deadline passed (a machine stopped after a
+  failed start, a boot's wait for its agent) is cut loose from it with `detach`,
+  or it would be abandoned at once. An operation whose context ends is stalled,
+  and a panic in its body is its failed outcome.
+- **A create's digest** is built from `optJSON` parts and `canonicalJSON`: the
+  generated request types write nothing for an unset optional and marshal maps in
+  random order, and either would key no create, or a different one each time.
 - **Exit.** A drain waits for the background set after the connections drain,
   then ends the operations' contexts (`CancelOperations`), as does an exit with
-  no handover. A new agent of a handover cannot join the old one's operation.
+  no handover, beside the front's shutdown so its bound is not added to the
+  shutdown's. `CancelOperations` waits only for the operations it ended, and a
+  request that reaches acceptance after it began is refused. A new agent of a handover cannot join the old one's operation.
 
 ### The durable tree travels
 

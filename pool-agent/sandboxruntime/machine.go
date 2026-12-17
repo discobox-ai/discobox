@@ -664,7 +664,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	// own context.
 	return runOp(ctx, &r.sandboxCore, opRun[*Sandbox]{
 		id: sandboxID, kind: opCreate, admission: createAdmission(req),
-		lock: func(ctx context.Context) (func(), error) { return r.lockPowerRaw(ctx, sandboxID, "create") },
+		lock: func(ctx context.Context) (func(), error) { return r.lockPower(ctx, sandboxID, "create") },
 		fence: func(ctx context.Context) error {
 			if err := r.harnessCreateAllowed(sandboxID, req.HarnessChangeId.Or("")); err != nil {
 				return err
@@ -895,7 +895,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			}
 			current, booting := r.booting.Load(sandboxID)
 			if resultErr != nil && stopMade && booting && current == madeBoot {
-				stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStopTimeout+time.Minute)
+				stopCtx, cancel := context.WithTimeout(detach(ctx), machineStopTimeout+time.Minute)
 				if err := r.stopMachine(stopCtx, sandboxID); err != nil {
 					slog.WarnContext(stopCtx, "stop a sandbox machine made running whose create failed", "sandboxId", sandboxID, "error", err)
 				}
