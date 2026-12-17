@@ -9,6 +9,8 @@ package secretswatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -148,7 +150,11 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 			if !ok {
 				return
 			}
-			if watchErr != nil && onError != nil {
+			// kqueue (macOS) stats each new entry in the watched directory
+			// to watch it too, so the temp file a writer renames into place
+			// can be gone by then. That is the rename completing, whose own
+			// event reloads the file; it is not a failure to report.
+			if watchErr != nil && !vanished(watchErr) && onError != nil {
 				onError(watchErr)
 			}
 		case <-ticker.C:
@@ -156,6 +162,11 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 		}
 	}
 }
+
+// vanished reports a watch error that says something was gone when the
+// backend went to stat it: a temp file renamed away, or the directory itself.
+// Neither is a failure to report, since the backstop reload sees the outcome.
+func vanished(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 // reloadMetadata reads the metadata file. Missing is none: a pool that sends
 // no metadata, or a sandbox whose bindings record none.
