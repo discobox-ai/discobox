@@ -93,15 +93,34 @@ func TestAStopBehindAStartIsToldThatAStartIsStillRunning(t *testing.T) {
 }
 
 // A restart the pool goes on with is not sent again: the answer says it goes
-// on, and an action's wait does take it as not yet.
+// on, and the wait of a power instruction returns it at once, even in a wait
+// that a rebuild has begun, where every other "not yet" is retried. An action's
+// wait, which has nothing better to do, does wait on it.
 func TestARestartThePoolGoesOnWithIsNotAskedAgain(t *testing.T) {
 	running := fmt.Errorf("%w: a restart of this sandbox is running", sandbox.ErrPoolOperationRunning)
 	refusal := runtimeRefusal(running, "restart", &model.Sandbox{})
 	if !strings.Contains(refusal.Error(), "goes on on its pool") {
 		t.Fatalf("restart answered %q, want it said to go on", refusal.Error())
 	}
-	sb := &model.Sandbox{ResourceLifecycle: model.ResourceLifecycle{DesiredState: model.DesiredStatePresent, State: model.SandboxStateReady}}
-	if !sandboxCanBecomeReachable(running, sb) {
-		t.Fatal("an action's wait does not wait on a start the pool goes on with")
+	service, provisioning, _ := attachWaitFixture(t)
+	provisioning.ready.Store(true)
+	restoreInterval := sandboxReachablePollInterval
+	sandboxReachablePollInterval = 10 * time.Millisecond
+	t.Cleanup(func() { sandboxReachablePollInterval = restoreInterval })
+	asked := func(wait useWait) int {
+		var attempts atomic.Int32
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		_, _ = service.awaitUsable(ctx, "project-1", "sb-1", services.SandboxAction("restart"), wait, func(context.Context, *useWaitBudget) (*model.Sandbox, error) {
+			attempts.Add(1)
+			return nil, running
+		})
+		return int(attempts.Load())
+	}
+	if n := asked(waitOnceRebuilding); n != 1 {
+		t.Fatalf("a restart wait asked the pool %d times, want once", n)
+	}
+	if n := asked(waitFromTheStart); n < 2 {
+		t.Fatalf("an action's wait asked the pool %d times, want it to wait", n)
 	}
 }

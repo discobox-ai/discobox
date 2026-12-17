@@ -687,9 +687,10 @@ func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimode
 }
 
 // Start, Stop, and Restart deliver an instruction and return only the sealed
-// state, because the pool agent answers them with acceptance rather than a
-// sandbox: what became of the instruction arrives on its state-reporting
-// channel (ADR 0017 §§9–10).
+// state: the pool agent answers them when the operation it accepted ends, or,
+// when the call's deadline ends first, with ErrPoolOperationRunning, since an
+// accepted operation goes on past its request (ADR 26-12-12-825). What became
+// of it arrives on the sandbox's state-reporting channel (ADR 0017 §§9–10).
 func (p *poolAgentClient) Start(ctx context.Context, ref sandbox.SandboxRef, state []byte) ([]byte, error) {
 	return p.instruct(ctx, ref, state, func(ctx context.Context, client *poolclient.Client) error {
 		if ref.StartEpoch == nil {

@@ -3,11 +3,14 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
+	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
 
 // What an accepted operation does, as ADR 26-12-12-825 §9 lists it, is tested on
@@ -47,7 +50,7 @@ func (o *operation) body(ctx context.Context) (struct{}, error) {
 func runTestOperation(ctx context.Context, c *sandboxCore, id string, kind opKind, a admission, body func(context.Context) (struct{}, error)) error {
 	_, err := runOp(ctx, c, opRun[struct{}]{
 		id: id, kind: kind, admission: a,
-		lock: func(ctx context.Context) (func(), error) { return c.lockPowerRaw(ctx, id, string(kind)) },
+		lock: func(ctx context.Context) (func(), error) { return c.lockPower(ctx, id, string(kind)) },
 		body: body,
 	})
 	return err
@@ -229,7 +232,7 @@ func TestAKeptCreateIsReadOnlyWhileItsBoxStands(t *testing.T) {
 	create := func(op *operation) error {
 		_, err := runOp(context.Background(), c, opRun[struct{}]{
 			id: "box", kind: opCreate, admission: admission{create: "a"},
-			lock:   func(ctx context.Context) (func(), error) { return c.lockPowerRaw(ctx, "box", "create") },
+			lock:   func(ctx context.Context) (func(), error) { return c.lockPower(ctx, "box", "create") },
 			stands: func(context.Context) bool { return standing },
 			body:   op.body,
 		})
@@ -268,7 +271,7 @@ func TestAStalledOutcomeIsNeverKept(t *testing.T) {
 
 func TestAWaitThatGivesUpOnTheLockLeavesNoRegistrationBehind(t *testing.T) {
 	c := newOperationCore(t)
-	release, err := c.lockPowerRaw(context.Background(), "box", "start")
+	release, err := c.lockPower(context.Background(), "box", "start")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +378,7 @@ func TestAStopWhoseWaitEndsBehindAnAcceptedOperationSaysSo(t *testing.T) {
 	// A wait that ends on a lock no operation holds is as it was.
 	close(running.release)
 	awaitNoOperation(t, c, "box")
-	release, err := c.lockPowerRaw(context.Background(), "box", "start")
+	release, err := c.lockPower(context.Background(), "box", "start")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,10 +404,10 @@ func TestCancellingTheOperationsLeavesEachStalledAndKeepsNothing(t *testing.T) {
 	if err := <-done; !errors.Is(err, ErrStalled) {
 		t.Fatalf("an operation the agent ended = %v, want it stalled", err)
 	}
-	again := newOperation(nil)
-	close(again.release)
-	if err := runTestOperation(context.Background(), c, "box", opStart, epochAdmission(5, 0), again.body); err != nil || again.runs.Load() != 1 {
-		t.Fatalf("a retry after the agent ended it = %v after %d runs, want it run", err, again.runs.Load())
+	// Nothing is kept of it, and nothing more is accepted once the agent ends
+	// its operations.
+	if rec := c.ops.records["box"]; rec != nil && rec.kept != nil {
+		t.Fatalf("an operation the agent ended left %v kept", rec.kept)
 	}
 }
 
@@ -451,4 +454,103 @@ func TestAStartThatGivesUpOnTheLockBehindACreateIsNotBehindOperation(t *testing.
 	}
 	close(create.release)
 	awaitNoOperation(t, c, "box")
+}
+
+// A create's digest is the same each time for the same request: the generated
+// request types marshal their maps in Go's random order, so two creates with
+// several source references would otherwise never join or read a kept outcome.
+func TestTheDigestOfACreateWithSeveralSourceReferencesIsStable(t *testing.T) {
+	refs := workerclient.SandboxConfigSourceCodeReferences{}
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		refs[name] = workerclient.GitSource{}
+	}
+	req := &workerapimodel.PoolSandboxCreateRequest{}
+	req.Config.SourceCodeReferences = workerclient.NewOptSandboxConfigSourceCodeReferences(refs)
+	first := createAdmission(req)
+	for range 50 {
+		if got := createAdmission(req); got != first {
+			t.Fatalf("the same create digested to %q then %q", first.create, got.create)
+		}
+	}
+}
+
+// A cleanup that runs because the request's deadline passed is not bound by it:
+// a stop that inherited the past deadline would be abandoned at once and leave
+// the machine running.
+func TestACleanupOfAnOperationIsNotBoundByItsRequestsDeadline(t *testing.T) {
+	past := context.WithValue(context.Background(), requestBoundKey{}, time.Now().Add(-time.Minute))
+	bounded, cancel := requestBound(past)
+	cancel()
+	if bounded.Err() == nil {
+		t.Fatal("a step of the operation is not bound by the request's deadline")
+	}
+	cleanup, endCleanup := requestBound(detach(past))
+	defer endCleanup()
+	if err := cleanup.Err(); err != nil {
+		t.Fatalf("a detached cleanup is bound by the request's deadline: %v", err)
+	}
+	if _, ok := cleanup.Deadline(); ok {
+		t.Fatal("a detached cleanup has the request's deadline")
+	}
+}
+
+// A panic in an operation's body is its failed outcome, not the agent's end.
+func TestAPanicInAnOperationIsItsFailure(t *testing.T) {
+	c := newOperationCore(t)
+	err := runTestOperation(context.Background(), c, "box", opStart, admission{}, func(context.Context) (struct{}, error) {
+		panic("boom")
+	})
+	if err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Fatalf("a panicking operation = %v, want its failure", err)
+	}
+	awaitNoOperation(t, c, "box")
+}
+
+// A joiner the fence refuses leaves nothing on the operation it asked to join:
+// when that operation fails, the same stale epoch is told it is not authorized,
+// not answered with the operation's failure.
+func TestARefusedJoinerLeavesNoAdmissionBehind(t *testing.T) {
+	c := newOperationCore(t)
+	boom := errors.New("apply failed")
+	op := newOperation(boom)
+	go func() { _ = runTestOperation(context.Background(), c, "box", opStart, epochAdmission(5, 0), op.body) }()
+	awaitStarted(t, op)
+	refused := errors.New("not authorized")
+	_, err := runOp(context.Background(), c, opRun[struct{}]{
+		id: "box", kind: opStart, admission: epochAdmission(4, 0),
+		lock:      func(ctx context.Context) (func(), error) { return c.lockPower(ctx, "box", "start") },
+		joinFence: func(context.Context) error { return refused },
+		body:      op.body,
+	})
+	if !errors.Is(err, refused) {
+		t.Fatalf("a stale joiner = %v, want the fence's refusal", err)
+	}
+	close(op.release)
+	awaitNoOperation(t, c, "box")
+	again := newOperation(nil)
+	close(again.release)
+	if err := runTestOperation(context.Background(), c, "box", opStart, epochAdmission(4, 0), again.body); err != nil || again.runs.Load() != 1 {
+		t.Fatalf("the refused epoch's retry = %v after %d runs, want it run on its own", err, again.runs.Load())
+	}
+}
+
+// Once the agent has begun to end its operations, a request accepted later
+// would run on a context nothing cancels: it is refused.
+func TestNothingIsAcceptedOnceTheOperationsAreBeingEnded(t *testing.T) {
+	c := newOperationCore(t)
+	c.CancelOperations(context.Background())
+	again := newOperation(nil)
+	err := runTestOperation(context.Background(), c, "box", opStart, admission{}, again.body)
+	if !errors.Is(err, errAgentEnding) || !errors.Is(err, ErrStalled) || again.runs.Load() != 0 {
+		t.Fatalf("a request after the agent began to end its operations = %v after %d runs", err, again.runs.Load())
+	}
+}
+
+// Two creates of the same request, whose optional fields are mostly unset, are
+// keyed: an unset optional is not a reason to key no create at all.
+func TestACreateWithUnsetFieldsIsKeyed(t *testing.T) {
+	a, b := createAdmission(&workerapimodel.PoolSandboxCreateRequest{}), createAdmission(&workerapimodel.PoolSandboxCreateRequest{})
+	if a != b || strings.HasPrefix(a.create, "unkeyed") {
+		t.Fatalf("empty creates digested to %q and %q, want one key", a.create, b.create)
+	}
 }

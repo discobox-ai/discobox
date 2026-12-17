@@ -1,6 +1,7 @@
 package sandboxruntime
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -62,25 +64,47 @@ func startAdmission(req *workerapimodel.PoolSandboxOperationRequest) admission {
 // they change between attempts with nothing to rebuild, and the server delivers
 // them again after the create (825 §2).
 func createAdmission(req *workerapimodel.PoolSandboxCreateRequest) admission {
-	key := struct {
-		PullSources     any
-		Agent           any
-		Bundles         any
-		HarnessChangeID any
-		SpecFingerprint any
-		Start           any
-		Source          any
-		SourceRefs      any
-		Size            any
-	}{req.PullSources, req.Agent, req.Bundles, req.HarnessChangeId, req.Config.SpecFingerprint,
-		req.Config.Start, req.Config.Source, req.Config.SourceCodeReferences, req.Size}
-	data, err := json.Marshal(key)
+	key := []json.RawMessage{
+		optJSON(req.PullSources), optJSON(req.Agent), optJSON(req.Bundles), optJSON(req.HarnessChangeId),
+		optJSON(req.Config.SpecFingerprint), optJSON(req.Config.Start), optJSON(req.Config.Source),
+		optJSON(req.Config.SourceCodeReferences), optJSON(req.Size),
+	}
+	data, err := canonicalJSON(key)
 	if err != nil {
 		// Never joined or read: a request that cannot be keyed is its own.
 		return admission{create: fmt.Sprintf("unkeyed-%d", time.Now().UnixNano())}
 	}
 	sum := sha256.Sum256(data)
 	return admission{create: hex.EncodeToString(sum[:])}
+}
+
+// optJSON is an optional request field as JSON, null when it is unset: a
+// generated optional writes nothing for a field that is not set, which is not
+// JSON, and a digest that failed on it would key no create at all.
+func optJSON(v json.Marshaler) json.RawMessage {
+	raw, err := v.MarshalJSON()
+	if err != nil || len(raw) == 0 {
+		return json.RawMessage("null")
+	}
+	return raw
+}
+
+// canonicalJSON encodes v with every object's keys sorted. The generated
+// request types marshal their maps in Go's random map order, so the same create
+// would otherwise digest differently each time.
+func canonicalJSON(v any) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	// Numbers stay as written: a float64 would merge integers past 2^53.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tree any
+	if err := dec.Decode(&tree); err != nil {
+		return nil, err
+	}
+	return json.Marshal(tree)
 }
 
 // powerOp is an accepted operation in flight.
@@ -139,6 +163,10 @@ type opTable struct {
 	mu      sync.Mutex
 	records map[string]*opRecord
 	running map[*powerOp]struct{}
+	// cancelling is set once the agent has begun to end its operations (its
+	// exit): a request accepted after that would run on a context nothing
+	// cancels.
+	cancelling bool
 }
 
 func (t *opTable) record(id string) *opRecord {
@@ -293,6 +321,15 @@ func requestBound(ctx context.Context) (context.Context, context.CancelFunc) {
 	return ctx, func() {}
 }
 
+// detach is ctx cut loose from the cancellation and the request bound of the
+// operation it belongs to, for a cleanup that must run to its own end: a
+// machine stopped because its start failed, a boot's wait for its agent. A
+// cleanup that kept the bound would be abandoned at once when the request's
+// deadline is the reason it runs.
+func detach(ctx context.Context) context.Context {
+	return context.WithValue(context.WithoutCancel(ctx), requestBoundKey{}, nil)
+}
+
 func canJoin(current, asked opKind) bool {
 	switch asked {
 	case opStart, opEnsure:
@@ -321,13 +358,24 @@ func (c *sandboxCore) begin(id string, kind opKind, a admission) (join *powerOp,
 		return nil, rec.kept
 	}
 	if cur := rec.current; cur != nil && rec.waiters == 0 && canJoin(cur.kind, kind) && (kind != opCreate || cur.holds(a)) {
-		if !a.none() && !cur.holds(a) {
-			cur.admissions = append(cur.admissions, a)
-		}
 		return cur, nil
 	}
 	rec.waiters++
 	return nil, nil
+}
+
+// admit records a joiner's admission on the operation it joined, once its fence
+// has passed: a joiner the fence refused is not answered by what the operation
+// leaves kept. An operation that has ended keeps nothing for it.
+func (c *sandboxCore) admit(op *powerOp, a admission) {
+	if a.none() {
+		return
+	}
+	c.ops.mu.Lock()
+	defer c.ops.mu.Unlock()
+	if _, running := c.ops.running[op]; running && !op.holds(a) {
+		op.admissions = append(op.admissions, a)
+	}
 }
 
 // keptNow reads, once the request holds the lock, a kept outcome for a.
@@ -358,6 +406,7 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 				return zero, err
 			}
 		}
+		c.admit(join, run.admission)
 		return waitOp[T](ctx, run, join)
 	}
 	unregister := func() {
@@ -409,8 +458,12 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 	}
 	// Counted before the operation is findable by CancelOperations, so an exit
 	// that cancels it also waits for it.
-	ended := c.background.Begin()
 	c.ops.mu.Lock()
+	if c.ops.cancelling {
+		c.ops.mu.Unlock()
+		return zero, &stalledError{err: errAgentEnding}
+	}
+	ended := c.background.Begin()
 	rec := c.ops.record(run.id)
 	rec.waiters--
 	registered = false
@@ -424,7 +477,7 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 	accepted = true
 	go func() {
 		defer ended()
-		result, err := run.body(opCtx)
+		result, err := runBody(opCtx, run.body)
 		if err != nil {
 			err = PowerOutcome(err)
 			// A context that ended under the operation (the agent's drain or
@@ -440,6 +493,25 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 	}()
 	return waitOp[T](ctx, run, op)
 }
+
+// runBody runs an operation's body, and answers a panic in it as a failed
+// outcome: the body no longer runs under a request's own recover, so a panic
+// would end the agent and every sandbox it manages.
+func runBody[T any](ctx context.Context, body func(context.Context) (T, error)) (result T, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.ErrorContext(ctx, "a power operation panicked", "panic", p, "stack", string(debug.Stack()))
+			err = fmt.Errorf("the power operation panicked: %v", p)
+		}
+	}()
+	return body(ctx)
+}
+
+// errAgentEnding is why a request is refused when the agent is ending its
+// operations to exit, before it was accepted. It is answered stalled, as an
+// operation the exit cut is (825 §6): the control plane retries, and the retry
+// reaches the agent that replaces this one.
+var errAgentEnding = errors.New("the pool agent is shutting down")
 
 // finishOp records the operation's end: its known outcome is kept, a stalled
 // one is not (825 §2).
@@ -473,12 +545,22 @@ func (c *sandboxCore) finishOp(id string, op *powerOp, result any, err error) {
 // them to finish.
 func (c *sandboxCore) CancelOperations(ctx context.Context) {
 	c.ops.mu.Lock()
+	c.ops.cancelling = true
+	ending := make([]*powerOp, 0, len(c.ops.running))
 	for op := range c.ops.running {
 		op.cancel()
+		ending = append(ending, op)
 	}
 	c.ops.mu.Unlock()
-	if err := c.background.Wait(ctx); err != nil {
-		slog.Warn("operations still ending when the agent exits", "error", err)
+	// Only the operations cancelled are waited for: a detached boot that
+	// nothing here cancels does not hold the exit.
+	for _, op := range ending {
+		select {
+		case <-op.done:
+		case <-ctx.Done():
+			slog.Warn("operations still ending when the agent exits", "error", ctx.Err())
+			return
+		}
 	}
 }
 
@@ -549,7 +631,12 @@ func withSourcePull(ctx context.Context, create func(context.Context) (*Sandbox,
 	sb, err := create(ctx)
 	<-done
 	if err == nil && pullErr != nil {
-		err = &pullError{err: pullErr}
+		err = pullErr
+		// A pull the agent's own exit cut is no failure of the create: it
+		// leaves the outcome unknown (825 §9).
+		if ctx.Err() == nil {
+			err = &pullError{err: pullErr}
+		}
 	}
 	if err == nil && sb != nil {
 		out := *sb

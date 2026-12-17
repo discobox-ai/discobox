@@ -1030,6 +1030,15 @@ is #2285 again.
   there leaves the box half done for the retry to find (#2446, #2443). A new
   step, or a new operation, that takes the request's `ctx` inside the body
   brings that back.
+- **A cleanup that runs because the request's deadline passed is `detach`ed.**
+  A stop after a failed start, a boot's wait for its agent: `context.WithoutCancel`
+  alone keeps the request's bound, and `driveDown` then abandons the stop at once
+  and leaves the machine running. Why: the first version did, and only a deadline
+  reaching a cleanup shows it (#2446).
+- **A digest of a generated request type goes through `optJSON` and
+  `canonicalJSON`.** An unset optional marshals to nothing, which is not JSON,
+  and a map marshals in random order. Why: either keys no create, or a different
+  one each time, so no create ever joined or read a kept outcome.
 - **A request registers before it waits for the power lock, and every way
   out removes the registration.** A power operation takes `lockPowerOp` (or
   goes through `runOp`), which registers; housekeeping takes `lockPower`, which

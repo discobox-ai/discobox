@@ -246,6 +246,9 @@ func TestAnImportedTreeOutlivesACreateThatFails(t *testing.T) {
 	if err := r.destroyMachine(ctx, inst.Name); err != nil {
 		t.Fatal(err)
 	}
+	// A create that is sent again after the failure it kept is answered it;
+	// this one is a start that makes the machine again, as after a new agent.
+	r.dropKept(sandboxID)
 	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err != nil {
 		t.Fatal(err)
 	}
