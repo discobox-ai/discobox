@@ -285,7 +285,11 @@ func oidcHTTPS(raw string, allowQuery bool) bool {
 func loadOIDCKeys(ctx context.Context, issuer model.OIDCIssuer) (jose.JSONWebKeySet, error) {
 	var set jose.JSONWebKeySet
 	if issuer.JWKS != "" {
-		if len(issuer.JWKS) > oidcDocumentLimit || json.Unmarshal([]byte(issuer.JWKS), &set) != nil {
+		if len(issuer.JWKS) > oidcDocumentLimit {
+			return set, errors.New("invalid static OIDC JWKS")
+		}
+		var err error
+		if set, err = parseOIDCKeys([]byte(issuer.JWKS)); err != nil {
 			return set, errors.New("invalid static OIDC JWKS")
 		}
 	} else {
@@ -299,7 +303,12 @@ func loadOIDCKeys(ctx context.Context, issuer model.OIDCIssuer) (jose.JSONWebKey
 		if discovery.Issuer != issuer.URL || !oidcHTTPS(discovery.JWKSURI, true) {
 			return set, errors.New("OIDC discovery issuer or JWKS URL is invalid")
 		}
-		if err := fetchOIDCDocument(ctx, discovery.JWKSURI, &set); err != nil {
+		var document json.RawMessage
+		if err := fetchOIDCDocument(ctx, discovery.JWKSURI, &document); err != nil {
+			return set, fmt.Errorf("OIDC JWKS: %w", err)
+		}
+		var err error
+		if set, err = parseOIDCKeys(document); err != nil {
 			return set, fmt.Errorf("OIDC JWKS: %w", err)
 		}
 	}
@@ -310,6 +319,39 @@ func loadOIDCKeys(ctx context.Context, issuer model.OIDCIssuer) (jose.JSONWebKey
 		if !key.Valid() || !key.IsPublic() {
 			return set, errors.New("OIDC JWKS must contain only valid public keys")
 		}
+	}
+	return set, nil
+}
+
+// certificateMembers are a key's X.509 members. A token is checked against the
+// key's own parameters, so they decide nothing, and one the parser refuses
+// fails the whole set: WorkOS publishes a certificate with a negative serial
+// number, which Go's x509 rejects, so with the members kept no WorkOS token
+// could be verified.
+var certificateMembers = []string{"x5c", "x5t", "x5t#S256", "x5u"}
+
+// parseOIDCKeys reads a JWKS without the keys' certificate members.
+func parseOIDCKeys(document []byte) (jose.JSONWebKeySet, error) {
+	var set jose.JSONWebKeySet
+	var raw struct {
+		Keys []map[string]json.RawMessage `json:"keys"`
+	}
+	if err := json.Unmarshal(document, &raw); err != nil {
+		return set, err
+	}
+	for _, members := range raw.Keys {
+		for _, name := range certificateMembers {
+			delete(members, name)
+		}
+		data, err := json.Marshal(members)
+		if err != nil {
+			return set, err
+		}
+		var key jose.JSONWebKey
+		if err := key.UnmarshalJSON(data); err != nil {
+			return set, err
+		}
+		set.Keys = append(set.Keys, key)
 	}
 	return set, nil
 }

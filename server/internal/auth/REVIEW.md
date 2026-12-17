@@ -77,3 +77,10 @@
   root (`/projects/ID/`) and every other route stay refused, since the router
   reads a trailing slash as another route. Test it through `Authorize`, not
   only `MatchPersonRoute`.
+- Read an issuer's JWKS through `parseOIDCKeys`, never `json.Unmarshal` into a
+  `jose.JSONWebKeySet`. WorkOS publishes an `x5c` certificate with a negative
+  serial number, which Go's x509 parser refuses, and that failed the whole key
+  set, so no WorkOS token verified. A token is checked against the key's own
+  parameters, so the certificate members are dropped. A test with an
+  in-memory key cannot show this; `TestLoadOIDCKeysAcceptsAKeyWithACertificateGoRefuses`
+  holds WorkOS's real key set.
