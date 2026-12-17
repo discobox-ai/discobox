@@ -1115,6 +1115,12 @@ user waits on every single start.
   (`rexexec/bounds_test.go`). The one unbounded wait under the hold is
   `Prepare`'s, on the box being ready, which every terminal start waits on
   anyway.
+- **A kept run's end is classified the way its parent would have read it.**
+  The keeper is not the program's parent, so rex's report is all it has:
+  a non-zero exit or a signal is `failed` with rex's error text
+  (`exit status 7`), as a shim records one, and only a clean exit is
+  `exited`. Keeping the code and dropping the text made `exit 7` read as
+  `exited`, which the `ci:rex` `rexlive` suite caught as root.
 - **A run is not taken up before it has started.** `track` dials the run's
   launcher socket, and nothing listening there is recorded as the program's
   exit for good. A shell being taken back has its block ID in the record before
