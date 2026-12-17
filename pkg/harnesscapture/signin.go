@@ -195,11 +195,13 @@ func ValidatePublicURL(raw string) error {
 	return nil
 }
 
-// WithoutSignIn is d with no provider's sign-in: the capture protocol a box
-// and its pool are given. Sign-in is for clients outside any box and
-// confers nothing in one, and a pool's protocol has no field for it, so a
-// pool agent of any release refuses a definition that carries it.
-func (d *Definition) WithoutSignIn() *Definition {
+// ForBox is d as a box and its pool are given it: with no provider's sign-in
+// and no OAuth client secret. Both are for the control plane and clients
+// outside any box, and confer nothing in one: sign-in starts a login, and the
+// client secret authenticates the server's renewal. A pool's protocol has
+// no field for either, so a pool agent of any release refuses a definition
+// that carries one.
+func (d *Definition) ForBox() *Definition {
 	if d == nil {
 		return nil
 	}
@@ -207,6 +209,11 @@ func (d *Definition) WithoutSignIn() *Definition {
 	out.Providers = slices.Clone(d.Providers)
 	for i := range out.Providers {
 		out.Providers[i].SignIn = nil
+		if oauth := out.Providers[i].OAuth; oauth != nil && oauth.ClientSecret != "" {
+			stripped := *oauth
+			stripped.ClientSecret = ""
+			out.Providers[i].OAuth = &stripped
+		}
 	}
 	return &out
 }

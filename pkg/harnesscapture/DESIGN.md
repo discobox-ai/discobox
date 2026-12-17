@@ -55,5 +55,8 @@ URL. Sign-in confers nothing on the server (no refresh, capture or route), and
 others, and absolute HTTPS URLs without user information or a fragment
 (`ValidatePublicURL`). Approving a destination is the client's trust policy,
 never the bundle's.
-A box and its pool are sent the definition `WithoutSignIn`: the pool API
-has no field for it, and nothing in a box signs in from it.
+A box and its pool are sent the definition `ForBox`: no provider's sign-in
+and no OAuth client secret. The pool API has no field for either. Nothing in
+a box signs in from sign-in, and only the control plane renews a login, so
+only it spends a client secret. That is not confidentiality: the secret is
+bundle metadata, public in the image and in every box that provisions it.

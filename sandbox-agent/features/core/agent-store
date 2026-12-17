@@ -2,8 +2,8 @@
 # discobox-agent-store — the sandbox's half of the pool-cached agent store
 # (ADR 0114).
 #
-# The image installs an agent (Claude Code, Codex) with npm, and that copy is
-# the version the image was built with. Releases are near-daily and the download
+# The harness provisions a baseline agent through npm or a native archive.
+# Releases are frequent and the download
 # is ~100MB for a ~250MB tree, so the version a sandbox runs lives in a
 # *versioned* store on the pool cache instead: one directory per version, shared
 # by every sandbox of the same user on the pool (ADR 0094 partitions it by uid).
@@ -60,7 +60,11 @@ if [ ! -r "$conf" ]; then
 	exit 0
 fi
 
+AGENT_DISTRIBUTION=npm
 AGENT_PACKAGE=
+AGENT_NATIVE_VERSION=
+AGENT_NATIVE_DISCOVERY=
+AGENT_NATIVE_ORIGIN=
 AGENT_BIN=
 # AGENT_IMAGE_DIRS is the space-separated list of global node_modules
 # directories to look for the image's own copy in. Unset, it is the one the
@@ -91,15 +95,34 @@ if [ -n "$DISCOBOX_NODE" ]; then
 	npm_path=${DISCOBOX_NODE%/*}:$PATH
 fi
 
+# Keep npm cache identities stable. Native artifacts use an architecture
+# partition because the same pool cache can serve different executables.
+slug=$(printf '%s' "$AGENT_PACKAGE" | sed 's/^@//; s#[^A-Za-z0-9._-]#-#g')
+case $AGENT_DISTRIBUTION in
+npm) ;;
+native)
+	if [ -z "$AGENT_NATIVE_VERSION" ]; then
+		printf 'discobox-agent-store: incomplete native distribution metadata\n' >&2
+		exit 1
+	fi
+	case $AGENT_NATIVE_DISCOVERY:$AGENT_NATIVE_ORIGIN in
+	https://*:https://*) ;;
+	*) printf 'discobox-agent-store: native distribution requires HTTPS manifest and artifact origins\n' >&2; exit 1 ;;
+	esac
+	case $(uname -m) in
+	x86_64) native_arch=amd64; native_machine=3e00 ;;
+	aarch64) native_arch=arm64; native_machine=b700 ;;
+	*) exit 0 ;;
+	esac
+	slug=native/$native_arch/$slug
+	;;
+*) printf 'discobox-agent-store: unknown distribution %s\n' "$AGENT_DISTRIBUTION" >&2; exit 1 ;;
+esac
 if [ -z "$AGENT_PACKAGE" ] || [ -z "$AGENT_BIN" ]; then
 	printf 'discobox-agent-store: %s declares no AGENT_PACKAGE/AGENT_BIN\n' "$conf" >&2
 	exit 1
 fi
 
-# The store directory keeps the package's scope rather than its bare name: two
-# images whose agents share a basename under different scopes would otherwise
-# land in one directory and pin each other's versions (ADR 0114 §1).
-slug=$(printf '%s' "$AGENT_PACKAGE" | sed 's/^@//; s#[^A-Za-z0-9._-]#-#g')
 store=$HOME/.local/share/discobox/agents
 dir=$store/$slug
 link=$HOME/.local/bin/$AGENT_BIN
@@ -108,6 +131,10 @@ link=$HOME/.local/bin/$AGENT_BIN
 # nothing if it cannot be found. Nothing is pinned in that case (cmd_pin): the
 # store may only be preferred when it is demonstrably newer.
 image_version() {
+	if [ "$AGENT_DISTRIBUTION" = native ]; then
+		printf '%s\n' "$AGENT_NATIVE_VERSION"
+		return
+	fi
 	# Deliberately word-split: the setting is a search path, not one directory.
 	# shellcheck disable=SC2086
 	if [ -n "$AGENT_IMAGE_DIRS" ]; then
@@ -328,6 +355,35 @@ prune() {
 	done
 }
 
+# The native manifest names a single Linux archive and its upstream SHA-512.
+# Extract only the expected regular file into the staged version directory.
+fetch_native() {
+	mkdir -p "$tmp/bin" || return 1
+	curl -fsS --max-time 1800 -o "$tmp/archive" "$native_url" || return 1
+	printf '%s  %s\n' "$native_digest" "$tmp/archive" | sha512sum -c --status || return 1
+	[ "$(tar -tzf "$tmp/archive")" = "$AGENT_PACKAGE" ] || return 1
+	tar --occurrence=1 -xOzf "$tmp/archive" -- "$AGENT_PACKAGE" > "$tmp/bin/$AGENT_BIN" || return 1
+	# ELF64, little-endian, with the machine matching the cache partition.
+	# Check before execution since binfmt emulation can run a foreign binary.
+	header=$(od -An -tx1 -N6 "$tmp/bin/$AGENT_BIN" | tr -d '[:space:]')
+	machine=$(od -An -tx1 -j18 -N2 "$tmp/bin/$AGENT_BIN" | tr -d '[:space:]')
+	[ "$header" = 7f454c460201 ] && [ "$machine" = "$native_machine" ] || return 1
+	chmod 0755 "$tmp/bin/$AGENT_BIN" || return 1
+	[ "$(timeout 10 "$tmp/bin/$AGENT_BIN" --version)" = "$1" ] || return 1
+	rm "$tmp/archive"
+}
+
+discover_native() {
+	manifest=$(curl -fsS --max-time 60 "${AGENT_NATIVE_DISCOVERY%/}/linux_$native_arch.json") || return 1
+	latest=$(printf '%s' "$manifest" | jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))') || return 1
+	native_url=$(printf '%s' "$manifest" | jq -er '.url | strings') || return 1
+	case "$native_url" in
+	"$AGENT_NATIVE_ORIGIN/$latest-"*) ;;
+	*) return 1 ;;
+	esac
+	native_digest=$(printf '%s' "$manifest" | jq -er '.sha512 | select(test("^[a-f0-9]{128}$"))')
+}
+
 # fetch installs one version into the store. The tree is built under a dot name
 # and moved in with a single rename, so another sandbox either sees a complete
 # version or no version at all.
@@ -344,7 +400,9 @@ fetch() {
 	rm -rf "${dir:?}/${1:?}" 2>/dev/null || true
 	tmp=$dir/.tmp-$$
 	rm -rf "$tmp"
-	if ! timeout 1800 env PATH="$npm_path" "$DISCOBOX_NPM" install -g --prefix "$tmp" "$AGENT_PACKAGE@$1" >/dev/null 2>&1; then
+	if [ "$AGENT_DISTRIBUTION" = native ]; then
+		fetch_native "$1" || { rm -rf "$tmp"; return 1; }
+	elif ! timeout 1800 env PATH="$npm_path" "$DISCOBOX_NPM" install -g --prefix "$tmp" "$AGENT_PACKAGE@$1" >/dev/null 2>&1; then
 		rm -rf "$tmp"
 		return 1
 	fi
@@ -389,7 +447,7 @@ refresh_outcome=
 refresh_latest=
 
 cmd_refresh() {
-	if [ -z "$DISCOBOX_NPM" ]; then
+	if [ "$AGENT_DISTRIBUTION" = npm ] && [ -z "$DISCOBOX_NPM" ]; then
 		refresh_outcome=nonpm
 		return 0
 	fi
@@ -417,7 +475,11 @@ cmd_refresh() {
 		return 0
 	fi
 
-	latest=$(timeout 60 env PATH="$npm_path" "$DISCOBOX_NPM" view "$AGENT_PACKAGE" version 2>/dev/null | tr -d '[:space:]') || latest=
+	if [ "$AGENT_DISTRIBUTION" = native ]; then
+		discover_native || latest=
+	else
+		latest=$(timeout 60 env PATH="$npm_path" "$DISCOBOX_NPM" view "$AGENT_PACKAGE" version 2>/dev/null | tr -d '[:space:]') || latest=
+	fi
 	# Stamped on the attempt, not on its success: the registry query is the
 	# thing being rate-limited, and a sandbox with no way out should not ask
 	# again at every login. A download that fails leaves the version absent,

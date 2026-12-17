@@ -102,6 +102,34 @@ stored list: a refresh or a new save only adds one. Such a login is refused
 until its secret is deleted and the login saved again, into a new secret that
 takes the current routes (ADR 26-11-23-665, amended §3).
 
+## Antigravity
+
+The `antigravity` harness's routes are its own, not the `google-antigravity`
+provider row above, which records other clients. It declares exact hosts,
+methods and paths, with no `*.googleapis.com` wildcard (ADR 26-11-06-578 §3).
+
+- **Google OAuth (`ANTIGRAVITY_OAUTH_TOKEN`).** `GET
+  www.googleapis.com/oauth2/v2/userinfo`, and on
+  `daily-cloudcode-pa.googleapis.com` `POST /v1internal:` `loadCodeAssist`,
+  `retrieveUserQuotaSummary`, `fetchUserInfo`, `fetchAvailableModels` and
+  `listExperiments` (the ADR's fake-server probe of `agy` 1.5.2), plus
+  `streamGenerateContent` (inference), `onboardUser`, `fetchAdminControls`
+  and `GET /v1internal/cascadeNuxes`, which the first implementation added
+  for first-run and inference. Those four have not yet been confirmed against
+  a live Google login. Every other operation in `agy` 1.5.21
+  (`writeTrajectoryAcls`, `recordClientEvent`, `recordCodeAssistMetrics`,
+  `registerInteraction` and more) is refused, as are the binary's other Code
+  Assist hosts (`cloudcode-pa`, `autopush-cloudcode-pa.sandbox`,
+  `preprod-daily-cloudcode-pa.sandbox`). `oauth2.googleapis.com/token` is the
+  server's renewal endpoint, never a sandbox route.
+- **Gemini API key (`GEMINI_API_KEY`).** `GET /v1beta/models` and
+  `/v1beta/models/**`, and `POST /v1beta/models/**`, on
+  `generativelanguage.googleapis.com`. A Gemini request with this binding
+  reached the model through a pool proxy.
+
+Recheck both lists when bumping the pinned `agy`: list its operations with
+`grep -aoE 'v1internal[:/][A-Za-z]+'` over the binary.
+
 ## Durable narrowing and custom endpoints
 
 `Secret.routeConstraints` is a nullable JSON column of independent route lists.

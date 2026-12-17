@@ -16,12 +16,15 @@ import (
 // Exercise Create, including ogen's request encoder, rather than only the
 // intermediate mapper: capture has to survive the real control-plane/pool hop.
 func TestCreateTransmitsHarnessCaptureDefinitionAndBaseline(t *testing.T) {
-	definition := harnesscapture.Definition{Version: 1, Watch: []string{"~/.settings.json"}, ExportCommand: []string{"/bin/export"}, HandoffCommand: []string{"/bin/handoff"}, Settings: []harnesscapture.Setting{{Path: "~/.settings.json", Format: "json", Exclude: []string{"apiKey", "env"}}}, Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_TOKEN", Types: []string{"token"}, Host: "api.example.com"}}}
-	// A provider's sign-in is for clients outside a box: the pool's protocol
-	// has none, so a definition declaring one must still reach the pool,
-	// without it.
+	definition := harnesscapture.Definition{Version: 1, Watch: []string{"~/.settings.json"}, ExportCommand: []string{"/bin/export"}, HandoffCommand: []string{"/bin/handoff"}, Settings: []harnesscapture.Setting{{Path: "~/.settings.json", Format: "json", Exclude: []string{"apiKey", "env"}}}, Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_TOKEN", Types: []string{"token", "oauth"}, Host: "api.example.com", OAuth: &harnesscapture.OAuth{TokenURL: "https://vendor.example/token", ClientID: "client", Encoding: "form"}}}} //nolint:gosec // G101: synthetic public client metadata.
+	// A provider's sign-in and its OAuth client secret are for the control
+	// plane and clients outside a box: the pool's protocol has neither, so a
+	// definition declaring them must still reach the pool, without them.
 	declared := definition
 	declared.Providers = []harnesscapture.Provider{definition.Providers[0]}
+	renewal := *definition.Providers[0].OAuth
+	renewal.ClientSecret = "vendor-secret"
+	declared.Providers[0].OAuth = &renewal
 	declared.Providers[0].SignIn = &harnesscapture.SignIn{ //nolint:gosec // G101: synthetic public client metadata.
 		Account: "Vendor", ClientID: "client", TokenURL: "https://vendor.example/token",
 		Flow: harnesscapture.SignInFlow{Kind: harnesscapture.SignInDeviceCode, DeviceAuthorizationURL: "https://vendor.example/device"}}
@@ -50,7 +53,7 @@ func TestCreateTransmitsHarnessCaptureDefinitionAndBaseline(t *testing.T) {
 	if !reached {
 		t.Fatal("create never reached pool")
 	}
-	if declared.Providers[0].SignIn == nil {
+	if declared.Providers[0].SignIn == nil || declared.Providers[0].OAuth.ClientSecret == "" {
 		t.Fatal("sending the definition changed the caller's copy")
 	}
 	if !reflect.DeepEqual(got.ResolvedHarnessConfig.SaveBack, &definition) || !reflect.DeepEqual(got.ResolvedHarnessConfig.CaptureBaseline, &baseline) {

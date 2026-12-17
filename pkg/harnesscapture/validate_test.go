@@ -38,6 +38,10 @@ func TestCaptureRejectsSandboxOAuthMetadata(t *testing.T) {
 	if err := d.ValidateCandidate(c); err == nil {
 		t.Fatal("accepted sandbox-selected refresh endpoint")
 	}
+	c.Credentials[0].Value = json.RawMessage(`{"token":"access","refreshToken":"refresh","clientSecret":"unregistered"}`)
+	if err := d.ValidateCandidate(c); err == nil {
+		t.Fatal("accepted sandbox-selected OAuth client secret")
+	}
 	c.Credentials[0].Value = json.RawMessage(`{"token":"access","refreshToken":"refresh"}`)
 	if err := d.ValidateCandidate(c); err != nil {
 		t.Fatal(err)

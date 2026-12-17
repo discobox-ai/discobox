@@ -107,6 +107,7 @@ var harnessImages = []harnessImage{
 	{name: "copilot", dir: "copilot"},
 	{name: "omp", dir: "omp"},
 	{name: "pi", dir: "pi"},
+	{name: "antigravity", dir: "antigravity"},
 	{name: "shell", dir: "shell"},
 }
 

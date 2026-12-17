@@ -36,6 +36,7 @@ func TestBuiltInCaptureProtocol(t *testing.T) {
 		{"opencode", "opencode", "store.json", `[{"id":"local","integrationID":"openai","active":true,"value":{"type":"oauth","access":"fake-access","refresh":"fake-refresh","expires":1234,"methodID":"oauth","metadata":{"accountID":"acct"}}}]`, ".config/opencode/opencode.jsonc", `{"model":"openai/test", /* portable */ "apiKey":"excluded"}`},
 		{"copilot", "copilot", ".copilot/config.json", `{"lastLoggedInUser":{"host":"https://github.com","login":"tester"},"authTokens":{"https://github.com:tester":{"token":"fake-token"}}}`, ".copilot/settings.json", `{"model":"test"}`},
 		{"claude-code", "claude-code", ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"fake-access","refreshToken":"fake-refresh","expiresAt":1234,"scopes":["user:profile"],"subscriptionType":"pro"}}`, ".claude/settings.json", `{"model":"test"}`},
+		{"antigravity", "antigravity", ".gemini/antigravity-cli/antigravity-oauth-token", `{"auth_method":"consumer","token":{"access_token":"fake-access","refresh_token":"fake-refresh","expiry":"2026-12-12T09:00:00Z"}}`, ".gemini/antigravity-cli/settings.json", `{"theme":"dark"}`},
 		{"codex", "codex-cli", ".codex/auth.json", `{"tokens":{"access_token":"fake-access","refresh_token":"fake-refresh","account_id":"acct"}}`, ".codex/config.toml", "model = \"test\"\n[tui]\nnotifications = true\n"},
 	}
 	for _, tc := range cases {

@@ -275,8 +275,8 @@ RUN set -eux \
 # Node and its npm, the node feature's NodeSource package built in (ADR
 # 26-11-19-780), so a box's first run adopts it rather than installing it. The
 # feature still owns everything after the package: which Node every script
-# runs, the npm-global prefix, pnpm and the agent store, and on an image
-# without this layer it installs the same package itself.
+# runs, the npm-global prefix and pnpm, and on an image without this layer it
+# installs the same package itself. The agent store is core's.
 #
 # NODE_VERSION is an exact NodeSource package from the line install-node.sh
 # sets up (sandbox-agent/features/node), and at least the feature's adopt

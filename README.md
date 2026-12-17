@@ -11,8 +11,8 @@ box, while your own checkout stays yours. Source moves the way it already does
 with git: a box clones your repository, the agent commits, and you merge those
 commits back to your machine or push them as a pull request.
 
-Claude Code, Codex, OpenCode, GitHub Copilot, omp, and pi are included; other terminal
-agents can be packaged in an image. Discobox supports Linux, Windows 11 (not
+Claude Code, Codex, OpenCode, GitHub Copilot, omp, pi, and Google Antigravity are
+included. Other terminal agents can be packaged in an image. Discobox supports Linux, Windows 11 (not
 Windows 10), and macOS on Apple Silicon (not Intel Macs), and is under active
 development.
 

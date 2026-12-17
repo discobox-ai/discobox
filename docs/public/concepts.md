@@ -38,8 +38,8 @@ then review and merge it in your normal workflow.
 
 A harness packages an agent CLI and the instructions for launching it.
 The built-in harnesses include Claude Code, Codex, OpenCode, GitHub Copilot,
-omp, pi and a shell. `discobox configure` opens the harnesses screen, where you
-review settings and logins. `discobox run -H HARNESS` selects one for a task.
+omp, pi, Antigravity and a shell. `discobox configure` opens the harnesses
+screen, where you review settings and logins. `discobox run -H HARNESS` selects one for a task.
 
 Discobox applies a harness's saved configuration when it provisions a box.
 Changes you make to a harness in one box are saved back as shared harness

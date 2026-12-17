@@ -120,7 +120,7 @@ func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
 		"codex-cli":   {"openai", harnesscapture.SignInCodexDeviceCode},
 		"copilot":     {"github", harnesscapture.SignInDeviceCode},
 	}
-	for _, folder := range []string{"claude-code", "codex-cli", "copilot", "opencode", "omp", "pi"} {
+	for _, folder := range []string{"claude-code", "codex-cli", "copilot", "opencode", "omp", "pi", "antigravity"} {
 		raw, err := os.ReadFile(filepath.Join(folder, "image.json"))
 		if err != nil {
 			t.Fatal(err)

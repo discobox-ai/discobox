@@ -39,6 +39,14 @@ steps:
   - name: profile
     file: {path: /etc/profile.d/sandbox-dev-tools.sh, source: profile.d/sandbox-dev-tools.sh}
 
+  # Pool-cached harness version selection and upgrades.
+  - name: agent-store
+    file: {path: /usr/local/bin/discobox-agent-store, source: agent-store, mode: "0755"}
+  - name: harness-upgrade
+    file: {path: /usr/local/bin/discobox-harness-upgrade, source: harness-upgrade, mode: "0755"}
+  - name: profile-agent-store
+    file: {path: /etc/profile.d/sandbox-agent-store.sh, source: profile.d/sandbox-agent-store.sh}
+
   # The harness-run convention's default, for a box whose harness installs no
   # agent of its own; a harness's feature overwrites it (ADR 0086 §3).
   - name: harness-run

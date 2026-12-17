@@ -18,6 +18,14 @@
   schema refuses a field it does not know, in every pool agent already
   released. Either add the field to `pool-agent/api/openapi/pool.yaml` and
   keep it from pools that predate it, or leave it out of what the pool is
-  sent, as `WithoutSignIn` does for a provider's sign-in. A field missed
-  here fails every box create on the harness that declares it (#1458's
-  first draft did, for `signIn`).
+  sent, as `ForBox` does for a provider's sign-in and OAuth client secret.
+  A field missed here fails every box create on the harness that declares
+  it. This has happened twice: #1458's first draft did it for `signIn`, and
+  #744's first draft for `oauth.clientSecret`.
+
+- `oauth.clientSecret` holds only a public value, one the vendor ships in its
+  distributed client, as Google does in `agy`. It is bundle metadata: it is in
+  the image's labels, and the capture-metadata step installs `image.json` in
+  every box, where the agent can read it. Keeping it out of the pool protocol
+  (`ForBox`) keeps it from old pool agents, not from boxes. A confidential
+  client secret must never be declared here.

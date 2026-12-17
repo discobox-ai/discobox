@@ -12,7 +12,7 @@
   and its lines stay its step's (`commandOutput` pins each command's streams),
   but it is sent SIGPIPE on its next write once the agent exits (a restart,
   an upgrade). A feature step that starts a daemon sends the daemon's output
-  to a file or `/dev/null`, as `node`'s profile sends its store refresh.
+  to a file or `/dev/null`, as `core`'s profile sends its store refresh.
   And a change to `commandOutput` keeps a stream's lines its own step's: the
   log's current step is whichever runs now, which a script must not be able
   to write as (ADR 26-11-25-752 §1).

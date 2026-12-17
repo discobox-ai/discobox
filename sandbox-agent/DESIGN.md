@@ -1251,7 +1251,7 @@ and no sandbox is an image of its own (ADR 26-10-16-423 §10).
 
 `task dev` starts `internal/cmd/discobox-docker-image-watch`, which initially
 builds the sandbox base image, the agent, pool and platform bundles, and for Codex,
-Claude Code, OpenCode, Copilot, omp, pi, and Shell the bundle
+Claude Code, OpenCode, Copilot, omp, pi, Antigravity and Shell the bundle
 (`discobox-harness-<name>`, `DISCOBOX_HARNESS_<NAME>_BUNDLE`). The bundles are
 `FROM scratch`. The watcher tracks shared Docker/runtime inputs plus this
 folder's own `image.json` (the platform's manifest layer) and each harness
@@ -1487,7 +1487,7 @@ signer. Error output never includes exporter stderr or parse fragments.
   Written only when absent: direnv reads exactly one config, so a prefix
   somebody adds by hand has nowhere else to live.
 - The agent version a harness sandbox runs is chosen from the pool-cached
-  version store, by `/etc/profile.d/sandbox-agent-store.sh` calling the image's
+  version store installed by core, with `/etc/profile.d/sandbox-agent-store.sh` calling
   `discobox-agent-store`
   ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
   The login sequence is the hook because the harness command is *typed* into a
