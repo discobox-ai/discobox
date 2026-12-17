@@ -298,6 +298,11 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 		if err != nil {
 			return apperrors.NotFound(err, "secret not found")
 		}
+		if input.Value.IsSet() || input.Routes.IsSet() || input.AllowRaw.IsSet() {
+			if err := refuseSignIn(sec, "its value, routes or raw opt-in"); err != nil {
+				return err
+			}
+		}
 		if nameVal, ok := input.Name.Get(); ok {
 			name := strings.TrimSpace(nameVal)
 			if name == "" {
@@ -419,6 +424,31 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 	return s.GetSecret(ctx, projectID, secretID)
 }
 
+// refuseSignIn refuses a change to a sign-in made from a client (ADR
+// 26-12-15-359 §2): only signing in again or signing out changes what it is,
+// where it renews or where it goes, or removes it, so none of those is left
+// to a generic edit that could point its refresh token somewhere else.
+func refuseSignIn(sec *model.Secret, what string) error {
+	if !sec.SignIn() {
+		return nil
+	}
+	return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
+		"secret %s is the %s sign-in of harness config %s: sign in again or sign out of it there to change %s",
+		sec.Name, sec.SignInProvider, sec.SignInHarnessConfigID, what))
+}
+
+// refuseSignInBinding refuses a change to the binding that delivers a
+// sign-in on its own config: signing out removes it, and signing in again
+// replaces it.
+func refuseSignInBinding(binding *model.SecretBinding, sec *model.Secret) error {
+	if !sec.SignIn() || binding.TargetKind != model.SecretBindingTargetHarnessConfig || binding.TargetID != sec.SignInHarnessConfigID {
+		return nil
+	}
+	return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
+		"binding %s delivers the %s sign-in of harness config %s: sign in again or sign out of it there to change it",
+		binding.ID, sec.SignInProvider, sec.SignInHarnessConfigID))
+}
+
 // refuseStrandingBindingsTx refuses a person's edit of a secret's routes
 // that strands a standing binding: one with a route naming a body place the
 // new routes allow nowhere, which the proxy would refuse on every use while it
@@ -495,6 +525,9 @@ func (s *Service) DeleteSecret(ctx context.Context, projectID, secretID string) 
 	sec, err := s.store.GetSecret(ctx, projectID, secretID)
 	if err != nil {
 		return apperrors.NotFound(err, "secret not found")
+	}
+	if err := refuseSignIn(sec, "it"); err != nil {
+		return err
 	}
 	return s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		if s.holders != nil {

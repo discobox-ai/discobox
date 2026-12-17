@@ -182,7 +182,10 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 	jobsService := resourcejobs.NewService(store, engine)
 	sandboxService.SetArchiveRetention(options.ArchiveRetention)
 	sandboxService.SetServerPeerID(options.ServerPeerID)
-	harnessConfigService := harnessconfigs.NewService(store, options.Harnesses, options.ServerDefaults.Release != nil)
+	harnessConfigService := harnessconfigs.NewService(store, options.Harnesses, options.ServerDefaults.Release != nil,
+		// A sign-in is refused while a server that does not honor one
+		// shares the database (ADR 26-12-15-359 §2).
+		options.Cluster)
 	harnessConfigService.SetEndpointPolicy(options.ProviderEndpoints)
 	harnessConfigService.SetDevelopmentBundles(options.DevelopmentBundles)
 	// Save-back reaches the sandbox a candidate was captured in, fans a saved

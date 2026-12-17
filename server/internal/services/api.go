@@ -42,6 +42,8 @@ type CreateSSHKeyBody = apimodel.CreateSSHKeyBody
 type CreateProjectSkillsSourceBody = apimodel.CreateProjectSkillsSourceBody
 type CreatePeerBody = apimodel.CreatePeerBody
 type UpdateHarnessConfigBody = apimodel.UpdateHarnessConfigBody
+type HarnessSignInBody = apimodel.HarnessSignInBody
+type HarnessSignInTokens = apimodel.HarnessSignInTokens
 type UpdateSecretBody = apimodel.UpdateSecretBody
 type RefreshSecretBody = apimodel.RefreshSecretBody
 type CreateSandboxBody = apimodel.CreateSandboxBody
@@ -125,6 +127,12 @@ type HarnessConfigService interface {
 	// removes the files and secrets saved harness changes created
 	// (ADR 26-11-02-152 §3).
 	ResetHarnessConfig(ctx context.Context, projectID, configID string, includeOverrides bool) (*model.HarnessConfig, error)
+	// SignInHarnessConfig stores a login a person made from a client for
+	// one of the config's providers, bound to the config at its variable
+	// (ADR 26-12-15-359 §2).
+	SignInHarnessConfig(ctx context.Context, projectID, configID string, input HarnessSignInBody) (*model.HarnessConfig, error)
+	// SignOutHarnessConfig removes the config's sign-in for a provider.
+	SignOutHarnessConfig(ctx context.Context, projectID, configID, provider string) (*model.HarnessConfig, error)
 	// RefreshHarnessConfigImage re-inspects the config's image and re-snapshots
 	// its label metadata and digest.
 	RefreshHarnessConfigImage(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error)

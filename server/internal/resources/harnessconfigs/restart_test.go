@@ -109,7 +109,7 @@ func TestARestartedServerReadsNoLayerOfABundleItVerified(t *testing.T) {
 
 	st := newTestStore(t)
 	ctx := context.Background()
-	if err := NewService(st, references, true).SeedBuiltIns(ctx, "project-1"); err != nil {
+	if err := NewService(st, references, true, olderServers{}).SeedBuiltIns(ctx, "project-1"); err != nil {
 		t.Fatalf("first start: SeedBuiltIns() error = %v", err)
 	}
 	if reads.count() == 0 {
@@ -118,7 +118,7 @@ func TestARestartedServerReadsNoLayerOfABundleItVerified(t *testing.T) {
 
 	before := reads.count()
 	// A restart: a new service, as server.NewApp builds, on the same database.
-	if err := NewService(st, references, true).SeedBuiltIns(ctx, "project-1"); err != nil {
+	if err := NewService(st, references, true, olderServers{}).SeedBuiltIns(ctx, "project-1"); err != nil {
 		t.Fatalf("restart: SeedBuiltIns() error = %v", err)
 	}
 	if again := reads.count() - before; again != 0 {

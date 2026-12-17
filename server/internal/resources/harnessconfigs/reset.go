@@ -14,7 +14,7 @@ import (
 
 // ResetHarnessConfig returns the config to its bundle's defaults
 // (ADR 26-11-02-152 §3): it removes the files discoboxes' saved harness
-// changes wrote and the secrets those saves created — deleting a secret takes
+// changes wrote, the secrets those saves created, and the config's sign-ins — deleting a secret takes
 // its bindings with it, and the sandboxes holding it are marked. The
 // bundle-declared baseline, and secrets a person bound to the config by hand,
 // are left as they are. Nothing about whether the harness can run changes:
@@ -49,6 +49,16 @@ func (s *Service) ResetHarnessConfig(ctx context.Context, projectID, configID st
 				}
 			}
 			if err := tx.DeleteSecret(ctx, projectID, secretID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+		}
+		// A sign-in is the config's too (ADR 26-12-15-359 §2).
+		signIns, err := tx.ListSignIns(ctx, projectID, configID)
+		if err != nil {
+			return err
+		}
+		for i := range signIns {
+			if err := s.signOutTx(ctx, tx, db, config, &signIns[i], ""); err != nil {
 				return err
 			}
 		}

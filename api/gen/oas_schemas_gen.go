@@ -3691,6 +3691,8 @@ func (*ErrorModelStatusCode) setDefaultHarnessConfigRes()               {}
 func (*ErrorModelStatusCode) setDefaultPoolRes()                        {}
 func (*ErrorModelStatusCode) setDefaultProjectRes()                     {}
 func (*ErrorModelStatusCode) setProjectMemberRes()                      {}
+func (*ErrorModelStatusCode) signInHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) signOutHarnessConfigRes()                  {}
 func (*ErrorModelStatusCode) startSandboxRes()                          {}
 func (*ErrorModelStatusCode) stopSandboxRes()                           {}
 func (*ErrorModelStatusCode) suspendSandboxRes()                        {}
@@ -6924,6 +6926,8 @@ func (*HarnessConfig) createHarnessConfigRes()       {}
 func (*HarnessConfig) getHarnessConfigRes()          {}
 func (*HarnessConfig) refreshHarnessConfigImageRes() {}
 func (*HarnessConfig) resetHarnessConfigRes()        {}
+func (*HarnessConfig) signInHarnessConfigRes()       {}
+func (*HarnessConfig) signOutHarnessConfigRes()      {}
 func (*HarnessConfig) updateHarnessConfigRes()       {}
 
 // Ref: #/components/schemas/HarnessConfigCandidateRequest
@@ -7746,6 +7750,61 @@ func (s *HarnessSignIn) SetClaims(val OptHarnessSignInClaims) {
 	s.Claims = val
 }
 
+// A login a person made from a client for one of the harness config's providers. Exactly one of key
+// and oauth is given. Where the login renews and where it may be sent come from the provider as the
+// harness declares it, never from the request.
+// Ref: #/components/schemas/HarnessSignInBody
+type HarnessSignInBody struct {
+	// Revision the caller read before signing in. A stale revision, including the one a sign-in already
+	// committed against, returns 409; get a fresh login before trying again.
+	Revision int64 `json:"revision"`
+	// ID of a provider in the harness config's providers.
+	Provider string `json:"provider"`
+	// An API key, for a provider whose types include token.
+	Key   OptString              `json:"key"`
+	OAuth OptHarnessSignInTokens `json:"oauth"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *HarnessSignInBody) GetRevision() int64 {
+	return s.Revision
+}
+
+// GetProvider returns the value of Provider.
+func (s *HarnessSignInBody) GetProvider() string {
+	return s.Provider
+}
+
+// GetKey returns the value of Key.
+func (s *HarnessSignInBody) GetKey() OptString {
+	return s.Key
+}
+
+// GetOAuth returns the value of OAuth.
+func (s *HarnessSignInBody) GetOAuth() OptHarnessSignInTokens {
+	return s.OAuth
+}
+
+// SetRevision sets the value of Revision.
+func (s *HarnessSignInBody) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SetProvider sets the value of Provider.
+func (s *HarnessSignInBody) SetProvider(val string) {
+	s.Provider = val
+}
+
+// SetKey sets the value of Key.
+func (s *HarnessSignInBody) SetKey(val OptString) {
+	s.Key = val
+}
+
+// SetOAuth sets the value of OAuth.
+func (s *HarnessSignInBody) SetOAuth(val OptHarnessSignInTokens) {
+	s.OAuth = val
+}
+
 // Where a client reads one claim, by source:
 // - token-response: path in the token response.
 // - jwt: path in the payload of the JWT the token response's field holds.
@@ -8037,6 +8096,84 @@ func (s *HarnessSignInFlowKind) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// What a provider's sign-in returned. With a refresh token it is stored as an oauth secret that the
+// server renews; without one, as a token secret that is not renewed.
+// Ref: #/components/schemas/HarnessSignInTokens
+type HarnessSignInTokens struct {
+	AccessToken  string    `json:"accessToken"`
+	RefreshToken OptString `json:"refreshToken"`
+	// When the access token expires, when the provider said.
+	ExpiresAt OptDateTime `json:"expiresAt"`
+	// The scopes the provider granted.
+	Scopes []string `json:"scopes"`
+	// Values the provider's sign-in declares beside the token, by the names it declares, read by the
+	// client at sign-in. The one named subscriptionType is recorded as the login's plan.
+	Claims OptHarnessSignInTokensClaims `json:"claims"`
+}
+
+// GetAccessToken returns the value of AccessToken.
+func (s *HarnessSignInTokens) GetAccessToken() string {
+	return s.AccessToken
+}
+
+// GetRefreshToken returns the value of RefreshToken.
+func (s *HarnessSignInTokens) GetRefreshToken() OptString {
+	return s.RefreshToken
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *HarnessSignInTokens) GetExpiresAt() OptDateTime {
+	return s.ExpiresAt
+}
+
+// GetScopes returns the value of Scopes.
+func (s *HarnessSignInTokens) GetScopes() []string {
+	return s.Scopes
+}
+
+// GetClaims returns the value of Claims.
+func (s *HarnessSignInTokens) GetClaims() OptHarnessSignInTokensClaims {
+	return s.Claims
+}
+
+// SetAccessToken sets the value of AccessToken.
+func (s *HarnessSignInTokens) SetAccessToken(val string) {
+	s.AccessToken = val
+}
+
+// SetRefreshToken sets the value of RefreshToken.
+func (s *HarnessSignInTokens) SetRefreshToken(val OptString) {
+	s.RefreshToken = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *HarnessSignInTokens) SetExpiresAt(val OptDateTime) {
+	s.ExpiresAt = val
+}
+
+// SetScopes sets the value of Scopes.
+func (s *HarnessSignInTokens) SetScopes(val []string) {
+	s.Scopes = val
+}
+
+// SetClaims sets the value of Claims.
+func (s *HarnessSignInTokens) SetClaims(val OptHarnessSignInTokensClaims) {
+	s.Claims = val
+}
+
+// Values the provider's sign-in declares beside the token, by the names it declares, read by the
+// client at sign-in. The one named subscriptionType is recorded as the login's plan.
+type HarnessSignInTokensClaims map[string]string
+
+func (s *HarnessSignInTokensClaims) init() HarnessSignInTokensClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
 }
 
 // An image-declared path the sandbox-agent wires from a primary volume during boot.
@@ -12538,6 +12675,98 @@ func (o OptHarnessSignInClaims) Get() (v HarnessSignInClaims, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptHarnessSignInClaims) Or(d HarnessSignInClaims) HarnessSignInClaims {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptHarnessSignInTokens returns new OptHarnessSignInTokens with value set to v.
+func NewOptHarnessSignInTokens(v HarnessSignInTokens) OptHarnessSignInTokens {
+	return OptHarnessSignInTokens{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptHarnessSignInTokens is optional HarnessSignInTokens.
+type OptHarnessSignInTokens struct {
+	Value HarnessSignInTokens
+	Set   bool
+}
+
+// IsSet returns true if OptHarnessSignInTokens was set.
+func (o OptHarnessSignInTokens) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptHarnessSignInTokens) Reset() {
+	var v HarnessSignInTokens
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptHarnessSignInTokens) SetTo(v HarnessSignInTokens) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptHarnessSignInTokens) Get() (v HarnessSignInTokens, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptHarnessSignInTokens) Or(d HarnessSignInTokens) HarnessSignInTokens {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptHarnessSignInTokensClaims returns new OptHarnessSignInTokensClaims with value set to v.
+func NewOptHarnessSignInTokensClaims(v HarnessSignInTokensClaims) OptHarnessSignInTokensClaims {
+	return OptHarnessSignInTokensClaims{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptHarnessSignInTokensClaims is optional HarnessSignInTokensClaims.
+type OptHarnessSignInTokensClaims struct {
+	Value HarnessSignInTokensClaims
+	Set   bool
+}
+
+// IsSet returns true if OptHarnessSignInTokensClaims was set.
+func (o OptHarnessSignInTokensClaims) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptHarnessSignInTokensClaims) Reset() {
+	var v HarnessSignInTokensClaims
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptHarnessSignInTokensClaims) SetTo(v HarnessSignInTokensClaims) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptHarnessSignInTokensClaims) Get() (v HarnessSignInTokensClaims, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptHarnessSignInTokensClaims) Or(d HarnessSignInTokensClaims) HarnessSignInTokensClaims {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -37773,6 +38002,11 @@ func (s *SandboxUser) SetUID(val OptInt64) {
 
 // Ref: #/components/schemas/Secret
 type Secret struct {
+	// The harness config this secret is a client sign-in to. Only signing out changes or removes a
+	// sign-in.
+	SignInHarnessConfigId OptString `json:"signInHarnessConfigId"`
+	// The provider of the harness config this secret is a client sign-in to.
+	SignInProvider OptString `json:"signInProvider"`
 	// Display identifier for the account.
 	Account OptString `json:"account"`
 	// Display name for the account tier.
@@ -37824,6 +38058,16 @@ type Secret struct {
 	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924); every request it is sent in
 	// must fall on one.
 	Routes OptNilSecretRouteArray `json:"routes"`
+}
+
+// GetSignInHarnessConfigId returns the value of SignInHarnessConfigId.
+func (s *Secret) GetSignInHarnessConfigId() OptString {
+	return s.SignInHarnessConfigId
+}
+
+// GetSignInProvider returns the value of SignInProvider.
+func (s *Secret) GetSignInProvider() OptString {
+	return s.SignInProvider
 }
 
 // GetAccount returns the value of Account.
@@ -37934,6 +38178,16 @@ func (s *Secret) GetRouteConstraints() [][]SecretRoute {
 // GetRoutes returns the value of Routes.
 func (s *Secret) GetRoutes() OptNilSecretRouteArray {
 	return s.Routes
+}
+
+// SetSignInHarnessConfigId sets the value of SignInHarnessConfigId.
+func (s *Secret) SetSignInHarnessConfigId(val OptString) {
+	s.SignInHarnessConfigId = val
+}
+
+// SetSignInProvider sets the value of SignInProvider.
+func (s *Secret) SetSignInProvider(val OptString) {
+	s.SignInProvider = val
 }
 
 // SetAccount sets the value of Account.

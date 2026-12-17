@@ -135,6 +135,19 @@ func (i Image) Provider(id string) (Provider, bool) {
 	return Provider{}, false
 }
 
+// CredentialRoutes are where a credential of the provider delivered as kind
+// may be sent: its TypeRoutes for kind, else its Routes. A ManualRoutes
+// provider has none.
+func (p Provider) CredentialRoutes(kind string) []harnesscapture.Route {
+	if p.ManualRoutes != "" {
+		return nil
+	}
+	if routes, ok := p.TypeRoutes[kind]; ok {
+		return routes
+	}
+	return p.Routes
+}
+
 func (p Provider) validate() error {
 	if !providerIDPattern.MatchString(p.ID) {
 		return errors.New("id must be lowercase letters, digits and hyphens")

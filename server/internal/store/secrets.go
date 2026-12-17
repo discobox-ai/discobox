@@ -179,6 +179,22 @@ func (s *Store) GetSecret(ctx context.Context, projectID, secretID string) (*mod
 	return firstByID[model.Secret](read.Where("project_id = ?", projectID), "id", secretID)
 }
 
+// ListSignIns reads the sign-ins made from a client for a harness config
+// (ADR 26-12-15-359 §2), oldest first. In a transaction it reads the
+// transaction's rows, so a writer that locked the config sees every sign-in
+// committed before it.
+func (s *Store) ListSignIns(ctx context.Context, projectID, configID string) ([]model.Secret, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var signIns []model.Secret
+	if err := read.Where("project_id = ? AND sign_in_harness_config_id = ?", projectID, configID).Order("created_at, id").Find(&signIns).Error; err != nil {
+		return nil, err
+	}
+	return signIns, nil
+}
+
 // LockSecret reads a project's secret FOR UPDATE, on the caller's
 // transaction: a write decided from the row it read (a route edit judged
 // against the routes it replaces) holds it until commit, so no other writer's

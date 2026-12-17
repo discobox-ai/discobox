@@ -324,6 +324,20 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 	if err != nil {
 		return nil, err
 	}
+	// A sign-in stays behind (copySecret), and so its variable is bound by
+	// nothing in the copy: the saved credential entries that reference it go
+	// too, as when it is signed out.
+	signIns, err := s.store.ListSignIns(ctx, sourceConfig.ProjectID, sourceConfig.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, binding := range bindings {
+		if slices.ContainsFunc(signIns, func(signIn model.Secret) bool { return signIn.ID == binding.SecretID }) {
+			if err := sourceConfig.WithoutCredentialEntries(binding.EnvName); err != nil {
+				return nil, err
+			}
+		}
+	}
 	configuredSecretIDs := make([]string, 0, len(sourceConfig.ConfiguredSecretIDs))
 	for _, sourceSecretID := range sourceConfig.ConfiguredSecretIDs {
 		secretID, err := s.copySecret(ctx, sourceConfig.ProjectID, projectID, sourceSecretID, secretIDs, person)
@@ -455,6 +469,13 @@ func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, so
 		}
 		return "", err
 	}
+	// A sign-in stays with the project it was made in (ADR 26-12-15-359
+	// §2): two copies of one rotating refresh token would spend it under
+	// each other, so its bindings are left out with it.
+	if sourceSecret.SignIn() {
+		secretIDs[sourceSecretID] = ""
+		return "", nil
+	}
 	value, err := s.store.OpenSecretValue(ctx, sourceSecret)
 	if err != nil {
 		return "", err
@@ -467,6 +488,8 @@ func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, so
 		}
 	}
 	secretID := id.NewString(id.PrefixSecret)
+	// SignInHarnessConfigID, SignInProvider and Claims are left out on
+	// purpose: a sign-in returned above, so the copy is never one.
 	secret := &model.Secret{
 		ID:             secretID,
 		ProjectID:      projectID,

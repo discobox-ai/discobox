@@ -421,6 +421,28 @@ func (s *routerTestServices) AssignSandboxHarnessSecrets(_ context.Context, proj
 	return map[string]string{}, nil
 }
 
+func (s *routerTestServices) SignInHarnessConfig(_ context.Context, projectID, configID string, _ services.HarnessSignInBody) (*model.HarnessConfig, error) {
+	return s.harnessConfig(projectID, configID)
+}
+
+func (s *routerTestServices) SignOutHarnessConfig(_ context.Context, projectID, configID, _ string) (*model.HarnessConfig, error) {
+	return s.harnessConfig(projectID, configID)
+}
+
+// harnessConfig is the stub's config, or the not-found a service answers.
+func (s *routerTestServices) harnessConfig(projectID, configID string) (*model.HarnessConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if projectID != s.project.ID {
+		return nil, apperrors.NewStatusError(http.StatusNotFound, "project not found")
+	}
+	config, ok := s.harnessConfigs[configID]
+	if !ok {
+		return nil, apperrors.NewStatusError(http.StatusNotFound, "harness config not found")
+	}
+	return &config, nil
+}
+
 func (s *routerTestServices) ResetHarnessConfig(_ context.Context, projectID, configID string, _ bool) (*model.HarnessConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

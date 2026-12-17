@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -385,8 +386,7 @@ func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c ha
 	err := s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error {
 		// Serialize writes against current rows. Saving applies the chosen patch
 		// even when config edits or credential renewals followed its capture.
-		var locked model.HarnessConfig
-		if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", p, configID).First(&locked).Error; err != nil {
+		if err := tx.LockHarnessConfig(ctx, p, configID); err != nil {
 			return err
 		}
 		if previous, err := tx.GetHarnessCaptureReceipt(ctx, p, b, configID, c.ID); err == nil {
@@ -466,6 +466,21 @@ func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c ha
 		for _, env := range references {
 			if !available[env] {
 				return apperrors.NewStatusError(http.StatusBadRequest, "credential template references an unbound secret")
+			}
+		}
+		// A sign-in made from a client wins over a login saved from a box
+		// (ADR 26-12-15-359 §3): none is saved for a variable a sign-in
+		// covers. The config's lock keeps a sign-in from landing meanwhile.
+		signIns, err := tx.ListSignIns(ctx, p, configID)
+		if err != nil {
+			return err
+		}
+		for _, env := range signInVariables(cfg, bindings, signIns) {
+			for _, credential := range c.Credentials {
+				if !credential.Keep && cfg.SignInCovers(env, credential.EnvName) {
+					return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
+						"%s is signed in from a client, so a login made in a discobox is not saved for %s; sign out of it on the harness config first", env, credential.EnvName))
+				}
 			}
 		}
 		// The config and secret rows remain locked. Every write below rolls back
@@ -550,17 +565,9 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 	if err := json.Unmarshal(c.Value, &value); err != nil {
 		return apperrors.NewStatusError(http.StatusBadRequest, "invalid credential value")
 	}
-	// Sentinels are deliberately indistinguishable from real tokens by shape.
-	// Reject exact placeholders issued anywhere in this project, including a
-	// copied sentinel that the originating sandbox does not own.
-	var placeholders []model.SandboxSecret
-	if err := db.Select("sentinel").Where("project_id = ?", cfg.ProjectID).Find(&placeholders).Error; err != nil {
+	// Including a copied sentinel that the originating sandbox does not own.
+	if err := refuseSentinels(db, cfg.ProjectID, value.Token, value.RefreshToken); err != nil {
 		return err
-	}
-	for _, placeholder := range placeholders {
-		if placeholder.Sentinel != "" && (value.Token == placeholder.Sentinel || value.RefreshToken == placeholder.Sentinel) {
-			return apperrors.NewStatusError(http.StatusBadRequest, "credential is a sentinel placeholder")
-		}
 	}
 	if c.Type == "oauth" {
 		if provider.OAuth == nil {

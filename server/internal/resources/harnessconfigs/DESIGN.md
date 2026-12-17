@@ -216,7 +216,9 @@ transfer and project copy select any registered harness, and none refuses a
 harness for a declared credential nothing binds: the box starts its harness
 signed out, the person signs in there, and saving the box's harness change
 (see [Saving local harness configuration](#saving-local-harness-configuration))
-is what puts a credential on the config for every other box.
+is what puts a credential on the config for every other box. A person can
+instead sign in from a client, without a box (see
+[Sign-ins from a client](#sign-ins-from-a-client)).
 
 A saved credential gets one use binding on the harness config per variable
 (`bindHarnessSecret`): no routes of its own, so it inherits the secret's, and
@@ -310,6 +312,67 @@ refuses the registration or refresh and leaves the old snapshot. Whether a
 client may contact a declared endpoint is the client's policy, never the
 server's; nothing here calls one.
 
+## Sign-ins from a client
+
+A client runs a provider's login from its `signIn` declaration and hands the
+result to `POST .../harness-configs/{id}/sign-ins` (`SignInHarnessConfig`, ADR
+26-12-15-359 §2). The result is a **sign-in**: a project secret marked with
+the config and provider (`Secret.SignInHarnessConfigID`, `SignInProvider`),
+bound to the config for use at the provider's variable, and never in
+`ConfiguredSecretIDs`.
+
+```mermaid
+flowchart LR
+    client["client runs the login"] -->|"revision, provider, key or tokens"| route["POST sign-ins"]
+    route --> check["person signed in directly; every server at ServerLevelSignIns"]
+    check --> tx["one transaction, config locked"]
+    tx --> secret["secret: token URL, client, encoding, routes from the config's snapshot of the declaration"]
+    tx --> binding["config binding at the variable, replacing the one there"]
+    tx --> group["other sign-ins of its oneOfGroup signed out"]
+    tx --> revision["revision claimed"]
+```
+
+- **Where it goes is the declaration's.** The request names a provider and
+  carries a key, or the tokens, expiry, scopes and declared claims; nothing
+  in it says where the refresh token is sent. The token URL, client ID and
+  encoding are sealed with the value from the config's snapshot of the
+  provider, and its routes are the provider's for the stored type. A login
+  with a refresh token is `oauth`; one without, such as Copilot's, a `token`
+  that is not renewed. Claims go in their own column (`Secret.Claims`), so a
+  renewal by an older server keeps them.
+- **Who and when.** Only a person this server signed in directly (the
+  operator or a people issuer's person, never a discobox, a workload or an
+  asserted person), with `project_admin`. The route is refused while any live
+  server is below `model.ServerLevelSignIns`: an older server's save-back or
+  secret edit could replace one for good.
+- **One commit per revision.** The config is locked, its revision compared
+  with the one the client read, and claimed, so a replayed request conflicts
+  rather than storing a refresh token that may have rotated since.
+- **Signing in again** to the same provider writes over the sign-in in place,
+  keeping its secret, binding and every holder's sentinel, with the routes of
+  the declaration as it is now; its holders are marked.
+- **Signing out** (`DELETE .../sign-ins/{provider}`, a sign-in of the same
+  group, reset) goes through `signOutTx`: it deletes the secret with its
+  bindings and sentinels, marking its holders, and leaves out of
+  `ConfiguredFiles` each credential entry that references its variable
+  (`HarnessConfig.WithoutCredentialEntries`), so a new box installs no
+  reference to nothing. The binding it replaced and a sign-in it signed out
+  stay gone.
+- **Locking.** A sign-in, a sign-out and a save-back take the config's row
+  first (`store.LockHarnessConfig`), so each judges the others' result. The
+  partial unique index `idx_secret_sign_in` holds one sign-in per config and
+  provider.
+
+Only these two routes change a sign-in. `resources/secrets` refuses to edit
+its value, routes or raw opt-in, to delete it, or to change or remove its
+binding on its config (`refuseSignIn`, `refuseSignInBinding`). Save-back
+refuses to save a credential for a variable a sign-in covers
+(`HarnessConfig.SignInCovers`: its own, the other variables of its
+`oneOfGroup`, and their numbered forms). Reset and deletion of the config sign
+out, a project copy leaves sign-ins and their bindings behind, and a
+re-snapshot only narrows their routes (see
+[Routes on saved secrets](#routes-on-saved-secrets)).
+
 ## Three file sets, each with one owner
 
 A config's files are three sets, kept **separate** so each writer can replace
@@ -391,8 +454,11 @@ runtime entries merge by path, a matching path replaces):
 A bundle may declare routes on a secret (ADR 26-10-02-924 §2; see
 [`harness/DESIGN.md`](../../../../harness/DESIGN.md)). They are snapshotted
 with the secret declarations and written onto the secrets in
-`ConfiguredSecretIDs` only; a secret a person bound to the config keeps the
-routes that person gave it.
+`ConfiguredSecretIDs` and the config's sign-ins only; a secret a person bound
+to the config keeps the routes that person gave it. A sign-in is narrowed by
+its provider's routes for its type, never widened, and keeps its token URL and
+client ID; one whose provider or variable the bundle dropped keeps its routes
+until signed out.
 
 - A secret a save mints is created with its routes, so the rebind that
   follows hands running sandboxes a sentinel already held to them.
@@ -408,7 +474,7 @@ routes that person gave it.
 Reset (`ResetHarnessConfig`, `POST .../reset`; ADR 26-11-02-152 §3) returns a
 config to its bundle's defaults: it deletes the secrets saved changes created
 (`ConfiguredSecretIDs`, cascading their bindings, their holders marked) and
-clears `ConfiguredFiles`, leaving the bundle baseline and any secret a person
+the config's sign-ins the same way, and clears `ConfiguredFiles`, leaving the bundle baseline and any secret a person
 bound to the config by hand. A person's `FileOverrides` and `EnvOverrides`
 are kept too, unless the caller asks for them to go (`includeOverrides`,
 `admin harness reset --include-overrides`; ADR 26-11-04-711 §1, ADR
@@ -473,7 +539,8 @@ remain meaningful. Credentials and pending handoffs are retained. The agent's
 immutable candidate and its size limits are untouched by this projection.
 
 `commitCapture` locks the config and bound secret rows, checks the candidate's
-identity, manifest and registered definition, then commits a
+identity, manifest and registered definition, refuses a credential for a
+variable a sign-in covers (409), then commits a
 patch to `ConfiguredFiles`, owned secrets, harness-config bindings, the origin's
 sentinels (`MaterializeSandboxSecretsTx`), dirty marks and an idempotency
 receipt in one transaction. The origin receives a sentinel for each newly

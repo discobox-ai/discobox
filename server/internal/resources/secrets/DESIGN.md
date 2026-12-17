@@ -923,6 +923,20 @@ already spent. See ADR 0127 §3.
 - **A 429 is not a refusal** (`refusedStatus`): it says nothing about the
   credential.
 
+## A sign-in changes only by signing in or out
+
+A secret marked as a harness sign-in (`Secret.SignInHarnessConfigID`,
+`SignInProvider`; ADR 26-12-15-359 §2) is written and removed only by the
+harness config's sign-in routes (see
+[harness configs](../harnessconfigs/DESIGN.md#sign-ins-from-a-client)). Here,
+`UpdateSecret` refuses to change its value, routes or `allowRaw`,
+`RefreshSecret` its value, and `DeleteSecret` to remove it; the binding that
+delivers it on its config is refused to `UpdateSecretBinding` and
+`DeleteSecretBinding`. Each answers 409, naming the config and provider. Its
+name, format, limit and account are a person's to edit, and so is any other
+binding of it: only the destination of its refresh token, and the config's
+use of it, are held.
+
 ## A retired exchange secret
 
 There was a third type, `exchange`: fields the server traded at a recipe's

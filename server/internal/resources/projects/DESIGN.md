@@ -74,7 +74,7 @@ A project a person creates gets a copy of each provider instance the operator
 marked `defaultForNewProjects`, and each copy is recorded as `CopiedDefault`.
 A default that cannot be copied is skipped, and the create response names it in its warnings. A
 person who copies a project needs `project_admin` in the source and gets its
-harnesses and their bound secrets, not its providers or pools. Addresses and
+harnesses and their bound secrets but no sign-in, and not its providers or pools. Addresses and
 images in what they copy count as set by a person.
 
 ## Copying (`copy.go`)
@@ -104,7 +104,10 @@ for what is copied and why.
   project are written through the store, each recorded as the system's copy. A seeded built-in takes only the
   source's saved overlay and egress level, never its bundle; a user-created config is copied
   whole. Each secret is opened and re-sealed under a new ID, once per copy.
-  Reads come straight from the store.
+  A sign-in from a client stays behind with every binding of it, since two
+  copies of one rotating refresh token would spend it under each other, and
+  the copied config's saved credential entries that reference its variable
+  are left out too (ADR 26-12-15-359 §2). Reads come straight from the store.
 
 Ordering is load-bearing: providers and harnesses are database-only and roll
 the project back on failure, so pools — which schedule real hosts — run last. A

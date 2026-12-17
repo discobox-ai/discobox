@@ -109,6 +109,22 @@ func (s *Store) GetHarnessConfig(ctx context.Context, projectID, configID string
 	return firstByID[model.HarnessConfig](read.Scopes(withBoundSecrets).Where("project_id = ?", projectID), "id", configID)
 }
 
+// LockHarnessConfig takes the config's row FOR UPDATE in the caller's
+// transaction. Every write that judges the config's sign-ins against its
+// saved credentials takes it first, so a sign-in, a sign-out and a save-back
+// on one config run one at a time (ADR 26-12-15-359 §2).
+func (s *Store) LockHarnessConfig(ctx context.Context, projectID, configID string) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	var locked model.HarnessConfig
+	if err := write.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", projectID, configID).First(&locked).Error; err != nil {
+		return mapNotFound(err)
+	}
+	return nil
+}
+
 // GetHarnessConfigByID looks a harness config up by ID alone, for reconcilers
 // that are handed a resource ID without its project scope.
 func (s *Store) GetHarnessConfigByID(ctx context.Context, configID string) (*model.HarnessConfig, error) {
@@ -226,6 +242,22 @@ func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID str
 		deleted, err := DeleteSecretBindingsForTargetTx(tx, projectID, model.SecretBindingTargetHarnessConfig, config.ID)
 		if err != nil {
 			return err
+		}
+		// Its sign-ins go with it (ADR 26-12-15-359 §2), and every binding
+		// of them, which the callback marks the holders of.
+		signIns, err := txStore.ListSignIns(ctx, projectID, config.ID)
+		if err != nil {
+			return err
+		}
+		for _, signIn := range signIns {
+			bindings, err := deleteSecretBindingsBySecretTx(tx, projectID, signIn.ID)
+			if err != nil {
+				return err
+			}
+			deleted = append(deleted, bindings...)
+			if err := txStore.DeleteSecret(ctx, projectID, signIn.ID); err != nil {
+				return err
+			}
 		}
 		if onBindingsDeleted != nil {
 			if err := onBindingsDeleted(txStore, tx, deleted); err != nil {

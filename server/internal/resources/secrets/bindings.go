@@ -341,6 +341,9 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 	if err != nil {
 		return nil, apperrors.NotFound(err, "secret not found")
 	}
+	if err := refuseSignInBinding(binding, secret); err != nil {
+		return nil, err
+	}
 	previous := *binding
 	if input.Routes != nil {
 		if binding.Routes, err = routesFrom(input.Routes); err != nil {
@@ -464,6 +467,17 @@ func (s *Service) DeleteSecretBinding(ctx context.Context, projectID, bindingID 
 	principal, _ := auth.PrincipalFromContext(ctx)
 	var ids []string
 	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		binding, err := txStore.GetSecretBinding(ctx, projectID, bindingID)
+		if err != nil {
+			return apperrors.NotFound(err, "secret binding not found")
+		}
+		secret, err := txStore.GetSecret(ctx, projectID, binding.SecretID)
+		if err != nil {
+			return apperrors.NotFound(err, "secret not found")
+		}
+		if err := refuseSignInBinding(binding, secret); err != nil {
+			return err
+		}
 		deleted, err := txStore.DeleteSecretBinding(ctx, projectID, bindingID, store.BindingChange{Actor: principal.Actor()})
 		if err != nil {
 			return apperrors.NotFound(err, "secret binding not found")

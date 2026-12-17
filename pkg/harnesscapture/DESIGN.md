@@ -49,3 +49,12 @@ A provider has no sign-in here: a client signs in from the harness's
 `harness.providers` (`harness.Provider`, see [harness](../../harness/DESIGN.md#providers)),
 which the pool is never sent. A save-back `signIn` an older bundle declares is
 not decoded.
+
+A credential **entry** is one login in a credential document:
+`WithoutCredentialEntries` leaves out every entry that references a variable,
+whole, keeping every other field. The entry is the subtree up to the first `*`
+of the field pattern that matches the reference (one of omp's `credentials`,
+one provider's object in pi's `auth.json`), else the reference's top-level key
+(Codex's `tokens`, a lone `primaryApiKey`): leaving out one field of a login
+would leave a broken or mixed one. Signing out uses it on a config's saved
+documents (ADR 26-12-15-359 §2).
