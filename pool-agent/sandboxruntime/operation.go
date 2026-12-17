@@ -163,10 +163,10 @@ type opTable struct {
 	mu      sync.Mutex
 	records map[string]*opRecord
 	running map[*powerOp]struct{}
-	// cancelling is set once the agent has begun to end its operations (its
+	// canceling is set once the agent has begun to end its operations (its
 	// exit): a request accepted after that would run on a context nothing
 	// cancels.
-	cancelling bool
+	canceling bool
 }
 
 func (t *opTable) record(id string) *opRecord {
@@ -459,7 +459,7 @@ func runOp[T any](ctx context.Context, c *sandboxCore, run opRun[T]) (T, error) 
 	// Counted before the operation is findable by CancelOperations, so an exit
 	// that cancels it also waits for it.
 	c.ops.mu.Lock()
-	if c.ops.cancelling {
+	if c.ops.canceling {
 		c.ops.mu.Unlock()
 		return zero, &stalledError{err: errAgentEnding}
 	}
@@ -545,14 +545,14 @@ func (c *sandboxCore) finishOp(id string, op *powerOp, result any, err error) {
 // them to finish.
 func (c *sandboxCore) CancelOperations(ctx context.Context) {
 	c.ops.mu.Lock()
-	c.ops.cancelling = true
+	c.ops.canceling = true
 	ending := make([]*powerOp, 0, len(c.ops.running))
 	for op := range c.ops.running {
 		op.cancel()
 		ending = append(ending, op)
 	}
 	c.ops.mu.Unlock()
-	// Only the operations cancelled are waited for: a detached boot that
+	// Only the operations canceled are waited for: a detached boot that
 	// nothing here cancels does not hold the exit.
 	for _, op := range ending {
 		select {
