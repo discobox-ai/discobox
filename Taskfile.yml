@@ -1710,7 +1710,7 @@ tasks:
         DISCOBOX_TEST_REX=/usr/bin/rex go test -count=1 -v ./server/internal/rexproject
         # Terminal execs under the box's own rex-server, as the agent runs
         # them: its unit, systemd scopes, and the launcher.
-        $sudo systemctl start discobox-rex.service
+        $sudo systemctl start discobox-rex-user.service
         $sudo env DISCOBOX_TEST_REX=/usr/bin/rex build/rexlive.test -test.v
 
   test:secret-generations:

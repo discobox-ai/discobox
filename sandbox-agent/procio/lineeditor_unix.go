@@ -3,6 +3,7 @@
 package procio
 
 import (
+	"os"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -40,11 +41,16 @@ func (p *Process) WaitForLineEditor() bool {
 	if p.tty == nil {
 		return true
 	}
-	fd := int(p.tty.Fd())
+	return WaitForLineEditorOn(p.tty)
+}
+
+// WaitForLineEditorOn is WaitForLineEditor for a terminal the caller holds,
+// of a program it did not start: either end of the PTY answers for its line
+// discipline.
+func WaitForLineEditorOn(tty *os.File) bool {
+	fd := int(tty.Fd())
 	deadline := time.Now().Add(lineEditorWait)
 	for {
-		// The master answers for the slave's line discipline, so the fd this
-		// already holds is the one to ask.
 		termios, err := unix.IoctlGetTermios(fd, termiosGetRequest)
 		if err != nil {
 			// The TTY went away, or is not one this can ask. Either way there

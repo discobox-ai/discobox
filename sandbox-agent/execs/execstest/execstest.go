@@ -96,7 +96,8 @@ func (f *Units) Status(_ context.Context, unit string) (execs.UnitStatus, error)
 
 func (f *Units) List(context.Context) ([]execs.UnitStatus, error) { return nil, nil }
 
-// Adopt accepts every adoption: nothing here starts a rex run's launcher.
+// Keep, Adopt and Contain accept everything: nothing here starts a rex run.
+func (f *Units) Keep(context.Context, execs.KeepRequest) error       { return nil }
 func (f *Units) Adopt(context.Context, execs.AdoptRequest) error     { return nil }
 func (f *Units) Contain(context.Context, execs.ContainRequest) error { return nil }
 

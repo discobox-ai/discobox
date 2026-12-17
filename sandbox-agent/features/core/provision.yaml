@@ -50,6 +50,10 @@ steps:
   # (ADR 26-12-01-209 §3).
   - name: harness-prompt
     file: {path: /usr/local/bin/discobox-harness-prompt, source: harness-prompt, mode: "0755"}
+  # The script every harness terminal runs its harness under. It replaces the
+  # link to the agent an earlier release left at its name.
+  - name: primary-run
+    file: {path: /usr/local/bin/discobox-primary-run, source: discobox-primary-run, mode: "0755"}
   # The shell a client prefers, when the box has it (ADR 0138).
   - name: shell
     file: {path: /usr/local/bin/discobox-shell, source: discobox-shell, mode: "0755"}

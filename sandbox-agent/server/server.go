@@ -260,10 +260,15 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	// places runs on it; which blocks still belong to a run is the manager's
 	// to answer, once there is one.
 	var execManager *execs.Manager
-	rex := newRexRuntime(cfg, func() *execs.Manager { return execManager })
+	var terminals *terminal.Service
+	rex := newRexRuntime(cfg, localStore, func() *execs.Manager { return execManager }, func() *terminal.Service { return terminals })
 	var rexRuntime execs.RexRuntime
 	if rex != nil {
 		rexRuntime = rex
+	}
+	var rexRuns execs.RexRunStore
+	if localStore != nil {
+		rexRuns = localStore
 	}
 	// One exec runtime backs both plain execs and terminals.
 	execManager, err = execs.NewManagerWithConfig(execs.ManagerConfig{
@@ -284,6 +289,8 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		Audit:           execAudit,
 		Logs:            localStore,
 		Rex:             rexRuntime,
+		RexStore:        rexRuns,
+		AgentPath:       stableAgentPath,
 	})
 	if err != nil {
 		return agentRuntime{}, err
@@ -374,6 +381,11 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		}
 	}
 	manager.SetHookSocketPath(harnesshooks.SocketPath(cfg.RuntimeDir))
+	terminals = manager
+	if rex != nil {
+		rex.Bind(execManager)
+		execManager.SetRestorer(manager)
+	}
 	// Services are declared in the primary source's working tree, which is the
 	// directory an exec that names no workdir starts in. Asking the exec
 	// manager rather than reading the config keeps the two from disagreeing

@@ -528,8 +528,8 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   its terminal; a `sleep` reads `S` whether it is in front or not.
 - **A process that starts another catches the signals it must outlive,
   never ignores them.** An ignored signal stays ignored across `exec` in the
-  program it starts; a caught one is reset. The rex launcher catches SIGHUP,
-  SIGINT, SIGTERM, SIGQUIT, job control and SIGPIPE for this reason.
+  program it starts; a caught one is reset. The harness runner script traps
+  with handlers that do nothing, never `trap ''`, for this reason.
 
 ## Supervision
 
@@ -564,7 +564,7 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
 - **An error reaching a run's own process is not its end.** A lock that
-  cannot be waited on is not a shim that ended, and a rex run's launcher
+  cannot be waited on is not a shim that ended, and a rex run's keeper
   whose watch stream cannot be dialed or broke off has not exited: only a
   socket that is gone or refuses (`rexexec.launcherGone`), or the stream's
   own `Exited`, says so. Reading an error as "gone" demotes the exec to lost,
@@ -585,15 +585,15 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   re-reads under the lock and leaves an ended record alone
   (`writeStartAnswer`). The agent takes the lock through `lockRecord`, and
   takes `lockExec`, the mutex alone, where it leaves the file as it is;
-  the shim and the rex launcher take it themselves. An in-process mutex alone
+  the shim and the rex keeper take it themselves. An in-process mutex alone
   let an agent's observation write a run back over the exit its launcher had
   just recorded, which then read `lost`. The lock file is never removed, and
   ends in neither `.json` nor `.lock` (the supervisor's units).
 - **A quiet output stream says nothing of whether the output is all in.** A
-  rex run's launcher reads back a mark it wrote to the program's terminal
+  rex run's keeper reads back a mark it wrote to the program's terminal
   after the program exited; a wait timed from the last output returned before
   output that rex was slow to bring round. An attach's drain
-  (`rexAttach.drain`) is still timed: it starts once the launcher has read the
+  (`rexAttach.drain`) is still timed: it starts once the keeper has read the
   mark, so rex holds all the output, and only its delivery on the attach's own
   connection is left.
 - **Two stops of one systemd unit are one job; only one of them may listen
@@ -608,13 +608,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   rex cancels a stream ("data provider canceled") when the control client
   that took its ticket leaves the server, or detaches from the block's
   session. A run's transcript stream is therefore opened on a client the
-  launcher holds itself (`rexexec.OpenRunData`), never on a ticket from the
+  keeper holds itself (`rexexec.OpenRunData`), never on a ticket from the
   agent's client, which leaves with every agent restart; on the agent's, the
   transcript would stop at the restart, leaving a hole. rex keeps a client
   whose connection merely dropped for about a minute, so a test of this has
   to make the client leave with a close frame (`control.close`).
 - **rex refuses a client a second data connection to one block.** Every
-  data connection (a launcher's transcript, each attach) is opened on a rex
+  data connection (a keeper's transcript, each attach) is opened on a rex
   client of its own (`rexexec.OpenRunData`, `Runtime.OpenData`). On the
   agent's one client, the first attach works and the second never does.
 - **A failed write to rex is a transport error, never an acknowledgement.**
@@ -654,10 +654,9 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   the access stamp, the autostop hold and the closed event run from
   `AttachOptions.Ended`; only what `OnFrame` writes into waits for the return.
   A fake `Write` that returns on its context tests the wrong case.
-- **The program's terminal is not the launcher's to read.** The launcher
-  gave it up before starting the program, so `TIOCGPGRP` on it fails there.
-  `procio` reads a borrowed terminal's foreground group from the program's
-  `/proc` stat, without which a client's signal reaches the shell and not
+- **A rex run's signal goes to the terminal's foreground group, read from
+  the program's `/proc` stat** (`procio.SignalProgram`). The agent does not
+  hold the terminal. Signaling the program alone reaches the shell and not
   what it runs.
 - **"No output yet" is not "output has gone quiet".** A rex data connection
   says nothing until it is past its snapshot, which for long scrollback takes
@@ -686,11 +685,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
 - **A rex run's startup command failing to be typed never fails the run.**
   The shim fails such a start, but a rex run's start is already recorded by
   then: ending it reads as the program's own end, which powers a primary's
-  box down, and can overwrite a stop. Typing is bounded and runs after the
-  launcher is released, so a rex that never comes back cannot hold the
-  run's end or its terminal's next launch.
+  box down, and can overwrite a stop. Typing is bounded, so a rex that never
+  comes back cannot hold the run's end or its terminal's next launch.
 - **Whether rex went away is asked of rex, never read from how the program
-  exited or from what happened to be seen.** The launcher, once the program
+  exited or from what happened to be seen.** The keeper, once the program
   has exited, asks rex on its own client (`RunData.Answers`): an exit status
   of 129 misses a shell that exits cleanly on the hangup, recording `exited`
   and powering the box down; a data stream's end is not rex's end; and
@@ -700,7 +698,7 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   Do not make an unanswered call fall back to `exited`.
 - **An end a run's own process wrote is never overwritten by its unit's
   state.** `settled` covers every ended status, `lost` included: a rex run's
-  launcher writes `lost` while it is still in the run's scope, and an
+  keeper writes `lost` while the run's scope may still stand, and an
   observation that then read the live scope rewrote it as `running`, over a
   dead launcher, or as `exited` once the scope went inactive. `lost` is the
   end of the run's keeper, not of its command: anything that ends a command
@@ -1098,9 +1096,37 @@ user waits on every single start.
 - **A rex wait ends on the run's end however the agent hears it, and a lost
   run's never as an exit.** Anything that forgets a rex run's live state
   (`Run.close`, from `CloseBlock`) ends the waits on it, since the
-  launcher's last watch line can be lost; and a wait whose run ended lost is
+  keeper's last watch line can be lost; and a wait whose run ended lost is
   refused as lost (`awaitRex`), as a shim's lost meanwhile fails. A review
   found a rex wait outliving its run's end twice.
+- **A kept rex run is two units, its scope and its keeper.** End it with
+  `Manager.stopRun` and read its state with `observedUnit`, never
+  `units.Stop` or `Status` of `unitName(exec)` alone, except where the keeper
+  is meant to outlive the scope and record the exit.
+- **The run user owns the rex socket's directory, so whatever rex says is the
+  run user speaking.** Take a caller's PID from `SO_PEERCRED` and who it
+  runs as from `/proc`. A root process that opens a path under
+  `/proc/<pid>` of a run-user process checks what it opened before it writes:
+  the keeper once opened any file the program had put on fd 0.
+- **Every hold that waits on rex or its feature ends within a bound.** A
+  stalled rex install, a unit that never starts, and a hung rex after an agent
+  restart each left every start on the box waiting for good. A new way to
+  wait on either gets its own timer, with a `synctest` case
+  (`rexexec/bounds_test.go`). The one unbounded wait under the hold is
+  `Prepare`'s, on the box being ready, which every terminal start waits on
+  anyway.
+- **A run is not taken up before it has started.** `track` dials the run's
+  launcher socket, and nothing listening there is recorded as the program's
+  exit for good. A shell being taken back has its block ID in the record before
+  its keeper listens, so a read of the record must wait for `StartedAt`, as
+  `rexTerminal` and `rexLive` do.
+- **A block passes from one claim to the next with no gap.** The sweep runs
+  every few seconds and kills what no claim holds. A launch keeps its claim
+  until the run's record holds the block (`Launched.Recorded`).
+- **A takeover that is refused is not one that failed.** A refusal
+  (`rexexec.ErrNotRestorable`) means the run was stopped or relaunched: only
+  the restored block goes. Treating it as a failure revived a terminal the
+  user had stopped.
 
 ## The watch
 

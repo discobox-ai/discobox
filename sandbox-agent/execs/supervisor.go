@@ -396,6 +396,11 @@ func (s *Supervisor) Adopt(context.Context, AdoptRequest) error {
 	return fmt.Errorf("adopt into an exec unit: %w", errors.ErrUnsupported)
 }
 
+// Keep refuses: a supervised box has no rex runs.
+func (s *Supervisor) Keep(context.Context, KeepRequest) error {
+	return errors.ErrUnsupported
+}
+
 // Contain has nothing to do: a box without systemd has no slices, and no
 // cap on its workload (ADR 26-12-12-200 §4).
 func (s *Supervisor) Contain(context.Context, ContainRequest) error {

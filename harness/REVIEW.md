@@ -48,6 +48,12 @@ These apply to every harness; a harness's own pitfalls are in its
   whether it is empty. A file the resume passes over (a `codex exec` rollout,
   an omp header-only stub) counted as a session drops the prompt all the
   same; both were missed once. Probe each filter against the real CLI.
+- A step a launcher takes before it starts the CLI, in a harness whose
+  `harness-restart.json` says `reports`, goes in the `prepare` command the
+  launcher itself runs. rex resumes such a harness without its launcher, so a
+  step left in `launch.sh` is skipped after a restart. Don't declare `reports`
+  until a restart of the real CLI was seen to resume it with every launch flag
+  it needs.
 - A credential file a launcher writes itself (Claude Code's `init` for a
   bound `CLAUDE_CODE_OAUTH_TOKEN`, ADR 26-12-03-730) is not a delivered
   document. The agent's restore loop never repairs it, and the installer

@@ -106,17 +106,31 @@ type control struct {
 	done    chan struct{}
 }
 
-func unixHTTPClient(socket string) *http.Client {
+// unixHTTPClient reaches the server on socket. With main set, a connection
+// whose other end is another process is refused.
+func unixHTTPClient(socket string, main int) *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			if err != nil || main <= 0 {
+				return conn, err
+			}
+			peer, err := peerPID(conn)
+			if err == nil && peer != main {
+				err = fmt.Errorf("pid %d answers on %s, not rex-server (%d)", peer, socket, main)
+			}
+			if err != nil {
+				_ = conn.Close()
+				return nil, err
+			}
+			return conn, nil
 		},
 	}}
 }
 
-func dialWebSocket(ctx context.Context, socket, path, protocol string) (*websocket.Conn, error) {
+func dialWebSocket(ctx context.Context, socket string, main int, path, protocol string) (*websocket.Conn, error) {
 	conn, response, err := websocket.Dial(ctx, "ws://rex"+path, &websocket.DialOptions{
-		HTTPClient: unixHTTPClient(socket), Subprotocols: []string{protocol},
+		HTTPClient: unixHTTPClient(socket, main), Subprotocols: []string{protocol},
 	})
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()
@@ -131,7 +145,13 @@ func dialWebSocket(ctx context.Context, socket, path, protocol string) (*websock
 // dialControl opens a control connection to the rex server on socket and
 // makes its handshake.
 func dialControl(ctx context.Context, socket string, onEvent func(Event)) (*control, error) {
-	conn, err := dialWebSocket(ctx, socket, "/api/control", controlProtocol)
+	return dialControlFrom(ctx, socket, 0, onEvent)
+}
+
+// dialControlFrom is dialControl, refusing a server that is not the process
+// main, when main is set.
+func dialControlFrom(ctx context.Context, socket string, main int, onEvent func(Event)) (*control, error) {
+	conn, err := dialWebSocket(ctx, socket, main, "/api/control", controlProtocol)
 	if err != nil {
 		return nil, err
 	}
