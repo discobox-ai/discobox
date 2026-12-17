@@ -90,6 +90,26 @@ func waitForUsage(t *testing.T, r *Recorder, clientID string, since time.Time, d
 	}
 }
 
+// waitForHTTPRows polls until clientID has want HTTP rows: the writer inserts a
+// recorded event after RecordHTTP returns.
+func waitForHTTPRows(t *testing.T, r *Recorder, clientID string, want int) []HTTPExchange {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rows, err := r.ListHTTP(context.Background(), QueryOptions{ClientID: clientID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) == want {
+			return rows
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s has %d http rows, want %d", clientID, len(rows), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func oneModel(requests int64) func(ClientUsage) bool {
 	return func(u ClientUsage) bool { return len(u.Models) == 1 && u.Models[0].Requests == requests }
 }
@@ -135,7 +155,7 @@ func TestExtractorRecordsAResponseAndItsRollup(t *testing.T) {
 func TestExtractorBackPopulatesWhenRoutesChange(t *testing.T) {
 	r := openUsageRecorder(t)
 	recordModelResponse(t, r, "sbx-1", usageSSE, nil)
-	time.Sleep(50 * time.Millisecond)
+	waitForHTTPRows(t, r, "sbx-1", 1)
 	if got, _ := r.Usage(context.Background(), "sbx-1", time.Time{}); len(got.Models) != 0 {
 		t.Fatalf("usage before any route = %+v", got)
 	}
@@ -158,8 +178,7 @@ func TestExtractorBackPopulatesWhenRoutesChange(t *testing.T) {
 func TestExtractorMarksAReclaimedRecordingUnavailable(t *testing.T) {
 	r := openUsageRecorder(t)
 	recordModelResponse(t, r, "sbx-1", usageSSE, nil)
-	time.Sleep(50 * time.Millisecond)
-	rows, _ := r.ListHTTP(context.Background(), QueryOptions{ClientID: "sbx-1"})
+	rows := waitForHTTPRows(t, r, "sbx-1", 1)
 	removeSpool(r.bodyDir, rows[0].ResponseBodyFile)
 	r.SetUsageRoutes(map[string][]modelusage.Route{"sbx-1": anthropicRoutes})
 	deadline := time.Now().Add(5 * time.Second)
