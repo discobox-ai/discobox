@@ -47,8 +47,8 @@ func sandboxPaths(sandbox *apimodel.Sandbox) sandboxpath.Paths {
 // the pool's ID, which the create then asks for. Empty leaves placement to the
 // server, which puts a discobox on the project's default pool, so that is the
 // pool whose platform is read; the ID stays empty, because the server's answer
-// is the one that counts. A project with no default pool has no platform to
-// read, and its create fails on the server for that reason rather than here.
+// is the one that counts. With neither a named nor a default pool, explain
+// how to place the box before sending a create the server would reject.
 //
 // A discobox creating another reads its project's pools but not the project
 // (ADR 26-11-23-743 §1), so a pool it names resolves and is read as a
@@ -112,7 +112,7 @@ func (a *App) readNewSandboxPlacement(ctx context.Context, client *apiclientgen.
 		}
 		lookup = project.DefaultPoolId.Or("")
 		if lookup == "" {
-			return "", undeclaredPlatform, nil
+			return "", platform.Platform{}, missingPoolError(ctx, client, projectID)
 		}
 	}
 	res, err := client.GetPool(ctx, apiclientgen.GetPoolParams{ProjectId: projectID, PoolId: lookup})
@@ -124,4 +124,20 @@ func (a *App) readNewSandboxPlacement(ctx context.Context, client *apiclientgen.
 		return "", platform.Platform{}, err
 	}
 	return poolID, declaredPlatform(found.Platform.Or("")), nil
+}
+
+// The project read tells us there is no default, but not whether there are
+// pools to choose from. List them only to tailor the advice. A refused list
+// must not be mistaken for the refused project read that allows a create.
+func missingPoolError(ctx context.Context, client *apiclientgen.Client, projectID string) error {
+	const create = "ask a project admin to run discobox admin pool create <name> --provider <provider> --project <project>"
+	res, err := client.ListPools(ctx, apiclientgen.ListPoolsParams{ProjectId: projectID})
+	body, ok := res.(*apimodel.ListPoolsBody)
+	if err != nil || !ok {
+		return errors.New("this project has no default pool. Pass --pool <pool> for this box or, if there are no pools, " + create)
+	}
+	if len(body.GetPools()) == 0 {
+		return errors.New("this project has no pools. To create one, " + create + ", then pass --pool <name> for this box")
+	}
+	return errors.New("this project has no default pool. Pass --pool <pool> for this box or ask a project admin to run discobox admin pool set-default <pool> --project <project>")
 }

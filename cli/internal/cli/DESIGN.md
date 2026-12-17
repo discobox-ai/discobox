@@ -298,6 +298,11 @@ default commands. A
 sandbox creating another can receive a 403 for the project read. Its create
 request leaves default resolution and any missing-default error to the server.
 
+When the project read succeeds and neither `--pool` nor a default places the
+box, both `run` and the console stop before creation. They list pools only
+to tell the user whether to choose one or ask an admin to create one. A
+refused listing leaves that choice open.
+
 ## Disk per box
 
 `ls`'s DISK column, the console's `disk` cell and `admin box resources` all

@@ -113,6 +113,55 @@ func TestRunPlacesTheSourceByThePoolPlatform(t *testing.T) {
 	}
 }
 
+func TestRunWithoutDefaultPool(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		pools string
+		want  []string
+	}{
+		{"no pools", "[]", []string{"no pools", "discobox admin pool create", "--provider", "--pool"}},
+		{"no default", "[" + platformPool("pool_win", "win", "windows/amd64") + "]", []string{"no default pool", "--pool", "discobox admin pool set-default"}},
+		{"listing refused", "", []string{"no default pool", "--pool"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			serveSSH := preparePromptCreateSSHSync(t)
+			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1":
+					_, _ = w.Write([]byte(`{"id":"project-1","name":"P","ownerUserId":"user-1","default":false,"defaultHarnessConfigId":"hc_default","harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+				case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/pools":
+					if tc.pools == "" {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					_, _ = w.Write([]byte(`{"pools":` + tc.pools + `}`))
+				case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/sandboxes":
+					t.Error("tried to create a box without a pool")
+					http.Error(w, "sandbox pool is required", http.StatusBadRequest)
+				default:
+					if !serveSSH(w, r) {
+						t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+						w.WriteHeader(http.StatusBadRequest)
+					}
+				}
+			}))
+			defer server.Close()
+			cmd := NewRootCommand()
+			var out, errOut bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&errOut)
+			cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "run", "-d", "--no-source", "-p", "say hi"})
+			err := cmd.Execute()
+			for _, hint := range tc.want {
+				if err == nil || !strings.Contains(err.Error(), hint) {
+					t.Fatalf("run error = %v, want %q", err, hint)
+				}
+			}
+		})
+	}
+}
+
 // A discobox creating another reads its project's pools but not the project
 // (ADR 26-11-23-743 §1), so --pool resolves and places as a person's does: by
 // name, short or full ID, on the platform that pool hosts.
