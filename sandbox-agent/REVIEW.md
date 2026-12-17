@@ -1100,6 +1100,12 @@ user waits on every single start.
   (`exit status 7`), as a shim records one, and only a clean exit is
   `exited`. Keeping the code and dropping the text made `exit 7` read as
   `exited`, which the `ci:rex` `rexlive` suite caught as root.
+- **A restored shell that fails after it was confirmed is a failed start.**
+  Whoever records it (`failTakeover`, the keeper's exit 119) clears
+  `StartedAt` and `PID`: a failed run that had started reads as the primary
+  exiting, and the idle stop powers the box off. The keeper's last watch line
+  says it was a takeover, and the agent revives the terminal
+  (`Manager.TakeoverFailed`).
 - **A run is not taken up before it has started.** `track` dials the run's
   launcher socket, and nothing listening there is recorded as the program's
   exit for good. A shell being taken back has its block ID in the record before

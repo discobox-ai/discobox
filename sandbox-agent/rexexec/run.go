@@ -159,9 +159,12 @@ const watchRetry = time.Second
 // not its end).
 func (run *Run) watch() {
 	for {
-		exited, err := run.follow()
+		exited, takeoverFailed, err := run.follow()
 		if exited {
 			run.markExited()
+			if takeoverFailed && run.rt.cfg.Runs != nil {
+				run.rt.cfg.Runs.TakeoverFailed(context.Background(), run.block)
+			}
 			return
 		}
 		slog.Debug("watch a rex run's launcher", "unit", run.unit, "error", err)
@@ -174,13 +177,13 @@ func (run *Run) watch() {
 }
 
 // follow reads one connection's worth of the keeper's watch stream, and
-// reports whether it ended on the program's exit.
-func (run *Run) follow() (exited bool, err error) {
+// reports whether it ended on the program's exit, and whether that was a failed takeover.
+func (run *Run) follow() (exited, takeoverFailed bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", run.socket)
 	cancel()
 	if err != nil {
-		return launcherGone(err), err
+		return launcherGone(err), false, err
 	}
 	stop := make(chan struct{})
 	defer close(stop)
@@ -195,13 +198,13 @@ func (run *Run) follow() (exited bool, err error) {
 	for {
 		var update WatchUpdate
 		if err := reader.Read(&update); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if update.OutputAt != nil {
 			run.noteOutput(*update.OutputAt)
 		}
 		if update.Exited {
-			return true, nil
+			return true, update.TakeoverFailed, nil
 		}
 	}
 }

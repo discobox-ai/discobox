@@ -111,6 +111,9 @@ type Runs interface {
 	// Confirm ends a takeover: ok records the new run as started, and not ok
 	// records a failed start and leaves the terminal to revive.
 	Confirm(ctx context.Context, expected Expected, ok bool) error
+	// TakeoverFailed says a restored shell of a block exited as a failed
+	// takeover, after it was confirmed: its terminal is revived.
+	TakeoverFailed(ctx context.Context, block string)
 	// Abandon gives up on an expected block that never called in.
 	Abandon(context.Context, Expected)
 	// RunUnit is the scope of an exec's current run; empty when it has none.
@@ -254,6 +257,10 @@ func (r *Runtime) keepUnit(ctx context.Context) {
 		// lost is when the kept instance was lost, and first when the wait for
 		// a new instance's list began.
 		lost, first time.Time
+		// began is when the first new instance of the hold started. A
+		// listing does not reset it, so a rex that lists and crashes on
+		// every restore cannot extend the hold past holdCap.
+		began time.Time
 	)
 	// An agent that restarts has lost the instance it kept until it reaches it.
 	if r.kept().Instance != "" {
@@ -271,6 +278,9 @@ func (r *Runtime) keepUnit(ctx context.Context) {
 		newInstance := state.Instance != "" && state.Instance != kept
 		if first.IsZero() && (newInstance || (state.Instance == "" && lost.IsZero())) {
 			first = time.Now()
+		}
+		if began.IsZero() && (newInstance || (state.Instance == "" && lost.IsZero())) {
+			began = time.Now()
 		}
 		var current *session
 		if state.Instance != "" {
@@ -292,7 +302,7 @@ func (r *Runtime) keepUnit(ctx context.Context) {
 			}
 			switch {
 			case err == nil:
-				first = time.Time{}
+				first, began = time.Time{}, time.Time{}
 				r.serveSession(ctx, current, state)
 				lost = time.Now()
 			case listed:
@@ -313,7 +323,7 @@ func (r *Runtime) keepUnit(ctx context.Context) {
 			slog.Debug("rex", "error", err)
 		}
 		switch {
-		case !first.IsZero() && time.Since(first) >= listWait:
+		case !first.IsZero() && time.Since(first) >= listWait, holdOver(began, time.Now()):
 			slog.Error("rex did not restore its blocks; its saved state is discarded and terminals use the exec shim")
 			r.giveUp(ctx)
 			return
@@ -324,6 +334,9 @@ func (r *Runtime) keepUnit(ctx context.Context) {
 			}
 			// What starts now has the wait a new instance has.
 			lost, first = time.Time{}, time.Now()
+			if began.IsZero() {
+				began = first
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -331,6 +344,15 @@ func (r *Runtime) keepUnit(ctx context.Context) {
 		case <-time.After(reconnectDelay):
 		}
 	}
+}
+
+// holdCap bounds a whole hold from its first new instance: the wait for a
+// list, then the window and a shell's confirmation.
+const holdCap = listWait + windowWait + confirmWait
+
+// holdOver reports whether a hold that began at began has used its bound.
+func holdOver(began, now time.Time) bool {
+	return !began.IsZero() && now.Sub(began) >= holdCap
 }
 
 // giveUp stops rex for good: its terminals are revived on the exec shim.

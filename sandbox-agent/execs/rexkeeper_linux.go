@@ -63,7 +63,9 @@ type rexKeeper struct {
 	mu          sync.Mutex
 	outputAt    time.Time
 	programDone bool
-	watchers    map[chan struct{}]struct{}
+	// takeoverFailed is set when the run ended as a failed takeover.
+	takeoverFailed bool
+	watchers       map[chan struct{}]struct{}
 	// watching counts the watches serving, and finishing is set once the
 	// keeper waits on them (finishWatches): a watch accepted after that is
 	// served, not waited on.
@@ -140,6 +142,7 @@ func (k *rexKeeper) run(openStore func(context.Context, string) (RexKeeperStore,
 
 	now := time.Now().UTC()
 	record := Exec{Status: StatusExited, ExitedAt: &now}
+	startFailed := false
 	switch {
 	case rexGone:
 		// The terminal went away under the program, which is what ended it:
@@ -152,6 +155,12 @@ func (k *rexKeeper) run(openStore func(context.Context, string) (RexKeeperStore,
 		record = Exec{Status: StatusLost, Error: "rex did not say how it exited", ExitedAt: &now}
 	case k.spec.Takeover && exit.Code == rexexec.TakeoverFailedExit:
 		record = Exec{Status: StatusFailed, Error: "the restored shell was not taken back", ExitedAt: &now}
+		// A failed start, never the harness exiting: it may have been
+		// confirmed running before the hook found it was not acknowledged.
+		startFailed = true
+		k.mu.Lock()
+		k.takeoverFailed = true
+		k.mu.Unlock()
 	default:
 		// As the program's parent read it: a non-zero exit, or a signal, is
 		// a failed run, as a shim records one.
@@ -160,7 +169,7 @@ func (k *rexKeeper) run(openStore func(context.Context, string) (RexKeeperStore,
 			record.Status, record.Error = StatusFailed, exit.Error
 		}
 	}
-	k.recordExit(ctx, store, record)
+	k.recordExit(ctx, store, record, startFailed)
 	k.finishWatches()
 	return nil
 }
@@ -335,7 +344,7 @@ func (k *rexKeeper) copyOutput(stream *rexexec.DataStream) {
 // database, unless the record has moved on to another run. It waits first for
 // the agent to record the run's start: written after, the start would
 // overwrite a program's exit at once.
-func (k *rexKeeper) recordExit(ctx context.Context, store RexKeeperStore, end Exec) {
+func (k *rexKeeper) recordExit(ctx context.Context, store RexKeeperStore, end Exec, startFailed bool) {
 	deadline := time.Now().Add(launchRecordWait)
 	for {
 		current, err := readRuntime(k.spec.RuntimePath)
@@ -361,6 +370,9 @@ func (k *rexKeeper) recordExit(ctx context.Context, store RexKeeperStore, end Ex
 	current.ExitCode = end.ExitCode
 	current.Error = end.Error
 	current.ExitedAt = end.ExitedAt
+	if startFailed {
+		current.StartedAt, current.PID, current.ProcessIdentity = nil, 0, ""
+	}
 	if err := writeRuntime(k.spec.RuntimePath, current); err != nil {
 		slog.Error("record the exec's exit", "execID", k.spec.ExecID, "error", err)
 	}
@@ -481,6 +493,9 @@ func (k *rexKeeper) watch(conn net.Conn) {
 		}
 		if programDone && k.exitRecorded() {
 			update.Exited = true
+			k.mu.Lock()
+			update.TakeoverFailed = k.takeoverFailed
+			k.mu.Unlock()
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err := rexexec.WriteLine(conn, update); err != nil || update.Exited {

@@ -146,3 +146,21 @@ func TestProcessUserIsReadFromProc(t *testing.T) {
 		t.Errorf("processUser = %d %d %v, want %d %d %v", uid, gid, groups, os.Getuid(), os.Getgid(), mine)
 	}
 }
+
+// A hold has one bound from its first new instance, which a listing does not
+// reset: a rex that lists and crashes on every restore cannot extend it.
+func TestAHoldIsBoundedFromItsFirstInstance(t *testing.T) {
+	began := time.Now()
+	if holdOver(began, began.Add(holdCap-time.Second)) {
+		t.Error("a hold inside its bound is over")
+	}
+	if !holdOver(began, began.Add(holdCap)) {
+		t.Error("a hold past its bound is not over")
+	}
+	if holdOver(time.Time{}, began) {
+		t.Error("a hold that has not begun is over")
+	}
+	if holdCap < listWait+windowWait {
+		t.Errorf("the bound %s leaves a restore that listed no time for its window", holdCap)
+	}
+}
