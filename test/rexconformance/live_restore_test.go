@@ -63,6 +63,11 @@ func restoring(t *testing.T, profile string) *server {
 	if _, err := os.Stat("/bin/bash"); err != nil {
 		t.Skip("no bash to restore into")
 	}
+	// A box's rex runs as the box's user, and a root rex-server records no
+	// resume command for what its shells run: ci:rex runs these as the caller.
+	if os.Geteuid() == 0 {
+		t.Skip("rex records no resume command for a root server; run as a user")
+	}
 	return startServer(t, func(s *server) {
 		bin := filepath.Join(s.dir, "bin")
 		s.restore, s.shell, s.config = true, "/bin/bash", filepath.Join(s.dir, "init.lua")

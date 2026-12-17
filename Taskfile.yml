@@ -1699,6 +1699,8 @@ tasks:
         CGO_ENABLED=0 go test -c -o build/rexlive.test ./sandbox-agent/execs/rexlive
         CGO_ENABLED=0 go test -c -o build/rexexec.test ./sandbox-agent/rexexec
         (cd test/rexconformance && $sudo env DISCOBOX_TEST_REX=/usr/bin/rex ../../build/rexconformance.test -test.v)
+        # The restore tests need a server that is not root, as a box's is.
+        (cd test/rexconformance && DISCOBOX_TEST_REX=/usr/bin/rex ../../build/rexconformance.test -test.v -test.run 'LiveRestore|LiveResume|LiveAReport|LiveTheDetected')
         # The snapshot decoder against this rex: draw, decode, render, replay.
         $sudo env DISCOBOX_TEST_REX=/usr/bin/rex build/rexexec.test -test.run Live -test.v
         # A project's Rex endpoint before two rex servers, each standing in
