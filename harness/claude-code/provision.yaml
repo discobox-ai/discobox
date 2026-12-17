@@ -30,6 +30,7 @@ steps:
     file: {path: /usr/local/libexec/discobox/claude-code-prepare, source: prepare.sh, mode: "0755"}
   # How this harness is restarted: Claude Code reports how to resume it.
   - name: restart
+    check: check-restart.sh
     file: {path: /usr/local/libexec/discobox/harness-restart.json, source: harness-restart.json}
   # The launcher's init: Claude Code's onboarding and trust, and a bound
   # credential written into its own files. Its names keep the capture they

@@ -422,6 +422,9 @@ func (m *Manager) failTakeover(ctx context.Context, execID, block, reason string
 	}
 	now := time.Now().UTC()
 	current.Status, current.Error, current.ExitedAt, current.ExitCode = StatusFailed, reason, &now, nil
+	// A failed start, even when Confirm had recorded it running: a failed run
+	// that had started reads as the primary exiting, and powers the box off.
+	current.StartedAt, current.PID, current.ProcessIdentity = nil, 0, ""
 	if err := writeRuntime(current.RuntimePath, current); err == nil {
 		_ = m.observe(ctx, current)
 	}
@@ -436,6 +439,24 @@ func (m *Manager) failTakeover(ctx context.Context, execID, block, reason string
 	if restorer := m.restoring(); restorer != nil {
 		go restorer.Failed(context.WithoutCancel(ctx), execID)
 	}
+}
+
+// TakeoverFailed revives the terminal of a restored shell that exited as a
+// failed takeover after it was confirmed, which only its keeper saw. A run
+// already replaced is left as it is: a watch that reads the end again after
+// an agent restart finds its exec on a newer run.
+func (m *Manager) TakeoverFailed(ctx context.Context, block string) {
+	run, ok := m.rexRunsByBlock(ctx, block)
+	// One the agent failed itself (a shell that reported its preparation
+	// failed) is over already.
+	if !ok || run.Outcome == RexGone {
+		return
+	}
+	exec, ok := m.latestExec(ctx, run.ExecID)
+	if !ok || unitBaseName(exec.Unit) != run.Unit || exec.Stopped {
+		return
+	}
+	m.failTakeover(ctx, run.ExecID, block, "the restored shell was not taken back")
 }
 
 // Abandon gives up on a restored block that never called in.

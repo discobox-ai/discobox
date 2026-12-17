@@ -174,6 +174,73 @@ func TestAStoppedRunIsNotTakenBack(t *testing.T) {
 	}
 }
 
+// A takeover that fails after its run was confirmed is a failed start, not
+// the harness exiting: the primary's start is cleared, as a failed start's is.
+func TestAFailedTakeoverClearsTheStartItConfirmed(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("rex restores Linux terminals")
+	}
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace", RuntimeDir: t.TempDir(), Units: &rexUnits{},
+		Rex: &fakeRex{ready: true}, RexStore: newRunStore(), AgentPath: os.Executable,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := manager.Start(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.StartedAt == nil {
+		t.Fatalf("the run did not start: %+v", started)
+	}
+	manager.failTakeover(ctx, created.ID, started.BlockID, "the restored shell was not taken back")
+	got, ok := manager.Get(created.ID)
+	if !ok || got.Status != StatusFailed || got.StartedAt != nil || got.PID != 0 {
+		t.Fatalf("exec = %s, started %v, pid %d (found %v)", got.Status, got.StartedAt, got.PID, ok)
+	}
+}
+
+// A takeover the agent failed itself is over: the keeper's exit line for it
+// does not fail it a second time.
+func TestAFailedTakeoverIsNotFailedTwice(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("rex restores Linux terminals")
+	}
+	store := newRunStore()
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace", RuntimeDir: t.TempDir(), Units: &rexUnits{},
+		Rex: &fakeRex{ready: true}, RexStore: store, AgentPath: os.Executable,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := manager.Start(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := store.runs[created.ID]; !ok {
+		t.Fatal("the run was not recorded")
+	}
+	if err := store.RecordRexEnd(ctx, created.ID, unitBaseName(started.Unit), RexGone); err != nil {
+		t.Fatal(err)
+	}
+	manager.TakeoverFailed(ctx, started.BlockID)
+	if got, _ := manager.Get(created.ID); got.Status != StatusRunning {
+		t.Fatalf("a run whose takeover the agent had ended is %s, want it left alone", got.Status)
+	}
+}
+
 // A box that has run execs since it started is running, not starting.
 func TestRanThisBoot(t *testing.T) {
 	dir := t.TempDir()
