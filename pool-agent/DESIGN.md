@@ -1704,9 +1704,9 @@ flowchart LR
   the bootstrap was not made with — is always in place: a new bootstrap, the
   same disk, a restart if it ran, since the disk is all the sandbox has
   (ADR 26-10-27-345 §1's in-place mode; its volume mode went with disco-vm's
-  data volumes). The pool never asks the driver for a new root
-  (`engine.Upgrade`). A `machine.json` from an older pool that still asks for
-  one (`newRoot`, `newRootSnapshot`, `newRootAsked`,
+  data volumes). The pool never asks the driver for a new root, and disco-vm
+  has no call for one (disco-vm ADR 26-12-17-654). A `machine.json` from an
+  older pool that still asks for one (`newRoot`, `newRootSnapshot`, `newRootAsked`,
   `dataAndWorkingRootOnVolume`) is read without those keys, and that machine
   is rebuilt in place as any other. An archil upgrade that older pool began
   and did not finish is left to disco-vm: the machine starts on whichever

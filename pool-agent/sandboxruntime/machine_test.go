@@ -988,8 +988,8 @@ func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.ID != first.ID || second.Status != StatusRunning || f.driver.upgrades != 0 {
-		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want the same machine running on its own root", second, f.driver.upgrades)
+	if second.ID != first.ID || second.Status != StatusRunning {
+		t.Fatalf("rebuilt sandbox = %+v, want the same machine running on its own root", second)
 	}
 	guest, err = r.engine.Guest(ctx, inst)
 	if err != nil {
@@ -1182,9 +1182,6 @@ func TestMachineWithoutADataVolumeIsRebuiltInPlace(t *testing.T) {
 	if _, err := r.CreateSandbox(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if f.driver.upgrades != 0 {
-		t.Fatalf("upgrades = %d, want none of a machine with no data volume", f.driver.upgrades)
-	}
 	if guest, err = r.engine.Guest(ctx, inst); err != nil {
 		t.Fatal(err)
 	}
@@ -1243,8 +1240,8 @@ func TestMachineRecordAskingANewRootIsRebuiltInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.Status != StatusRunning || f.driver.upgrades != 0 {
-		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want it running on its own root", sb, f.driver.upgrades)
+	if sb.Status != StatusRunning {
+		t.Fatalf("rebuilt sandbox = %+v, want it running on its own root", sb)
 	}
 	if !machineHasFile(t, r, inst, "/opt/kept.txt") {
 		t.Fatal("the root's file is gone, want the root kept")
@@ -1500,9 +1497,6 @@ type agentDriver struct {
 	// inPlaceFailures is how many applies in place to fail, as one cut short
 	// part way through its mounts fails.
 	inPlaceFailures atomic.Int32
-	// upgrades counts the driver's Upgrade calls: the pool asks for none,
-	// and makes a machine again in place on the root it has.
-	upgrades int
 	// shutdownRefused has a machine refuse to power off in order, so its
 	// stop is forced.
 	shutdownRefused atomic.Bool
@@ -1680,11 +1674,6 @@ func (d *agentDriver) Listen(ctx context.Context, inst machine.Instance) (string
 	}
 	service, err := d.agents.service(ctx, inst.Name)
 	return "tcp:" + strings.TrimPrefix(service.PoolURL, "http://"), err
-}
-
-func (d *agentDriver) Upgrade(ctx context.Context, inst machine.Instance, from *machine.Instance) (machine.Instance, error) {
-	d.upgrades++
-	return d.Driver.Upgrade(ctx, inst, from)
 }
 
 func (d *agentDriver) Start(ctx context.Context, inst machine.Instance, opts machine.BootOptions) (machine.Machine, error) {
