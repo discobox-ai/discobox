@@ -20,6 +20,10 @@ type pendingRuntime struct {
 // CreateSandbox answers as a create does when it waits for its plan's snapshot
 // before it is accepted: with nothing run, so the source pull marked on its
 // context is never started.
+func (p *pendingRuntime) FenceDestinations(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
+	return nil
+}
+
 func (p *pendingRuntime) CreateSandbox(context.Context, *workerapimodel.PoolSandboxCreateRequest) (*sandboxruntime.Sandbox, error) {
 	p.asked++
 	return nil, &sandboxruntime.SnapshotPendingError{Reason: "its plan's snapshot is being built"}
