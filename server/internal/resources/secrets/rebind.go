@@ -40,7 +40,9 @@ const (
 // returns that binding as it stood for the rebound event (nil when the
 // variable held no other secret) and every binding it touched, for marking.
 // Which binding delivers the variable is the store's resolution
-// (EffectiveBindings.UseFor), the one a preview reads. With replaces empty, a
+// (EffectiveBindings.UseFor), the one a preview reads, beneath any sign-in:
+// a sign-in beats the discobox's own bindings and refuses no write of them
+// (ADR 26-12-15-359 §3). With replaces empty, a
 // variable the discobox's own binding of another secret delivers is refused
 // naming it; with it set, a binding that no longer delivers the variable, one
 // of want's own secret, and one this path may not touch are refused, each
@@ -50,7 +52,7 @@ func (s *Service) rebind(ctx context.Context, txStore *store.Store, want *model.
 	if err != nil {
 		return nil, nil, apperrors.NotFound(err, "sandbox not found")
 	}
-	effective, err := txStore.ResolveSandboxBindings(ctx, sandbox, time.Now().UTC())
+	effective, err := txStore.ResolveSandboxBindingsBeneathSignIns(ctx, sandbox, time.Now().UTC())
 	if err != nil {
 		return nil, nil, err
 	}

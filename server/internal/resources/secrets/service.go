@@ -1012,7 +1012,7 @@ func (s *Service) addBinding(ctx context.Context, txStore *store.Store, txDB *go
 	if err != nil {
 		return nil, apperrors.NotFound(err, "sandbox not found")
 	}
-	effective, err := txStore.ResolveSandboxBindings(ctx, sandbox, now)
+	effective, err := txStore.ResolveSandboxBindingsBeneathSignIns(ctx, sandbox, now)
 	if err != nil {
 		return nil, err
 	}
