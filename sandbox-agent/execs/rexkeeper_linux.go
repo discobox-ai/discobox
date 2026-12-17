@@ -150,10 +150,15 @@ func (k *rexKeeper) run(openStore func(context.Context, string) (RexKeeperStore,
 		record = Exec{Status: StatusLost, Error: "its rex-server went away", ExitedAt: &now}
 	case exit == nil:
 		record = Exec{Status: StatusLost, Error: "rex did not say how it exited", ExitedAt: &now}
-	case k.spec.Takeover && *exit == rexexec.TakeoverFailedExit:
+	case k.spec.Takeover && exit.Code == rexexec.TakeoverFailedExit:
 		record = Exec{Status: StatusFailed, Error: "the restored shell was not taken back", ExitedAt: &now}
 	default:
-		record.ExitCode = exit
+		// As the program's parent read it: a non-zero exit, or a signal, is
+		// a failed run, as a shim records one.
+		record.ExitCode = &exit.Code
+		if exit.Error != "" {
+			record.Status, record.Error = StatusFailed, exit.Error
+		}
 	}
 	k.recordExit(ctx, store, record)
 	k.finishWatches()
@@ -205,7 +210,7 @@ const exitReportWait = time.Second
 // program has exited does not depend on what the program made of the hangup.
 // rex reports an exit only once nothing holds the terminal, so what the
 // program left running on it is ended, as the run's end ends it anyway.
-func (k *rexKeeper) programExit(ctx context.Context, stream *rexexec.RunData) (code *int64, rexGone bool) {
+func (k *rexKeeper) programExit(ctx context.Context, stream *rexexec.RunData) (exit *rexexec.ProgramExit, rexGone bool) {
 	answer, cancel := context.WithTimeout(ctx, rexAnswerWait)
 	defer cancel()
 	if !stream.Answers(answer) {
@@ -216,14 +221,14 @@ func (k *rexKeeper) programExit(ctx context.Context, stream *rexexec.RunData) (c
 		deadline := time.Now().Add(exitReportWait)
 		for {
 			call, cancel := context.WithTimeout(ctx, rexAnswerWait)
-			exit, err := stream.Exit(call, k.spec.RexSession, k.spec.RexBlock)
+			got, err := stream.Exit(call, k.spec.RexSession, k.spec.RexBlock)
 			cancel()
 			if err != nil {
 				slog.Warn("read the program's exit", "execID", k.spec.ExecID, "error", err)
 				return nil, !stream.Answers(answer)
 			}
-			if exit != nil {
-				return exit, false
+			if got != nil {
+				return got, false
 			}
 			if time.Now().After(deadline) {
 				break

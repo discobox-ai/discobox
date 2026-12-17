@@ -79,10 +79,20 @@ func (d *RunData) Answers(ctx context.Context) bool {
 	return d.ctl.call(ctx, "session.list", nil, nil) == nil
 }
 
-// Exit is the exit status of the block's program as rex reports it, in the
-// shell's convention for a signal (128 and the signal's number), or nil while
-// rex reports none: it reports one only once nothing holds the terminal.
-func (d *RunData) Exit(ctx context.Context, session, block string) (*int64, error) {
+// ProgramExit is how a block's program ended, as rex reports it.
+type ProgramExit struct {
+	// Code is the exit status, in the shell's convention for a signal (128
+	// and the signal's number).
+	Code int64
+	// Error is why rex calls the end a failure, as the program's parent
+	// would have read it ("exit status 7", "signal: terminated"), and empty
+	// for a clean exit.
+	Error string
+}
+
+// Exit is how the block's program ended as rex reports it, or nil while rex
+// reports none: it reports one only once nothing holds the terminal.
+func (d *RunData) Exit(ctx context.Context, session, block string) (*ProgramExit, error) {
 	var process struct {
 		LastExit *struct {
 			Code  int64  `json:"exit_code"`
@@ -95,11 +105,11 @@ func (d *RunData) Exit(ctx context.Context, session, block string) (*int64, erro
 	if process.LastExit == nil {
 		return nil, nil
 	}
-	code := process.LastExit.Code
-	if name, ok := strings.CutPrefix(process.LastExit.Error, "signal: "); ok && code < 0 {
-		code = signalExit(name)
+	exit := &ProgramExit{Code: process.LastExit.Code, Error: process.LastExit.Error}
+	if name, ok := strings.CutPrefix(exit.Error, "signal: "); ok && exit.Code < 0 {
+		exit.Code = signalExit(name)
 	}
-	return &code, nil
+	return exit, nil
 }
 
 // signalExit is the exit status of a program a signal ended, from the signal
