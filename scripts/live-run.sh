@@ -696,7 +696,7 @@ fi
 addend1=$((100000 + 16#${nonce:0:6} % 900000))
 addend2=$((100000 + 16#${nonce:6:6} % 900000))
 want=$((addend1 + addend2))
-prompt="Reply with the sum of $addend1 and $addend2, in digits, and nothing else. Do not run any tool."
+prompt="Reply with only the sum of $addend1 and $addend2, as a plain number with no commas, spaces or other punctuation. Do not run any tool."
 # run_on POOL sets run_args to start a discobox on POOL running the harness:
 # Claude Code is asked once it is up (ask_harness), any other with the prompt.
 run_args=()
