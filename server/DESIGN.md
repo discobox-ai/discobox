@@ -1088,6 +1088,12 @@ part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
 or `OTEL_METRICS_EXPORTER=otlp`), startup initializes the global meter provider
 and exports metrics through OTLP/HTTP every `otelMetricExportInterval`, using
 the standard OpenTelemetry exporter environment variables for the destination.
+The interval defaults to 60s, the OpenTelemetry default. The dev server's
+service script, `.discobox/services/10-discobox-api.sh`, sets 1s. The exported
+resource carries the SDK's attributes, `service.name` `discobox-server` and the
+build's `service.version`. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`
+override those and add others, such as `deployment.environment`. A malformed
+`OTEL_RESOURCE_ATTRIBUTES` entry is logged and skipped, and startup goes on.
 All HTTP traffic is wrapped with OpenTelemetry HTTP instrumentation, which
 records into whatever meter provider is installed. Local Discobot development
 services may provide an OTLP receiver/dashboard, but telemetry must remain
