@@ -392,6 +392,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
+		stored.SignIns = takes.SignIns
 		stored.WakeStarts = takes.WakeStarts
 		stored.UsageRoutes = takes.UsageRoutes
 		stored.DestinationRules = takes.DestinationRules
@@ -455,6 +456,9 @@ type AgentDeclarations struct {
 	// and plan (ADR 26-12-03-730). They ride with the sentinels, so a change
 	// of it sends them again.
 	SecretMetadata bool
+	// SignIns: it takes what that metadata says of a sign-in (ADR
+	// 26-12-15-359 §5). It rides with the sentinels too.
+	SignIns bool
 	// WakeStarts: it takes a scheduled wake's start with the wake's time
 	// (ADR 26-12-05-903 §1). It is read when a wake is sent, so a change of
 	// it resends nothing.
@@ -477,7 +481,7 @@ func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
 		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
 		stored.SentinelStrictMethods != d.StrictMethods ||
-		stored.SecretMetadata != d.SecretMetadata
+		stored.SecretMetadata != d.SecretMetadata || stored.SignIns != d.SignIns
 }
 
 // RecordPoolProvisionProgress stores what a provider driver is doing to bring a

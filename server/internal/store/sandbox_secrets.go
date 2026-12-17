@@ -247,12 +247,18 @@ func (s *Store) SentinelGenerations(ctx context.Context, projectID string, assig
 }
 
 // SecretMetadata is, per secret-bound variable, what its secret's value
-// records it to be: its scopes and plan (ADR 26-12-03-730). Raw bindings are
-// never delivered into the sandbox, so they have none; nor has a variable
-// whose secret records neither, or is gone. A value that cannot be opened is
-// left out rather than failing the delivery, as describing a secret does: the
-// metadata is advice to the harness, and the sentinel works without it.
-func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignments []model.SandboxSecret) (map[string]sandboxconfig.SecretMetadata, error) {
+// records it to be: its scopes and plan (ADR 26-12-03-730), and, for a
+// sign-in that applies to the sandbox, the sign-in and what it displaces (ADR
+// 26-12-15-359 §3). Raw bindings are never delivered into the sandbox, so they
+// have none; nor has a variable whose secret records none of it, or is gone. A
+// value that cannot be opened has no scopes or plan rather than failing the
+// delivery, as describing a secret does: that is advice to the harness, and
+// the sentinel works without it.
+func (s *Store) SecretMetadata(ctx context.Context, sandbox *model.Sandbox, assignments []model.SandboxSecret, now time.Time) (map[string]sandboxconfig.SecretMetadata, error) {
+	effective, err := s.ResolveSandboxBindings(ctx, sandbox, now)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]sandboxconfig.SecretMetadata{}
 	secrets := map[string]*model.Secret{}
 	for _, assignment := range assignments {
@@ -262,7 +268,7 @@ func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignment
 		secret, ok := secrets[assignment.SecretID]
 		if !ok {
 			var err error
-			secret, err = s.GetSecret(ctx, projectID, assignment.SecretID)
+			secret, err = s.GetSecret(ctx, sandbox.ProjectID, assignment.SecretID)
 			if errors.Is(err, ErrNotFound) {
 				secret = nil
 			} else if err != nil {
@@ -273,12 +279,23 @@ func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignment
 		if secret == nil {
 			continue
 		}
-		value, err := s.OpenSecretValue(ctx, secret)
-		if err != nil || value == nil {
-			continue
+		var metadata sandboxconfig.SecretMetadata
+		if value, err := s.OpenSecretValue(ctx, secret); err == nil && value != nil {
+			metadata.Scopes, metadata.SubscriptionType = value.Scopes, value.SubscriptionType
 		}
-		if len(value.Scopes) > 0 || value.SubscriptionType != "" {
-			out[assignment.EnvName] = sandboxconfig.SecretMetadata{Scopes: value.Scopes, SubscriptionType: value.SubscriptionType}
+		for _, signIn := range effective.SignIns {
+			// A row may lag its binding: it is the sign-in only once it
+			// delivers it.
+			if signIn.Binding.ID != assignment.BindingID {
+				continue
+			}
+			metadata.SignIn = &sandboxconfig.SecretSignIn{
+				Provider: signIn.Secret.SignInProvider, Type: signIn.Secret.Type, Claims: signIn.Secret.Claims,
+				Displaces: signIn.displaces(assignments),
+			}
+		}
+		if !metadata.Equal(sandboxconfig.SecretMetadata{}) {
+			out[assignment.EnvName] = metadata
 		}
 	}
 	return out, nil

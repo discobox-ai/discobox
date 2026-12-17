@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -310,4 +311,35 @@ func TestARawBindingIsPushedRawAndNeverAsASentinel(t *testing.T) {
 
 func (p *recordingProvider) CheckCreateCompatibility(context.Context, sandbox.SandboxRef) error {
 	return nil
+}
+
+// A sign-in on a harness config displaces the other variables of its
+// oneOfGroup: a process is handed the sign-in's sentinel and not theirs, and
+// theirs stays for what the sign-in does not cover (ADR 26-12-15-359 §3).
+func TestAssignSandboxHarnessSecretsWithholdsWhatASignInDisplaces(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newAssignFixture(t)
+	st := svc.store
+	config := &model.HarnessConfig{ID: "hc-signed-in", ProjectID: "project-1", Slug: "signed-in", Name: "signed-in", RunCommand: []string{"x"},
+		Secrets: []model.HarnessConfigSecret{{Name: "API_KEY", OneOfGroup: "auth"}, {Name: "OAUTH_TOKEN", OneOfGroup: "auth"}, {Name: "OTHER"}}}
+	if err := st.CreateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	signIn := &model.Secret{ID: "signin", ProjectID: "project-1", Name: "signin", Type: model.SecretTypeToken,
+		SignInHarnessConfigID: config.ID, SignInProvider: "vendor", EncryptedValue: []byte(`{"token":"t"}`),
+		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}}
+	if err := st.CreateSecret(ctx, signIn); err != nil {
+		t.Fatal(err)
+	}
+	bindUse(t, st, signIn.ID, model.SecretBindingTargetHarnessConfig, config.ID, "OAUTH_TOKEN")
+	for _, variable := range []string{"API_KEY", "OTHER"} {
+		bindUse(t, st, bearerSecret(t, st, strings.ToLower(variable), "").ID, model.SecretBindingTargetHarnessConfig, config.ID, variable)
+	}
+	got, err := svc.AssignSandboxHarnessSecrets(ctx, "project-1", "sb-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, displaced := got["API_KEY"]; displaced || got["OAUTH_TOKEN"] == "" || got["OTHER"] == "" {
+		t.Fatalf("env = %v, want OAUTH_TOKEN and OTHER alone", got)
+	}
 }

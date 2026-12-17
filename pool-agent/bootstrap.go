@@ -395,6 +395,11 @@ type StatusRequest struct {
 	// 26-12-03-730). Always true from an agent that has it; one from before
 	// sends none, and is sent none, which its decoder would refuse.
 	SecretMetadata bool `json:"secretMetadata"`
+	// SignIns declares that this agent takes what that metadata says of a
+	// sign-in, and hands it only to a sandbox whose agent takes it (ADR
+	// 26-12-15-359 §5). One from before sends none, and is sent the metadata
+	// without it.
+	SignIns bool `json:"signIns"`
 	// WakeStarts declares that this agent takes a scheduled wake's start with
 	// the wake's time (wakeAt), and tells a sandbox it boots or thaws which
 	// wake the start was for (ADR 26-12-05-903 §1). Always true from an agent

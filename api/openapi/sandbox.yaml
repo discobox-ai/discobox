@@ -1181,6 +1181,9 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxAgentSessionStatus'
                     type: array
+                signIns:
+                    description: Always true from a sandbox agent that takes what secretMetadata says of a sign-in (ADR 26-12-15-359 §5). The pool sends it only to a sandbox that says so, here or on /healthz.
+                    type: boolean
                 sourceStates:
                     description: How far the sandbox has converged each source the applied runtime-config document names (ADR 0126 §4). Absent while no document names a source.
                     items:
@@ -1992,9 +1995,36 @@ components:
                     items:
                         type: string
                     type: array
+                signIn:
+                    $ref: '#/components/schemas/SandboxSecretSignIn'
+                    description: Set when the credential is a sign-in that applies to the sandbox. Sent only to an agent that declared signIns, since an older one refuses a field it does not know.
                 subscriptionType:
                     description: The plan or account kind the grant belongs to.
                     type: string
+            type: object
+        SandboxSecretSignIn:
+            additionalProperties: false
+            description: A bound credential that is a sign-in a person made from a client, which wins over every other login of its provider (ADR 26-12-15-359 §3). It carries no credential. The Go type is sandboxconfig.SecretSignIn.
+            properties:
+                claims:
+                    additionalProperties:
+                        type: string
+                    description: The values the sign-in's declaration names beside the token.
+                    type: object
+                displaces:
+                    description: The variables the sign-in displaces, which no process is given.
+                    items:
+                        type: string
+                    type: array
+                provider:
+                    description: The provider's id in the harness's bundle.
+                    type: string
+                type:
+                    description: The credential's type, token or oauth.
+                    type: string
+            required:
+                - provider
+                - type
             type: object
         SandboxService:
             additionalProperties: false

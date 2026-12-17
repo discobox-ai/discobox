@@ -966,6 +966,10 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		return nil, false, err
 	}
 	secretEnv, _ := req.SecretEnv.Get()
+	secretMetadata, _ := req.SecretMetadata.Get()
+	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+		return nil, false, err
+	}
 	if err := r.publishCredentialEnvironment(sandboxID, cloneStringMap(secretEnv)); err != nil {
 		return nil, false, err
 	}
@@ -2051,13 +2055,13 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 // one sends its whole secret set.
 func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string, secretMetadata map[string]workerapimodel.SecretMetadata, metadataSent bool) error {
 	err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
-		if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
-			return err
-		}
 		if metadataSent {
 			if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
 				return err
 			}
+		}
+		if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
+			return err
 		}
 		return r.recordSecretEnv(sandboxID, secretEnv)
 	})
@@ -2104,7 +2108,8 @@ func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID stri
 // harness secrets the pool's own record says are read from a file
 // (fileSecretsRecord), whose sentinel is kept out of the harness's environment
 // (harness.SecretDeliveryFile) and so must not be put back into it by a process
-// asking for its variables. A sandbox with no record — one a pool that predates
+// asking for its variables, and less what a sign-in displaces, by the metadata
+// recorded before this (ADR 26-12-15-359 §3). A sandbox with no record — one a pool that predates
 // it created — is published none until a create writes one: which of its
 // secrets are file-delivered is not known, and sandbox.json, which says, is the
 // sandbox's to write and never read back.
@@ -2113,10 +2118,17 @@ func (r *sandboxCore) publishCredentialEnvironment(sandboxID string, secretEnv m
 	if err != nil {
 		return err
 	}
+	metadata, err := r.readSecretMetadata(sandboxID)
+	if err != nil {
+		return err
+	}
 	var env map[string]string
 	if ok {
 		env = cloneStringMap(secretEnv)
 		for _, name := range record.FileSecrets {
+			delete(env, name)
+		}
+		for _, name := range sandboxconfig.DisplacedVariables(metadata) {
 			delete(env, name)
 		}
 	}

@@ -8614,6 +8614,9 @@ components:
                 secretMetadata:
                     description: "The agent takes each secret-bound variable's recorded scopes and plan as secretMetadata, and hands them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends none, and is sent none."
                     type: boolean
+                signIns:
+                    description: "The agent takes what secretMetadata says of a sign-in, and hands it to a sandbox whose agent takes it. Declared on every report; an agent from before it sends none, and is sent secretMetadata without it."
+                    type: boolean
                 wakeStarts:
                     description: "The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it boots or thaws which wake the start was for. Declared on every report; an agent from before sends none, and is sent no wakeAt, which its decoder would refuse."
                     type: boolean

@@ -1056,6 +1056,11 @@ type Pool struct {
 	// every status report. A pool whose agent has not declared it is sent
 	// none: its decoder refuses a field it does not know.
 	SecretMetadata bool `gorm:"column:secret_metadata;not null;default:false" json:"-"`
+	// SignIns is whether the pool's agent takes what the secret metadata says
+	// of a sign-in (sandboxconfig.SecretSignIn, ADR 26-12-15-359 §5), declared
+	// on every status report. A pool whose agent has not declared it is sent
+	// the metadata without: its decoder refuses a field it does not know.
+	SignIns bool `gorm:"column:sign_ins;not null;default:false" json:"-"`
 	// SentinelBodyPlaces is whether the pool's agent takes a sentinel route's
 	// body block and its proxy swaps a sentinel at the places it names
 	// (#1012), declared on every status report. A pool whose agent has not

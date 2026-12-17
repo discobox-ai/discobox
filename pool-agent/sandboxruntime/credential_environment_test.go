@@ -9,6 +9,8 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
 
 // The credential environment the pool's broker answers with is the sandbox's
@@ -41,6 +43,19 @@ func TestPublishCredentialEnvironmentLeavesOutFileDeliveredSecrets(t *testing.T)
 	}
 	if _, ok := secretEnv["CLAUDE_CODE_OAUTH_TOKEN"]; !ok {
 		t.Fatal("publishing changed the caller's map")
+	}
+
+	// Nor is one a sign-in displaces (ADR 26-12-15-359 §3).
+	if err := r.recordSecretMetadata(sandboxID, map[string]workerapimodel.SecretMetadata{
+		"GH_TOKEN": {SignIn: workerclient.NewOptSecretSignIn(workerclient.SecretSignIn{Provider: "github", Type: "token", Displaces: []string{"NPM_TOKEN"}})},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if got, want := readCredentialEnvironment(t, r, sandboxID), map[string]string{"GH_TOKEN": "ghp_SENTINEL"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("environment beside a sign-in = %v, want %v", got, want)
 	}
 
 	// None left removes the entry.

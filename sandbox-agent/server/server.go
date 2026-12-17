@@ -281,6 +281,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		Env:             cfg.Env,
 		SecretEnv:       cfg.SecretEnv,
 		FileSecrets:     cfg.Harness.FileSecrets,
+		SecretMetadata:  cfg.SecretMetadata,
 		RawSecrets:      rawSecretDeliveries(cfg.RawSecrets),
 		RawSecretPath:   rawSecretPath(cfg.RawSecrets),
 		AwaitRawSecrets: awaitRawSecrets(cfg.RawSecrets, cfg.RuntimeConfig),
@@ -497,7 +498,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	}
 
 	router := chi.NewRouter()
-	health := agentlayer.Health{OK: true, Layer: runningLayer(), ManagedSkills: cfg.RuntimeConfig != nil}
+	health := agentlayer.Health{OK: true, Layer: runningLayer(), ManagedSkills: cfg.RuntimeConfig != nil, SignIns: true}
 	router.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
