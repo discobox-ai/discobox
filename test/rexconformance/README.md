@@ -2,7 +2,7 @@
 
 Two suites. The **offline fixtures** are a recorded baseline of the control
 API's wire shapes, and run in the normal Go suite with no binary. The **live
-tests** run a real `rex server` as a box's `discobox-rex.service` does, hold
+tests** run a real `rex server` as a box's `discobox-rex-user.service` does, hold
 the fixtures against it, and check what Discobox relies on
 ([ADR 26-12-08-817](../../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §5).
 
@@ -12,8 +12,14 @@ rex is not pinned: a box installs the newest stable release
 only when rex stops doing something Discobox relies on; what rex lacks, it
 logs.
 
+`live_restore_test.go` checks what a restore relies on: the block, its ID and
+its `env` option come back as a login shell, rex types a resume command only
+after the profile (one test blocks it for the three minutes the restore hook
+can), and which records it trusts, keeps and removes. `go test -short` skips
+the three minute test.
+
 How a terminal run ends with rex — rex drops its clients before it hangs up
-its blocks' programs, which is how a run's launcher tells rex going away
+its blocks' programs, which is how a run's keeper tells rex going away
 from the program exiting — is checked by `sandbox-agent/execs/rexlive`'s
 `TestRexRestartLosesTheRun`, which `ci:rex` runs after these. So is the
 snapshot an attach repaints from, by

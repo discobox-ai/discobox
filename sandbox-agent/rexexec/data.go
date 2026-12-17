@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+	"syscall"
 
 	"github.com/coder/websocket"
 
@@ -77,6 +79,41 @@ func (d *RunData) Answers(ctx context.Context) bool {
 	return d.ctl.call(ctx, "session.list", nil, nil) == nil
 }
 
+// Exit is the exit status of the block's program as rex reports it, in the
+// shell's convention for a signal (128 and the signal's number), or nil while
+// rex reports none: it reports one only once nothing holds the terminal.
+func (d *RunData) Exit(ctx context.Context, session, block string) (*int64, error) {
+	var process struct {
+		LastExit *struct {
+			Code  int64  `json:"exit_code"`
+			Error string `json:"error"`
+		} `json:"last_exit"`
+	}
+	if err := d.ctl.terminalMethod(ctx, session, block, "process", nil, &process); err != nil {
+		return nil, err
+	}
+	if process.LastExit == nil {
+		return nil, nil
+	}
+	code := process.LastExit.Code
+	if name, ok := strings.CutPrefix(process.LastExit.Error, "signal: "); ok && code < 0 {
+		code = signalExit(name)
+	}
+	return &code, nil
+}
+
+// signalExit is the exit status of a program a signal ended, from the signal
+// as rex names it.
+func signalExit(name string) int64 {
+	name, _, _ = strings.Cut(name, " (")
+	for number := range 64 {
+		if syscall.Signal(number).String() == name {
+			return int64(128 + number)
+		}
+	}
+	return 128
+}
+
 // Close ends the stream and its client.
 func (d *RunData) Close() error {
 	err := d.DataStream.Close()
@@ -90,7 +127,7 @@ func DialData(ctx context.Context, socket, ticket string) (*DataStream, error) {
 	if err != nil {
 		return nil, fmt.Errorf("rex data ticket: %w", err)
 	}
-	conn, err := dialWebSocket(ctx, socket, "/api/data", dataProtocol)
+	conn, err := dialWebSocket(ctx, socket, 0, "/api/data", dataProtocol)
 	if err != nil {
 		return nil, fmt.Errorf("rex data connection: %w", err)
 	}

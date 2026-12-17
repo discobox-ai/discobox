@@ -109,3 +109,24 @@ type ExecLogChunk struct {
 }
 
 func (ExecLogChunk) TableName() string { return "exec_log_chunks" }
+
+// RexRun is an exec's latest run on rex (execs.RexRun). Added after the other
+// tables, so a database from before it has none of its rows, and restores
+// nothing.
+type RexRun struct {
+	ExecID        string `gorm:"primaryKey"`
+	Unit          string
+	BlockID       string `gorm:"index"`
+	Instance      string
+	Restores      bool
+	Outcome       string
+	UID           uint32
+	GID           uint32
+	Groups        []uint32 `gorm:"serializer:json"`
+	Record        string
+	HadRunner     bool
+	RunnerStarted bool
+	UpdatedAt     time.Time
+}
+
+func (RexRun) TableName() string { return "rex_runs" }

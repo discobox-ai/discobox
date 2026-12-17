@@ -39,10 +39,13 @@ const scopeType = ".scope"
 // A Manager without one runs every exec on the shim: a box that did not ask
 // for rex, or a platform rex does not run on.
 type RexRuntime interface {
-	// Ready reports whether a new terminal run goes to rex, from the box's
-	// rex feature as it is now: it never waits for the feature, which the
-	// terminal layer's provisioning gate does on its caller's context.
-	Ready(context.Context) bool
+	// Accepts reports whether a new terminal run as uid, gid and groups goes
+	// to rex. It waits for a hold to be released, and never for the box's rex
+	// feature, which the terminal layer's provisioning gate does on its
+	// caller's context.
+	Accepts(ctx context.Context, uid, gid uint32, groups []uint32) bool
+	// AwaitRelease waits for the hold on new terminals while rex restores.
+	AwaitRelease(context.Context) error
 	Launch(context.Context, rexexec.LaunchRequest) (rexexec.Launched, error)
 	Screen(context.Context, rexexec.RunRef, int) (shimruntime.ScreenText, error)
 	// EndedScreen reads an ended run's block while it lingers, with Exited
@@ -70,12 +73,17 @@ type RexRuntime interface {
 
 // placeRun says which runtime a new run of an exec goes to (ADR
 // 26-12-08-817 §§6, 11): one with a terminal goes to rex once the box's rex
-// feature is ready. One without stays on the shim: rex is for terminals only.
-func (m *Manager) placeRun(ctx context.Context, tty bool) Runtime {
-	if tty && m.rex != nil && m.rex.Ready(ctx) {
-		return RuntimeRex
+// feature is ready, and its user and groups are rex's (ADR 26-12-12-338 §1).
+// One without stays on the shim: rex is for terminals only.
+func (m *Manager) placeRun(ctx context.Context, tty bool, user *User) Runtime {
+	if !tty || m.rex == nil {
+		return RuntimeShim
 	}
-	return RuntimeShim
+	ids, err := launchIdentity(user)
+	if err != nil || !m.rex.Accepts(ctx, ids.uid, ids.gid, ids.groups) {
+		return RuntimeShim
+	}
+	return RuntimeRex
 }
 
 // unitName is the name a unit manager knows a run's unit by: a rex run's is
@@ -88,14 +96,26 @@ func unitName(exec Exec) string {
 }
 
 func rexRef(exec Exec) rexexec.RunRef {
-	return rexexec.RunRef{Unit: unitName(exec), Block: exec.BlockID, Socket: exec.SocketPath, PID: exec.PID}
+	return rexexec.RunRef{Unit: unitName(exec), Block: exec.BlockID, Socket: exec.SocketPath, PID: exec.PID, Kept: exec.Kept}
 }
 
-// launchLogPath is where a run's launcher writes what goes wrong: its
+// launchLogPath is where a run's keeper writes what goes wrong: its
 // terminal is the program's. Like the supervisor's shim logs, it is removed
 // when empty and kept when not.
 func (m *Manager) launchLogPath(exec Exec) string {
 	return m.runtimePath(exec.ID) + ".launch.log"
+}
+
+// AwaitRestore holds a call that would start or attach a terminal while rex
+// restores, so nothing starts one before rex has.
+func (m *Manager) AwaitRestore(ctx context.Context, id string) error {
+	if m.rex == nil {
+		return nil
+	}
+	if exec, ok := m.readRuntime(id); ok && !exec.TTY {
+		return nil
+	}
+	return m.rex.AwaitRelease(ctx)
 }
 
 // startRexOnce is startRex for the first caller to start a run; a second
@@ -151,7 +171,7 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 	// A start an earlier agent did not live to record may have left the run's
 	// scope behind, its launcher in it: a stop ends it, and the launch then
 	// closes its block, so the run has one of each.
-	if err := m.units.Stop(ctx, unitName(exec)); err != nil {
+	if err := m.stopRun(ctx, exec); err != nil {
 		return m.rexStartFailed(ctx, exec, fmt.Errorf("stop what an earlier start left: %w", err))
 	}
 	launched, err := m.rex.Launch(ctx, rexexec.LaunchRequest{Spec: spec, Label: unitBaseName(exec.Unit), Rows: rows, Cols: cols})
@@ -160,21 +180,22 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 		// stop's record stands, and the scope the launch may have made after
 		// the stop looked for one is ended too.
 		if current, ok := m.readRuntime(exec.ID); ok && current.Unit == exec.Unit && current.Stopped {
-			_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
+			_ = m.stopRun(context.WithoutCancel(ctx), exec)
 			return cloneExec(current), nil
 		}
 		return m.rexStartFailed(ctx, exec, err)
 	}
-	// Until released, the launcher holds the run's end: the start is
-	// recorded first.
-	defer launched.Release()
+	// The block stays the launch's until the record holds it.
+	if launched.Recorded != nil {
+		defer launched.Recorded()
+	}
 	record := m.lockRecord(exec.ID)
 	current, ok := m.readRuntime(exec.ID)
 	if record.deleted || !ok || current.Unit != exec.Unit {
 		record.Unlock()
 		// Deleted or relaunched while the launch ran: the new block is no
 		// run's.
-		_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
+		_ = m.stopRun(context.WithoutCancel(ctx), exec)
 		m.rex.CloseBlock(unitName(exec), launched.BlockID, 0)
 		return exec, ErrNotFound
 	}
@@ -183,7 +204,7 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 		// Stopped while the launch ran: the stop found no program to end
 		// and recorded the run's end, and its retirement found no block
 		// yet. The launch ends what it made, and the stop stands.
-		_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
+		_ = m.stopRun(context.WithoutCancel(ctx), exec)
 		m.rex.CloseBlock(unitName(exec), launched.BlockID, 0)
 		return cloneExec(current), nil
 	}
@@ -201,9 +222,21 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 		current.Status = StatusRunning
 		current.PID = launched.Started.PID
 		current.ProcessIdentity = launched.Started.Identity
+		if current.ProcessIdentity == "" {
+			current.ProcessIdentity, _ = processIdentity(int(current.PID))
+		}
 		current.StartedAt = &started
 	}
-	err = writeRuntime(current.RuntimePath, current)
+	// The row first: the keeper records the run's end once the record says
+	// it started, and into this row.
+	outcome := RexRunning
+	if launched.Started == nil {
+		outcome = RexFailed
+	}
+	err = m.saveRexRun(ctx, current, outcome, RexRecordNone)
+	if err == nil {
+		err = writeRuntime(current.RuntimePath, current)
+	}
 	if err == nil {
 		_ = m.observe(ctx, current)
 	}
@@ -211,9 +244,6 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 	if err != nil {
 		return Exec{}, err
 	}
-	// The start is recorded: the launcher may record the run's end from now,
-	// whatever becomes of typing its startup command below.
-	launched.Release()
 	if launched.Started == nil {
 		details := map[string]any{"unit": current.Unit, "error": current.Error}
 		if current.ExitCode != nil {
@@ -270,7 +300,7 @@ func (m *Manager) rexStartFailed(ctx context.Context, exec Exec, err error) (Exe
 	exec.Error = err.Error()
 	exitedAt := time.Now().UTC()
 	exec.ExitedAt = &exitedAt
-	_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
+	_ = m.stopRun(context.WithoutCancel(ctx), exec)
 	_ = m.writeRecord(ctx, exec)
 	_ = m.recordEvent(ctx, exec, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
 	m.retireRex(ctx, exec, 0)
@@ -283,17 +313,9 @@ func (m *Manager) launchSpec(exec Exec) (rexexec.LaunchSpec, error) {
 	if len(exec.Command) == 0 || strings.TrimSpace(exec.Command[0]) == "" {
 		return rexexec.LaunchSpec{}, errors.New("command is required")
 	}
-	env := []string{"DISCOBOX_EXEC_ID=" + exec.ID}
-	defaults, err := userEnvDefaults(exec.User)
+	env, err := m.runEnv(exec)
 	if err != nil {
 		return rexexec.LaunchSpec{}, err
-	}
-	for _, values := range []map[string]string{defaults, exec.Env} {
-		for _, key := range sortedKeys(values) {
-			if strings.TrimSpace(key) != "" {
-				env = append(env, key+"="+values[key])
-			}
-		}
 	}
 	spec := rexexec.LaunchSpec{
 		ExecID:         exec.ID,
@@ -301,7 +323,6 @@ func (m *Manager) launchSpec(exec Exec) (rexexec.LaunchSpec, error) {
 		Command:        append([]string{}, exec.Command...),
 		Workdir:        exec.Workdir,
 		Env:            env,
-		RawEnv:         m.rawEnv(exec.Env),
 		RuntimePath:    exec.RuntimePath,
 		DatabasePath:   m.databasePath,
 		SocketPath:     exec.SocketPath,
@@ -312,6 +333,24 @@ func (m *Manager) launchSpec(exec Exec) (rexexec.LaunchSpec, error) {
 		return rexexec.LaunchSpec{}, err
 	}
 	return spec, nil
+}
+
+// runEnv is the environment a run's program is given, raw secrets read from
+// the files only root can read (ADR 26-10-27-840 §3).
+func (m *Manager) runEnv(exec Exec) ([]string, error) {
+	env := []string{"DISCOBOX_EXEC_ID=" + exec.ID}
+	defaults, err := userEnvDefaults(exec.User)
+	if err != nil {
+		return nil, err
+	}
+	for _, values := range []map[string]string{defaults, exec.Env} {
+		for _, key := range sortedKeys(values) {
+			if strings.TrimSpace(key) != "" {
+				env = append(env, key+"="+values[key])
+			}
+		}
+	}
+	return append(env, rawEnvList(m.rawEnv(exec.Env))...), nil
 }
 
 // retireLinger is how long an ended run's block stays open: what its program
@@ -344,7 +383,15 @@ func (m *Manager) retireRex(ctx context.Context, exec Exec, linger time.Duration
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_ = m.units.Stop(ctx, unit)
-	m.rex.CloseBlock(unitName(exec), exec.BlockID, linger)
+	block := exec.BlockID
+	// A lost run's block is what a restore takes back: it is left until the
+	// restore says it is not.
+	if exec.Status == StatusLost {
+		if run, ok := m.rexRunsByBlock(ctx, block); ok && run.ExecID == exec.ID && m.restoreMayBring(run) {
+			block = ""
+		}
+	}
+	m.rex.CloseBlock(unitName(exec), block, linger)
 }
 
 // AdoptRun puts a rex run's launcher into the run's unit, a scope, through
@@ -353,9 +400,7 @@ func (m *Manager) AdoptRun(ctx context.Context, unit string, pid int) error {
 	return m.units.Adopt(ctx, AdoptRequest{ID: ExecIDFromUnit(unit), Unit: unitBaseName(unit), PID: pid})
 }
 
-// RexClaims reports whether a rex block named for a run's unit is still that
-// exec's current run: one that is not is closed when the agent takes rex's
-// session up (rexexec.Config.Claimed).
+// RexClaims reports whether a run's unit is still its exec's current one.
 func (m *Manager) RexClaims(unit string) bool {
 	id := ExecIDFromUnit(unit)
 	if id == "" {
@@ -375,7 +420,7 @@ func (m *Manager) RecordRexInput(ctx context.Context, unit string, data []byte) 
 }
 
 // recordInput writes input the agent sent to a rex run into its transcript:
-// the launcher records only what the program writes (ADR 26-12-08-817 §4).
+// the keeper records only what the program writes (ADR 26-12-08-817 §4).
 func (m *Manager) recordInput(ctx context.Context, id string, data []byte) {
 	if m.logs == nil || len(data) == 0 {
 		return
@@ -479,7 +524,7 @@ func (m *Manager) awaitRex(ctx context.Context, exec Exec, wait ShimWait) (ShimW
 	}
 	// A run that ended lost did not exit: rex went away under it, and a
 	// wait on a shim lost meanwhile fails rather than answer exit. Whether
-	// the launcher's last watch line or the run's retirement ended the
+	// the keeper's last watch line or the run's retirement ended the
 	// wait, the record says which by now.
 	if held.Reason == shimruntime.WaitExit {
 		if ended, ok := m.Get(exec.ID); ok && ended.Status == StatusLost {
@@ -489,9 +534,11 @@ func (m *Manager) awaitRex(ctx context.Context, exec Exec, wait ShimWait) (ShimW
 	return ShimWaitResult{Reason: held.Reason, OutputAt: outputAt, Program: held.Program}, nil
 }
 
-// rexLive overlays what a live rex run reports beside its record.
+// rexLive overlays what a live rex run reports beside its record. A run not
+// yet started is not taken up: a shell being taken back has its block before
+// its keeper listens, and a watch that finds nothing listening records an exit.
 func (m *Manager) rexLive(exec Exec) Exec {
-	if exec.BlockID == "" || m.rex == nil {
+	if exec.BlockID == "" || exec.StartedAt == nil || m.rex == nil {
 		return exec
 	}
 	live := m.rex.Live(rexRef(exec))

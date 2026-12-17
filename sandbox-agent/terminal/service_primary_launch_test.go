@@ -282,7 +282,7 @@ func TestConcurrentPrimaryLaunchesRunThePromptOnce(t *testing.T) {
 	// The one terminal is the first launch, given the prompt once: the run
 	// command with nothing typed after it, and the prompt in the file its
 	// environment names (ADR 26-12-01-209).
-	if !slices.Equal(harnessArgv(primary.StartupCommand), []string{"codex"}) {
+	if !slices.Equal(harnessArgv(primary.StartupCommand, primary.Env), []string{"codex"}) {
 		t.Fatalf("startup command = %v, want the first launch's", primary.StartupCommand)
 	}
 	if primary.Env[PromptFileEnv] == "" {

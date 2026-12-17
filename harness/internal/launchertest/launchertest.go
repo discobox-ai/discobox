@@ -129,7 +129,22 @@ func Run(t *testing.T, agent string, stubs, paths map[string]string, prompt stri
 		// Paths are data, not shell source. In particular a Windows path's
 		// backslashes must survive the POSIX shell that drives this fixture.
 		captureEnv = []string{"DISCOBOX_TEST_CAPTURE_RUNTIME=" + filepath.Join(captureDir, "runtime.cjs"), "DISCOBOX_TEST_CAPTURE_METADATA=" + metadata}
-		rewritten = strings.ReplaceAll(rewritten, "/usr/local/libexec/discobox/claude-code-capture init", `node "$DISCOBOX_TEST_CAPTURE_RUNTIME" claude-code "$DISCOBOX_TEST_CAPTURE_METADATA" init`)
+		// The launcher's preparation is its own script, rewritten the same way.
+		prepare, err := os.ReadFile("prepare.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		prepared := string(prepare)
+		for from, to := range rewrites {
+			prepared = strings.ReplaceAll(prepared, from, to)
+		}
+		prepared = strings.ReplaceAll(prepared, "/usr/local/libexec/discobox/claude-code-capture init", `node "$DISCOBOX_TEST_CAPTURE_RUNTIME" claude-code "$DISCOBOX_TEST_CAPTURE_METADATA" init`)
+		preparePath := filepath.Join(dir, "prepare.sh")
+		if err := os.WriteFile(preparePath, []byte(prepared), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		captureEnv = append(captureEnv, "DISCOBOX_TEST_PREPARE="+preparePath)
+		rewritten = strings.ReplaceAll(rewritten, "/usr/local/libexec/discobox/claude-code-prepare", `sh "$DISCOBOX_TEST_PREPARE"`)
 	}
 	// The sign-in writer runs from the repository: the shared engine, this
 	// harness's writer and its image.json (ADR 26-12-15-359 §3).

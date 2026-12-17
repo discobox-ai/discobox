@@ -701,6 +701,7 @@ func (m *fakeUnitManager) List(context.Context) ([]UnitStatus, error) {
 	return nil, nil
 }
 
+func (m *fakeUnitManager) Keep(context.Context, KeepRequest) error       { return nil }
 func (m *fakeUnitManager) Adopt(context.Context, AdoptRequest) error     { return nil }
 func (m *fakeUnitManager) Contain(context.Context, ContainRequest) error { return nil }
 
@@ -1308,6 +1309,7 @@ func (u *inProcessShimUnits) Status(_ context.Context, unit string) (UnitStatus,
 	return UnitStatus{Unit: unit, Loaded: true, Active: true}, nil
 }
 func (u *inProcessShimUnits) List(context.Context) ([]UnitStatus, error)    { return nil, nil }
+func (u *inProcessShimUnits) Keep(context.Context, KeepRequest) error       { return nil }
 func (u *inProcessShimUnits) Adopt(context.Context, AdoptRequest) error     { return nil }
 func (u *inProcessShimUnits) Contain(context.Context, ContainRequest) error { return nil }
 func (u *inProcessShimUnits) Watch(ctx context.Context) (<-chan string, error) {

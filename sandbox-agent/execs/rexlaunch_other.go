@@ -5,18 +5,17 @@ package execs
 import (
 	"context"
 	"fmt"
-	"io"
 	"os"
 )
 
-// RexLauncherStore is what a launcher writes its run's transcript to.
-type RexLauncherStore interface {
-	LogSink
-	io.Closer
+// RunRexLauncher refuses: rex runs exist only on Linux.
+func RunRexLauncher(_, execID string) int {
+	fmt.Fprintf(os.Stderr, "exec %s: rex runs need Linux\n", execID)
+	return 1
 }
 
-// RunRexLauncher refuses: rex runs exist only on Linux.
-func RunRexLauncher(_, execID string, _ func(context.Context, string) (RexLauncherStore, error)) int {
-	fmt.Fprintf(os.Stderr, "exec %s: rex runs need Linux\n", execID)
+// RunRexKeeper refuses as RunRexLauncher does.
+func RunRexKeeper(specPath string, _ func(context.Context, string) (RexKeeperStore, error)) int {
+	fmt.Fprintf(os.Stderr, "keep %s: rex runs need Linux\n", specPath)
 	return 1
 }

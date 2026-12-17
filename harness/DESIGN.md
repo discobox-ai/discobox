@@ -317,16 +317,25 @@ coding harnesses; shell carries no capture implementation.
   execs nothing, so a harness installing no agent lands the user at a prompt
   rather than at a `command not found`; a harness bundle's feature overwrites
   it. See ADR 0086 §3, ADR 26-10-16-423 §4 and ADR 26-12-01-209 §2.
-- **On Linux a primary harness runs under the platform's runner.** The
-  terminal layer's platform-owned `discobox-primary-run` runs the source's
-  `.discobox/scripts/pre-harness`, if any, then the resolved command as its
-  child, including overrides and resume commands, and reports how it ended
-  over OSC 7501 (`done` for a zero exit, `error` otherwise), so a launcher
-  that fails before its agent reports anything is still seen to have ended.
-  A failed hook leaves the login shell for recovery; auxiliary terminals
-  bypass it. Harness bundles keep their existing launcher contract. See
-  [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate),
+- **On Linux every harness runs under the platform's runner.** The
+  platform-owned `discobox-primary-run` script runs the resolved command as its
+  child, including overrides and resume commands. For the primary it also runs
+  the source's `.discobox/scripts/pre-harness`, if any, and reports how the
+  harness ended over OSC 7501 (`done` for a zero exit, `error` otherwise), so a
+  launcher that fails before its agent reports anything is still seen to have
+  ended. A failed hook leaves the login shell for recovery. Harness bundles
+  keep their existing launcher contract. See
+  [the sandbox launch gate](../sandbox-agent/DESIGN.md#harness-runner-and-launch-gate),
   ADR 26-11-05-719 and ADR 26-12-01-895.
+- **A harness declares how it is restarted** on a box whose terminals run on
+  rex ([ADR 26-12-12-338](../docs/adr/26-12-12-338-a-terminal-comes-back-through-rexs-restore-and-resume-covers-a-harness-that-reports-nothing.md) §4).
+  `/usr/local/libexec/discobox/harness-restart.json`, a root-owned file of the
+  bundle's, says whether the CLI reports how to resume it (`reports`, OSC
+  7577), the command every start needs that a resume skipping the launcher
+  would lose (`prepare`), and rex rules of its own (`rules`). Without the file
+  the harness does not report, and rex runs the runner with `--resume`. Claude
+  Code is the one built-in that reports. See
+  [Restore](../sandbox-agent/DESIGN.md#restore).
 - **A wrapper reads the prompt from a file** (ADR 26-12-01-209). The sandbox
   agent writes a terminal's prompt to a file of the run user's alone and
   names it in `DISCOBOX_PROMPT_FILE`. The primary's is the box's prompt, its

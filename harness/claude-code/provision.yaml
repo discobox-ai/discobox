@@ -28,6 +28,13 @@ steps:
   - name: harness-run
     check: check-launcher.sh
     file: {path: /usr/local/bin/discobox-harness-run, source: launch.sh, mode: "0755"}
+  # What the launcher does before it starts the CLI, which a restored terminal
+  # does too.
+  - name: prepare
+    file: {path: /usr/local/libexec/discobox/claude-code-prepare, source: prepare.sh, mode: "0755"}
+  # How this harness is restarted: Claude Code reports how to resume it.
+  - name: restart
+    file: {path: /usr/local/libexec/discobox/harness-restart.json, source: harness-restart.json}
   - name: capture
     file: {path: /usr/local/libexec/discobox/claude-code-capture, source: capture.sh, mode: "0755"}
   - name: capture-metadata

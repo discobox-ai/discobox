@@ -55,7 +55,6 @@ import (
 // discobox-access is not one: it is a client of a portable protocol and stays
 // its own binary (access/DESIGN.md).
 var personalities = map[string]func(args []string) int{
-	"discobox-primary-run":  primaryrun.Run,
 	"discobox-hook-publish": runHookPublish,
 	"discobox-ca-anchor":    runCAAnchor,
 	"discobox-power":        runPower,
@@ -82,6 +81,10 @@ func run(name string, args []string) int {
 	if len(args) > 0 && args[0] == "provision" {
 		return runProvisionCommand(args[1:])
 	}
+	// What the harness terminals' runner and the restore hook run.
+	if len(args) > 0 && args[0] == primaryrun.Command {
+		return primaryrun.Run(args[1:])
+	}
 	if len(args) > 0 && args[0] == "hook-publish" {
 		return runHookPublish(args[1:])
 	}
@@ -106,9 +109,13 @@ func run(name string, args []string) int {
 	if len(args) > 0 && args[0] == "exec-shim" {
 		return runExecShim(args[1:])
 	}
-	// A rex block's program for one exec run (ADR 26-12-08-817 §4).
+	// A rex block's program for one exec run (ADR 26-12-08-817 §4), and what
+	// keeps that run from outside it (ADR 26-12-12-338 §2).
 	if len(args) == 3 && args[0] == rexexec.LauncherCommand {
-		return execs.RunRexLauncher(args[1], args[2], func(ctx context.Context, path string) (execs.RexLauncherStore, error) {
+		return execs.RunRexLauncher(args[1], args[2])
+	}
+	if len(args) == 2 && args[0] == execs.KeeperCommand {
+		return execs.RunRexKeeper(args[1], func(ctx context.Context, path string) (execs.RexKeeperStore, error) {
 			return agentstore.Open(ctx, path)
 		})
 	}
