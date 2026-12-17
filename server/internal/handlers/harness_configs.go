@@ -22,6 +22,33 @@ func (h *Handler) ResetHarnessConfig(ctx context.Context, params serverapi.Reset
 	return &body, nil
 }
 
+// SignInHarnessConfig stores a login a person made from a client for one of
+// a harness config's providers (ADR 26-12-15-359 §2).
+func (h *Handler) SignInHarnessConfig(ctx context.Context, req *serverapi.HarnessSignInBody, params serverapi.SignInHarnessConfigParams) (serverapi.SignInHarnessConfigRes, error) {
+	config, err := h.services.HarnessConfigs.SignInHarnessConfig(ctx, params.ProjectId, params.HarnessConfigId, *req)
+	if err != nil {
+		return apiError(err), nil
+	}
+	body, err := services.Convert[apimodel.HarnessConfig](config)
+	if err != nil {
+		return nil, err
+	}
+	return &body, nil
+}
+
+// SignOutHarnessConfig removes a harness config's sign-in for a provider.
+func (h *Handler) SignOutHarnessConfig(ctx context.Context, params serverapi.SignOutHarnessConfigParams) (serverapi.SignOutHarnessConfigRes, error) {
+	config, err := h.services.HarnessConfigs.SignOutHarnessConfig(ctx, params.ProjectId, params.HarnessConfigId, params.Provider)
+	if err != nil {
+		return apiError(err), nil
+	}
+	body, err := services.Convert[apimodel.HarnessConfig](config)
+	if err != nil {
+		return nil, err
+	}
+	return &body, nil
+}
+
 func (h *Handler) RefreshHarnessConfigImage(ctx context.Context, params serverapi.RefreshHarnessConfigImageParams) (serverapi.RefreshHarnessConfigImageRes, error) {
 	config, err := h.services.HarnessConfigs.RefreshHarnessConfigImage(ctx, params.ProjectId, params.HarnessConfigId)
 	if err != nil {

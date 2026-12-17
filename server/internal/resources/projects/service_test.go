@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -879,5 +880,75 @@ func TestProjectCopyRemapsVariantAndTakesDestinationParentSnapshot(t *testing.T)
 	}
 	if len(copied.ConfiguredFiles) != 1 || copied.ConfiguredFiles[0].Content != "work" || len(copied.FileOverrides) != 1 || copied.FileOverrides[0].Content != "work" {
 		t.Fatal("lost independent personal state")
+	}
+}
+
+// A copy leaves a sign-in made from a client behind, with its bindings: two
+// copies of one rotating refresh token would spend it under each other
+// (ADR 26-12-15-359 §2).
+func TestCreateProjectCopyLeavesASignInBehind(t *testing.T) {
+	svc, st, ctx := newService(t)
+	source := seedSourceProject(ctx, t, st)
+	config, err := st.GetHarnessConfigBySlug(ctx, source.ID, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A login saved before the sign-in, referencing its variable.
+	config.SaveBack = &harnesscapture.Definition{
+		Version: 1, CredentialFiles: []string{".codex/auth.json"},
+		CredentialSettings: []harnesscapture.Setting{{Path: ".codex/auth.json", Format: "json", Fields: map[string]string{
+			"tokens.access_token": "secret", "tokens.account_id": "string",
+		}}},
+		Providers: []harnesscapture.Provider{{ID: "openai", EnvName: "CODEX_OAUTH_TOKEN", Types: []string{"oauth"}}},
+	}
+	config.ConfiguredFiles = []model.HarnessConfigFile{{Path: ".codex/auth.json", Content: `{"tokens":{"access_token":{"$secret":"CODEX_OAUTH_TOKEN"},"account_id":"acct"},"auth_mode":"chatgpt"}`}}
+	if err := st.UpdateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	signIn := &model.Secret{ProjectID: source.ID, Name: "CODEX_OAUTH_TOKEN", Type: "oauth",
+		EncryptedValue: []byte(`{"token":"access","refreshToken":"refresh"}`), SignInHarnessConfigID: config.ID, SignInProvider: "openai"}
+	if err := st.CreateSecret(ctx, signIn); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSecretBinding(ctx, &model.SecretBinding{
+		ProjectID: source.ID, SecretID: signIn.ID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: config.ID,
+		Use: true, EnvName: "CODEX_OAUTH_TOKEN",
+	}, store.BindingChange{Actor: "user-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	project, err := svc.CreateProject(ctx, services.CreateProjectBody{Name: "Copy", CopyFromProjectId: apigen.NewOptString(source.ID)})
+	if err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	secrets, err := st.ListSecrets(ctx, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range secrets {
+		if secret.SignIn() || secret.Name == "CODEX_OAUTH_TOKEN" {
+			t.Fatalf("the copy holds the sign-in: %+v", secret)
+		}
+	}
+	configs, err := st.ListHarnessConfigs(ctx, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := st.ListTargetUseBindings(ctx, project.ID, model.SecretBindingTargetHarnessConfig, configs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, binding := range bindings {
+		if binding.EnvName == "CODEX_OAUTH_TOKEN" {
+			t.Fatalf("the copy binds the sign-in's variable: %+v", binding)
+		}
+	}
+	if len(bindings) != 1 {
+		t.Fatalf("bindings = %+v, want only the saved login's", bindings)
+	}
+	// Nothing in the copy binds the sign-in's variable, so the saved entry
+	// referencing it is left behind too.
+	if len(configs[0].ConfiguredFiles) != 1 || strings.Contains(configs[0].ConfiguredFiles[0].Content, "CODEX_OAUTH_TOKEN") || !strings.Contains(configs[0].ConfiguredFiles[0].Content, `"auth_mode"`) {
+		t.Fatalf("copied files = %+v, want the sign-in's entry gone and the rest kept", configs[0].ConfiguredFiles)
 	}
 }

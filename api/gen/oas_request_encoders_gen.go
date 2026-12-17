@@ -782,6 +782,20 @@ func encodeSetSandboxFileMetadataRequest(
 	return nil
 }
 
+func encodeSignInHarnessConfigRequest(
+	req *HarnessSignInBody,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeStartSandboxRequest(
 	req *StartSandboxBody,
 	r *http.Request,

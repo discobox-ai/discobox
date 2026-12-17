@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"path"
@@ -334,10 +335,13 @@ func PersonWrite(ctx context.Context) bool {
 
 // ServerLevel is what this build of the server can be relied on for, recorded
 // on its cluster lease. ServerLevelPeople applies every rule a signed-in
-// person is held to.
+// person is held to. ServerLevelSignIns honors a sign-in made from a client
+// (ADR 26-12-15-359 §2): its save-back never writes over one, and its secret
+// and binding APIs never change or remove one.
 const (
-	ServerLevelPeople = 1
-	ServerLevel       = ServerLevelPeople
+	ServerLevelPeople  = 1
+	ServerLevelSignIns = 2
+	ServerLevel        = ServerLevelSignIns
 )
 
 // A person's role in a project (ADR 26-12-14-049 §2). Only people are held
@@ -587,6 +591,56 @@ func (a *HarnessConfig) CredentialVariable(name string) (string, bool) {
 		declared = append(declared, provider.EnvName)
 	}
 	return harnesscapture.CredentialVariable(name, declared)
+}
+
+// SignInCovers reports whether a sign-in at envName covers name: name is
+// envName, another variable of its oneOfGroup, or a numbered form (NAME_2) of
+// either (ADR 26-12-15-359 §3). Nothing else may save a credential for a
+// variable a sign-in covers.
+func (a *HarnessConfig) SignInCovers(envName, name string) bool {
+	group := ""
+	for _, secret := range a.Secrets {
+		if secret.Name == envName {
+			group = secret.OneOfGroup
+		}
+	}
+	bases := []string{envName}
+	if group != "" {
+		for _, secret := range a.Secrets {
+			if secret.OneOfGroup == group && secret.Name != envName {
+				bases = append(bases, secret.Name)
+			}
+		}
+	}
+	for _, base := range bases {
+		if name == base || harnesscapture.NumberedAccount(name, base) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithoutCredentialEntries leaves out of the config's saved credential
+// documents every entry that references env
+// (harnesscapture.Definition.WithoutCredentialEntries). A sign-in that ends,
+// or that a project copy leaves behind, takes them with it, so a new box
+// installs no reference to a variable nothing binds (ADR 26-12-15-359 §2).
+func (a *HarnessConfig) WithoutCredentialEntries(env string) error {
+	if a.SaveBack == nil || env == "" {
+		return nil
+	}
+	files := slices.Clone(a.ConfiguredFiles)
+	for i, file := range files {
+		content, changed, err := a.SaveBack.WithoutCredentialEntries(harnesscapture.File{Path: file.Path, Content: file.Content}, func(name string) bool { return name == env })
+		if err != nil {
+			return fmt.Errorf("saved credential file %s is not valid JSON: %w", file.Path, err)
+		}
+		if changed {
+			files[i].Content = content
+		}
+	}
+	a.ConfiguredFiles = files
+	return nil
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -2229,7 +2283,7 @@ const (
 // Secret is a project-scoped encrypted credential that can be requested by sandboxes.
 type Secret struct {
 	ID        string `gorm:"primaryKey;type:text" json:"id" doc:"Stable secret ID"`
-	ProjectID string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_secret_project_name,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_secret_project_name,priority:1;uniqueIndex:idx_secret_sign_in,priority:1,where:sign_in_harness_config_id <> ''" json:"projectId" doc:"Project ID"`
 	// Name is what a person, a request and a binding name the secret by, so
 	// it is unique in its project.
 	Name      string `gorm:"column:name;not null;type:text;uniqueIndex:idx_secret_project_name,priority:2" json:"name" doc:"Secret name"`
@@ -2319,14 +2373,31 @@ type Secret struct {
 	// PersonSet records that a person set where the value renews, which a
 	// renewal has no caller to ask about (ADR 26-12-14-049 §5): the server
 	// dials it only where a person's address may be.
-	PersonSet bool      `gorm:"column:person_set;not null;default:false" json:"-"`
-	CreatedAt time.Time `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt time.Time `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	PersonSet bool `gorm:"column:person_set;not null;default:false" json:"-"`
+	// SignInHarnessConfigID and SignInProvider mark a sign-in: the login a
+	// person made from a client for that config's provider (ADR 26-12-15-359
+	// §2). Both are empty on every other secret. Only the sign-in routes
+	// write or remove one; the secret and binding APIs refuse to change its
+	// value, routes or raw opt-in, to delete it, or to touch its config
+	// binding. idx_secret_sign_in serves store.ListSignIns and holds one
+	// sign-in per config and provider.
+	SignInHarnessConfigID string `gorm:"column:sign_in_harness_config_id;type:text;not null;default:'';uniqueIndex:idx_secret_sign_in,priority:2,where:sign_in_harness_config_id <> ''" json:"signInHarnessConfigId,omitempty" doc:"The harness config this secret is a client sign-in to; empty for any other secret"`
+	SignInProvider        string `gorm:"column:sign_in_provider;type:text;not null;default:'';uniqueIndex:idx_secret_sign_in,priority:3,where:sign_in_harness_config_id <> ''" json:"signInProvider,omitempty" doc:"The provider of the harness config this secret is a client sign-in to"`
+	// Claims are the values the sign-in's declaration names beside the token
+	// (harness.SignIn.Claims), such as Codex's account ID, read by the client
+	// at sign-in. They are a column of their own, not part of the sealed
+	// value, so a renewal by a server that knows nothing of them keeps them.
+	Claims    map[string]string `gorm:"column:claims;type:text;serializer:json" json:"-"`
+	CreatedAt time.Time         `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt time.Time         `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }
 
 func (Secret) TableName() string { return "secrets" }
+
+// SignIn reports whether the secret is a person's sign-in from a client.
+func (s *Secret) SignIn() bool { return s.SignInHarnessConfigID != "" }
 
 // SecretRoute is one place a secret may be sent: the route shape of
 // pkg/secretroute (ADR 26-10-27-880 §4), stored as that package encodes it.

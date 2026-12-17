@@ -172,6 +172,8 @@ const (
 	SetDefaultProjectOperation                     OperationName = "SetDefaultProject"
 	SetProjectMemberOperation                      OperationName = "SetProjectMember"
 	SetSandboxFileMetadataOperation                OperationName = "SetSandboxFileMetadata"
+	SignInHarnessConfigOperation                   OperationName = "SignInHarnessConfig"
+	SignOutHarnessConfigOperation                  OperationName = "SignOutHarnessConfig"
 	StartSandboxOperation                          OperationName = "StartSandbox"
 	StartSandboxExecOperation                      OperationName = "StartSandboxExec"
 	StartSandboxServiceOperation                   OperationName = "StartSandboxService"

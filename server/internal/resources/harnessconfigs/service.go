@@ -49,6 +49,7 @@ type Service struct {
 	requireBuiltInImages bool
 	sandboxes            SandboxRuntime
 	dirtier              Dirtier
+	servers              Servers
 }
 
 // SetEndpointPolicy says where a bundle a person names may be fetched from.
@@ -60,11 +61,16 @@ func (s *Service) SetEndpointPolicy(policy sandbox.EndpointPolicy) {
 	}
 }
 
-// NewService builds the service.
-func NewService(store *store.Store, harnesses harnessdefs.References, requireBuiltInImages bool) *Service {
+// NewService builds the service. servers is the cluster membership a
+// sign-in asks before it is stored (ADR 26-12-15-359 §2).
+func NewService(store *store.Store, harnesses harnessdefs.References, requireBuiltInImages bool, servers Servers) *Service {
+	if servers == nil {
+		panic("harnessconfigs: the cluster's servers are required")
+	}
 	verified := &verifiedBundles{store: store}
 	return &Service{
 		store:                store,
+		servers:              servers,
 		inspector:            defaultImageInspector{verified: verified},
 		verified:             verified,
 		harnesses:            harnesses,

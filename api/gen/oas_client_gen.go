@@ -1115,6 +1115,28 @@ type Invoker interface {
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 	SetSandboxFileMetadata(ctx context.Context, request *SandboxFileMetadataRequest, params SetSandboxFileMetadataParams) (SetSandboxFileMetadataRes, error)
+	// SignInHarnessConfig invokes sign-in-harness-config operation.
+	//
+	// Store a login a person made from a client for one of the harness config's providers, and bind it
+	// to the config at the provider's variable, replacing the config's binding there.
+	// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox
+	// whose credential at that variable comes from this config's binding is given the new credential;
+	// one with a narrower binding of its own there keeps that.
+	// The token URL, client and routes the login is stored with are the provider's as the harness
+	// declares them now; a later bundle refresh never changes where it renews.
+	// Only a person signed in to this server directly may sign in, and only once every server sharing
+	// the database honors sign-ins.
+	//
+	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+	SignInHarnessConfig(ctx context.Context, request *HarnessSignInBody, params SignInHarnessConfigParams) (SignInHarnessConfigRes, error)
+	// SignOutHarnessConfig invokes sign-out-harness-config operation.
+	//
+	// Sign out of one of the harness config's providers: remove the sign-in's secret and its bindings,
+	// and the entries of the config's saved credential files that reference its variable.
+	// The binding the sign-in replaced, and any sign-in it signed out, are not restored.
+	//
+	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+	SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (SignOutHarnessConfigRes, error)
 	// StartSandbox invokes start-sandbox operation.
 	//
 	// Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source
@@ -20571,6 +20593,261 @@ func (c *Client) sendSetSandboxFileMetadata(ctx context.Context, request *Sandbo
 
 	stage = "DecodeResponse"
 	result, err := decodeSetSandboxFileMetadataResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// SignInHarnessConfig invokes sign-in-harness-config operation.
+//
+// Store a login a person made from a client for one of the harness config's providers, and bind it
+// to the config at the provider's variable, replacing the config's binding there.
+// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox
+// whose credential at that variable comes from this config's binding is given the new credential;
+// one with a narrower binding of its own there keeps that.
+// The token URL, client and routes the login is stored with are the provider's as the harness
+// declares them now; a later bundle refresh never changes where it renews.
+// Only a person signed in to this server directly may sign in, and only once every server sharing
+// the database honors sign-ins.
+//
+// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+func (c *Client) SignInHarnessConfig(ctx context.Context, request *HarnessSignInBody, params SignInHarnessConfigParams) (SignInHarnessConfigRes, error) {
+	res, err := c.sendSignInHarnessConfig(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendSignInHarnessConfig(ctx context.Context, request *HarnessSignInBody, params SignInHarnessConfigParams) (res SignInHarnessConfigRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("sign-in-harness-config"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, SignInHarnessConfigOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/harness-configs/"
+	{
+		// Encode "harnessConfigId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "harnessConfigId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.HarnessConfigId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/sign-ins"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeSignInHarnessConfigRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeSignInHarnessConfigResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// SignOutHarnessConfig invokes sign-out-harness-config operation.
+//
+// Sign out of one of the harness config's providers: remove the sign-in's secret and its bindings,
+// and the entries of the config's saved credential files that reference its variable.
+// The binding the sign-in replaced, and any sign-in it signed out, are not restored.
+//
+// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+func (c *Client) SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (SignOutHarnessConfigRes, error) {
+	res, err := c.sendSignOutHarnessConfig(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendSignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (res SignOutHarnessConfigRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("sign-out-harness-config"),
+		semconv.HTTPRequestMethodKey.String("DELETE"),
+		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, SignOutHarnessConfigOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [6]string
+	pathParts[0] = "/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/harness-configs/"
+	{
+		// Encode "harnessConfigId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "harnessConfigId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.HarnessConfigId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/sign-ins/"
+	{
+		// Encode "provider" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "provider",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.Provider))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[5] = encoded
+	}
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "DELETE", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeSignOutHarnessConfigResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

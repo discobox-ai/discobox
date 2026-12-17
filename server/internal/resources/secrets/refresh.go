@@ -298,6 +298,9 @@ func (s *Service) RefreshSecret(ctx context.Context, projectID, secretID string,
 		if err != nil {
 			return apperrors.NotFound(err, "secret not found")
 		}
+		if err := refuseSignIn(sec, "its value"); err != nil {
+			return err
+		}
 		if sec.Type != model.SecretTypeToken {
 			return apperrors.NewStatusError(http.StatusBadRequest, "only a token secret is refreshed with a new value")
 		}

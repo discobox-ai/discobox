@@ -665,6 +665,14 @@ type SetSandboxFileMetadataRes interface {
 	setSandboxFileMetadataRes()
 }
 
+type SignInHarnessConfigRes interface {
+	signInHarnessConfigRes()
+}
+
+type SignOutHarnessConfigRes interface {
+	signOutHarnessConfigRes()
+}
+
 type StartSandboxExecRes interface {
 	startSandboxExecRes()
 }

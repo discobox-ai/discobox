@@ -7654,6 +7654,14 @@ components:
         Secret:
             additionalProperties: false
             properties:
+                signInHarnessConfigId:
+                    description: The harness config this secret is a client sign-in to. Only signing out changes or removes a sign-in.
+                    type: string
+                    readOnly: true
+                signInProvider:
+                    description: The provider of the harness config this secret is a client sign-in to.
+                    type: string
+                    readOnly: true
                 account:
                     description: Display identifier for the account
                     type: string
@@ -8392,6 +8400,59 @@ components:
                 - stream
                 - error
             type: object
+        HarnessSignInBody:
+            additionalProperties: false
+            description: A login a person made from a client for one of the harness config's providers. Exactly one of key and oauth is given. Where the login renews and where it may be sent come from the provider as the harness declares it, never from the request.
+            required: [revision, provider]
+            type: object
+            properties:
+                revision:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                    description: Revision the caller read before signing in. A stale revision, including the one a sign-in already committed against, returns 409; get a fresh login before trying again.
+                provider:
+                    type: string
+                    maxLength: 64
+                    description: ID of a provider in the harness config's providers.
+                key:
+                    type: string
+                    minLength: 1
+                    maxLength: 65536
+                    description: An API key, for a provider whose types include token.
+                oauth:
+                    $ref: '#/components/schemas/HarnessSignInTokens'
+        HarnessSignInTokens:
+            additionalProperties: false
+            description: What a provider's sign-in returned. With a refresh token it is stored as an oauth secret that the server renews; without one, as a token secret that is not renewed.
+            required: [accessToken]
+            type: object
+            properties:
+                accessToken:
+                    type: string
+                    minLength: 1
+                    maxLength: 65536
+                refreshToken:
+                    type: string
+                    maxLength: 65536
+                expiresAt:
+                    type: string
+                    format: date-time
+                    description: When the access token expires, when the provider said.
+                scopes:
+                    type: array
+                    maxItems: 32
+                    items:
+                        type: string
+                        maxLength: 256
+                    description: The scopes the provider granted.
+                claims:
+                    type: object
+                    maxProperties: 16
+                    additionalProperties:
+                        type: string
+                        maxLength: 4096
+                    description: Values the provider's sign-in declares beside the token, by the names it declares, read by the client at sign-in. The one named subscriptionType is recorded as the login's plan.
         UpdateHarnessConfigBody:
             additionalProperties: false
             required: [revision]
@@ -11920,6 +11981,97 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: Reset a harness config to its bundle's defaults
+            tags:
+                - Harness Configs
+    /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins:
+        post:
+            description: |-
+                Store a login a person made from a client for one of the harness config's providers, and bind it to the config at the provider's variable, replacing the config's binding there.
+                Any other sign-in of the same group of alternatives on the config is signed out. Every discobox whose credential at that variable comes from this config's binding is given the new credential; one with a narrower binding of its own there keeps that.
+                The token URL, client and routes the login is stored with are the provider's as the harness declares them now; a later bundle refresh never changes where it renews.
+                Only a person signed in to this server directly may sign in, and only once every server sharing the database honors sign-ins.
+            operationId: sign-in-harness-config
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Harness config ID
+                  in: path
+                  name: harnessConfigId
+                  required: true
+                  schema:
+                    description: Harness config ID
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/HarnessSignInBody'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HarnessConfig'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Sign in to a harness config's provider
+            tags:
+                - Harness Configs
+    /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}:
+        delete:
+            description: |-
+                Sign out of one of the harness config's providers: remove the sign-in's secret and its bindings, and the entries of the config's saved credential files that reference its variable.
+                The binding the sign-in replaced, and any sign-in it signed out, are not restored.
+            operationId: sign-out-harness-config
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Harness config ID
+                  in: path
+                  name: harnessConfigId
+                  required: true
+                  schema:
+                    description: Harness config ID
+                    type: string
+                - description: Provider ID
+                  in: path
+                  name: provider
+                  required: true
+                  schema:
+                    description: Provider ID
+                    type: string
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HarnessConfig'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Sign out of a harness config's provider
             tags:
                 - Harness Configs
     /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image:

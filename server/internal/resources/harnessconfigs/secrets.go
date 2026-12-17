@@ -108,7 +108,19 @@ func (s *Service) syncConfiguredSecretRoutes(ctx context.Context, txStore *store
 	for _, secretID := range config.ConfiguredSecretIDs {
 		configured[strings.TrimSpace(secretID)] = true
 	}
-	if len(configured) == 0 {
+	// A sign-in is narrowed as a saved login is, by its provider's routes
+	// as the bundle declares them now, and never widened; one whose
+	// provider or variable the bundle dropped keeps its routes (ADR
+	// 26-12-15-359 §2).
+	signIns, err := txStore.ListSignIns(ctx, config.ProjectID, config.ID)
+	if err != nil {
+		return err
+	}
+	signedIn := make(map[string]string, len(signIns))
+	for _, signIn := range signIns {
+		signedIn[signIn.ID] = signIn.SignInProvider
+	}
+	if len(configured) == 0 && len(signedIn) == 0 {
 		return nil
 	}
 	declared := declaredRoutesByEnv(config)
@@ -120,8 +132,9 @@ func (s *Service) syncConfiguredSecretRoutes(ctx context.Context, txStore *store
 	// does, so none waits on another in the opposite order.
 	slices.SortStableFunc(bindings, func(a, b model.SecretBinding) int { return strings.Compare(a.SecretID, b.SecretID) })
 	for _, binding := range bindings {
+		providerID, signIn := signedIn[binding.SecretID]
 		// A manually bound secret is a person's policy, never the bundle's to rewrite.
-		if !configured[binding.SecretID] {
+		if !configured[binding.SecretID] && !signIn {
 			continue
 		}
 		// Locked: the routes read are written back with the constraint, and
@@ -135,7 +148,15 @@ func (s *Service) syncConfiguredSecretRoutes(ctx context.Context, txStore *store
 			return err
 		}
 		routes, found := declared[binding.EnvName]
-		if config.SaveBack != nil {
+		if signIn {
+			routes, found = nil, false
+			if provider, ok := configProvider(config, providerID); ok && provider.EnvName == binding.EnvName && provider.ManualRoutes == "" {
+				for _, route := range provider.CredentialRoutes(secret.Type) {
+					routes = append(routes, model.SecretRoute(route))
+				}
+				found = len(routes) > 0
+			}
+		} else if config.SaveBack != nil {
 			for _, provider := range config.SaveBack.Providers {
 				if _, matches := config.SaveBack.Provider(provider.ID, binding.EnvName); matches {
 					if provider.ManualRoutes != "" || len(provider.CredentialRoutes(secret.Type)) > 0 {

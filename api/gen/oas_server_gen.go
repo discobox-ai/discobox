@@ -1096,6 +1096,28 @@ type Handler interface {
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 	SetSandboxFileMetadata(ctx context.Context, req *SandboxFileMetadataRequest, params SetSandboxFileMetadataParams) (SetSandboxFileMetadataRes, error)
+	// SignInHarnessConfig implements sign-in-harness-config operation.
+	//
+	// Store a login a person made from a client for one of the harness config's providers, and bind it
+	// to the config at the provider's variable, replacing the config's binding there.
+	// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox
+	// whose credential at that variable comes from this config's binding is given the new credential;
+	// one with a narrower binding of its own there keeps that.
+	// The token URL, client and routes the login is stored with are the provider's as the harness
+	// declares them now; a later bundle refresh never changes where it renews.
+	// Only a person signed in to this server directly may sign in, and only once every server sharing
+	// the database honors sign-ins.
+	//
+	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+	SignInHarnessConfig(ctx context.Context, req *HarnessSignInBody, params SignInHarnessConfigParams) (SignInHarnessConfigRes, error)
+	// SignOutHarnessConfig implements sign-out-harness-config operation.
+	//
+	// Sign out of one of the harness config's providers: remove the sign-in's secret and its bindings,
+	// and the entries of the config's saved credential files that reference its variable.
+	// The binding the sign-in replaced, and any sign-in it signed out, are not restored.
+	//
+	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+	SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (SignOutHarnessConfigRes, error)
 	// StartSandbox implements start-sandbox operation.
 	//
 	// Start the sandbox. Conflicts if it is archived, or if it is still owed its client's source

@@ -37,8 +37,13 @@ func newBindingService(t *testing.T) (*harnessconfigs.Service, *store.Store, str
 	if err := st.CreateHarnessConfig(ctx, config); err != nil {
 		t.Fatalf("create harness config: %v", err)
 	}
-	return harnessconfigs.NewService(st, harnessdefs.References{}, false), st, config.ID
+	return harnessconfigs.NewService(st, harnessdefs.References{}, false, aloneServers{}), st, config.ID
 }
+
+// aloneServers is a server with no other sharing its database.
+type aloneServers struct{}
+
+func (aloneServers) MembersBelow(context.Context, int) ([]string, error) { return nil, nil }
 
 func conflict(t *testing.T, err error) {
 	t.Helper()
