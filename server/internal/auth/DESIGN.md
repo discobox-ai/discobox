@@ -372,7 +372,7 @@ whether they created the sandbox named. Services decide what the body says:
 | --- | --- |
 | `resources/sandboxes` | setting secrets, bindings, discobox API access, egress, or passthrough; an import drops bindings with a warning |
 | `services` redaction | environment values, the prompt, the agent's report, and credentials in a source URL, except on the person's own sandbox |
-| `services` redaction, below `project_member` | harness file contents and environment values |
+| `services` redaction, below `project_member` | harness file contents and environment values, and the text of a discobox's failures (a fixed message in its place, on the API and the event stream) |
 | `services` redaction | gateway header values |
 | `rexproject` | sandboxes the person did not create |
 | sandbox Git proxy and source cache keys | a source cache shared with other creators |

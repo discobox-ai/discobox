@@ -74,3 +74,44 @@ func TestAViewerReadsNoHarnessEnvironmentValues(t *testing.T) {
 		t.Error("the stored config was changed")
 	}
 }
+
+// Below project_member a discobox's failure text is replaced by a fixed
+// message, the one that reads as a failure still; a member and above read the
+// text, and a discobox that has not failed reads as it did.
+func TestAViewerReadsAFixedFailureMessage(t *testing.T) {
+	failed := func() serverapi.Sandbox {
+		var sandbox serverapi.Sandbox
+		sandbox.Runtime.ErrorMessage = serverapi.NewOptString("apply: stderr with a token")
+		sandbox.Runtime.DeleteError = serverapi.NewOptString("remove: stderr with a path")
+		sandbox.Runtime.AutomaticRepair = serverapi.NewOptSandboxAutomaticRepair(serverapi.SandboxAutomaticRepair{Trigger: "ssh", Failure: serverapi.NewOptString("start: stderr with a key")})
+		return sandbox
+	}
+	for role, hidden := range map[string]bool{model.ProjectRoleView: true, model.ProjectRoleMember: false, model.ProjectRoleAdmin: false} {
+		ctx := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: role})
+		sandbox := failed()
+		redactSandbox(ctx, model.PersonUserPrefix+"a:b", &sandbox)
+		wantError, wantDelete := "apply: stderr with a token", "remove: stderr with a path"
+		if hidden {
+			wantError, wantDelete = FailureTextWithheld, FailureTextWithheld
+		}
+		if got := sandbox.Runtime.ErrorMessage.Or(""); got != wantError {
+			t.Errorf("%s: errorMessage = %q, want %q", role, got, wantError)
+		}
+		wantRepair := "start: stderr with a key"
+		if hidden {
+			wantRepair = FailureTextWithheld
+		}
+		if got := sandbox.Runtime.AutomaticRepair.Value.Failure.Or(""); got != wantRepair || sandbox.Runtime.AutomaticRepair.Value.Trigger != "ssh" {
+			t.Errorf("%s: automaticRepair = %+v, want failure %q", role, sandbox.Runtime.AutomaticRepair.Value, wantRepair)
+		}
+		if got := sandbox.Runtime.DeleteError.Or(""); got != wantDelete {
+			t.Errorf("%s: deleteError = %q, want %q", role, got, wantDelete)
+		}
+	}
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: model.ProjectRoleView})
+	var healthy serverapi.Sandbox
+	redactSandbox(ctx, model.PersonUserPrefix+"a:other", &healthy)
+	if healthy.Runtime.ErrorMessage.IsSet() || healthy.Runtime.DeleteError.IsSet() {
+		t.Errorf("a discobox with no failure read a message: %+v", healthy.Runtime)
+	}
+}

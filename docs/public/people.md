@@ -227,7 +227,7 @@ A project always keeps at least one `project_admin`. The operator counts as
 
 | Role | What it allows |
 | --- | --- |
-| `project_view` | Read the project. No secret values, discobox output, environment values, harness file contents, recorded traffic, or source. |
+| `project_view` | Read the project. No secret values, discobox output, why a discobox failed, environment values, harness file contents, recorded traffic, or source. |
 | `project_member` | Also create discoboxes, and do anything in their own: terminals, files, ports, and source. |
 | `project_admin` | Also everything else: settings, pools, secrets, harnesses, members, and everyone's discoboxes. |
 

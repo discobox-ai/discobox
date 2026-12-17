@@ -15,13 +15,48 @@ import (
 // What a project role may not read is taken out of an answer as it is made
 // (ADR 26-12-14-049 §2). Everyone who is not held to a role reads all of it.
 
+// FailureTextWithheld is what a project_view person reads in place of the text
+// of a discobox's failure. That text is a pool's or a provider's, and can be
+// the guest's own stderr from applying its provisioning.
+const FailureTextWithheld = "The discobox failed. A project member can read why."
+
+// FailureTextFor is text, the words of a discobox's failure, as the caller may
+// read it: below project_member, FailureTextWithheld in its place. Text that
+// is empty stays empty, so a discobox that has not failed still reads as such.
+func FailureTextFor(ctx context.Context, text string) string {
+	if text == "" {
+		return ""
+	}
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Lacks(model.ProjectRoleMember) {
+		return FailureTextWithheld
+	}
+	return text
+}
+
 // redactSandbox takes out of sb what only its creator and a project's admins
 // read: the values of its environment variables, its prompt, and what its
 // agent reported, which carries the state of its source. A variable keeps its
-// name. creator is the sandbox's.
+// name. creator is the sandbox's. Below project_member it also replaces the
+// text of its failures: its error, its delete error, and the failure an
+// automatic repair answers (FailureTextFor).
 func redactSandbox(ctx context.Context, creator string, sb *serverapi.Sandbox) {
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if !ok || principal.MayReadPrivate(creator) {
+	if !ok {
+		return
+	}
+	if message, set := sb.Runtime.ErrorMessage.Get(); set {
+		sb.Runtime.ErrorMessage = serverapi.NewOptString(FailureTextFor(ctx, message))
+	}
+	if message, set := sb.Runtime.DeleteError.Get(); set {
+		sb.Runtime.DeleteError = serverapi.NewOptString(FailureTextFor(ctx, message))
+	}
+	if repair, set := sb.Runtime.AutomaticRepair.Get(); set {
+		if failure, set := repair.Failure.Get(); set {
+			repair.Failure = serverapi.NewOptString(FailureTextFor(ctx, failure))
+			sb.Runtime.AutomaticRepair = serverapi.NewOptSandboxAutomaticRepair(repair)
+		}
+	}
+	if principal.MayReadPrivate(creator) {
 		return
 	}
 	if env, set := sb.Config.Env.Get(); set {
