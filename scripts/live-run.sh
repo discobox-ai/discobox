@@ -688,12 +688,13 @@ fi
 
 # The prompt asks for something its own text does not hold, so finding the
 # answer on the screen shows the harness reached its model. It is a sum of
-# two four-digit numbers, which a model gets right: the nonce written
-# backwards, asked before, came back with a character or two wrong (archil,
-# Dec 17, 2026). The sum is larger than either number, so it is no part of
-# the prompt.
-addend1=$((1000 + 16#${nonce:0:4} % 9000))
-addend2=$((1000 + 16#${nonce:4:4} % 9000))
+# two six-digit numbers, which a model gets right: the nonce written
+# backwards, asked before, came back wrong (archil, Dec 17, 2026). The sum
+# is larger than either number, so it is no part of the prompt, and at six
+# or seven digits, matched as a whole word, it is unlikely to be any other
+# number on a harness's screen.
+addend1=$((100000 + 16#${nonce:0:6} % 900000))
+addend2=$((100000 + 16#${nonce:6:6} % 900000))
 want=$((addend1 + addend2))
 prompt="Reply with the sum of $addend1 and $addend2, in digits, and nothing else. Do not run any tool."
 # run_on POOL sets run_args to start a discobox on POOL running the harness:
@@ -734,7 +735,7 @@ ask_harness() {
 	case $out in
 	*blocked*) fail "$step" "blocked instead of answering: $out" ;;
 	*)
-		if printf '%s' "$screen" | grep -qF "$want"; then
+		if printf '%s' "$screen" | grep -qwF "$want"; then
 			harness_answered=yes
 			pass "$step" "answered $want"
 		else
