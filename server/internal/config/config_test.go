@@ -65,8 +65,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.OTelMetricsEnabled {
 		t.Fatalf("OTelMetricsEnabled = true, want false")
 	}
-	if cfg.OTelMetricExportInterval != time.Second {
-		t.Fatalf("OTelMetricExportInterval = %s, want 1s", cfg.OTelMetricExportInterval)
+	if cfg.OTelMetricExportInterval != time.Minute {
+		t.Fatalf("OTelMetricExportInterval = %s, want 60s, the OpenTelemetry default", cfg.OTelMetricExportInterval)
 	}
 }
 

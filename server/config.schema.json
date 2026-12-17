@@ -588,7 +588,7 @@
       ]
     },
     "otelMetricExportInterval": {
-      "default": "1s",
+      "default": "60s",
       "description": "How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it.",
       "pattern": "^\\d+(\\.\\d+)?(ns|us|ms|s|m|h)([0-9.]+(ns|us|ms|s|m|h))*$",
       "type": "string"

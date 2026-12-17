@@ -238,7 +238,7 @@ type Config struct {
 	// OTEL_METRIC_EXPORT_INTERVAL as a number of milliseconds, not a Go
 	// duration, and that spelling is not ours to change. The file spells it as
 	// a duration like every other interval here.
-	OTelMetricExportInterval time.Duration `yaml:"otelMetricExportInterval" default:"1s" doc:"How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it."`
+	OTelMetricExportInterval time.Duration `yaml:"otelMetricExportInterval" default:"60s" doc:"How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it."`
 
 	// Projects is what the server keeps on its projects, by handle: default
 	// or a project ID (ADR 26-10-17-271). No environment variable can spell

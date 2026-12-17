@@ -517,7 +517,7 @@
 # How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL
 # environment variable sets this too, in milliseconds, as the
 # OpenTelemetry specification defines it.
-#otelMetricExportInterval: 1s
+#otelMetricExportInterval: 60s
 
 # What the server keeps on its projects, keyed by default (the default
 # user's default project) or a project ID. A project that does not exist
