@@ -62,11 +62,15 @@
   role must check its exact ID and recorded creator. A prefix can resolve to a
   different row on a replica. Never admit workloads to operator
   trust-management routes or to routes for secrets and delegation.
-- Every role, `project_view` included, reads a discobox's `errorMessage`, and
-  the event stream's `powerOperation.message`, unredacted. Keep environment
-  values, credentials in URLs, and new command output out of pool and provider
-  error text, or redact it for whoever may not read the value (`redactSandbox`
-  for a discobox's, `HarnessConfigFor` for a harness's).
+- `project_view` reads no discobox failure text: `errorMessage`, `deleteError`,
+  `automaticRepair.failure`, and the event stream's `errorMessage` and `powerOperation.message` carry
+  `services.FailureTextWithheld` in its place (`FailureTextFor`, `eventData`),
+  because pool and provider errors can hold a guest's stderr. `project_member`
+  and above read the text. Any new field or stream that carries a failure's
+  text goes through `FailureTextFor`. Keep environment values, credentials in
+  URLs, and new command output out of that text anyway, or redact it for
+  whoever may not read the value (`redactSandbox` for a discobox's,
+  `HarnessConfigFor` for a harness's).
 - A person's `Principal.Expires` is their token's expiry, and `HoldPersonRequests`
   ends what they hold open then. Authentication builds no principal without it:
   without it an attach, events stream, tunnel, or port connection outlives the

@@ -325,3 +325,52 @@ func TestSandboxEventStreamWithholdsRefusalsFromASandbox(t *testing.T) {
 		}
 	}
 }
+
+// A project_view person's stream carries a failure's place and not its text,
+// which can be a guest's stderr; project_member and above read it as stored.
+func TestSandboxEventStreamWithholdsFailureTextFromAViewer(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := newBindingFixture(t)
+	const stored = `{"sandboxId":"sandbox-a","state":"error","errorMessage":"apply: token=hunter2","powerOperation":{"kind":"start","outcome":"stalled","message":"stderr: hunter2"}}`
+	read := func(role string) (message, operation string) {
+		t.Helper()
+		person := auth.Principal{Type: auth.PrincipalTypePerson, UserID: model.PersonUserPrefix + "a:b", ProjectRole: role}
+		stream, err := svc.OpenSandboxEvents(auth.WithPrincipal(ctx, person), "project-1", nil)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		var data struct {
+			SandboxID      string `json:"sandboxId"`
+			ErrorMessage   string `json:"errorMessage"`
+			PowerOperation struct {
+				Kind    string `json:"kind"`
+				Message string `json:"message"`
+			} `json:"powerOperation"`
+		}
+		if err := json.Unmarshal(stream.(*sandboxEventStream).eventData(model.RawJSON(stored)), &data); err != nil {
+			t.Fatal(err)
+		}
+		if data.SandboxID != "sandbox-a" || data.PowerOperation.Kind != "start" {
+			t.Fatalf("%s: event = %+v, want the rest as stored", role, data)
+		}
+		return data.ErrorMessage, data.PowerOperation.Message
+	}
+	message, operation := read(model.ProjectRoleView)
+	if message != services.FailureTextWithheld || operation != services.FailureTextWithheld {
+		t.Errorf("a viewer read %q and %q, want %q", message, operation, services.FailureTextWithheld)
+	}
+	// A sandbox a viewer created reads no more than they do.
+	box := auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sandbox-x", ProjectID: "project-1", UserID: model.PersonUserPrefix + "a:b", ProjectRole: model.ProjectRoleView}
+	boxStream, err := svc.OpenSandboxEvents(auth.WithPrincipal(ctx, box), "project-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !boxStream.(*sandboxEventStream).withholdFailures {
+		t.Error("a sandbox a viewer created reads failure text")
+	}
+	for _, role := range []string{model.ProjectRoleMember, model.ProjectRoleAdmin} {
+		if message, operation := read(role); message != "apply: token=hunter2" || operation != "stderr: hunter2" {
+			t.Errorf("%s read %q and %q, want the text as stored", role, message, operation)
+		}
+	}
+}

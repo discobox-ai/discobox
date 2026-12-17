@@ -37,6 +37,10 @@ type sandboxEventStream struct {
 	// withholdRejections is set on sandbox and workload streams: a refusal names a
 	// secret and a host, and is a person's to fix (ADR 26-12-02-358 §3).
 	withholdRejections bool
+	// withholdFailures is set on a stream read by a project_view person: the
+	// text of a failure is a pool's or a provider's, and can be a guest's
+	// stderr, so they read services.FailureTextWithheld in its place.
+	withholdFailures bool
 }
 
 // OpenSandboxEvents starts a stream of a project's sandbox events after
@@ -46,9 +50,11 @@ func (s *Service) OpenSandboxEvents(ctx context.Context, projectID string, lastE
 		return nil, apperrors.NotFound(err, "project not found")
 	}
 	stream := &sandboxEventStream{store: s.store, projectID: projectID}
-	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload {
-		stream.withholdRejections = true
-	}
+	principal, ok := auth.PrincipalFromContext(ctx)
+	stream.withholdRejections = !ok || principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload
+	// Independent of the above: a sandbox a project_view person created is held
+	// to that role too.
+	stream.withholdFailures = ok && principal.Lacks(model.ProjectRoleMember)
 	if lastEventID == nil {
 		stream.replay = true
 		return stream, nil
@@ -141,24 +147,59 @@ func (st *sandboxEventStream) streamEvent(event model.SandboxEvent) services.San
 	return services.SandboxStreamEvent{ID: &seq, Type: event.Type, Data: st.eventData(event.Data)}
 }
 
-// eventData is an event's data as this stream's reader may see it. The field
-// is removed from the JSON as stored, so whatever else the event carries is
-// sent as it was written; data this server cannot read at all is not sent to
-// a reader rejections are withheld from.
+// eventData is an event's data as this stream's reader may see it. A field is
+// removed or replaced in the JSON as stored, so whatever else the event carries
+// is sent as it was written; data this server cannot read at all is not sent
+// to a reader something is withheld from.
 func (st *sandboxEventStream) eventData(stored model.RawJSON) json.RawMessage {
-	if !st.withholdRejections || !bytes.Contains(stored, []byte(`"rejections"`)) {
+	hidesRejections := st.withholdRejections && bytes.Contains(stored, []byte(`"rejections"`))
+	hidesFailures := st.withholdFailures && (bytes.Contains(stored, []byte(`"errorMessage"`)) || bytes.Contains(stored, []byte(`"powerOperation"`)))
+	if !hidesRejections && !hidesFailures {
 		return json.RawMessage(stored)
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(stored, &fields) != nil {
 		return json.RawMessage(`{}`)
 	}
-	delete(fields, "rejections")
+	if hidesRejections {
+		delete(fields, "rejections")
+	}
+	if hidesFailures && !withholdFailureText(fields) {
+		return json.RawMessage(`{}`)
+	}
 	withheld, err := json.Marshal(fields)
 	if err != nil {
 		return json.RawMessage(`{}`)
 	}
 	return withheld
+}
+
+// withholdFailureText puts services.FailureTextWithheld in the place of the
+// error message and the power operation's message in fields, where they are
+// set. It reports false when what it found cannot be read.
+func withholdFailureText(fields map[string]json.RawMessage) bool {
+	fixed, err := json.Marshal(services.FailureTextWithheld)
+	if err != nil {
+		return false
+	}
+	if _, set := fields["errorMessage"]; set {
+		fields["errorMessage"] = fixed
+	}
+	raw, set := fields["powerOperation"]
+	if !set {
+		return true
+	}
+	var operation map[string]json.RawMessage
+	if json.Unmarshal(raw, &operation) != nil {
+		return false
+	}
+	if _, set := operation["message"]; set {
+		operation["message"] = fixed
+	}
+	if fields["powerOperation"], err = json.Marshal(operation); err != nil {
+		return false
+	}
+	return true
 }
 
 // SandboxEventPruneResourceType is the reconcile resource that applies the
