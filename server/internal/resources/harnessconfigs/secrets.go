@@ -36,7 +36,8 @@ func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, t
 		EnvName:    envName,
 		CreatedBy:  actor,
 	}
-	if secret.MaxBindingTTL > 0 {
+	// A sign-in's binding never lapses: only signing out ends it.
+	if secret.MaxBindingTTL > 0 && !secret.SignIn() {
 		expires := time.Now().UTC().Add(time.Duration(secret.MaxBindingTTL) * time.Second)
 		binding.ExpiresAt = &expires
 	}

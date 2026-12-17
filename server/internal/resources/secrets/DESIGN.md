@@ -929,13 +929,16 @@ A secret marked as a harness sign-in (`Secret.SignInHarnessConfigID`,
 `SignInProvider`; ADR 26-12-15-359 §2) is written and removed only by the
 harness config's sign-in routes (see
 [harness configs](../harnessconfigs/DESIGN.md#sign-ins-from-a-client)). Here,
-`UpdateSecret` refuses to change its value, routes or `allowRaw`,
-`RefreshSecret` its value, and `DeleteSecret` to remove it; the binding that
-delivers it on its config is refused to `UpdateSecretBinding` and
-`DeleteSecretBinding`. Each answers 409, naming the config and provider. Its
-name, format, limit and account are a person's to edit, and so is any other
-binding of it: only the destination of its refresh token, and the config's
-use of it, are held.
+`UpdateSecret` refuses to change its value, routes, `allowRaw`, binding
+limit, lifetime, refresh command or value expiry (a limit would lapse its config binding,
+and a lifetime, command or expiry asks for a value only signing in gives),
+`RefreshSecret` its value, and `DeleteSecret` to remove it. A binding of it
+on its own config is refused to `CreateSecretBinding`, `UpdateSecretBinding`
+and `DeleteSecretBinding`: signing in makes its one binding there, at the
+provider's variable. Each answers 409, naming the config and provider. Its
+name, format and account are a person's to edit, and so is any binding of it
+elsewhere: only the destination of its refresh token, its lifetime, and the
+config's use of it, are held.
 
 ## A retired exchange secret
 

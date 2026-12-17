@@ -475,7 +475,7 @@ func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c ha
 		if err != nil {
 			return err
 		}
-		for _, env := range signInVariables(cfg, bindings, signIns) {
+		for _, env := range signedInVariables(cfg, bindings, signIns) {
 			for _, credential := range c.Credentials {
 				if !credential.Keep && cfg.SignInCovers(env, credential.EnvName) {
 					return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(

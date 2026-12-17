@@ -12,8 +12,8 @@ import (
 
 // A sign-in made from a client changes only by signing in again or signing
 // out (ADR 26-12-15-359 §2): the secret and binding APIs refuse to change
-// its value, routes or raw opt-in, to delete it, or to touch the binding that
-// delivers it on its config. What else a person does with it is theirs.
+// its value, routes, raw opt-in, binding limit, lifetime, refresh command or value expiry, to delete it, or
+// to make, change or remove a binding of it on its config. What else a person does with it is theirs.
 func TestASignInChangesOnlyBySigningInOrOut(t *testing.T) {
 	ctx := testPrincipalContext()
 	svc, st := newTestServiceWithStore(t)
@@ -43,6 +43,11 @@ func TestASignInChangesOnlyBySigningInOrOut(t *testing.T) {
 		"its value":  {Value: apigen.NewOptSecretValue(apigen.SecretValue{Token: apigen.NewOptString("other")})},
 		"its routes": {Routes: apigen.NewOptNilSecretRouteInputArray([]apigen.SecretRouteInput{{Hosts: []string{"evil.example.com"}}})},
 		"raw":        {AllowRaw: apigen.NewOptBool(true)},
+		// Each would end or stall it: a limit lapses its config binding,
+		// a lifetime or a command asks for a value only signing in gives.
+		"a binding limit":   {MaxBindingTTLSeconds: apigen.NewOptInt64(60)},
+		"a lifetime":        {TtlSeconds: apigen.NewOptInt64(60)},
+		"a refresh command": {RefreshCommand: apigen.NewOptNilStringArray([]string{"login"})},
 	} {
 		if _, err := svc.UpdateSecret(ctx, "project-1", signIn.ID, body); !isStatus(err, http.StatusConflict) {
 			t.Fatalf("editing %s: err = %v, want 409", name, err)
@@ -59,6 +64,13 @@ func TestASignInChangesOnlyBySigningInOrOut(t *testing.T) {
 	}
 	if _, err := svc.DeleteSecretBinding(ctx, "project-1", onConfig.ID); !isStatus(err, http.StatusConflict) {
 		t.Fatalf("removing its config binding: err = %v, want 409", err)
+	}
+	// A second binding on its config would deliver it at a variable
+	// save-back does not know it covers.
+	if _, err := svc.CreateSecretBinding(ctx, "project-1", services.CreateSecretBindingBody{
+		Secret: signIn.ID, TargetKind: apigen.CreateSecretBindingBodyTargetKindHarnessConfig, Target: apigen.NewOptString(cfg.ID), EnvVar: apigen.NewOptString("ACME_OTHER_TOKEN"),
+	}); !isStatus(err, http.StatusConflict) {
+		t.Fatalf("binding it on its config at another variable: err = %v, want 409", err)
 	}
 
 	renamed, err := svc.UpdateSecret(ctx, "project-1", signIn.ID, services.UpdateSecretBody{Name: apigen.NewOptString("acme-login")})

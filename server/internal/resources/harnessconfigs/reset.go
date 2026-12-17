@@ -58,7 +58,7 @@ func (s *Service) ResetHarnessConfig(ctx context.Context, projectID, configID st
 			return err
 		}
 		for i := range signIns {
-			if err := s.signOutTx(ctx, tx, db, config, &signIns[i], ""); err != nil {
+			if err := s.signOutTx(ctx, tx, db, config, &signIns[i], nil); err != nil {
 				return err
 			}
 		}

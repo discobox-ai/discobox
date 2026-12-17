@@ -298,8 +298,11 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 		if err != nil {
 			return apperrors.NotFound(err, "secret not found")
 		}
-		if input.Value.IsSet() || input.Routes.IsSet() || input.AllowRaw.IsSet() {
-			if err := refuseSignIn(sec, "its value, routes or raw opt-in"); err != nil {
+		// A binding limit, a lifetime or a refresh command would end or
+		// stall a sign-in that only signing in again or out may change.
+		if input.Value.IsSet() || input.Routes.IsSet() || input.AllowRaw.IsSet() ||
+			input.MaxBindingTTLSeconds.IsSet() || input.TtlSeconds.IsSet() || input.RefreshCommand.IsSet() || input.ValueExpiresAt.IsSet() {
+			if err := refuseSignIn(sec, "its value, routes, raw opt-in, binding limit, lifetime, refresh command or value expiry"); err != nil {
 				return err
 			}
 		}
@@ -437,16 +440,18 @@ func refuseSignIn(sec *model.Secret, what string) error {
 		sec.Name, sec.SignInProvider, sec.SignInHarnessConfigID, what))
 }
 
-// refuseSignInBinding refuses a change to the binding that delivers a
-// sign-in on its own config: signing out removes it, and signing in again
-// replaces it.
+// refuseSignInBinding refuses a binding of a sign-in on its own config made,
+// changed or removed by anything but signing in or out: signing in makes its
+// one binding there, at the provider's variable, and signing out removes it.
+// A second binding there would deliver it at a variable save-back does not
+// know it covers.
 func refuseSignInBinding(binding *model.SecretBinding, sec *model.Secret) error {
 	if !sec.SignIn() || binding.TargetKind != model.SecretBindingTargetHarnessConfig || binding.TargetID != sec.SignInHarnessConfigID {
 		return nil
 	}
 	return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
-		"binding %s delivers the %s sign-in of harness config %s: sign in again or sign out of it there to change it",
-		binding.ID, sec.SignInProvider, sec.SignInHarnessConfigID))
+		"secret %s is the %s sign-in of harness config %s, bound there only by signing in: sign in again or sign out of it there instead",
+		sec.Name, sec.SignInProvider, sec.SignInHarnessConfigID))
 }
 
 // refuseStrandingBindingsTx refuses a person's edit of a secret's routes

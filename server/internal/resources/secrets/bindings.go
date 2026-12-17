@@ -127,6 +127,9 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 	if err := checkBindingShape(binding); err != nil {
 		return nil, err
 	}
+	if err := refuseSignInBinding(binding, secret); err != nil {
+		return nil, err
+	}
 	replaces, rebinding := input.Replaces.Get()
 	if rebinding && (kind != model.SecretBindingTargetSandbox || !use) {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest,
