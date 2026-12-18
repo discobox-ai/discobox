@@ -289,6 +289,22 @@ func (r *sandboxCore) recordRuntimeConfig(sandboxID string, change func(*sandbox
 	return err
 }
 
+// noteHealth records what an answer to the /healthz probe says the agent
+// takes. An agent never heard from counts as older (ADR 26-12-15-359 §5). A
+// probe that got no answer, from an agent too busy to give one, leaves what
+// its status last said: forgetting it would take the sign-in out of a
+// running box until its next status.
+func (r *sandboxCore) noteHealth(sandboxID string, health agentlayer.Health, err error) {
+	if err != nil {
+		return
+	}
+	r.signInsTaken.Store(sandboxID, health.SignIns)
+	if health.SignIns {
+		// An agent that takes sign-ins takes the metadata they ride in.
+		r.secretMetadataTaken.Store(sandboxID, true)
+	}
+}
+
 // deliverRuntimeConfig settles the sandbox's document, change applied, and
 // delivers it to the sandbox agent. A container from before the bootstrap named
 // the pool's key is left as it is (sandboxLabelRuntimeConfig).
@@ -302,7 +318,6 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 	//
 	// The same answer says whether the agent takes sign-ins: a box's first
 	// harness launch has to see them, and this is before its first status.
-	// One that does not answer counts as older (ADR 26-12-15-359 §5).
 	metadata, err := r.readSecretMetadata(sandboxID)
 	if err != nil {
 		return err
@@ -315,11 +330,7 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 			health, err = sandboxAgentHealth(probe, dial)
 		}
 		cancel()
-		r.signInsTaken.Store(sandboxID, err == nil && health.SignIns)
-		if err == nil && health.SignIns {
-			// An agent that takes sign-ins takes the metadata they ride in.
-			r.secretMetadataTaken.Store(sandboxID, true)
-		}
+		r.noteHealth(sandboxID, health, err)
 		if err == nil && health.ManagedSkills && r.getRuntimeIntent != nil {
 			snapshot, err = r.refreshRuntimeIntent(ctx, sandboxID, false)
 		}

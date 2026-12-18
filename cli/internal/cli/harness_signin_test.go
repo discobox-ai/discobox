@@ -2,13 +2,16 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 )
 
@@ -166,5 +169,26 @@ func TestDeclaredSignInKeepsEveryField(t *testing.T) {
 	}
 	if c := s.Claims["accountId"]; c.Source != "jwt" || c.Field != "id_token" {
 		t.Fatalf("jwt claim = %+v", c)
+	}
+}
+
+// escapingUI fails its confirmation with what a provider might have said.
+type escapingUI struct{}
+
+func (escapingUI) Confirm(context.Context, string) (bool, error) {
+	return false, errors.New("refused: \x1b]52;c;cGF5bG9hZA==\x07")
+}
+func (escapingUI) Show(string)                                 {}
+func (escapingUI) Ask(context.Context, string) (string, error) { return "", nil }
+func (escapingUI) Open(string)                                 {}
+
+func TestSignInErrorsAreEscaped(t *testing.T) {
+	// A test declaration's token URL, not a credential.
+	//nolint:gosec // G101 reads TokenUrl as a credential.
+	declared := apimodel.HarnessSignIn{Account: "Acme", ClientId: "c", TokenUrl: "https://token.example.com/t", Encoding: apiclientgen.HarnessSignInEncodingForm,
+		Flow: apimodel.HarnessSignInFlow{Kind: apiclientgen.HarnessSignInFlowKindDeviceCode, DeviceAuthorizationUrl: apiclientgen.NewOptString("https://auth.example.com/d")}}
+	_, err := runSignIn(t.Context(), declared, escapingUI{})
+	if err == nil || strings.ContainsRune(err.Error(), 0x1b) || !strings.Contains(err.Error(), `\x1b]52`) {
+		t.Fatalf("err = %q, want the escape written out", err)
 	}
 }

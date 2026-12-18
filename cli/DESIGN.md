@@ -18,7 +18,7 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/origin` | Resolves the client host a sandbox is created from, and a directory's project root (its repository root). Host identity itself is shared, in the root module's `internal/hostid`. |
 | `internal/gitunborn` | A repository with no commits: whether HEAD is unborn. Used by create (ADR 0083). |
 | `internal/tui` | The `discobox console` window: Bubble Tea presentation and interaction state, expressed against its own `DataSource` interface. See [`internal/tui/DESIGN.md`](internal/tui/DESIGN.md). |
-| `internal/signin` | The provider logins a harness bundle declares, run in this process for `admin harness login` and the console (ADR 26-12-15-359 §2): `pkce-paste`, `device-code` and `codex-device-code`, with every URL, client and scope from the declaration and nothing per provider. `Run` shows the account and every host it reaches, and asks before it opens a page or sends a request; a verification page on a new host is asked about again. Its HTTP client follows no redirect, takes no proxy from the environment and refuses at dial time an address that is not public. The CLI keeps no list of approved hosts: the person's confirmation is the approval. |
+| `internal/signin` | The provider logins a harness bundle declares, run in this process for `admin harness login` and the console (ADR 26-12-15-359 §2): `pkce-paste`, `device-code` and `codex-device-code`, with every URL, client and scope from the declaration and nothing per provider. `Run` shows the account and every host it reaches, and asks before it opens a page or sends a request; a verification page on a new host is asked about again. Its HTTP client follows no redirect, takes no proxy from the environment and refuses at dial time an address that is not public (`pkg/publicaddr`). The CLI keeps no list of approved hosts: the person's confirmation is the approval. |
 | `internal/portforward` | Frontend-independent dynamic port forwarding: local TCP listeners and UDP sockets kept in sync with a remote's announced ports, over a caller-supplied dialer. |
 | `internal/lifetime` | How long a binding lasts, said the way people say it: the presets an approval offers, the words every length-of-time flag parses (`Flag`: `--for`, `--ttl`, `--max-binding-ttl`, `--expires-in`, and `--since` counting back), and how one is read back, with the time a live one has left (`Left`: to the second in its last minute, so it never rounds to the zero that reads as forever). Owned here because the window's picker and the flags have to mean the same thing by "1 week", and `secret bind`, `secret bound` and the window the same thing by "20 seconds left". Zero is forever. |
 | `internal/apiroute` | A secret route between the API's shape and `secretroute.Route`, the one reading of a route (ADR 26-10-27-880 §4). The CLI and the console parse, print and edit routes as `secretroute.Route`; this is the one place the two shapes meet, so a field added to a route is carried in one place. |
@@ -3832,7 +3832,8 @@ variable, to give on, or both; existing is the whole of the permission
   one holding only it is deleted with the handed-on bindings, which are named.
   A plain unbind of a binding that is only given on says to use `--delegate`.
   `secret bound [DISCOBOX]` is the server's resolved view (`bound-secrets`):
-  per variable, the narrowest binding, where it comes from by harness slug or
+  per variable, the narrowest binding, or a harness config's sign-in where
+  one applies, where it comes from by harness slug or
   discobox name, and every route list a request carrying it is held to,
   narrowest first. None of them print an ID, and a variable or route a
   discobox wrote is escaped.
@@ -4076,7 +4077,8 @@ is a server only half the CLI can reach.
 ## Harnesses
 
 There is no configure step (ADR 26-11-02-152): every registered harness runs,
-and a harness is signed in and set up inside a discobox. What a box changes —
+and a harness is signed in and set up inside a discobox, or signed in from
+here (see below). What a box changes —
 settings, a login — is captured by its agent as a candidate, reviewed with
 `admin harness changes`, and saved with `admin harness save` (or discarded),
 which makes it the default for every discobox on that harness config. Save
@@ -4095,7 +4097,19 @@ files and the logins saves created — returning the config to its bundle's
 defaults. A person's own files (overrides) are kept unless `--include-overrides`
 is given (ADR 26-11-04-711 §1). The project default is left alone: a reset
 harness still runs. `admin harness changes` marks a change at a path a person
-overrode as shadowed: a save keeps it beneath the override (§2).
+overrode as shadowed: a save keeps it beneath the override (§2). A reset also
+signs out of every provider signed in to from a client.
+
+`admin harness login HARNESS [PROVIDER]` (`internal/cli/harness_signin.go`)
+signs in to a provider the config's bundle declares, without a box (ADR
+26-12-15-359 §2). It runs the declared flow with `internal/signin`, or asks
+for an API key with `--key` or `--key-stdin`, and sends the result to the config's sign-in
+route; the server stores it and binds it at the provider's variable, where
+it wins over every other binding. `admin harness logout HARNESS PROVIDER`
+removes it and the saved credential entries at its variable. A provider with `manualRoutes` has no fixed destination and is
+refused: it is bound a secret with routes of the person's own.
+`admin harness update --env` sets the person's own environment on the
+config, by the same rules as the console's environment editor.
 
 `discobox configure` (alias `config`) is the console opened on its harnesses
 screen — `tui.WithHarnesses()`, reachable in the window itself on `F3` — and
@@ -4106,9 +4120,13 @@ one set of keys is what the window already provides.
 The window's half of the data seam lives in `internal/cli/tui_harnesses.go`:
 `Harnesses`/`HarnessSecrets` map harness configs (plus the project's default
 pointer and the harness config's secret bindings) onto `tui.Harness`,
-`DoHarness` runs reset and set-default, and `EditHarnessFile` is the one that
-needs the real terminal (handed over with `tea.Exec`) and reuses
-`editHarnessFile` unchanged. The listing row carries the box's reported
+`DoHarness` runs reset and set-default. `Harnesses` reads which providers each
+config is signed in to (`harnessSignIns`) for the login picker. Three need the
+real terminal, handed over with `tea.Exec`: `EditHarnessFile` reuses
+`editHarnessFile`, with `create` for a new file of the person's own;
+`EditHarnessEnv` edits the environment as `NAME=VALUE` lines; and
+`SignInHarness` runs `admin harness login`'s flow on the plain terminal.
+`SignOutHarness` needs none. The listing row carries the box's reported
 `harnessConfigCandidate` (`Sandbox.HarnessConfigCandidate`), which is the
 harness-changes band's occurrence.
 

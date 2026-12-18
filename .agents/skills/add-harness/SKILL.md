@@ -149,8 +149,11 @@ Write these down before writing scripts; most become ADR sections.
 Built-in harness builds use the repository-root context (`docker build -f
 harness/<id>/Dockerfile .`), so COPY sources include `harness/<id>/`. A harness
 using the shared JavaScript exporter also copies `harness/capture/runtime.cjs`,
-`settings.cjs`, and `settings-LICENSE.txt` into its feature and installs all three
-through its own provision steps. Its feature requires Node; the platform does
+`signin.cjs`, `settings.cjs`, and `settings-LICENSE.txt` into its feature and
+installs all four through its own provision steps. A harness with a
+`providers` entry also needs a sign-in writer, `<id>-signin.cjs`, that its
+`launch.sh` runs through the engine before the CLI starts (`harness/DESIGN.md`,
+A sign-in in the launcher). Its feature requires Node; the platform does
 not carry these helpers or require an exporter language. Third-party exporters
 may use any executable that implements the JSON command contract.
 

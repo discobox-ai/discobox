@@ -135,7 +135,10 @@
   a token where the person never agreed. Nothing in it names a provider: a
   provider's URLs, client and scopes are its bundle's declaration. Show a
   provider's error as its `error` and `error_description` alone, shortened,
-  since a response body can echo a code or a token.
+  since a response body can echo a code or a token. A provider's answer is
+  outside text too: escape it (`terminalSafe`) before it reaches the
+  terminal, as any server's text. The first version printed it raw (#2408
+  review).
 - **The status line owns its rows while it is up.** Anything else written to that
   stream goes through `print`, `note`, or `suspend`; written past it, a line
   comes out with the spinner glued to its front.

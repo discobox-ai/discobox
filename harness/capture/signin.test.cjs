@@ -5,7 +5,7 @@ const { test } = require("node:test"),
   os = require("os"),
   path = require("path");
 const { run } = require("./signin.cjs");
-const { initialize } = require("../capture/runtime.cjs");
+const { initialize } = require("./runtime.cjs");
 
 const image = (folder) => require(`../${folder}/image.json`);
 const writer = (folder, id) => require(`../${folder}/${id}-signin.cjs`);
@@ -198,4 +198,20 @@ test("omp's sign-in replaces the provider's accounts through its own store", () 
     },
     { apply: { "openai-codex": codex }, remove: { "github-copilot": "sentinel-gh" } },
   ]);
+});
+
+test("withheld is the server's rule: a sign-in, what it displaces and their numbered forms", () => {
+  const { withheld } = require("./signin.cjs");
+  const context = {
+    metadata: {
+      OAUTH: { signIn: { provider: "p", type: "oauth", displaces: ["KEY"] } },
+      OTHER: { scopes: ["a"] },
+    },
+  };
+  for (const [env, want] of Object.entries({
+    OAUTH: true, OAUTH_2: true, KEY: true, KEY_12: true, KEY_1: true, KEY_02: true,
+    OTHER: false, KEY_X: false, OAUTHX: false, KEY_: false,
+  }))
+    assert.equal(withheld(context, env), want, env);
+  assert.equal(withheld({}, "OAUTH"), false);
 });

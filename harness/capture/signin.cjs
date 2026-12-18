@@ -83,26 +83,57 @@ function readJSON(p) {
   return value;
 }
 
-// writeAtomic replaces p whole, keeping its mode, so the CLI reads the old
-// file or the new one.
-function writeAtomic(p, content) {
+// atomic replaces p whole, so a reader sees the old file or the new one. A
+// new file is 0600; keepMode keeps an existing file's mode, and durable syncs
+// the file and its directory. runtime.cjs writes through it too.
+function atomic(p, content, { durable = false, keepMode = false } = {}) {
   const file = safePath(p);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   let mode = 0o600;
-  try {
-    mode = fs.statSync(file).mode & 0o777;
-  } catch (e) {
-    if (e.code !== "ENOENT") throw e;
+  if (keepMode) {
+    try {
+      mode = fs.statSync(file).mode & 0o777;
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
   }
-  const temp = file + ".signin-" + crypto.randomBytes(8).toString("hex");
+  const temp = file + ".discobox-" + crypto.randomBytes(8).toString("hex");
+  const sync = (target) => {
+    const fd = fs.openSync(target, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
   try {
     fs.writeFileSync(temp, content, { mode, flag: "wx" });
+    if (durable) sync(temp);
     fs.renameSync(temp, file);
+    if (durable) sync(path.dirname(file));
   } finally {
     try {
       fs.unlinkSync(temp);
     } catch {}
   }
+}
+const writeAtomic = (p, content) => atomic(p, content, { keepMode: true });
+
+// withheld reports whether context's sign-ins hold back env from what the
+// box writes or saves itself: a sign-in's variable, one the server said it
+// displaces, or a numbered form (NAME_2) of either. It is
+// sandboxconfig.Withheld's rule, which is the server's.
+function withheld(context, env) {
+  const numbered = (name, base) =>
+    name.startsWith(base + "_") && /^[0-9]+$/.test(name.slice(base.length + 1));
+  return Object.entries((context && context.metadata) || {}).some(
+    ([name, metadata]) =>
+      metadata &&
+      object(metadata.signIn) &&
+      [name, ...(Array.isArray(metadata.signIn.displaces) ? metadata.signIn.displaces : [])].some(
+        (base) => env === base || numbered(env, base),
+      ),
+  );
 }
 
 const at = (doc, key) =>
@@ -272,4 +303,4 @@ if (require.main === module)
     process.exitCode = 1;
   }
 
-module.exports = { run, signIns, REFRESH, FAR_FUTURE };
+module.exports = { run, signIns, withheld, safePath, atomic, REFRESH, FAR_FUTURE };

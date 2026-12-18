@@ -134,7 +134,7 @@ func Run(t *testing.T, agent string, stubs, paths map[string]string, prompt stri
 	// The sign-in writer runs from the repository: the shared engine, this
 	// harness's writer and its image.json (ADR 26-12-15-359 §3).
 	if strings.Contains(rewritten, signInEngine) {
-		engine, err := filepath.Abs("../signin/signin.cjs")
+		engine, err := filepath.Abs("../capture/signin.cjs")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +212,7 @@ func Run(t *testing.T, agent string, stubs, paths map[string]string, prompt stri
 }
 
 // signInEngine is where a bundle installs the launchers' sign-in engine.
-const signInEngine = "/usr/local/libexec/discobox/harness-signin/signin.cjs"
+const signInEngine = "/usr/local/libexec/discobox/harness-capture/signin.cjs"
 
 // LargePrompt is a prompt over what one argument can carry (ADR 26-12-01-209):
 // about 200 KB, on one line.

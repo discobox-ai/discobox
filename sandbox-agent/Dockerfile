@@ -174,6 +174,7 @@ COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/programresume ./pkg/programresume
 COPY pkg/provisionspec ./pkg/provisionspec
+COPY pkg/publicaddr ./pkg/publicaddr
 COPY pkg/randomname ./pkg/randomname
 COPY pkg/releasemanifest ./pkg/releasemanifest
 COPY pkg/sandboxconfig ./pkg/sandboxconfig

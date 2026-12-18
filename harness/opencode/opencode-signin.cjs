@@ -1,4 +1,4 @@
-// opencode's half of a client sign-in (harness/signin/signin.cjs). opencode
+// opencode's half of a client sign-in (harness/capture/signin.cjs). opencode
 // keeps credentials in SQLite, which only its own commands write, so a
 // sign-in is written as an entry of the interchange format
 // `opencode-credentials sync` imports, in a file of its own,

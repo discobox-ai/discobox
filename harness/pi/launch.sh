@@ -106,7 +106,7 @@ fi
 # A failure is reported and the launch goes on.
 mkdir -p "$HOME/.config/discobox"
 flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-signin/signin.cjs pi \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs pi \
 	/usr/local/libexec/discobox/pi-image.json /usr/local/libexec/discobox/pi-signin.cjs || :
 
 # --approve trusts the project's own pi settings and resources for this

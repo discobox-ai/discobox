@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 )
 
@@ -96,14 +95,10 @@ func (s *Service) WatchSecretFiles(ctx context.Context, logger *slog.Logger) {
 // harness it was handed to. A credential delivered that way is delivered once
 // by contract; reconciling it would break the contract rather than the bug.
 func (i FileInstaller) RestoreSecretFiles(ctx context.Context, harness config.Harness, env map[string]string) ([]string, error) {
-	if i.Capture == nil && sandboxconfig.HasSignIn(i.metadata()) {
+	if i.Capture == nil {
 		// What a launcher reads of sign-ins changes while the box runs, and a
 		// harness that captures nothing has no observation to publish it.
-		home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
-		if err != nil {
-			return nil, fmt.Errorf("harness %q has a sign-in to publish but %w", harness.ID, err)
-		}
-		if err := publishSentinelContext(filepath.Clean(home), i.User, i.sentinels(), nil, i.metadata(), false); err != nil {
+		if err := i.publishSignIns(harness, env); err != nil {
 			return nil, err
 		}
 	}

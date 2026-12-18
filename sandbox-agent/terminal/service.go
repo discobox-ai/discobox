@@ -1102,8 +1102,8 @@ type FileInstaller struct {
 }
 
 func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harness, _ string, env map[string]string) error {
-	if len(harness.Files) == 0 && i.Capture == nil && !sandboxconfig.HasSignIn(i.metadata()) {
-		return nil
+	if len(harness.Files) == 0 && i.Capture == nil {
+		return i.publishSignIns(harness, env)
 	}
 	release, err := i.Capture.guard(ctx)
 	if err != nil {
@@ -1142,23 +1142,48 @@ func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harne
 		i.Capture.state.Installed = true
 		return i.Capture.persist()
 	}
-	// A harness that captures nothing still has launchers that read which
-	// variables are sign-ins (ADR 26-12-15-359 §3); capture publishes it as
-	// it observes.
-	return publishSentinelContext(home, i.User, i.sentinels(), nil, i.metadata(), false)
+	return i.publishSignIns(harness, env)
+}
+
+// publishSignIns writes the launcher's context for a harness that captures
+// nothing: its launcher still reads which variables are sign-ins (ADR
+// 26-12-15-359 §3), and capture publishes it only as it observes. It writes
+// while a sign-in applies, and while a context is there, so a sign-out
+// reaches the launcher, which then removes what it wrote.
+func (i FileInstaller) publishSignIns(harness config.Harness, env map[string]string) error {
+	metadata := i.metadata()
+	signedIn := sandboxconfig.HasSignIn(metadata)
+	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
+	if err != nil {
+		if !signedIn {
+			return nil
+		}
+		return fmt.Errorf("harness %q has a sign-in to publish but %w", harness.ID, err)
+	}
+	home = filepath.Clean(home)
+	if !signedIn {
+		// With no context there is no sign-out to deliver. Any other
+		// failure to look is the write's to report.
+		if _, err := os.Lstat(filepath.Join(home, sentinelContextPath)); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+	}
+	return publishSentinelContext(home, i.User, i.sentinels(), nil, metadata)
 }
 
 // credential is what to install of a credential document at path, and
 // whether to install anything (ADR 26-12-15-359 §3). The entries a sign-in
 // delivers or displaces, or that reference a variable with no sentinel, are
-// left out; what is left of a document missing some is written into the
-// file already there, keeping its other fields, and a document left with
-// nothing is not installed.
+// left out, and a document left with nothing is not installed. While a
+// sign-in applies, or when an entry was left out, what is left is written
+// into the file already there, keeping its other fields: the launcher's entry
+// for the sign-in is one of them, whether or not the document has an entry
+// for that provider.
 func (i FileInstaller) credential(path string, file config.HarnessFile) (string, bool, error) {
 	metadata := i.metadata()
 	content, partial, err := i.Definition.InstallableCredential(harnesscapture.File{Path: file.Path, Content: file.Content}, i.sentinels(),
 		func(env string) bool { return sandboxconfig.Withheld(metadata, env) })
-	if err != nil || !partial {
+	if err != nil || (!partial && !sandboxconfig.HasSignIn(metadata)) {
 		return content, err == nil, err
 	}
 	if content == "" {

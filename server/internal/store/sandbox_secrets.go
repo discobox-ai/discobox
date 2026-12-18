@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -280,7 +281,8 @@ func (s *Store) SecretMetadata(ctx context.Context, sandbox *model.Sandbox, assi
 			continue
 		}
 		var metadata sandboxconfig.SecretMetadata
-		if value, err := s.OpenSecretValue(ctx, secret); err == nil && value != nil {
+		value, err := s.OpenSecretValue(ctx, secret)
+		if err == nil && value != nil {
 			metadata.Scopes, metadata.SubscriptionType = value.Scopes, value.SubscriptionType
 		}
 		for _, signIn := range effective.SignIns {
@@ -290,7 +292,7 @@ func (s *Store) SecretMetadata(ctx context.Context, sandbox *model.Sandbox, assi
 				continue
 			}
 			metadata.SignIn = &sandboxconfig.SecretSignIn{
-				Provider: signIn.Secret.SignInProvider, Type: signIn.Secret.Type, Claims: signIn.Secret.Claims,
+				Provider: signIn.Secret.SignInProvider, Type: signIn.Secret.Type, Claims: deliverableClaims(signIn.Secret.Claims, value),
 				Displaces: signIn.displaces(assignments),
 			}
 		}
@@ -299,6 +301,23 @@ func (s *Store) SecretMetadata(ctx context.Context, sandbox *model.Sandbox, assi
 		}
 	}
 	return out, nil
+}
+
+// deliverableClaims are a sign-in's claims that may go into a box: none that
+// holds its current credentials. The sign-in route refuses such a claim; this
+// holds a value stored before it did, or one a renewal made a credential of.
+// With the value unreadable, no claim goes.
+func deliverableClaims(claims map[string]string, value *model.SecretValue) map[string]string {
+	if len(claims) == 0 || value == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for name, claim := range claims {
+		if !harness.ClaimCarriesCredential(claim, value.Token, value.RefreshToken) {
+			out[name] = claim
+		}
+	}
+	return out
 }
 
 // SentinelGrantsFor are the grants one row's sentinel is held to, as

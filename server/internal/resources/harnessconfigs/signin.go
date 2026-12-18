@@ -425,6 +425,9 @@ func signInValue(provider harness.Provider, key string, hasKey bool, tokens serv
 			if _, declared := provider.SignIn.Claims[name]; !declared {
 				return model.SecretValue{}, "", nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("provider %q's sign-in declares no claim %q", provider.ID, name))
 			}
+			if harness.ClaimCarriesCredential(value, tokens.AccessToken, tokens.RefreshToken.Or("")) {
+				return model.SecretValue{}, "", nil, apperrors.NewStatusError(http.StatusBadRequest, fmt.Sprintf("provider %q's claim %q is longer than %d bytes or holds the login's token; a claim goes into every discobox as it is, so it never carries a credential", provider.ID, name, harness.MaxClaimBytes))
+			}
 			claims[name] = value
 		}
 	}

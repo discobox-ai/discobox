@@ -79,9 +79,16 @@ These apply to every harness; a harness's own pitfalls are in its
 - A sign-in writer (`<id>-signin.cjs`) says only what an entry is in its CLI's
   format. Reading the context, choosing the providers, the record of what was
   written, the removal after sign-out and the file writes are the engine's
-  (`harness/signin/signin.cjs`), the same for every harness. A writer that
+  (`harness/capture/signin.cjs`), the same for every harness. A writer that
   writes a file itself skips the engine's symlink refusal and its record, and
   then sign-out cannot remove what it wrote.
+- omp's sign-in writer (`omp-signin-store.ts`) calls omp's own store API, not
+  a command, and omp installs at its latest release. No test runs it against
+  a real omp. Run a sign-in against the omp the bundle installs when that
+  file changes, and when a launcher reports `~/.omp/agent/agent.db`. Why:
+  omp 19.7.1 has `listAuthCredentials` synchronous and
+  `replaceAuthCredentials` asynchronous, and a release that renames or
+  reshapes either fails every omp sign-in at launch (#2408 review).
 - After sign-out the engine removes only an entry that still holds the
   sentinel or the value it recorded. Removing by key alone deletes a login the
   person made in the box since. A launcher's sign-in failure prints the file

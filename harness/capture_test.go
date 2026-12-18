@@ -117,7 +117,7 @@ func TestSignInWriters(t *testing.T) {
 	if err != nil {
 		t.Skip("Node is required for the launchers' sign-in writers")
 	}
-	cmd := exec.CommandContext(t.Context(), node, "--test", "signin/signin.test.cjs")
+	cmd := exec.CommandContext(t.Context(), node, "--test", "capture/signin.test.cjs")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("sign-in writers: %v\n%s", err, output)
 	}

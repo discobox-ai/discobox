@@ -66,7 +66,7 @@ fi
 # out. A failure is reported and the launch goes on.
 mkdir -p "$HOME/.config/discobox"
 flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-signin/signin.cjs opencode \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs opencode \
 	/usr/local/libexec/discobox/opencode-image.json /usr/local/libexec/discobox/opencode-signin.cjs || :
 
 # The configured credentials live in opencode's database, which only opencode

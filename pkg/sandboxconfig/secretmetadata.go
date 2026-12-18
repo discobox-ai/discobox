@@ -3,8 +3,8 @@ package sandboxconfig
 import (
 	"maps"
 	"slices"
-	"strconv"
-	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 )
 
 // SecretMetadata is what a bound credential was recorded to be, without being
@@ -92,21 +92,17 @@ func HasSignIn(metadata map[string]SecretMetadata) bool {
 
 // Withheld reports whether metadata's sign-ins hold back env from every
 // credential document and every login a box would save: it is a sign-in,
-// which the harness's launcher writes, one a sign-in displaces, or a numbered
-// form (NAME_2) of either (ADR 26-12-15-359 §3).
+// which the harness's launcher writes, one the server said a sign-in
+// displaces, or a numbered form (NAME_2) of either (ADR 26-12-15-359 §3).
+// The numbered form is the server's own rule, harnesscapture.NumberedAccount,
+// so a login the box leaves out is the one the server refuses to save.
 func Withheld(metadata map[string]SecretMetadata, env string) bool {
-	names := []string{env}
-	if i := strings.LastIndex(env, "_"); i > 0 {
-		if n, err := strconv.Atoi(env[i+1:]); err == nil && n >= 2 && env[i+1] != '0' {
-			names = append(names, env[:i])
-		}
-	}
 	for name, entry := range metadata {
 		if entry.SignIn == nil {
 			continue
 		}
-		for _, candidate := range names {
-			if candidate == name || slices.Contains(entry.SignIn.Displaces, candidate) {
+		for _, base := range append([]string{name}, entry.SignIn.Displaces...) {
+			if env == base || harnesscapture.NumberedAccount(env, base) {
 				return true
 			}
 		}

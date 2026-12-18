@@ -434,7 +434,9 @@
   26-11-02-152); a harness is signed in inside a discobox and its change saved
   from the harness-changes band. A new action, card or band that sends somebody
   to configure a harness out here is the model this replaced; saying what
-  signing in and saving expose is not.
+  signing in and saving expose is not. The login picker (`l`) is the one
+  exception: it signs in to a provider the bundle declares, and nothing
+  requires it before a harness runs.
 - **A band's leader key is bound in two places**: the pane's prefix bindings
   (`pane.go`) and `updateKey`'s over-the-audit switch, since the audit screen
   covers the panes but still draws the band. The harness-changes band's H was

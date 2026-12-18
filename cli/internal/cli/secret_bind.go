@@ -148,7 +148,9 @@ whether it holds the value raw, as a sentinel, or not at all itself; the
 secret must allow raw.
 
 For one discobox and one variable, the narrowest binding wins: a discobox's own
-over its harness config's, and that over the project's.
+over its harness config's, and that over the project's. A harness login made
+with 'discobox admin harness login' is the exception: at its variable it wins
+over all of them.
 
 ` + routeHelp,
 		Example: `  discobox secret bind github mybox --as GH_TOKEN

@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -103,7 +103,7 @@ func jwt(t *testing.T, claims any) string {
 func TestPKCEPasteSignsInWithTheDeclaredClient(t *testing.T) {
 	p := newProvider(t)
 	p.handle["/token"] = func(w http.ResponseWriter, _ url.Values) {
-		answer(w, 200, map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "scope": "a b", "account": map[string]any{"plan": "max"}})
+		answer(w, 200, map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 28800, "scope": "a b", "account": map[string]any{"plan": "max"}})
 	}
 	p.handle["/me"] = func(w http.ResponseWriter, _ url.Values) {
 		answer(w, 200, map[string]any{"org": map[string]any{"id": "org-1"}})
@@ -127,7 +127,7 @@ func TestPKCEPasteSignsInWithTheDeclaredClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.AccessToken != "at" || got.RefreshToken != "rt" || !got.ExpiresAt.Equal(now.Add(time.Hour)) || strings.Join(got.Scopes, " ") != "a b" ||
+	if got.AccessToken != "at" || got.RefreshToken != "rt" || !got.ExpiresAt.Equal(now.Add(8*time.Hour)) || strings.Join(got.Scopes, " ") != "a b" ||
 		got.Claims["subscriptionType"] != "max" || got.Claims["orgId"] != "org-1" {
 		t.Fatalf("result = %+v", got)
 	}
@@ -277,9 +277,11 @@ func TestTheClientRefusesAnAddressThatIsNotPublic(t *testing.T) {
 		"8.8.8.8": true, "2606:4700::1111": true,
 		"127.0.0.1": false, "10.1.2.3": false, "192.168.0.1": false, "172.16.0.1": false, "169.254.169.254": false,
 		"100.64.0.1": false, "::1": false, "fe80::1": false, "fd00::1": false, "::ffff:127.0.0.1": false, "0.0.0.0": false,
+		"64:ff9b::a00:1": false, "240.0.0.1": false,
 	} {
-		if got := Public(netip.MustParseAddr(addr)); got != want {
-			t.Errorf("Public(%s) = %v, want %v", addr, got, want)
+		err := refuseNonPublic("tcp", net.JoinHostPort(addr, "443"), nil)
+		if got := err == nil; got != want {
+			t.Errorf("dial to %s refused = %v, want %v", addr, err, !want)
 		}
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))

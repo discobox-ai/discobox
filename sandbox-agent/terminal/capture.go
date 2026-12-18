@@ -1189,25 +1189,21 @@ func (m *captureManager) publishSentinelContext() error {
 	if m.metadata != nil {
 		metadata = m.metadata()
 	}
-	return publishSentinelContext(m.home, m.user, m.sentinels(), m.state.KnownSentinels, metadata, true)
+	return publishSentinelContext(m.home, m.user, m.sentinels(), m.state.KnownSentinels, metadata)
 }
 
+// sentinelContextPath is the launcher's context, under the home directory.
+const sentinelContextPath = ".config/discobox/harness-sentinels.json"
+
 // publishSentinelContext writes the context a harness's launchers read,
-// .config/discobox/harness-sentinels.json, for the run user. always is false
-// for a harness that captures nothing: with no sentinel and no metadata it
-// writes a file only to replace one already there.
-func publishSentinelContext(home string, user *execs.User, sentinels map[string]string, known map[string][]string, metadata map[string]sandboxconfig.SecretMetadata, always bool) error {
-	const path = ".config/discobox/harness-sentinels.json"
+// sentinelContextPath, for the run user, unless it already says the same.
+func publishSentinelContext(home string, user *execs.User, sentinels map[string]string, known map[string][]string, metadata map[string]sandboxconfig.SecretMetadata) error {
+	const path = sentinelContextPath
 	root, err := os.OpenRoot(home)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	if !always && len(sentinels) == 0 && len(metadata) == 0 {
-		if _, err := root.Lstat(path); os.IsNotExist(err) {
-			return nil
-		}
-	}
 	if sentinels == nil {
 		sentinels = map[string]string{}
 	}
@@ -1224,6 +1220,10 @@ func publishSentinelContext(home string, user *execs.User, sentinels map[string]
 	}
 	if len(data) > 256<<10 {
 		return errors.New("sentinel context exceeds limit")
+	}
+	if current, err := root.ReadFile(path); err == nil && bytes.Equal(current, data) {
+		// Unchanged: the restore loop publishes every few seconds.
+		return nil
 	}
 	if err := root.MkdirAll(".config/discobox", 0o700); err != nil {
 		return err

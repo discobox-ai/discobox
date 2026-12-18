@@ -157,7 +157,7 @@ fi
 # it is taken out. A failure is reported and the launch goes on.
 mkdir -p "$HOME/.config/discobox"
 flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-signin/signin.cjs omp \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs omp \
 	/usr/local/libexec/discobox/omp-image.json /usr/local/libexec/discobox/omp-signin.cjs || :
 
 # --auto-approve approves every tool. The sandbox is the isolation boundary, so

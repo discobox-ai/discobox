@@ -1,12 +1,14 @@
 package sandboxruntime
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
@@ -73,5 +75,24 @@ func TestASignInGoesOnlyToAnAgentKnownToTakeIt(t *testing.T) {
 	r.signInsTaken.Store("sbx_1", false)
 	if got, err := r.secretMetadataOf("sbx_1", sandboxconfig.RuntimeConfig{SecretMetadata: with}); err != nil || !reflect.DeepEqual(got, without) {
 		t.Fatalf("to an agent that stopped taking them = %+v, %v", got, err)
+	}
+}
+
+// A probe that gets no answer leaves what the agent last said it takes; one
+// that gets an answer records it.
+func TestAHealthProbeWithNoAnswerKeepsWhatTheAgentSaid(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	r.signInsTaken.Store("sbx_1", true)
+	r.noteHealth("sbx_1", agentlayer.Health{}, context.DeadlineExceeded)
+	if taken, _ := r.signInsTaken.Load("sbx_1"); taken != true {
+		t.Fatalf("a probe with no answer forgot the agent takes sign-ins: %v", taken)
+	}
+	r.noteHealth("sbx_1", agentlayer.Health{OK: true}, nil)
+	if taken, _ := r.signInsTaken.Load("sbx_1"); taken != false {
+		t.Fatalf("an answer that it does not was not recorded: %v", taken)
+	}
+	r.noteHealth("sbx_2", agentlayer.Health{}, context.DeadlineExceeded)
+	if _, known := r.signInsTaken.Load("sbx_2"); known {
+		t.Fatal("a probe with no answer recorded an agent it never heard from")
 	}
 }

@@ -15,4 +15,4 @@ COPY harness/copilot/agent.conf harness/copilot/check-cli.sh harness/copilot/che
 COPY harness/copilot/capture.sh harness/copilot/image.json /features/copilot/
 COPY harness/copilot/copilot-normalize.cjs /features/copilot/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
-COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/copilot/harness-capture/
+COPY harness/capture/runtime.cjs harness/capture/signin.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/copilot/harness-capture/

@@ -256,9 +256,11 @@ the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Beside it,
 whose status advertised `secretMetadata`. An entry's `SignIn` names the
 sign-in a variable holds, with its provider, type, claims and the variables
 it displaces (ADR 26-12-15-359 §3). The pool sends it only to a sandbox whose
-health advertised `signIns`. `Withheld` says whether the box keeps a
+status or health advertised `signIns`; a health probe that got no answer
+leaves what the status said. `Withheld` says whether the box keeps a
 variable out of a process and out of an installed credential document: a
-sign-in's variable, one it displaces, or a numbered form of either. Only the
+sign-in's variable, one it displaces, or a numbered form of either
+(`harnesscapture.NumberedAccount`, the server's rule in `HarnessConfig.SignInCovers`). Only the
 harness's secret declarations ride the image layer (`ImageLayer.Secrets`), and
 the sandbox reads them for `Delivery` alone: a file-delivered secret must not
 also be exported as an env var.

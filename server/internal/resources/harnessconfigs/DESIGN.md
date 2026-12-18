@@ -24,7 +24,8 @@ true of it, and true *by rule* rather than by slug:
   harness identity.
 - Like every registered harness it can run as soon as it is seeded: there is
   no enable flag, and a harness that needs a credential starts signed out and
-  is signed in inside the box (ADR 26-11-02-152 §1). Deleting it is refused by
+  is signed in inside the box or from a client (ADR 26-11-02-152 §1,
+  ADR 26-12-15-359). Deleting it is refused by
   the built-in rule.
 
 ## Registration and bundle metadata
@@ -333,7 +334,10 @@ flowchart LR
 ```
 
 - **The declaration sets the destination.** The request names a provider and
-  carries a key, or the tokens, expiry, scopes and declared claims. Nothing in
+  carries a key, or the tokens, expiry, scopes and declared claims. A claim
+  is at most `harness.MaxClaimBytes` and never holds the key or a token
+  (`harness.ClaimCarriesCredential`): claims reach the box in plain text.
+  Nothing in
   the request says where the refresh token goes. The server seals the token
   URL, client ID and encoding from the config's snapshot of the provider with
   the value, and gives the secret the provider's routes for its type. A login
