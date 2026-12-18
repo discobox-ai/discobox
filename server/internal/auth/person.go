@@ -32,7 +32,7 @@ const (
 type PersonRoute struct {
 	// Method is the route's method, or "" for every method.
 	Method string
-	// Path is under /projects/{projectId}/, or under /rex/{projectId}/ for
+	// Path is under /api/projects/{projectId}/, or under /api/rex/{projectId}/ for
 	// Rex, with "*" one segment and a final "**" one or more. Empty is the
 	// project itself.
 	Path string
@@ -325,7 +325,7 @@ func (a PersonAuthorizer) Authorize(r *http.Request) (bool, error) {
 		return true, nil
 	}
 	prefix, _ := projectPrefix(path)
-	rex := prefix == "/rex/"
+	rex := prefix == "/api/rex/"
 	rest := strings.TrimPrefix(path, prefix+projectID)
 	// A trailing slash names another route to the router, and none of these
 	// but one that proxies the rest of its path (MatchPersonRoute).
@@ -411,9 +411,9 @@ func readsOneWay(u *url.URL, route PersonRoute) bool {
 	if route.Path != "" {
 		named = len(strings.Split(strings.TrimSuffix(route.Path, "/**"), "/"))
 	}
-	// The empty segment before the first slash, "projects" or "rex", and the
-	// project's ID.
-	named += 3
+	// The empty segment before the first slash, "api", "projects" or "rex", and
+	// the project's ID.
+	named += 4
 	if len(escaped) < named || len(decoded) < named {
 		return false
 	}

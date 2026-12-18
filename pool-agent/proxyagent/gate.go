@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -212,6 +213,12 @@ func gateStream(r *http.Request) bool {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) > 0 && parts[0] == "api" {
 		parts = parts[1:]
+		// Under /api a call the sandbox's agent answers says so with agent/
+		// after the sandbox. The form without it is what a CLI from before
+		// the move sends.
+		if len(parts) > 4 && parts[0] == "projects" && parts[2] == "sandboxes" && parts[4] == "agent" {
+			parts = slices.Delete(parts, 4, 5)
+		}
 	}
 	if len(parts) != 6 && len(parts) != 7 {
 		return false

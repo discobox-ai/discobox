@@ -18,7 +18,7 @@ import (
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
-const sandboxAgentRoutePrefix = "/projects/{projectId}/sandboxes/{sandboxId}/agent"
+const sandboxAgentRoutePrefix = "/api/projects/{projectId}/sandboxes/{sandboxId}/agent"
 
 // registerSandboxAgentTerminalRoutes forwards the sandbox agent's exec and
 // service API, and says of each route what a request on it is for
@@ -350,7 +350,7 @@ func sandboxAgentTerminalProxyScopes(r *http.Request) []string {
 }
 
 func sandboxAgentTerminalProxyTargetURL(baseURL, routeProjectID, projectID, poolID, routeSandboxID, sandboxID, escapedPath string) (*url.URL, error) {
-	prefix := "/projects/" + routeProjectID + "/sandboxes/" + routeSandboxID + "/agent"
+	prefix := "/api/projects/" + routeProjectID + "/sandboxes/" + routeSandboxID + "/agent"
 	escapedSuffix, ok := strings.CutPrefix(escapedPath, prefix)
 	if !ok || !strings.HasPrefix(escapedSuffix, "/") {
 		return nil, fmt.Errorf("sandbox agent-terminal proxy path identity does not match route")

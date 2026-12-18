@@ -21,8 +21,8 @@ import (
 // every runtime. The server keeps nothing of a build: the key is the pool's,
 // as its report lists it. They are authorized as the console is.
 func registerPoolSnapshotBuildRoutes(router chi.Router, service services.PoolService) {
-	router.Method(http.MethodGet, "/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/logs", poolSnapshotBuildLogsHandler(service))
-	router.Method(http.MethodGet, "/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/exec", poolSnapshotBuildExecHandler(service))
+	router.Method(http.MethodGet, "/api/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/logs", poolSnapshotBuildLogsHandler(service))
+	router.Method(http.MethodGet, "/api/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/exec", poolSnapshotBuildExecHandler(service))
 }
 
 // poolSnapshotBuildLogsHandler streams a build's feature logs as text:

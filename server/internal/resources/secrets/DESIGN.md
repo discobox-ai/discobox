@@ -473,7 +473,7 @@ credential path reads them.
   every sandbox on it. A revoked or lapsed trust leaves it, and a poll of the
   request that minted it answers `denied`, as a removed binding does.
 
-The window's inbox is `GET /projects/{projectId}/approval-requests`, a read
+The window's inbox is `GET /api/projects/{projectId}/approval-requests`, a read
 model in the handlers over this resource's `ListSecretRequests` and
 `ListTrustRequests`: one call per server per beat, each item answered on its
 own resource's routes.

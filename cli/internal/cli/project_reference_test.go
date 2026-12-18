@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 )
 
 // A person can name a project anything, so a name another project's short ID
@@ -21,7 +19,7 @@ func TestAProjectNameThatIsAlsoAShortIDIsRefused(t *testing.T) {
 			`{"id":"prj_mmmm9999nnnn8888","ownerUserId":"p","name":"plain","default":false,"harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`))
 	}))
 	t.Cleanup(api.Close)
-	client, err := apiclientgen.NewClient(api.URL)
+	client, err := newServerAPIClient(api.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

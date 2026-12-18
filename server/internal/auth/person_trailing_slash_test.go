@@ -25,22 +25,22 @@ func TestAPersonAuthorizesATrailingSlashOnlyOnARouteThatProxiesItsPath(t *testin
 		return err
 	}
 	for _, path := range []string{
-		"/projects/proj-1/sandboxes/sbx-1/http/3000/",
-		"/projects/proj-1/sandboxes/sbx-1/http/3000/a/b/",
-		"/projects/proj-1/sandboxes/sbx-1/http/3000/a",
-		"/projects/proj-1/sandboxes/sbx-1/http/3000",
+		"/api/projects/proj-1/sandboxes/sbx-1/http/3000/",
+		"/api/projects/proj-1/sandboxes/sbx-1/http/3000/a/b/",
+		"/api/projects/proj-1/sandboxes/sbx-1/http/3000/a",
+		"/api/projects/proj-1/sandboxes/sbx-1/http/3000",
 	} {
 		if err := authorize(http.MethodGet, path); err != nil && !isNotOwned(err) {
 			t.Errorf("GET %s: %v", path, err)
 		}
 	}
 	for _, path := range []string{
-		"/projects/proj-1/",
-		"/projects/proj-1/sandboxes/",
-		"/projects/proj-1/sandboxes/sbx-1/",
-		"/projects/proj-1/sandboxes/sbx-1/http/3000//",
-		"/projects/proj-1/sandboxes/sbx-1/http//3000/",
-		"/projects/proj-1/sandboxes/sbx-1/http/3000/../",
+		"/api/projects/proj-1/",
+		"/api/projects/proj-1/sandboxes/",
+		"/api/projects/proj-1/sandboxes/sbx-1/",
+		"/api/projects/proj-1/sandboxes/sbx-1/http/3000//",
+		"/api/projects/proj-1/sandboxes/sbx-1/http//3000/",
+		"/api/projects/proj-1/sandboxes/sbx-1/http/3000/../",
 	} {
 		if err := authorize(http.MethodGet, path); err == nil {
 			t.Errorf("GET %s was authorized", path)

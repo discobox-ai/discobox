@@ -1,5 +1,5 @@
 // Package sshd is the SSH control-plane ingress ADR 0024 describes, reached
-// only through the /ssh/connect websocket route (ADR 0057) — there is no TCP
+// only through the /api/ssh/connect websocket route (ADR 0057) — there is no TCP
 // listener. It maps SSH session channels onto the existing exec primitive
 // and, for direct-tcpip, a sandbox-agent stream dial endpoint. It authenticates independently of internal/auth's HTTP
 // Authentication/Authorization chain — see DESIGN.md — and, once a

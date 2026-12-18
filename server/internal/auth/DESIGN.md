@@ -32,10 +32,10 @@ that serves every listener, in this order:
   what authorization admitted it for (see [People](#people))
 
 Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
-`/openapi.yaml`, `/docs`, `/docs/*`, and `/ssh` (the SSH endpoint discovery
+`/openapi.yaml`, `/docs`, `/docs/*`, and `/api/ssh` (the SSH endpoint discovery
 document, only the host's public key).
 
-`/ssh/connect`, SSH carried over HTTP, is not public: it passes both phases
+`/api/ssh/connect`, SSH carried over HTTP, is not public: it passes both phases
 like any route, and `SSHConnectAuthorizer` admits it only for a user
 principal discobot did not assert — the CLI, its one client, as the default
 user, or as its enrolled iroh peer. A pool agent, a sandbox, or an asserted
@@ -72,7 +72,7 @@ Current authenticators:
   forwarded sandbox: the authenticator after the next answers every request as
   the default user.
 - `PoolAuthenticator` applies only to pool agent runtime routes:
-  `/pool-agent/{poolId}/{action}` where `action` is in the `poolRuntimeActions`
+  `/api/pool-agent/{poolId}/{action}` where `action` is in the `poolRuntimeActions`
   allow-list, plus trailing segments only for an action that takes them, and
   no more than it takes: a resource ID for one addressing a resource, and the
   OCI-distribution-shaped paths of the asset API under `assets`
@@ -252,12 +252,12 @@ Current authorizers:
   ([ADR 26-09-30-782](../../../docs/adr/26-09-30-782-a-discobox-answers-its-own-discoboxes-requests-within-what-it-may-delegate.md)
   §2 and §3 respectively). `ActingUserID` is the user such a call acts as: the sandbox's
   creator.
-- `ProjectAuthorizer` authorizes `/projects/{projectId}/...` routes, and a
-  project's Rex endpoint `/rex/{projectId}/...` (ADR 26-12-08-817 §9), by user
+- `ProjectAuthorizer` authorizes `/api/projects/{projectId}/...` routes, and a
+  project's Rex endpoint `/api/rex/{projectId}/...` (ADR 26-12-08-817 §9), by user
   principal and project membership (a person's project routes are
   `PersonAuthorizer`'s; see [People](#people)). It resolves `default` in either to the
   user's default project and rewrites the path before the handler sees the
-  request. No role route is under `/rex/`, so a sandbox or a workload is
+  request. No role route is under `/api/rex/`, so a sandbox or a workload is
   refused there. A person discobot asserted is authorized by the signed project
   instead: that project and no other, `default` meaning it, and no member row
   read (membership is discobot's). An assertion naming no project reaches no
@@ -282,28 +282,28 @@ Current authorizers:
   do not have a resource-specific authorizer. A person discobot asserted holds
   a project, not the server: of these routes they reach only
   `assertedAllowedPaths` (listing and creating projects and the read-only
-  catalogs), never `/shutdown` or `/peers`.
+  catalogs), never `/shutdown` or `/api/peers`.
 
 The authenticated allow-list is hard-coded in `authenticatedAllowedPaths`.
 Entries ending in `/` are prefixes; entries without a trailing `/` require exact
 path equality:
 
-- `/harness-definitions`
-- `/harness-definitions/`
-- `/peers`
-- `/peers/`
-- `/server/peer`
-- `/server`
-- `/oidc-issuers`
-- `/oidc-issuers/`
-- `/oidc-rules`
-- `/oidc-rules/`
-- `/projects`
-- `/providers/catalog`
+- `/api/harness-definitions`
+- `/api/harness-definitions/`
+- `/api/peers`
+- `/api/peers/`
+- `/api/server/peer`
+- `/api/server`
+- `/api/oidc-issuers`
+- `/api/oidc-issuers/`
+- `/api/oidc-rules`
+- `/api/oidc-rules/`
+- `/api/projects`
+- `/api/providers/catalog`
 - `/shutdown`
-- `/whoami`
+- `/api/whoami`
 
-`/peers` is the enrolled-peer resource
+`/api/peers` is the enrolled-peer resource
 ([ADR 0095 §1](../../../docs/adr/0095-an-enrolled-iroh-id-is-a-managed-resource.md)).
 It is server-scoped, so there is no project membership to authorize on, and an
 enrolled peer authenticates as the default user rather than as a principal of
@@ -317,9 +317,9 @@ enrollment. `authorized_ids` is deliberately unreachable from the API and is
 what bounds that. Narrow this entry when a connection carries provenance to
 authorize on.
 
-`/server/peer` serves this server's own peer ID
+`/api/server/peer` serves this server's own peer ID
 ([ADR 0098](../../../docs/adr/0098-a-server-serves-its-own-peer-id.md)). It is
-server-scoped like `/peers`, and the value is one any authenticated caller is
+server-scoped like `/api/peers`, and the value is one any authenticated caller is
 entitled to know.
 
 Do not authorize by broad exclusion, such as "any route that is not project or

@@ -41,7 +41,7 @@ func TestAClientGoneAfterTheStatusGetsNoSecondStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &goneClient{ResponseRecorder: httptest.NewRecorder()}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/pool-agent/pool-1/assets/discobox-platform/manifests/sha256:"+sixtyFourHex, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/pool-agent/pool-1/assets/discobox-platform/manifests/sha256:"+sixtyFourHex, nil)
 	handler.ServeHTTP(w, req)
 	if len(w.statuses) != 1 || w.statuses[0] != http.StatusOK {
 		t.Fatalf("statuses written = %v, want [200]", w.statuses)
@@ -57,7 +57,7 @@ func TestABodyThatFailsAfterTheStatusIsAborted(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &countingWriter{ResponseRecorder: httptest.NewRecorder()}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/pool-agent/pool-1/assets/blobs/sha256:"+sixtyFourHex, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/pool-agent/pool-1/assets/blobs/sha256:"+sixtyFourHex, nil)
 	defer func() {
 		if recovered, _ := recover().(error); !errors.Is(recovered, http.ErrAbortHandler) {
 			t.Errorf("handler ended with %v, want http.ErrAbortHandler", recovered)
@@ -110,7 +110,7 @@ func TestABodyThatFailsOnTheWayOutAsksForNoSecondStatus(t *testing.T) {
 	server := httptest.NewUnstartedServer(handler)
 	server.Config.ErrorLog = log.New(&serverLog, "", 0)
 	server.Start()
-	resp, err := get(t, server.URL+"/pool-agent/pool-1/assets/blobs/sha256:"+sixtyFourHex)
+	resp, err := get(t, server.URL+"/api/pool-agent/pool-1/assets/blobs/sha256:"+sixtyFourHex)
 	if err != nil {
 		t.Fatal(err)
 	}

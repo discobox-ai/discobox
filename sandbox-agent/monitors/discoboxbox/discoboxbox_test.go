@@ -88,7 +88,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		if !cut {
 			<-r.Context().Done()
 		}
-	case "/projects/default/secret-requests":
+	case "/api/projects/default/secret-requests":
 		defer f.mu.Unlock()
 		if err := json.NewEncoder(w).Encode(map[string]any{"secretRequests": f.requests}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -77,7 +77,10 @@ func TestASandboxHoldsOnlyTheSandboxRole(t *testing.T) {
 
 		{http.MethodDelete, project + "/sandboxes/" + routeTestSandboxID, http.StatusForbidden},
 		{http.MethodPost, project + "/secrets", http.StatusForbidden},
-		{http.MethodGet, project + "/secret-grants", http.StatusForbidden},
+		{http.MethodGet, project + "/ssh-keys", http.StatusForbidden},
+		// No route at all is refused as one, by either form.
+		{http.MethodGet, project + "/secret-grants", http.StatusNotFound},
+		{http.MethodGet, "/api" + project + "/secret-grants", http.StatusNotFound},
 		// It reaches only the discoboxes it created, and is not its own creator.
 		{http.MethodGet, project + "/sandboxes/" + routeTestSandboxID, http.StatusForbidden},
 		// Its project's pools are read, and nothing else of them is reached

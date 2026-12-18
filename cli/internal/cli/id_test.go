@@ -6,8 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 )
 
 func TestResolveShortIDMatchesRandomPart(t *testing.T) {
@@ -63,7 +61,7 @@ func TestResolveProviderIDTakesAName(t *testing.T) {
 		_, _ = w.Write([]byte(listing))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

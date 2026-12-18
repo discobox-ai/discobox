@@ -19,9 +19,9 @@ func boundInventoryReports(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			switch {
-			case strings.HasPrefix(r.URL.Path, "/pool-agent/") && strings.HasSuffix(r.URL.Path, "/sandbox-inventories"):
+			case strings.HasPrefix(r.URL.Path, "/api/pool-agent/") && strings.HasSuffix(r.URL.Path, "/sandbox-inventories"):
 				r.Body = http.MaxBytesReader(w, r.Body, maxInventoryReportBodyBytes)
-			case (strings.HasPrefix(r.URL.Path, "/projects/") || strings.HasPrefix(r.URL.Path, "/api/projects/")) &&
+			case strings.HasPrefix(r.URL.Path, "/api/projects/") &&
 				strings.Contains(r.URL.Path, "/sandboxes/") && strings.HasSuffix(r.URL.Path, "/skills"):
 				// A decoded byte can take up to six bytes in JSON.
 				r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -34,7 +34,7 @@ func boundInventoryReports(next http.Handler) http.Handler {
 }
 
 func isSourceResetPath(path string) bool {
-	parts := strings.Split(strings.TrimPrefix(strings.TrimPrefix(path, "/api/"), "/"), "/")
+	parts := strings.Split(strings.TrimPrefix(path, "/api/"), "/")
 	return len(parts) == 7 && parts[0] == "projects" && parts[2] == "sandboxes" &&
 		parts[4] == "sources" && parts[6] == "reset"
 }

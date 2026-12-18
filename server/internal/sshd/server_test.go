@@ -199,7 +199,7 @@ func newTestHarnessRecheckingEvery(t *testing.T, interval time.Duration) *testHa
 
 	return &testHarness{
 		t: t, server: srv, grants: grants, sandboxes: sandboxes, ends: ends,
-		url: "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/ssh/connect",
+		url: "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/api/ssh/connect",
 	}
 }
 

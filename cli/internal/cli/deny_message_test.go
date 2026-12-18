@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 )
 
@@ -124,7 +123,7 @@ func TestAFailedReadBackLeavesTheDenialStanding(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

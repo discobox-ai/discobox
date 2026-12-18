@@ -18,7 +18,7 @@ import (
 //
 // The identity is loaded on every start, whatever the server listens on
 // (ADR 0117): an ed25519 key kept sealed in the database (ADR 26-11-24-664),
-// whose public half is the peer ID `GET /server/peer` serves (ADR 0098).
+// whose public half is the peer ID `GET /api/server/peer` serves (ADR 0098).
 // Loading it binds nothing. What is skipped without an iroh endpoint is the
 // endpoint — the native library, the UDP socket, the relay — none of which a
 // server that was not asked to serve iroh should open.
@@ -148,7 +148,7 @@ func irohFallbackURL(display string) (string, error) {
 	return endpoint.LocalIrohFallbackURL()
 }
 
-// irohListenerService is how GET /server/peer answers what this server's listener is
+// irohListenerService is how GET /api/server/peer answers what this server's listener is
 // doing right now, as opposed to who it is.
 //
 // It is a func rather than a value because that is the difference that matters:
@@ -183,7 +183,7 @@ func joinAddrPorts(addrs []netip.AddrPort) []string {
 	return out
 }
 
-// serverPeer is what GET /server/peer answers with. A server that never configured an
+// serverPeer is what GET /api/server/peer answers with. A server that never configured an
 // iroh endpoint reports no ID rather than a zero one: the peer ID form of the
 // zero key is a real-looking address that reaches nothing.
 func serverPeer(id endpoint.IrohID) services.ServerPeer {

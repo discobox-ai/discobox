@@ -74,7 +74,7 @@ func (r *secretResolver) resolveDriverKey(ctx context.Context, req proxy.SecretR
 	if err != nil {
 		return proxy.SecretResolveResult{}, err
 	}
-	url := fmt.Sprintf("%s/pool-agent/%s/resolve-driver-key", rc.ControlPlaneURL, rc.PoolID)
+	url := fmt.Sprintf("%s/api/pool-agent/%s/resolve-driver-key", rc.ControlPlaneURL, rc.PoolID)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return proxy.SecretResolveResult{}, err

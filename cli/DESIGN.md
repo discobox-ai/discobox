@@ -315,10 +315,12 @@ connection until they timed out. Configuring the transport again on a second
 build sets iroh's own tracing only the first time, because iroh refuses a
 second call (`SetIrohLogging`).
 
-During the server route migration, the CLI and console send the legacy paths
-so the same requests work with older registered servers. `newServerAPIClient`
-maps moved generated operations before sending them. Hand-built streaming
-and upgrade requests continue to use their legacy paths directly.
+The server's API is under `/api`, and older registered servers do not serve it
+there. Until the CLI and console can assume a server does, they send what an
+older one serves: `newServerAPIClient` takes each generated operation's
+published path to the legacy or root path it had, and hand-built streaming and
+upgrade requests use those paths directly. A server that serves `/api` answers
+both as aliases.
 
 ## A Client Remembers Where a Server Answered
 

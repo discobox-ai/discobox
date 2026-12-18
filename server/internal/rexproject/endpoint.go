@@ -1,4 +1,4 @@
-// Package rexproject serves a project's Rex endpoint, /rex/{projectId}
+// Package rexproject serves a project's Rex endpoint, /api/rex/{projectId}
 // (ADR 26-12-08-817 §9): one Rex server, to a Rex client, whose sessions are
 // the project's boxes. It routes rather than implements. The methods about
 // the project — the session list and bootstrap, server.*, hosts.*, target
@@ -301,11 +301,11 @@ func (e *Endpoint) forgetLocked(projectID string) {
 }
 
 // RegisterRoutes serves the endpoint's control and data connections under
-// /rex/{projectId}, behind the server's project authorization, which reads
-// the project from the same path segment it does for /projects/{projectId}.
+// /api/rex/{projectId}, behind the server's project authorization, which reads
+// the project from the same path segment it does for /api/projects/{projectId}.
 func (e *Endpoint) RegisterRoutes(router chi.Router) {
-	router.Get("/rex/{projectId}"+rexControlPath, e.serveControl)
-	router.Get("/rex/{projectId}"+rexDataPath, e.serveData)
+	router.Get("/api/rex/{projectId}"+rexControlPath, e.serveControl)
+	router.Get("/api/rex/{projectId}"+rexDataPath, e.serveData)
 }
 
 // A Rex client takes a server's address and appends these: the box route's

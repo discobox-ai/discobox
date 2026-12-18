@@ -79,7 +79,7 @@ func (a WorkloadRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 		return false, nil
 	}
 	denied := authorizationError{status: http.StatusForbidden, err: errors.New("workload role permission required")}
-	if r.Method == http.MethodGet && r.URL.Path == "/providers/catalog" {
+	if r.Method == http.MethodGet && r.URL.Path == "/api/providers/catalog" {
 		return true, nil
 	}
 	project, rest, ok := projectRoute(r.URL.Path)

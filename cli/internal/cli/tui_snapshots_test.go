@@ -6,8 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	api "github.com/discobox-ai/discobox/api/gen"
 )
 
 // snapshotsSource is the console's data source against a server holding one
@@ -25,7 +23,7 @@ func snapshotsSource(t *testing.T, startedFrom string) *apiDataSource {
 		"/projects/project-1/pools/pool-1":        pool.String(),
 		"/projects/project-1/sandboxes/sandbox-1": box,
 	})
-	client, err := api.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +108,7 @@ func TestStartedFromCardSaysItsPoolCannotBeRead(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"forbidden"}`))
 	}))
 	t.Cleanup(server.Close)
-	client, err := api.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,7 @@
 
 [ADR 26-12-02-549](../../../../docs/adr/26-12-02-549-an-external-workload-presents-an-oidc-id-token-and-acts-in-one-project-with-a-fixed-role.md)
 makes issuers and rules operator-managed resources. The generated server API
-serves them under `/oidc-issuers` and `/oidc-rules`. Issuers have unique URLs.
+serves them under `/api/oidc-issuers` and `/api/oidc-rules`. Issuers have unique URLs.
 Rules reference one issuer and one project by ID. Both relationships cascade
 on deletion. The store reads trust from the authoritative database, including
 on authentication, so removing trust takes effect on the next request. The

@@ -10,29 +10,29 @@ import (
 type Handler interface {
 	// ApproveAPIAccessRequest implements approve-api-access-request operation.
 	//
-	// POST /projects/{projectId}/api-access-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/api-access-requests/{requestId}/approve
 	ApproveAPIAccessRequest(ctx context.Context, params ApproveAPIAccessRequestParams) (ApproveAPIAccessRequestRes, error)
 	// ApproveAdoptionRequest implements approve-adoption-request operation.
 	//
-	// POST /projects/{projectId}/adoption-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/adoption-requests/{requestId}/approve
 	ApproveAdoptionRequest(ctx context.Context, params ApproveAdoptionRequestParams) (ApproveAdoptionRequestRes, error)
 	// ApproveSecretRequest implements approve-secret-request operation.
 	//
 	// Approve a secret request.
 	//
-	// POST /projects/{projectId}/secret-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/secret-requests/{requestId}/approve
 	ApproveSecretRequest(ctx context.Context, req *ApproveSecretRequestBody, params ApproveSecretRequestParams) (ApproveSecretRequestRes, error)
 	// ApproveTrustRequest implements approve-trust-request operation.
 	//
 	// Approve a host trust request.
 	//
-	// POST /projects/{projectId}/trust-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/trust-requests/{requestId}/approve
 	ApproveTrustRequest(ctx context.Context, req *ApproveTrustRequestBody, params ApproveTrustRequestParams) (ApproveTrustRequestRes, error)
 	// AssignSandboxHarnessSecrets implements assign-sandbox-harness-secrets operation.
 	//
 	// Assign a harness config's bound secrets to a running sandbox and return their sentinel env.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
 	AssignSandboxHarnessSecrets(ctx context.Context, req *AssignSandboxHarnessSecretsBody, params AssignSandboxHarnessSecretsParams) (AssignSandboxHarnessSecretsRes, error)
 	// AttachSandboxExec implements attach-sandbox-exec operation.
 	//
@@ -40,7 +40,7 @@ type Handler interface {
 	// frames write to exec stdin, output frames stream process output, and close-input frames close
 	// stdin without detaching output.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 	AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (AttachSandboxExecRes, error)
 	// AttachSandboxExecOnce implements attach-sandbox-exec-once operation.
 	//
@@ -54,14 +54,14 @@ type Handler interface {
 	// produced before an attach exists is lost. The exit status is not encoded in the response: read it
 	// from the exec record, which is authoritative.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 	AttachSandboxExecOnce(ctx context.Context, req AttachSandboxExecOnceReq, params AttachSandboxExecOnceParams) (AttachSandboxExecOnceRes, error)
 	// AuthorizePoolSandboxStart implements authorize-pool-sandbox-start operation.
 	//
 	// Check that an explicit start is still current, immediately before execution under the pool's power
 	// lock.
 	//
-	// GET /pool-agent/{poolId}/sandbox-start-authorization
+	// GET /api/pool-agent/{poolId}/sandbox-start-authorization
 	AuthorizePoolSandboxStart(ctx context.Context, params AuthorizePoolSandboxStartParams) (AuthorizePoolSandboxStartRes, error)
 	// CheckSandboxProviderInstance implements check-sandbox-provider-instance operation.
 	//
@@ -71,19 +71,19 @@ type Handler interface {
 	// instance is checked like any other. A failed check is answered 200 with its outcome; an error
 	// response means the check could not be run.
 	//
-	// POST /projects/{projectId}/providers/{providerId}/check
+	// POST /api/projects/{projectId}/providers/{providerId}/check
 	CheckSandboxProviderInstance(ctx context.Context, params CheckSandboxProviderInstanceParams) (CheckSandboxProviderInstanceRes, error)
 	// ClearPoolCache implements clear-pool-cache operation.
 	//
 	// Stop every sandbox on a pool and empty its caches.
 	//
-	// POST /projects/{projectId}/pools/{poolId}/clear-cache
+	// POST /api/projects/{projectId}/pools/{poolId}/clear-cache
 	ClearPoolCache(ctx context.Context, params ClearPoolCacheParams) (ClearPoolCacheRes, error)
 	// CompletePoolSandboxSuspend implements complete-pool-sandbox-suspend operation.
 	//
 	// Record a successful suspend once, before releasing the pool's power lock.
 	//
-	// POST /pool-agent/{poolId}/sandbox-suspend-completion
+	// POST /api/pool-agent/{poolId}/sandbox-suspend-completion
 	CompletePoolSandboxSuspend(ctx context.Context, params CompletePoolSandboxSuspendParams) (CompletePoolSandboxSuspendRes, error)
 	// CompleteSandboxSourcePush implements complete-sandbox-source-push operation.
 	//
@@ -91,172 +91,172 @@ type Handler interface {
 	// naming the commit it pushed. The sandbox leaves the awaiting_source phase and starts. Only valid
 	// while the sandbox is awaiting its source.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
 	CompleteSandboxSourcePush(ctx context.Context, req *CompleteSandboxSourcePushBody, params CompleteSandboxSourcePushParams) (CompleteSandboxSourcePushRes, error)
 	// CopySandboxFile implements copy-sandbox-file operation.
 	//
 	// Copies a file, a link, or a directory with everything it holds to another path within the discobox.
 	//  404 for a source that does not exist, 409 for a destination that does unless replace is set.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
 	CopySandboxFile(ctx context.Context, req *SandboxFileTransferRequest, params CopySandboxFileParams) (CopySandboxFileRes, error)
 	// CreateAPIAccessRequest implements create-api-access-request operation.
 	//
-	// POST /projects/{projectId}/api-access-requests
+	// POST /api/projects/{projectId}/api-access-requests
 	CreateAPIAccessRequest(ctx context.Context, req *CreateAPIAccessRequestBody, params CreateAPIAccessRequestParams) (CreateAPIAccessRequestRes, error)
 	// CreateAdoptionRequest implements create-adoption-request operation.
 	//
-	// POST /projects/{projectId}/adoption-requests
+	// POST /api/projects/{projectId}/adoption-requests
 	CreateAdoptionRequest(ctx context.Context, req *CreateAdoptionRequestBody, params CreateAdoptionRequestParams) (CreateAdoptionRequestRes, error)
 	// CreateHarnessConfig implements create-harness-config operation.
 	//
 	// Create a harness config.
 	//
-	// POST /projects/{projectId}/harness-configs
+	// POST /api/projects/{projectId}/harness-configs
 	CreateHarnessConfig(ctx context.Context, req *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error)
 	// CreateOidcIssuer implements create-oidc-issuer operation.
 	//
 	// Create an OIDCIssuer.
 	//
-	// POST /oidc-issuers
+	// POST /api/oidc-issuers
 	CreateOidcIssuer(ctx context.Context, req *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error)
 	// CreateOidcRule implements create-oidc-rule operation.
 	//
 	// Create an OIDCRule.
 	//
-	// POST /oidc-rules
+	// POST /api/oidc-rules
 	CreateOidcRule(ctx context.Context, req *CreateOIDCRuleBody) (CreateOidcRuleRes, error)
 	// CreatePeer implements create-peer operation.
 	//
 	// Enroll a peer.
 	//
-	// POST /peers
+	// POST /api/peers
 	CreatePeer(ctx context.Context, req *CreatePeerBody) (CreatePeerRes, error)
 	// CreatePool implements create-pool operation.
 	//
 	// Create a pool.
 	//
-	// POST /projects/{projectId}/pools
+	// POST /api/projects/{projectId}/pools
 	CreatePool(ctx context.Context, req *CreatePoolBody, params CreatePoolParams) (CreatePoolRes, error)
 	// CreateProject implements create-project operation.
 	//
 	// Create a project.
 	//
-	// POST /projects
+	// POST /api/projects
 	CreateProject(ctx context.Context, req *CreateProjectBody) (CreateProjectRes, error)
 	// CreateProjectSkillsSource implements create-project-skills-source operation.
 	//
 	// Add a skills repository to the end of the project's list.
 	//
-	// POST /projects/{projectId}/skills-sources
+	// POST /api/projects/{projectId}/skills-sources
 	CreateProjectSkillsSource(ctx context.Context, req *CreateProjectSkillsSourceBody, params CreateProjectSkillsSourceParams) (CreateProjectSkillsSourceRes, error)
 	// CreateSSHKey implements create-ssh-key operation.
 	//
 	// Enroll a project-scoped SSH key.
 	//
-	// POST /projects/{projectId}/ssh-keys
+	// POST /api/projects/{projectId}/ssh-keys
 	CreateSSHKey(ctx context.Context, req *CreateSSHKeyBody, params CreateSSHKeyParams) (CreateSSHKeyRes, error)
 	// CreateSandbox implements create-sandbox operation.
 	//
 	// Create a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes
+	// POST /api/projects/{projectId}/sandboxes
 	CreateSandbox(ctx context.Context, req *CreateSandboxBody, params CreateSandboxParams) (CreateSandboxRes, error)
 	// CreateSandboxCredentialRequest implements create-sandbox-credential-request operation.
 	//
 	// Record an agent's credential request.
 	//
-	// POST /pool-agent/{poolId}/sandbox-credential-requests
+	// POST /api/pool-agent/{poolId}/sandbox-credential-requests
 	CreateSandboxCredentialRequest(ctx context.Context, req *CreateSandboxCredentialRequestBody, params CreateSandboxCredentialRequestParams) (CreateSandboxCredentialRequestRes, error)
 	// CreateSandboxExec implements create-sandbox-exec operation.
 	//
 	// Create an exec runtime in a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 	CreateSandboxExec(ctx context.Context, req *CreateSandboxExecRequest, params CreateSandboxExecParams) (CreateSandboxExecRes, error)
 	// CreateSandboxProviderInstance implements create-sandbox-provider-instance operation.
 	//
 	// Create a sandbox provider instance.
 	//
-	// POST /projects/{projectId}/providers
+	// POST /api/projects/{projectId}/providers
 	CreateSandboxProviderInstance(ctx context.Context, req *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error)
 	// CreateSandboxSecretBinding implements create-sandbox-secret-binding operation.
 	//
 	// Grant use of a secret to a led discobox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 	CreateSandboxSecretBinding(ctx context.Context, req *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error)
 	// CreateSandboxTrustRequest implements create-sandbox-trust-request operation.
 	//
 	// Record an agent's host trust request.
 	//
-	// POST /pool-agent/{poolId}/sandbox-trust-requests
+	// POST /api/pool-agent/{poolId}/sandbox-trust-requests
 	CreateSandboxTrustRequest(ctx context.Context, req *CreateSandboxTrustRequestBody, params CreateSandboxTrustRequestParams) (CreateSandboxTrustRequestRes, error)
 	// CreateSecret implements create-secret operation.
 	//
 	// Create a secret.
 	//
-	// POST /projects/{projectId}/secrets
+	// POST /api/projects/{projectId}/secrets
 	CreateSecret(ctx context.Context, req *CreateSecretBody, params CreateSecretParams) (CreateSecretRes, error)
 	// CreateSecretBinding implements create-secret-binding operation.
 	//
 	// Bind a secret to a project, harness config or discobox.
 	//
-	// POST /projects/{projectId}/secret-bindings
+	// POST /api/projects/{projectId}/secret-bindings
 	CreateSecretBinding(ctx context.Context, req *CreateSecretBindingBody, params CreateSecretBindingParams) (CreateSecretBindingRes, error)
 	// DeleteHarnessConfig implements delete-harness-config operation.
 	//
 	// Delete a harness config.
 	//
-	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
+	// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}
 	DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error)
 	// DeleteOidcIssuer implements delete-oidc-issuer operation.
 	//
 	// Remove an OIDCIssuer.
 	//
-	// DELETE /oidc-issuers/{issuerId}
+	// DELETE /api/oidc-issuers/{issuerId}
 	DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error)
 	// DeleteOidcRule implements delete-oidc-rule operation.
 	//
 	// Remove an OIDCRule.
 	//
-	// DELETE /oidc-rules/{ruleId}
+	// DELETE /api/oidc-rules/{ruleId}
 	DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error)
 	// DeletePeer implements delete-peer operation.
 	//
 	// Revoke an enrolled peer.
 	//
-	// DELETE /peers/{peerId}
+	// DELETE /api/peers/{peerId}
 	DeletePeer(ctx context.Context, params DeletePeerParams) (DeletePeerRes, error)
 	// DeletePool implements delete-pool operation.
 	//
 	// Delete a pool.
 	//
-	// DELETE /projects/{projectId}/pools/{poolId}
+	// DELETE /api/projects/{projectId}/pools/{poolId}
 	DeletePool(ctx context.Context, params DeletePoolParams) (DeletePoolRes, error)
 	// DeleteProject implements delete-project operation.
 	//
 	// Delete a project.
 	//
-	// DELETE /projects/{projectId}
+	// DELETE /api/projects/{projectId}
 	DeleteProject(ctx context.Context, params DeleteProjectParams) (DeleteProjectRes, error)
 	// DeleteProjectGateway implements delete-project-gateway operation.
 	//
 	// Remove a gateway.
 	//
-	// DELETE /projects/{projectId}/gateways/{gatewayName}
+	// DELETE /api/projects/{projectId}/gateways/{gatewayName}
 	DeleteProjectGateway(ctx context.Context, params DeleteProjectGatewayParams) (DeleteProjectGatewayRes, error)
 	// DeleteProjectSkillsSource implements delete-project-skills-source operation.
 	//
 	// Remove a skills repository from the project's list.
 	//
-	// DELETE /projects/{projectId}/skills-sources/{skillsSourceId}
+	// DELETE /api/projects/{projectId}/skills-sources/{skillsSourceId}
 	DeleteProjectSkillsSource(ctx context.Context, params DeleteProjectSkillsSourceParams) (DeleteProjectSkillsSourceRes, error)
 	// DeleteSSHKey implements delete-ssh-key operation.
 	//
 	// Revoke an SSH key.
 	//
-	// DELETE /projects/{projectId}/ssh-keys/{sshKeyId}
+	// DELETE /api/projects/{projectId}/ssh-keys/{sshKeyId}
 	DeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams) (DeleteSSHKeyRes, error)
 	// DeleteSandbox implements delete-sandbox operation.
 	//
@@ -264,69 +264,69 @@ type Handler interface {
 	// can be restored with unarchive until its project's archive retention runs out, after which it is
 	// purged automatically. To destroy a sandbox and its data now, use purge.
 	//
-	// DELETE /projects/{projectId}/sandboxes/{sandboxId}
+	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 	DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (DeleteSandboxRes, error)
 	// DeleteSandboxExec implements delete-sandbox-exec operation.
 	//
 	// Destroy an exec runtime in a sandbox.
 	//
-	// DELETE /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 	DeleteSandboxExec(ctx context.Context, params DeleteSandboxExecParams) (DeleteSandboxExecRes, error)
 	// DeleteSandboxHostTrust implements delete-sandbox-host-trust operation.
 	//
 	// Revoke a sandbox's trust of a host.
 	//
-	// DELETE /projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
+	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
 	DeleteSandboxHostTrust(ctx context.Context, params DeleteSandboxHostTrustParams) (DeleteSandboxHostTrustRes, error)
 	// DeleteSandboxProviderInstance implements delete-sandbox-provider-instance operation.
 	//
 	// Delete a sandbox provider instance.
 	//
-	// DELETE /projects/{projectId}/providers/{providerId}
+	// DELETE /api/projects/{projectId}/providers/{providerId}
 	DeleteSandboxProviderInstance(ctx context.Context, params DeleteSandboxProviderInstanceParams) (DeleteSandboxProviderInstanceRes, error)
 	// DeleteSecret implements delete-secret operation.
 	//
 	// Delete a secret.
 	//
-	// DELETE /projects/{projectId}/secrets/{secretId}
+	// DELETE /api/projects/{projectId}/secrets/{secretId}
 	DeleteSecret(ctx context.Context, params DeleteSecretParams) (DeleteSecretRes, error)
 	// DeleteSecretBinding implements delete-secret-binding operation.
 	//
 	// Remove a secret binding and every binding handed on under it.
 	//
-	// DELETE /projects/{projectId}/secret-bindings/{bindingId}
+	// DELETE /api/projects/{projectId}/secret-bindings/{bindingId}
 	DeleteSecretBinding(ctx context.Context, params DeleteSecretBindingParams) (DeleteSecretBindingRes, error)
 	// DenyAPIAccessRequest implements deny-api-access-request operation.
 	//
-	// POST /projects/{projectId}/api-access-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/api-access-requests/{requestId}/deny
 	DenyAPIAccessRequest(ctx context.Context, req OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
 	// DenyAdoptionRequest implements deny-adoption-request operation.
 	//
-	// POST /projects/{projectId}/adoption-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/adoption-requests/{requestId}/deny
 	DenyAdoptionRequest(ctx context.Context, req OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
 	// DenySecretRequest implements deny-secret-request operation.
 	//
 	// Deny a secret request.
 	//
-	// POST /projects/{projectId}/secret-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/secret-requests/{requestId}/deny
 	DenySecretRequest(ctx context.Context, req OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error)
 	// DenyTrustRequest implements deny-trust-request operation.
 	//
 	// Deny a host trust request.
 	//
-	// POST /projects/{projectId}/trust-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 	DenyTrustRequest(ctx context.Context, req OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
 	// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
 	//
 	// Discard sandbox harness config changes.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
 	DiscardSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (DiscardSandboxHarnessConfigChangesRes, error)
 	// DismissSecretRefreshRequest implements dismiss-secret-refresh-request operation.
 	//
 	// Dismiss a refresh request without writing a value.
 	//
-	// POST /projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
+	// POST /api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
 	DismissSecretRefreshRequest(ctx context.Context, params DismissSecretRefreshRequestParams) (DismissSecretRefreshRequestRes, error)
 	// ExportSandboxFiles implements export-sandbox-files operation.
 	//
@@ -335,21 +335,21 @@ type Handler interface {
 	// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
 	// linked tree.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error)
 	// ForceJob implements force-job operation.
 	//
 	// Force a pending, scheduled, or backoff job to run immediately.
 	//
-	// POST /projects/{projectId}/jobs/{jobId}/force
+	// POST /api/projects/{projectId}/jobs/{jobId}/force
 	ForceJob(ctx context.Context, params ForceJobParams) (ForceJobRes, error)
 	// GetAPIAccessRequest implements get-api-access-request operation.
 	//
-	// GET /projects/{projectId}/api-access-requests/{requestId}
+	// GET /api/projects/{projectId}/api-access-requests/{requestId}
 	GetAPIAccessRequest(ctx context.Context, params GetAPIAccessRequestParams) (GetAPIAccessRequestRes, error)
 	// GetAdoptionRequest implements get-adoption-request operation.
 	//
-	// GET /projects/{projectId}/adoption-requests/{requestId}
+	// GET /api/projects/{projectId}/adoption-requests/{requestId}
 	GetAdoptionRequest(ctx context.Context, params GetAdoptionRequestParams) (GetAdoptionRequestRes, error)
 	// GetHTTPAudit implements get-http-audit operation.
 	//
@@ -357,25 +357,25 @@ type Handler interface {
 	// because an audit record ID is only unique within it. The bodies and any upgraded stream are read
 	// separately, through the recording route beside this one.
 	//
-	// GET /projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
+	// GET /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
 	GetHTTPAudit(ctx context.Context, params GetHTTPAuditParams) (GetHTTPAuditRes, error)
 	// GetHarnessConfig implements get-harness-config operation.
 	//
 	// Get a harness config.
 	//
-	// GET /projects/{projectId}/harness-configs/{harnessConfigId}
+	// GET /api/projects/{projectId}/harness-configs/{harnessConfigId}
 	GetHarnessConfig(ctx context.Context, params GetHarnessConfigParams) (GetHarnessConfigRes, error)
 	// GetJob implements get-job operation.
 	//
 	// Get a job.
 	//
-	// GET /projects/{projectId}/jobs/{jobId}
+	// GET /api/projects/{projectId}/jobs/{jobId}
 	GetJob(ctx context.Context, params GetJobParams) (GetJobRes, error)
 	// GetPool implements get-pool operation.
 	//
 	// Get a pool.
 	//
-	// GET /projects/{projectId}/pools/{poolId}
+	// GET /api/projects/{projectId}/pools/{poolId}
 	GetPool(ctx context.Context, params GetPoolParams) (GetPoolRes, error)
 	// GetPoolAssetBlob implements get-pool-asset-blob operation.
 	//
@@ -384,7 +384,7 @@ type Handler interface {
 	// digest as they are sent, and a blob that does not match is cut off rather than completed.
 	// Immutable and cacheable forever.
 	//
-	// GET /pool-agent/{poolId}/assets/blobs/{digest}
+	// GET /api/pool-agent/{poolId}/assets/blobs/{digest}
 	GetPoolAssetBlob(ctx context.Context, params GetPoolAssetBlobParams) (GetPoolAssetBlobRes, error)
 	// GetPoolAssetManifest implements get-pool-asset-manifest operation.
 	//
@@ -392,55 +392,55 @@ type Handler interface {
 	// by the release or by a harness config of the pool's project, or one such an index lists, under the
 	// name its pin carries; anything else is a 404. Immutable.
 	//
-	// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
+	// GET /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}
 	GetPoolAssetManifest(ctx context.Context, params GetPoolAssetManifestParams) (GetPoolAssetManifestRes, error)
 	// GetPoolSandboxRuntimeIntent implements get-pool-sandbox-runtime-intent operation.
 	//
 	// Read pending runtime changes for a hosted sandbox.
 	//
-	// GET /pool-agent/{poolId}/runtime-intent
+	// GET /api/pool-agent/{poolId}/runtime-intent
 	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
 	// GetProject implements get-project operation.
 	//
 	// Get a project.
 	//
-	// GET /projects/{projectId}
+	// GET /api/projects/{projectId}
 	GetProject(ctx context.Context, params GetProjectParams) (GetProjectRes, error)
 	// GetProjectGateway implements get-project-gateway operation.
 	//
 	// Get a gateway.
 	//
-	// GET /projects/{projectId}/gateways/{gatewayName}
+	// GET /api/projects/{projectId}/gateways/{gatewayName}
 	GetProjectGateway(ctx context.Context, params GetProjectGatewayParams) (GetProjectGatewayRes, error)
 	// GetSSHIngress implements get-ssh-ingress operation.
 	//
 	// Discover this server's SSH ingress endpoint and host key.
 	//
-	// GET /ssh
+	// GET /api/ssh
 	GetSSHIngress(ctx context.Context) (GetSSHIngressRes, error)
 	// GetSandbox implements get-sandbox operation.
 	//
 	// Get a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 	GetSandbox(ctx context.Context, params GetSandboxParams) (GetSandboxRes, error)
 	// GetSandboxCredentialRequest implements get-sandbox-credential-request operation.
 	//
 	// Poll an agent credential request.
 	//
-	// GET /pool-agent/{poolId}/sandbox-credential-requests/{requestId}
+	// GET /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}
 	GetSandboxCredentialRequest(ctx context.Context, params GetSandboxCredentialRequestParams) (GetSandboxCredentialRequestRes, error)
 	// GetSandboxExec implements get-sandbox-exec operation.
 	//
 	// Get an exec runtime in a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 	GetSandboxExec(ctx context.Context, params GetSandboxExecParams) (GetSandboxExecRes, error)
 	// GetSandboxExecResources implements get-sandbox-exec-resources operation.
 	//
 	// Get the latest opaque resource snapshot for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
 	GetSandboxExecResources(ctx context.Context, params GetSandboxExecResourcesParams) (GetSandboxExecResourcesRes, error)
 	// GetSandboxExecScreen implements get-sandbox-exec-screen operation.
 	//
@@ -449,85 +449,85 @@ type Handler interface {
 	// for an exec with no terminal. A discobox that is not running is answered from the screen it last
 	// posted, which has no scrollback.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 	GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (GetSandboxExecScreenRes, error)
 	// GetSandboxHarnessConfigChanges implements get-sandbox-harness-config-changes operation.
 	//
 	// Get sandbox harness config changes.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
 	GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (GetSandboxHarnessConfigChangesRes, error)
 	// GetSandboxProviderInstance implements get-sandbox-provider-instance operation.
 	//
 	// Get a sandbox provider instance.
 	//
-	// GET /projects/{projectId}/providers/{providerId}
+	// GET /api/projects/{projectId}/providers/{providerId}
 	GetSandboxProviderInstance(ctx context.Context, params GetSandboxProviderInstanceParams) (GetSandboxProviderInstanceRes, error)
 	// GetSandboxService implements get-sandbox-service operation.
 	//
 	// Get a declared service in a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 	GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (GetSandboxServiceRes, error)
 	// GetSandboxSkills implements get-sandbox-skills operation.
 	//
 	// List a sandbox's skills.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 	GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (GetSandboxSkillsRes, error)
 	// GetSandboxSourceReset implements get-sandbox-source-reset operation.
 	//
 	// Read a sandbox source's reset state.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 	GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (GetSandboxSourceResetRes, error)
 	// GetSandboxTrustRequest implements get-sandbox-trust-request operation.
 	//
 	// Poll an agent host trust request.
 	//
-	// GET /pool-agent/{poolId}/sandbox-trust-requests/{requestId}
+	// GET /api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}
 	GetSandboxTrustRequest(ctx context.Context, params GetSandboxTrustRequestParams) (GetSandboxTrustRequestRes, error)
 	// GetSecret implements get-secret operation.
 	//
 	// Get a secret.
 	//
-	// GET /projects/{projectId}/secrets/{secretId}
+	// GET /api/projects/{projectId}/secrets/{secretId}
 	GetSecret(ctx context.Context, params GetSecretParams) (GetSecretRes, error)
 	// GetSecretBinding implements get-secret-binding operation.
 	//
 	// Show a secret binding.
 	//
-	// GET /projects/{projectId}/secret-bindings/{bindingId}
+	// GET /api/projects/{projectId}/secret-bindings/{bindingId}
 	GetSecretBinding(ctx context.Context, params GetSecretBindingParams) (GetSecretBindingRes, error)
 	// GetSecretRequest implements get-secret-request operation.
 	//
 	// Get a secret request; includes decrypted value when approved and not expired.
 	//
-	// GET /projects/{projectId}/secret-requests/{requestId}
+	// GET /api/projects/{projectId}/secret-requests/{requestId}
 	GetSecretRequest(ctx context.Context, params GetSecretRequestParams) (GetSecretRequestRes, error)
 	// GetServerInfo implements get-server-info operation.
 	//
 	// Describe this server.
 	//
-	// GET /server
+	// GET /api/server
 	GetServerInfo(ctx context.Context) (GetServerInfoRes, error)
 	// GetServerPeer implements get-server-peer operation.
 	//
 	// Discover this server's own peer ID.
 	//
-	// GET /server/peer
+	// GET /api/server/peer
 	GetServerPeer(ctx context.Context) (GetServerPeerRes, error)
 	// GetTrustRequest implements get-trust-request operation.
 	//
 	// Get a host trust request.
 	//
-	// GET /projects/{projectId}/trust-requests/{requestId}
+	// GET /api/projects/{projectId}/trust-requests/{requestId}
 	GetTrustRequest(ctx context.Context, params GetTrustRequestParams) (GetTrustRequestRes, error)
 	// GetWhoAmI implements get-who-am-i operation.
 	//
 	// Who this server takes the caller to be, with the ID a project admin adds them by.
 	//
-	// GET /whoami
+	// GET /api/whoami
 	GetWhoAmI(ctx context.Context) (GetWhoAmIRes, error)
 	// ImportSandboxFiles implements import-sandbox-files operation.
 	//
@@ -538,27 +538,27 @@ type Handler interface {
 	// after children. preserve applies ordinary permissions and access and modification times, never
 	// ownership or privileged bits.
 	//
-	// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+	// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ImportSandboxFiles(ctx context.Context, req ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error)
 	// ListAPIAccessRequests implements list-api-access-requests operation.
 	//
-	// GET /projects/{projectId}/api-access-requests
+	// GET /api/projects/{projectId}/api-access-requests
 	ListAPIAccessRequests(ctx context.Context, params ListAPIAccessRequestsParams) (ListAPIAccessRequestsRes, error)
 	// ListAdoptionRequests implements list-adoption-requests operation.
 	//
-	// GET /projects/{projectId}/adoption-requests
+	// GET /api/projects/{projectId}/adoption-requests
 	ListAdoptionRequests(ctx context.Context, params ListAdoptionRequestsParams) (ListAdoptionRequestsRes, error)
 	// ListApprovalRequests implements list-approval-requests operation.
 	//
 	// List the project's credential and trust requests as one inbox.
 	//
-	// GET /projects/{projectId}/approval-requests
+	// GET /api/projects/{projectId}/approval-requests
 	ListApprovalRequests(ctx context.Context, params ListApprovalRequestsParams) (ListApprovalRequestsRes, error)
 	// ListBoundSecrets implements list-bound-secrets operation.
 	//
 	// What a project, harness config or discobox holds, resolved.
 	//
-	// GET /projects/{projectId}/bound-secrets
+	// GET /api/projects/{projectId}/bound-secrets
 	ListBoundSecrets(ctx context.Context, params ListBoundSecretsParams) (ListBoundSecretsRes, error)
 	// ListDNSAudit implements list-dns-audit operation.
 	//
@@ -566,7 +566,7 @@ type Handler interface {
 	// pool through its agent and merged the way the HTTP audit is (ADR 0130 §§1, 4; ADR 0148). A pool
 	// that does not answer is listed in unavailablePools rather than dropped.
 	//
-	// GET /projects/{projectId}/audit/dns
+	// GET /api/projects/{projectId}/audit/dns
 	ListDNSAudit(ctx context.Context, params ListDNSAuditParams) (ListDNSAuditRes, error)
 	// ListExecEvents implements list-exec-events operation.
 	//
@@ -574,7 +574,7 @@ type Handler interface {
 	//  recorded by the sandbox agent inside the sandbox. They are sandbox-attested and read only from a
 	// running sandbox; the read never starts one.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
 	ListExecEvents(ctx context.Context, params ListExecEventsParams) (ListExecEventsRes, error)
 	// ListHTTPAudit implements list-http-audit operation.
 	//
@@ -583,154 +583,154 @@ type Handler interface {
 	// audit retention window after the record of which pool that was is gone. A pool that does not
 	// answer is listed in unavailablePools rather than dropped.
 	//
-	// GET /projects/{projectId}/audit/http
+	// GET /api/projects/{projectId}/audit/http
 	ListHTTPAudit(ctx context.Context, params ListHTTPAuditParams) (ListHTTPAuditRes, error)
 	// ListHarnessConfigs implements list-harness-configs operation.
 	//
 	// List harness configs.
 	//
-	// GET /projects/{projectId}/harness-configs
+	// GET /api/projects/{projectId}/harness-configs
 	ListHarnessConfigs(ctx context.Context, params ListHarnessConfigsParams) (ListHarnessConfigsRes, error)
 	// ListHarnessHooks implements list-harness-hooks operation.
 	//
 	// List recent sandbox harness hook payload logs.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 	ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (ListHarnessHooksRes, error)
 	// ListJobs implements list-jobs operation.
 	//
 	// List jobs for a project.
 	//
-	// GET /projects/{projectId}/jobs
+	// GET /api/projects/{projectId}/jobs
 	ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error)
 	// ListOidcIssuers implements list-oidc-issuers operation.
 	//
 	// List trusted OIDCIssuers.
 	//
-	// GET /oidc-issuers
+	// GET /api/oidc-issuers
 	ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error)
 	// ListOidcRules implements list-oidc-rules operation.
 	//
 	// List trusted OIDCRules.
 	//
-	// GET /oidc-rules
+	// GET /api/oidc-rules
 	ListOidcRules(ctx context.Context) (ListOidcRulesRes, error)
 	// ListPeers implements list-peers operation.
 	//
 	// List the peers enrolled on this server.
 	//
-	// GET /peers
+	// GET /api/peers
 	ListPeers(ctx context.Context) (ListPeersRes, error)
 	// ListPoolHeldSandboxes implements list-pool-held-sandboxes operation.
 	//
 	// List every sandbox the control plane holds on this pool, the set the pool agent may not reap the
 	// trees of.
 	//
-	// GET /pool-agent/{poolId}/sandboxes
+	// GET /api/pool-agent/{poolId}/sandboxes
 	ListPoolHeldSandboxes(ctx context.Context, params ListPoolHeldSandboxesParams) (ListPoolHeldSandboxesRes, error)
 	// ListPoolHostTrusts implements list-pool-host-trusts operation.
 	//
 	// List the live host trusts of every sandbox on the pool.
 	//
-	// GET /pool-agent/{poolId}/sandbox-host-trusts
+	// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 	ListPoolHostTrusts(ctx context.Context, params ListPoolHostTrustsParams) (ListPoolHostTrustsRes, error)
 	// ListPools implements list-pools operation.
 	//
 	// List pools.
 	//
-	// GET /projects/{projectId}/pools
+	// GET /api/projects/{projectId}/pools
 	ListPools(ctx context.Context, params ListPoolsParams) (ListPoolsRes, error)
 	// ListProjectGateways implements list-project-gateways operation.
 	//
 	// List the gateways every discobox of the project is routed through.
 	//
-	// GET /projects/{projectId}/gateways
+	// GET /api/projects/{projectId}/gateways
 	ListProjectGateways(ctx context.Context, params ListProjectGatewaysParams) (ListProjectGatewaysRes, error)
 	// ListProjectMembers implements list-project-members operation.
 	//
 	// List who holds a role in the project.
 	//
-	// GET /projects/{projectId}/members
+	// GET /api/projects/{projectId}/members
 	ListProjectMembers(ctx context.Context, params ListProjectMembersParams) (ListProjectMembersRes, error)
 	// ListProjectSkillsSources implements list-project-skills-sources operation.
 	//
 	// List the skills repositories every discobox of the project is created with, in order.
 	//
-	// GET /projects/{projectId}/skills-sources
+	// GET /api/projects/{projectId}/skills-sources
 	ListProjectSkillsSources(ctx context.Context, params ListProjectSkillsSourcesParams) (ListProjectSkillsSourcesRes, error)
 	// ListProjects implements list-projects operation.
 	//
 	// List projects.
 	//
-	// GET /projects
+	// GET /api/projects
 	ListProjects(ctx context.Context) (ListProjectsRes, error)
 	// ListSSHKeys implements list-ssh-keys operation.
 	//
 	// List SSH keys.
 	//
-	// GET /projects/{projectId}/ssh-keys
+	// GET /api/projects/{projectId}/ssh-keys
 	ListSSHKeys(ctx context.Context, params ListSSHKeysParams) (ListSSHKeysRes, error)
 	// ListSandboxCredentials implements list-sandbox-credentials operation.
 	//
 	// List the credentials a sandbox's bindings give it.
 	//
-	// GET /pool-agent/{poolId}/sandbox-credentials
+	// GET /api/pool-agent/{poolId}/sandbox-credentials
 	ListSandboxCredentials(ctx context.Context, params ListSandboxCredentialsParams) (ListSandboxCredentialsRes, error)
 	// ListSandboxExecEvents implements list-sandbox-exec-events operation.
 	//
 	// List recent audit events for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
 	ListSandboxExecEvents(ctx context.Context, params ListSandboxExecEventsParams) (ListSandboxExecEventsRes, error)
 	// ListSandboxExecLogs implements list-sandbox-exec-logs operation.
 	//
 	// List logs for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
 	ListSandboxExecLogs(ctx context.Context, params ListSandboxExecLogsParams) (ListSandboxExecLogsRes, error)
 	// ListSandboxExecResourceHistory implements list-sandbox-exec-resource-history operation.
 	//
 	// List recent opaque resource snapshots for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
 	ListSandboxExecResourceHistory(ctx context.Context, params ListSandboxExecResourceHistoryParams) (ListSandboxExecResourceHistoryRes, error)
 	// ListSandboxExecs implements list-sandbox-execs operation.
 	//
 	// List exec runtimes in a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 	ListSandboxExecs(ctx context.Context, params ListSandboxExecsParams) (ListSandboxExecsRes, error)
 	// ListSandboxFiles implements list-sandbox-files operation.
 	//
 	// Lists a directory, each entry with its stat. 404 for a path that does not exist, 409 for one that
 	// is not a directory.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
 	ListSandboxFiles(ctx context.Context, params ListSandboxFilesParams) (ListSandboxFilesRes, error)
 	// ListSandboxHostTrusts implements list-sandbox-host-trusts operation.
 	//
 	// List the hosts a sandbox trusts.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/host-trusts
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 	ListSandboxHostTrusts(ctx context.Context, params ListSandboxHostTrustsParams) (ListSandboxHostTrustsRes, error)
 	// ListSandboxProviderCatalog implements list-sandbox-provider-catalog operation.
 	//
 	// List sandbox provider catalog.
 	//
-	// GET /providers/catalog
+	// GET /api/providers/catalog
 	ListSandboxProviderCatalog(ctx context.Context) (ListSandboxProviderCatalogRes, error)
 	// ListSandboxProviderInstances implements list-sandbox-provider-instances operation.
 	//
 	// List sandbox provider instances.
 	//
-	// GET /projects/{projectId}/providers
+	// GET /api/projects/{projectId}/providers
 	ListSandboxProviderInstances(ctx context.Context, params ListSandboxProviderInstancesParams) (ListSandboxProviderInstancesRes, error)
 	// ListSandboxServiceLogs implements list-sandbox-service-logs operation.
 	//
 	// Returns the transcript of the service's current or last run. A service that has never run has an
 	// empty transcript rather than an error.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
 	ListSandboxServiceLogs(ctx context.Context, params ListSandboxServiceLogsParams) (ListSandboxServiceLogsRes, error)
 	// ListSandboxServices implements list-sandbox-services operation.
 	//
@@ -738,38 +738,38 @@ type Handler interface {
 	// the state of the exec running it. Declarations are re-read on every request, so a service file
 	// added or edited while the sandbox is up appears immediately.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services
 	ListSandboxServices(ctx context.Context, params ListSandboxServicesParams) (ListSandboxServicesRes, error)
 	// ListSandboxTools implements list-sandbox-tools operation.
 	//
 	// Lists the tools the sandbox's image and primary source declare, in filename order within each.
 	// Declarations are re-read on every request.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/tools
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools
 	ListSandboxTools(ctx context.Context, params ListSandboxToolsParams) (ListSandboxToolsRes, error)
 	// ListSandboxes implements list-sandboxes operation.
 	//
 	// List sandboxes.
 	//
-	// GET /projects/{projectId}/sandboxes
+	// GET /api/projects/{projectId}/sandboxes
 	ListSandboxes(ctx context.Context, params ListSandboxesParams) (ListSandboxesRes, error)
 	// ListSecretBindingEvents implements list-secret-binding-events operation.
 	//
 	// Read the history of secret bindings, newest first.
 	//
-	// GET /projects/{projectId}/secret-binding-events
+	// GET /api/projects/{projectId}/secret-binding-events
 	ListSecretBindingEvents(ctx context.Context, params ListSecretBindingEventsParams) (ListSecretBindingEventsRes, error)
 	// ListSecretBindings implements list-secret-bindings operation.
 	//
 	// List secret bindings.
 	//
-	// GET /projects/{projectId}/secret-bindings
+	// GET /api/projects/{projectId}/secret-bindings
 	ListSecretBindings(ctx context.Context, params ListSecretBindingsParams) (ListSecretBindingsRes, error)
 	// ListSecretRefreshRequests implements list-secret-refresh-requests operation.
 	//
 	// List requests for a new value of a token.
 	//
-	// GET /projects/{projectId}/secret-refresh-requests
+	// GET /api/projects/{projectId}/secret-refresh-requests
 	ListSecretRefreshRequests(ctx context.Context, params ListSecretRefreshRequestsParams) (ListSecretRefreshRequestsRes, error)
 	// ListSecretRefreshes implements list-secret-refreshes operation.
 	//
@@ -778,43 +778,43 @@ type Handler interface {
 	// because it outlives the discoboxes it names. An answer's principal and time are the control
 	// plane's record; how the value was produced is the answering client's own account.
 	//
-	// GET /projects/{projectId}/secret-refreshes
+	// GET /api/projects/{projectId}/secret-refreshes
 	ListSecretRefreshes(ctx context.Context, params ListSecretRefreshesParams) (ListSecretRefreshesRes, error)
 	// ListSecretRejections implements list-secret-rejections operation.
 	//
 	// List credentials an upstream has refused.
 	//
-	// GET /projects/{projectId}/secret-rejections
+	// GET /api/projects/{projectId}/secret-rejections
 	ListSecretRejections(ctx context.Context, params ListSecretRejectionsParams) (ListSecretRejectionsRes, error)
 	// ListSecretRequests implements list-secret-requests operation.
 	//
 	// List secret requests.
 	//
-	// GET /projects/{projectId}/secret-requests
+	// GET /api/projects/{projectId}/secret-requests
 	ListSecretRequests(ctx context.Context, params ListSecretRequestsParams) (ListSecretRequestsRes, error)
 	// ListSecrets implements list-secrets operation.
 	//
 	// List secrets.
 	//
-	// GET /projects/{projectId}/secrets
+	// GET /api/projects/{projectId}/secrets
 	ListSecrets(ctx context.Context, params ListSecretsParams) (ListSecretsRes, error)
 	// ListTrustRequests implements list-trust-requests operation.
 	//
 	// List host trust requests.
 	//
-	// GET /projects/{projectId}/trust-requests
+	// GET /api/projects/{projectId}/trust-requests
 	ListTrustRequests(ctx context.Context, params ListTrustRequestsParams) (ListTrustRequestsRes, error)
 	// MakeSandboxDirectory implements make-sandbox-directory operation.
 	//
 	// Creates a directory. 409 when the path exists, unless parents is set and it is a directory.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
 	MakeSandboxDirectory(ctx context.Context, req *SandboxFileMkdirRequest, params MakeSandboxDirectoryParams) (MakeSandboxDirectoryRes, error)
 	// MintSandboxAgentStatusTokens implements mint-sandbox-agent-status-tokens operation.
 	//
 	// Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts.
 	//
-	// POST /pool-agent/{poolId}/sandbox-agent-status-tokens
+	// POST /api/pool-agent/{poolId}/sandbox-agent-status-tokens
 	MintSandboxAgentStatusTokens(ctx context.Context, req *MintSandboxAgentStatusTokensBody, params MintSandboxAgentStatusTokensParams) (MintSandboxAgentStatusTokensRes, error)
 	// MoveSandboxFile implements move-sandbox-file operation.
 	//
@@ -822,19 +822,19 @@ type Handler interface {
 	// destination that does unless replace is set, which replaces whatever is there, a directory
 	// included. A Windows discobox replaces a file only.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 	MoveSandboxFile(ctx context.Context, req *SandboxFileTransferRequest, params MoveSandboxFileParams) (MoveSandboxFileRes, error)
 	// MutateSandboxSkills implements mutate-sandbox-skills operation.
 	//
 	// Publish a change to a sandbox's managed skills.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 	MutateSandboxSkills(ctx context.Context, req *SandboxSkillMutation, params MutateSandboxSkillsParams) (MutateSandboxSkillsRes, error)
 	// PostSandboxSourceReset implements post-sandbox-source-reset operation.
 	//
 	// Reset a materialized source to a published commit.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 	PostSandboxSourceReset(ctx context.Context, req *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error)
 	// PullSandboxSource implements pull-sandbox-source operation.
 	//
@@ -844,7 +844,7 @@ type Handler interface {
 	// (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
 	// fetches from its discobox remote; nothing in the sandbox moves.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 	PullSandboxSource(ctx context.Context, req *PullSandboxSourceBody, params PullSandboxSourceParams) (PullSandboxSourceRes, error)
 	// PurgeSandbox implements purge-sandbox operation.
 	//
@@ -854,39 +854,39 @@ type Handler interface {
 	// row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
 	// background regardless.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/purge
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 	PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (PurgeSandboxRes, error)
 	// PutProjectGateway implements put-project-gateway operation.
 	//
 	// Every discobox of the project is routed through it from its next request; a discobox whose pool
 	// cannot be reached yet takes it when the pool can.
 	//
-	// PUT /projects/{projectId}/gateways/{gatewayName}
+	// PUT /api/projects/{projectId}/gateways/{gatewayName}
 	PutProjectGateway(ctx context.Context, req *PutProjectGatewayBody, params PutProjectGatewayParams) (PutProjectGatewayRes, error)
 	// ReadSandboxFile implements read-sandbox-file operation.
 	//
 	// Streams a file's content, or a byte range of it. 404 for a path that does not exist, 409 for a
 	// directory.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 	ReadSandboxFile(ctx context.Context, params ReadSandboxFileParams) (ReadSandboxFileRes, error)
 	// ReconcilePool implements reconcile-pool operation.
 	//
 	// Reconcile a pool.
 	//
-	// POST /projects/{projectId}/pools/{poolId}/reconcile
+	// POST /api/projects/{projectId}/pools/{poolId}/reconcile
 	ReconcilePool(ctx context.Context, params ReconcilePoolParams) (ReconcilePoolRes, error)
 	// ReconcileSandbox implements reconcile-sandbox operation.
 	//
 	// Reconcile a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/reconcile
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 	ReconcileSandbox(ctx context.Context, params ReconcileSandboxParams) (ReconcileSandboxRes, error)
 	// ReconsiderSandboxHarnessConfigChanges implements reconsider-sandbox-harness-config-changes operation.
 	//
 	// Reconsider sandbox harness config changes.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
 	ReconsiderSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (ReconsiderSandboxHarnessConfigChangesRes, error)
 	// RefreshHarnessConfigImage implements refresh-harness-config-image operation.
 	//
@@ -896,7 +896,7 @@ type Handler interface {
 	// and its sandboxes can never report an available upgrade. Built-in configs get this
 	// automatically on server start; user-registered ones need this call.
 	//
-	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
+	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
 	RefreshHarnessConfigImage(ctx context.Context, params RefreshHarnessConfigImageParams) (RefreshHarnessConfigImageRes, error)
 	// RefreshSecret implements refresh-secret operation.
 	//
@@ -904,24 +904,24 @@ type Handler interface {
 	// Closes every open refresh request on the secret. The command a client reports is recorded, never
 	// checked.
 	//
-	// POST /projects/{projectId}/secrets/{secretId}/refresh
+	// POST /api/projects/{projectId}/secrets/{secretId}/refresh
 	RefreshSecret(ctx context.Context, req *RefreshSecretBody, params RefreshSecretParams) (RefreshSecretRes, error)
 	// ReleaseSandbox implements release-sandbox operation.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/release
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/release
 	ReleaseSandbox(ctx context.Context, params ReleaseSandboxParams) (ReleaseSandboxRes, error)
 	// RemoveProjectMember implements remove-project-member operation.
 	//
 	// Remove a person from the project.
 	//
-	// DELETE /projects/{projectId}/members
+	// DELETE /api/projects/{projectId}/members
 	RemoveProjectMember(ctx context.Context, params RemoveProjectMemberParams) (RemoveProjectMemberRes, error)
 	// RemoveSandboxFile implements remove-sandbox-file operation.
 	//
 	// Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
 	// that is not empty unless recursive is set.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
 	RemoveSandboxFile(ctx context.Context, req *SandboxFileRemoveRequest, params RemoveSandboxFileParams) (RemoveSandboxFileRes, error)
 	// RepairSandbox implements repair-sandbox operation.
 	//
@@ -938,38 +938,38 @@ type Handler interface {
 	// waiting for its pool to come back after a restart or handover, which it goes on doing in the
 	// background.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 	RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error)
 	// ReportPoolResources implements report-pool-resources operation.
 	//
 	// Report what this pool and each sandbox on it are consuming.
 	//
-	// POST /pool-agent/{poolId}/resources
+	// POST /api/pool-agent/{poolId}/resources
 	ReportPoolResources(ctx context.Context, req *ReportPoolResourcesBody, params ReportPoolResourcesParams) (ReportPoolResourcesRes, error)
 	// ReportPoolSandboxStates implements report-pool-sandbox-states operation.
 	//
 	// Report observed sandbox states from the pool agent.
 	//
-	// POST /pool-agent/{poolId}/sandbox-states
+	// POST /api/pool-agent/{poolId}/sandbox-states
 	ReportPoolSandboxStates(ctx context.Context, req *ReportPoolSandboxStatesBody, params ReportPoolSandboxStatesParams) (ReportPoolSandboxStatesRes, error)
 	// ReportSandboxAgentStatus implements report-sandbox-agent-status operation.
 	//
 	// Report polled sandbox-agent status for one or more hosted sandboxes.
 	//
-	// POST /pool-agent/{poolId}/sandbox-agent-status
+	// POST /api/pool-agent/{poolId}/sandbox-agent-status
 	ReportSandboxAgentStatus(ctx context.Context, req *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (ReportSandboxAgentStatusRes, error)
 	// ReportSandboxInventories implements report-sandbox-inventories operation.
 	//
 	// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
 	// it did not.
 	//
-	// POST /pool-agent/{poolId}/sandbox-inventories
+	// POST /api/pool-agent/{poolId}/sandbox-inventories
 	ReportSandboxInventories(ctx context.Context, req *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (ReportSandboxInventoriesRes, error)
 	// ReportSandboxSecretRejection implements report-sandbox-secret-rejection operation.
 	//
 	// Report what an upstream made of a swapped credential.
 	//
-	// POST /pool-agent/{poolId}/sandbox-secret-rejections
+	// POST /api/pool-agent/{poolId}/sandbox-secret-rejections
 	ReportSandboxSecretRejection(ctx context.Context, req *ReportSandboxSecretRejectionBody, params ReportSandboxSecretRejectionParams) (ReportSandboxSecretRejectionRes, error)
 	// ReprovisionSandbox implements reprovision-sandbox operation.
 	//
@@ -985,7 +985,7 @@ type Handler interface {
 	// anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure
 	// of the sandbox itself.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
 	ReprovisionSandbox(ctx context.Context, params ReprovisionSandboxParams) (ReprovisionSandboxRes, error)
 	// ResetHarnessConfig implements reset-harness-config operation.
 	//
@@ -995,19 +995,19 @@ type Handler interface {
 	// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
 	// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
 	//
-	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/reset
+	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 	ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (ResetHarnessConfigRes, error)
 	// ResolveDriverKey implements resolve-driver-key operation.
 	//
 	// Resolve the provider key a pool's host holds a sentinel for.
 	//
-	// POST /pool-agent/{poolId}/resolve-driver-key
+	// POST /api/pool-agent/{poolId}/resolve-driver-key
 	ResolveDriverKey(ctx context.Context, req *ResolveDriverKeyBody, params ResolveDriverKeyParams) (ResolveDriverKeyRes, error)
 	// ResolveGatewayHeaders implements resolve-gateway-headers operation.
 	//
 	// Resolve the server environment values a sandbox's gateway sets headers from.
 	//
-	// POST /pool-agent/{poolId}/resolve-gateway-headers
+	// POST /api/pool-agent/{poolId}/resolve-gateway-headers
 	ResolveGatewayHeaders(ctx context.Context, req *ResolveGatewayHeadersBody, params ResolveGatewayHeadersParams) (ResolveGatewayHeadersRes, error)
 	// ResolvePoolAsset implements resolve-pool-asset operation.
 	//
@@ -1020,33 +1020,33 @@ type Handler interface {
 	// carries is a 404, one two pins of different digests share is a 409, and a platform that cannot be
 	// resolved is a 502.
 	//
-	// GET /pool-agent/{poolId}/assets/{name}
+	// GET /api/pool-agent/{poolId}/assets/{name}
 	ResolvePoolAsset(ctx context.Context, params ResolvePoolAssetParams) (ResolvePoolAssetRes, error)
 	// ResolveSandboxRawSecret implements resolve-sandbox-raw-secret operation.
 	//
 	// Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for.
 	//
-	// POST /pool-agent/{poolId}/resolve-sandbox-raw-secret
+	// POST /api/pool-agent/{poolId}/resolve-sandbox-raw-secret
 	ResolveSandboxRawSecret(ctx context.Context, req *ResolveSandboxRawSecretBody, params ResolveSandboxRawSecretParams) (ResolveSandboxRawSecretRes, error)
 	// ResolveSandboxSecret implements resolve-sandbox-secret operation.
 	//
 	// Resolve a sandbox sentinel secret.
 	//
-	// POST /pool-agent/{poolId}/resolve-sandbox-secret
+	// POST /api/pool-agent/{poolId}/resolve-sandbox-secret
 	ResolveSandboxSecret(ctx context.Context, req *ResolveSandboxSecretBody, params ResolveSandboxSecretParams) (ResolveSandboxSecretRes, error)
 	// RestartSandbox implements restart-sandbox operation.
 	//
 	// Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
 	// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/restart
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 	RestartSandbox(ctx context.Context, req *RestartSandboxBody, params RestartSandboxParams) (RestartSandboxRes, error)
 	// RestartSandboxService implements restart-sandbox-service operation.
 	//
 	// Stops the service if it is running and starts it again under the same exec ID. A service that is
 	// not running is simply started.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 	RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (RestartSandboxServiceRes, error)
 	// SaveSandboxHarnessConfigChanges implements save-sandbox-harness-config-changes operation.
 	//
@@ -1054,7 +1054,7 @@ type Handler interface {
 	// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
 	// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
 	SaveSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (SaveSandboxHarnessConfigChangesRes, error)
 	// SendSandboxExecInput implements send-sandbox-exec-input operation.
 	//
@@ -1062,31 +1062,31 @@ type Handler interface {
 	// counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
 	// for an exec with no terminal or closed input, or whose program has exited.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 	SendSandboxExecInput(ctx context.Context, req *SandboxExecInputBody, params SendSandboxExecInputParams) (SendSandboxExecInputRes, error)
 	// SetDefaultHarnessConfig implements set-default-harness-config operation.
 	//
 	// Set the project default harness config.
 	//
-	// PUT /projects/{projectId}/harness-configs/{harnessConfigId}/default
+	// PUT /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 	SetDefaultHarnessConfig(ctx context.Context, params SetDefaultHarnessConfigParams) (SetDefaultHarnessConfigRes, error)
 	// SetDefaultPool implements set-default-pool operation.
 	//
 	// Set the project default pool.
 	//
-	// PUT /projects/{projectId}/pools/{poolId}/default
+	// PUT /api/projects/{projectId}/pools/{poolId}/default
 	SetDefaultPool(ctx context.Context, params SetDefaultPoolParams) (SetDefaultPoolRes, error)
 	// SetDefaultProject implements set-default-project operation.
 	//
 	// Set the user's default project.
 	//
-	// PUT /projects/{projectId}/default
+	// PUT /api/projects/{projectId}/default
 	SetDefaultProject(ctx context.Context, params SetDefaultProjectParams) (SetDefaultProjectRes, error)
 	// SetProjectMember implements set-project-member operation.
 	//
 	// Give a person a role in the project, or change the one they hold.
 	//
-	// PUT /projects/{projectId}/members
+	// PUT /api/projects/{projectId}/members
 	SetProjectMember(ctx context.Context, req *SetProjectMemberBody, params SetProjectMemberParams) (SetProjectMemberRes, error)
 	// SetSandboxFileMetadata implements set-sandbox-file-metadata operation.
 	//
@@ -1094,7 +1094,7 @@ type Handler interface {
 	// file or directory, as the default user. Refuses symlinks. Does not apply ownership, ACLs or
 	// privileged bits.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 	SetSandboxFileMetadata(ctx context.Context, req *SandboxFileMetadataRequest, params SetSandboxFileMetadataParams) (SetSandboxFileMetadataRes, error)
 	// SignInHarnessConfig implements sign-in-harness-config operation.
 	//
@@ -1108,7 +1108,7 @@ type Handler interface {
 	// Only a person signed in to this server directly may sign in, and only once every server sharing
 	// the database honors sign-ins.
 	//
-	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
 	SignInHarnessConfig(ctx context.Context, req *HarnessSignInBody, params SignInHarnessConfigParams) (SignInHarnessConfigRes, error)
 	// SignOutHarnessConfig implements sign-out-harness-config operation.
 	//
@@ -1116,7 +1116,7 @@ type Handler interface {
 	// and the entries of the config's saved credential files that reference its variable.
 	// The binding the sign-in replaced, and any sign-in it signed out, are not restored.
 	//
-	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+	// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
 	SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (SignOutHarnessConfigRes, error)
 	// StartSandbox implements start-sandbox operation.
 	//
@@ -1125,40 +1125,40 @@ type Handler interface {
 	//  While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming
 	// the current phase. The final JSON response is unchanged.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/start
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 	StartSandbox(ctx context.Context, req *StartSandboxBody, params StartSandboxParams) (StartSandboxRes, error)
 	// StartSandboxExec implements start-sandbox-exec operation.
 	//
 	// Starts a prepared sandbox exec after any desired attach stream has connected.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
 	StartSandboxExec(ctx context.Context, params StartSandboxExecParams) (StartSandboxExecRes, error)
 	// StartSandboxService implements start-sandbox-service operation.
 	//
 	// Starts the service, or returns it unchanged when it is already running. A service that has run
 	// before is relaunched under its existing exec ID rather than given a new one.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
 	StartSandboxService(ctx context.Context, params StartSandboxServiceParams) (StartSandboxServiceRes, error)
 	// StatSandboxFile implements stat-sandbox-file operation.
 	//
 	// Reports one path as the discobox's default user sees it. Every files operation acts as that user,
 	// with that user's permissions (ADR 26-10-22-499). 404 for a path that does not exist.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
 	StatSandboxFile(ctx context.Context, params StatSandboxFileParams) (StatSandboxFileRes, error)
 	// StopSandbox implements stop-sandbox operation.
 	//
 	// Stop a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/stop
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/stop
 	StopSandbox(ctx context.Context, req *StopSandboxBody, params StopSandboxParams) (StopSandboxRes, error)
 	// StopSandboxService implements stop-sandbox-service operation.
 	//
 	// Ends the service's run and keeps its record, so its output is still readable and starting it again
 	// resumes the same exec identity.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
 	StopSandboxService(ctx context.Context, params StopSandboxServiceParams) (StopSandboxServiceRes, error)
 	// StreamSandboxEvents implements stream-sandbox-events operation.
 	//
@@ -1180,13 +1180,13 @@ type Handler interface {
 	// The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId
 	// query parameter. An idle stream sends a comment every 15 seconds.
 	//
-	// GET /projects/{projectId}/events
+	// GET /api/projects/{projectId}/events
 	StreamSandboxEvents(ctx context.Context, params StreamSandboxEventsParams) (StreamSandboxEventsRes, error)
 	// StreamSandboxExecResources implements stream-sandbox-exec-resources operation.
 	//
 	// Stream opaque resource snapshots for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 	StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesRes, error)
 	// StreamSandboxProvisionLogs implements stream-sandbox-provision-logs operation.
 	//
@@ -1209,7 +1209,7 @@ type Handler interface {
 	// not running, which this never starts: starting it would begin a new run. Its last reported
 	// provisioning is in its status.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
 	StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsRes, error)
 	// SuspendSandbox implements suspend-sandbox operation.
 	//
@@ -1218,62 +1218,62 @@ type Handler interface {
 	// runtime cannot freeze it is refused, as is one that is not running. Like a stop, it
 	// cancels the wake the sandbox asked for.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/suspend
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/suspend
 	SuspendSandbox(ctx context.Context, req *SuspendSandboxBody, params SuspendSandboxParams) (SuspendSandboxRes, error)
 	// UnarchiveSandbox implements unarchive-sandbox operation.
 	//
 	// Restore an archived sandbox. Its container is recreated against the data that was retained and
 	// left stopped; the pool agent starts it on first use. Conflicts if the sandbox is not archived.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/unarchive
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 	UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (UnarchiveSandboxRes, error)
 	// UnsetDefaultHarnessConfig implements unset-default-harness-config operation.
 	//
 	// Clear the project default harness config.
 	//
-	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/default
+	// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 	UnsetDefaultHarnessConfig(ctx context.Context, params UnsetDefaultHarnessConfigParams) (UnsetDefaultHarnessConfigRes, error)
 	// UnsetDefaultPool implements unset-default-pool operation.
 	//
 	// Clear the project default pool.
 	//
-	// DELETE /projects/{projectId}/pools/{poolId}/default
+	// DELETE /api/projects/{projectId}/pools/{poolId}/default
 	UnsetDefaultPool(ctx context.Context, params UnsetDefaultPoolParams) (UnsetDefaultPoolRes, error)
 	// UpdateHarnessConfig implements update-harness-config operation.
 	//
 	// Update a harness config.
 	//
-	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
+	// PATCH /api/projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
 	// UpdateOidcIssuer implements update-oidc-issuer operation.
 	//
 	// Replace trust settings for an existing OIDC issuer.
 	//
-	// PUT /oidc-issuers/{issuerId}
+	// PUT /api/oidc-issuers/{issuerId}
 	UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool implements update-pool operation.
 	//
 	// Update a pool.
 	//
-	// PATCH /projects/{projectId}/pools/{poolId}
+	// PATCH /api/projects/{projectId}/pools/{poolId}
 	UpdatePool(ctx context.Context, req *UpdatePoolBody, params UpdatePoolParams) (UpdatePoolRes, error)
 	// UpdatePoolStatus implements update-pool-status operation.
 	//
 	// Update pool status.
 	//
-	// POST /pool-agent/{poolId}/status
+	// POST /api/pool-agent/{poolId}/status
 	UpdatePoolStatus(ctx context.Context, req *UpdatePoolStatusBody, params UpdatePoolStatusParams) (UpdatePoolStatusRes, error)
 	// UpdateProject implements update-project operation.
 	//
 	// Update a project.
 	//
-	// PATCH /projects/{projectId}
+	// PATCH /api/projects/{projectId}
 	UpdateProject(ctx context.Context, req *UpdateProjectBody, params UpdateProjectParams) (UpdateProjectRes, error)
 	// UpdateSandbox implements update-sandbox operation.
 	//
 	// Update a sandbox.
 	//
-	// PATCH /projects/{projectId}/sandboxes/{sandboxId}
+	// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}
 	UpdateSandbox(ctx context.Context, req *UpdateSandboxBody, params UpdateSandboxParams) (UpdateSandboxRes, error)
 	// UpdateSandboxMeta implements update-sandbox-meta operation.
 	//
@@ -1282,31 +1282,31 @@ type Handler interface {
 	// the sandbox then holds and returns the sandbox with it. A stopped sandbox is started to take the
 	// change, and a sandbox that cannot be reached is an error rather than a change recorded only here.
 	//
-	// PATCH /projects/{projectId}/sandboxes/{sandboxId}/meta
+	// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}/meta
 	UpdateSandboxMeta(ctx context.Context, req *UpdateSandboxMetaBody, params UpdateSandboxMetaParams) (UpdateSandboxMetaRes, error)
 	// UpdateSandboxProviderInstance implements update-sandbox-provider-instance operation.
 	//
 	// Update a sandbox provider instance.
 	//
-	// PATCH /projects/{projectId}/providers/{providerId}
+	// PATCH /api/projects/{projectId}/providers/{providerId}
 	UpdateSandboxProviderInstance(ctx context.Context, req *UpdateSandboxProviderInstanceBody, params UpdateSandboxProviderInstanceParams) (UpdateSandboxProviderInstanceRes, error)
 	// UpdateSecret implements update-secret operation.
 	//
 	// Update a secret.
 	//
-	// PUT /projects/{projectId}/secrets/{secretId}
+	// PUT /api/projects/{projectId}/secrets/{secretId}
 	UpdateSecret(ctx context.Context, req *UpdateSecretBody, params UpdateSecretParams) (UpdateSecretRes, error)
 	// UpdateSecretBinding implements update-secret-binding operation.
 	//
 	// Change a secret binding's routes, lifetime or variable.
 	//
-	// PATCH /projects/{projectId}/secret-bindings/{bindingId}
+	// PATCH /api/projects/{projectId}/secret-bindings/{bindingId}
 	UpdateSecretBinding(ctx context.Context, req *UpdateSecretBindingBody, params UpdateSecretBindingParams) (UpdateSecretBindingRes, error)
 	// UpgradeSandbox implements upgrade-sandbox operation.
 	//
 	// Upgrade a sandbox to its harness config's current image.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/upgrade
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/upgrade
 	UpgradeSandbox(ctx context.Context, req *UpgradeSandboxBody, params UpgradeSandboxParams) (UpgradeSandboxRes, error)
 	// WaitSandboxExec implements wait-sandbox-exec operation.
 	//
@@ -1316,7 +1316,7 @@ type Handler interface {
 	// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
 	// until.after, so nothing recorded between two calls is missed.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 	WaitSandboxExec(ctx context.Context, req *SandboxExecWaitBody, params WaitSandboxExecParams) (WaitSandboxExecRes, error)
 	// WatchSandboxAgent implements watch-sandbox-agent operation.
 	//
@@ -1339,7 +1339,7 @@ type Handler interface {
 	// sandbox that does not exist does. A client that gets a 404 for a sandbox it can list goes on
 	// polling the execs, each terminal's screen and the harness hooks for it.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch
 	WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (WatchSandboxAgentRes, error)
 	// WriteSandboxFile implements write-sandbox-file operation.
 	//
@@ -1348,7 +1348,7 @@ type Handler interface {
 	// when ifExists refuses (as an If-None-Match does) or ifVersion no longer matches, 409 when the path
 	// is a directory, 404 when ifMissing refuses.
 	//
-	// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+	// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 	WriteSandboxFile(ctx context.Context, req WriteSandboxFileReq, params WriteSandboxFileParams) (WriteSandboxFileRes, error)
 }
 

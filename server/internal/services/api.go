@@ -752,13 +752,13 @@ type PeerService interface {
 // is loaded once at startup, so there is nothing to call.
 //
 // The host key is all of it. Every server serves SSH, over the one transport
-// its API already answers on (`GET /ssh/connect`), so there is no address to
+// its API already answers on (`GET /api/ssh/connect`), so there is no address to
 // advertise and nothing to enable — only a key to pin.
 type SSHIngress struct {
 	HostKey string
 }
 
-// ServerPeer is this server's own peer identity, served by GET /server/peer so a
+// ServerPeer is this server's own peer identity, served by GET /api/server/peer so a
 // client that already reaches this server some other way can learn the address
 // to dial it at (ADR 0098). Like SSHIngress it is a resolved value rather than
 // a service: the identity is loaded once, at the point the iroh endpoint is
@@ -770,7 +770,7 @@ type ServerPeer struct {
 	ID string
 }
 
-// ServerInfo is what GET /server serves: what this server calls itself, which
+// ServerInfo is what GET /api/server serves: what this server calls itself, which
 // a client offers as the name to register it under (ADR 0116 §2). It is
 // configuration resolved at startup, fixed for the life of the process.
 type ServerInfo struct {
@@ -808,16 +808,16 @@ type IrohListenerService func() (IrohListener, bool)
 
 // Services groups the dependencies needed by the API operations.
 type Services struct {
-	// SSH is served by GET /ssh so a client can pin the host key before it
+	// SSH is served by GET /api/ssh so a client can pin the host key before it
 	// holds any other credential.
 	SSH SSHIngress
 
-	// ServerPeer is served by GET /server/peer: who this server is, for a client
+	// ServerPeer is served by GET /api/server/peer: who this server is, for a client
 	// deciding what to dial. Peers, below, is the other direction — who this
 	// server admits.
 	ServerPeer ServerPeer
 
-	// ServerInfo is served by GET /server: what this server calls itself.
+	// ServerInfo is served by GET /api/server: what this server calls itself.
 	ServerInfo ServerInfo
 
 	// IrohListener is served beside it: not who this server is, but whether the

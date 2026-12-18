@@ -15,7 +15,7 @@ const defaultProjectHandle = "default"
 
 // ProjectSettings is what the file keeps on one project (ADR 26-10-17-271).
 type ProjectSettings struct {
-	Gateways map[string]GatewaySettings `yaml:"gateways" doc:"Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API."`
+	Gateways map[string]GatewaySettings `yaml:"gateways" doc:"Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /api/projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API."`
 }
 
 // GatewaySettings is one gateway, spelled as the API's PutProjectGatewayBody

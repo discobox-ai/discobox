@@ -9,7 +9,7 @@
 //
 // Admission is two layers, like sshd's. LoadAuthorizedIDs reads the file an
 // operator edits, which is what works when the API is what they are trying to
-// reach; Admission adds the managed layer that /peers serves, and holds the
+// reach; Admission adds the managed layer that /api/peers serves, and holds the
 // wait that exists because the listener binds before the store exists.
 package irohd
 

@@ -13,17 +13,17 @@ func TestAuthenticatedAllowedPaths(t *testing.T) {
 		path string
 		want bool
 	}{
-		{"this server's own peer ID (ADR 0098)", "/server/peer", true},
-		{"what this server calls itself (ADR 0116)", "/server", true},
-		{"enrolled peers", "/peers", true},
-		{"one enrolled peer", "/peers/d1-dtztd73", true},
-		{"projects", "/projects", true},
-		{"the provider catalog", "/providers/catalog", true},
+		{"this server's own peer ID (ADR 0098)", "/api/server/peer", true},
+		{"what this server calls itself (ADR 0116)", "/api/server", true},
+		{"enrolled peers", "/api/peers", true},
+		{"one enrolled peer", "/api/peers/d1-dtztd73", true},
+		{"projects", "/api/projects", true},
+		{"the provider catalog", "/api/providers/catalog", true},
 
 		{"a route below an exact entry", "/peer/secrets", false},
-		{"a route below the server entry", "/server/secrets", false},
+		{"a route below the server entry", "/api/server/secrets", false},
 		{"a route that merely starts the same way", "/peering", false},
-		{"a project's sandboxes", "/projects/proj-1/sandboxes", false},
+		{"a project's sandboxes", "/api/projects/proj-1/sandboxes", false},
 		{"an unlisted server-scoped route", "/secrets", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

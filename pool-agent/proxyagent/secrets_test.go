@@ -98,7 +98,7 @@ func TestResolverApproved(t *testing.T) {
 	if gotAuth != "Bearer tok-123" {
 		t.Fatalf("auth = %q", gotAuth)
 	}
-	if gotPath != "/pool-agent/"+testPoolID+"/resolve-sandbox-secret" {
+	if gotPath != "/api/pool-agent/"+testPoolID+"/resolve-sandbox-secret" {
 		t.Fatalf("path = %q", gotPath)
 	}
 	if gotBody.SandboxID != "sb-1" || gotBody.Sentinel != "SENT" || gotBody.Host != "api.example.com" {
@@ -232,7 +232,7 @@ func TestReportNamesTheSentinel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report: %v", err)
 	}
-	if gotPath != "/pool-agent/"+testPoolID+"/sandbox-secret-rejections" {
+	if gotPath != "/api/pool-agent/"+testPoolID+"/sandbox-secret-rejections" {
 		t.Fatalf("path = %q", gotPath)
 	}
 	want := rejectionRequestBody{SandboxID: "sb-1", Sentinel: "SENTINEL", Host: "api.example.com", Outcome: string(proxy.SecretRejected)}

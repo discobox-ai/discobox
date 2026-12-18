@@ -34,7 +34,7 @@ connections the key admitted end at once (see [sshd](../sshd/DESIGN.md)).
 delete marks the proxy policy push of every discobox in the project in its own
 transaction (`MarkProxyPolicyChangedTx`), which is how a change reaches running
 ones. And `ResolveGatewayHeaders` answers a pool's proxy
-(`/pool-agent/{poolId}/resolve-gateway-headers`, the `secret:resolve` scope)
+(`/api/pool-agent/{poolId}/resolve-gateway-headers`, the `secret:resolve` scope)
 with the values of `DISCOBOX_GATEWAY_*` variables of the server's environment:
 only for a sandbox on that pool, only for a gateway the configuration file
 keeps, and only the variables the sandbox's project's gateway names as it now

@@ -29,29 +29,29 @@ func trimTrailingSlashes(u *url.URL) {
 type Invoker interface {
 	// ApproveAPIAccessRequest invokes approve-api-access-request operation.
 	//
-	// POST /projects/{projectId}/api-access-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/api-access-requests/{requestId}/approve
 	ApproveAPIAccessRequest(ctx context.Context, params ApproveAPIAccessRequestParams) (ApproveAPIAccessRequestRes, error)
 	// ApproveAdoptionRequest invokes approve-adoption-request operation.
 	//
-	// POST /projects/{projectId}/adoption-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/adoption-requests/{requestId}/approve
 	ApproveAdoptionRequest(ctx context.Context, params ApproveAdoptionRequestParams) (ApproveAdoptionRequestRes, error)
 	// ApproveSecretRequest invokes approve-secret-request operation.
 	//
 	// Approve a secret request.
 	//
-	// POST /projects/{projectId}/secret-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/secret-requests/{requestId}/approve
 	ApproveSecretRequest(ctx context.Context, request *ApproveSecretRequestBody, params ApproveSecretRequestParams) (ApproveSecretRequestRes, error)
 	// ApproveTrustRequest invokes approve-trust-request operation.
 	//
 	// Approve a host trust request.
 	//
-	// POST /projects/{projectId}/trust-requests/{requestId}/approve
+	// POST /api/projects/{projectId}/trust-requests/{requestId}/approve
 	ApproveTrustRequest(ctx context.Context, request *ApproveTrustRequestBody, params ApproveTrustRequestParams) (ApproveTrustRequestRes, error)
 	// AssignSandboxHarnessSecrets invokes assign-sandbox-harness-secrets operation.
 	//
 	// Assign a harness config's bound secrets to a running sandbox and return their sentinel env.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
 	AssignSandboxHarnessSecrets(ctx context.Context, request *AssignSandboxHarnessSecretsBody, params AssignSandboxHarnessSecretsParams) (AssignSandboxHarnessSecretsRes, error)
 	// AttachSandboxExec invokes attach-sandbox-exec operation.
 	//
@@ -59,7 +59,7 @@ type Invoker interface {
 	// frames write to exec stdin, output frames stream process output, and close-input frames close
 	// stdin without detaching output.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 	AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (AttachSandboxExecRes, error)
 	// AttachSandboxExecOnce invokes attach-sandbox-exec-once operation.
 	//
@@ -73,14 +73,14 @@ type Invoker interface {
 	// produced before an attach exists is lost. The exit status is not encoded in the response: read it
 	// from the exec record, which is authoritative.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 	AttachSandboxExecOnce(ctx context.Context, request AttachSandboxExecOnceReq, params AttachSandboxExecOnceParams) (AttachSandboxExecOnceRes, error)
 	// AuthorizePoolSandboxStart invokes authorize-pool-sandbox-start operation.
 	//
 	// Check that an explicit start is still current, immediately before execution under the pool's power
 	// lock.
 	//
-	// GET /pool-agent/{poolId}/sandbox-start-authorization
+	// GET /api/pool-agent/{poolId}/sandbox-start-authorization
 	AuthorizePoolSandboxStart(ctx context.Context, params AuthorizePoolSandboxStartParams) (AuthorizePoolSandboxStartRes, error)
 	// CheckSandboxProviderInstance invokes check-sandbox-provider-instance operation.
 	//
@@ -90,19 +90,19 @@ type Invoker interface {
 	// instance is checked like any other. A failed check is answered 200 with its outcome; an error
 	// response means the check could not be run.
 	//
-	// POST /projects/{projectId}/providers/{providerId}/check
+	// POST /api/projects/{projectId}/providers/{providerId}/check
 	CheckSandboxProviderInstance(ctx context.Context, params CheckSandboxProviderInstanceParams) (CheckSandboxProviderInstanceRes, error)
 	// ClearPoolCache invokes clear-pool-cache operation.
 	//
 	// Stop every sandbox on a pool and empty its caches.
 	//
-	// POST /projects/{projectId}/pools/{poolId}/clear-cache
+	// POST /api/projects/{projectId}/pools/{poolId}/clear-cache
 	ClearPoolCache(ctx context.Context, params ClearPoolCacheParams) (ClearPoolCacheRes, error)
 	// CompletePoolSandboxSuspend invokes complete-pool-sandbox-suspend operation.
 	//
 	// Record a successful suspend once, before releasing the pool's power lock.
 	//
-	// POST /pool-agent/{poolId}/sandbox-suspend-completion
+	// POST /api/pool-agent/{poolId}/sandbox-suspend-completion
 	CompletePoolSandboxSuspend(ctx context.Context, params CompletePoolSandboxSuspendParams) (CompletePoolSandboxSuspendRes, error)
 	// CompleteSandboxSourcePush invokes complete-sandbox-source-push operation.
 	//
@@ -110,172 +110,172 @@ type Invoker interface {
 	// naming the commit it pushed. The sandbox leaves the awaiting_source phase and starts. Only valid
 	// while the sandbox is awaiting its source.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
 	CompleteSandboxSourcePush(ctx context.Context, request *CompleteSandboxSourcePushBody, params CompleteSandboxSourcePushParams) (CompleteSandboxSourcePushRes, error)
 	// CopySandboxFile invokes copy-sandbox-file operation.
 	//
 	// Copies a file, a link, or a directory with everything it holds to another path within the discobox.
 	//  404 for a source that does not exist, 409 for a destination that does unless replace is set.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
 	CopySandboxFile(ctx context.Context, request *SandboxFileTransferRequest, params CopySandboxFileParams) (CopySandboxFileRes, error)
 	// CreateAPIAccessRequest invokes create-api-access-request operation.
 	//
-	// POST /projects/{projectId}/api-access-requests
+	// POST /api/projects/{projectId}/api-access-requests
 	CreateAPIAccessRequest(ctx context.Context, request *CreateAPIAccessRequestBody, params CreateAPIAccessRequestParams) (CreateAPIAccessRequestRes, error)
 	// CreateAdoptionRequest invokes create-adoption-request operation.
 	//
-	// POST /projects/{projectId}/adoption-requests
+	// POST /api/projects/{projectId}/adoption-requests
 	CreateAdoptionRequest(ctx context.Context, request *CreateAdoptionRequestBody, params CreateAdoptionRequestParams) (CreateAdoptionRequestRes, error)
 	// CreateHarnessConfig invokes create-harness-config operation.
 	//
 	// Create a harness config.
 	//
-	// POST /projects/{projectId}/harness-configs
+	// POST /api/projects/{projectId}/harness-configs
 	CreateHarnessConfig(ctx context.Context, request *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error)
 	// CreateOidcIssuer invokes create-oidc-issuer operation.
 	//
 	// Create an OIDCIssuer.
 	//
-	// POST /oidc-issuers
+	// POST /api/oidc-issuers
 	CreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error)
 	// CreateOidcRule invokes create-oidc-rule operation.
 	//
 	// Create an OIDCRule.
 	//
-	// POST /oidc-rules
+	// POST /api/oidc-rules
 	CreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (CreateOidcRuleRes, error)
 	// CreatePeer invokes create-peer operation.
 	//
 	// Enroll a peer.
 	//
-	// POST /peers
+	// POST /api/peers
 	CreatePeer(ctx context.Context, request *CreatePeerBody) (CreatePeerRes, error)
 	// CreatePool invokes create-pool operation.
 	//
 	// Create a pool.
 	//
-	// POST /projects/{projectId}/pools
+	// POST /api/projects/{projectId}/pools
 	CreatePool(ctx context.Context, request *CreatePoolBody, params CreatePoolParams) (CreatePoolRes, error)
 	// CreateProject invokes create-project operation.
 	//
 	// Create a project.
 	//
-	// POST /projects
+	// POST /api/projects
 	CreateProject(ctx context.Context, request *CreateProjectBody) (CreateProjectRes, error)
 	// CreateProjectSkillsSource invokes create-project-skills-source operation.
 	//
 	// Add a skills repository to the end of the project's list.
 	//
-	// POST /projects/{projectId}/skills-sources
+	// POST /api/projects/{projectId}/skills-sources
 	CreateProjectSkillsSource(ctx context.Context, request *CreateProjectSkillsSourceBody, params CreateProjectSkillsSourceParams) (CreateProjectSkillsSourceRes, error)
 	// CreateSSHKey invokes create-ssh-key operation.
 	//
 	// Enroll a project-scoped SSH key.
 	//
-	// POST /projects/{projectId}/ssh-keys
+	// POST /api/projects/{projectId}/ssh-keys
 	CreateSSHKey(ctx context.Context, request *CreateSSHKeyBody, params CreateSSHKeyParams) (CreateSSHKeyRes, error)
 	// CreateSandbox invokes create-sandbox operation.
 	//
 	// Create a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes
+	// POST /api/projects/{projectId}/sandboxes
 	CreateSandbox(ctx context.Context, request *CreateSandboxBody, params CreateSandboxParams) (CreateSandboxRes, error)
 	// CreateSandboxCredentialRequest invokes create-sandbox-credential-request operation.
 	//
 	// Record an agent's credential request.
 	//
-	// POST /pool-agent/{poolId}/sandbox-credential-requests
+	// POST /api/pool-agent/{poolId}/sandbox-credential-requests
 	CreateSandboxCredentialRequest(ctx context.Context, request *CreateSandboxCredentialRequestBody, params CreateSandboxCredentialRequestParams) (CreateSandboxCredentialRequestRes, error)
 	// CreateSandboxExec invokes create-sandbox-exec operation.
 	//
 	// Create an exec runtime in a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 	CreateSandboxExec(ctx context.Context, request *CreateSandboxExecRequest, params CreateSandboxExecParams) (CreateSandboxExecRes, error)
 	// CreateSandboxProviderInstance invokes create-sandbox-provider-instance operation.
 	//
 	// Create a sandbox provider instance.
 	//
-	// POST /projects/{projectId}/providers
+	// POST /api/projects/{projectId}/providers
 	CreateSandboxProviderInstance(ctx context.Context, request *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error)
 	// CreateSandboxSecretBinding invokes create-sandbox-secret-binding operation.
 	//
 	// Grant use of a secret to a led discobox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 	CreateSandboxSecretBinding(ctx context.Context, request *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error)
 	// CreateSandboxTrustRequest invokes create-sandbox-trust-request operation.
 	//
 	// Record an agent's host trust request.
 	//
-	// POST /pool-agent/{poolId}/sandbox-trust-requests
+	// POST /api/pool-agent/{poolId}/sandbox-trust-requests
 	CreateSandboxTrustRequest(ctx context.Context, request *CreateSandboxTrustRequestBody, params CreateSandboxTrustRequestParams) (CreateSandboxTrustRequestRes, error)
 	// CreateSecret invokes create-secret operation.
 	//
 	// Create a secret.
 	//
-	// POST /projects/{projectId}/secrets
+	// POST /api/projects/{projectId}/secrets
 	CreateSecret(ctx context.Context, request *CreateSecretBody, params CreateSecretParams) (CreateSecretRes, error)
 	// CreateSecretBinding invokes create-secret-binding operation.
 	//
 	// Bind a secret to a project, harness config or discobox.
 	//
-	// POST /projects/{projectId}/secret-bindings
+	// POST /api/projects/{projectId}/secret-bindings
 	CreateSecretBinding(ctx context.Context, request *CreateSecretBindingBody, params CreateSecretBindingParams) (CreateSecretBindingRes, error)
 	// DeleteHarnessConfig invokes delete-harness-config operation.
 	//
 	// Delete a harness config.
 	//
-	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
+	// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}
 	DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error)
 	// DeleteOidcIssuer invokes delete-oidc-issuer operation.
 	//
 	// Remove an OIDCIssuer.
 	//
-	// DELETE /oidc-issuers/{issuerId}
+	// DELETE /api/oidc-issuers/{issuerId}
 	DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error)
 	// DeleteOidcRule invokes delete-oidc-rule operation.
 	//
 	// Remove an OIDCRule.
 	//
-	// DELETE /oidc-rules/{ruleId}
+	// DELETE /api/oidc-rules/{ruleId}
 	DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error)
 	// DeletePeer invokes delete-peer operation.
 	//
 	// Revoke an enrolled peer.
 	//
-	// DELETE /peers/{peerId}
+	// DELETE /api/peers/{peerId}
 	DeletePeer(ctx context.Context, params DeletePeerParams) (DeletePeerRes, error)
 	// DeletePool invokes delete-pool operation.
 	//
 	// Delete a pool.
 	//
-	// DELETE /projects/{projectId}/pools/{poolId}
+	// DELETE /api/projects/{projectId}/pools/{poolId}
 	DeletePool(ctx context.Context, params DeletePoolParams) (DeletePoolRes, error)
 	// DeleteProject invokes delete-project operation.
 	//
 	// Delete a project.
 	//
-	// DELETE /projects/{projectId}
+	// DELETE /api/projects/{projectId}
 	DeleteProject(ctx context.Context, params DeleteProjectParams) (DeleteProjectRes, error)
 	// DeleteProjectGateway invokes delete-project-gateway operation.
 	//
 	// Remove a gateway.
 	//
-	// DELETE /projects/{projectId}/gateways/{gatewayName}
+	// DELETE /api/projects/{projectId}/gateways/{gatewayName}
 	DeleteProjectGateway(ctx context.Context, params DeleteProjectGatewayParams) (DeleteProjectGatewayRes, error)
 	// DeleteProjectSkillsSource invokes delete-project-skills-source operation.
 	//
 	// Remove a skills repository from the project's list.
 	//
-	// DELETE /projects/{projectId}/skills-sources/{skillsSourceId}
+	// DELETE /api/projects/{projectId}/skills-sources/{skillsSourceId}
 	DeleteProjectSkillsSource(ctx context.Context, params DeleteProjectSkillsSourceParams) (DeleteProjectSkillsSourceRes, error)
 	// DeleteSSHKey invokes delete-ssh-key operation.
 	//
 	// Revoke an SSH key.
 	//
-	// DELETE /projects/{projectId}/ssh-keys/{sshKeyId}
+	// DELETE /api/projects/{projectId}/ssh-keys/{sshKeyId}
 	DeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams) (DeleteSSHKeyRes, error)
 	// DeleteSandbox invokes delete-sandbox operation.
 	//
@@ -283,69 +283,69 @@ type Invoker interface {
 	// can be restored with unarchive until its project's archive retention runs out, after which it is
 	// purged automatically. To destroy a sandbox and its data now, use purge.
 	//
-	// DELETE /projects/{projectId}/sandboxes/{sandboxId}
+	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 	DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (DeleteSandboxRes, error)
 	// DeleteSandboxExec invokes delete-sandbox-exec operation.
 	//
 	// Destroy an exec runtime in a sandbox.
 	//
-	// DELETE /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 	DeleteSandboxExec(ctx context.Context, params DeleteSandboxExecParams) (DeleteSandboxExecRes, error)
 	// DeleteSandboxHostTrust invokes delete-sandbox-host-trust operation.
 	//
 	// Revoke a sandbox's trust of a host.
 	//
-	// DELETE /projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
+	// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
 	DeleteSandboxHostTrust(ctx context.Context, params DeleteSandboxHostTrustParams) (DeleteSandboxHostTrustRes, error)
 	// DeleteSandboxProviderInstance invokes delete-sandbox-provider-instance operation.
 	//
 	// Delete a sandbox provider instance.
 	//
-	// DELETE /projects/{projectId}/providers/{providerId}
+	// DELETE /api/projects/{projectId}/providers/{providerId}
 	DeleteSandboxProviderInstance(ctx context.Context, params DeleteSandboxProviderInstanceParams) (DeleteSandboxProviderInstanceRes, error)
 	// DeleteSecret invokes delete-secret operation.
 	//
 	// Delete a secret.
 	//
-	// DELETE /projects/{projectId}/secrets/{secretId}
+	// DELETE /api/projects/{projectId}/secrets/{secretId}
 	DeleteSecret(ctx context.Context, params DeleteSecretParams) (DeleteSecretRes, error)
 	// DeleteSecretBinding invokes delete-secret-binding operation.
 	//
 	// Remove a secret binding and every binding handed on under it.
 	//
-	// DELETE /projects/{projectId}/secret-bindings/{bindingId}
+	// DELETE /api/projects/{projectId}/secret-bindings/{bindingId}
 	DeleteSecretBinding(ctx context.Context, params DeleteSecretBindingParams) (DeleteSecretBindingRes, error)
 	// DenyAPIAccessRequest invokes deny-api-access-request operation.
 	//
-	// POST /projects/{projectId}/api-access-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/api-access-requests/{requestId}/deny
 	DenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
 	// DenyAdoptionRequest invokes deny-adoption-request operation.
 	//
-	// POST /projects/{projectId}/adoption-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/adoption-requests/{requestId}/deny
 	DenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
 	// DenySecretRequest invokes deny-secret-request operation.
 	//
 	// Deny a secret request.
 	//
-	// POST /projects/{projectId}/secret-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/secret-requests/{requestId}/deny
 	DenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error)
 	// DenyTrustRequest invokes deny-trust-request operation.
 	//
 	// Deny a host trust request.
 	//
-	// POST /projects/{projectId}/trust-requests/{requestId}/deny
+	// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 	DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
 	// DiscardSandboxHarnessConfigChanges invokes discard-sandbox-harness-config-changes operation.
 	//
 	// Discard sandbox harness config changes.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
 	DiscardSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (DiscardSandboxHarnessConfigChangesRes, error)
 	// DismissSecretRefreshRequest invokes dismiss-secret-refresh-request operation.
 	//
 	// Dismiss a refresh request without writing a value.
 	//
-	// POST /projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
+	// POST /api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
 	DismissSecretRefreshRequest(ctx context.Context, params DismissSecretRefreshRequestParams) (DismissSecretRefreshRequestRes, error)
 	// ExportSandboxFiles invokes export-sandbox-files operation.
 	//
@@ -354,21 +354,21 @@ type Invoker interface {
 	// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
 	// linked tree.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error)
 	// ForceJob invokes force-job operation.
 	//
 	// Force a pending, scheduled, or backoff job to run immediately.
 	//
-	// POST /projects/{projectId}/jobs/{jobId}/force
+	// POST /api/projects/{projectId}/jobs/{jobId}/force
 	ForceJob(ctx context.Context, params ForceJobParams) (ForceJobRes, error)
 	// GetAPIAccessRequest invokes get-api-access-request operation.
 	//
-	// GET /projects/{projectId}/api-access-requests/{requestId}
+	// GET /api/projects/{projectId}/api-access-requests/{requestId}
 	GetAPIAccessRequest(ctx context.Context, params GetAPIAccessRequestParams) (GetAPIAccessRequestRes, error)
 	// GetAdoptionRequest invokes get-adoption-request operation.
 	//
-	// GET /projects/{projectId}/adoption-requests/{requestId}
+	// GET /api/projects/{projectId}/adoption-requests/{requestId}
 	GetAdoptionRequest(ctx context.Context, params GetAdoptionRequestParams) (GetAdoptionRequestRes, error)
 	// GetHTTPAudit invokes get-http-audit operation.
 	//
@@ -376,25 +376,25 @@ type Invoker interface {
 	// because an audit record ID is only unique within it. The bodies and any upgraded stream are read
 	// separately, through the recording route beside this one.
 	//
-	// GET /projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
+	// GET /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
 	GetHTTPAudit(ctx context.Context, params GetHTTPAuditParams) (GetHTTPAuditRes, error)
 	// GetHarnessConfig invokes get-harness-config operation.
 	//
 	// Get a harness config.
 	//
-	// GET /projects/{projectId}/harness-configs/{harnessConfigId}
+	// GET /api/projects/{projectId}/harness-configs/{harnessConfigId}
 	GetHarnessConfig(ctx context.Context, params GetHarnessConfigParams) (GetHarnessConfigRes, error)
 	// GetJob invokes get-job operation.
 	//
 	// Get a job.
 	//
-	// GET /projects/{projectId}/jobs/{jobId}
+	// GET /api/projects/{projectId}/jobs/{jobId}
 	GetJob(ctx context.Context, params GetJobParams) (GetJobRes, error)
 	// GetPool invokes get-pool operation.
 	//
 	// Get a pool.
 	//
-	// GET /projects/{projectId}/pools/{poolId}
+	// GET /api/projects/{projectId}/pools/{poolId}
 	GetPool(ctx context.Context, params GetPoolParams) (GetPoolRes, error)
 	// GetPoolAssetBlob invokes get-pool-asset-blob operation.
 	//
@@ -403,7 +403,7 @@ type Invoker interface {
 	// digest as they are sent, and a blob that does not match is cut off rather than completed.
 	// Immutable and cacheable forever.
 	//
-	// GET /pool-agent/{poolId}/assets/blobs/{digest}
+	// GET /api/pool-agent/{poolId}/assets/blobs/{digest}
 	GetPoolAssetBlob(ctx context.Context, params GetPoolAssetBlobParams) (GetPoolAssetBlobRes, error)
 	// GetPoolAssetManifest invokes get-pool-asset-manifest operation.
 	//
@@ -411,55 +411,55 @@ type Invoker interface {
 	// by the release or by a harness config of the pool's project, or one such an index lists, under the
 	// name its pin carries; anything else is a 404. Immutable.
 	//
-	// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
+	// GET /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}
 	GetPoolAssetManifest(ctx context.Context, params GetPoolAssetManifestParams) (GetPoolAssetManifestRes, error)
 	// GetPoolSandboxRuntimeIntent invokes get-pool-sandbox-runtime-intent operation.
 	//
 	// Read pending runtime changes for a hosted sandbox.
 	//
-	// GET /pool-agent/{poolId}/runtime-intent
+	// GET /api/pool-agent/{poolId}/runtime-intent
 	GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error)
 	// GetProject invokes get-project operation.
 	//
 	// Get a project.
 	//
-	// GET /projects/{projectId}
+	// GET /api/projects/{projectId}
 	GetProject(ctx context.Context, params GetProjectParams) (GetProjectRes, error)
 	// GetProjectGateway invokes get-project-gateway operation.
 	//
 	// Get a gateway.
 	//
-	// GET /projects/{projectId}/gateways/{gatewayName}
+	// GET /api/projects/{projectId}/gateways/{gatewayName}
 	GetProjectGateway(ctx context.Context, params GetProjectGatewayParams) (GetProjectGatewayRes, error)
 	// GetSSHIngress invokes get-ssh-ingress operation.
 	//
 	// Discover this server's SSH ingress endpoint and host key.
 	//
-	// GET /ssh
+	// GET /api/ssh
 	GetSSHIngress(ctx context.Context) (GetSSHIngressRes, error)
 	// GetSandbox invokes get-sandbox operation.
 	//
 	// Get a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 	GetSandbox(ctx context.Context, params GetSandboxParams) (GetSandboxRes, error)
 	// GetSandboxCredentialRequest invokes get-sandbox-credential-request operation.
 	//
 	// Poll an agent credential request.
 	//
-	// GET /pool-agent/{poolId}/sandbox-credential-requests/{requestId}
+	// GET /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}
 	GetSandboxCredentialRequest(ctx context.Context, params GetSandboxCredentialRequestParams) (GetSandboxCredentialRequestRes, error)
 	// GetSandboxExec invokes get-sandbox-exec operation.
 	//
 	// Get an exec runtime in a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 	GetSandboxExec(ctx context.Context, params GetSandboxExecParams) (GetSandboxExecRes, error)
 	// GetSandboxExecResources invokes get-sandbox-exec-resources operation.
 	//
 	// Get the latest opaque resource snapshot for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
 	GetSandboxExecResources(ctx context.Context, params GetSandboxExecResourcesParams) (GetSandboxExecResourcesRes, error)
 	// GetSandboxExecScreen invokes get-sandbox-exec-screen operation.
 	//
@@ -468,85 +468,85 @@ type Invoker interface {
 	// for an exec with no terminal. A discobox that is not running is answered from the screen it last
 	// posted, which has no scrollback.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 	GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (GetSandboxExecScreenRes, error)
 	// GetSandboxHarnessConfigChanges invokes get-sandbox-harness-config-changes operation.
 	//
 	// Get sandbox harness config changes.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
 	GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (GetSandboxHarnessConfigChangesRes, error)
 	// GetSandboxProviderInstance invokes get-sandbox-provider-instance operation.
 	//
 	// Get a sandbox provider instance.
 	//
-	// GET /projects/{projectId}/providers/{providerId}
+	// GET /api/projects/{projectId}/providers/{providerId}
 	GetSandboxProviderInstance(ctx context.Context, params GetSandboxProviderInstanceParams) (GetSandboxProviderInstanceRes, error)
 	// GetSandboxService invokes get-sandbox-service operation.
 	//
 	// Get a declared service in a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 	GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (GetSandboxServiceRes, error)
 	// GetSandboxSkills invokes get-sandbox-skills operation.
 	//
 	// List a sandbox's skills.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 	GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (GetSandboxSkillsRes, error)
 	// GetSandboxSourceReset invokes get-sandbox-source-reset operation.
 	//
 	// Read a sandbox source's reset state.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 	GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (GetSandboxSourceResetRes, error)
 	// GetSandboxTrustRequest invokes get-sandbox-trust-request operation.
 	//
 	// Poll an agent host trust request.
 	//
-	// GET /pool-agent/{poolId}/sandbox-trust-requests/{requestId}
+	// GET /api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}
 	GetSandboxTrustRequest(ctx context.Context, params GetSandboxTrustRequestParams) (GetSandboxTrustRequestRes, error)
 	// GetSecret invokes get-secret operation.
 	//
 	// Get a secret.
 	//
-	// GET /projects/{projectId}/secrets/{secretId}
+	// GET /api/projects/{projectId}/secrets/{secretId}
 	GetSecret(ctx context.Context, params GetSecretParams) (GetSecretRes, error)
 	// GetSecretBinding invokes get-secret-binding operation.
 	//
 	// Show a secret binding.
 	//
-	// GET /projects/{projectId}/secret-bindings/{bindingId}
+	// GET /api/projects/{projectId}/secret-bindings/{bindingId}
 	GetSecretBinding(ctx context.Context, params GetSecretBindingParams) (GetSecretBindingRes, error)
 	// GetSecretRequest invokes get-secret-request operation.
 	//
 	// Get a secret request; includes decrypted value when approved and not expired.
 	//
-	// GET /projects/{projectId}/secret-requests/{requestId}
+	// GET /api/projects/{projectId}/secret-requests/{requestId}
 	GetSecretRequest(ctx context.Context, params GetSecretRequestParams) (GetSecretRequestRes, error)
 	// GetServerInfo invokes get-server-info operation.
 	//
 	// Describe this server.
 	//
-	// GET /server
+	// GET /api/server
 	GetServerInfo(ctx context.Context) (GetServerInfoRes, error)
 	// GetServerPeer invokes get-server-peer operation.
 	//
 	// Discover this server's own peer ID.
 	//
-	// GET /server/peer
+	// GET /api/server/peer
 	GetServerPeer(ctx context.Context) (GetServerPeerRes, error)
 	// GetTrustRequest invokes get-trust-request operation.
 	//
 	// Get a host trust request.
 	//
-	// GET /projects/{projectId}/trust-requests/{requestId}
+	// GET /api/projects/{projectId}/trust-requests/{requestId}
 	GetTrustRequest(ctx context.Context, params GetTrustRequestParams) (GetTrustRequestRes, error)
 	// GetWhoAmI invokes get-who-am-i operation.
 	//
 	// Who this server takes the caller to be, with the ID a project admin adds them by.
 	//
-	// GET /whoami
+	// GET /api/whoami
 	GetWhoAmI(ctx context.Context) (GetWhoAmIRes, error)
 	// ImportSandboxFiles invokes import-sandbox-files operation.
 	//
@@ -557,27 +557,27 @@ type Invoker interface {
 	// after children. preserve applies ordinary permissions and access and modification times, never
 	// ownership or privileged bits.
 	//
-	// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+	// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error)
 	// ListAPIAccessRequests invokes list-api-access-requests operation.
 	//
-	// GET /projects/{projectId}/api-access-requests
+	// GET /api/projects/{projectId}/api-access-requests
 	ListAPIAccessRequests(ctx context.Context, params ListAPIAccessRequestsParams) (ListAPIAccessRequestsRes, error)
 	// ListAdoptionRequests invokes list-adoption-requests operation.
 	//
-	// GET /projects/{projectId}/adoption-requests
+	// GET /api/projects/{projectId}/adoption-requests
 	ListAdoptionRequests(ctx context.Context, params ListAdoptionRequestsParams) (ListAdoptionRequestsRes, error)
 	// ListApprovalRequests invokes list-approval-requests operation.
 	//
 	// List the project's credential and trust requests as one inbox.
 	//
-	// GET /projects/{projectId}/approval-requests
+	// GET /api/projects/{projectId}/approval-requests
 	ListApprovalRequests(ctx context.Context, params ListApprovalRequestsParams) (ListApprovalRequestsRes, error)
 	// ListBoundSecrets invokes list-bound-secrets operation.
 	//
 	// What a project, harness config or discobox holds, resolved.
 	//
-	// GET /projects/{projectId}/bound-secrets
+	// GET /api/projects/{projectId}/bound-secrets
 	ListBoundSecrets(ctx context.Context, params ListBoundSecretsParams) (ListBoundSecretsRes, error)
 	// ListDNSAudit invokes list-dns-audit operation.
 	//
@@ -585,7 +585,7 @@ type Invoker interface {
 	// pool through its agent and merged the way the HTTP audit is (ADR 0130 §§1, 4; ADR 0148). A pool
 	// that does not answer is listed in unavailablePools rather than dropped.
 	//
-	// GET /projects/{projectId}/audit/dns
+	// GET /api/projects/{projectId}/audit/dns
 	ListDNSAudit(ctx context.Context, params ListDNSAuditParams) (ListDNSAuditRes, error)
 	// ListExecEvents invokes list-exec-events operation.
 	//
@@ -593,7 +593,7 @@ type Invoker interface {
 	//  recorded by the sandbox agent inside the sandbox. They are sandbox-attested and read only from a
 	// running sandbox; the read never starts one.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
 	ListExecEvents(ctx context.Context, params ListExecEventsParams) (ListExecEventsRes, error)
 	// ListHTTPAudit invokes list-http-audit operation.
 	//
@@ -602,154 +602,154 @@ type Invoker interface {
 	// audit retention window after the record of which pool that was is gone. A pool that does not
 	// answer is listed in unavailablePools rather than dropped.
 	//
-	// GET /projects/{projectId}/audit/http
+	// GET /api/projects/{projectId}/audit/http
 	ListHTTPAudit(ctx context.Context, params ListHTTPAuditParams) (ListHTTPAuditRes, error)
 	// ListHarnessConfigs invokes list-harness-configs operation.
 	//
 	// List harness configs.
 	//
-	// GET /projects/{projectId}/harness-configs
+	// GET /api/projects/{projectId}/harness-configs
 	ListHarnessConfigs(ctx context.Context, params ListHarnessConfigsParams) (ListHarnessConfigsRes, error)
 	// ListHarnessHooks invokes list-harness-hooks operation.
 	//
 	// List recent sandbox harness hook payload logs.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 	ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (ListHarnessHooksRes, error)
 	// ListJobs invokes list-jobs operation.
 	//
 	// List jobs for a project.
 	//
-	// GET /projects/{projectId}/jobs
+	// GET /api/projects/{projectId}/jobs
 	ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error)
 	// ListOidcIssuers invokes list-oidc-issuers operation.
 	//
 	// List trusted OIDCIssuers.
 	//
-	// GET /oidc-issuers
+	// GET /api/oidc-issuers
 	ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error)
 	// ListOidcRules invokes list-oidc-rules operation.
 	//
 	// List trusted OIDCRules.
 	//
-	// GET /oidc-rules
+	// GET /api/oidc-rules
 	ListOidcRules(ctx context.Context) (ListOidcRulesRes, error)
 	// ListPeers invokes list-peers operation.
 	//
 	// List the peers enrolled on this server.
 	//
-	// GET /peers
+	// GET /api/peers
 	ListPeers(ctx context.Context) (ListPeersRes, error)
 	// ListPoolHeldSandboxes invokes list-pool-held-sandboxes operation.
 	//
 	// List every sandbox the control plane holds on this pool, the set the pool agent may not reap the
 	// trees of.
 	//
-	// GET /pool-agent/{poolId}/sandboxes
+	// GET /api/pool-agent/{poolId}/sandboxes
 	ListPoolHeldSandboxes(ctx context.Context, params ListPoolHeldSandboxesParams) (ListPoolHeldSandboxesRes, error)
 	// ListPoolHostTrusts invokes list-pool-host-trusts operation.
 	//
 	// List the live host trusts of every sandbox on the pool.
 	//
-	// GET /pool-agent/{poolId}/sandbox-host-trusts
+	// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 	ListPoolHostTrusts(ctx context.Context, params ListPoolHostTrustsParams) (ListPoolHostTrustsRes, error)
 	// ListPools invokes list-pools operation.
 	//
 	// List pools.
 	//
-	// GET /projects/{projectId}/pools
+	// GET /api/projects/{projectId}/pools
 	ListPools(ctx context.Context, params ListPoolsParams) (ListPoolsRes, error)
 	// ListProjectGateways invokes list-project-gateways operation.
 	//
 	// List the gateways every discobox of the project is routed through.
 	//
-	// GET /projects/{projectId}/gateways
+	// GET /api/projects/{projectId}/gateways
 	ListProjectGateways(ctx context.Context, params ListProjectGatewaysParams) (ListProjectGatewaysRes, error)
 	// ListProjectMembers invokes list-project-members operation.
 	//
 	// List who holds a role in the project.
 	//
-	// GET /projects/{projectId}/members
+	// GET /api/projects/{projectId}/members
 	ListProjectMembers(ctx context.Context, params ListProjectMembersParams) (ListProjectMembersRes, error)
 	// ListProjectSkillsSources invokes list-project-skills-sources operation.
 	//
 	// List the skills repositories every discobox of the project is created with, in order.
 	//
-	// GET /projects/{projectId}/skills-sources
+	// GET /api/projects/{projectId}/skills-sources
 	ListProjectSkillsSources(ctx context.Context, params ListProjectSkillsSourcesParams) (ListProjectSkillsSourcesRes, error)
 	// ListProjects invokes list-projects operation.
 	//
 	// List projects.
 	//
-	// GET /projects
+	// GET /api/projects
 	ListProjects(ctx context.Context) (ListProjectsRes, error)
 	// ListSSHKeys invokes list-ssh-keys operation.
 	//
 	// List SSH keys.
 	//
-	// GET /projects/{projectId}/ssh-keys
+	// GET /api/projects/{projectId}/ssh-keys
 	ListSSHKeys(ctx context.Context, params ListSSHKeysParams) (ListSSHKeysRes, error)
 	// ListSandboxCredentials invokes list-sandbox-credentials operation.
 	//
 	// List the credentials a sandbox's bindings give it.
 	//
-	// GET /pool-agent/{poolId}/sandbox-credentials
+	// GET /api/pool-agent/{poolId}/sandbox-credentials
 	ListSandboxCredentials(ctx context.Context, params ListSandboxCredentialsParams) (ListSandboxCredentialsRes, error)
 	// ListSandboxExecEvents invokes list-sandbox-exec-events operation.
 	//
 	// List recent audit events for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
 	ListSandboxExecEvents(ctx context.Context, params ListSandboxExecEventsParams) (ListSandboxExecEventsRes, error)
 	// ListSandboxExecLogs invokes list-sandbox-exec-logs operation.
 	//
 	// List logs for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
 	ListSandboxExecLogs(ctx context.Context, params ListSandboxExecLogsParams) (ListSandboxExecLogsRes, error)
 	// ListSandboxExecResourceHistory invokes list-sandbox-exec-resource-history operation.
 	//
 	// List recent opaque resource snapshots for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
 	ListSandboxExecResourceHistory(ctx context.Context, params ListSandboxExecResourceHistoryParams) (ListSandboxExecResourceHistoryRes, error)
 	// ListSandboxExecs invokes list-sandbox-execs operation.
 	//
 	// List exec runtimes in a sandbox.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 	ListSandboxExecs(ctx context.Context, params ListSandboxExecsParams) (ListSandboxExecsRes, error)
 	// ListSandboxFiles invokes list-sandbox-files operation.
 	//
 	// Lists a directory, each entry with its stat. 404 for a path that does not exist, 409 for one that
 	// is not a directory.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
 	ListSandboxFiles(ctx context.Context, params ListSandboxFilesParams) (ListSandboxFilesRes, error)
 	// ListSandboxHostTrusts invokes list-sandbox-host-trusts operation.
 	//
 	// List the hosts a sandbox trusts.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/host-trusts
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 	ListSandboxHostTrusts(ctx context.Context, params ListSandboxHostTrustsParams) (ListSandboxHostTrustsRes, error)
 	// ListSandboxProviderCatalog invokes list-sandbox-provider-catalog operation.
 	//
 	// List sandbox provider catalog.
 	//
-	// GET /providers/catalog
+	// GET /api/providers/catalog
 	ListSandboxProviderCatalog(ctx context.Context) (ListSandboxProviderCatalogRes, error)
 	// ListSandboxProviderInstances invokes list-sandbox-provider-instances operation.
 	//
 	// List sandbox provider instances.
 	//
-	// GET /projects/{projectId}/providers
+	// GET /api/projects/{projectId}/providers
 	ListSandboxProviderInstances(ctx context.Context, params ListSandboxProviderInstancesParams) (ListSandboxProviderInstancesRes, error)
 	// ListSandboxServiceLogs invokes list-sandbox-service-logs operation.
 	//
 	// Returns the transcript of the service's current or last run. A service that has never run has an
 	// empty transcript rather than an error.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
 	ListSandboxServiceLogs(ctx context.Context, params ListSandboxServiceLogsParams) (ListSandboxServiceLogsRes, error)
 	// ListSandboxServices invokes list-sandbox-services operation.
 	//
@@ -757,38 +757,38 @@ type Invoker interface {
 	// the state of the exec running it. Declarations are re-read on every request, so a service file
 	// added or edited while the sandbox is up appears immediately.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services
 	ListSandboxServices(ctx context.Context, params ListSandboxServicesParams) (ListSandboxServicesRes, error)
 	// ListSandboxTools invokes list-sandbox-tools operation.
 	//
 	// Lists the tools the sandbox's image and primary source declare, in filename order within each.
 	// Declarations are re-read on every request.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/tools
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools
 	ListSandboxTools(ctx context.Context, params ListSandboxToolsParams) (ListSandboxToolsRes, error)
 	// ListSandboxes invokes list-sandboxes operation.
 	//
 	// List sandboxes.
 	//
-	// GET /projects/{projectId}/sandboxes
+	// GET /api/projects/{projectId}/sandboxes
 	ListSandboxes(ctx context.Context, params ListSandboxesParams) (ListSandboxesRes, error)
 	// ListSecretBindingEvents invokes list-secret-binding-events operation.
 	//
 	// Read the history of secret bindings, newest first.
 	//
-	// GET /projects/{projectId}/secret-binding-events
+	// GET /api/projects/{projectId}/secret-binding-events
 	ListSecretBindingEvents(ctx context.Context, params ListSecretBindingEventsParams) (ListSecretBindingEventsRes, error)
 	// ListSecretBindings invokes list-secret-bindings operation.
 	//
 	// List secret bindings.
 	//
-	// GET /projects/{projectId}/secret-bindings
+	// GET /api/projects/{projectId}/secret-bindings
 	ListSecretBindings(ctx context.Context, params ListSecretBindingsParams) (ListSecretBindingsRes, error)
 	// ListSecretRefreshRequests invokes list-secret-refresh-requests operation.
 	//
 	// List requests for a new value of a token.
 	//
-	// GET /projects/{projectId}/secret-refresh-requests
+	// GET /api/projects/{projectId}/secret-refresh-requests
 	ListSecretRefreshRequests(ctx context.Context, params ListSecretRefreshRequestsParams) (ListSecretRefreshRequestsRes, error)
 	// ListSecretRefreshes invokes list-secret-refreshes operation.
 	//
@@ -797,43 +797,43 @@ type Invoker interface {
 	// because it outlives the discoboxes it names. An answer's principal and time are the control
 	// plane's record; how the value was produced is the answering client's own account.
 	//
-	// GET /projects/{projectId}/secret-refreshes
+	// GET /api/projects/{projectId}/secret-refreshes
 	ListSecretRefreshes(ctx context.Context, params ListSecretRefreshesParams) (ListSecretRefreshesRes, error)
 	// ListSecretRejections invokes list-secret-rejections operation.
 	//
 	// List credentials an upstream has refused.
 	//
-	// GET /projects/{projectId}/secret-rejections
+	// GET /api/projects/{projectId}/secret-rejections
 	ListSecretRejections(ctx context.Context, params ListSecretRejectionsParams) (ListSecretRejectionsRes, error)
 	// ListSecretRequests invokes list-secret-requests operation.
 	//
 	// List secret requests.
 	//
-	// GET /projects/{projectId}/secret-requests
+	// GET /api/projects/{projectId}/secret-requests
 	ListSecretRequests(ctx context.Context, params ListSecretRequestsParams) (ListSecretRequestsRes, error)
 	// ListSecrets invokes list-secrets operation.
 	//
 	// List secrets.
 	//
-	// GET /projects/{projectId}/secrets
+	// GET /api/projects/{projectId}/secrets
 	ListSecrets(ctx context.Context, params ListSecretsParams) (ListSecretsRes, error)
 	// ListTrustRequests invokes list-trust-requests operation.
 	//
 	// List host trust requests.
 	//
-	// GET /projects/{projectId}/trust-requests
+	// GET /api/projects/{projectId}/trust-requests
 	ListTrustRequests(ctx context.Context, params ListTrustRequestsParams) (ListTrustRequestsRes, error)
 	// MakeSandboxDirectory invokes make-sandbox-directory operation.
 	//
 	// Creates a directory. 409 when the path exists, unless parents is set and it is a directory.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
 	MakeSandboxDirectory(ctx context.Context, request *SandboxFileMkdirRequest, params MakeSandboxDirectoryParams) (MakeSandboxDirectoryRes, error)
 	// MintSandboxAgentStatusTokens invokes mint-sandbox-agent-status-tokens operation.
 	//
 	// Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts.
 	//
-	// POST /pool-agent/{poolId}/sandbox-agent-status-tokens
+	// POST /api/pool-agent/{poolId}/sandbox-agent-status-tokens
 	MintSandboxAgentStatusTokens(ctx context.Context, request *MintSandboxAgentStatusTokensBody, params MintSandboxAgentStatusTokensParams) (MintSandboxAgentStatusTokensRes, error)
 	// MoveSandboxFile invokes move-sandbox-file operation.
 	//
@@ -841,19 +841,19 @@ type Invoker interface {
 	// destination that does unless replace is set, which replaces whatever is there, a directory
 	// included. A Windows discobox replaces a file only.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 	MoveSandboxFile(ctx context.Context, request *SandboxFileTransferRequest, params MoveSandboxFileParams) (MoveSandboxFileRes, error)
 	// MutateSandboxSkills invokes mutate-sandbox-skills operation.
 	//
 	// Publish a change to a sandbox's managed skills.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 	MutateSandboxSkills(ctx context.Context, request *SandboxSkillMutation, params MutateSandboxSkillsParams) (MutateSandboxSkillsRes, error)
 	// PostSandboxSourceReset invokes post-sandbox-source-reset operation.
 	//
 	// Reset a materialized source to a published commit.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 	PostSandboxSourceReset(ctx context.Context, request *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error)
 	// PullSandboxSource invokes pull-sandbox-source operation.
 	//
@@ -863,7 +863,7 @@ type Invoker interface {
 	// (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
 	// fetches from its discobox remote; nothing in the sandbox moves.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 	PullSandboxSource(ctx context.Context, request *PullSandboxSourceBody, params PullSandboxSourceParams) (PullSandboxSourceRes, error)
 	// PurgeSandbox invokes purge-sandbox operation.
 	//
@@ -873,39 +873,39 @@ type Invoker interface {
 	// row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
 	// background regardless.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/purge
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 	PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (PurgeSandboxRes, error)
 	// PutProjectGateway invokes put-project-gateway operation.
 	//
 	// Every discobox of the project is routed through it from its next request; a discobox whose pool
 	// cannot be reached yet takes it when the pool can.
 	//
-	// PUT /projects/{projectId}/gateways/{gatewayName}
+	// PUT /api/projects/{projectId}/gateways/{gatewayName}
 	PutProjectGateway(ctx context.Context, request *PutProjectGatewayBody, params PutProjectGatewayParams) (PutProjectGatewayRes, error)
 	// ReadSandboxFile invokes read-sandbox-file operation.
 	//
 	// Streams a file's content, or a byte range of it. 404 for a path that does not exist, 409 for a
 	// directory.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 	ReadSandboxFile(ctx context.Context, params ReadSandboxFileParams) (ReadSandboxFileRes, error)
 	// ReconcilePool invokes reconcile-pool operation.
 	//
 	// Reconcile a pool.
 	//
-	// POST /projects/{projectId}/pools/{poolId}/reconcile
+	// POST /api/projects/{projectId}/pools/{poolId}/reconcile
 	ReconcilePool(ctx context.Context, params ReconcilePoolParams) (ReconcilePoolRes, error)
 	// ReconcileSandbox invokes reconcile-sandbox operation.
 	//
 	// Reconcile a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/reconcile
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 	ReconcileSandbox(ctx context.Context, params ReconcileSandboxParams) (ReconcileSandboxRes, error)
 	// ReconsiderSandboxHarnessConfigChanges invokes reconsider-sandbox-harness-config-changes operation.
 	//
 	// Reconsider sandbox harness config changes.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
 	ReconsiderSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (ReconsiderSandboxHarnessConfigChangesRes, error)
 	// RefreshHarnessConfigImage invokes refresh-harness-config-image operation.
 	//
@@ -915,7 +915,7 @@ type Invoker interface {
 	// and its sandboxes can never report an available upgrade. Built-in configs get this
 	// automatically on server start; user-registered ones need this call.
 	//
-	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
+	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
 	RefreshHarnessConfigImage(ctx context.Context, params RefreshHarnessConfigImageParams) (RefreshHarnessConfigImageRes, error)
 	// RefreshSecret invokes refresh-secret operation.
 	//
@@ -923,24 +923,24 @@ type Invoker interface {
 	// Closes every open refresh request on the secret. The command a client reports is recorded, never
 	// checked.
 	//
-	// POST /projects/{projectId}/secrets/{secretId}/refresh
+	// POST /api/projects/{projectId}/secrets/{secretId}/refresh
 	RefreshSecret(ctx context.Context, request *RefreshSecretBody, params RefreshSecretParams) (RefreshSecretRes, error)
 	// ReleaseSandbox invokes release-sandbox operation.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/release
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/release
 	ReleaseSandbox(ctx context.Context, params ReleaseSandboxParams) (ReleaseSandboxRes, error)
 	// RemoveProjectMember invokes remove-project-member operation.
 	//
 	// Remove a person from the project.
 	//
-	// DELETE /projects/{projectId}/members
+	// DELETE /api/projects/{projectId}/members
 	RemoveProjectMember(ctx context.Context, params RemoveProjectMemberParams) (RemoveProjectMemberRes, error)
 	// RemoveSandboxFile invokes remove-sandbox-file operation.
 	//
 	// Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
 	// that is not empty unless recursive is set.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
 	RemoveSandboxFile(ctx context.Context, request *SandboxFileRemoveRequest, params RemoveSandboxFileParams) (RemoveSandboxFileRes, error)
 	// RepairSandbox invokes repair-sandbox operation.
 	//
@@ -957,38 +957,38 @@ type Invoker interface {
 	// waiting for its pool to come back after a restart or handover, which it goes on doing in the
 	// background.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 	RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error)
 	// ReportPoolResources invokes report-pool-resources operation.
 	//
 	// Report what this pool and each sandbox on it are consuming.
 	//
-	// POST /pool-agent/{poolId}/resources
+	// POST /api/pool-agent/{poolId}/resources
 	ReportPoolResources(ctx context.Context, request *ReportPoolResourcesBody, params ReportPoolResourcesParams) (ReportPoolResourcesRes, error)
 	// ReportPoolSandboxStates invokes report-pool-sandbox-states operation.
 	//
 	// Report observed sandbox states from the pool agent.
 	//
-	// POST /pool-agent/{poolId}/sandbox-states
+	// POST /api/pool-agent/{poolId}/sandbox-states
 	ReportPoolSandboxStates(ctx context.Context, request *ReportPoolSandboxStatesBody, params ReportPoolSandboxStatesParams) (ReportPoolSandboxStatesRes, error)
 	// ReportSandboxAgentStatus invokes report-sandbox-agent-status operation.
 	//
 	// Report polled sandbox-agent status for one or more hosted sandboxes.
 	//
-	// POST /pool-agent/{poolId}/sandbox-agent-status
+	// POST /api/pool-agent/{poolId}/sandbox-agent-status
 	ReportSandboxAgentStatus(ctx context.Context, request *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (ReportSandboxAgentStatusRes, error)
 	// ReportSandboxInventories invokes report-sandbox-inventories operation.
 	//
 	// Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
 	// it did not.
 	//
-	// POST /pool-agent/{poolId}/sandbox-inventories
+	// POST /api/pool-agent/{poolId}/sandbox-inventories
 	ReportSandboxInventories(ctx context.Context, request *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (ReportSandboxInventoriesRes, error)
 	// ReportSandboxSecretRejection invokes report-sandbox-secret-rejection operation.
 	//
 	// Report what an upstream made of a swapped credential.
 	//
-	// POST /pool-agent/{poolId}/sandbox-secret-rejections
+	// POST /api/pool-agent/{poolId}/sandbox-secret-rejections
 	ReportSandboxSecretRejection(ctx context.Context, request *ReportSandboxSecretRejectionBody, params ReportSandboxSecretRejectionParams) (ReportSandboxSecretRejectionRes, error)
 	// ReprovisionSandbox invokes reprovision-sandbox operation.
 	//
@@ -1004,7 +1004,7 @@ type Invoker interface {
 	// anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure
 	// of the sandbox itself.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
 	ReprovisionSandbox(ctx context.Context, params ReprovisionSandboxParams) (ReprovisionSandboxRes, error)
 	// ResetHarnessConfig invokes reset-harness-config operation.
 	//
@@ -1014,19 +1014,19 @@ type Invoker interface {
 	// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
 	// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
 	//
-	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/reset
+	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 	ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (ResetHarnessConfigRes, error)
 	// ResolveDriverKey invokes resolve-driver-key operation.
 	//
 	// Resolve the provider key a pool's host holds a sentinel for.
 	//
-	// POST /pool-agent/{poolId}/resolve-driver-key
+	// POST /api/pool-agent/{poolId}/resolve-driver-key
 	ResolveDriverKey(ctx context.Context, request *ResolveDriverKeyBody, params ResolveDriverKeyParams) (ResolveDriverKeyRes, error)
 	// ResolveGatewayHeaders invokes resolve-gateway-headers operation.
 	//
 	// Resolve the server environment values a sandbox's gateway sets headers from.
 	//
-	// POST /pool-agent/{poolId}/resolve-gateway-headers
+	// POST /api/pool-agent/{poolId}/resolve-gateway-headers
 	ResolveGatewayHeaders(ctx context.Context, request *ResolveGatewayHeadersBody, params ResolveGatewayHeadersParams) (ResolveGatewayHeadersRes, error)
 	// ResolvePoolAsset invokes resolve-pool-asset operation.
 	//
@@ -1039,33 +1039,33 @@ type Invoker interface {
 	// carries is a 404, one two pins of different digests share is a 409, and a platform that cannot be
 	// resolved is a 502.
 	//
-	// GET /pool-agent/{poolId}/assets/{name}
+	// GET /api/pool-agent/{poolId}/assets/{name}
 	ResolvePoolAsset(ctx context.Context, params ResolvePoolAssetParams) (ResolvePoolAssetRes, error)
 	// ResolveSandboxRawSecret invokes resolve-sandbox-raw-secret operation.
 	//
 	// Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for.
 	//
-	// POST /pool-agent/{poolId}/resolve-sandbox-raw-secret
+	// POST /api/pool-agent/{poolId}/resolve-sandbox-raw-secret
 	ResolveSandboxRawSecret(ctx context.Context, request *ResolveSandboxRawSecretBody, params ResolveSandboxRawSecretParams) (ResolveSandboxRawSecretRes, error)
 	// ResolveSandboxSecret invokes resolve-sandbox-secret operation.
 	//
 	// Resolve a sandbox sentinel secret.
 	//
-	// POST /pool-agent/{poolId}/resolve-sandbox-secret
+	// POST /api/pool-agent/{poolId}/resolve-sandbox-secret
 	ResolveSandboxSecret(ctx context.Context, request *ResolveSandboxSecretBody, params ResolveSandboxSecretParams) (ResolveSandboxSecretRes, error)
 	// RestartSandbox invokes restart-sandbox operation.
 	//
 	// Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
 	// delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/restart
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 	RestartSandbox(ctx context.Context, request *RestartSandboxBody, params RestartSandboxParams) (RestartSandboxRes, error)
 	// RestartSandboxService invokes restart-sandbox-service operation.
 	//
 	// Stops the service if it is running and starts it again under the same exec ID. A service that is
 	// not running is simply started.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 	RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (RestartSandboxServiceRes, error)
 	// SaveSandboxHarnessConfigChanges invokes save-sandbox-harness-config-changes operation.
 	//
@@ -1073,7 +1073,7 @@ type Invoker interface {
 	// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
 	// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
 	SaveSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (SaveSandboxHarnessConfigChangesRes, error)
 	// SendSandboxExecInput invokes send-sandbox-exec-input operation.
 	//
@@ -1081,31 +1081,31 @@ type Invoker interface {
 	// counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
 	// for an exec with no terminal or closed input, or whose program has exited.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 	SendSandboxExecInput(ctx context.Context, request *SandboxExecInputBody, params SendSandboxExecInputParams) (SendSandboxExecInputRes, error)
 	// SetDefaultHarnessConfig invokes set-default-harness-config operation.
 	//
 	// Set the project default harness config.
 	//
-	// PUT /projects/{projectId}/harness-configs/{harnessConfigId}/default
+	// PUT /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 	SetDefaultHarnessConfig(ctx context.Context, params SetDefaultHarnessConfigParams) (SetDefaultHarnessConfigRes, error)
 	// SetDefaultPool invokes set-default-pool operation.
 	//
 	// Set the project default pool.
 	//
-	// PUT /projects/{projectId}/pools/{poolId}/default
+	// PUT /api/projects/{projectId}/pools/{poolId}/default
 	SetDefaultPool(ctx context.Context, params SetDefaultPoolParams) (SetDefaultPoolRes, error)
 	// SetDefaultProject invokes set-default-project operation.
 	//
 	// Set the user's default project.
 	//
-	// PUT /projects/{projectId}/default
+	// PUT /api/projects/{projectId}/default
 	SetDefaultProject(ctx context.Context, params SetDefaultProjectParams) (SetDefaultProjectRes, error)
 	// SetProjectMember invokes set-project-member operation.
 	//
 	// Give a person a role in the project, or change the one they hold.
 	//
-	// PUT /projects/{projectId}/members
+	// PUT /api/projects/{projectId}/members
 	SetProjectMember(ctx context.Context, request *SetProjectMemberBody, params SetProjectMemberParams) (SetProjectMemberRes, error)
 	// SetSandboxFileMetadata invokes set-sandbox-file-metadata operation.
 	//
@@ -1113,7 +1113,7 @@ type Invoker interface {
 	// file or directory, as the default user. Refuses symlinks. Does not apply ownership, ACLs or
 	// privileged bits.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 	SetSandboxFileMetadata(ctx context.Context, request *SandboxFileMetadataRequest, params SetSandboxFileMetadataParams) (SetSandboxFileMetadataRes, error)
 	// SignInHarnessConfig invokes sign-in-harness-config operation.
 	//
@@ -1127,7 +1127,7 @@ type Invoker interface {
 	// Only a person signed in to this server directly may sign in, and only once every server sharing
 	// the database honors sign-ins.
 	//
-	// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
 	SignInHarnessConfig(ctx context.Context, request *HarnessSignInBody, params SignInHarnessConfigParams) (SignInHarnessConfigRes, error)
 	// SignOutHarnessConfig invokes sign-out-harness-config operation.
 	//
@@ -1135,7 +1135,7 @@ type Invoker interface {
 	// and the entries of the config's saved credential files that reference its variable.
 	// The binding the sign-in replaced, and any sign-in it signed out, are not restored.
 	//
-	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+	// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
 	SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (SignOutHarnessConfigRes, error)
 	// StartSandbox invokes start-sandbox operation.
 	//
@@ -1144,40 +1144,40 @@ type Invoker interface {
 	//  While waiting for its pool to return, emits HTTP 102 responses with X-Discobox-Progress naming
 	// the current phase. The final JSON response is unchanged.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/start
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 	StartSandbox(ctx context.Context, request *StartSandboxBody, params StartSandboxParams) (StartSandboxRes, error)
 	// StartSandboxExec invokes start-sandbox-exec operation.
 	//
 	// Starts a prepared sandbox exec after any desired attach stream has connected.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
 	StartSandboxExec(ctx context.Context, params StartSandboxExecParams) (StartSandboxExecRes, error)
 	// StartSandboxService invokes start-sandbox-service operation.
 	//
 	// Starts the service, or returns it unchanged when it is already running. A service that has run
 	// before is relaunched under its existing exec ID rather than given a new one.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
 	StartSandboxService(ctx context.Context, params StartSandboxServiceParams) (StartSandboxServiceRes, error)
 	// StatSandboxFile invokes stat-sandbox-file operation.
 	//
 	// Reports one path as the discobox's default user sees it. Every files operation acts as that user,
 	// with that user's permissions (ADR 26-10-22-499). 404 for a path that does not exist.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
 	StatSandboxFile(ctx context.Context, params StatSandboxFileParams) (StatSandboxFileRes, error)
 	// StopSandbox invokes stop-sandbox operation.
 	//
 	// Stop a sandbox.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/stop
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/stop
 	StopSandbox(ctx context.Context, request *StopSandboxBody, params StopSandboxParams) (StopSandboxRes, error)
 	// StopSandboxService invokes stop-sandbox-service operation.
 	//
 	// Ends the service's run and keeps its record, so its output is still readable and starting it again
 	// resumes the same exec identity.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
 	StopSandboxService(ctx context.Context, params StopSandboxServiceParams) (StopSandboxServiceRes, error)
 	// StreamSandboxEvents invokes stream-sandbox-events operation.
 	//
@@ -1199,13 +1199,13 @@ type Invoker interface {
 	// The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId
 	// query parameter. An idle stream sends a comment every 15 seconds.
 	//
-	// GET /projects/{projectId}/events
+	// GET /api/projects/{projectId}/events
 	StreamSandboxEvents(ctx context.Context, params StreamSandboxEventsParams) (StreamSandboxEventsRes, error)
 	// StreamSandboxExecResources invokes stream-sandbox-exec-resources operation.
 	//
 	// Stream opaque resource snapshots for a sandbox exec.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 	StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesRes, error)
 	// StreamSandboxProvisionLogs invokes stream-sandbox-provision-logs operation.
 	//
@@ -1228,7 +1228,7 @@ type Invoker interface {
 	// not running, which this never starts: starting it would begin a new run. Its last reported
 	// provisioning is in its status.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
 	StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsRes, error)
 	// SuspendSandbox invokes suspend-sandbox operation.
 	//
@@ -1237,62 +1237,62 @@ type Invoker interface {
 	// runtime cannot freeze it is refused, as is one that is not running. Like a stop, it
 	// cancels the wake the sandbox asked for.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/suspend
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/suspend
 	SuspendSandbox(ctx context.Context, request *SuspendSandboxBody, params SuspendSandboxParams) (SuspendSandboxRes, error)
 	// UnarchiveSandbox invokes unarchive-sandbox operation.
 	//
 	// Restore an archived sandbox. Its container is recreated against the data that was retained and
 	// left stopped; the pool agent starts it on first use. Conflicts if the sandbox is not archived.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/unarchive
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 	UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (UnarchiveSandboxRes, error)
 	// UnsetDefaultHarnessConfig invokes unset-default-harness-config operation.
 	//
 	// Clear the project default harness config.
 	//
-	// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/default
+	// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 	UnsetDefaultHarnessConfig(ctx context.Context, params UnsetDefaultHarnessConfigParams) (UnsetDefaultHarnessConfigRes, error)
 	// UnsetDefaultPool invokes unset-default-pool operation.
 	//
 	// Clear the project default pool.
 	//
-	// DELETE /projects/{projectId}/pools/{poolId}/default
+	// DELETE /api/projects/{projectId}/pools/{poolId}/default
 	UnsetDefaultPool(ctx context.Context, params UnsetDefaultPoolParams) (UnsetDefaultPoolRes, error)
 	// UpdateHarnessConfig invokes update-harness-config operation.
 	//
 	// Update a harness config.
 	//
-	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
+	// PATCH /api/projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, request *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
 	// UpdateOidcIssuer invokes update-oidc-issuer operation.
 	//
 	// Replace trust settings for an existing OIDC issuer.
 	//
-	// PUT /oidc-issuers/{issuerId}
+	// PUT /api/oidc-issuers/{issuerId}
 	UpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool invokes update-pool operation.
 	//
 	// Update a pool.
 	//
-	// PATCH /projects/{projectId}/pools/{poolId}
+	// PATCH /api/projects/{projectId}/pools/{poolId}
 	UpdatePool(ctx context.Context, request *UpdatePoolBody, params UpdatePoolParams) (UpdatePoolRes, error)
 	// UpdatePoolStatus invokes update-pool-status operation.
 	//
 	// Update pool status.
 	//
-	// POST /pool-agent/{poolId}/status
+	// POST /api/pool-agent/{poolId}/status
 	UpdatePoolStatus(ctx context.Context, request *UpdatePoolStatusBody, params UpdatePoolStatusParams) (UpdatePoolStatusRes, error)
 	// UpdateProject invokes update-project operation.
 	//
 	// Update a project.
 	//
-	// PATCH /projects/{projectId}
+	// PATCH /api/projects/{projectId}
 	UpdateProject(ctx context.Context, request *UpdateProjectBody, params UpdateProjectParams) (UpdateProjectRes, error)
 	// UpdateSandbox invokes update-sandbox operation.
 	//
 	// Update a sandbox.
 	//
-	// PATCH /projects/{projectId}/sandboxes/{sandboxId}
+	// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}
 	UpdateSandbox(ctx context.Context, request *UpdateSandboxBody, params UpdateSandboxParams) (UpdateSandboxRes, error)
 	// UpdateSandboxMeta invokes update-sandbox-meta operation.
 	//
@@ -1301,31 +1301,31 @@ type Invoker interface {
 	// the sandbox then holds and returns the sandbox with it. A stopped sandbox is started to take the
 	// change, and a sandbox that cannot be reached is an error rather than a change recorded only here.
 	//
-	// PATCH /projects/{projectId}/sandboxes/{sandboxId}/meta
+	// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}/meta
 	UpdateSandboxMeta(ctx context.Context, request *UpdateSandboxMetaBody, params UpdateSandboxMetaParams) (UpdateSandboxMetaRes, error)
 	// UpdateSandboxProviderInstance invokes update-sandbox-provider-instance operation.
 	//
 	// Update a sandbox provider instance.
 	//
-	// PATCH /projects/{projectId}/providers/{providerId}
+	// PATCH /api/projects/{projectId}/providers/{providerId}
 	UpdateSandboxProviderInstance(ctx context.Context, request *UpdateSandboxProviderInstanceBody, params UpdateSandboxProviderInstanceParams) (UpdateSandboxProviderInstanceRes, error)
 	// UpdateSecret invokes update-secret operation.
 	//
 	// Update a secret.
 	//
-	// PUT /projects/{projectId}/secrets/{secretId}
+	// PUT /api/projects/{projectId}/secrets/{secretId}
 	UpdateSecret(ctx context.Context, request *UpdateSecretBody, params UpdateSecretParams) (UpdateSecretRes, error)
 	// UpdateSecretBinding invokes update-secret-binding operation.
 	//
 	// Change a secret binding's routes, lifetime or variable.
 	//
-	// PATCH /projects/{projectId}/secret-bindings/{bindingId}
+	// PATCH /api/projects/{projectId}/secret-bindings/{bindingId}
 	UpdateSecretBinding(ctx context.Context, request *UpdateSecretBindingBody, params UpdateSecretBindingParams) (UpdateSecretBindingRes, error)
 	// UpgradeSandbox invokes upgrade-sandbox operation.
 	//
 	// Upgrade a sandbox to its harness config's current image.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/upgrade
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/upgrade
 	UpgradeSandbox(ctx context.Context, request *UpgradeSandboxBody, params UpgradeSandboxParams) (UpgradeSandboxRes, error)
 	// WaitSandboxExec invokes wait-sandbox-exec operation.
 	//
@@ -1335,7 +1335,7 @@ type Invoker interface {
 	// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
 	// until.after, so nothing recorded between two calls is missed.
 	//
-	// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
+	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 	WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (WaitSandboxExecRes, error)
 	// WatchSandboxAgent invokes watch-sandbox-agent operation.
 	//
@@ -1358,7 +1358,7 @@ type Invoker interface {
 	// sandbox that does not exist does. A client that gets a 404 for a sandbox it can list goes on
 	// polling the execs, each terminal's screen and the harness hooks for it.
 	//
-	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch
 	WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (WatchSandboxAgentRes, error)
 	// WriteSandboxFile invokes write-sandbox-file operation.
 	//
@@ -1367,7 +1367,7 @@ type Invoker interface {
 	// when ifExists refuses (as an If-None-Match does) or ifVersion no longer matches, 409 when the path
 	// is a directory, 404 when ifMissing refuses.
 	//
-	// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+	// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 	WriteSandboxFile(ctx context.Context, request WriteSandboxFileReq, params WriteSandboxFileParams) (WriteSandboxFileRes, error)
 }
 
@@ -1412,7 +1412,7 @@ func (c *Client) requestURL(ctx context.Context) *url.URL {
 
 // ApproveAPIAccessRequest invokes approve-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests/{requestId}/approve
+// POST /api/projects/{projectId}/api-access-requests/{requestId}/approve
 func (c *Client) ApproveAPIAccessRequest(ctx context.Context, params ApproveAPIAccessRequestParams) (ApproveAPIAccessRequestRes, error) {
 	res, err := c.sendApproveAPIAccessRequest(ctx, params)
 	return res, err
@@ -1422,7 +1422,7 @@ func (c *Client) sendApproveAPIAccessRequest(ctx context.Context, params Approve
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/api-access-requests/{requestId}/approve"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/api-access-requests/{requestId}/approve"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -1456,7 +1456,7 @@ func (c *Client) sendApproveAPIAccessRequest(ctx context.Context, params Approve
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -1522,7 +1522,7 @@ func (c *Client) sendApproveAPIAccessRequest(ctx context.Context, params Approve
 
 // ApproveAdoptionRequest invokes approve-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests/{requestId}/approve
+// POST /api/projects/{projectId}/adoption-requests/{requestId}/approve
 func (c *Client) ApproveAdoptionRequest(ctx context.Context, params ApproveAdoptionRequestParams) (ApproveAdoptionRequestRes, error) {
 	res, err := c.sendApproveAdoptionRequest(ctx, params)
 	return res, err
@@ -1532,7 +1532,7 @@ func (c *Client) sendApproveAdoptionRequest(ctx context.Context, params ApproveA
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/adoption-requests/{requestId}/approve"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/adoption-requests/{requestId}/approve"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -1566,7 +1566,7 @@ func (c *Client) sendApproveAdoptionRequest(ctx context.Context, params ApproveA
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -1634,7 +1634,7 @@ func (c *Client) sendApproveAdoptionRequest(ctx context.Context, params ApproveA
 //
 // Approve a secret request.
 //
-// POST /projects/{projectId}/secret-requests/{requestId}/approve
+// POST /api/projects/{projectId}/secret-requests/{requestId}/approve
 func (c *Client) ApproveSecretRequest(ctx context.Context, request *ApproveSecretRequestBody, params ApproveSecretRequestParams) (ApproveSecretRequestRes, error) {
 	res, err := c.sendApproveSecretRequest(ctx, request, params)
 	return res, err
@@ -1644,7 +1644,7 @@ func (c *Client) sendApproveSecretRequest(ctx context.Context, request *ApproveS
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-secret-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-requests/{requestId}/approve"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-requests/{requestId}/approve"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -1678,7 +1678,7 @@ func (c *Client) sendApproveSecretRequest(ctx context.Context, request *ApproveS
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -1749,7 +1749,7 @@ func (c *Client) sendApproveSecretRequest(ctx context.Context, request *ApproveS
 //
 // Approve a host trust request.
 //
-// POST /projects/{projectId}/trust-requests/{requestId}/approve
+// POST /api/projects/{projectId}/trust-requests/{requestId}/approve
 func (c *Client) ApproveTrustRequest(ctx context.Context, request *ApproveTrustRequestBody, params ApproveTrustRequestParams) (ApproveTrustRequestRes, error) {
 	res, err := c.sendApproveTrustRequest(ctx, request, params)
 	return res, err
@@ -1759,7 +1759,7 @@ func (c *Client) sendApproveTrustRequest(ctx context.Context, request *ApproveTr
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/trust-requests/{requestId}/approve"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/trust-requests/{requestId}/approve"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -1793,7 +1793,7 @@ func (c *Client) sendApproveTrustRequest(ctx context.Context, request *ApproveTr
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -1864,7 +1864,7 @@ func (c *Client) sendApproveTrustRequest(ctx context.Context, request *ApproveTr
 //
 // Assign a harness config's bound secrets to a running sandbox and return their sentinel env.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
 func (c *Client) AssignSandboxHarnessSecrets(ctx context.Context, request *AssignSandboxHarnessSecretsBody, params AssignSandboxHarnessSecretsParams) (AssignSandboxHarnessSecretsRes, error) {
 	res, err := c.sendAssignSandboxHarnessSecrets(ctx, request, params)
 	return res, err
@@ -1874,7 +1874,7 @@ func (c *Client) sendAssignSandboxHarnessSecrets(ctx context.Context, request *A
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("assign-sandbox-harness-secrets"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -1908,7 +1908,7 @@ func (c *Client) sendAssignSandboxHarnessSecrets(ctx context.Context, request *A
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -1981,7 +1981,7 @@ func (c *Client) sendAssignSandboxHarnessSecrets(ctx context.Context, request *A
 // frames write to exec stdin, output frames stream process output, and close-input frames close
 // stdin without detaching output.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 func (c *Client) AttachSandboxExec(ctx context.Context, params AttachSandboxExecParams) (AttachSandboxExecRes, error) {
 	res, err := c.sendAttachSandboxExec(ctx, params)
 	return res, err
@@ -1991,7 +1991,7 @@ func (c *Client) sendAttachSandboxExec(ctx context.Context, params AttachSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("attach-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2025,7 +2025,7 @@ func (c *Client) sendAttachSandboxExec(ctx context.Context, params AttachSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2120,7 +2120,7 @@ func (c *Client) sendAttachSandboxExec(ctx context.Context, params AttachSandbox
 // produced before an attach exists is lost. The exit status is not encoded in the response: read it
 // from the exec record, which is authoritative.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 func (c *Client) AttachSandboxExecOnce(ctx context.Context, request AttachSandboxExecOnceReq, params AttachSandboxExecOnceParams) (AttachSandboxExecOnceRes, error) {
 	res, err := c.sendAttachSandboxExecOnce(ctx, request, params)
 	return res, err
@@ -2130,7 +2130,7 @@ func (c *Client) sendAttachSandboxExecOnce(ctx context.Context, request AttachSa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("attach-sandbox-exec-once"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2164,7 +2164,7 @@ func (c *Client) sendAttachSandboxExecOnce(ctx context.Context, request AttachSa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2255,7 +2255,7 @@ func (c *Client) sendAttachSandboxExecOnce(ctx context.Context, request AttachSa
 // Check that an explicit start is still current, immediately before execution under the pool's power
 // lock.
 //
-// GET /pool-agent/{poolId}/sandbox-start-authorization
+// GET /api/pool-agent/{poolId}/sandbox-start-authorization
 func (c *Client) AuthorizePoolSandboxStart(ctx context.Context, params AuthorizePoolSandboxStartParams) (AuthorizePoolSandboxStartRes, error) {
 	res, err := c.sendAuthorizePoolSandboxStart(ctx, params)
 	return res, err
@@ -2265,7 +2265,7 @@ func (c *Client) sendAuthorizePoolSandboxStart(ctx context.Context, params Autho
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("authorize-pool-sandbox-start"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-start-authorization"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-start-authorization"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2299,7 +2299,7 @@ func (c *Client) sendAuthorizePoolSandboxStart(ctx context.Context, params Autho
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2384,7 +2384,7 @@ func (c *Client) sendAuthorizePoolSandboxStart(ctx context.Context, params Autho
 // instance is checked like any other. A failed check is answered 200 with its outcome; an error
 // response means the check could not be run.
 //
-// POST /projects/{projectId}/providers/{providerId}/check
+// POST /api/projects/{projectId}/providers/{providerId}/check
 func (c *Client) CheckSandboxProviderInstance(ctx context.Context, params CheckSandboxProviderInstanceParams) (CheckSandboxProviderInstanceRes, error) {
 	res, err := c.sendCheckSandboxProviderInstance(ctx, params)
 	return res, err
@@ -2394,7 +2394,7 @@ func (c *Client) sendCheckSandboxProviderInstance(ctx context.Context, params Ch
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("check-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/providers/{providerId}/check"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/providers/{providerId}/check"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2428,7 +2428,7 @@ func (c *Client) sendCheckSandboxProviderInstance(ctx context.Context, params Ch
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2496,7 +2496,7 @@ func (c *Client) sendCheckSandboxProviderInstance(ctx context.Context, params Ch
 //
 // Stop every sandbox on a pool and empty its caches.
 //
-// POST /projects/{projectId}/pools/{poolId}/clear-cache
+// POST /api/projects/{projectId}/pools/{poolId}/clear-cache
 func (c *Client) ClearPoolCache(ctx context.Context, params ClearPoolCacheParams) (ClearPoolCacheRes, error) {
 	res, err := c.sendClearPoolCache(ctx, params)
 	return res, err
@@ -2506,7 +2506,7 @@ func (c *Client) sendClearPoolCache(ctx context.Context, params ClearPoolCachePa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("clear-pool-cache"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}/clear-cache"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/clear-cache"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2540,7 +2540,7 @@ func (c *Client) sendClearPoolCache(ctx context.Context, params ClearPoolCachePa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2608,7 +2608,7 @@ func (c *Client) sendClearPoolCache(ctx context.Context, params ClearPoolCachePa
 //
 // Record a successful suspend once, before releasing the pool's power lock.
 //
-// POST /pool-agent/{poolId}/sandbox-suspend-completion
+// POST /api/pool-agent/{poolId}/sandbox-suspend-completion
 func (c *Client) CompletePoolSandboxSuspend(ctx context.Context, params CompletePoolSandboxSuspendParams) (CompletePoolSandboxSuspendRes, error) {
 	res, err := c.sendCompletePoolSandboxSuspend(ctx, params)
 	return res, err
@@ -2618,7 +2618,7 @@ func (c *Client) sendCompletePoolSandboxSuspend(ctx context.Context, params Comp
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("complete-pool-sandbox-suspend"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-suspend-completion"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-suspend-completion"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2652,7 +2652,7 @@ func (c *Client) sendCompletePoolSandboxSuspend(ctx context.Context, params Comp
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2749,7 +2749,7 @@ func (c *Client) sendCompletePoolSandboxSuspend(ctx context.Context, params Comp
 // naming the commit it pushed. The sandbox leaves the awaiting_source phase and starts. Only valid
 // while the sandbox is awaiting its source.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
 func (c *Client) CompleteSandboxSourcePush(ctx context.Context, request *CompleteSandboxSourcePushBody, params CompleteSandboxSourcePushParams) (CompleteSandboxSourcePushRes, error) {
 	res, err := c.sendCompleteSandboxSourcePush(ctx, request, params)
 	return res, err
@@ -2759,7 +2759,7 @@ func (c *Client) sendCompleteSandboxSourcePush(ctx context.Context, request *Com
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("complete-sandbox-source-push"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2793,7 +2793,7 @@ func (c *Client) sendCompleteSandboxSourcePush(ctx context.Context, request *Com
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2866,7 +2866,7 @@ func (c *Client) sendCompleteSandboxSourcePush(ctx context.Context, request *Com
 //
 //	404 for a source that does not exist, 409 for a destination that does unless replace is set.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
 func (c *Client) CopySandboxFile(ctx context.Context, request *SandboxFileTransferRequest, params CopySandboxFileParams) (CopySandboxFileRes, error) {
 	res, err := c.sendCopySandboxFile(ctx, request, params)
 	return res, err
@@ -2876,7 +2876,7 @@ func (c *Client) sendCopySandboxFile(ctx context.Context, request *SandboxFileTr
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("copy-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -2910,7 +2910,7 @@ func (c *Client) sendCopySandboxFile(ctx context.Context, request *SandboxFileTr
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -2979,7 +2979,7 @@ func (c *Client) sendCopySandboxFile(ctx context.Context, request *SandboxFileTr
 
 // CreateAPIAccessRequest invokes create-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests
+// POST /api/projects/{projectId}/api-access-requests
 func (c *Client) CreateAPIAccessRequest(ctx context.Context, request *CreateAPIAccessRequestBody, params CreateAPIAccessRequestParams) (CreateAPIAccessRequestRes, error) {
 	res, err := c.sendCreateAPIAccessRequest(ctx, request, params)
 	return res, err
@@ -2989,7 +2989,7 @@ func (c *Client) sendCreateAPIAccessRequest(ctx context.Context, request *Create
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/api-access-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/api-access-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3023,7 +3023,7 @@ func (c *Client) sendCreateAPIAccessRequest(ctx context.Context, request *Create
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3073,7 +3073,7 @@ func (c *Client) sendCreateAPIAccessRequest(ctx context.Context, request *Create
 
 // CreateAdoptionRequest invokes create-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests
+// POST /api/projects/{projectId}/adoption-requests
 func (c *Client) CreateAdoptionRequest(ctx context.Context, request *CreateAdoptionRequestBody, params CreateAdoptionRequestParams) (CreateAdoptionRequestRes, error) {
 	res, err := c.sendCreateAdoptionRequest(ctx, request, params)
 	return res, err
@@ -3083,7 +3083,7 @@ func (c *Client) sendCreateAdoptionRequest(ctx context.Context, request *CreateA
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/adoption-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/adoption-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3117,7 +3117,7 @@ func (c *Client) sendCreateAdoptionRequest(ctx context.Context, request *CreateA
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3169,7 +3169,7 @@ func (c *Client) sendCreateAdoptionRequest(ctx context.Context, request *CreateA
 //
 // Create a harness config.
 //
-// POST /projects/{projectId}/harness-configs
+// POST /api/projects/{projectId}/harness-configs
 func (c *Client) CreateHarnessConfig(ctx context.Context, request *CreateHarnessConfigBody, params CreateHarnessConfigParams) (CreateHarnessConfigRes, error) {
 	res, err := c.sendCreateHarnessConfig(ctx, request, params)
 	return res, err
@@ -3179,7 +3179,7 @@ func (c *Client) sendCreateHarnessConfig(ctx context.Context, request *CreateHar
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-harness-config"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3213,7 +3213,7 @@ func (c *Client) sendCreateHarnessConfig(ctx context.Context, request *CreateHar
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3265,7 +3265,7 @@ func (c *Client) sendCreateHarnessConfig(ctx context.Context, request *CreateHar
 //
 // Create an OIDCIssuer.
 //
-// POST /oidc-issuers
+// POST /api/oidc-issuers
 func (c *Client) CreateOidcIssuer(ctx context.Context, request *CreateOIDCIssuerBody) (CreateOidcIssuerRes, error) {
 	res, err := c.sendCreateOidcIssuer(ctx, request)
 	return res, err
@@ -3275,7 +3275,7 @@ func (c *Client) sendCreateOidcIssuer(ctx context.Context, request *CreateOIDCIs
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-oidc-issuer"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/oidc-issuers"),
+		semconv.URLTemplateKey.String("/api/oidc-issuers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3309,7 +3309,7 @@ func (c *Client) sendCreateOidcIssuer(ctx context.Context, request *CreateOIDCIs
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/oidc-issuers"
+	pathParts[0] = "/api/oidc-issuers"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -3342,7 +3342,7 @@ func (c *Client) sendCreateOidcIssuer(ctx context.Context, request *CreateOIDCIs
 //
 // Create an OIDCRule.
 //
-// POST /oidc-rules
+// POST /api/oidc-rules
 func (c *Client) CreateOidcRule(ctx context.Context, request *CreateOIDCRuleBody) (CreateOidcRuleRes, error) {
 	res, err := c.sendCreateOidcRule(ctx, request)
 	return res, err
@@ -3352,7 +3352,7 @@ func (c *Client) sendCreateOidcRule(ctx context.Context, request *CreateOIDCRule
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-oidc-rule"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/oidc-rules"),
+		semconv.URLTemplateKey.String("/api/oidc-rules"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3386,7 +3386,7 @@ func (c *Client) sendCreateOidcRule(ctx context.Context, request *CreateOIDCRule
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/oidc-rules"
+	pathParts[0] = "/api/oidc-rules"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -3419,7 +3419,7 @@ func (c *Client) sendCreateOidcRule(ctx context.Context, request *CreateOIDCRule
 //
 // Enroll a peer.
 //
-// POST /peers
+// POST /api/peers
 func (c *Client) CreatePeer(ctx context.Context, request *CreatePeerBody) (CreatePeerRes, error) {
 	res, err := c.sendCreatePeer(ctx, request)
 	return res, err
@@ -3429,7 +3429,7 @@ func (c *Client) sendCreatePeer(ctx context.Context, request *CreatePeerBody) (r
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-peer"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/peers"),
+		semconv.URLTemplateKey.String("/api/peers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3463,7 +3463,7 @@ func (c *Client) sendCreatePeer(ctx context.Context, request *CreatePeerBody) (r
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/peers"
+	pathParts[0] = "/api/peers"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -3496,7 +3496,7 @@ func (c *Client) sendCreatePeer(ctx context.Context, request *CreatePeerBody) (r
 //
 // Create a pool.
 //
-// POST /projects/{projectId}/pools
+// POST /api/projects/{projectId}/pools
 func (c *Client) CreatePool(ctx context.Context, request *CreatePoolBody, params CreatePoolParams) (CreatePoolRes, error) {
 	res, err := c.sendCreatePool(ctx, request, params)
 	return res, err
@@ -3506,7 +3506,7 @@ func (c *Client) sendCreatePool(ctx context.Context, request *CreatePoolBody, pa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-pool"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3540,7 +3540,7 @@ func (c *Client) sendCreatePool(ctx context.Context, request *CreatePoolBody, pa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3592,7 +3592,7 @@ func (c *Client) sendCreatePool(ctx context.Context, request *CreatePoolBody, pa
 //
 // Create a project.
 //
-// POST /projects
+// POST /api/projects
 func (c *Client) CreateProject(ctx context.Context, request *CreateProjectBody) (CreateProjectRes, error) {
 	res, err := c.sendCreateProject(ctx, request)
 	return res, err
@@ -3602,7 +3602,7 @@ func (c *Client) sendCreateProject(ctx context.Context, request *CreateProjectBo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-project"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects"),
+		semconv.URLTemplateKey.String("/api/projects"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3636,7 +3636,7 @@ func (c *Client) sendCreateProject(ctx context.Context, request *CreateProjectBo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/projects"
+	pathParts[0] = "/api/projects"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -3669,7 +3669,7 @@ func (c *Client) sendCreateProject(ctx context.Context, request *CreateProjectBo
 //
 // Add a skills repository to the end of the project's list.
 //
-// POST /projects/{projectId}/skills-sources
+// POST /api/projects/{projectId}/skills-sources
 func (c *Client) CreateProjectSkillsSource(ctx context.Context, request *CreateProjectSkillsSourceBody, params CreateProjectSkillsSourceParams) (CreateProjectSkillsSourceRes, error) {
 	res, err := c.sendCreateProjectSkillsSource(ctx, request, params)
 	return res, err
@@ -3679,7 +3679,7 @@ func (c *Client) sendCreateProjectSkillsSource(ctx context.Context, request *Cre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-project-skills-source"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/skills-sources"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/skills-sources"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3713,7 +3713,7 @@ func (c *Client) sendCreateProjectSkillsSource(ctx context.Context, request *Cre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3765,7 +3765,7 @@ func (c *Client) sendCreateProjectSkillsSource(ctx context.Context, request *Cre
 //
 // Enroll a project-scoped SSH key.
 //
-// POST /projects/{projectId}/ssh-keys
+// POST /api/projects/{projectId}/ssh-keys
 func (c *Client) CreateSSHKey(ctx context.Context, request *CreateSSHKeyBody, params CreateSSHKeyParams) (CreateSSHKeyRes, error) {
 	res, err := c.sendCreateSSHKey(ctx, request, params)
 	return res, err
@@ -3775,7 +3775,7 @@ func (c *Client) sendCreateSSHKey(ctx context.Context, request *CreateSSHKeyBody
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-ssh-key"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/ssh-keys"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/ssh-keys"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3809,7 +3809,7 @@ func (c *Client) sendCreateSSHKey(ctx context.Context, request *CreateSSHKeyBody
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3861,7 +3861,7 @@ func (c *Client) sendCreateSSHKey(ctx context.Context, request *CreateSSHKeyBody
 //
 // Create a sandbox.
 //
-// POST /projects/{projectId}/sandboxes
+// POST /api/projects/{projectId}/sandboxes
 func (c *Client) CreateSandbox(ctx context.Context, request *CreateSandboxBody, params CreateSandboxParams) (CreateSandboxRes, error) {
 	res, err := c.sendCreateSandbox(ctx, request, params)
 	return res, err
@@ -3871,7 +3871,7 @@ func (c *Client) sendCreateSandbox(ctx context.Context, request *CreateSandboxBo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -3905,7 +3905,7 @@ func (c *Client) sendCreateSandbox(ctx context.Context, request *CreateSandboxBo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -3957,7 +3957,7 @@ func (c *Client) sendCreateSandbox(ctx context.Context, request *CreateSandboxBo
 //
 // Record an agent's credential request.
 //
-// POST /pool-agent/{poolId}/sandbox-credential-requests
+// POST /api/pool-agent/{poolId}/sandbox-credential-requests
 func (c *Client) CreateSandboxCredentialRequest(ctx context.Context, request *CreateSandboxCredentialRequestBody, params CreateSandboxCredentialRequestParams) (CreateSandboxCredentialRequestRes, error) {
 	res, err := c.sendCreateSandboxCredentialRequest(ctx, request, params)
 	return res, err
@@ -3967,7 +3967,7 @@ func (c *Client) sendCreateSandboxCredentialRequest(ctx context.Context, request
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-credential-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-credential-requests"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-credential-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4001,7 +4001,7 @@ func (c *Client) sendCreateSandboxCredentialRequest(ctx context.Context, request
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4053,7 +4053,7 @@ func (c *Client) sendCreateSandboxCredentialRequest(ctx context.Context, request
 //
 // Create an exec runtime in a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 func (c *Client) CreateSandboxExec(ctx context.Context, request *CreateSandboxExecRequest, params CreateSandboxExecParams) (CreateSandboxExecRes, error) {
 	res, err := c.sendCreateSandboxExec(ctx, request, params)
 	return res, err
@@ -4063,7 +4063,7 @@ func (c *Client) sendCreateSandboxExec(ctx context.Context, request *CreateSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4097,7 +4097,7 @@ func (c *Client) sendCreateSandboxExec(ctx context.Context, request *CreateSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4189,7 +4189,7 @@ func (c *Client) sendCreateSandboxExec(ctx context.Context, request *CreateSandb
 //
 // Create a sandbox provider instance.
 //
-// POST /projects/{projectId}/providers
+// POST /api/projects/{projectId}/providers
 func (c *Client) CreateSandboxProviderInstance(ctx context.Context, request *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error) {
 	res, err := c.sendCreateSandboxProviderInstance(ctx, request, params)
 	return res, err
@@ -4199,7 +4199,7 @@ func (c *Client) sendCreateSandboxProviderInstance(ctx context.Context, request 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/providers"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/providers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4233,7 +4233,7 @@ func (c *Client) sendCreateSandboxProviderInstance(ctx context.Context, request 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4285,7 +4285,7 @@ func (c *Client) sendCreateSandboxProviderInstance(ctx context.Context, request 
 //
 // Grant use of a secret to a led discobox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (c *Client) CreateSandboxSecretBinding(ctx context.Context, request *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error) {
 	res, err := c.sendCreateSandboxSecretBinding(ctx, request, params)
 	return res, err
@@ -4295,7 +4295,7 @@ func (c *Client) sendCreateSandboxSecretBinding(ctx context.Context, request *Cr
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4329,7 +4329,7 @@ func (c *Client) sendCreateSandboxSecretBinding(ctx context.Context, request *Cr
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4400,7 +4400,7 @@ func (c *Client) sendCreateSandboxSecretBinding(ctx context.Context, request *Cr
 //
 // Record an agent's host trust request.
 //
-// POST /pool-agent/{poolId}/sandbox-trust-requests
+// POST /api/pool-agent/{poolId}/sandbox-trust-requests
 func (c *Client) CreateSandboxTrustRequest(ctx context.Context, request *CreateSandboxTrustRequestBody, params CreateSandboxTrustRequestParams) (CreateSandboxTrustRequestRes, error) {
 	res, err := c.sendCreateSandboxTrustRequest(ctx, request, params)
 	return res, err
@@ -4410,7 +4410,7 @@ func (c *Client) sendCreateSandboxTrustRequest(ctx context.Context, request *Cre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-trust-requests"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-trust-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4444,7 +4444,7 @@ func (c *Client) sendCreateSandboxTrustRequest(ctx context.Context, request *Cre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4496,7 +4496,7 @@ func (c *Client) sendCreateSandboxTrustRequest(ctx context.Context, request *Cre
 //
 // Create a secret.
 //
-// POST /projects/{projectId}/secrets
+// POST /api/projects/{projectId}/secrets
 func (c *Client) CreateSecret(ctx context.Context, request *CreateSecretBody, params CreateSecretParams) (CreateSecretRes, error) {
 	res, err := c.sendCreateSecret(ctx, request, params)
 	return res, err
@@ -4506,7 +4506,7 @@ func (c *Client) sendCreateSecret(ctx context.Context, request *CreateSecretBody
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secrets"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secrets"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4540,7 +4540,7 @@ func (c *Client) sendCreateSecret(ctx context.Context, request *CreateSecretBody
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4592,7 +4592,7 @@ func (c *Client) sendCreateSecret(ctx context.Context, request *CreateSecretBody
 //
 // Bind a secret to a project, harness config or discobox.
 //
-// POST /projects/{projectId}/secret-bindings
+// POST /api/projects/{projectId}/secret-bindings
 func (c *Client) CreateSecretBinding(ctx context.Context, request *CreateSecretBindingBody, params CreateSecretBindingParams) (CreateSecretBindingRes, error) {
 	res, err := c.sendCreateSecretBinding(ctx, request, params)
 	return res, err
@@ -4602,7 +4602,7 @@ func (c *Client) sendCreateSecretBinding(ctx context.Context, request *CreateSec
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-bindings"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-bindings"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4636,7 +4636,7 @@ func (c *Client) sendCreateSecretBinding(ctx context.Context, request *CreateSec
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4688,7 +4688,7 @@ func (c *Client) sendCreateSecretBinding(ctx context.Context, request *CreateSec
 //
 // Delete a harness config.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (c *Client) DeleteHarnessConfig(ctx context.Context, params DeleteHarnessConfigParams) (DeleteHarnessConfigRes, error) {
 	res, err := c.sendDeleteHarnessConfig(ctx, params)
 	return res, err
@@ -4698,7 +4698,7 @@ func (c *Client) sendDeleteHarnessConfig(ctx context.Context, params DeleteHarne
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-harness-config"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4732,7 +4732,7 @@ func (c *Client) sendDeleteHarnessConfig(ctx context.Context, params DeleteHarne
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4799,7 +4799,7 @@ func (c *Client) sendDeleteHarnessConfig(ctx context.Context, params DeleteHarne
 //
 // Remove an OIDCIssuer.
 //
-// DELETE /oidc-issuers/{issuerId}
+// DELETE /api/oidc-issuers/{issuerId}
 func (c *Client) DeleteOidcIssuer(ctx context.Context, params DeleteOidcIssuerParams) (DeleteOidcIssuerRes, error) {
 	res, err := c.sendDeleteOidcIssuer(ctx, params)
 	return res, err
@@ -4809,7 +4809,7 @@ func (c *Client) sendDeleteOidcIssuer(ctx context.Context, params DeleteOidcIssu
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-oidc-issuer"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/oidc-issuers/{issuerId}"),
+		semconv.URLTemplateKey.String("/api/oidc-issuers/{issuerId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4843,7 +4843,7 @@ func (c *Client) sendDeleteOidcIssuer(ctx context.Context, params DeleteOidcIssu
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/oidc-issuers/"
+	pathParts[0] = "/api/oidc-issuers/"
 	{
 		// Encode "issuerId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4891,7 +4891,7 @@ func (c *Client) sendDeleteOidcIssuer(ctx context.Context, params DeleteOidcIssu
 //
 // Remove an OIDCRule.
 //
-// DELETE /oidc-rules/{ruleId}
+// DELETE /api/oidc-rules/{ruleId}
 func (c *Client) DeleteOidcRule(ctx context.Context, params DeleteOidcRuleParams) (DeleteOidcRuleRes, error) {
 	res, err := c.sendDeleteOidcRule(ctx, params)
 	return res, err
@@ -4901,7 +4901,7 @@ func (c *Client) sendDeleteOidcRule(ctx context.Context, params DeleteOidcRulePa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-oidc-rule"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/oidc-rules/{ruleId}"),
+		semconv.URLTemplateKey.String("/api/oidc-rules/{ruleId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -4935,7 +4935,7 @@ func (c *Client) sendDeleteOidcRule(ctx context.Context, params DeleteOidcRulePa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/oidc-rules/"
+	pathParts[0] = "/api/oidc-rules/"
 	{
 		// Encode "ruleId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -4983,7 +4983,7 @@ func (c *Client) sendDeleteOidcRule(ctx context.Context, params DeleteOidcRulePa
 //
 // Revoke an enrolled peer.
 //
-// DELETE /peers/{peerId}
+// DELETE /api/peers/{peerId}
 func (c *Client) DeletePeer(ctx context.Context, params DeletePeerParams) (DeletePeerRes, error) {
 	res, err := c.sendDeletePeer(ctx, params)
 	return res, err
@@ -4993,7 +4993,7 @@ func (c *Client) sendDeletePeer(ctx context.Context, params DeletePeerParams) (r
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-peer"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/peers/{peerId}"),
+		semconv.URLTemplateKey.String("/api/peers/{peerId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5027,7 +5027,7 @@ func (c *Client) sendDeletePeer(ctx context.Context, params DeletePeerParams) (r
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/peers/"
+	pathParts[0] = "/api/peers/"
 	{
 		// Encode "peerId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5075,7 +5075,7 @@ func (c *Client) sendDeletePeer(ctx context.Context, params DeletePeerParams) (r
 //
 // Delete a pool.
 //
-// DELETE /projects/{projectId}/pools/{poolId}
+// DELETE /api/projects/{projectId}/pools/{poolId}
 func (c *Client) DeletePool(ctx context.Context, params DeletePoolParams) (DeletePoolRes, error) {
 	res, err := c.sendDeletePool(ctx, params)
 	return res, err
@@ -5085,7 +5085,7 @@ func (c *Client) sendDeletePool(ctx context.Context, params DeletePoolParams) (r
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-pool"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5119,7 +5119,7 @@ func (c *Client) sendDeletePool(ctx context.Context, params DeletePoolParams) (r
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5186,7 +5186,7 @@ func (c *Client) sendDeletePool(ctx context.Context, params DeletePoolParams) (r
 //
 // Delete a project.
 //
-// DELETE /projects/{projectId}
+// DELETE /api/projects/{projectId}
 func (c *Client) DeleteProject(ctx context.Context, params DeleteProjectParams) (DeleteProjectRes, error) {
 	res, err := c.sendDeleteProject(ctx, params)
 	return res, err
@@ -5196,7 +5196,7 @@ func (c *Client) sendDeleteProject(ctx context.Context, params DeleteProjectPara
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-project"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5230,7 +5230,7 @@ func (c *Client) sendDeleteProject(ctx context.Context, params DeleteProjectPara
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5278,7 +5278,7 @@ func (c *Client) sendDeleteProject(ctx context.Context, params DeleteProjectPara
 //
 // Remove a gateway.
 //
-// DELETE /projects/{projectId}/gateways/{gatewayName}
+// DELETE /api/projects/{projectId}/gateways/{gatewayName}
 func (c *Client) DeleteProjectGateway(ctx context.Context, params DeleteProjectGatewayParams) (DeleteProjectGatewayRes, error) {
 	res, err := c.sendDeleteProjectGateway(ctx, params)
 	return res, err
@@ -5288,7 +5288,7 @@ func (c *Client) sendDeleteProjectGateway(ctx context.Context, params DeleteProj
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-project-gateway"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/gateways/{gatewayName}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/gateways/{gatewayName}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5322,7 +5322,7 @@ func (c *Client) sendDeleteProjectGateway(ctx context.Context, params DeleteProj
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5389,7 +5389,7 @@ func (c *Client) sendDeleteProjectGateway(ctx context.Context, params DeleteProj
 //
 // Remove a skills repository from the project's list.
 //
-// DELETE /projects/{projectId}/skills-sources/{skillsSourceId}
+// DELETE /api/projects/{projectId}/skills-sources/{skillsSourceId}
 func (c *Client) DeleteProjectSkillsSource(ctx context.Context, params DeleteProjectSkillsSourceParams) (DeleteProjectSkillsSourceRes, error) {
 	res, err := c.sendDeleteProjectSkillsSource(ctx, params)
 	return res, err
@@ -5399,7 +5399,7 @@ func (c *Client) sendDeleteProjectSkillsSource(ctx context.Context, params Delet
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-project-skills-source"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/skills-sources/{skillsSourceId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/skills-sources/{skillsSourceId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5433,7 +5433,7 @@ func (c *Client) sendDeleteProjectSkillsSource(ctx context.Context, params Delet
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5500,7 +5500,7 @@ func (c *Client) sendDeleteProjectSkillsSource(ctx context.Context, params Delet
 //
 // Revoke an SSH key.
 //
-// DELETE /projects/{projectId}/ssh-keys/{sshKeyId}
+// DELETE /api/projects/{projectId}/ssh-keys/{sshKeyId}
 func (c *Client) DeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams) (DeleteSSHKeyRes, error) {
 	res, err := c.sendDeleteSSHKey(ctx, params)
 	return res, err
@@ -5510,7 +5510,7 @@ func (c *Client) sendDeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-ssh-key"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/ssh-keys/{sshKeyId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/ssh-keys/{sshKeyId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5544,7 +5544,7 @@ func (c *Client) sendDeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5613,7 +5613,7 @@ func (c *Client) sendDeleteSSHKey(ctx context.Context, params DeleteSSHKeyParams
 // can be restored with unarchive until its project's archive retention runs out, after which it is
 // purged automatically. To destroy a sandbox and its data now, use purge.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 func (c *Client) DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (DeleteSandboxRes, error) {
 	res, err := c.sendDeleteSandbox(ctx, params)
 	return res, err
@@ -5623,7 +5623,7 @@ func (c *Client) sendDeleteSandbox(ctx context.Context, params DeleteSandboxPara
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5657,7 +5657,7 @@ func (c *Client) sendDeleteSandbox(ctx context.Context, params DeleteSandboxPara
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5724,7 +5724,7 @@ func (c *Client) sendDeleteSandbox(ctx context.Context, params DeleteSandboxPara
 //
 // Destroy an exec runtime in a sandbox.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 func (c *Client) DeleteSandboxExec(ctx context.Context, params DeleteSandboxExecParams) (DeleteSandboxExecRes, error) {
 	res, err := c.sendDeleteSandboxExec(ctx, params)
 	return res, err
@@ -5734,7 +5734,7 @@ func (c *Client) sendDeleteSandboxExec(ctx context.Context, params DeleteSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5768,7 +5768,7 @@ func (c *Client) sendDeleteSandboxExec(ctx context.Context, params DeleteSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5854,7 +5854,7 @@ func (c *Client) sendDeleteSandboxExec(ctx context.Context, params DeleteSandbox
 //
 // Revoke a sandbox's trust of a host.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
 func (c *Client) DeleteSandboxHostTrust(ctx context.Context, params DeleteSandboxHostTrustParams) (DeleteSandboxHostTrustRes, error) {
 	res, err := c.sendDeleteSandboxHostTrust(ctx, params)
 	return res, err
@@ -5864,7 +5864,7 @@ func (c *Client) sendDeleteSandboxHostTrust(ctx context.Context, params DeleteSa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox-host-trust"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -5898,7 +5898,7 @@ func (c *Client) sendDeleteSandboxHostTrust(ctx context.Context, params DeleteSa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -5984,7 +5984,7 @@ func (c *Client) sendDeleteSandboxHostTrust(ctx context.Context, params DeleteSa
 //
 // Delete a sandbox provider instance.
 //
-// DELETE /projects/{projectId}/providers/{providerId}
+// DELETE /api/projects/{projectId}/providers/{providerId}
 func (c *Client) DeleteSandboxProviderInstance(ctx context.Context, params DeleteSandboxProviderInstanceParams) (DeleteSandboxProviderInstanceRes, error) {
 	res, err := c.sendDeleteSandboxProviderInstance(ctx, params)
 	return res, err
@@ -5994,7 +5994,7 @@ func (c *Client) sendDeleteSandboxProviderInstance(ctx context.Context, params D
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/providers/{providerId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/providers/{providerId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6028,7 +6028,7 @@ func (c *Client) sendDeleteSandboxProviderInstance(ctx context.Context, params D
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6095,7 +6095,7 @@ func (c *Client) sendDeleteSandboxProviderInstance(ctx context.Context, params D
 //
 // Delete a secret.
 //
-// DELETE /projects/{projectId}/secrets/{secretId}
+// DELETE /api/projects/{projectId}/secrets/{secretId}
 func (c *Client) DeleteSecret(ctx context.Context, params DeleteSecretParams) (DeleteSecretRes, error) {
 	res, err := c.sendDeleteSecret(ctx, params)
 	return res, err
@@ -6105,7 +6105,7 @@ func (c *Client) sendDeleteSecret(ctx context.Context, params DeleteSecretParams
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-secret"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secrets/{secretId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secrets/{secretId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6139,7 +6139,7 @@ func (c *Client) sendDeleteSecret(ctx context.Context, params DeleteSecretParams
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6206,7 +6206,7 @@ func (c *Client) sendDeleteSecret(ctx context.Context, params DeleteSecretParams
 //
 // Remove a secret binding and every binding handed on under it.
 //
-// DELETE /projects/{projectId}/secret-bindings/{bindingId}
+// DELETE /api/projects/{projectId}/secret-bindings/{bindingId}
 func (c *Client) DeleteSecretBinding(ctx context.Context, params DeleteSecretBindingParams) (DeleteSecretBindingRes, error) {
 	res, err := c.sendDeleteSecretBinding(ctx, params)
 	return res, err
@@ -6216,7 +6216,7 @@ func (c *Client) sendDeleteSecretBinding(ctx context.Context, params DeleteSecre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-bindings/{bindingId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-bindings/{bindingId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6250,7 +6250,7 @@ func (c *Client) sendDeleteSecretBinding(ctx context.Context, params DeleteSecre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6315,7 +6315,7 @@ func (c *Client) sendDeleteSecretBinding(ctx context.Context, params DeleteSecre
 
 // DenyAPIAccessRequest invokes deny-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests/{requestId}/deny
+// POST /api/projects/{projectId}/api-access-requests/{requestId}/deny
 func (c *Client) DenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error) {
 	res, err := c.sendDenyAPIAccessRequest(ctx, request, params)
 	return res, err
@@ -6325,7 +6325,7 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, request OptDenyRe
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/api-access-requests/{requestId}/deny"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/api-access-requests/{requestId}/deny"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6359,7 +6359,7 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, request OptDenyRe
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6428,7 +6428,7 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, request OptDenyRe
 
 // DenyAdoptionRequest invokes deny-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests/{requestId}/deny
+// POST /api/projects/{projectId}/adoption-requests/{requestId}/deny
 func (c *Client) DenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error) {
 	res, err := c.sendDenyAdoptionRequest(ctx, request, params)
 	return res, err
@@ -6438,7 +6438,7 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, request OptDenyReq
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/adoption-requests/{requestId}/deny"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/adoption-requests/{requestId}/deny"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6472,7 +6472,7 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, request OptDenyReq
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6543,7 +6543,7 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, request OptDenyReq
 //
 // Deny a secret request.
 //
-// POST /projects/{projectId}/secret-requests/{requestId}/deny
+// POST /api/projects/{projectId}/secret-requests/{requestId}/deny
 func (c *Client) DenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error) {
 	res, err := c.sendDenySecretRequest(ctx, request, params)
 	return res, err
@@ -6553,7 +6553,7 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, request OptDenyReque
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-secret-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-requests/{requestId}/deny"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-requests/{requestId}/deny"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6587,7 +6587,7 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, request OptDenyReque
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6658,7 +6658,7 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, request OptDenyReque
 //
 // Deny a host trust request.
 //
-// POST /projects/{projectId}/trust-requests/{requestId}/deny
+// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 func (c *Client) DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error) {
 	res, err := c.sendDenyTrustRequest(ctx, request, params)
 	return res, err
@@ -6668,7 +6668,7 @@ func (c *Client) sendDenyTrustRequest(ctx context.Context, request OptDenyReques
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/trust-requests/{requestId}/deny"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/trust-requests/{requestId}/deny"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6702,7 +6702,7 @@ func (c *Client) sendDenyTrustRequest(ctx context.Context, request OptDenyReques
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6773,7 +6773,7 @@ func (c *Client) sendDenyTrustRequest(ctx context.Context, request OptDenyReques
 //
 // Discard sandbox harness config changes.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
 func (c *Client) DiscardSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (DiscardSandboxHarnessConfigChangesRes, error) {
 	res, err := c.sendDiscardSandboxHarnessConfigChanges(ctx, request, params)
 	return res, err
@@ -6783,7 +6783,7 @@ func (c *Client) sendDiscardSandboxHarnessConfigChanges(ctx context.Context, req
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("discard-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6817,7 +6817,7 @@ func (c *Client) sendDiscardSandboxHarnessConfigChanges(ctx context.Context, req
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -6888,7 +6888,7 @@ func (c *Client) sendDiscardSandboxHarnessConfigChanges(ctx context.Context, req
 //
 // Dismiss a refresh request without writing a value.
 //
-// POST /projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
+// POST /api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
 func (c *Client) DismissSecretRefreshRequest(ctx context.Context, params DismissSecretRefreshRequestParams) (DismissSecretRefreshRequestRes, error) {
 	res, err := c.sendDismissSecretRefreshRequest(ctx, params)
 	return res, err
@@ -6898,7 +6898,7 @@ func (c *Client) sendDismissSecretRefreshRequest(ctx context.Context, params Dis
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("dismiss-secret-refresh-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -6932,7 +6932,7 @@ func (c *Client) sendDismissSecretRefreshRequest(ctx context.Context, params Dis
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7003,7 +7003,7 @@ func (c *Client) sendDismissSecretRefreshRequest(ctx context.Context, params Dis
 // symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
 // linked tree.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (c *Client) ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error) {
 	res, err := c.sendExportSandboxFiles(ctx, params)
 	return res, err
@@ -7013,7 +7013,7 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("export-sandbox-files"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7047,7 +7047,7 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7150,7 +7150,7 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 //
 // Force a pending, scheduled, or backoff job to run immediately.
 //
-// POST /projects/{projectId}/jobs/{jobId}/force
+// POST /api/projects/{projectId}/jobs/{jobId}/force
 func (c *Client) ForceJob(ctx context.Context, params ForceJobParams) (ForceJobRes, error) {
 	res, err := c.sendForceJob(ctx, params)
 	return res, err
@@ -7160,7 +7160,7 @@ func (c *Client) sendForceJob(ctx context.Context, params ForceJobParams) (res F
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("force-job"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/jobs/{jobId}/force"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/jobs/{jobId}/force"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7194,7 +7194,7 @@ func (c *Client) sendForceJob(ctx context.Context, params ForceJobParams) (res F
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7260,7 +7260,7 @@ func (c *Client) sendForceJob(ctx context.Context, params ForceJobParams) (res F
 
 // GetAPIAccessRequest invokes get-api-access-request operation.
 //
-// GET /projects/{projectId}/api-access-requests/{requestId}
+// GET /api/projects/{projectId}/api-access-requests/{requestId}
 func (c *Client) GetAPIAccessRequest(ctx context.Context, params GetAPIAccessRequestParams) (GetAPIAccessRequestRes, error) {
 	res, err := c.sendGetAPIAccessRequest(ctx, params)
 	return res, err
@@ -7270,7 +7270,7 @@ func (c *Client) sendGetAPIAccessRequest(ctx context.Context, params GetAPIAcces
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/api-access-requests/{requestId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/api-access-requests/{requestId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7304,7 +7304,7 @@ func (c *Client) sendGetAPIAccessRequest(ctx context.Context, params GetAPIAcces
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7369,7 +7369,7 @@ func (c *Client) sendGetAPIAccessRequest(ctx context.Context, params GetAPIAcces
 
 // GetAdoptionRequest invokes get-adoption-request operation.
 //
-// GET /projects/{projectId}/adoption-requests/{requestId}
+// GET /api/projects/{projectId}/adoption-requests/{requestId}
 func (c *Client) GetAdoptionRequest(ctx context.Context, params GetAdoptionRequestParams) (GetAdoptionRequestRes, error) {
 	res, err := c.sendGetAdoptionRequest(ctx, params)
 	return res, err
@@ -7379,7 +7379,7 @@ func (c *Client) sendGetAdoptionRequest(ctx context.Context, params GetAdoptionR
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/adoption-requests/{requestId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/adoption-requests/{requestId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7413,7 +7413,7 @@ func (c *Client) sendGetAdoptionRequest(ctx context.Context, params GetAdoptionR
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7482,7 +7482,7 @@ func (c *Client) sendGetAdoptionRequest(ctx context.Context, params GetAdoptionR
 // because an audit record ID is only unique within it. The bodies and any upgraded stream are read
 // separately, through the recording route beside this one.
 //
-// GET /projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
+// GET /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
 func (c *Client) GetHTTPAudit(ctx context.Context, params GetHTTPAuditParams) (GetHTTPAuditRes, error) {
 	res, err := c.sendGetHTTPAudit(ctx, params)
 	return res, err
@@ -7492,7 +7492,7 @@ func (c *Client) sendGetHTTPAudit(ctx context.Context, params GetHTTPAuditParams
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-http-audit"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7526,7 +7526,7 @@ func (c *Client) sendGetHTTPAudit(ctx context.Context, params GetHTTPAuditParams
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7633,7 +7633,7 @@ func (c *Client) sendGetHTTPAudit(ctx context.Context, params GetHTTPAuditParams
 //
 // Get a harness config.
 //
-// GET /projects/{projectId}/harness-configs/{harnessConfigId}
+// GET /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (c *Client) GetHarnessConfig(ctx context.Context, params GetHarnessConfigParams) (GetHarnessConfigRes, error) {
 	res, err := c.sendGetHarnessConfig(ctx, params)
 	return res, err
@@ -7643,7 +7643,7 @@ func (c *Client) sendGetHarnessConfig(ctx context.Context, params GetHarnessConf
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-harness-config"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7677,7 +7677,7 @@ func (c *Client) sendGetHarnessConfig(ctx context.Context, params GetHarnessConf
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7744,7 +7744,7 @@ func (c *Client) sendGetHarnessConfig(ctx context.Context, params GetHarnessConf
 //
 // Get a job.
 //
-// GET /projects/{projectId}/jobs/{jobId}
+// GET /api/projects/{projectId}/jobs/{jobId}
 func (c *Client) GetJob(ctx context.Context, params GetJobParams) (GetJobRes, error) {
 	res, err := c.sendGetJob(ctx, params)
 	return res, err
@@ -7754,7 +7754,7 @@ func (c *Client) sendGetJob(ctx context.Context, params GetJobParams) (res GetJo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-job"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/jobs/{jobId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/jobs/{jobId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7788,7 +7788,7 @@ func (c *Client) sendGetJob(ctx context.Context, params GetJobParams) (res GetJo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7855,7 +7855,7 @@ func (c *Client) sendGetJob(ctx context.Context, params GetJobParams) (res GetJo
 //
 // Get a pool.
 //
-// GET /projects/{projectId}/pools/{poolId}
+// GET /api/projects/{projectId}/pools/{poolId}
 func (c *Client) GetPool(ctx context.Context, params GetPoolParams) (GetPoolRes, error) {
 	res, err := c.sendGetPool(ctx, params)
 	return res, err
@@ -7865,7 +7865,7 @@ func (c *Client) sendGetPool(ctx context.Context, params GetPoolParams) (res Get
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -7899,7 +7899,7 @@ func (c *Client) sendGetPool(ctx context.Context, params GetPoolParams) (res Get
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -7969,7 +7969,7 @@ func (c *Client) sendGetPool(ctx context.Context, params GetPoolParams) (res Get
 // digest as they are sent, and a blob that does not match is cut off rather than completed.
 // Immutable and cacheable forever.
 //
-// GET /pool-agent/{poolId}/assets/blobs/{digest}
+// GET /api/pool-agent/{poolId}/assets/blobs/{digest}
 func (c *Client) GetPoolAssetBlob(ctx context.Context, params GetPoolAssetBlobParams) (GetPoolAssetBlobRes, error) {
 	res, err := c.sendGetPoolAssetBlob(ctx, params)
 	return res, err
@@ -7979,7 +7979,7 @@ func (c *Client) sendGetPoolAssetBlob(ctx context.Context, params GetPoolAssetBl
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool-asset-blob"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/assets/blobs/{digest}"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/assets/blobs/{digest}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8013,7 +8013,7 @@ func (c *Client) sendGetPoolAssetBlob(ctx context.Context, params GetPoolAssetBl
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8082,7 +8082,7 @@ func (c *Client) sendGetPoolAssetBlob(ctx context.Context, params GetPoolAssetBl
 // by the release or by a harness config of the pool's project, or one such an index lists, under the
 // name its pin carries; anything else is a 404. Immutable.
 //
-// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
+// GET /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}
 func (c *Client) GetPoolAssetManifest(ctx context.Context, params GetPoolAssetManifestParams) (GetPoolAssetManifestRes, error) {
 	res, err := c.sendGetPoolAssetManifest(ctx, params)
 	return res, err
@@ -8092,7 +8092,7 @@ func (c *Client) sendGetPoolAssetManifest(ctx context.Context, params GetPoolAss
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool-asset-manifest"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/assets/{name}/manifests/{digest}"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/assets/{name}/manifests/{digest}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8126,7 +8126,7 @@ func (c *Client) sendGetPoolAssetManifest(ctx context.Context, params GetPoolAss
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8212,7 +8212,7 @@ func (c *Client) sendGetPoolAssetManifest(ctx context.Context, params GetPoolAss
 //
 // Read pending runtime changes for a hosted sandbox.
 //
-// GET /pool-agent/{poolId}/runtime-intent
+// GET /api/pool-agent/{poolId}/runtime-intent
 func (c *Client) GetPoolSandboxRuntimeIntent(ctx context.Context, params GetPoolSandboxRuntimeIntentParams) (GetPoolSandboxRuntimeIntentRes, error) {
 	res, err := c.sendGetPoolSandboxRuntimeIntent(ctx, params)
 	return res, err
@@ -8222,7 +8222,7 @@ func (c *Client) sendGetPoolSandboxRuntimeIntent(ctx context.Context, params Get
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool-sandbox-runtime-intent"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/runtime-intent"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/runtime-intent"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8256,7 +8256,7 @@ func (c *Client) sendGetPoolSandboxRuntimeIntent(ctx context.Context, params Get
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8340,7 +8340,7 @@ func (c *Client) sendGetPoolSandboxRuntimeIntent(ctx context.Context, params Get
 //
 // Get a project.
 //
-// GET /projects/{projectId}
+// GET /api/projects/{projectId}
 func (c *Client) GetProject(ctx context.Context, params GetProjectParams) (GetProjectRes, error) {
 	res, err := c.sendGetProject(ctx, params)
 	return res, err
@@ -8350,7 +8350,7 @@ func (c *Client) sendGetProject(ctx context.Context, params GetProjectParams) (r
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-project"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8384,7 +8384,7 @@ func (c *Client) sendGetProject(ctx context.Context, params GetProjectParams) (r
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8432,7 +8432,7 @@ func (c *Client) sendGetProject(ctx context.Context, params GetProjectParams) (r
 //
 // Get a gateway.
 //
-// GET /projects/{projectId}/gateways/{gatewayName}
+// GET /api/projects/{projectId}/gateways/{gatewayName}
 func (c *Client) GetProjectGateway(ctx context.Context, params GetProjectGatewayParams) (GetProjectGatewayRes, error) {
 	res, err := c.sendGetProjectGateway(ctx, params)
 	return res, err
@@ -8442,7 +8442,7 @@ func (c *Client) sendGetProjectGateway(ctx context.Context, params GetProjectGat
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-project-gateway"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/gateways/{gatewayName}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/gateways/{gatewayName}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8476,7 +8476,7 @@ func (c *Client) sendGetProjectGateway(ctx context.Context, params GetProjectGat
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8543,7 +8543,7 @@ func (c *Client) sendGetProjectGateway(ctx context.Context, params GetProjectGat
 //
 // Discover this server's SSH ingress endpoint and host key.
 //
-// GET /ssh
+// GET /api/ssh
 func (c *Client) GetSSHIngress(ctx context.Context) (GetSSHIngressRes, error) {
 	res, err := c.sendGetSSHIngress(ctx)
 	return res, err
@@ -8553,7 +8553,7 @@ func (c *Client) sendGetSSHIngress(ctx context.Context) (res GetSSHIngressRes, e
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-ssh-ingress"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/ssh"),
+		semconv.URLTemplateKey.String("/api/ssh"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8587,7 +8587,7 @@ func (c *Client) sendGetSSHIngress(ctx context.Context) (res GetSSHIngressRes, e
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/ssh"
+	pathParts[0] = "/api/ssh"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -8617,7 +8617,7 @@ func (c *Client) sendGetSSHIngress(ctx context.Context) (res GetSSHIngressRes, e
 //
 // Get a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 func (c *Client) GetSandbox(ctx context.Context, params GetSandboxParams) (GetSandboxRes, error) {
 	res, err := c.sendGetSandbox(ctx, params)
 	return res, err
@@ -8627,7 +8627,7 @@ func (c *Client) sendGetSandbox(ctx context.Context, params GetSandboxParams) (r
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8661,7 +8661,7 @@ func (c *Client) sendGetSandbox(ctx context.Context, params GetSandboxParams) (r
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8728,7 +8728,7 @@ func (c *Client) sendGetSandbox(ctx context.Context, params GetSandboxParams) (r
 //
 // Poll an agent credential request.
 //
-// GET /pool-agent/{poolId}/sandbox-credential-requests/{requestId}
+// GET /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}
 func (c *Client) GetSandboxCredentialRequest(ctx context.Context, params GetSandboxCredentialRequestParams) (GetSandboxCredentialRequestRes, error) {
 	res, err := c.sendGetSandboxCredentialRequest(ctx, params)
 	return res, err
@@ -8738,7 +8738,7 @@ func (c *Client) sendGetSandboxCredentialRequest(ctx context.Context, params Get
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-credential-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-credential-requests/{requestId}"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8772,7 +8772,7 @@ func (c *Client) sendGetSandboxCredentialRequest(ctx context.Context, params Get
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8857,7 +8857,7 @@ func (c *Client) sendGetSandboxCredentialRequest(ctx context.Context, params Get
 //
 // Get an exec runtime in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 func (c *Client) GetSandboxExec(ctx context.Context, params GetSandboxExecParams) (GetSandboxExecRes, error) {
 	res, err := c.sendGetSandboxExec(ctx, params)
 	return res, err
@@ -8867,7 +8867,7 @@ func (c *Client) sendGetSandboxExec(ctx context.Context, params GetSandboxExecPa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -8901,7 +8901,7 @@ func (c *Client) sendGetSandboxExec(ctx context.Context, params GetSandboxExecPa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -8987,7 +8987,7 @@ func (c *Client) sendGetSandboxExec(ctx context.Context, params GetSandboxExecPa
 //
 // Get the latest opaque resource snapshot for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
 func (c *Client) GetSandboxExecResources(ctx context.Context, params GetSandboxExecResourcesParams) (GetSandboxExecResourcesRes, error) {
 	res, err := c.sendGetSandboxExecResources(ctx, params)
 	return res, err
@@ -8997,7 +8997,7 @@ func (c *Client) sendGetSandboxExecResources(ctx context.Context, params GetSand
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-exec-resources"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9031,7 +9031,7 @@ func (c *Client) sendGetSandboxExecResources(ctx context.Context, params GetSand
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9121,7 +9121,7 @@ func (c *Client) sendGetSandboxExecResources(ctx context.Context, params GetSand
 // for an exec with no terminal. A discobox that is not running is answered from the screen it last
 // posted, which has no scrollback.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 func (c *Client) GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (GetSandboxExecScreenRes, error) {
 	res, err := c.sendGetSandboxExecScreen(ctx, params)
 	return res, err
@@ -9131,7 +9131,7 @@ func (c *Client) sendGetSandboxExecScreen(ctx context.Context, params GetSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-exec-screen"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9165,7 +9165,7 @@ func (c *Client) sendGetSandboxExecScreen(ctx context.Context, params GetSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9273,7 +9273,7 @@ func (c *Client) sendGetSandboxExecScreen(ctx context.Context, params GetSandbox
 //
 // Get sandbox harness config changes.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
 func (c *Client) GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (GetSandboxHarnessConfigChangesRes, error) {
 	res, err := c.sendGetSandboxHarnessConfigChanges(ctx, params)
 	return res, err
@@ -9283,7 +9283,7 @@ func (c *Client) sendGetSandboxHarnessConfigChanges(ctx context.Context, params 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9317,7 +9317,7 @@ func (c *Client) sendGetSandboxHarnessConfigChanges(ctx context.Context, params 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9385,7 +9385,7 @@ func (c *Client) sendGetSandboxHarnessConfigChanges(ctx context.Context, params 
 //
 // Get a sandbox provider instance.
 //
-// GET /projects/{projectId}/providers/{providerId}
+// GET /api/projects/{projectId}/providers/{providerId}
 func (c *Client) GetSandboxProviderInstance(ctx context.Context, params GetSandboxProviderInstanceParams) (GetSandboxProviderInstanceRes, error) {
 	res, err := c.sendGetSandboxProviderInstance(ctx, params)
 	return res, err
@@ -9395,7 +9395,7 @@ func (c *Client) sendGetSandboxProviderInstance(ctx context.Context, params GetS
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/providers/{providerId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/providers/{providerId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9429,7 +9429,7 @@ func (c *Client) sendGetSandboxProviderInstance(ctx context.Context, params GetS
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9496,7 +9496,7 @@ func (c *Client) sendGetSandboxProviderInstance(ctx context.Context, params GetS
 //
 // Get a declared service in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 func (c *Client) GetSandboxService(ctx context.Context, params GetSandboxServiceParams) (GetSandboxServiceRes, error) {
 	res, err := c.sendGetSandboxService(ctx, params)
 	return res, err
@@ -9506,7 +9506,7 @@ func (c *Client) sendGetSandboxService(ctx context.Context, params GetSandboxSer
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9540,7 +9540,7 @@ func (c *Client) sendGetSandboxService(ctx context.Context, params GetSandboxSer
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9626,7 +9626,7 @@ func (c *Client) sendGetSandboxService(ctx context.Context, params GetSandboxSer
 //
 // List a sandbox's skills.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 func (c *Client) GetSandboxSkills(ctx context.Context, params GetSandboxSkillsParams) (GetSandboxSkillsRes, error) {
 	res, err := c.sendGetSandboxSkills(ctx, params)
 	return res, err
@@ -9636,7 +9636,7 @@ func (c *Client) sendGetSandboxSkills(ctx context.Context, params GetSandboxSkil
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-skills"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/skills"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/skills"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9670,7 +9670,7 @@ func (c *Client) sendGetSandboxSkills(ctx context.Context, params GetSandboxSkil
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9738,7 +9738,7 @@ func (c *Client) sendGetSandboxSkills(ctx context.Context, params GetSandboxSkil
 //
 // Read a sandbox source's reset state.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 func (c *Client) GetSandboxSourceReset(ctx context.Context, params GetSandboxSourceResetParams) (GetSandboxSourceResetRes, error) {
 	res, err := c.sendGetSandboxSourceReset(ctx, params)
 	return res, err
@@ -9748,7 +9748,7 @@ func (c *Client) sendGetSandboxSourceReset(ctx context.Context, params GetSandbo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-source-reset"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9782,7 +9782,7 @@ func (c *Client) sendGetSandboxSourceReset(ctx context.Context, params GetSandbo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9869,7 +9869,7 @@ func (c *Client) sendGetSandboxSourceReset(ctx context.Context, params GetSandbo
 //
 // Poll an agent host trust request.
 //
-// GET /pool-agent/{poolId}/sandbox-trust-requests/{requestId}
+// GET /api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}
 func (c *Client) GetSandboxTrustRequest(ctx context.Context, params GetSandboxTrustRequestParams) (GetSandboxTrustRequestRes, error) {
 	res, err := c.sendGetSandboxTrustRequest(ctx, params)
 	return res, err
@@ -9879,7 +9879,7 @@ func (c *Client) sendGetSandboxTrustRequest(ctx context.Context, params GetSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-trust-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-trust-requests/{requestId}"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -9913,7 +9913,7 @@ func (c *Client) sendGetSandboxTrustRequest(ctx context.Context, params GetSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -9998,7 +9998,7 @@ func (c *Client) sendGetSandboxTrustRequest(ctx context.Context, params GetSandb
 //
 // Get a secret.
 //
-// GET /projects/{projectId}/secrets/{secretId}
+// GET /api/projects/{projectId}/secrets/{secretId}
 func (c *Client) GetSecret(ctx context.Context, params GetSecretParams) (GetSecretRes, error) {
 	res, err := c.sendGetSecret(ctx, params)
 	return res, err
@@ -10008,7 +10008,7 @@ func (c *Client) sendGetSecret(ctx context.Context, params GetSecretParams) (res
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-secret"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secrets/{secretId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secrets/{secretId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10042,7 +10042,7 @@ func (c *Client) sendGetSecret(ctx context.Context, params GetSecretParams) (res
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -10109,7 +10109,7 @@ func (c *Client) sendGetSecret(ctx context.Context, params GetSecretParams) (res
 //
 // Show a secret binding.
 //
-// GET /projects/{projectId}/secret-bindings/{bindingId}
+// GET /api/projects/{projectId}/secret-bindings/{bindingId}
 func (c *Client) GetSecretBinding(ctx context.Context, params GetSecretBindingParams) (GetSecretBindingRes, error) {
 	res, err := c.sendGetSecretBinding(ctx, params)
 	return res, err
@@ -10119,7 +10119,7 @@ func (c *Client) sendGetSecretBinding(ctx context.Context, params GetSecretBindi
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-bindings/{bindingId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-bindings/{bindingId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10153,7 +10153,7 @@ func (c *Client) sendGetSecretBinding(ctx context.Context, params GetSecretBindi
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -10220,7 +10220,7 @@ func (c *Client) sendGetSecretBinding(ctx context.Context, params GetSecretBindi
 //
 // Get a secret request; includes decrypted value when approved and not expired.
 //
-// GET /projects/{projectId}/secret-requests/{requestId}
+// GET /api/projects/{projectId}/secret-requests/{requestId}
 func (c *Client) GetSecretRequest(ctx context.Context, params GetSecretRequestParams) (GetSecretRequestRes, error) {
 	res, err := c.sendGetSecretRequest(ctx, params)
 	return res, err
@@ -10230,7 +10230,7 @@ func (c *Client) sendGetSecretRequest(ctx context.Context, params GetSecretReque
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-secret-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-requests/{requestId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-requests/{requestId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10264,7 +10264,7 @@ func (c *Client) sendGetSecretRequest(ctx context.Context, params GetSecretReque
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -10331,7 +10331,7 @@ func (c *Client) sendGetSecretRequest(ctx context.Context, params GetSecretReque
 //
 // Describe this server.
 //
-// GET /server
+// GET /api/server
 func (c *Client) GetServerInfo(ctx context.Context) (GetServerInfoRes, error) {
 	res, err := c.sendGetServerInfo(ctx)
 	return res, err
@@ -10341,7 +10341,7 @@ func (c *Client) sendGetServerInfo(ctx context.Context) (res GetServerInfoRes, e
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-server-info"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/server"),
+		semconv.URLTemplateKey.String("/api/server"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10375,7 +10375,7 @@ func (c *Client) sendGetServerInfo(ctx context.Context) (res GetServerInfoRes, e
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/server"
+	pathParts[0] = "/api/server"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -10405,7 +10405,7 @@ func (c *Client) sendGetServerInfo(ctx context.Context) (res GetServerInfoRes, e
 //
 // Discover this server's own peer ID.
 //
-// GET /server/peer
+// GET /api/server/peer
 func (c *Client) GetServerPeer(ctx context.Context) (GetServerPeerRes, error) {
 	res, err := c.sendGetServerPeer(ctx)
 	return res, err
@@ -10415,7 +10415,7 @@ func (c *Client) sendGetServerPeer(ctx context.Context) (res GetServerPeerRes, e
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-server-peer"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/server/peer"),
+		semconv.URLTemplateKey.String("/api/server/peer"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10449,7 +10449,7 @@ func (c *Client) sendGetServerPeer(ctx context.Context) (res GetServerPeerRes, e
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/server/peer"
+	pathParts[0] = "/api/server/peer"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -10479,7 +10479,7 @@ func (c *Client) sendGetServerPeer(ctx context.Context) (res GetServerPeerRes, e
 //
 // Get a host trust request.
 //
-// GET /projects/{projectId}/trust-requests/{requestId}
+// GET /api/projects/{projectId}/trust-requests/{requestId}
 func (c *Client) GetTrustRequest(ctx context.Context, params GetTrustRequestParams) (GetTrustRequestRes, error) {
 	res, err := c.sendGetTrustRequest(ctx, params)
 	return res, err
@@ -10489,7 +10489,7 @@ func (c *Client) sendGetTrustRequest(ctx context.Context, params GetTrustRequest
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-trust-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/trust-requests/{requestId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/trust-requests/{requestId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10523,7 +10523,7 @@ func (c *Client) sendGetTrustRequest(ctx context.Context, params GetTrustRequest
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -10590,7 +10590,7 @@ func (c *Client) sendGetTrustRequest(ctx context.Context, params GetTrustRequest
 //
 // Who this server takes the caller to be, with the ID a project admin adds them by.
 //
-// GET /whoami
+// GET /api/whoami
 func (c *Client) GetWhoAmI(ctx context.Context) (GetWhoAmIRes, error) {
 	res, err := c.sendGetWhoAmI(ctx)
 	return res, err
@@ -10600,7 +10600,7 @@ func (c *Client) sendGetWhoAmI(ctx context.Context) (res GetWhoAmIRes, err error
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-who-am-i"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/whoami"),
+		semconv.URLTemplateKey.String("/api/whoami"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10634,7 +10634,7 @@ func (c *Client) sendGetWhoAmI(ctx context.Context) (res GetWhoAmIRes, err error
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/whoami"
+	pathParts[0] = "/api/whoami"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -10669,7 +10669,7 @@ func (c *Client) sendGetWhoAmI(ctx context.Context) (res GetWhoAmIRes, err error
 // after children. preserve applies ordinary permissions and access and modification times, never
 // ownership or privileged bits.
 //
-// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (c *Client) ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error) {
 	res, err := c.sendImportSandboxFiles(ctx, request, params)
 	return res, err
@@ -10679,7 +10679,7 @@ func (c *Client) sendImportSandboxFiles(ctx context.Context, request ImportSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("import-sandbox-files"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10713,7 +10713,7 @@ func (c *Client) sendImportSandboxFiles(ctx context.Context, request ImportSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -10817,7 +10817,7 @@ func (c *Client) sendImportSandboxFiles(ctx context.Context, request ImportSandb
 
 // ListAPIAccessRequests invokes list-api-access-requests operation.
 //
-// GET /projects/{projectId}/api-access-requests
+// GET /api/projects/{projectId}/api-access-requests
 func (c *Client) ListAPIAccessRequests(ctx context.Context, params ListAPIAccessRequestsParams) (ListAPIAccessRequestsRes, error) {
 	res, err := c.sendListAPIAccessRequests(ctx, params)
 	return res, err
@@ -10827,7 +10827,7 @@ func (c *Client) sendListAPIAccessRequests(ctx context.Context, params ListAPIAc
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-api-access-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/api-access-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/api-access-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10861,7 +10861,7 @@ func (c *Client) sendListAPIAccessRequests(ctx context.Context, params ListAPIAc
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -10929,7 +10929,7 @@ func (c *Client) sendListAPIAccessRequests(ctx context.Context, params ListAPIAc
 
 // ListAdoptionRequests invokes list-adoption-requests operation.
 //
-// GET /projects/{projectId}/adoption-requests
+// GET /api/projects/{projectId}/adoption-requests
 func (c *Client) ListAdoptionRequests(ctx context.Context, params ListAdoptionRequestsParams) (ListAdoptionRequestsRes, error) {
 	res, err := c.sendListAdoptionRequests(ctx, params)
 	return res, err
@@ -10939,7 +10939,7 @@ func (c *Client) sendListAdoptionRequests(ctx context.Context, params ListAdopti
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-adoption-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/adoption-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/adoption-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -10973,7 +10973,7 @@ func (c *Client) sendListAdoptionRequests(ctx context.Context, params ListAdopti
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -11043,7 +11043,7 @@ func (c *Client) sendListAdoptionRequests(ctx context.Context, params ListAdopti
 //
 // List the project's credential and trust requests as one inbox.
 //
-// GET /projects/{projectId}/approval-requests
+// GET /api/projects/{projectId}/approval-requests
 func (c *Client) ListApprovalRequests(ctx context.Context, params ListApprovalRequestsParams) (ListApprovalRequestsRes, error) {
 	res, err := c.sendListApprovalRequests(ctx, params)
 	return res, err
@@ -11053,7 +11053,7 @@ func (c *Client) sendListApprovalRequests(ctx context.Context, params ListApprov
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-approval-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/approval-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/approval-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -11087,7 +11087,7 @@ func (c *Client) sendListApprovalRequests(ctx context.Context, params ListApprov
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -11157,7 +11157,7 @@ func (c *Client) sendListApprovalRequests(ctx context.Context, params ListApprov
 //
 // What a project, harness config or discobox holds, resolved.
 //
-// GET /projects/{projectId}/bound-secrets
+// GET /api/projects/{projectId}/bound-secrets
 func (c *Client) ListBoundSecrets(ctx context.Context, params ListBoundSecretsParams) (ListBoundSecretsRes, error) {
 	res, err := c.sendListBoundSecrets(ctx, params)
 	return res, err
@@ -11167,7 +11167,7 @@ func (c *Client) sendListBoundSecrets(ctx context.Context, params ListBoundSecre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-bound-secrets"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/bound-secrets"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/bound-secrets"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -11201,7 +11201,7 @@ func (c *Client) sendListBoundSecrets(ctx context.Context, params ListBoundSecre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -11287,7 +11287,7 @@ func (c *Client) sendListBoundSecrets(ctx context.Context, params ListBoundSecre
 // pool through its agent and merged the way the HTTP audit is (ADR 0130 §§1, 4; ADR 0148). A pool
 // that does not answer is listed in unavailablePools rather than dropped.
 //
-// GET /projects/{projectId}/audit/dns
+// GET /api/projects/{projectId}/audit/dns
 func (c *Client) ListDNSAudit(ctx context.Context, params ListDNSAuditParams) (ListDNSAuditRes, error) {
 	res, err := c.sendListDNSAudit(ctx, params)
 	return res, err
@@ -11297,7 +11297,7 @@ func (c *Client) sendListDNSAudit(ctx context.Context, params ListDNSAuditParams
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-dns-audit"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/audit/dns"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/audit/dns"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -11331,7 +11331,7 @@ func (c *Client) sendListDNSAudit(ctx context.Context, params ListDNSAuditParams
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -11550,7 +11550,7 @@ func (c *Client) sendListDNSAudit(ctx context.Context, params ListDNSAuditParams
 //
 // running sandbox; the read never starts one.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
 func (c *Client) ListExecEvents(ctx context.Context, params ListExecEventsParams) (ListExecEventsRes, error) {
 	res, err := c.sendListExecEvents(ctx, params)
 	return res, err
@@ -11560,7 +11560,7 @@ func (c *Client) sendListExecEvents(ctx context.Context, params ListExecEventsPa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-exec-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -11594,7 +11594,7 @@ func (c *Client) sendListExecEvents(ctx context.Context, params ListExecEventsPa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -11788,7 +11788,7 @@ func (c *Client) sendListExecEvents(ctx context.Context, params ListExecEventsPa
 // audit retention window after the record of which pool that was is gone. A pool that does not
 // answer is listed in unavailablePools rather than dropped.
 //
-// GET /projects/{projectId}/audit/http
+// GET /api/projects/{projectId}/audit/http
 func (c *Client) ListHTTPAudit(ctx context.Context, params ListHTTPAuditParams) (ListHTTPAuditRes, error) {
 	res, err := c.sendListHTTPAudit(ctx, params)
 	return res, err
@@ -11798,7 +11798,7 @@ func (c *Client) sendListHTTPAudit(ctx context.Context, params ListHTTPAuditPara
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-http-audit"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/audit/http"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/audit/http"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -11832,7 +11832,7 @@ func (c *Client) sendListHTTPAudit(ctx context.Context, params ListHTTPAuditPara
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -12081,7 +12081,7 @@ func (c *Client) sendListHTTPAudit(ctx context.Context, params ListHTTPAuditPara
 //
 // List harness configs.
 //
-// GET /projects/{projectId}/harness-configs
+// GET /api/projects/{projectId}/harness-configs
 func (c *Client) ListHarnessConfigs(ctx context.Context, params ListHarnessConfigsParams) (ListHarnessConfigsRes, error) {
 	res, err := c.sendListHarnessConfigs(ctx, params)
 	return res, err
@@ -12091,7 +12091,7 @@ func (c *Client) sendListHarnessConfigs(ctx context.Context, params ListHarnessC
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-harness-configs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12125,7 +12125,7 @@ func (c *Client) sendListHarnessConfigs(ctx context.Context, params ListHarnessC
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -12174,7 +12174,7 @@ func (c *Client) sendListHarnessConfigs(ctx context.Context, params ListHarnessC
 //
 // List recent sandbox harness hook payload logs.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 func (c *Client) ListHarnessHooks(ctx context.Context, params ListHarnessHooksParams) (ListHarnessHooksRes, error) {
 	res, err := c.sendListHarnessHooks(ctx, params)
 	return res, err
@@ -12184,7 +12184,7 @@ func (c *Client) sendListHarnessHooks(ctx context.Context, params ListHarnessHoo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-harness-hooks"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12218,7 +12218,7 @@ func (c *Client) sendListHarnessHooks(ctx context.Context, params ListHarnessHoo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -12426,7 +12426,7 @@ func (c *Client) sendListHarnessHooks(ctx context.Context, params ListHarnessHoo
 //
 // List jobs for a project.
 //
-// GET /projects/{projectId}/jobs
+// GET /api/projects/{projectId}/jobs
 func (c *Client) ListJobs(ctx context.Context, params ListJobsParams) (ListJobsRes, error) {
 	res, err := c.sendListJobs(ctx, params)
 	return res, err
@@ -12436,7 +12436,7 @@ func (c *Client) sendListJobs(ctx context.Context, params ListJobsParams) (res L
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-jobs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/jobs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/jobs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12470,7 +12470,7 @@ func (c *Client) sendListJobs(ctx context.Context, params ListJobsParams) (res L
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -12519,7 +12519,7 @@ func (c *Client) sendListJobs(ctx context.Context, params ListJobsParams) (res L
 //
 // List trusted OIDCIssuers.
 //
-// GET /oidc-issuers
+// GET /api/oidc-issuers
 func (c *Client) ListOidcIssuers(ctx context.Context) (ListOidcIssuersRes, error) {
 	res, err := c.sendListOidcIssuers(ctx)
 	return res, err
@@ -12529,7 +12529,7 @@ func (c *Client) sendListOidcIssuers(ctx context.Context) (res ListOidcIssuersRe
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-oidc-issuers"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/oidc-issuers"),
+		semconv.URLTemplateKey.String("/api/oidc-issuers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12563,7 +12563,7 @@ func (c *Client) sendListOidcIssuers(ctx context.Context) (res ListOidcIssuersRe
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/oidc-issuers"
+	pathParts[0] = "/api/oidc-issuers"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -12593,7 +12593,7 @@ func (c *Client) sendListOidcIssuers(ctx context.Context) (res ListOidcIssuersRe
 //
 // List trusted OIDCRules.
 //
-// GET /oidc-rules
+// GET /api/oidc-rules
 func (c *Client) ListOidcRules(ctx context.Context) (ListOidcRulesRes, error) {
 	res, err := c.sendListOidcRules(ctx)
 	return res, err
@@ -12603,7 +12603,7 @@ func (c *Client) sendListOidcRules(ctx context.Context) (res ListOidcRulesRes, e
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-oidc-rules"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/oidc-rules"),
+		semconv.URLTemplateKey.String("/api/oidc-rules"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12637,7 +12637,7 @@ func (c *Client) sendListOidcRules(ctx context.Context) (res ListOidcRulesRes, e
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/oidc-rules"
+	pathParts[0] = "/api/oidc-rules"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -12667,7 +12667,7 @@ func (c *Client) sendListOidcRules(ctx context.Context) (res ListOidcRulesRes, e
 //
 // List the peers enrolled on this server.
 //
-// GET /peers
+// GET /api/peers
 func (c *Client) ListPeers(ctx context.Context) (ListPeersRes, error) {
 	res, err := c.sendListPeers(ctx)
 	return res, err
@@ -12677,7 +12677,7 @@ func (c *Client) sendListPeers(ctx context.Context) (res ListPeersRes, err error
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-peers"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/peers"),
+		semconv.URLTemplateKey.String("/api/peers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12711,7 +12711,7 @@ func (c *Client) sendListPeers(ctx context.Context) (res ListPeersRes, err error
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/peers"
+	pathParts[0] = "/api/peers"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -12742,7 +12742,7 @@ func (c *Client) sendListPeers(ctx context.Context) (res ListPeersRes, err error
 // List every sandbox the control plane holds on this pool, the set the pool agent may not reap the
 // trees of.
 //
-// GET /pool-agent/{poolId}/sandboxes
+// GET /api/pool-agent/{poolId}/sandboxes
 func (c *Client) ListPoolHeldSandboxes(ctx context.Context, params ListPoolHeldSandboxesParams) (ListPoolHeldSandboxesRes, error) {
 	res, err := c.sendListPoolHeldSandboxes(ctx, params)
 	return res, err
@@ -12752,7 +12752,7 @@ func (c *Client) sendListPoolHeldSandboxes(ctx context.Context, params ListPoolH
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-pool-held-sandboxes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandboxes"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandboxes"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12786,7 +12786,7 @@ func (c *Client) sendListPoolHeldSandboxes(ctx context.Context, params ListPoolH
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -12835,7 +12835,7 @@ func (c *Client) sendListPoolHeldSandboxes(ctx context.Context, params ListPoolH
 //
 // List the live host trusts of every sandbox on the pool.
 //
-// GET /pool-agent/{poolId}/sandbox-host-trusts
+// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 func (c *Client) ListPoolHostTrusts(ctx context.Context, params ListPoolHostTrustsParams) (ListPoolHostTrustsRes, error) {
 	res, err := c.sendListPoolHostTrusts(ctx, params)
 	return res, err
@@ -12845,7 +12845,7 @@ func (c *Client) sendListPoolHostTrusts(ctx context.Context, params ListPoolHost
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-pool-host-trusts"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-host-trusts"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-host-trusts"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12879,7 +12879,7 @@ func (c *Client) sendListPoolHostTrusts(ctx context.Context, params ListPoolHost
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -12928,7 +12928,7 @@ func (c *Client) sendListPoolHostTrusts(ctx context.Context, params ListPoolHost
 //
 // List pools.
 //
-// GET /projects/{projectId}/pools
+// GET /api/projects/{projectId}/pools
 func (c *Client) ListPools(ctx context.Context, params ListPoolsParams) (ListPoolsRes, error) {
 	res, err := c.sendListPools(ctx, params)
 	return res, err
@@ -12938,7 +12938,7 @@ func (c *Client) sendListPools(ctx context.Context, params ListPoolsParams) (res
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-pools"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -12972,7 +12972,7 @@ func (c *Client) sendListPools(ctx context.Context, params ListPoolsParams) (res
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13021,7 +13021,7 @@ func (c *Client) sendListPools(ctx context.Context, params ListPoolsParams) (res
 //
 // List the gateways every discobox of the project is routed through.
 //
-// GET /projects/{projectId}/gateways
+// GET /api/projects/{projectId}/gateways
 func (c *Client) ListProjectGateways(ctx context.Context, params ListProjectGatewaysParams) (ListProjectGatewaysRes, error) {
 	res, err := c.sendListProjectGateways(ctx, params)
 	return res, err
@@ -13031,7 +13031,7 @@ func (c *Client) sendListProjectGateways(ctx context.Context, params ListProject
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-project-gateways"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/gateways"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/gateways"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13065,7 +13065,7 @@ func (c *Client) sendListProjectGateways(ctx context.Context, params ListProject
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13114,7 +13114,7 @@ func (c *Client) sendListProjectGateways(ctx context.Context, params ListProject
 //
 // List who holds a role in the project.
 //
-// GET /projects/{projectId}/members
+// GET /api/projects/{projectId}/members
 func (c *Client) ListProjectMembers(ctx context.Context, params ListProjectMembersParams) (ListProjectMembersRes, error) {
 	res, err := c.sendListProjectMembers(ctx, params)
 	return res, err
@@ -13124,7 +13124,7 @@ func (c *Client) sendListProjectMembers(ctx context.Context, params ListProjectM
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-project-members"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/members"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/members"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13158,7 +13158,7 @@ func (c *Client) sendListProjectMembers(ctx context.Context, params ListProjectM
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13207,7 +13207,7 @@ func (c *Client) sendListProjectMembers(ctx context.Context, params ListProjectM
 //
 // List the skills repositories every discobox of the project is created with, in order.
 //
-// GET /projects/{projectId}/skills-sources
+// GET /api/projects/{projectId}/skills-sources
 func (c *Client) ListProjectSkillsSources(ctx context.Context, params ListProjectSkillsSourcesParams) (ListProjectSkillsSourcesRes, error) {
 	res, err := c.sendListProjectSkillsSources(ctx, params)
 	return res, err
@@ -13217,7 +13217,7 @@ func (c *Client) sendListProjectSkillsSources(ctx context.Context, params ListPr
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-project-skills-sources"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/skills-sources"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/skills-sources"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13251,7 +13251,7 @@ func (c *Client) sendListProjectSkillsSources(ctx context.Context, params ListPr
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13300,7 +13300,7 @@ func (c *Client) sendListProjectSkillsSources(ctx context.Context, params ListPr
 //
 // List projects.
 //
-// GET /projects
+// GET /api/projects
 func (c *Client) ListProjects(ctx context.Context) (ListProjectsRes, error) {
 	res, err := c.sendListProjects(ctx)
 	return res, err
@@ -13310,7 +13310,7 @@ func (c *Client) sendListProjects(ctx context.Context) (res ListProjectsRes, err
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-projects"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects"),
+		semconv.URLTemplateKey.String("/api/projects"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13344,7 +13344,7 @@ func (c *Client) sendListProjects(ctx context.Context) (res ListProjectsRes, err
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/projects"
+	pathParts[0] = "/api/projects"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -13374,7 +13374,7 @@ func (c *Client) sendListProjects(ctx context.Context) (res ListProjectsRes, err
 //
 // List SSH keys.
 //
-// GET /projects/{projectId}/ssh-keys
+// GET /api/projects/{projectId}/ssh-keys
 func (c *Client) ListSSHKeys(ctx context.Context, params ListSSHKeysParams) (ListSSHKeysRes, error) {
 	res, err := c.sendListSSHKeys(ctx, params)
 	return res, err
@@ -13384,7 +13384,7 @@ func (c *Client) sendListSSHKeys(ctx context.Context, params ListSSHKeysParams) 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-ssh-keys"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/ssh-keys"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/ssh-keys"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13418,7 +13418,7 @@ func (c *Client) sendListSSHKeys(ctx context.Context, params ListSSHKeysParams) 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13467,7 +13467,7 @@ func (c *Client) sendListSSHKeys(ctx context.Context, params ListSSHKeysParams) 
 //
 // List the credentials a sandbox's bindings give it.
 //
-// GET /pool-agent/{poolId}/sandbox-credentials
+// GET /api/pool-agent/{poolId}/sandbox-credentials
 func (c *Client) ListSandboxCredentials(ctx context.Context, params ListSandboxCredentialsParams) (ListSandboxCredentialsRes, error) {
 	res, err := c.sendListSandboxCredentials(ctx, params)
 	return res, err
@@ -13477,7 +13477,7 @@ func (c *Client) sendListSandboxCredentials(ctx context.Context, params ListSand
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-credentials"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-credentials"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-credentials"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13511,7 +13511,7 @@ func (c *Client) sendListSandboxCredentials(ctx context.Context, params ListSand
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13578,7 +13578,7 @@ func (c *Client) sendListSandboxCredentials(ctx context.Context, params ListSand
 //
 // List recent audit events for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
 func (c *Client) ListSandboxExecEvents(ctx context.Context, params ListSandboxExecEventsParams) (ListSandboxExecEventsRes, error) {
 	res, err := c.sendListSandboxExecEvents(ctx, params)
 	return res, err
@@ -13588,7 +13588,7 @@ func (c *Client) sendListSandboxExecEvents(ctx context.Context, params ListSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-exec-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13622,7 +13622,7 @@ func (c *Client) sendListSandboxExecEvents(ctx context.Context, params ListSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13730,7 +13730,7 @@ func (c *Client) sendListSandboxExecEvents(ctx context.Context, params ListSandb
 //
 // List logs for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
 func (c *Client) ListSandboxExecLogs(ctx context.Context, params ListSandboxExecLogsParams) (ListSandboxExecLogsRes, error) {
 	res, err := c.sendListSandboxExecLogs(ctx, params)
 	return res, err
@@ -13740,7 +13740,7 @@ func (c *Client) sendListSandboxExecLogs(ctx context.Context, params ListSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-exec-logs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13774,7 +13774,7 @@ func (c *Client) sendListSandboxExecLogs(ctx context.Context, params ListSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -13861,7 +13861,7 @@ func (c *Client) sendListSandboxExecLogs(ctx context.Context, params ListSandbox
 //
 // List recent opaque resource snapshots for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
 func (c *Client) ListSandboxExecResourceHistory(ctx context.Context, params ListSandboxExecResourceHistoryParams) (ListSandboxExecResourceHistoryRes, error) {
 	res, err := c.sendListSandboxExecResourceHistory(ctx, params)
 	return res, err
@@ -13871,7 +13871,7 @@ func (c *Client) sendListSandboxExecResourceHistory(ctx context.Context, params 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-exec-resource-history"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -13905,7 +13905,7 @@ func (c *Client) sendListSandboxExecResourceHistory(ctx context.Context, params 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14013,7 +14013,7 @@ func (c *Client) sendListSandboxExecResourceHistory(ctx context.Context, params 
 //
 // List exec runtimes in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 func (c *Client) ListSandboxExecs(ctx context.Context, params ListSandboxExecsParams) (ListSandboxExecsRes, error) {
 	res, err := c.sendListSandboxExecs(ctx, params)
 	return res, err
@@ -14023,7 +14023,7 @@ func (c *Client) sendListSandboxExecs(ctx context.Context, params ListSandboxExe
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-execs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14057,7 +14057,7 @@ func (c *Client) sendListSandboxExecs(ctx context.Context, params ListSandboxExe
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14126,7 +14126,7 @@ func (c *Client) sendListSandboxExecs(ctx context.Context, params ListSandboxExe
 // Lists a directory, each entry with its stat. 404 for a path that does not exist, 409 for one that
 // is not a directory.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
 func (c *Client) ListSandboxFiles(ctx context.Context, params ListSandboxFilesParams) (ListSandboxFilesRes, error) {
 	res, err := c.sendListSandboxFiles(ctx, params)
 	return res, err
@@ -14136,7 +14136,7 @@ func (c *Client) sendListSandboxFiles(ctx context.Context, params ListSandboxFil
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-files"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14170,7 +14170,7 @@ func (c *Client) sendListSandboxFiles(ctx context.Context, params ListSandboxFil
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14256,7 +14256,7 @@ func (c *Client) sendListSandboxFiles(ctx context.Context, params ListSandboxFil
 //
 // List the hosts a sandbox trusts.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/host-trusts
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 func (c *Client) ListSandboxHostTrusts(ctx context.Context, params ListSandboxHostTrustsParams) (ListSandboxHostTrustsRes, error) {
 	res, err := c.sendListSandboxHostTrusts(ctx, params)
 	return res, err
@@ -14266,7 +14266,7 @@ func (c *Client) sendListSandboxHostTrusts(ctx context.Context, params ListSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-host-trusts"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/host-trusts"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14300,7 +14300,7 @@ func (c *Client) sendListSandboxHostTrusts(ctx context.Context, params ListSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14368,7 +14368,7 @@ func (c *Client) sendListSandboxHostTrusts(ctx context.Context, params ListSandb
 //
 // List sandbox provider catalog.
 //
-// GET /providers/catalog
+// GET /api/providers/catalog
 func (c *Client) ListSandboxProviderCatalog(ctx context.Context) (ListSandboxProviderCatalogRes, error) {
 	res, err := c.sendListSandboxProviderCatalog(ctx)
 	return res, err
@@ -14378,7 +14378,7 @@ func (c *Client) sendListSandboxProviderCatalog(ctx context.Context) (res ListSa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-provider-catalog"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/providers/catalog"),
+		semconv.URLTemplateKey.String("/api/providers/catalog"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14412,7 +14412,7 @@ func (c *Client) sendListSandboxProviderCatalog(ctx context.Context) (res ListSa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [1]string
-	pathParts[0] = "/providers/catalog"
+	pathParts[0] = "/api/providers/catalog"
 	uri.AddPathParts(u, pathParts[:]...)
 
 	stage = "EncodeRequest"
@@ -14442,7 +14442,7 @@ func (c *Client) sendListSandboxProviderCatalog(ctx context.Context) (res ListSa
 //
 // List sandbox provider instances.
 //
-// GET /projects/{projectId}/providers
+// GET /api/projects/{projectId}/providers
 func (c *Client) ListSandboxProviderInstances(ctx context.Context, params ListSandboxProviderInstancesParams) (ListSandboxProviderInstancesRes, error) {
 	res, err := c.sendListSandboxProviderInstances(ctx, params)
 	return res, err
@@ -14452,7 +14452,7 @@ func (c *Client) sendListSandboxProviderInstances(ctx context.Context, params Li
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-provider-instances"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/providers"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/providers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14486,7 +14486,7 @@ func (c *Client) sendListSandboxProviderInstances(ctx context.Context, params Li
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14536,7 +14536,7 @@ func (c *Client) sendListSandboxProviderInstances(ctx context.Context, params Li
 // Returns the transcript of the service's current or last run. A service that has never run has an
 // empty transcript rather than an error.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
 func (c *Client) ListSandboxServiceLogs(ctx context.Context, params ListSandboxServiceLogsParams) (ListSandboxServiceLogsRes, error) {
 	res, err := c.sendListSandboxServiceLogs(ctx, params)
 	return res, err
@@ -14546,7 +14546,7 @@ func (c *Client) sendListSandboxServiceLogs(ctx context.Context, params ListSand
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-service-logs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14580,7 +14580,7 @@ func (c *Client) sendListSandboxServiceLogs(ctx context.Context, params ListSand
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14669,7 +14669,7 @@ func (c *Client) sendListSandboxServiceLogs(ctx context.Context, params ListSand
 // the state of the exec running it. Declarations are re-read on every request, so a service file
 // added or edited while the sandbox is up appears immediately.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services
 func (c *Client) ListSandboxServices(ctx context.Context, params ListSandboxServicesParams) (ListSandboxServicesRes, error) {
 	res, err := c.sendListSandboxServices(ctx, params)
 	return res, err
@@ -14679,7 +14679,7 @@ func (c *Client) sendListSandboxServices(ctx context.Context, params ListSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-services"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14713,7 +14713,7 @@ func (c *Client) sendListSandboxServices(ctx context.Context, params ListSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14782,7 +14782,7 @@ func (c *Client) sendListSandboxServices(ctx context.Context, params ListSandbox
 // Lists the tools the sandbox's image and primary source declare, in filename order within each.
 // Declarations are re-read on every request.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/tools
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools
 func (c *Client) ListSandboxTools(ctx context.Context, params ListSandboxToolsParams) (ListSandboxToolsRes, error) {
 	res, err := c.sendListSandboxTools(ctx, params)
 	return res, err
@@ -14792,7 +14792,7 @@ func (c *Client) sendListSandboxTools(ctx context.Context, params ListSandboxToo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-tools"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/tools"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14826,7 +14826,7 @@ func (c *Client) sendListSandboxTools(ctx context.Context, params ListSandboxToo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -14894,7 +14894,7 @@ func (c *Client) sendListSandboxTools(ctx context.Context, params ListSandboxToo
 //
 // List sandboxes.
 //
-// GET /projects/{projectId}/sandboxes
+// GET /api/projects/{projectId}/sandboxes
 func (c *Client) ListSandboxes(ctx context.Context, params ListSandboxesParams) (ListSandboxesRes, error) {
 	res, err := c.sendListSandboxes(ctx, params)
 	return res, err
@@ -14904,7 +14904,7 @@ func (c *Client) sendListSandboxes(ctx context.Context, params ListSandboxesPara
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandboxes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -14938,7 +14938,7 @@ func (c *Client) sendListSandboxes(ctx context.Context, params ListSandboxesPara
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15094,7 +15094,7 @@ func (c *Client) sendListSandboxes(ctx context.Context, params ListSandboxesPara
 //
 // Read the history of secret bindings, newest first.
 //
-// GET /projects/{projectId}/secret-binding-events
+// GET /api/projects/{projectId}/secret-binding-events
 func (c *Client) ListSecretBindingEvents(ctx context.Context, params ListSecretBindingEventsParams) (ListSecretBindingEventsRes, error) {
 	res, err := c.sendListSecretBindingEvents(ctx, params)
 	return res, err
@@ -15104,7 +15104,7 @@ func (c *Client) sendListSecretBindingEvents(ctx context.Context, params ListSec
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-binding-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-binding-events"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-binding-events"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -15138,7 +15138,7 @@ func (c *Client) sendListSecretBindingEvents(ctx context.Context, params ListSec
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15259,7 +15259,7 @@ func (c *Client) sendListSecretBindingEvents(ctx context.Context, params ListSec
 //
 // List secret bindings.
 //
-// GET /projects/{projectId}/secret-bindings
+// GET /api/projects/{projectId}/secret-bindings
 func (c *Client) ListSecretBindings(ctx context.Context, params ListSecretBindingsParams) (ListSecretBindingsRes, error) {
 	res, err := c.sendListSecretBindings(ctx, params)
 	return res, err
@@ -15269,7 +15269,7 @@ func (c *Client) sendListSecretBindings(ctx context.Context, params ListSecretBi
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-bindings"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-bindings"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-bindings"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -15303,7 +15303,7 @@ func (c *Client) sendListSecretBindings(ctx context.Context, params ListSecretBi
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15424,7 +15424,7 @@ func (c *Client) sendListSecretBindings(ctx context.Context, params ListSecretBi
 //
 // List requests for a new value of a token.
 //
-// GET /projects/{projectId}/secret-refresh-requests
+// GET /api/projects/{projectId}/secret-refresh-requests
 func (c *Client) ListSecretRefreshRequests(ctx context.Context, params ListSecretRefreshRequestsParams) (ListSecretRefreshRequestsRes, error) {
 	res, err := c.sendListSecretRefreshRequests(ctx, params)
 	return res, err
@@ -15434,7 +15434,7 @@ func (c *Client) sendListSecretRefreshRequests(ctx context.Context, params ListS
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-refresh-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-refresh-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-refresh-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -15468,7 +15468,7 @@ func (c *Client) sendListSecretRefreshRequests(ctx context.Context, params ListS
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15541,7 +15541,7 @@ func (c *Client) sendListSecretRefreshRequests(ctx context.Context, params ListS
 // because it outlives the discoboxes it names. An answer's principal and time are the control
 // plane's record; how the value was produced is the answering client's own account.
 //
-// GET /projects/{projectId}/secret-refreshes
+// GET /api/projects/{projectId}/secret-refreshes
 func (c *Client) ListSecretRefreshes(ctx context.Context, params ListSecretRefreshesParams) (ListSecretRefreshesRes, error) {
 	res, err := c.sendListSecretRefreshes(ctx, params)
 	return res, err
@@ -15551,7 +15551,7 @@ func (c *Client) sendListSecretRefreshes(ctx context.Context, params ListSecretR
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-refreshes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-refreshes"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-refreshes"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -15585,7 +15585,7 @@ func (c *Client) sendListSecretRefreshes(ctx context.Context, params ListSecretR
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15757,7 +15757,7 @@ func (c *Client) sendListSecretRefreshes(ctx context.Context, params ListSecretR
 //
 // List credentials an upstream has refused.
 //
-// GET /projects/{projectId}/secret-rejections
+// GET /api/projects/{projectId}/secret-rejections
 func (c *Client) ListSecretRejections(ctx context.Context, params ListSecretRejectionsParams) (ListSecretRejectionsRes, error) {
 	res, err := c.sendListSecretRejections(ctx, params)
 	return res, err
@@ -15767,7 +15767,7 @@ func (c *Client) sendListSecretRejections(ctx context.Context, params ListSecret
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-rejections"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-rejections"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-rejections"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -15801,7 +15801,7 @@ func (c *Client) sendListSecretRejections(ctx context.Context, params ListSecret
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15850,7 +15850,7 @@ func (c *Client) sendListSecretRejections(ctx context.Context, params ListSecret
 //
 // List secret requests.
 //
-// GET /projects/{projectId}/secret-requests
+// GET /api/projects/{projectId}/secret-requests
 func (c *Client) ListSecretRequests(ctx context.Context, params ListSecretRequestsParams) (ListSecretRequestsRes, error) {
 	res, err := c.sendListSecretRequests(ctx, params)
 	return res, err
@@ -15860,7 +15860,7 @@ func (c *Client) sendListSecretRequests(ctx context.Context, params ListSecretRe
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -15894,7 +15894,7 @@ func (c *Client) sendListSecretRequests(ctx context.Context, params ListSecretRe
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -15964,7 +15964,7 @@ func (c *Client) sendListSecretRequests(ctx context.Context, params ListSecretRe
 //
 // List secrets.
 //
-// GET /projects/{projectId}/secrets
+// GET /api/projects/{projectId}/secrets
 func (c *Client) ListSecrets(ctx context.Context, params ListSecretsParams) (ListSecretsRes, error) {
 	res, err := c.sendListSecrets(ctx, params)
 	return res, err
@@ -15974,7 +15974,7 @@ func (c *Client) sendListSecrets(ctx context.Context, params ListSecretsParams) 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secrets"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secrets"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secrets"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16008,7 +16008,7 @@ func (c *Client) sendListSecrets(ctx context.Context, params ListSecretsParams) 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16057,7 +16057,7 @@ func (c *Client) sendListSecrets(ctx context.Context, params ListSecretsParams) 
 //
 // List host trust requests.
 //
-// GET /projects/{projectId}/trust-requests
+// GET /api/projects/{projectId}/trust-requests
 func (c *Client) ListTrustRequests(ctx context.Context, params ListTrustRequestsParams) (ListTrustRequestsRes, error) {
 	res, err := c.sendListTrustRequests(ctx, params)
 	return res, err
@@ -16067,7 +16067,7 @@ func (c *Client) sendListTrustRequests(ctx context.Context, params ListTrustRequ
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-trust-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/trust-requests"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/trust-requests"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16101,7 +16101,7 @@ func (c *Client) sendListTrustRequests(ctx context.Context, params ListTrustRequ
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16171,7 +16171,7 @@ func (c *Client) sendListTrustRequests(ctx context.Context, params ListTrustRequ
 //
 // Creates a directory. 409 when the path exists, unless parents is set and it is a directory.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
 func (c *Client) MakeSandboxDirectory(ctx context.Context, request *SandboxFileMkdirRequest, params MakeSandboxDirectoryParams) (MakeSandboxDirectoryRes, error) {
 	res, err := c.sendMakeSandboxDirectory(ctx, request, params)
 	return res, err
@@ -16181,7 +16181,7 @@ func (c *Client) sendMakeSandboxDirectory(ctx context.Context, request *SandboxF
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("make-sandbox-directory"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16215,7 +16215,7 @@ func (c *Client) sendMakeSandboxDirectory(ctx context.Context, request *SandboxF
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16286,7 +16286,7 @@ func (c *Client) sendMakeSandboxDirectory(ctx context.Context, request *SandboxF
 //
 // Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts.
 //
-// POST /pool-agent/{poolId}/sandbox-agent-status-tokens
+// POST /api/pool-agent/{poolId}/sandbox-agent-status-tokens
 func (c *Client) MintSandboxAgentStatusTokens(ctx context.Context, request *MintSandboxAgentStatusTokensBody, params MintSandboxAgentStatusTokensParams) (MintSandboxAgentStatusTokensRes, error) {
 	res, err := c.sendMintSandboxAgentStatusTokens(ctx, request, params)
 	return res, err
@@ -16296,7 +16296,7 @@ func (c *Client) sendMintSandboxAgentStatusTokens(ctx context.Context, request *
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("mint-sandbox-agent-status-tokens"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-agent-status-tokens"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-agent-status-tokens"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16330,7 +16330,7 @@ func (c *Client) sendMintSandboxAgentStatusTokens(ctx context.Context, request *
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16384,7 +16384,7 @@ func (c *Client) sendMintSandboxAgentStatusTokens(ctx context.Context, request *
 // destination that does unless replace is set, which replaces whatever is there, a directory
 // included. A Windows discobox replaces a file only.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 func (c *Client) MoveSandboxFile(ctx context.Context, request *SandboxFileTransferRequest, params MoveSandboxFileParams) (MoveSandboxFileRes, error) {
 	res, err := c.sendMoveSandboxFile(ctx, request, params)
 	return res, err
@@ -16394,7 +16394,7 @@ func (c *Client) sendMoveSandboxFile(ctx context.Context, request *SandboxFileTr
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("move-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16428,7 +16428,7 @@ func (c *Client) sendMoveSandboxFile(ctx context.Context, request *SandboxFileTr
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16499,7 +16499,7 @@ func (c *Client) sendMoveSandboxFile(ctx context.Context, request *SandboxFileTr
 //
 // Publish a change to a sandbox's managed skills.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 func (c *Client) MutateSandboxSkills(ctx context.Context, request *SandboxSkillMutation, params MutateSandboxSkillsParams) (MutateSandboxSkillsRes, error) {
 	res, err := c.sendMutateSandboxSkills(ctx, request, params)
 	return res, err
@@ -16509,7 +16509,7 @@ func (c *Client) sendMutateSandboxSkills(ctx context.Context, request *SandboxSk
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("mutate-sandbox-skills"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/skills"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/skills"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16543,7 +16543,7 @@ func (c *Client) sendMutateSandboxSkills(ctx context.Context, request *SandboxSk
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16614,7 +16614,7 @@ func (c *Client) sendMutateSandboxSkills(ctx context.Context, request *SandboxSk
 //
 // Reset a materialized source to a published commit.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 func (c *Client) PostSandboxSourceReset(ctx context.Context, request *SandboxSourceResetRequest, params PostSandboxSourceResetParams) (PostSandboxSourceResetRes, error) {
 	res, err := c.sendPostSandboxSourceReset(ctx, request, params)
 	return res, err
@@ -16624,7 +16624,7 @@ func (c *Client) sendPostSandboxSourceReset(ctx context.Context, request *Sandbo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("post-sandbox-source-reset"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16658,7 +16658,7 @@ func (c *Client) sendPostSandboxSourceReset(ctx context.Context, request *Sandbo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16752,7 +16752,7 @@ func (c *Client) sendPostSandboxSourceReset(ctx context.Context, request *Sandbo
 // (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
 // fetches from its discobox remote; nothing in the sandbox moves.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 func (c *Client) PullSandboxSource(ctx context.Context, request *PullSandboxSourceBody, params PullSandboxSourceParams) (PullSandboxSourceRes, error) {
 	res, err := c.sendPullSandboxSource(ctx, request, params)
 	return res, err
@@ -16762,7 +16762,7 @@ func (c *Client) sendPullSandboxSource(ctx context.Context, request *PullSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("pull-sandbox-source"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16796,7 +16796,7 @@ func (c *Client) sendPullSandboxSource(ctx context.Context, request *PullSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -16890,7 +16890,7 @@ func (c *Client) sendPullSandboxSource(ctx context.Context, request *PullSandbox
 // row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
 // background regardless.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/purge
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 func (c *Client) PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (PurgeSandboxRes, error) {
 	res, err := c.sendPurgeSandbox(ctx, params)
 	return res, err
@@ -16900,7 +16900,7 @@ func (c *Client) sendPurgeSandbox(ctx context.Context, params PurgeSandboxParams
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("purge-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/purge"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/purge"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -16934,7 +16934,7 @@ func (c *Client) sendPurgeSandbox(ctx context.Context, params PurgeSandboxParams
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17003,7 +17003,7 @@ func (c *Client) sendPurgeSandbox(ctx context.Context, params PurgeSandboxParams
 // Every discobox of the project is routed through it from its next request; a discobox whose pool
 // cannot be reached yet takes it when the pool can.
 //
-// PUT /projects/{projectId}/gateways/{gatewayName}
+// PUT /api/projects/{projectId}/gateways/{gatewayName}
 func (c *Client) PutProjectGateway(ctx context.Context, request *PutProjectGatewayBody, params PutProjectGatewayParams) (PutProjectGatewayRes, error) {
 	res, err := c.sendPutProjectGateway(ctx, request, params)
 	return res, err
@@ -17013,7 +17013,7 @@ func (c *Client) sendPutProjectGateway(ctx context.Context, request *PutProjectG
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("put-project-gateway"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/gateways/{gatewayName}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/gateways/{gatewayName}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17047,7 +17047,7 @@ func (c *Client) sendPutProjectGateway(ctx context.Context, request *PutProjectG
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17118,7 +17118,7 @@ func (c *Client) sendPutProjectGateway(ctx context.Context, request *PutProjectG
 // Streams a file's content, or a byte range of it. 404 for a path that does not exist, 409 for a
 // directory.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 func (c *Client) ReadSandboxFile(ctx context.Context, params ReadSandboxFileParams) (ReadSandboxFileRes, error) {
 	res, err := c.sendReadSandboxFile(ctx, params)
 	return res, err
@@ -17128,7 +17128,7 @@ func (c *Client) sendReadSandboxFile(ctx context.Context, params ReadSandboxFile
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("read-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17162,7 +17162,7 @@ func (c *Client) sendReadSandboxFile(ctx context.Context, params ReadSandboxFile
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17282,7 +17282,7 @@ func (c *Client) sendReadSandboxFile(ctx context.Context, params ReadSandboxFile
 //
 // Reconcile a pool.
 //
-// POST /projects/{projectId}/pools/{poolId}/reconcile
+// POST /api/projects/{projectId}/pools/{poolId}/reconcile
 func (c *Client) ReconcilePool(ctx context.Context, params ReconcilePoolParams) (ReconcilePoolRes, error) {
 	res, err := c.sendReconcilePool(ctx, params)
 	return res, err
@@ -17292,7 +17292,7 @@ func (c *Client) sendReconcilePool(ctx context.Context, params ReconcilePoolPara
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reconcile-pool"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}/reconcile"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/reconcile"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17326,7 +17326,7 @@ func (c *Client) sendReconcilePool(ctx context.Context, params ReconcilePoolPara
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17394,7 +17394,7 @@ func (c *Client) sendReconcilePool(ctx context.Context, params ReconcilePoolPara
 //
 // Reconcile a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/reconcile
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 func (c *Client) ReconcileSandbox(ctx context.Context, params ReconcileSandboxParams) (ReconcileSandboxRes, error) {
 	res, err := c.sendReconcileSandbox(ctx, params)
 	return res, err
@@ -17404,7 +17404,7 @@ func (c *Client) sendReconcileSandbox(ctx context.Context, params ReconcileSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reconcile-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/reconcile"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/reconcile"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17438,7 +17438,7 @@ func (c *Client) sendReconcileSandbox(ctx context.Context, params ReconcileSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17506,7 +17506,7 @@ func (c *Client) sendReconcileSandbox(ctx context.Context, params ReconcileSandb
 //
 // Reconsider sandbox harness config changes.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
 func (c *Client) ReconsiderSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (ReconsiderSandboxHarnessConfigChangesRes, error) {
 	res, err := c.sendReconsiderSandboxHarnessConfigChanges(ctx, request, params)
 	return res, err
@@ -17516,7 +17516,7 @@ func (c *Client) sendReconsiderSandboxHarnessConfigChanges(ctx context.Context, 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reconsider-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17550,7 +17550,7 @@ func (c *Client) sendReconsiderSandboxHarnessConfigChanges(ctx context.Context, 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17625,7 +17625,7 @@ func (c *Client) sendReconsiderSandboxHarnessConfigChanges(ctx context.Context, 
 // and its sandboxes can never report an available upgrade. Built-in configs get this
 // automatically on server start; user-registered ones need this call.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
 func (c *Client) RefreshHarnessConfigImage(ctx context.Context, params RefreshHarnessConfigImageParams) (RefreshHarnessConfigImageRes, error) {
 	res, err := c.sendRefreshHarnessConfigImage(ctx, params)
 	return res, err
@@ -17635,7 +17635,7 @@ func (c *Client) sendRefreshHarnessConfigImage(ctx context.Context, params Refre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("refresh-harness-config-image"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17669,7 +17669,7 @@ func (c *Client) sendRefreshHarnessConfigImage(ctx context.Context, params Refre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17739,7 +17739,7 @@ func (c *Client) sendRefreshHarnessConfigImage(ctx context.Context, params Refre
 // Closes every open refresh request on the secret. The command a client reports is recorded, never
 // checked.
 //
-// POST /projects/{projectId}/secrets/{secretId}/refresh
+// POST /api/projects/{projectId}/secrets/{secretId}/refresh
 func (c *Client) RefreshSecret(ctx context.Context, request *RefreshSecretBody, params RefreshSecretParams) (RefreshSecretRes, error) {
 	res, err := c.sendRefreshSecret(ctx, request, params)
 	return res, err
@@ -17749,7 +17749,7 @@ func (c *Client) sendRefreshSecret(ctx context.Context, request *RefreshSecretBo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("refresh-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secrets/{secretId}/refresh"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secrets/{secretId}/refresh"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17783,7 +17783,7 @@ func (c *Client) sendRefreshSecret(ctx context.Context, request *RefreshSecretBo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17852,7 +17852,7 @@ func (c *Client) sendRefreshSecret(ctx context.Context, request *RefreshSecretBo
 
 // ReleaseSandbox invokes release-sandbox operation.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/release
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/release
 func (c *Client) ReleaseSandbox(ctx context.Context, params ReleaseSandboxParams) (ReleaseSandboxRes, error) {
 	res, err := c.sendReleaseSandbox(ctx, params)
 	return res, err
@@ -17862,7 +17862,7 @@ func (c *Client) sendReleaseSandbox(ctx context.Context, params ReleaseSandboxPa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("release-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/release"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/release"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -17896,7 +17896,7 @@ func (c *Client) sendReleaseSandbox(ctx context.Context, params ReleaseSandboxPa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -17964,7 +17964,7 @@ func (c *Client) sendReleaseSandbox(ctx context.Context, params ReleaseSandboxPa
 //
 // Remove a person from the project.
 //
-// DELETE /projects/{projectId}/members
+// DELETE /api/projects/{projectId}/members
 func (c *Client) RemoveProjectMember(ctx context.Context, params RemoveProjectMemberParams) (RemoveProjectMemberRes, error) {
 	res, err := c.sendRemoveProjectMember(ctx, params)
 	return res, err
@@ -17974,7 +17974,7 @@ func (c *Client) sendRemoveProjectMember(ctx context.Context, params RemoveProje
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("remove-project-member"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/members"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/members"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18008,7 +18008,7 @@ func (c *Client) sendRemoveProjectMember(ctx context.Context, params RemoveProje
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18076,7 +18076,7 @@ func (c *Client) sendRemoveProjectMember(ctx context.Context, params RemoveProje
 // Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
 // that is not empty unless recursive is set.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
 func (c *Client) RemoveSandboxFile(ctx context.Context, request *SandboxFileRemoveRequest, params RemoveSandboxFileParams) (RemoveSandboxFileRes, error) {
 	res, err := c.sendRemoveSandboxFile(ctx, request, params)
 	return res, err
@@ -18086,7 +18086,7 @@ func (c *Client) sendRemoveSandboxFile(ctx context.Context, request *SandboxFile
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("remove-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18120,7 +18120,7 @@ func (c *Client) sendRemoveSandboxFile(ctx context.Context, request *SandboxFile
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18202,7 +18202,7 @@ func (c *Client) sendRemoveSandboxFile(ctx context.Context, request *SandboxFile
 // waiting for its pool to come back after a restart or handover, which it goes on doing in the
 // background.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 func (c *Client) RepairSandbox(ctx context.Context, params RepairSandboxParams) (RepairSandboxRes, error) {
 	res, err := c.sendRepairSandbox(ctx, params)
 	return res, err
@@ -18212,7 +18212,7 @@ func (c *Client) sendRepairSandbox(ctx context.Context, params RepairSandboxPara
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("repair-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/repair"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/repair"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18246,7 +18246,7 @@ func (c *Client) sendRepairSandbox(ctx context.Context, params RepairSandboxPara
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18314,7 +18314,7 @@ func (c *Client) sendRepairSandbox(ctx context.Context, params RepairSandboxPara
 //
 // Report what this pool and each sandbox on it are consuming.
 //
-// POST /pool-agent/{poolId}/resources
+// POST /api/pool-agent/{poolId}/resources
 func (c *Client) ReportPoolResources(ctx context.Context, request *ReportPoolResourcesBody, params ReportPoolResourcesParams) (ReportPoolResourcesRes, error) {
 	res, err := c.sendReportPoolResources(ctx, request, params)
 	return res, err
@@ -18324,7 +18324,7 @@ func (c *Client) sendReportPoolResources(ctx context.Context, request *ReportPoo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-pool-resources"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/resources"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/resources"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18358,7 +18358,7 @@ func (c *Client) sendReportPoolResources(ctx context.Context, request *ReportPoo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18410,7 +18410,7 @@ func (c *Client) sendReportPoolResources(ctx context.Context, request *ReportPoo
 //
 // Report observed sandbox states from the pool agent.
 //
-// POST /pool-agent/{poolId}/sandbox-states
+// POST /api/pool-agent/{poolId}/sandbox-states
 func (c *Client) ReportPoolSandboxStates(ctx context.Context, request *ReportPoolSandboxStatesBody, params ReportPoolSandboxStatesParams) (ReportPoolSandboxStatesRes, error) {
 	res, err := c.sendReportPoolSandboxStates(ctx, request, params)
 	return res, err
@@ -18420,7 +18420,7 @@ func (c *Client) sendReportPoolSandboxStates(ctx context.Context, request *Repor
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-pool-sandbox-states"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-states"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-states"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18454,7 +18454,7 @@ func (c *Client) sendReportPoolSandboxStates(ctx context.Context, request *Repor
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18506,7 +18506,7 @@ func (c *Client) sendReportPoolSandboxStates(ctx context.Context, request *Repor
 //
 // Report polled sandbox-agent status for one or more hosted sandboxes.
 //
-// POST /pool-agent/{poolId}/sandbox-agent-status
+// POST /api/pool-agent/{poolId}/sandbox-agent-status
 func (c *Client) ReportSandboxAgentStatus(ctx context.Context, request *ReportSandboxAgentStatusBody, params ReportSandboxAgentStatusParams) (ReportSandboxAgentStatusRes, error) {
 	res, err := c.sendReportSandboxAgentStatus(ctx, request, params)
 	return res, err
@@ -18516,7 +18516,7 @@ func (c *Client) sendReportSandboxAgentStatus(ctx context.Context, request *Repo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-sandbox-agent-status"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-agent-status"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-agent-status"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18550,7 +18550,7 @@ func (c *Client) sendReportSandboxAgentStatus(ctx context.Context, request *Repo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18620,7 +18620,7 @@ func (c *Client) sendReportSandboxAgentStatus(ctx context.Context, request *Repo
 // Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
 // it did not.
 //
-// POST /pool-agent/{poolId}/sandbox-inventories
+// POST /api/pool-agent/{poolId}/sandbox-inventories
 func (c *Client) ReportSandboxInventories(ctx context.Context, request *ReportSandboxInventoriesBody, params ReportSandboxInventoriesParams) (ReportSandboxInventoriesRes, error) {
 	res, err := c.sendReportSandboxInventories(ctx, request, params)
 	return res, err
@@ -18630,7 +18630,7 @@ func (c *Client) sendReportSandboxInventories(ctx context.Context, request *Repo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-sandbox-inventories"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-inventories"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-inventories"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18664,7 +18664,7 @@ func (c *Client) sendReportSandboxInventories(ctx context.Context, request *Repo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18716,7 +18716,7 @@ func (c *Client) sendReportSandboxInventories(ctx context.Context, request *Repo
 //
 // Report what an upstream made of a swapped credential.
 //
-// POST /pool-agent/{poolId}/sandbox-secret-rejections
+// POST /api/pool-agent/{poolId}/sandbox-secret-rejections
 func (c *Client) ReportSandboxSecretRejection(ctx context.Context, request *ReportSandboxSecretRejectionBody, params ReportSandboxSecretRejectionParams) (ReportSandboxSecretRejectionRes, error) {
 	res, err := c.sendReportSandboxSecretRejection(ctx, request, params)
 	return res, err
@@ -18726,7 +18726,7 @@ func (c *Client) sendReportSandboxSecretRejection(ctx context.Context, request *
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-sandbox-secret-rejection"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/sandbox-secret-rejections"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/sandbox-secret-rejections"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18760,7 +18760,7 @@ func (c *Client) sendReportSandboxSecretRejection(ctx context.Context, request *
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18822,7 +18822,7 @@ func (c *Client) sendReportSandboxSecretRejection(ctx context.Context, request *
 // anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure
 // of the sandbox itself.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
 func (c *Client) ReprovisionSandbox(ctx context.Context, params ReprovisionSandboxParams) (ReprovisionSandboxRes, error) {
 	res, err := c.sendReprovisionSandbox(ctx, params)
 	return res, err
@@ -18832,7 +18832,7 @@ func (c *Client) sendReprovisionSandbox(ctx context.Context, params ReprovisionS
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reprovision-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18866,7 +18866,7 @@ func (c *Client) sendReprovisionSandbox(ctx context.Context, params ReprovisionS
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -18938,7 +18938,7 @@ func (c *Client) sendReprovisionSandbox(ctx context.Context, params ReprovisionS
 // The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
 // person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/reset
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 func (c *Client) ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (ResetHarnessConfigRes, error) {
 	res, err := c.sendResetHarnessConfig(ctx, params)
 	return res, err
@@ -18948,7 +18948,7 @@ func (c *Client) sendResetHarnessConfig(ctx context.Context, params ResetHarness
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reset-harness-config"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/reset"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/reset"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -18982,7 +18982,7 @@ func (c *Client) sendResetHarnessConfig(ctx context.Context, params ResetHarness
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19071,7 +19071,7 @@ func (c *Client) sendResetHarnessConfig(ctx context.Context, params ResetHarness
 //
 // Resolve the provider key a pool's host holds a sentinel for.
 //
-// POST /pool-agent/{poolId}/resolve-driver-key
+// POST /api/pool-agent/{poolId}/resolve-driver-key
 func (c *Client) ResolveDriverKey(ctx context.Context, request *ResolveDriverKeyBody, params ResolveDriverKeyParams) (ResolveDriverKeyRes, error) {
 	res, err := c.sendResolveDriverKey(ctx, request, params)
 	return res, err
@@ -19081,7 +19081,7 @@ func (c *Client) sendResolveDriverKey(ctx context.Context, request *ResolveDrive
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-driver-key"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/resolve-driver-key"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/resolve-driver-key"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19115,7 +19115,7 @@ func (c *Client) sendResolveDriverKey(ctx context.Context, request *ResolveDrive
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19167,7 +19167,7 @@ func (c *Client) sendResolveDriverKey(ctx context.Context, request *ResolveDrive
 //
 // Resolve the server environment values a sandbox's gateway sets headers from.
 //
-// POST /pool-agent/{poolId}/resolve-gateway-headers
+// POST /api/pool-agent/{poolId}/resolve-gateway-headers
 func (c *Client) ResolveGatewayHeaders(ctx context.Context, request *ResolveGatewayHeadersBody, params ResolveGatewayHeadersParams) (ResolveGatewayHeadersRes, error) {
 	res, err := c.sendResolveGatewayHeaders(ctx, request, params)
 	return res, err
@@ -19177,7 +19177,7 @@ func (c *Client) sendResolveGatewayHeaders(ctx context.Context, request *Resolve
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-gateway-headers"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/resolve-gateway-headers"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/resolve-gateway-headers"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19211,7 +19211,7 @@ func (c *Client) sendResolveGatewayHeaders(ctx context.Context, request *Resolve
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19270,7 +19270,7 @@ func (c *Client) sendResolveGatewayHeaders(ctx context.Context, request *Resolve
 // carries is a 404, one two pins of different digests share is a 409, and a platform that cannot be
 // resolved is a 502.
 //
-// GET /pool-agent/{poolId}/assets/{name}
+// GET /api/pool-agent/{poolId}/assets/{name}
 func (c *Client) ResolvePoolAsset(ctx context.Context, params ResolvePoolAssetParams) (ResolvePoolAssetRes, error) {
 	res, err := c.sendResolvePoolAsset(ctx, params)
 	return res, err
@@ -19280,7 +19280,7 @@ func (c *Client) sendResolvePoolAsset(ctx context.Context, params ResolvePoolAss
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-pool-asset"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/assets/{name}"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/assets/{name}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19314,7 +19314,7 @@ func (c *Client) sendResolvePoolAsset(ctx context.Context, params ResolvePoolAss
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19381,7 +19381,7 @@ func (c *Client) sendResolvePoolAsset(ctx context.Context, params ResolvePoolAss
 //
 // Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for.
 //
-// POST /pool-agent/{poolId}/resolve-sandbox-raw-secret
+// POST /api/pool-agent/{poolId}/resolve-sandbox-raw-secret
 func (c *Client) ResolveSandboxRawSecret(ctx context.Context, request *ResolveSandboxRawSecretBody, params ResolveSandboxRawSecretParams) (ResolveSandboxRawSecretRes, error) {
 	res, err := c.sendResolveSandboxRawSecret(ctx, request, params)
 	return res, err
@@ -19391,7 +19391,7 @@ func (c *Client) sendResolveSandboxRawSecret(ctx context.Context, request *Resol
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-sandbox-raw-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/resolve-sandbox-raw-secret"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/resolve-sandbox-raw-secret"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19425,7 +19425,7 @@ func (c *Client) sendResolveSandboxRawSecret(ctx context.Context, request *Resol
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19477,7 +19477,7 @@ func (c *Client) sendResolveSandboxRawSecret(ctx context.Context, request *Resol
 //
 // Resolve a sandbox sentinel secret.
 //
-// POST /pool-agent/{poolId}/resolve-sandbox-secret
+// POST /api/pool-agent/{poolId}/resolve-sandbox-secret
 func (c *Client) ResolveSandboxSecret(ctx context.Context, request *ResolveSandboxSecretBody, params ResolveSandboxSecretParams) (ResolveSandboxSecretRes, error) {
 	res, err := c.sendResolveSandboxSecret(ctx, request, params)
 	return res, err
@@ -19487,7 +19487,7 @@ func (c *Client) sendResolveSandboxSecret(ctx context.Context, request *ResolveS
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-sandbox-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/resolve-sandbox-secret"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/resolve-sandbox-secret"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19521,7 +19521,7 @@ func (c *Client) sendResolveSandboxSecret(ctx context.Context, request *ResolveS
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19574,7 +19574,7 @@ func (c *Client) sendResolveSandboxSecret(ctx context.Context, request *ResolveS
 // Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
 // delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/restart
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 func (c *Client) RestartSandbox(ctx context.Context, request *RestartSandboxBody, params RestartSandboxParams) (RestartSandboxRes, error) {
 	res, err := c.sendRestartSandbox(ctx, request, params)
 	return res, err
@@ -19584,7 +19584,7 @@ func (c *Client) sendRestartSandbox(ctx context.Context, request *RestartSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("restart-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/restart"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/restart"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19618,7 +19618,7 @@ func (c *Client) sendRestartSandbox(ctx context.Context, request *RestartSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19690,7 +19690,7 @@ func (c *Client) sendRestartSandbox(ctx context.Context, request *RestartSandbox
 // Stops the service if it is running and starts it again under the same exec ID. A service that is
 // not running is simply started.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 func (c *Client) RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (RestartSandboxServiceRes, error) {
 	res, err := c.sendRestartSandboxService(ctx, params)
 	return res, err
@@ -19700,7 +19700,7 @@ func (c *Client) sendRestartSandboxService(ctx context.Context, params RestartSa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("restart-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19734,7 +19734,7 @@ func (c *Client) sendRestartSandboxService(ctx context.Context, params RestartSa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19823,7 +19823,7 @@ func (c *Client) sendRestartSandboxService(ctx context.Context, params RestartSa
 // config or credential revisions have advanced. Unrelated fields and personal file overrides remain
 // intact. Candidate identity, harness assignment, manifest and validation checks still apply.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
 func (c *Client) SaveSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (SaveSandboxHarnessConfigChangesRes, error) {
 	res, err := c.sendSaveSandboxHarnessConfigChanges(ctx, request, params)
 	return res, err
@@ -19833,7 +19833,7 @@ func (c *Client) sendSaveSandboxHarnessConfigChanges(ctx context.Context, reques
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("save-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19867,7 +19867,7 @@ func (c *Client) sendSaveSandboxHarnessConfigChanges(ctx context.Context, reques
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -19940,7 +19940,7 @@ func (c *Client) sendSaveSandboxHarnessConfigChanges(ctx context.Context, reques
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
 // for an exec with no terminal or closed input, or whose program has exited.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (c *Client) SendSandboxExecInput(ctx context.Context, request *SandboxExecInputBody, params SendSandboxExecInputParams) (SendSandboxExecInputRes, error) {
 	res, err := c.sendSendSandboxExecInput(ctx, request, params)
 	return res, err
@@ -19950,7 +19950,7 @@ func (c *Client) sendSendSandboxExecInput(ctx context.Context, request *SandboxE
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("send-sandbox-exec-input"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -19984,7 +19984,7 @@ func (c *Client) sendSendSandboxExecInput(ctx context.Context, request *SandboxE
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20074,7 +20074,7 @@ func (c *Client) sendSendSandboxExecInput(ctx context.Context, request *SandboxE
 //
 // Set the project default harness config.
 //
-// PUT /projects/{projectId}/harness-configs/{harnessConfigId}/default
+// PUT /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 func (c *Client) SetDefaultHarnessConfig(ctx context.Context, params SetDefaultHarnessConfigParams) (SetDefaultHarnessConfigRes, error) {
 	res, err := c.sendSetDefaultHarnessConfig(ctx, params)
 	return res, err
@@ -20084,7 +20084,7 @@ func (c *Client) sendSetDefaultHarnessConfig(ctx context.Context, params SetDefa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-default-harness-config"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20118,7 +20118,7 @@ func (c *Client) sendSetDefaultHarnessConfig(ctx context.Context, params SetDefa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20186,7 +20186,7 @@ func (c *Client) sendSetDefaultHarnessConfig(ctx context.Context, params SetDefa
 //
 // Set the project default pool.
 //
-// PUT /projects/{projectId}/pools/{poolId}/default
+// PUT /api/projects/{projectId}/pools/{poolId}/default
 func (c *Client) SetDefaultPool(ctx context.Context, params SetDefaultPoolParams) (SetDefaultPoolRes, error) {
 	res, err := c.sendSetDefaultPool(ctx, params)
 	return res, err
@@ -20196,7 +20196,7 @@ func (c *Client) sendSetDefaultPool(ctx context.Context, params SetDefaultPoolPa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-default-pool"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}/default"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/default"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20230,7 +20230,7 @@ func (c *Client) sendSetDefaultPool(ctx context.Context, params SetDefaultPoolPa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20298,7 +20298,7 @@ func (c *Client) sendSetDefaultPool(ctx context.Context, params SetDefaultPoolPa
 //
 // Set the user's default project.
 //
-// PUT /projects/{projectId}/default
+// PUT /api/projects/{projectId}/default
 func (c *Client) SetDefaultProject(ctx context.Context, params SetDefaultProjectParams) (SetDefaultProjectRes, error) {
 	res, err := c.sendSetDefaultProject(ctx, params)
 	return res, err
@@ -20308,7 +20308,7 @@ func (c *Client) sendSetDefaultProject(ctx context.Context, params SetDefaultPro
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-default-project"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/default"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/default"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20342,7 +20342,7 @@ func (c *Client) sendSetDefaultProject(ctx context.Context, params SetDefaultPro
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20391,7 +20391,7 @@ func (c *Client) sendSetDefaultProject(ctx context.Context, params SetDefaultPro
 //
 // Give a person a role in the project, or change the one they hold.
 //
-// PUT /projects/{projectId}/members
+// PUT /api/projects/{projectId}/members
 func (c *Client) SetProjectMember(ctx context.Context, request *SetProjectMemberBody, params SetProjectMemberParams) (SetProjectMemberRes, error) {
 	res, err := c.sendSetProjectMember(ctx, request, params)
 	return res, err
@@ -20401,7 +20401,7 @@ func (c *Client) sendSetProjectMember(ctx context.Context, request *SetProjectMe
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-project-member"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/members"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/members"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20435,7 +20435,7 @@ func (c *Client) sendSetProjectMember(ctx context.Context, request *SetProjectMe
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20489,7 +20489,7 @@ func (c *Client) sendSetProjectMember(ctx context.Context, request *SetProjectMe
 // file or directory, as the default user. Refuses symlinks. Does not apply ownership, ACLs or
 // privileged bits.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 func (c *Client) SetSandboxFileMetadata(ctx context.Context, request *SandboxFileMetadataRequest, params SetSandboxFileMetadataParams) (SetSandboxFileMetadataRes, error) {
 	res, err := c.sendSetSandboxFileMetadata(ctx, request, params)
 	return res, err
@@ -20499,7 +20499,7 @@ func (c *Client) sendSetSandboxFileMetadata(ctx context.Context, request *Sandbo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-sandbox-file-metadata"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20533,7 +20533,7 @@ func (c *Client) sendSetSandboxFileMetadata(ctx context.Context, request *Sandbo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20612,7 +20612,7 @@ func (c *Client) sendSetSandboxFileMetadata(ctx context.Context, request *Sandbo
 // Only a person signed in to this server directly may sign in, and only once every server sharing
 // the database honors sign-ins.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
 func (c *Client) SignInHarnessConfig(ctx context.Context, request *HarnessSignInBody, params SignInHarnessConfigParams) (SignInHarnessConfigRes, error) {
 	res, err := c.sendSignInHarnessConfig(ctx, request, params)
 	return res, err
@@ -20622,7 +20622,7 @@ func (c *Client) sendSignInHarnessConfig(ctx context.Context, request *HarnessSi
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("sign-in-harness-config"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20656,7 +20656,7 @@ func (c *Client) sendSignInHarnessConfig(ctx context.Context, request *HarnessSi
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20729,7 +20729,7 @@ func (c *Client) sendSignInHarnessConfig(ctx context.Context, request *HarnessSi
 // and the entries of the config's saved credential files that reference its variable.
 // The binding the sign-in replaced, and any sign-in it signed out, are not restored.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
 func (c *Client) SignOutHarnessConfig(ctx context.Context, params SignOutHarnessConfigParams) (SignOutHarnessConfigRes, error) {
 	res, err := c.sendSignOutHarnessConfig(ctx, params)
 	return res, err
@@ -20739,7 +20739,7 @@ func (c *Client) sendSignOutHarnessConfig(ctx context.Context, params SignOutHar
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("sign-out-harness-config"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20773,7 +20773,7 @@ func (c *Client) sendSignOutHarnessConfig(ctx context.Context, params SignOutHar
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [6]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20864,7 +20864,7 @@ func (c *Client) sendSignOutHarnessConfig(ctx context.Context, params SignOutHar
 //
 // the current phase. The final JSON response is unchanged.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 func (c *Client) StartSandbox(ctx context.Context, request *StartSandboxBody, params StartSandboxParams) (StartSandboxRes, error) {
 	res, err := c.sendStartSandbox(ctx, request, params)
 	return res, err
@@ -20874,7 +20874,7 @@ func (c *Client) sendStartSandbox(ctx context.Context, request *StartSandboxBody
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("start-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/start"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/start"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -20908,7 +20908,7 @@ func (c *Client) sendStartSandbox(ctx context.Context, request *StartSandboxBody
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -20979,7 +20979,7 @@ func (c *Client) sendStartSandbox(ctx context.Context, request *StartSandboxBody
 //
 // Starts a prepared sandbox exec after any desired attach stream has connected.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
 func (c *Client) StartSandboxExec(ctx context.Context, params StartSandboxExecParams) (StartSandboxExecRes, error) {
 	res, err := c.sendStartSandboxExec(ctx, params)
 	return res, err
@@ -20989,7 +20989,7 @@ func (c *Client) sendStartSandboxExec(ctx context.Context, params StartSandboxEx
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("start-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21023,7 +21023,7 @@ func (c *Client) sendStartSandboxExec(ctx context.Context, params StartSandboxEx
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21111,7 +21111,7 @@ func (c *Client) sendStartSandboxExec(ctx context.Context, params StartSandboxEx
 // Starts the service, or returns it unchanged when it is already running. A service that has run
 // before is relaunched under its existing exec ID rather than given a new one.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
 func (c *Client) StartSandboxService(ctx context.Context, params StartSandboxServiceParams) (StartSandboxServiceRes, error) {
 	res, err := c.sendStartSandboxService(ctx, params)
 	return res, err
@@ -21121,7 +21121,7 @@ func (c *Client) sendStartSandboxService(ctx context.Context, params StartSandbo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("start-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21155,7 +21155,7 @@ func (c *Client) sendStartSandboxService(ctx context.Context, params StartSandbo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21243,7 +21243,7 @@ func (c *Client) sendStartSandboxService(ctx context.Context, params StartSandbo
 // Reports one path as the discobox's default user sees it. Every files operation acts as that user,
 // with that user's permissions (ADR 26-10-22-499). 404 for a path that does not exist.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
 func (c *Client) StatSandboxFile(ctx context.Context, params StatSandboxFileParams) (StatSandboxFileRes, error) {
 	res, err := c.sendStatSandboxFile(ctx, params)
 	return res, err
@@ -21253,7 +21253,7 @@ func (c *Client) sendStatSandboxFile(ctx context.Context, params StatSandboxFile
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stat-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21287,7 +21287,7 @@ func (c *Client) sendStatSandboxFile(ctx context.Context, params StatSandboxFile
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21373,7 +21373,7 @@ func (c *Client) sendStatSandboxFile(ctx context.Context, params StatSandboxFile
 //
 // Stop a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/stop
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/stop
 func (c *Client) StopSandbox(ctx context.Context, request *StopSandboxBody, params StopSandboxParams) (StopSandboxRes, error) {
 	res, err := c.sendStopSandbox(ctx, request, params)
 	return res, err
@@ -21383,7 +21383,7 @@ func (c *Client) sendStopSandbox(ctx context.Context, request *StopSandboxBody, 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stop-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/stop"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/stop"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21417,7 +21417,7 @@ func (c *Client) sendStopSandbox(ctx context.Context, request *StopSandboxBody, 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21489,7 +21489,7 @@ func (c *Client) sendStopSandbox(ctx context.Context, request *StopSandboxBody, 
 // Ends the service's run and keeps its record, so its output is still readable and starting it again
 // resumes the same exec identity.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
 func (c *Client) StopSandboxService(ctx context.Context, params StopSandboxServiceParams) (StopSandboxServiceRes, error) {
 	res, err := c.sendStopSandboxService(ctx, params)
 	return res, err
@@ -21499,7 +21499,7 @@ func (c *Client) sendStopSandboxService(ctx context.Context, params StopSandboxS
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stop-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21533,7 +21533,7 @@ func (c *Client) sendStopSandboxService(ctx context.Context, params StopSandboxS
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21636,7 +21636,7 @@ func (c *Client) sendStopSandboxService(ctx context.Context, params StopSandboxS
 // The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId
 // query parameter. An idle stream sends a comment every 15 seconds.
 //
-// GET /projects/{projectId}/events
+// GET /api/projects/{projectId}/events
 func (c *Client) StreamSandboxEvents(ctx context.Context, params StreamSandboxEventsParams) (StreamSandboxEventsRes, error) {
 	res, err := c.sendStreamSandboxEvents(ctx, params)
 	return res, err
@@ -21646,7 +21646,7 @@ func (c *Client) sendStreamSandboxEvents(ctx context.Context, params StreamSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stream-sandbox-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/events"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/events"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21680,7 +21680,7 @@ func (c *Client) sendStreamSandboxEvents(ctx context.Context, params StreamSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21767,7 +21767,7 @@ func (c *Client) sendStreamSandboxEvents(ctx context.Context, params StreamSandb
 //
 // Stream opaque resource snapshots for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 func (c *Client) StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesRes, error) {
 	res, err := c.sendStreamSandboxExecResources(ctx, params)
 	return res, err
@@ -21777,7 +21777,7 @@ func (c *Client) sendStreamSandboxExecResources(ctx context.Context, params Stre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stream-sandbox-exec-resources"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21811,7 +21811,7 @@ func (c *Client) sendStreamSandboxExecResources(ctx context.Context, params Stre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -21915,7 +21915,7 @@ func (c *Client) sendStreamSandboxExecResources(ctx context.Context, params Stre
 // not running, which this never starts: starting it would begin a new run. Its last reported
 // provisioning is in its status.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
 func (c *Client) StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsRes, error) {
 	res, err := c.sendStreamSandboxProvisionLogs(ctx, params)
 	return res, err
@@ -21925,7 +21925,7 @@ func (c *Client) sendStreamSandboxProvisionLogs(ctx context.Context, params Stre
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stream-sandbox-provision-logs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -21959,7 +21959,7 @@ func (c *Client) sendStreamSandboxProvisionLogs(ctx context.Context, params Stre
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22111,7 +22111,7 @@ func (c *Client) sendStreamSandboxProvisionLogs(ctx context.Context, params Stre
 // runtime cannot freeze it is refused, as is one that is not running. Like a stop, it
 // cancels the wake the sandbox asked for.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/suspend
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/suspend
 func (c *Client) SuspendSandbox(ctx context.Context, request *SuspendSandboxBody, params SuspendSandboxParams) (SuspendSandboxRes, error) {
 	res, err := c.sendSuspendSandbox(ctx, request, params)
 	return res, err
@@ -22121,7 +22121,7 @@ func (c *Client) sendSuspendSandbox(ctx context.Context, request *SuspendSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("suspend-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/suspend"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/suspend"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22155,7 +22155,7 @@ func (c *Client) sendSuspendSandbox(ctx context.Context, request *SuspendSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22227,7 +22227,7 @@ func (c *Client) sendSuspendSandbox(ctx context.Context, request *SuspendSandbox
 // Restore an archived sandbox. Its container is recreated against the data that was retained and
 // left stopped; the pool agent starts it on first use. Conflicts if the sandbox is not archived.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/unarchive
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 func (c *Client) UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (UnarchiveSandboxRes, error) {
 	res, err := c.sendUnarchiveSandbox(ctx, params)
 	return res, err
@@ -22237,7 +22237,7 @@ func (c *Client) sendUnarchiveSandbox(ctx context.Context, params UnarchiveSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("unarchive-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/unarchive"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/unarchive"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22271,7 +22271,7 @@ func (c *Client) sendUnarchiveSandbox(ctx context.Context, params UnarchiveSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22339,7 +22339,7 @@ func (c *Client) sendUnarchiveSandbox(ctx context.Context, params UnarchiveSandb
 //
 // Clear the project default harness config.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/default
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 func (c *Client) UnsetDefaultHarnessConfig(ctx context.Context, params UnsetDefaultHarnessConfigParams) (UnsetDefaultHarnessConfigRes, error) {
 	res, err := c.sendUnsetDefaultHarnessConfig(ctx, params)
 	return res, err
@@ -22349,7 +22349,7 @@ func (c *Client) sendUnsetDefaultHarnessConfig(ctx context.Context, params Unset
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("unset-default-harness-config"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22383,7 +22383,7 @@ func (c *Client) sendUnsetDefaultHarnessConfig(ctx context.Context, params Unset
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22451,7 +22451,7 @@ func (c *Client) sendUnsetDefaultHarnessConfig(ctx context.Context, params Unset
 //
 // Clear the project default pool.
 //
-// DELETE /projects/{projectId}/pools/{poolId}/default
+// DELETE /api/projects/{projectId}/pools/{poolId}/default
 func (c *Client) UnsetDefaultPool(ctx context.Context, params UnsetDefaultPoolParams) (UnsetDefaultPoolRes, error) {
 	res, err := c.sendUnsetDefaultPool(ctx, params)
 	return res, err
@@ -22461,7 +22461,7 @@ func (c *Client) sendUnsetDefaultPool(ctx context.Context, params UnsetDefaultPo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("unset-default-pool"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}/default"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}/default"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22495,7 +22495,7 @@ func (c *Client) sendUnsetDefaultPool(ctx context.Context, params UnsetDefaultPo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22563,7 +22563,7 @@ func (c *Client) sendUnsetDefaultPool(ctx context.Context, params UnsetDefaultPo
 //
 // Update a harness config.
 //
-// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
+// PATCH /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (c *Client) UpdateHarnessConfig(ctx context.Context, request *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error) {
 	res, err := c.sendUpdateHarnessConfig(ctx, request, params)
 	return res, err
@@ -22573,7 +22573,7 @@ func (c *Client) sendUpdateHarnessConfig(ctx context.Context, request *UpdateHar
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-harness-config"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22607,7 +22607,7 @@ func (c *Client) sendUpdateHarnessConfig(ctx context.Context, request *UpdateHar
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22677,7 +22677,7 @@ func (c *Client) sendUpdateHarnessConfig(ctx context.Context, request *UpdateHar
 //
 // Replace trust settings for an existing OIDC issuer.
 //
-// PUT /oidc-issuers/{issuerId}
+// PUT /api/oidc-issuers/{issuerId}
 func (c *Client) UpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error) {
 	res, err := c.sendUpdateOidcIssuer(ctx, request, params)
 	return res, err
@@ -22687,7 +22687,7 @@ func (c *Client) sendUpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIs
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-oidc-issuer"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/oidc-issuers/{issuerId}"),
+		semconv.URLTemplateKey.String("/api/oidc-issuers/{issuerId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22721,7 +22721,7 @@ func (c *Client) sendUpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIs
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/oidc-issuers/"
+	pathParts[0] = "/api/oidc-issuers/"
 	{
 		// Encode "issuerId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22772,7 +22772,7 @@ func (c *Client) sendUpdateOidcIssuer(ctx context.Context, request *UpdateOIDCIs
 //
 // Update a pool.
 //
-// PATCH /projects/{projectId}/pools/{poolId}
+// PATCH /api/projects/{projectId}/pools/{poolId}
 func (c *Client) UpdatePool(ctx context.Context, request *UpdatePoolBody, params UpdatePoolParams) (UpdatePoolRes, error) {
 	res, err := c.sendUpdatePool(ctx, request, params)
 	return res, err
@@ -22782,7 +22782,7 @@ func (c *Client) sendUpdatePool(ctx context.Context, request *UpdatePoolBody, pa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-pool"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/pools/{poolId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/pools/{poolId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22816,7 +22816,7 @@ func (c *Client) sendUpdatePool(ctx context.Context, request *UpdatePoolBody, pa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22886,7 +22886,7 @@ func (c *Client) sendUpdatePool(ctx context.Context, request *UpdatePoolBody, pa
 //
 // Update pool status.
 //
-// POST /pool-agent/{poolId}/status
+// POST /api/pool-agent/{poolId}/status
 func (c *Client) UpdatePoolStatus(ctx context.Context, request *UpdatePoolStatusBody, params UpdatePoolStatusParams) (UpdatePoolStatusRes, error) {
 	res, err := c.sendUpdatePoolStatus(ctx, request, params)
 	return res, err
@@ -22896,7 +22896,7 @@ func (c *Client) sendUpdatePoolStatus(ctx context.Context, request *UpdatePoolSt
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-pool-status"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/pool-agent/{poolId}/status"),
+		semconv.URLTemplateKey.String("/api/pool-agent/{poolId}/status"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -22930,7 +22930,7 @@ func (c *Client) sendUpdatePoolStatus(ctx context.Context, request *UpdatePoolSt
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [3]string
-	pathParts[0] = "/pool-agent/"
+	pathParts[0] = "/api/pool-agent/"
 	{
 		// Encode "poolId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -22982,7 +22982,7 @@ func (c *Client) sendUpdatePoolStatus(ctx context.Context, request *UpdatePoolSt
 //
 // Update a project.
 //
-// PATCH /projects/{projectId}
+// PATCH /api/projects/{projectId}
 func (c *Client) UpdateProject(ctx context.Context, request *UpdateProjectBody, params UpdateProjectParams) (UpdateProjectRes, error) {
 	res, err := c.sendUpdateProject(ctx, request, params)
 	return res, err
@@ -22992,7 +22992,7 @@ func (c *Client) sendUpdateProject(ctx context.Context, request *UpdateProjectBo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-project"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23026,7 +23026,7 @@ func (c *Client) sendUpdateProject(ctx context.Context, request *UpdateProjectBo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [2]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23077,7 +23077,7 @@ func (c *Client) sendUpdateProject(ctx context.Context, request *UpdateProjectBo
 //
 // Update a sandbox.
 //
-// PATCH /projects/{projectId}/sandboxes/{sandboxId}
+// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}
 func (c *Client) UpdateSandbox(ctx context.Context, request *UpdateSandboxBody, params UpdateSandboxParams) (UpdateSandboxRes, error) {
 	res, err := c.sendUpdateSandbox(ctx, request, params)
 	return res, err
@@ -23087,7 +23087,7 @@ func (c *Client) sendUpdateSandbox(ctx context.Context, request *UpdateSandboxBo
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-sandbox"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23121,7 +23121,7 @@ func (c *Client) sendUpdateSandbox(ctx context.Context, request *UpdateSandboxBo
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23194,7 +23194,7 @@ func (c *Client) sendUpdateSandbox(ctx context.Context, request *UpdateSandboxBo
 // the sandbox then holds and returns the sandbox with it. A stopped sandbox is started to take the
 // change, and a sandbox that cannot be reached is an error rather than a change recorded only here.
 //
-// PATCH /projects/{projectId}/sandboxes/{sandboxId}/meta
+// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}/meta
 func (c *Client) UpdateSandboxMeta(ctx context.Context, request *UpdateSandboxMetaBody, params UpdateSandboxMetaParams) (UpdateSandboxMetaRes, error) {
 	res, err := c.sendUpdateSandboxMeta(ctx, request, params)
 	return res, err
@@ -23204,7 +23204,7 @@ func (c *Client) sendUpdateSandboxMeta(ctx context.Context, request *UpdateSandb
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-sandbox-meta"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/meta"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/meta"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23238,7 +23238,7 @@ func (c *Client) sendUpdateSandboxMeta(ctx context.Context, request *UpdateSandb
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23309,7 +23309,7 @@ func (c *Client) sendUpdateSandboxMeta(ctx context.Context, request *UpdateSandb
 //
 // Update a sandbox provider instance.
 //
-// PATCH /projects/{projectId}/providers/{providerId}
+// PATCH /api/projects/{projectId}/providers/{providerId}
 func (c *Client) UpdateSandboxProviderInstance(ctx context.Context, request *UpdateSandboxProviderInstanceBody, params UpdateSandboxProviderInstanceParams) (UpdateSandboxProviderInstanceRes, error) {
 	res, err := c.sendUpdateSandboxProviderInstance(ctx, request, params)
 	return res, err
@@ -23319,7 +23319,7 @@ func (c *Client) sendUpdateSandboxProviderInstance(ctx context.Context, request 
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/providers/{providerId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/providers/{providerId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23353,7 +23353,7 @@ func (c *Client) sendUpdateSandboxProviderInstance(ctx context.Context, request 
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23423,7 +23423,7 @@ func (c *Client) sendUpdateSandboxProviderInstance(ctx context.Context, request 
 //
 // Update a secret.
 //
-// PUT /projects/{projectId}/secrets/{secretId}
+// PUT /api/projects/{projectId}/secrets/{secretId}
 func (c *Client) UpdateSecret(ctx context.Context, request *UpdateSecretBody, params UpdateSecretParams) (UpdateSecretRes, error) {
 	res, err := c.sendUpdateSecret(ctx, request, params)
 	return res, err
@@ -23433,7 +23433,7 @@ func (c *Client) sendUpdateSecret(ctx context.Context, request *UpdateSecretBody
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-secret"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secrets/{secretId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secrets/{secretId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23467,7 +23467,7 @@ func (c *Client) sendUpdateSecret(ctx context.Context, request *UpdateSecretBody
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23537,7 +23537,7 @@ func (c *Client) sendUpdateSecret(ctx context.Context, request *UpdateSecretBody
 //
 // Change a secret binding's routes, lifetime or variable.
 //
-// PATCH /projects/{projectId}/secret-bindings/{bindingId}
+// PATCH /api/projects/{projectId}/secret-bindings/{bindingId}
 func (c *Client) UpdateSecretBinding(ctx context.Context, request *UpdateSecretBindingBody, params UpdateSecretBindingParams) (UpdateSecretBindingRes, error) {
 	res, err := c.sendUpdateSecretBinding(ctx, request, params)
 	return res, err
@@ -23547,7 +23547,7 @@ func (c *Client) sendUpdateSecretBinding(ctx context.Context, request *UpdateSec
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/secret-bindings/{bindingId}"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/secret-bindings/{bindingId}"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23581,7 +23581,7 @@ func (c *Client) sendUpdateSecretBinding(ctx context.Context, request *UpdateSec
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [4]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23651,7 +23651,7 @@ func (c *Client) sendUpdateSecretBinding(ctx context.Context, request *UpdateSec
 //
 // Upgrade a sandbox to its harness config's current image.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/upgrade
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/upgrade
 func (c *Client) UpgradeSandbox(ctx context.Context, request *UpgradeSandboxBody, params UpgradeSandboxParams) (UpgradeSandboxRes, error) {
 	res, err := c.sendUpgradeSandbox(ctx, request, params)
 	return res, err
@@ -23661,7 +23661,7 @@ func (c *Client) sendUpgradeSandbox(ctx context.Context, request *UpgradeSandbox
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("upgrade-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/upgrade"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/upgrade"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23695,7 +23695,7 @@ func (c *Client) sendUpgradeSandbox(ctx context.Context, request *UpgradeSandbox
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23770,7 +23770,7 @@ func (c *Client) sendUpgradeSandbox(ctx context.Context, request *UpgradeSandbox
 // hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
 // until.after, so nothing recorded between two calls is missed.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (c *Client) WaitSandboxExec(ctx context.Context, request *SandboxExecWaitBody, params WaitSandboxExecParams) (WaitSandboxExecRes, error) {
 	res, err := c.sendWaitSandboxExec(ctx, request, params)
 	return res, err
@@ -23780,7 +23780,7 @@ func (c *Client) sendWaitSandboxExec(ctx context.Context, request *SandboxExecWa
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("wait-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23814,7 +23814,7 @@ func (c *Client) sendWaitSandboxExec(ctx context.Context, request *SandboxExecWa
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [7]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -23921,7 +23921,7 @@ func (c *Client) sendWaitSandboxExec(ctx context.Context, request *SandboxExecWa
 // sandbox that does not exist does. A client that gets a 404 for a sandbox it can list goes on
 // polling the execs, each terminal's screen and the harness hooks for it.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch
 func (c *Client) WatchSandboxAgent(ctx context.Context, params WatchSandboxAgentParams) (WatchSandboxAgentRes, error) {
 	res, err := c.sendWatchSandboxAgent(ctx, params)
 	return res, err
@@ -23931,7 +23931,7 @@ func (c *Client) sendWatchSandboxAgent(ctx context.Context, params WatchSandboxA
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("watch-sandbox-agent"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -23965,7 +23965,7 @@ func (c *Client) sendWatchSandboxAgent(ctx context.Context, params WatchSandboxA
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{
@@ -24036,7 +24036,7 @@ func (c *Client) sendWatchSandboxAgent(ctx context.Context, params WatchSandboxA
 // when ifExists refuses (as an If-None-Match does) or ifVersion no longer matches, 409 when the path
 // is a directory, 404 when ifMissing refuses.
 //
-// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 func (c *Client) WriteSandboxFile(ctx context.Context, request WriteSandboxFileReq, params WriteSandboxFileParams) (WriteSandboxFileRes, error) {
 	res, err := c.sendWriteSandboxFile(ctx, request, params)
 	return res, err
@@ -24046,7 +24046,7 @@ func (c *Client) sendWriteSandboxFile(ctx context.Context, request WriteSandboxF
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("write-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.URLTemplateKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
 	}
 	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
 
@@ -24080,7 +24080,7 @@ func (c *Client) sendWriteSandboxFile(ctx context.Context, request WriteSandboxF
 	stage = "BuildURL"
 	u := uri.Clone(c.requestURL(ctx))
 	var pathParts [5]string
-	pathParts[0] = "/projects/"
+	pathParts[0] = "/api/projects/"
 	{
 		// Encode "projectId" parameter.
 		e := uri.NewPathEncoder(uri.PathEncoderConfig{

@@ -264,7 +264,7 @@ func pushDataSource(t *testing.T, dir string) (*apiDataSource, *pathLog) {
 	}))
 	t.Cleanup(server.Close)
 
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}

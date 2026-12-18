@@ -928,7 +928,7 @@
               },
               "type": "object"
             },
-            "description": "Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API.",
+            "description": "Gateways the server keeps on the project, by name: a DNS label, unique in the project. Each is a PUT /api/projects/{id}/gateways/{name} body. The server creates or replaces each one at startup and refuses API changes to it; a gateway of the project the file does not name is left to the API.",
             "type": [
               "object",
               "null"

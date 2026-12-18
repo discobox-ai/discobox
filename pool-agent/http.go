@@ -20,13 +20,13 @@ import (
 )
 
 const (
-	defaultStatusPath                   = "/pool-agent/{poolId}/status"
-	defaultStatesPath                   = "/pool-agent/{poolId}/sandbox-states"
-	defaultSandboxAgentStatusTokensPath = "/pool-agent/{poolId}/sandbox-agent-status-tokens" //nolint:gosec // Route path, not a credential value.
-	defaultSandboxAgentStatusPath       = "/pool-agent/{poolId}/sandbox-agent-status"
-	defaultSandboxInventoriesPath       = "/pool-agent/{poolId}/sandbox-inventories"
-	defaultPoolResourcesPath            = "/pool-agent/{poolId}/resources"
-	defaultHeldSandboxesPath            = "/pool-agent/{poolId}/sandboxes"
+	defaultStatusPath                   = "/api/pool-agent/{poolId}/status"
+	defaultStatesPath                   = "/api/pool-agent/{poolId}/sandbox-states"
+	defaultSandboxAgentStatusTokensPath = "/api/pool-agent/{poolId}/sandbox-agent-status-tokens" //nolint:gosec // Route path, not a credential value.
+	defaultSandboxAgentStatusPath       = "/api/pool-agent/{poolId}/sandbox-agent-status"
+	defaultSandboxInventoriesPath       = "/api/pool-agent/{poolId}/sandbox-inventories"
+	defaultPoolResourcesPath            = "/api/pool-agent/{poolId}/resources"
+	defaultHeldSandboxesPath            = "/api/pool-agent/{poolId}/sandboxes"
 )
 
 // HTTPClient is a pool agent's client of the control plane HTTP API.
@@ -412,7 +412,7 @@ func (c *HTTPClient) AuthorizeStart(ctx context.Context, projectID, poolID strin
 		return err
 	}
 	query := url.Values{"sandboxId": {sandboxID}, "epoch": {strconv.FormatInt(epoch, 10)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/pool-agent/"+url.PathEscape(poolID)+"/sandbox-start-authorization?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/pool-agent/"+url.PathEscape(poolID)+"/sandbox-start-authorization?"+query.Encode(), nil)
 	if err != nil {
 		return err
 	}
@@ -434,7 +434,7 @@ func (c *HTTPClient) CompleteSuspend(ctx context.Context, projectID, poolID stri
 		return err
 	}
 	query := url.Values{"sandboxId": {sandboxID}, "requestId": {requestID}, "epoch": {strconv.FormatInt(epoch, 10)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/pool-agent/"+url.PathEscape(poolID)+"/sandbox-suspend-completion?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/pool-agent/"+url.PathEscape(poolID)+"/sandbox-suspend-completion?"+query.Encode(), nil)
 	if err != nil {
 		return err
 	}
@@ -456,7 +456,7 @@ func (c *HTTPClient) GetRuntimeIntent(ctx context.Context, projectID, poolID str
 		return sandboxconfig.PublishedSandboxRuntime{}, err
 	}
 	query := url.Values{"sandboxId": {sandboxID}, "knownRevision": {strconv.FormatInt(known, 10)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/pool-agent/"+url.PathEscape(poolID)+"/runtime-intent?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/pool-agent/"+url.PathEscape(poolID)+"/runtime-intent?"+query.Encode(), nil)
 	if err != nil {
 		return sandboxconfig.PublishedSandboxRuntime{}, err
 	}

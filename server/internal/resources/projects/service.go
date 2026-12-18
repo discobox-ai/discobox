@@ -1,7 +1,7 @@
 // Package projects owns the Project resource: the ownership and membership
 // boundary every other resource is scoped to. A project is also the unit a
 // user switches between, so exactly one of a user's projects carries the
-// default flag that `/projects/default` resolves.
+// default flag that `/api/projects/default` resolves.
 package projects
 
 import (
@@ -269,7 +269,7 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 }
 
 // SetDefaultProject moves the calling user's default-project flag. There is no
-// unset: the flag is what `/projects/default` resolves, so a user always has
+// unset: the flag is what `/api/projects/default` resolves, so a user always has
 // exactly one default.
 func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*model.Project, error) {
 	userID, err := auth.UserID(ctx)

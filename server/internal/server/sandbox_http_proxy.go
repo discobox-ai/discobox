@@ -15,8 +15,8 @@ import (
 var sandboxHTTPProxyScopes = []string{poolagentauth.ScopeSandboxHTTP}
 
 func registerSandboxHTTPRoutes(router chi.Router, service services.SandboxService) {
-	router.Handle("/projects/{projectId}/sandboxes/{sandboxId}/http/{port}", sandboxHTTPProxyHandler(service))
-	router.Handle("/projects/{projectId}/sandboxes/{sandboxId}/http/{port}/*", sandboxHTTPProxyHandler(service))
+	router.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/http/{port}", sandboxHTTPProxyHandler(service))
+	router.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/http/{port}/*", sandboxHTTPProxyHandler(service))
 }
 
 func sandboxHTTPProxyHandler(service services.SandboxService) http.Handler {

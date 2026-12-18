@@ -33,7 +33,7 @@ func TestAPIAccessBootstrapOnlyAllowsOwnConsentRequests(t *testing.T) {
 		{"sbx-noapi", "GET", "api-access-requests/" + req.ID + "/approve", false},
 	} {
 		p := Principal{Type: PrincipalTypeSandbox, SandboxID: tc.box, ProjectID: "proj-1", UserID: "user-1"}
-		r := httptest.NewRequestWithContext(WithPrincipal(ctx, p), tc.method, "/projects/default/"+tc.path, nil)
+		r := httptest.NewRequestWithContext(WithPrincipal(ctx, p), tc.method, "/api/projects/default/"+tc.path, nil)
 		ok, err := a.Authorize(r)
 		if (ok && err == nil) != tc.allowed {
 			t.Errorf("%s %s %s = %t %v", tc.box, tc.method, tc.path, ok, err)
@@ -44,7 +44,7 @@ func TestAPIAccessBootstrapOnlyAllowsOwnConsentRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-noapi", ProjectID: "proj-1", UserID: "user-1"}
-	r := httptest.NewRequestWithContext(WithPrincipal(ctx, p), http.MethodGet, "/projects/default/sandboxes", nil)
+	r := httptest.NewRequestWithContext(WithPrincipal(ctx, p), http.MethodGet, "/api/projects/default/sandboxes", nil)
 	if ok, err := a.Authorize(r); !ok || err != nil {
 		t.Fatalf("approved API access refused: %v", err)
 	}

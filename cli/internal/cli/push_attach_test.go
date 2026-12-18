@@ -129,7 +129,7 @@ func parkedSourceServer(t *testing.T, dir, host, commit string, parkedReads int3
 		_, _ = w.Write(body("ready", "running"))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

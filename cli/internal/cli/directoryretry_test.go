@@ -17,7 +17,6 @@ import (
 
 	"github.com/adrg/xdg"
 	"github.com/coder/websocket"
-	api "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/internal/hostid"
@@ -40,7 +39,7 @@ func TestDirectoryRetryCLIProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(args) > 0 && (args[0] == "console-create" || args[0] == "console-reopen") {
-		client, err := api.NewClient(args[1])
+		client, err := newServerAPIClient(args[1], http.DefaultClient)
 		if err != nil {
 			t.Fatal(err)
 		}

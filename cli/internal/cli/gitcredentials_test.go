@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxgit"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
@@ -178,7 +177,7 @@ func TestWindowCreateHandsTheTerminalToALookupThatMustAsk(t *testing.T) {
 	t.Setenv("GIT_ASKPASS", "")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	client, err := apiclientgen.NewClient(api.URL)
+	client, err := newServerAPIClient(api.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
