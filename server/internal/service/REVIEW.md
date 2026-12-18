@@ -30,3 +30,8 @@
   users have already set up. What it seeds must not overwrite or collide with
   their records — a free pool name, and the project's default pool set only
   when it has none.
+- `TestCreateSandboxGivesUpWhenEveryDrawnHandleIsTaken` stores every handle
+  `randomname.Generate` can give, `randomname.Count()` of them, so its run
+  time grows with the name lists in `pkg/randomname`. Keep it drawing until
+  it holds `Count()` handles. A stop after a run of draws with no new handle
+  misses a handle often enough to make the test flaky.

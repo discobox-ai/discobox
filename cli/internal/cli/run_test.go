@@ -80,7 +80,7 @@ func TestRunCommandCreatesSandbox(t *testing.T) {
 	config := posted["config"].(map[string]any)
 	nameParts := strings.Split(config["name"].(string), "_")
 	if len(nameParts) != 2 || nameParts[0] == "" || nameParts[1] == "" {
-		t.Fatalf("name = %q, want adjective_name", config["name"])
+		t.Fatalf("name = %q, want first_last", config["name"])
 	}
 	prompt, ok := config["prompt"].([]any)
 	if !ok || len(prompt) != 2 || prompt[0] != "fix" || prompt[1] != "tests" {
