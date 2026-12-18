@@ -2,11 +2,17 @@ package desktop
 
 import (
 	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
 // The desktop is socket-activated from two directions -- a browser reaching the
@@ -15,7 +21,10 @@ import (
 // live server in server_test.go; these are the parts of it that live in the
 // image's unit files, where nothing else would catch a regression.
 
-const unitDir = "../features/desktop/systemd"
+const (
+	featureDir = "../features/desktop"
+	unitDir    = featureDir + "/systemd"
+)
 
 func readUnit(t *testing.T, name string) string {
 	t.Helper()
@@ -227,4 +236,127 @@ func TestTheXServerIsStartedOnlyOnceItAcceptsConnections(t *testing.T) {
 	t.Errorf("xvfb.service Type = %q with no ExecStartPost waiting for 127.0.0.1:6000;\n"+
 		"units ordered after it start before Xorg listens, and the client that activated :0 is refused",
 		directive(xvfb, "Type"))
+}
+
+// A client storing its first secret must get an answer, not a dialog. Ubuntu's
+// gnome-keyring is activatable as the Secret Service on any session bus
+// reading the standard service directories, and with no keyring yet it answers
+// that store by asking for a new keyring password on :0, where nobody sees it:
+// the client waits for good, and the prompt starts X behind it (#2616). So the
+// bus reads its own config, which puts a directory of its own ahead of the
+// standard ones, and the Secret Service there is a program that exits at once:
+// the client gets an activation error and uses its own fallback, as it does on
+// an image without gnome-keyring.
+func TestTheSessionBusCannotActivateTheSecretService(t *testing.T) {
+	var configPath string
+	for _, start := range directive(readUnit(t, "discobox-session-bus.service"), "ExecStart") {
+		for _, arg := range strings.Fields(start) {
+			if arg == "--session" {
+				t.Errorf("discobox-session-bus.service ExecStart has --session, which reads the stock config:\n%s", start)
+			}
+			if value, ok := strings.CutPrefix(arg, "--config-file="); ok {
+				configPath = value
+			}
+		}
+	}
+	if configPath == "" {
+		t.Fatal("discobox-session-bus.service ExecStart names no --config-file; the stock session config activates gnome-keyring")
+	}
+
+	placed := placedFiles(t)
+	config := readPlaced(t, placed, configPath)
+	dirs := serviceDirs(t, configPath, config)
+	if len(dirs) == 0 || dirs[0] == "" {
+		t.Fatalf("%s: the first service directory is %q, want one of the bus's own ahead of the standard ones", configPath, dirs)
+	}
+
+	maskPath := path.Join(dirs[0], "org.freedesktop.secrets.service")
+	mask := readPlaced(t, placed, maskPath)
+	entry := map[string]string{}
+	for _, line := range strings.Split(mask, "\n") {
+		line = strings.TrimSpace(line)
+		if key, value, ok := strings.Cut(line, "="); ok && !strings.HasPrefix(line, "#") {
+			entry[key] = value
+		}
+	}
+	if entry["Name"] != "org.freedesktop.secrets" {
+		t.Errorf("%s Name = %q, want org.freedesktop.secrets", maskPath, entry["Name"])
+	}
+	if exec := strings.Fields(entry["Exec"]); len(exec) == 0 || (exec[0] != "/bin/false" && exec[0] != "/usr/bin/false") {
+		t.Errorf("%s Exec = %q, want a program that exits non-zero at once", maskPath, entry["Exec"])
+	}
+}
+
+// placedFiles maps each path the desktop feature places to its source in the
+// feature's directory. Parsed rather than loaded: the build completes the
+// feature's tree (its brand directory), and LoadFeature refuses it without
+// that.
+func placedFiles(t *testing.T) map[string]string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(featureDir, provisionspec.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := provisionspec.Parse(body)
+	if err != nil {
+		t.Fatalf("parse %s: %v", provisionspec.FileName, err)
+	}
+	placed := map[string]string{}
+	for _, step := range spec.Steps {
+		if step.File != nil {
+			placed[step.File.Path] = step.File.Source
+		}
+	}
+	return placed
+}
+
+func readPlaced(t *testing.T, placed map[string]string, target string) string {
+	t.Helper()
+	source, ok := placed[target]
+	if !ok {
+		t.Fatalf("the desktop feature places nothing at %s", target)
+	}
+	body, err := os.ReadFile(filepath.Join(featureDir, source))
+	if err != nil {
+		t.Fatalf("read %s: %v", source, err)
+	}
+	return string(body)
+}
+
+// serviceDirs is the service directories a bus config lists, in the order
+// dbus-daemon reads them, with "" standing for the standard ones: the stock
+// session config they come from, or the element that expands to them.
+// dbus-daemon takes a name from the first directory that provides it.
+func serviceDirs(t *testing.T, name, config string) []string {
+	t.Helper()
+	decoder := xml.NewDecoder(strings.NewReader(config))
+	decoder.Strict = false
+	var dirs []string
+	var element string
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return dirs
+		}
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		switch token := token.(type) {
+		case xml.StartElement:
+			element = token.Name.Local
+			if element == "standard_session_servicedirs" {
+				dirs = append(dirs, "")
+			}
+		case xml.EndElement:
+			element = ""
+		case xml.CharData:
+			value := strings.TrimSpace(string(token))
+			switch {
+			case element == "servicedir":
+				dirs = append(dirs, value)
+			case element == "include" && value == "/usr/share/dbus-1/session.conf":
+				dirs = append(dirs, "")
+			}
+		}
+	}
 }

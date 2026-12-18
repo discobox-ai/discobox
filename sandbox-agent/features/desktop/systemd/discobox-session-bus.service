@@ -26,7 +26,11 @@ Type=simple
 # reaches :0 and brings the desktop up, which is what asking for a GUI program
 # means. It is the one address terminals are given too (image.json).
 Environment=DISPLAY=:0
-ExecStart=/usr/bin/dbus-daemon --session --address=systemd: --nofork --nopidfile --syslog-only
+# Its own config, the stock session bus's with one service directory ahead of
+# the standard ones, which masks the Secret Service: on an image with
+# gnome-keyring, a client storing its first secret would otherwise wait on a
+# keyring-password prompt on :0 that nobody answers (session-bus/session.conf).
+ExecStart=/usr/bin/dbus-daemon --config-file=/usr/local/share/discobox/session-bus/session.conf --address=systemd: --nofork --nopidfile --syslog-only
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
