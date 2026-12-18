@@ -63,9 +63,11 @@ and `/shutdown`. A new route goes under `/api`. The agents' own listeners keep
 their existing wire paths.
 
 `apiRoutes` rewrites the old paths to their canonical ones before
-authentication, authorization, and dispatch. Two frozen tables list them:
-`rootServerPaths`, the API as it was served without the prefix, and
-`legacyServerPaths`, the paths from before 571. A path is rewritten once, and a
+authentication, authorization, and dispatch. Two frozen tables in
+[`pkg/serverroutes`](../pkg/serverroutes) list them: `RootPaths`, the API as it
+was served without the prefix, and `LegacyPaths`, the paths from before 571.
+The CLI reads the same tables to send an older server the form it serves, and
+sends every other route as published. A path is rewritten once, and a
 path under `/api`, `/projects`, or `/rex` that is no route and no alias is
 `404` before authentication.
 Startup uses the same rewrite when selecting the error format. Aliases stay out
@@ -1073,6 +1075,15 @@ server first: a server from before it takes no lease, so a new one beside it
 would think it started alone (ADR 26-12-08-417 §7). A server stopping on
 purpose drains once it stops serving, handing its pools' channels over as
 its services stop rather than after.
+
+Upgrading onto the release that moved the API under `/api`, or rolling back
+from it, also stops every server first. The pool agents and sandbox monitors of
+that release call `/api/pool-agent/…` and `/api/projects/…`, which an older
+server answers with `404`. A new server replaces pool agents as it reconciles
+its pools, so with an older server beside it those calls fail: status reports,
+credential resolution, asset fetches, and sandbox starts.
+After a rollback, a box that runs the new sandbox agent still calls
+`/api/projects/…`, and its box monitor fails against the older server.
 
 A pool agent's state report may carry a `powerOperations` list, which the
 server takes one release before any agent sends it (ADR 26-12-12-853 §5):

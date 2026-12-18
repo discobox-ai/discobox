@@ -184,6 +184,7 @@ COPY pkg/sandboxshell ./pkg/sandboxshell
 COPY pkg/sandboxuser ./pkg/sandboxuser
 COPY pkg/secretformat ./pkg/secretformat
 COPY pkg/secretroute ./pkg/secretroute
+COPY pkg/serverroutes ./pkg/serverroutes
 COPY pkg/serverstage ./pkg/serverstage
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref

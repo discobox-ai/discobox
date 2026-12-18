@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/serverroutes"
 )
 
 // Generated operations follow the current contract, under /api. Keep sending
@@ -33,7 +34,7 @@ func (c legacyServerAPIClient) Do(r *http.Request) (*http.Response, error) {
 	if !ok {
 		return c.client.Do(r)
 	}
-	legacy := legacyServerAPIPath(path)
+	legacy := serverroutes.OlderServerPath(path)
 	if legacy == path {
 		return c.client.Do(r)
 	}
@@ -47,32 +48,4 @@ func (c legacyServerAPIClient) Do(r *http.Request) (*http.Response, error) {
 	u.Path, u.RawPath = decoded, rawPath
 	req.URL = &u
 	return c.client.Do(req)
-}
-
-func legacyServerAPIPath(published string) string {
-	path, ok := strings.CutPrefix(published, "/api")
-	if !ok || !strings.HasPrefix(path, "/") {
-		return published
-	}
-	if path == "/server/peer" {
-		return "/peer"
-	}
-	parts := strings.SplitN(path, "/", 7)
-	if len(parts) < 4 || parts[1] != "projects" {
-		return path
-	}
-	if len(parts) == 4 && parts[3] == "events" {
-		return "/api" + path
-	}
-	if len(parts) >= 6 && parts[3] == "sandboxes" {
-		switch parts[5] {
-		case "agent":
-			if len(parts) == 7 {
-				return "/api" + strings.Join(parts[:5], "/") + "/" + parts[6]
-			}
-		case "harness-config-changes":
-			return "/api" + path
-		}
-	}
-	return path
 }
