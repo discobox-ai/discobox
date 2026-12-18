@@ -25260,7 +25260,10 @@ func (s *Server) handleSetSandboxFileMetadataRequest(args [2]string, argsEscaped
 // Any other sign-in of the same group of alternatives on the config is signed out. Every discobox on
 // the config is given the new credential at that variable, over a secret bound to the discobox or
 // the project there and over any other login of the provider its harness's CLI holds; a variable the
-// sign-in displaces, such as an alternative of its group, is not delivered to it.
+// sign-in displaces, such as an alternative of its group, is not delivered to it. A discobox that
+// has the config attached for a second harness is given it the same way, unless its own harness
+// config, or one attached before this one, binds a variable of the group or a numbered form of one:
+// then that binding applies.
 // The token URL, client and routes the login is stored with are the provider's as the harness
 // declares them now; a later bundle refresh never changes where it renews.
 // Only a person signed in to this server directly may sign in, and only once every server sharing
