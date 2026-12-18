@@ -908,6 +908,42 @@ test("prior alias from another binding cannot become a secret or keep the wrong 
   }
 });
 
+// A client sign-in lives outside the delivered document, so with no
+// credential bound through the config there is none. The record sync keeps,
+// after a failed sync too, still says which store entries are the image's
+// own: a launch after a sign-in or a sign-out runs sync, and a newer login
+// still stops it.
+test("launch guard reads the record sync keeps, so a sign-in alone is still synced", {
+  skip: process.platform !== "linux" &&
+    "Native handoff requires Linux /proc and POSIX executable stubs",
+}, () => {
+  const f = fixture("opencode");
+  const row = (key) => ({
+    id: "cred_discobox_openai",
+    integrationID: "openai",
+    active: true,
+    value: { type: "key", key },
+  });
+  const restore = nativeStub(f, "opencode", [row("signin-sentinel")]);
+  try {
+    assert.equal(guard("opencode", f.definition, f.normalizer), false);
+    f.write(".local/state/discobox/opencode-credentials.held", [
+      row("signin-sentinel"),
+    ]);
+    assert.equal(guard("opencode", f.definition, f.normalizer), true);
+    f.write("store.json", [row("new-real-login")]);
+    assert.equal(guard("opencode", f.definition, f.normalizer), false);
+    f.write("store.json", [
+      row("signin-sentinel"),
+      { id: "local-account", integrationID: "anthropic", active: true, value: { type: "key", key: "local-key" } },
+    ]);
+    assert.equal(guard("opencode", f.definition, f.normalizer), false);
+  } finally {
+    restore();
+    f.close();
+  }
+});
+
 test("launcher-only context lets a reminted delivery replace old DB sentinels without trusting it for capture", {
   skip: process.platform !== "linux" &&
     "Native handoff requires Linux /proc and POSIX executable stubs",

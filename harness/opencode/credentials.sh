@@ -106,6 +106,10 @@ delivered() {
 # of its own, which took 10 to 40 seconds each in a busy sandbox, so it runs
 # only the ones that change something:
 #
+#   - Which of the store's credentials are the image's own is kept beside it
+#     too, after every sync, one that failed included: the launcher's guard
+#     checks the store against it, since a client sign-in's entry is not in
+#     the delivered document (ADR 26-12-15-359 §3).
 #   - What it last synced is kept beside the store. While that is still what
 #     is delivered and the database is still there, a launch runs nothing. A
 #     credential removed by hand in the sandbox therefore stays removed until
@@ -123,6 +127,7 @@ delivered() {
 sync_locked() {
 	data="${XDG_DATA_HOME:-$HOME/.local/share}/opencode"
 	synced="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.synced"
+	held="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/opencode-credentials.held"
 	want=$(delivered)
 	if [ -f "$data/opencode.db" ] && [ -f "$synced" ] && [ "$(cat "$synced")" = "$want" ]; then
 		return 0
@@ -182,10 +187,22 @@ sync_locked() {
 	fi
 	if [ "$failed" -ne 0 ]; then
 		rm -f "$synced"
+		# What failed left the store part way, so read what it holds now. If
+		# that fails too, the last record stands.
+		if now=$(opencode auth export --standalone </dev/null 2>/dev/null); then
+			now=$(printf '%s' "$now" | jq -c '[.[] | select(.id | startswith("cred_discobox_"))]' 2>/dev/null) &&
+				record "$held" "$now"
+		fi
 		return 1
 	fi
-	mkdir -p "$(dirname "$synced")"
-	printf '%s' "$want" >"$synced"
+	record "$held" "$want"
+	record "$synced" "$want"
+}
+
+# record writes content to path whole, so a reader never sees half of it.
+record() {
+	mkdir -p "$(dirname "$1")"
+	printf '%s' "$2" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 
 # The agent uses this same advisory lock around export, repair and handoff.

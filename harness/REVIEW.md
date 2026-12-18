@@ -98,3 +98,9 @@ These apply to every harness; a harness's own pitfalls are in its
   engine removes a file its removal leaves empty. Why: the first engine left
   `{}`, its tests passed, and Codex failed to launch after every sign-out
   (#2408 verify).
+- A check that decides whether a launcher writes a CLI's credentials (the
+  opencode guard, say) must know a sign-in's entries as the image's own, both
+  while signed in, after sign-out, and after a sync that failed. Test it with a
+  sign-in and nothing else bound. Why: opencode's guard read only the delivered document, which a
+  sign-in is not in, so once opencode had run, no sign-in or sign-out reached
+  it (#2408 review).
