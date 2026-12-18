@@ -79,7 +79,7 @@ func (b *liveBoxes) Dial(ctx context.Context, projectID, sandboxID, path string,
 			continue
 		}
 		socket := box.socket
-		conn, response, err := websocket.Dial(ctx, "ws://rex"+strings.TrimPrefix(path, "/api/rex"), &websocket.DialOptions{
+		conn, response, err := websocket.Dial(ctx, "ws://rex"+strings.TrimPrefix(path, "/rex"), &websocket.DialOptions{
 			HTTPClient: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 			}}},
