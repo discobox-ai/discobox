@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
+	"github.com/discobox-ai/discobox/pkg/separateaccount"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
@@ -40,6 +41,14 @@ import (
 
 // Run loads configuration, initializes storage and services, and starts the HTTP server.
 func Run(ctx context.Context) error {
+	// An elevated process that runs as another Windows account than the
+	// signed-in user has another profile, and so another, empty state: it is
+	// refused before the configuration is read or the data directory made, and
+	// before the singleton lock asks a running server to stop. The CLI refuses the
+	// same before it launches one; this covers a server started by hand.
+	if err := separateaccount.Check(); err != nil {
+		return err
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return err

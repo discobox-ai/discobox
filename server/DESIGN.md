@@ -921,6 +921,22 @@ has not bound its listeners, so the CLI reports it from the launch log
 and a pool of the platform's provider that it already has, or is given later,
 meets a missing component at its first create instead.
 
+Before even that, a Windows server refuses to run **elevated as another
+account** than the signed-in user (`separateaccount.Check`). Windows
+Administrator protection elevates a shell as a separate, system-managed account
+with a profile of its own, and the default data directory and the wslc pool's
+storage resolve into that profile, so the server would come up on an empty
+state, with a second pool and image download, beside the user's real one. The
+check compares the process token's SID with the session user's, and their
+account names only when the session user's SID cannot be looked up. An
+administrator's classic UAC elevation keeps their account and is never
+refused; a standard user elevating with an administrator's credentials gets
+that administrator's profile and is. A session with no signed-in user has
+nothing to compare and is allowed.
+`DISCOBOX_ALLOW_SEPARATE_ACCOUNT=1` is the override for someone who wants that
+account's own server. It runs before the configuration is read, so nothing is
+written into the other profile.
+
 A server that seeded **no harness** does not hand over at all. Seeding tolerates
 an image it cannot inspect, because the harnesses that did seed still run;
 seeding none of them leaves a project where every sandbox create refuses

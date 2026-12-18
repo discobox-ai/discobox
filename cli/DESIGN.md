@@ -1087,6 +1087,19 @@ legacy responses without semantic versions are left alone because they do not
 establish which process is older. An explicitly named local server binary has
 no declared version, so it disables this replacement check.
 
+Resolving a server to start is refused in an elevated Windows process that runs
+as another account than the signed-in user (`separateaccount.Check`, the
+server's "Startup and Readiness" in [`server/DESIGN.md`](../server/DESIGN.md)
+says why). The check is the first thing `App.resolveServer` does, so it covers
+`admin server`, `admin server migrate-database` and the autolaunch, and comes
+before anything is downloaded into the other account's profile. The autolaunch
+resolves only once a server has to be started, so it never refuses to use a
+server that is already answering, and the refusal comes before an older server
+is asked to stop. `lsp-exempt` resolves through `serverResolver.choose` and
+starts no server, so it is never refused. The server checks again, for one
+started by hand. A server the CLI executes inherits its environment, so
+`DISCOBOX_ALLOW_SEPARATE_ACCOUNT` reaches it.
+
 `endpoint.LaunchOptions.Command` is a func, not a path, and `EnsureRunning`
 calls it only when a server actually has to be started — under the launch lock,
 after the last probe, and before an older server it is replacing is asked to

@@ -14,6 +14,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/pkg/releasemanifest"
+	"github.com/discobox-ai/discobox/pkg/separateaccount"
 	"github.com/discobox-ai/discobox/pkg/serverstage"
 	"github.com/discobox-ai/discobox/pkg/version"
 )
@@ -449,8 +450,18 @@ func (r serverResolver) executableName() string {
 	return r.executable
 }
 
-// resolveServer is the App's own resolution, which is what both `discobox admin
-// server` and the autolaunch go through.
+// resolveServer is the App's own resolution, which is what `discobox admin
+// server`, `admin server migrate-database` and the autolaunch go through.
+//
+// It refuses first an elevated Windows process that runs as another account
+// than the signed-in user, whose profile holds another, empty state
+// (discobox-ai/discobox#1535): before a server is downloaded into that
+// profile, and, for the autolaunch, before an older server is asked to stop.
+// The autolaunch resolves only once a server has to be started, so it never
+// refuses to use a server that is already answering.
 func (a *App) resolveServer(ctx context.Context, onProgress func(serverstage.Progress)) (resolvedServer, error) {
+	if err := separateaccount.Check(); err != nil {
+		return resolvedServer{}, err
+	}
 	return a.serverResolver(onProgress).resolve(ctx)
 }
