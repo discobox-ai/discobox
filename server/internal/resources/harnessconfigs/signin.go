@@ -96,8 +96,9 @@ func (s *Service) signIn(ctx context.Context, projectID, configID string, input 
 		return nil, apperrors.NotFound(err, "harness config not found")
 	}
 	// A server from before sign-ins would let save-back replace one, or a
-	// secret edit rewrite where it renews, for good.
-	older, err := s.servers.MembersBelow(ctx, model.ServerLevelSignIns)
+	// secret edit rewrite where it renews, for good; one from before a
+	// sign-in won at its variable would deliver a box the binding it beats.
+	older, err := s.servers.MembersBelow(ctx, model.ServerLevelSignInsWin)
 	if err != nil {
 		return nil, err
 	}
