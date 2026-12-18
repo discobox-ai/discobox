@@ -44,16 +44,32 @@ The Server REST API contract is owned by the root module at
 `api/openapi/server.yaml`. Server handlers should implement that contract instead
 of deriving the contract from Go route registration.
 
-Server-owned resources and streams live under `/projects`, `/server`,
-`/peers`, `/oidc-issuers`, `/oidc-rules`, `/providers`, and `/ssh`. The control plane forwards
-`/projects/{projectId}/sandboxes/{sandboxId}/agent/…` into the sandbox agent.
-The sandbox's `http` and `git-*` paths carry those protocols. Pool agents call
-the control plane under `/pool-agent/{poolId}/`. The agents' own listeners keep
+Every API route is under `/api`
+([ADR 26-12-18-589](../docs/adr/26-12-18-589-every-server-api-route-is-under-one-api-prefix.md)),
+and `server.yaml` writes the prefix in each path. After the prefix, the path
+says who answers it
+([ADR 26-11-18-571](../docs/adr/26-11-18-571-a-server-routes-path-says-who-answers-it-and-nothing-is-under-api.md)):
+
+| Path | Answered by |
+| --- | --- |
+| `/api/projects`, `/api/server`, `/api/peers`, `/api/providers`, `/api/ssh`, `/api/whoami`, `/api/oidc-*` | the server |
+| `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/…` | the sandbox's agent, forwarded |
+| `…/sandboxes/{sandboxId}/http/{port}/…` and `git-*` | those protocols, forwarded |
+| `/api/rex/{projectId}/…` | the project's Rex endpoint |
+| `/api/pool-agent/{poolId}/…` | the pool agents' channel |
+
+The process's routes stay at the root: `/healthz`, `/docs`, `/openapi.yaml`,
+and `/shutdown`. A new route goes under `/api`. The agents' own listeners keep
 their existing wire paths.
 
-`legacyServerRoutes` rewrites an explicit set of legacy paths before
-authentication, authorization, and dispatch. Startup uses the same lookup
-when selecting the error format. Aliases stay out of the published contract.
+`apiRoutes` rewrites the old paths to their canonical ones before
+authentication, authorization, and dispatch. Two frozen tables list them:
+`rootServerPaths`, the API as it was served without the prefix, and
+`legacyServerPaths`, the paths from before 571. A path is rewritten once, and a
+path under `/api`, `/projects`, or `/rex` that is no route and no alias is
+`404` before authentication.
+Startup uses the same rewrite when selecting the error format. Aliases stay out
+of the published contract.
 
 Composition:
 
@@ -108,14 +124,14 @@ generated request/response DTOs.
 
 Current proxy routes:
 
-- `/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/{repository}.git...`
-  is exposed as `/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*`
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/{repository}.git...`
+  is exposed as `/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*`
   and forwards to the pool-agent git route
   `/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/git-repositories/{repository}.git...`.
   It serves the sandbox's own worktree repository, which the sandbox agent
   serves and the pool forwards to (ADR 0126 §4), so the lease for it also
   carries a sandbox-agent token of the same scope for the pool to forward.
-- `/projects/{projectId}/sandboxes/{sandboxId}/git-origins/{slug}.git...` serves
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/git-origins/{slug}.git...` serves
   the origin a client delivers a source into — a different repository from the
   worktree, on its own route rather than a synthesized repository id, because
   source slugs are client-supplied and any suffix convention could collide with
@@ -129,7 +145,7 @@ Current proxy routes:
     `POST …/{slug}.git/pin` is the one request there that is not git's own.
   - anything else — the pool-agent `git-origins` route, the bare repository a
     pool made for a sandbox created before pools cached Git.
-- `/projects/{projectId}/sandboxes/{sandboxId}/git-caches/{slug}.git...` forwards
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/git-caches/{slug}.git...` forwards
   to the pool-agent `git-cache-remotes` route: what the pool's cache remembers
   of a cache-delivered source's remote, fetch-only. It answers 404 for a source
   that is not cache-delivered, and no sandbox role route names it.
@@ -139,13 +155,13 @@ Current proxy routes:
   and sets its own: the key from the sandbox's record, and the caller's sandbox
   id when the principal is a sandbox, which the pool holds to what it sends and
   what its own sources hold (§7).
-- `/projects/{projectId}/sandboxes/{sandboxId}/http/{port}/{path...}` forwards
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/http/{port}/{path...}` forwards
   to the pool-agent route
   `/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/http/{port}/{path...}`.
   The pool agent owns reaching `{port}` inside the sandbox. Traffic to a port
   is an action: the server has the pool start a stopped sandbox before it
   forwards.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
   `.../harness-hooks`, `.../exec-events`, `.../reprovision`, `.../provision/logs` and `.../watch` forward their path suffix to the pool-agent sandbox
   route, which reaches the sandbox-agent exec API. The pool agent and sandbox
   agent own serving that API; the server owns project authorization, scope
@@ -156,7 +172,7 @@ Current proxy routes:
   [What a request is for](internal/resources/sandboxes/DESIGN.md#what-a-request-is-for).
   `wait=ready` on an exec create predates every action waiting, and is taken
   and not forwarded.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/tcp/attach?host=&port=`
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/tcp/attach?host=&port=`
   forwards the websocket upgrade to the sandbox-agent `/tcp/attach` endpoint,
   which dials `host:port` from inside the sandbox's network namespace and
   speaks `pkg/execstream/frame` over it (ADR 0024 §§3-4). It is that tunnel exposed
@@ -164,11 +180,11 @@ Current proxy routes:
   reaches the same endpoint in-process for `direct-tcpip` channels. Everything
   past the handshake is the tunnel's own framing, so the server validates the
   target, authorizes the project, and injects the lease, and owns nothing else.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/udp/attach?host=&port=` is
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/udp/attach?host=&port=` is
   the same handler for the sandbox-agent's datagram tunnel (ADR 0109): one
   datagram per frame, under `udp:connect`. SSH has no counterpart, so nothing
   in-process reaches it.
-- `/projects/{projectId}/sandboxes/{sandboxId}/agent/rex/api/control` and
+- `/api/projects/{projectId}/sandboxes/{sandboxId}/agent/rex/api/control` and
   `.../rex/api/data` forward the websocket upgrade to the box's Rex route
   (`registerSandboxRexRoutes`), a Rex client's connections onto the box's
   rex-server, which the sandbox agent reads
@@ -200,7 +216,7 @@ Current proxy routes:
 
 ### Pool Host Console
 
-`/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
+`/api/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
 proxies above but is not one of them: nothing is forwarded to a pool agent. The
 control plane terminates the websocket itself and carries `pkg/execstream/frame`
 between the client and what the provider runs on the pool host
@@ -262,7 +278,7 @@ what it already showed.
 
 ### Pool Snapshot Builds
 
-`/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/{logs,exec}` are
+`/api/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/{logs,exec}` are
 hand-wired beside the console, and unlike it forwarded to the pool agent,
 which alone holds a build's box on every runtime
 ([ADR 26-11-23-004](../docs/adr/26-11-23-004-a-snapshot-build-reports-its-progress-and-an-admin-reaches-it-through-its-pool.md)
@@ -284,7 +300,7 @@ which alone holds a build's box on every runtime
 
 ### Pool Proxy Audit Recordings
 
-`/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}/{artifact}`
+`/api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}/{artifact}`
 streams a body or upgraded stream the pool proxy recorded beside an audit row
 (ADR 0130 §5). It is hand-wired beside `list-http-audit` for the transfer
 routes' reason: the body is unbounded opaque bytes the generated scaffold would
@@ -297,7 +313,7 @@ body cleanly.
 
 ### Pool Host Logs
 
-`/projects/{projectId}/pools/{poolId}/logs` is hand-wired for the same
+`/api/projects/{projectId}/pools/{poolId}/logs` is hand-wired for the same
 reason as the console and shares its authorization story, but it is a plain
 streaming `GET`: the bytes travel one way, so there is no framing and no
 websocket. `?tail=` bounds it and `?follow=true` keeps it open, and each write
@@ -318,7 +334,7 @@ Two things are the handler's own:
 
 ### Sandbox Events
 
-`/projects/{projectId}/events` is the project's sandbox state changes as
+`/api/projects/{projectId}/events` is the project's sandbox state changes as
 server-sent events ([ADR 26-10-29-316](../docs/adr/26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)).
 It is documented in `server.yaml`, `stream-sandbox-events`, with the event data
 as `SandboxEventData`, and hand-wired (`sandbox_events.go`) because each event
@@ -336,7 +352,7 @@ resumes from its cursor.
 
 ### Pool Guest Image
 
-`POST /projects/{projectId}/pools/{poolId}/guest-image` is hand-wired beside
+`POST /api/projects/{projectId}/pools/{poolId}/guest-image` is hand-wired beside
 the console and the host log for the same reason: it goes through the provider
 driver rather than the pool agent, and it streams. It rebuilds the guest image
 the pool's backend boots, on that pool's own host (ADR 0062 §7); `?source=`
@@ -348,8 +364,8 @@ disconnecting closes the build.
 
 ### Discobox Export and Import
 
-`GET /projects/{projectId}/sandboxes/{sandboxId}/export` and
-`POST /projects/{projectId}/sandboxes/import` move a discobox between
+`GET /api/projects/{projectId}/sandboxes/{sandboxId}/export` and
+`POST /api/projects/{projectId}/sandboxes/import` move a discobox between
 servers (ADR 0123). They are hand-wired for the reason the git proxy is: each
 body is an opaque stream of unbounded length, which the contract cannot describe
 and the generated scaffold would buffer — and what is in it is a whole workspace.
@@ -402,7 +418,7 @@ terminals.
 
 ### A Project's Rex Endpoint
 
-`/rex/{projectId}` (`internal/rexproject`) is one Rex server to a Rex client,
+`/api/rex/{projectId}` (`internal/rexproject`) is one Rex server to a Rex client,
 whose sessions are the project's boxes: it answers what is about the project
 and routes the rest to each box's Rex route
 ([ADR 26-12-08-817](../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §9).
@@ -465,8 +481,8 @@ There is no exception for a pool. Its maker records the key its box made
 before its agent starts
 ([ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md)
 §4), so every pool-agent request carries the authenticated pool principal,
-such as `/pool-agent/{poolId}/status`; the actions a pool principal may reach
-under `/pool-agent/{poolId}/` are an allowlist in `internal/auth`.
+such as `/api/pool-agent/{poolId}/status`; the actions a pool principal may reach
+under `/api/pool-agent/{poolId}/` are an allowlist in `internal/auth`.
 
 Enrollment happens each time a pool's maker makes its box, at create and at
 repair (`poolruntime.ProvisionBox`), not at an agent start. The box keeps its identity
@@ -474,7 +490,7 @@ key on the pool's durable storage, so a remade box prints the same key and
 enrolls it again, and a restarted agent signs with it as before; the agent
 never makes one.
 Agent-observed sandbox state is reported at
-`/pool-agent/{poolId}/sandbox-states` under the same pool-principal rule; the
+`/api/pool-agent/{poolId}/sandbox-states` under the same pool-principal rule; the
 sandbox IDs are runtime evidence, not user authorization input.
 
 ## Delivering and Re-delivering Source (`discobox push`)
@@ -645,9 +661,9 @@ default user's), so that one must be stopped first.
 
 ### The Server's Own Peer ID
 
-`GET /server/peer` serves this server's peer ID, resolved when the iroh endpoint was
+`GET /api/server/peer` serves this server's peer ID, resolved when the iroh endpoint was
 configured (ADR 0098), and beside it `irohListener`: what the listener is doing
-right now (see Transport Logging and Reach). It is the same shape as `GET /ssh`
+right now (see Transport Logging and Reach). It is the same shape as `GET /api/ssh`
 — a server telling a client who it is, over the transport that client already
 has — and it exists because the alternative was grepping the startup log line.
 
@@ -673,10 +689,10 @@ the zero ID, which renders as a well-formed address that reaches nothing.
 The key is created once. Concurrent starts use the first committed row,
 so they share the same identity.
 
-Unlike `GET /ssh` it is **authenticated**. `/ssh` is public because
+Unlike `GET /api/ssh` it is **authenticated**. `/api/ssh` is public because
 `ssh-config` reads it before any credential exists; nothing needs a peer ID
 before authentication, and a public path is a decision to defend forever. It is
-listed in `authenticatedAllowedPaths` for the same reason `/peers` is: the
+listed in `authenticatedAllowedPaths` for the same reason `/api/peers` is: the
 resource is server-scoped, so no narrower authorizer applies.
 
 The startup log line remains the only way in for the case ADR 0052 §6
@@ -685,15 +701,15 @@ iroh endpoint it is trying to find.
 
 ### The Server's Name
 
-`GET /server` serves `name`: the `name` setting (`DISCOBOX_SERVER_NAME`),
+`GET /api/server` serves `name`: the `name` setting (`DISCOBOX_SERVER_NAME`),
 which defaults to this machine's hostname (ADR 0116 §2). It is what a client
 offers when it registers this server, and nothing else reads it — it need not
 be unique, and a client may register the server under a name of its own.
 
 It is a setting rather than something the API can change, so there is one
-place that decides it. It is not part of `GET /server/peer`, because a server that
+place that decides it. It is not part of `GET /api/server/peer`, because a server that
 does not listen for peers still has a name. Authenticated, and listed in
-`authenticatedAllowedPaths`, for `/server/peer`'s reason. An unnamed server — no
+`authenticatedAllowedPaths`, for `/api/server/peer`'s reason. An unnamed server — no
 setting and no readable hostname — omits the field, and a client names it after
 its address, as it does a server that predates the route.
 
@@ -716,7 +732,7 @@ to its sockets directly — a working deployment, and a completely different one
 from what its address implies. The watch polls every 15 seconds in the
 background, logs the first reading at startup and every change after it (lost
 its relay, back on one and after how long), and serves the latest reading on
-`GET /server/peer` as `irohListener` — so an operator who reaches the server by any
+`GET /api/server/peer` as `irohListener` — so an operator who reaches the server by any
 transport can ask about the one that is broken. It is a report and not a step;
 nothing waits on it.
 
@@ -797,7 +813,7 @@ flowchart TD
 
 The file is the operator's way back into a server whose API is what they are
 trying to reach, and is deliberately unreachable from that API. The table is
-the managed layer, served by `/peers` and `discobox admin peer`. Both are
+the managed layer, served by `/api/peers` and `discobox admin peer`. Both are
 read per connection, so enrolling takes effect on the next dial without a
 restart. They are read again per request, by `auth.IrohPeerAuthenticator`,
 so revoking also refuses an established connection's next request. What a
@@ -873,9 +889,9 @@ writes development image tags there — so the dev loop asks for it by name
 (`.wnb.yaml`, and the `run`/`debug` tasks) instead of the server guessing.
 
 The SSH control-plane ingress (ADR 0024) binds **no listener of its own**. It is
-served on the router, at `GET /ssh/connect`, so it is reachable wherever the API
+served on the router, at `GET /api/ssh/connect`, so it is reachable wherever the API
 is and there is no second endpoint to configure, publish, or firewall (ADR
-0057). `GET /ssh` serves the host key clients pin, kept sealed in the database
+0057). `GET /api/ssh` serves the host key clients pin, kept sealed in the database
 (ADR 26-12-01-961), and nothing else: there is no
 address to discover and no way to turn SSH off. See
 [`internal/sshd/DESIGN.md`](internal/sshd/DESIGN.md).
@@ -1131,7 +1147,7 @@ the CLI forwards.
 
 A pool's processes are profiled through the server instead
 ([ADR 26-11-24-418](../docs/adr/26-11-24-418-a-pool-serves-pprof-on-its-loopback-and-an-admin-fetches-it-through-its-agent.md)).
-`/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}?seconds=N` is
+`/api/projects/{projectId}/pools/{poolId}/pprof/{process}/{profile}?seconds=N` is
 hand-wired beside the pool's console and logs, and is a person's as they are.
 The pool service refuses it on a pool with `profiling` off. Otherwise it asks
 the pool's runtime, which mints a `pool:pprof` token, a scope nothing else
@@ -1262,7 +1278,7 @@ never moves a running sandbox, and they are what the pool lets the box fetch
 ## Observation vs Intent
 
 An observation never becomes intent. The pool agent reports what its containers
-are doing on its own channel (`/pool-agent/{poolId}/sandbox-states`), and the
+are doing on its own channel (`/api/pool-agent/{poolId}/sandbox-states`), and the
 control plane records it as observed state: no desired state, no generation, no
 operation. A generation versions the spec, and nothing the runtime saw changes
 what was asked for.
@@ -1292,7 +1308,7 @@ See ADR 0017 §§9–10.
 ## Resource Accounting
 
 Pool agents report what their pool and each sandbox on it consume, on their own
-channel (`/pool-agent/{poolId}/resources`, ADR 0071). It is a third observation
+channel (`/api/pool-agent/{poolId}/resources`, ADR 0071). It is a third observation
 channel alongside sandbox states and sandbox-agent status, and like both it is
 telemetry: no generation and no desired state. The pool agent sends it every
 thirty seconds.
@@ -1375,8 +1391,8 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/model` | Server-owned persistence models and migration model list. |
 | `internal/sandbox` | Go-level sandbox provider interfaces, provider manager, and shared provider contract types. |
 | `internal/sandboxexport` | What a `.dbox` is: the export manifest, and composing and splitting the archive around a pool agent's durable tree (ADR 0123). Server-owned, because the server is the only thing that reads or writes the format. |
-| `internal/sshd` | SSH control-plane ingress (ADR 0024, ADR 0057): the `GET /ssh/connect` route, session-channel↔exec mapping, direct-tcpip tunnel, host key and authorized-keys handling. |
-| `internal/rexproject` | A project's Rex endpoint (`/rex/{projectId}`, ADR 26-12-08-817 §9): the project's boxes as one Rex server's sessions, routed to each box's Rex route. |
+| `internal/sshd` | SSH control-plane ingress (ADR 0024, ADR 0057): the `GET /api/ssh/connect` route, session-channel↔exec mapping, direct-tcpip tunnel, host key and authorized-keys handling. |
+| `internal/rexproject` | A project's Rex endpoint (`/api/rex/{projectId}`, ADR 26-12-08-817 §9): the project's boxes as one Rex server's sessions, routed to each box's Rex route. |
 | `internal/sandboxagentclient` | Pool-agent target-URL builder and lease auth transport shared by the hand-wired HTTP proxies and `internal/sshd`. |
 | `providers` | Docker, VM, cloud, and pool-backed sandbox provider implementations. |
 

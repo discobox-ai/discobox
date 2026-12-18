@@ -117,7 +117,7 @@ func TestDoHarnessResetCallsReset(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -150,7 +150,7 @@ func TestCreateHarnessVariantUsesSelectedServersCreateAPI(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"new-id","extends":"parent-id","projectId":"work-project","slug":"work","name":"Work","runCommand":["codex"],"builtIn":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 	}))
 	defer httpServer.Close()
-	client, err := apiclientgen.NewClient(httpServer.URL)
+	client, err := newServerAPIClient(httpServer.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

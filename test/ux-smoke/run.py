@@ -108,7 +108,7 @@ def obj(*args):
 
 def api(path, method="GET", body=None):
     data = None if body is None else json.dumps(body).encode()
-    req = urllib.request.Request(URL + "/projects/default/" + path,
+    req = urllib.request.Request(URL + "/api/projects/default/" + path,
                                  data=data, method=method,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=15) as response:

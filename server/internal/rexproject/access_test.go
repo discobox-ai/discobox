@@ -332,7 +332,7 @@ func serveEndpoint(t *testing.T, boxes Boxes, access Access) (*Endpoint, string)
 	e.RegisterRoutes(router)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
-	return e, server.URL + "/rex/proj_a"
+	return e, server.URL + "/api/rex/proj_a"
 }
 
 // sessionOf is the project session ID of the listing's box labeled label.

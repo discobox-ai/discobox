@@ -40,7 +40,7 @@ type HostKeyStore interface {
 
 // hostKeyState is the row's value. SealedPrivateKey is the key as PKCS#8 PEM,
 // sealed by encryption.SSHHostKey, or unsealed on a server with no provider.
-// PublicKey is what GET /ssh serves, unsealed.
+// PublicKey is what GET /api/ssh serves, unsealed.
 type hostKeyState struct {
 	PublicKey        string `json:"publicKey"`
 	SealedPrivateKey []byte `json:"sealedPrivateKey"`
@@ -245,7 +245,7 @@ func generateHostKeyPEM() ([]byte, error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
-// authorizedKey is key in authorized_keys form, as GET /ssh serves it.
+// authorizedKey is key in authorized_keys form, as GET /api/ssh serves it.
 func authorizedKey(key ssh.PublicKey) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
 }

@@ -34,15 +34,15 @@ func TestARexEndpointIsItsProjectsMembersAlone(t *testing.T) {
 		want     int
 		wantPath string
 	}{
-		{"a member's control", member, "/rex/proj-1/api/control", http.StatusNoContent, "/rex/proj-1/api/control"},
-		{"a member's data", member, "/rex/proj-1/api/data", http.StatusNoContent, "/rex/proj-1/api/data"},
-		{"a member's default project", member, "/rex/default/api/control", http.StatusNoContent, "/rex/proj-1/api/control"},
-		{"another project's control", member, "/rex/proj-2/api/control", http.StatusForbidden, ""},
-		{"the operator, no member", operator, "/rex/proj-1/api/control", http.StatusNoContent, "/rex/proj-1/api/control"},
-		{"an outsider's control", outsider, "/rex/proj-1/api/control", http.StatusNotFound, ""},
-		{"an outsider's data", outsider, "/rex/proj-1/api/data", http.StatusNotFound, ""},
-		{"a discobox of the project", roleLead, "/rex/proj-1/api/control", http.StatusForbidden, ""},
-		{"a discobox's default project", roleLead, "/rex/default/api/data", http.StatusForbidden, ""},
+		{"a member's control", member, "/api/rex/proj-1/api/control", http.StatusNoContent, "/api/rex/proj-1/api/control"},
+		{"a member's data", member, "/api/rex/proj-1/api/data", http.StatusNoContent, "/api/rex/proj-1/api/data"},
+		{"a member's default project", member, "/api/rex/default/api/control", http.StatusNoContent, "/api/rex/proj-1/api/control"},
+		{"another project's control", member, "/api/rex/proj-2/api/control", http.StatusForbidden, ""},
+		{"the operator, no member", operator, "/api/rex/proj-1/api/control", http.StatusNoContent, "/api/rex/proj-1/api/control"},
+		{"an outsider's control", outsider, "/api/rex/proj-1/api/control", http.StatusNotFound, ""},
+		{"an outsider's data", outsider, "/api/rex/proj-1/api/data", http.StatusNotFound, ""},
+		{"a discobox of the project", roleLead, "/api/rex/proj-1/api/control", http.StatusForbidden, ""},
+		{"a discobox's default project", roleLead, "/api/rex/default/api/data", http.StatusForbidden, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var seen string

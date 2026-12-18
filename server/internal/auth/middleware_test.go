@@ -30,7 +30,7 @@ func TestAuthorizationAllowsFirstAuthorizerThatMatches(t *testing.T) {
 	}))
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects/project-1", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects/project-1", nil))
 
 	if recorder.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
@@ -51,7 +51,7 @@ func TestAuthorizationTriesNextAuthorizerWhenOneDoesNotApply(t *testing.T) {
 	}))
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects/project-1", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects/project-1", nil))
 
 	if recorder.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusNoContent)
@@ -72,7 +72,7 @@ func TestAuthorizationStopsOnAuthorizerError(t *testing.T) {
 	}))
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects/project-1", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects/project-1", nil))
 
 	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusForbidden)
@@ -85,10 +85,10 @@ func TestAuthorizationStopsOnAuthorizerError(t *testing.T) {
 func TestAuthenticatedAuthorizerAllowsOnlyExplicitPaths(t *testing.T) {
 	principal := Principal{Type: PrincipalTypeUser, UserID: "user-1"}
 	for _, path := range []string{
-		"/harness-definitions",
-		"/harness-definitions/example",
-		"/projects",
-		"/providers/catalog",
+		"/api/harness-definitions",
+		"/api/harness-definitions/example",
+		"/api/projects",
+		"/api/providers/catalog",
 		"/shutdown",
 	} {
 		t.Run(path, func(t *testing.T) {
@@ -108,12 +108,12 @@ func TestAuthenticatedAuthorizerAllowsOnlyExplicitPaths(t *testing.T) {
 func TestAuthenticatedAuthorizerDoesNotAuthorizeUnlistedPaths(t *testing.T) {
 	principal := Principal{Type: PrincipalTypeUser, UserID: "user-1"}
 	for _, path := range []string{
-		"/projects/project-1",
-		"/projects/project-1/sandboxes",
-		"/pool-agent/pool-1/status",
+		"/api/projects/project-1",
+		"/api/projects/project-1/sandboxes",
+		"/api/pool-agent/pool-1/status",
 		"/api/workers/worker-1/status",
-		"/providers",
-		"/providers/catalog/provider-1",
+		"/api/providers",
+		"/api/providers/catalog/provider-1",
 		"/unknown",
 	} {
 		t.Run(path, func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestAuthenticatedAuthorizerDoesNotAuthorizeUnlistedPaths(t *testing.T) {
 }
 
 func TestDefaultUserAuthenticatorGrantsAllScopes(t *testing.T) {
-	principal, ok, err := (DefaultUserAuthenticator{UserID: "user-1"}).Authenticate(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects", nil))
+	principal, ok, err := (DefaultUserAuthenticator{UserID: "user-1"}).Authenticate(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects", nil))
 	if err != nil {
 		t.Fatalf("authenticate: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestSSHConnectAuthorizerAdmitsOnlyTheCLIsUser(t *testing.T) {
 			}
 		})
 	}
-	other := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/projects", nil)
+	other := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects", nil)
 	if ok, err := (SSHConnectAuthorizer{}).Authorize(other); ok || err != nil {
 		t.Fatalf("Authorize(/projects) = %v, %v; want it not to apply", ok, err)
 	}
@@ -178,9 +178,9 @@ func TestAuthorizationResolvesOnlyAnEntireDefaultProjectSegment(t *testing.T) {
 		path, rewritten string
 		status          int
 	}{
-		{"/projects/default/sandboxes/s/agent/execs/a%2Fb?cursor=%2f", "/projects/p/sandboxes/s/agent/execs/a%2Fb?cursor=%2f", http.StatusNoContent},
-		{"/projects/%64efault/events", "/projects/p/events", http.StatusNoContent},
-		{"/projects/default%2Fextra/events", "", http.StatusForbidden},
+		{"/api/projects/default/sandboxes/s/agent/execs/a%2Fb?cursor=%2f", "/api/projects/p/sandboxes/s/agent/execs/a%2Fb?cursor=%2f", http.StatusNoContent},
+		{"/api/projects/%64efault/events", "/api/projects/p/events", http.StatusNoContent},
+		{"/api/projects/default%2Fextra/events", "", http.StatusForbidden},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			calls := 0

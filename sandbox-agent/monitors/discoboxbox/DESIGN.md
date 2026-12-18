@@ -12,7 +12,7 @@ lists the secret requests this box may read.
 ```mermaid
 flowchart LR
   Run["one run, for its interval"] -->|"GET /api/projects/P/events, Last-Event-ID"| Gate["pool gate (DISCOBOX_API_URL)"]
-  Run -->|"then GET /projects/P/secret-requests"| Gate
+  Run -->|"then GET /api/projects/P/secret-requests"| Gate
   Gate --> Server["discobox API, as this box"]
   Run <-->|"cursor, every box's last state"| State[("discobox-box.json")]
   Run -->|"box.* events"| Runner["runner's queue"]

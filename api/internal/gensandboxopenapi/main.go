@@ -52,7 +52,7 @@ func run() error {
 			nextPathItem[method] = nextOperation
 		}
 		if len(nextPathItem) > 0 {
-			const prefix = "/projects/{projectId}/sandboxes/{sandboxId}/"
+			const prefix = "/api/projects/{projectId}/sandboxes/{sandboxId}/"
 			suffix, ok := strings.CutPrefix(path, prefix)
 			if !ok {
 				return fmt.Errorf("%s: marked sandbox agent path %s must start with %s", sourcePath, path, prefix)
@@ -65,7 +65,7 @@ func run() error {
 					return fmt.Errorf("%s: forwarded sandbox agent path %s must include /agent/", sourcePath, path)
 				}
 			}
-			outPaths["/api"+prefix+suffix] = nextPathItem
+			outPaths[prefix+suffix] = nextPathItem
 		}
 	}
 	if len(outPaths) == 0 {

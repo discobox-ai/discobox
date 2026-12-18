@@ -260,9 +260,9 @@ func TestEveryProjectRouteIsClassifiedForPeople(t *testing.T) {
 	}
 	checked := 0
 	for _, r := range routes {
-		prefix, rex := "/projects/{projectId}", false
-		if strings.HasPrefix(r.path, "/rex/{projectId}") {
-			prefix, rex = "/rex/{projectId}", true
+		prefix, rex := "/api/projects/{projectId}", false
+		if strings.HasPrefix(r.path, "/api/rex/{projectId}") {
+			prefix, rex = "/api/rex/{projectId}", true
 		} else if !strings.HasPrefix(r.path, prefix) {
 			continue
 		}

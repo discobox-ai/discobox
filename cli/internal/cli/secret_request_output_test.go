@@ -91,7 +91,7 @@ func TestTheConsoleAnswersEachPartInOneCall(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"sreq_1","projectId":"project-1","requestedBy":"agent","status":"approved","createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:00Z"}`))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestTheConsoleSubmitsAnAdditionWithoutExpiry(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"sreq_1","projectId":"project-1","requestedBy":"agent","status":"approved","createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:00Z"}`))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

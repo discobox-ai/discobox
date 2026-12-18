@@ -62,7 +62,7 @@ func TestEngineSentinelCallsTheDriversServiceThroughThePoolsProxy(t *testing.T) 
 
 	var resolves []resolveDriverKeyBody
 	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/pool-agent/"+testPoolID+"/resolve-driver-key" || r.Header.Get("Authorization") != "Bearer tok" {
+		if r.URL.Path != "/api/pool-agent/"+testPoolID+"/resolve-driver-key" || r.Header.Get("Authorization") != "Bearer tok" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

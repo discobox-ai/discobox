@@ -263,7 +263,7 @@ func bearerToken(authorization string) string {
 }
 
 // poolRuntimeActions allowlists the actions a pool agent may reach under
-// /pool-agent/{poolId}/. It is an allowlist rather than a pattern on purpose:
+// /api/pool-agent/{poolId}/. It is an allowlist rather than a pattern on purpose:
 // a route that is not named here is not authenticated as a pool route at all,
 // so a new or misspelled one fails closed instead of inheriting pool access.
 //
@@ -319,6 +319,9 @@ var poolRuntimeActions = map[string]int{
 	"assets": 3,
 }
 
+// poolRuntimePrefix leads the pool agents' channel to the control plane.
+const poolRuntimePrefix = "/api/pool-agent/"
+
 func isPoolRuntimePath(path string) bool {
 	_, ok := poolRuntimeAction(path)
 	return ok
@@ -326,10 +329,10 @@ func isPoolRuntimePath(path string) bool {
 
 // poolRuntimeAction returns the allowlisted action a pool runtime path names.
 func poolRuntimeAction(path string) (string, bool) {
-	if !strings.HasPrefix(path, "/pool-agent/") {
+	if !strings.HasPrefix(path, poolRuntimePrefix) {
 		return "", false
 	}
-	segments := strings.Split(strings.Trim(path, "/"), "/")
+	segments := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api"), "/"), "/")
 	if len(segments) < 3 {
 		return "", false
 	}
@@ -350,7 +353,7 @@ func poolIDFromRuntimePath(path string) (string, error) {
 	if _, ok := poolRuntimeAction(path); !ok {
 		return "", errors.New("pool runtime path is invalid")
 	}
-	segments := strings.Split(strings.Trim(path, "/"), "/")
+	segments := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api"), "/"), "/")
 	poolID, err := url.PathUnescape(segments[1])
 	if err != nil {
 		return "", err

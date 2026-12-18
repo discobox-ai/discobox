@@ -35,14 +35,14 @@ func (c *codeRecorder) Unwrap() http.ResponseWriter {
 
 // handleApproveAPIAccessRequestRequest handles approve-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests/{requestId}/approve
+// POST /api/projects/{projectId}/api-access-requests/{requestId}/approve
 func (s *Server) handleApproveAPIAccessRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/api-access-requests/{requestId}/approve"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/api-access-requests/{requestId}/approve"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -180,14 +180,14 @@ func (s *Server) handleApproveAPIAccessRequestRequest(args [2]string, argsEscape
 
 // handleApproveAdoptionRequestRequest handles approve-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests/{requestId}/approve
+// POST /api/projects/{projectId}/adoption-requests/{requestId}/approve
 func (s *Server) handleApproveAdoptionRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/adoption-requests/{requestId}/approve"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/adoption-requests/{requestId}/approve"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -327,14 +327,14 @@ func (s *Server) handleApproveAdoptionRequestRequest(args [2]string, argsEscaped
 //
 // Approve a secret request.
 //
-// POST /projects/{projectId}/secret-requests/{requestId}/approve
+// POST /api/projects/{projectId}/secret-requests/{requestId}/approve
 func (s *Server) handleApproveSecretRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-secret-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-requests/{requestId}/approve"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-requests/{requestId}/approve"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -489,14 +489,14 @@ func (s *Server) handleApproveSecretRequestRequest(args [2]string, argsEscaped b
 //
 // Approve a host trust request.
 //
-// POST /projects/{projectId}/trust-requests/{requestId}/approve
+// POST /api/projects/{projectId}/trust-requests/{requestId}/approve
 func (s *Server) handleApproveTrustRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("approve-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/trust-requests/{requestId}/approve"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/trust-requests/{requestId}/approve"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -651,14 +651,14 @@ func (s *Server) handleApproveTrustRequestRequest(args [2]string, argsEscaped bo
 //
 // Assign a harness config's bound secrets to a running sandbox and return their sentinel env.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets
 func (s *Server) handleAssignSandboxHarnessSecretsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("assign-sandbox-harness-secrets"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -815,14 +815,14 @@ func (s *Server) handleAssignSandboxHarnessSecretsRequest(args [2]string, argsEs
 // frames write to exec stdin, output frames stream process output, and close-input frames close
 // stdin without detaching output.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 func (s *Server) handleAttachSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("attach-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -974,14 +974,14 @@ func (s *Server) handleAttachSandboxExecRequest(args [3]string, argsEscaped bool
 // produced before an attach exists is lost. The exit status is not encoded in the response: read it
 // from the exec record, which is authoritative.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach
 func (s *Server) handleAttachSandboxExecOnceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("attach-sandbox-exec-once"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/attach"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -1141,14 +1141,14 @@ func (s *Server) handleAttachSandboxExecOnceRequest(args [3]string, argsEscaped 
 // Check that an explicit start is still current, immediately before execution under the pool's power
 // lock.
 //
-// GET /pool-agent/{poolId}/sandbox-start-authorization
+// GET /api/pool-agent/{poolId}/sandbox-start-authorization
 func (s *Server) handleAuthorizePoolSandboxStartRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("authorize-pool-sandbox-start"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-start-authorization"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-start-authorization"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -1296,14 +1296,14 @@ func (s *Server) handleAuthorizePoolSandboxStartRequest(args [1]string, argsEsca
 // instance is checked like any other. A failed check is answered 200 with its outcome; an error
 // response means the check could not be run.
 //
-// POST /projects/{projectId}/providers/{providerId}/check
+// POST /api/projects/{projectId}/providers/{providerId}/check
 func (s *Server) handleCheckSandboxProviderInstanceRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("check-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/providers/{providerId}/check"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/providers/{providerId}/check"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -1443,14 +1443,14 @@ func (s *Server) handleCheckSandboxProviderInstanceRequest(args [2]string, argsE
 //
 // Stop every sandbox on a pool and empty its caches.
 //
-// POST /projects/{projectId}/pools/{poolId}/clear-cache
+// POST /api/projects/{projectId}/pools/{poolId}/clear-cache
 func (s *Server) handleClearPoolCacheRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("clear-pool-cache"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}/clear-cache"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}/clear-cache"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -1590,14 +1590,14 @@ func (s *Server) handleClearPoolCacheRequest(args [2]string, argsEscaped bool, w
 //
 // Record a successful suspend once, before releasing the pool's power lock.
 //
-// POST /pool-agent/{poolId}/sandbox-suspend-completion
+// POST /api/pool-agent/{poolId}/sandbox-suspend-completion
 func (s *Server) handleCompletePoolSandboxSuspendRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("complete-pool-sandbox-suspend"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-suspend-completion"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-suspend-completion"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -1747,14 +1747,14 @@ func (s *Server) handleCompletePoolSandboxSuspendRequest(args [1]string, argsEsc
 // naming the commit it pushed. The sandbox leaves the awaiting_source phase and starts. Only valid
 // while the sandbox is awaiting its source.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push
 func (s *Server) handleCompleteSandboxSourcePushRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("complete-sandbox-source-push"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/complete-source-push"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -1911,14 +1911,14 @@ func (s *Server) handleCompleteSandboxSourcePushRequest(args [2]string, argsEsca
 //
 //	404 for a source that does not exist, 409 for a destination that does unless replace is set.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy
 func (s *Server) handleCopySandboxFileRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("copy-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/copy"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2071,14 +2071,14 @@ func (s *Server) handleCopySandboxFileRequest(args [2]string, argsEscaped bool, 
 
 // handleCreateAPIAccessRequestRequest handles create-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests
+// POST /api/projects/{projectId}/api-access-requests
 func (s *Server) handleCreateAPIAccessRequestRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/api-access-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/api-access-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2227,14 +2227,14 @@ func (s *Server) handleCreateAPIAccessRequestRequest(args [1]string, argsEscaped
 
 // handleCreateAdoptionRequestRequest handles create-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests
+// POST /api/projects/{projectId}/adoption-requests
 func (s *Server) handleCreateAdoptionRequestRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/adoption-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/adoption-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2385,14 +2385,14 @@ func (s *Server) handleCreateAdoptionRequestRequest(args [1]string, argsEscaped 
 //
 // Create a harness config.
 //
-// POST /projects/{projectId}/harness-configs
+// POST /api/projects/{projectId}/harness-configs
 func (s *Server) handleCreateHarnessConfigRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-harness-config"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2543,14 +2543,14 @@ func (s *Server) handleCreateHarnessConfigRequest(args [1]string, argsEscaped bo
 //
 // Create an OIDCIssuer.
 //
-// POST /oidc-issuers
+// POST /api/oidc-issuers
 func (s *Server) handleCreateOidcIssuerRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-oidc-issuer"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/oidc-issuers"),
+		semconv.HTTPRouteKey.String("/api/oidc-issuers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2686,14 +2686,14 @@ func (s *Server) handleCreateOidcIssuerRequest(args [0]string, argsEscaped bool,
 //
 // Create an OIDCRule.
 //
-// POST /oidc-rules
+// POST /api/oidc-rules
 func (s *Server) handleCreateOidcRuleRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-oidc-rule"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/oidc-rules"),
+		semconv.HTTPRouteKey.String("/api/oidc-rules"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2829,14 +2829,14 @@ func (s *Server) handleCreateOidcRuleRequest(args [0]string, argsEscaped bool, w
 //
 // Enroll a peer.
 //
-// POST /peers
+// POST /api/peers
 func (s *Server) handleCreatePeerRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-peer"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/peers"),
+		semconv.HTTPRouteKey.String("/api/peers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -2972,14 +2972,14 @@ func (s *Server) handleCreatePeerRequest(args [0]string, argsEscaped bool, w htt
 //
 // Create a pool.
 //
-// POST /projects/{projectId}/pools
+// POST /api/projects/{projectId}/pools
 func (s *Server) handleCreatePoolRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-pool"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -3130,14 +3130,14 @@ func (s *Server) handleCreatePoolRequest(args [1]string, argsEscaped bool, w htt
 //
 // Create a project.
 //
-// POST /projects
+// POST /api/projects
 func (s *Server) handleCreateProjectRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-project"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects"),
+		semconv.HTTPRouteKey.String("/api/projects"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -3273,14 +3273,14 @@ func (s *Server) handleCreateProjectRequest(args [0]string, argsEscaped bool, w 
 //
 // Add a skills repository to the end of the project's list.
 //
-// POST /projects/{projectId}/skills-sources
+// POST /api/projects/{projectId}/skills-sources
 func (s *Server) handleCreateProjectSkillsSourceRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-project-skills-source"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/skills-sources"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/skills-sources"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -3431,14 +3431,14 @@ func (s *Server) handleCreateProjectSkillsSourceRequest(args [1]string, argsEsca
 //
 // Enroll a project-scoped SSH key.
 //
-// POST /projects/{projectId}/ssh-keys
+// POST /api/projects/{projectId}/ssh-keys
 func (s *Server) handleCreateSSHKeyRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-ssh-key"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/ssh-keys"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/ssh-keys"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -3589,14 +3589,14 @@ func (s *Server) handleCreateSSHKeyRequest(args [1]string, argsEscaped bool, w h
 //
 // Create a sandbox.
 //
-// POST /projects/{projectId}/sandboxes
+// POST /api/projects/{projectId}/sandboxes
 func (s *Server) handleCreateSandboxRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -3747,14 +3747,14 @@ func (s *Server) handleCreateSandboxRequest(args [1]string, argsEscaped bool, w 
 //
 // Record an agent's credential request.
 //
-// POST /pool-agent/{poolId}/sandbox-credential-requests
+// POST /api/pool-agent/{poolId}/sandbox-credential-requests
 func (s *Server) handleCreateSandboxCredentialRequestRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-credential-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-credential-requests"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-credential-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -3905,14 +3905,14 @@ func (s *Server) handleCreateSandboxCredentialRequestRequest(args [1]string, arg
 //
 // Create an exec runtime in a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 func (s *Server) handleCreateSandboxExecRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -4071,14 +4071,14 @@ func (s *Server) handleCreateSandboxExecRequest(args [2]string, argsEscaped bool
 //
 // Create a sandbox provider instance.
 //
-// POST /projects/{projectId}/providers
+// POST /api/projects/{projectId}/providers
 func (s *Server) handleCreateSandboxProviderInstanceRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/providers"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/providers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -4229,14 +4229,14 @@ func (s *Server) handleCreateSandboxProviderInstanceRequest(args [1]string, args
 //
 // Grant use of a secret to a led discobox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (s *Server) handleCreateSandboxSecretBindingRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -4391,14 +4391,14 @@ func (s *Server) handleCreateSandboxSecretBindingRequest(args [2]string, argsEsc
 //
 // Record an agent's host trust request.
 //
-// POST /pool-agent/{poolId}/sandbox-trust-requests
+// POST /api/pool-agent/{poolId}/sandbox-trust-requests
 func (s *Server) handleCreateSandboxTrustRequestRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-sandbox-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-trust-requests"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-trust-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -4549,14 +4549,14 @@ func (s *Server) handleCreateSandboxTrustRequestRequest(args [1]string, argsEsca
 //
 // Create a secret.
 //
-// POST /projects/{projectId}/secrets
+// POST /api/projects/{projectId}/secrets
 func (s *Server) handleCreateSecretRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secrets"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secrets"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -4707,14 +4707,14 @@ func (s *Server) handleCreateSecretRequest(args [1]string, argsEscaped bool, w h
 //
 // Bind a secret to a project, harness config or discobox.
 //
-// POST /projects/{projectId}/secret-bindings
+// POST /api/projects/{projectId}/secret-bindings
 func (s *Server) handleCreateSecretBindingRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("create-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-bindings"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-bindings"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -4865,14 +4865,14 @@ func (s *Server) handleCreateSecretBindingRequest(args [1]string, argsEscaped bo
 //
 // Delete a harness config.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (s *Server) handleDeleteHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-harness-config"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5012,14 +5012,14 @@ func (s *Server) handleDeleteHarnessConfigRequest(args [2]string, argsEscaped bo
 //
 // Remove an OIDCIssuer.
 //
-// DELETE /oidc-issuers/{issuerId}
+// DELETE /api/oidc-issuers/{issuerId}
 func (s *Server) handleDeleteOidcIssuerRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-oidc-issuer"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/oidc-issuers/{issuerId}"),
+		semconv.HTTPRouteKey.String("/api/oidc-issuers/{issuerId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5155,14 +5155,14 @@ func (s *Server) handleDeleteOidcIssuerRequest(args [1]string, argsEscaped bool,
 //
 // Remove an OIDCRule.
 //
-// DELETE /oidc-rules/{ruleId}
+// DELETE /api/oidc-rules/{ruleId}
 func (s *Server) handleDeleteOidcRuleRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-oidc-rule"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/oidc-rules/{ruleId}"),
+		semconv.HTTPRouteKey.String("/api/oidc-rules/{ruleId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5298,14 +5298,14 @@ func (s *Server) handleDeleteOidcRuleRequest(args [1]string, argsEscaped bool, w
 //
 // Revoke an enrolled peer.
 //
-// DELETE /peers/{peerId}
+// DELETE /api/peers/{peerId}
 func (s *Server) handleDeletePeerRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-peer"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/peers/{peerId}"),
+		semconv.HTTPRouteKey.String("/api/peers/{peerId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5441,14 +5441,14 @@ func (s *Server) handleDeletePeerRequest(args [1]string, argsEscaped bool, w htt
 //
 // Delete a pool.
 //
-// DELETE /projects/{projectId}/pools/{poolId}
+// DELETE /api/projects/{projectId}/pools/{poolId}
 func (s *Server) handleDeletePoolRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-pool"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5588,14 +5588,14 @@ func (s *Server) handleDeletePoolRequest(args [2]string, argsEscaped bool, w htt
 //
 // Delete a project.
 //
-// DELETE /projects/{projectId}
+// DELETE /api/projects/{projectId}
 func (s *Server) handleDeleteProjectRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-project"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5731,14 +5731,14 @@ func (s *Server) handleDeleteProjectRequest(args [1]string, argsEscaped bool, w 
 //
 // Remove a gateway.
 //
-// DELETE /projects/{projectId}/gateways/{gatewayName}
+// DELETE /api/projects/{projectId}/gateways/{gatewayName}
 func (s *Server) handleDeleteProjectGatewayRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-project-gateway"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/gateways/{gatewayName}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/gateways/{gatewayName}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -5878,14 +5878,14 @@ func (s *Server) handleDeleteProjectGatewayRequest(args [2]string, argsEscaped b
 //
 // Remove a skills repository from the project's list.
 //
-// DELETE /projects/{projectId}/skills-sources/{skillsSourceId}
+// DELETE /api/projects/{projectId}/skills-sources/{skillsSourceId}
 func (s *Server) handleDeleteProjectSkillsSourceRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-project-skills-source"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/skills-sources/{skillsSourceId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/skills-sources/{skillsSourceId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6025,14 +6025,14 @@ func (s *Server) handleDeleteProjectSkillsSourceRequest(args [2]string, argsEsca
 //
 // Revoke an SSH key.
 //
-// DELETE /projects/{projectId}/ssh-keys/{sshKeyId}
+// DELETE /api/projects/{projectId}/ssh-keys/{sshKeyId}
 func (s *Server) handleDeleteSSHKeyRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-ssh-key"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/ssh-keys/{sshKeyId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/ssh-keys/{sshKeyId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6174,14 +6174,14 @@ func (s *Server) handleDeleteSSHKeyRequest(args [2]string, argsEscaped bool, w h
 // can be restored with unarchive until its project's archive retention runs out, after which it is
 // purged automatically. To destroy a sandbox and its data now, use purge.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 func (s *Server) handleDeleteSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6321,14 +6321,14 @@ func (s *Server) handleDeleteSandboxRequest(args [2]string, argsEscaped bool, w 
 //
 // Destroy an exec runtime in a sandbox.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 func (s *Server) handleDeleteSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6472,14 +6472,14 @@ func (s *Server) handleDeleteSandboxExecRequest(args [3]string, argsEscaped bool
 //
 // Revoke a sandbox's trust of a host.
 //
-// DELETE /projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
+// DELETE /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}
 func (s *Server) handleDeleteSandboxHostTrustRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox-host-trust"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6623,14 +6623,14 @@ func (s *Server) handleDeleteSandboxHostTrustRequest(args [3]string, argsEscaped
 //
 // Delete a sandbox provider instance.
 //
-// DELETE /projects/{projectId}/providers/{providerId}
+// DELETE /api/projects/{projectId}/providers/{providerId}
 func (s *Server) handleDeleteSandboxProviderInstanceRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/providers/{providerId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/providers/{providerId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6770,14 +6770,14 @@ func (s *Server) handleDeleteSandboxProviderInstanceRequest(args [2]string, args
 //
 // Delete a secret.
 //
-// DELETE /projects/{projectId}/secrets/{secretId}
+// DELETE /api/projects/{projectId}/secrets/{secretId}
 func (s *Server) handleDeleteSecretRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-secret"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secrets/{secretId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secrets/{secretId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -6917,14 +6917,14 @@ func (s *Server) handleDeleteSecretRequest(args [2]string, argsEscaped bool, w h
 //
 // Remove a secret binding and every binding handed on under it.
 //
-// DELETE /projects/{projectId}/secret-bindings/{bindingId}
+// DELETE /api/projects/{projectId}/secret-bindings/{bindingId}
 func (s *Server) handleDeleteSecretBindingRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("delete-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-bindings/{bindingId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-bindings/{bindingId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -7062,14 +7062,14 @@ func (s *Server) handleDeleteSecretBindingRequest(args [2]string, argsEscaped bo
 
 // handleDenyAPIAccessRequestRequest handles deny-api-access-request operation.
 //
-// POST /projects/{projectId}/api-access-requests/{requestId}/deny
+// POST /api/projects/{projectId}/api-access-requests/{requestId}/deny
 func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/api-access-requests/{requestId}/deny"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/api-access-requests/{requestId}/deny"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -7222,14 +7222,14 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 
 // handleDenyAdoptionRequestRequest handles deny-adoption-request operation.
 //
-// POST /projects/{projectId}/adoption-requests/{requestId}/deny
+// POST /api/projects/{projectId}/adoption-requests/{requestId}/deny
 func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/adoption-requests/{requestId}/deny"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/adoption-requests/{requestId}/deny"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -7384,14 +7384,14 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 //
 // Deny a secret request.
 //
-// POST /projects/{projectId}/secret-requests/{requestId}/deny
+// POST /api/projects/{projectId}/secret-requests/{requestId}/deny
 func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-secret-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-requests/{requestId}/deny"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-requests/{requestId}/deny"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -7546,14 +7546,14 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 //
 // Deny a host trust request.
 //
-// POST /projects/{projectId}/trust-requests/{requestId}/deny
+// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/trust-requests/{requestId}/deny"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/trust-requests/{requestId}/deny"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -7708,14 +7708,14 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 //
 // Discard sandbox harness config changes.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
 func (s *Server) handleDiscardSandboxHarnessConfigChangesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("discard-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -7870,14 +7870,14 @@ func (s *Server) handleDiscardSandboxHarnessConfigChangesRequest(args [2]string,
 //
 // Dismiss a refresh request without writing a value.
 //
-// POST /projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
+// POST /api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss
 func (s *Server) handleDismissSecretRefreshRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("dismiss-secret-refresh-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-refresh-requests/{requestId}/dismiss"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8020,14 +8020,14 @@ func (s *Server) handleDismissSecretRefreshRequestRequest(args [2]string, argsEs
 // symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
 // linked tree.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("export-sandbox-files"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8175,14 +8175,14 @@ func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped boo
 //
 // Force a pending, scheduled, or backoff job to run immediately.
 //
-// POST /projects/{projectId}/jobs/{jobId}/force
+// POST /api/projects/{projectId}/jobs/{jobId}/force
 func (s *Server) handleForceJobRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("force-job"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/jobs/{jobId}/force"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/jobs/{jobId}/force"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8320,14 +8320,14 @@ func (s *Server) handleForceJobRequest(args [2]string, argsEscaped bool, w http.
 
 // handleGetAPIAccessRequestRequest handles get-api-access-request operation.
 //
-// GET /projects/{projectId}/api-access-requests/{requestId}
+// GET /api/projects/{projectId}/api-access-requests/{requestId}
 func (s *Server) handleGetAPIAccessRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/api-access-requests/{requestId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/api-access-requests/{requestId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8465,14 +8465,14 @@ func (s *Server) handleGetAPIAccessRequestRequest(args [2]string, argsEscaped bo
 
 // handleGetAdoptionRequestRequest handles get-adoption-request operation.
 //
-// GET /projects/{projectId}/adoption-requests/{requestId}
+// GET /api/projects/{projectId}/adoption-requests/{requestId}
 func (s *Server) handleGetAdoptionRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/adoption-requests/{requestId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/adoption-requests/{requestId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8614,14 +8614,14 @@ func (s *Server) handleGetAdoptionRequestRequest(args [2]string, argsEscaped boo
 // because an audit record ID is only unique within it. The bodies and any upgraded stream are read
 // separately, through the recording route beside this one.
 //
-// GET /projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
+// GET /api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}
 func (s *Server) handleGetHTTPAuditRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-http-audit"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}/audit/http/{exchangeId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8769,14 +8769,14 @@ func (s *Server) handleGetHTTPAuditRequest(args [3]string, argsEscaped bool, w h
 //
 // Get a harness config.
 //
-// GET /projects/{projectId}/harness-configs/{harnessConfigId}
+// GET /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (s *Server) handleGetHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-harness-config"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -8916,14 +8916,14 @@ func (s *Server) handleGetHarnessConfigRequest(args [2]string, argsEscaped bool,
 //
 // Get a job.
 //
-// GET /projects/{projectId}/jobs/{jobId}
+// GET /api/projects/{projectId}/jobs/{jobId}
 func (s *Server) handleGetJobRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-job"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/jobs/{jobId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/jobs/{jobId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9063,14 +9063,14 @@ func (s *Server) handleGetJobRequest(args [2]string, argsEscaped bool, w http.Re
 //
 // Get a pool.
 //
-// GET /projects/{projectId}/pools/{poolId}
+// GET /api/projects/{projectId}/pools/{poolId}
 func (s *Server) handleGetPoolRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9213,14 +9213,14 @@ func (s *Server) handleGetPoolRequest(args [2]string, argsEscaped bool, w http.R
 // digest as they are sent, and a blob that does not match is cut off rather than completed.
 // Immutable and cacheable forever.
 //
-// GET /pool-agent/{poolId}/assets/blobs/{digest}
+// GET /api/pool-agent/{poolId}/assets/blobs/{digest}
 func (s *Server) handleGetPoolAssetBlobRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool-asset-blob"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/assets/blobs/{digest}"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/assets/blobs/{digest}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9362,14 +9362,14 @@ func (s *Server) handleGetPoolAssetBlobRequest(args [2]string, argsEscaped bool,
 // by the release or by a harness config of the pool's project, or one such an index lists, under the
 // name its pin carries; anything else is a 404. Immutable.
 //
-// GET /pool-agent/{poolId}/assets/{name}/manifests/{digest}
+// GET /api/pool-agent/{poolId}/assets/{name}/manifests/{digest}
 func (s *Server) handleGetPoolAssetManifestRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool-asset-manifest"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/assets/{name}/manifests/{digest}"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/assets/{name}/manifests/{digest}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9513,14 +9513,14 @@ func (s *Server) handleGetPoolAssetManifestRequest(args [3]string, argsEscaped b
 //
 // Read pending runtime changes for a hosted sandbox.
 //
-// GET /pool-agent/{poolId}/runtime-intent
+// GET /api/pool-agent/{poolId}/runtime-intent
 func (s *Server) handleGetPoolSandboxRuntimeIntentRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-pool-sandbox-runtime-intent"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/runtime-intent"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/runtime-intent"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9664,14 +9664,14 @@ func (s *Server) handleGetPoolSandboxRuntimeIntentRequest(args [1]string, argsEs
 //
 // Get a project.
 //
-// GET /projects/{projectId}
+// GET /api/projects/{projectId}
 func (s *Server) handleGetProjectRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-project"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9807,14 +9807,14 @@ func (s *Server) handleGetProjectRequest(args [1]string, argsEscaped bool, w htt
 //
 // Get a gateway.
 //
-// GET /projects/{projectId}/gateways/{gatewayName}
+// GET /api/projects/{projectId}/gateways/{gatewayName}
 func (s *Server) handleGetProjectGatewayRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-project-gateway"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/gateways/{gatewayName}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/gateways/{gatewayName}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -9954,14 +9954,14 @@ func (s *Server) handleGetProjectGatewayRequest(args [2]string, argsEscaped bool
 //
 // Discover this server's SSH ingress endpoint and host key.
 //
-// GET /ssh
+// GET /api/ssh
 func (s *Server) handleGetSSHIngressRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-ssh-ingress"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/ssh"),
+		semconv.HTTPRouteKey.String("/api/ssh"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10078,14 +10078,14 @@ func (s *Server) handleGetSSHIngressRequest(args [0]string, argsEscaped bool, w 
 //
 // Get a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}
 func (s *Server) handleGetSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10225,14 +10225,14 @@ func (s *Server) handleGetSandboxRequest(args [2]string, argsEscaped bool, w htt
 //
 // Poll an agent credential request.
 //
-// GET /pool-agent/{poolId}/sandbox-credential-requests/{requestId}
+// GET /api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}
 func (s *Server) handleGetSandboxCredentialRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-credential-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-credential-requests/{requestId}"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-credential-requests/{requestId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10376,14 +10376,14 @@ func (s *Server) handleGetSandboxCredentialRequestRequest(args [2]string, argsEs
 //
 // Get an exec runtime in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}
 func (s *Server) handleGetSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10527,14 +10527,14 @@ func (s *Server) handleGetSandboxExecRequest(args [3]string, argsEscaped bool, w
 //
 // Get the latest opaque resource snapshot for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources
 func (s *Server) handleGetSandboxExecResourcesRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-exec-resources"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10681,14 +10681,14 @@ func (s *Server) handleGetSandboxExecResourcesRequest(args [3]string, argsEscape
 // for an exec with no terminal. A discobox that is not running is answered from the screen it last
 // posted, which has no scrollback.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 func (s *Server) handleGetSandboxExecScreenRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-exec-screen"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10836,14 +10836,14 @@ func (s *Server) handleGetSandboxExecScreenRequest(args [3]string, argsEscaped b
 //
 // Get sandbox harness config changes.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
 func (s *Server) handleGetSandboxHarnessConfigChangesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -10983,14 +10983,14 @@ func (s *Server) handleGetSandboxHarnessConfigChangesRequest(args [2]string, arg
 //
 // Get a sandbox provider instance.
 //
-// GET /projects/{projectId}/providers/{providerId}
+// GET /api/projects/{projectId}/providers/{providerId}
 func (s *Server) handleGetSandboxProviderInstanceRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/providers/{providerId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/providers/{providerId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -11130,14 +11130,14 @@ func (s *Server) handleGetSandboxProviderInstanceRequest(args [2]string, argsEsc
 //
 // Get a declared service in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}
 func (s *Server) handleGetSandboxServiceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -11281,14 +11281,14 @@ func (s *Server) handleGetSandboxServiceRequest(args [3]string, argsEscaped bool
 //
 // List a sandbox's skills.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/skills
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 func (s *Server) handleGetSandboxSkillsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-skills"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/skills"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/skills"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -11428,14 +11428,14 @@ func (s *Server) handleGetSandboxSkillsRequest(args [2]string, argsEscaped bool,
 //
 // Read a sandbox source's reset state.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 func (s *Server) handleGetSandboxSourceResetRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-source-reset"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -11579,14 +11579,14 @@ func (s *Server) handleGetSandboxSourceResetRequest(args [3]string, argsEscaped 
 //
 // Poll an agent host trust request.
 //
-// GET /pool-agent/{poolId}/sandbox-trust-requests/{requestId}
+// GET /api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}
 func (s *Server) handleGetSandboxTrustRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-sandbox-trust-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-trust-requests/{requestId}"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-trust-requests/{requestId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -11730,14 +11730,14 @@ func (s *Server) handleGetSandboxTrustRequestRequest(args [2]string, argsEscaped
 //
 // Get a secret.
 //
-// GET /projects/{projectId}/secrets/{secretId}
+// GET /api/projects/{projectId}/secrets/{secretId}
 func (s *Server) handleGetSecretRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-secret"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secrets/{secretId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secrets/{secretId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -11877,14 +11877,14 @@ func (s *Server) handleGetSecretRequest(args [2]string, argsEscaped bool, w http
 //
 // Show a secret binding.
 //
-// GET /projects/{projectId}/secret-bindings/{bindingId}
+// GET /api/projects/{projectId}/secret-bindings/{bindingId}
 func (s *Server) handleGetSecretBindingRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-bindings/{bindingId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-bindings/{bindingId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12024,14 +12024,14 @@ func (s *Server) handleGetSecretBindingRequest(args [2]string, argsEscaped bool,
 //
 // Get a secret request; includes decrypted value when approved and not expired.
 //
-// GET /projects/{projectId}/secret-requests/{requestId}
+// GET /api/projects/{projectId}/secret-requests/{requestId}
 func (s *Server) handleGetSecretRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-secret-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-requests/{requestId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-requests/{requestId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12171,14 +12171,14 @@ func (s *Server) handleGetSecretRequestRequest(args [2]string, argsEscaped bool,
 //
 // Describe this server.
 //
-// GET /server
+// GET /api/server
 func (s *Server) handleGetServerInfoRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-server-info"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/server"),
+		semconv.HTTPRouteKey.String("/api/server"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12295,14 +12295,14 @@ func (s *Server) handleGetServerInfoRequest(args [0]string, argsEscaped bool, w 
 //
 // Discover this server's own peer ID.
 //
-// GET /server/peer
+// GET /api/server/peer
 func (s *Server) handleGetServerPeerRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-server-peer"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/server/peer"),
+		semconv.HTTPRouteKey.String("/api/server/peer"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12419,14 +12419,14 @@ func (s *Server) handleGetServerPeerRequest(args [0]string, argsEscaped bool, w 
 //
 // Get a host trust request.
 //
-// GET /projects/{projectId}/trust-requests/{requestId}
+// GET /api/projects/{projectId}/trust-requests/{requestId}
 func (s *Server) handleGetTrustRequestRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-trust-request"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/trust-requests/{requestId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/trust-requests/{requestId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12566,14 +12566,14 @@ func (s *Server) handleGetTrustRequestRequest(args [2]string, argsEscaped bool, 
 //
 // Who this server takes the caller to be, with the ID a project admin adds them by.
 //
-// GET /whoami
+// GET /api/whoami
 func (s *Server) handleGetWhoAmIRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("get-who-am-i"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/whoami"),
+		semconv.HTTPRouteKey.String("/api/whoami"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12695,14 +12695,14 @@ func (s *Server) handleGetWhoAmIRequest(args [0]string, argsEscaped bool, w http
 // after children. preserve applies ordinary permissions and access and modification times, never
 // ownership or privileged bits.
 //
-// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
+// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (s *Server) handleImportSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("import-sandbox-files"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -12863,14 +12863,14 @@ func (s *Server) handleImportSandboxFilesRequest(args [2]string, argsEscaped boo
 
 // handleListAPIAccessRequestsRequest handles list-api-access-requests operation.
 //
-// GET /projects/{projectId}/api-access-requests
+// GET /api/projects/{projectId}/api-access-requests
 func (s *Server) handleListAPIAccessRequestsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-api-access-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/api-access-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/api-access-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -13008,14 +13008,14 @@ func (s *Server) handleListAPIAccessRequestsRequest(args [1]string, argsEscaped 
 
 // handleListAdoptionRequestsRequest handles list-adoption-requests operation.
 //
-// GET /projects/{projectId}/adoption-requests
+// GET /api/projects/{projectId}/adoption-requests
 func (s *Server) handleListAdoptionRequestsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-adoption-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/adoption-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/adoption-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -13155,14 +13155,14 @@ func (s *Server) handleListAdoptionRequestsRequest(args [1]string, argsEscaped b
 //
 // List the project's credential and trust requests as one inbox.
 //
-// GET /projects/{projectId}/approval-requests
+// GET /api/projects/{projectId}/approval-requests
 func (s *Server) handleListApprovalRequestsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-approval-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/approval-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/approval-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -13302,14 +13302,14 @@ func (s *Server) handleListApprovalRequestsRequest(args [1]string, argsEscaped b
 //
 // What a project, harness config or discobox holds, resolved.
 //
-// GET /projects/{projectId}/bound-secrets
+// GET /api/projects/{projectId}/bound-secrets
 func (s *Server) handleListBoundSecretsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-bound-secrets"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/bound-secrets"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/bound-secrets"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -13455,14 +13455,14 @@ func (s *Server) handleListBoundSecretsRequest(args [1]string, argsEscaped bool,
 // pool through its agent and merged the way the HTTP audit is (ADR 0130 §§1, 4; ADR 0148). A pool
 // that does not answer is listed in unavailablePools rather than dropped.
 //
-// GET /projects/{projectId}/audit/dns
+// GET /api/projects/{projectId}/audit/dns
 func (s *Server) handleListDNSAuditRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-dns-audit"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/audit/dns"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/audit/dns"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -13638,14 +13638,14 @@ func (s *Server) handleListDNSAuditRequest(args [1]string, argsEscaped bool, w h
 //
 // running sandbox; the read never starts one.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events
 func (s *Server) handleListExecEventsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-exec-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/exec-events"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -13816,14 +13816,14 @@ func (s *Server) handleListExecEventsRequest(args [2]string, argsEscaped bool, w
 // audit retention window after the record of which pool that was is gone. A pool that does not
 // answer is listed in unavailablePools rather than dropped.
 //
-// GET /projects/{projectId}/audit/http
+// GET /api/projects/{projectId}/audit/http
 func (s *Server) handleListHTTPAuditRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-http-audit"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/audit/http"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/audit/http"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14003,14 +14003,14 @@ func (s *Server) handleListHTTPAuditRequest(args [1]string, argsEscaped bool, w 
 //
 // List harness configs.
 //
-// GET /projects/{projectId}/harness-configs
+// GET /api/projects/{projectId}/harness-configs
 func (s *Server) handleListHarnessConfigsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-harness-configs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14146,14 +14146,14 @@ func (s *Server) handleListHarnessConfigsRequest(args [1]string, argsEscaped boo
 //
 // List recent sandbox harness hook payload logs.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks
 func (s *Server) handleListHarnessHooksRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-harness-hooks"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/harness-hooks"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14325,14 +14325,14 @@ func (s *Server) handleListHarnessHooksRequest(args [2]string, argsEscaped bool,
 //
 // List jobs for a project.
 //
-// GET /projects/{projectId}/jobs
+// GET /api/projects/{projectId}/jobs
 func (s *Server) handleListJobsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-jobs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/jobs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/jobs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14468,14 +14468,14 @@ func (s *Server) handleListJobsRequest(args [1]string, argsEscaped bool, w http.
 //
 // List trusted OIDCIssuers.
 //
-// GET /oidc-issuers
+// GET /api/oidc-issuers
 func (s *Server) handleListOidcIssuersRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-oidc-issuers"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/oidc-issuers"),
+		semconv.HTTPRouteKey.String("/api/oidc-issuers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14592,14 +14592,14 @@ func (s *Server) handleListOidcIssuersRequest(args [0]string, argsEscaped bool, 
 //
 // List trusted OIDCRules.
 //
-// GET /oidc-rules
+// GET /api/oidc-rules
 func (s *Server) handleListOidcRulesRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-oidc-rules"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/oidc-rules"),
+		semconv.HTTPRouteKey.String("/api/oidc-rules"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14716,14 +14716,14 @@ func (s *Server) handleListOidcRulesRequest(args [0]string, argsEscaped bool, w 
 //
 // List the peers enrolled on this server.
 //
-// GET /peers
+// GET /api/peers
 func (s *Server) handleListPeersRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-peers"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/peers"),
+		semconv.HTTPRouteKey.String("/api/peers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14841,14 +14841,14 @@ func (s *Server) handleListPeersRequest(args [0]string, argsEscaped bool, w http
 // List every sandbox the control plane holds on this pool, the set the pool agent may not reap the
 // trees of.
 //
-// GET /pool-agent/{poolId}/sandboxes
+// GET /api/pool-agent/{poolId}/sandboxes
 func (s *Server) handleListPoolHeldSandboxesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-pool-held-sandboxes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandboxes"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandboxes"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -14984,14 +14984,14 @@ func (s *Server) handleListPoolHeldSandboxesRequest(args [1]string, argsEscaped 
 //
 // List the live host trusts of every sandbox on the pool.
 //
-// GET /pool-agent/{poolId}/sandbox-host-trusts
+// GET /api/pool-agent/{poolId}/sandbox-host-trusts
 func (s *Server) handleListPoolHostTrustsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-pool-host-trusts"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-host-trusts"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-host-trusts"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15127,14 +15127,14 @@ func (s *Server) handleListPoolHostTrustsRequest(args [1]string, argsEscaped boo
 //
 // List pools.
 //
-// GET /projects/{projectId}/pools
+// GET /api/projects/{projectId}/pools
 func (s *Server) handleListPoolsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-pools"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15270,14 +15270,14 @@ func (s *Server) handleListPoolsRequest(args [1]string, argsEscaped bool, w http
 //
 // List the gateways every discobox of the project is routed through.
 //
-// GET /projects/{projectId}/gateways
+// GET /api/projects/{projectId}/gateways
 func (s *Server) handleListProjectGatewaysRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-project-gateways"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/gateways"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/gateways"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15413,14 +15413,14 @@ func (s *Server) handleListProjectGatewaysRequest(args [1]string, argsEscaped bo
 //
 // List who holds a role in the project.
 //
-// GET /projects/{projectId}/members
+// GET /api/projects/{projectId}/members
 func (s *Server) handleListProjectMembersRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-project-members"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/members"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/members"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15556,14 +15556,14 @@ func (s *Server) handleListProjectMembersRequest(args [1]string, argsEscaped boo
 //
 // List the skills repositories every discobox of the project is created with, in order.
 //
-// GET /projects/{projectId}/skills-sources
+// GET /api/projects/{projectId}/skills-sources
 func (s *Server) handleListProjectSkillsSourcesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-project-skills-sources"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/skills-sources"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/skills-sources"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15699,14 +15699,14 @@ func (s *Server) handleListProjectSkillsSourcesRequest(args [1]string, argsEscap
 //
 // List projects.
 //
-// GET /projects
+// GET /api/projects
 func (s *Server) handleListProjectsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-projects"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects"),
+		semconv.HTTPRouteKey.String("/api/projects"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15823,14 +15823,14 @@ func (s *Server) handleListProjectsRequest(args [0]string, argsEscaped bool, w h
 //
 // List SSH keys.
 //
-// GET /projects/{projectId}/ssh-keys
+// GET /api/projects/{projectId}/ssh-keys
 func (s *Server) handleListSSHKeysRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-ssh-keys"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/ssh-keys"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/ssh-keys"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -15966,14 +15966,14 @@ func (s *Server) handleListSSHKeysRequest(args [1]string, argsEscaped bool, w ht
 //
 // List the credentials a sandbox's bindings give it.
 //
-// GET /pool-agent/{poolId}/sandbox-credentials
+// GET /api/pool-agent/{poolId}/sandbox-credentials
 func (s *Server) handleListSandboxCredentialsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-credentials"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-credentials"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-credentials"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -16113,14 +16113,14 @@ func (s *Server) handleListSandboxCredentialsRequest(args [1]string, argsEscaped
 //
 // List recent audit events for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events
 func (s *Server) handleListSandboxExecEventsRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-exec-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/events"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -16268,14 +16268,14 @@ func (s *Server) handleListSandboxExecEventsRequest(args [3]string, argsEscaped 
 //
 // List logs for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs
 func (s *Server) handleListSandboxExecLogsRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-exec-logs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/logs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -16419,14 +16419,14 @@ func (s *Server) handleListSandboxExecLogsRequest(args [3]string, argsEscaped bo
 //
 // List recent opaque resource snapshots for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history
 func (s *Server) handleListSandboxExecResourceHistoryRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-exec-resource-history"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/history"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -16574,14 +16574,14 @@ func (s *Server) handleListSandboxExecResourceHistoryRequest(args [3]string, arg
 //
 // List exec runtimes in a sandbox.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs
 func (s *Server) handleListSandboxExecsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-execs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -16722,14 +16722,14 @@ func (s *Server) handleListSandboxExecsRequest(args [2]string, argsEscaped bool,
 // Lists a directory, each entry with its stat. 404 for a path that does not exist, 409 for one that
 // is not a directory.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list
 func (s *Server) handleListSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-files"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/list"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -16873,14 +16873,14 @@ func (s *Server) handleListSandboxFilesRequest(args [2]string, argsEscaped bool,
 //
 // List the hosts a sandbox trusts.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/host-trusts
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts
 func (s *Server) handleListSandboxHostTrustsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-host-trusts"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/host-trusts"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/host-trusts"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17020,14 +17020,14 @@ func (s *Server) handleListSandboxHostTrustsRequest(args [2]string, argsEscaped 
 //
 // List sandbox provider catalog.
 //
-// GET /providers/catalog
+// GET /api/providers/catalog
 func (s *Server) handleListSandboxProviderCatalogRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-provider-catalog"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/providers/catalog"),
+		semconv.HTTPRouteKey.String("/api/providers/catalog"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17144,14 +17144,14 @@ func (s *Server) handleListSandboxProviderCatalogRequest(args [0]string, argsEsc
 //
 // List sandbox provider instances.
 //
-// GET /projects/{projectId}/providers
+// GET /api/projects/{projectId}/providers
 func (s *Server) handleListSandboxProviderInstancesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-provider-instances"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/providers"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/providers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17288,14 +17288,14 @@ func (s *Server) handleListSandboxProviderInstancesRequest(args [1]string, argsE
 // Returns the transcript of the service's current or last run. A service that has never run has an
 // empty transcript rather than an error.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs
 func (s *Server) handleListSandboxServiceLogsRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-service-logs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/logs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17441,14 +17441,14 @@ func (s *Server) handleListSandboxServiceLogsRequest(args [3]string, argsEscaped
 // the state of the exec running it. Declarations are re-read on every request, so a service file
 // added or edited while the sandbox is up appears immediately.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/services
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services
 func (s *Server) handleListSandboxServicesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-services"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17589,14 +17589,14 @@ func (s *Server) handleListSandboxServicesRequest(args [2]string, argsEscaped bo
 // Lists the tools the sandbox's image and primary source declare, in filename order within each.
 // Declarations are re-read on every request.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/tools
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools
 func (s *Server) handleListSandboxToolsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandbox-tools"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/tools"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/tools"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17736,14 +17736,14 @@ func (s *Server) handleListSandboxToolsRequest(args [2]string, argsEscaped bool,
 //
 // List sandboxes.
 //
-// GET /projects/{projectId}/sandboxes
+// GET /api/projects/{projectId}/sandboxes
 func (s *Server) handleListSandboxesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-sandboxes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -17899,14 +17899,14 @@ func (s *Server) handleListSandboxesRequest(args [1]string, argsEscaped bool, w 
 //
 // Read the history of secret bindings, newest first.
 //
-// GET /projects/{projectId}/secret-binding-events
+// GET /api/projects/{projectId}/secret-binding-events
 func (s *Server) handleListSecretBindingEventsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-binding-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-binding-events"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-binding-events"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18058,14 +18058,14 @@ func (s *Server) handleListSecretBindingEventsRequest(args [1]string, argsEscape
 //
 // List secret bindings.
 //
-// GET /projects/{projectId}/secret-bindings
+// GET /api/projects/{projectId}/secret-bindings
 func (s *Server) handleListSecretBindingsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-bindings"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-bindings"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-bindings"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18217,14 +18217,14 @@ func (s *Server) handleListSecretBindingsRequest(args [1]string, argsEscaped boo
 //
 // List requests for a new value of a token.
 //
-// GET /projects/{projectId}/secret-refresh-requests
+// GET /api/projects/{projectId}/secret-refresh-requests
 func (s *Server) handleListSecretRefreshRequestsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-refresh-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-refresh-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-refresh-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18367,14 +18367,14 @@ func (s *Server) handleListSecretRefreshRequestsRequest(args [1]string, argsEsca
 // because it outlives the discoboxes it names. An answer's principal and time are the control
 // plane's record; how the value was produced is the answering client's own account.
 //
-// GET /projects/{projectId}/secret-refreshes
+// GET /api/projects/{projectId}/secret-refreshes
 func (s *Server) handleListSecretRefreshesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-refreshes"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-refreshes"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-refreshes"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18538,14 +18538,14 @@ func (s *Server) handleListSecretRefreshesRequest(args [1]string, argsEscaped bo
 //
 // List credentials an upstream has refused.
 //
-// GET /projects/{projectId}/secret-rejections
+// GET /api/projects/{projectId}/secret-rejections
 func (s *Server) handleListSecretRejectionsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-rejections"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-rejections"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-rejections"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18681,14 +18681,14 @@ func (s *Server) handleListSecretRejectionsRequest(args [1]string, argsEscaped b
 //
 // List secret requests.
 //
-// GET /projects/{projectId}/secret-requests
+// GET /api/projects/{projectId}/secret-requests
 func (s *Server) handleListSecretRequestsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secret-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18828,14 +18828,14 @@ func (s *Server) handleListSecretRequestsRequest(args [1]string, argsEscaped boo
 //
 // List secrets.
 //
-// GET /projects/{projectId}/secrets
+// GET /api/projects/{projectId}/secrets
 func (s *Server) handleListSecretsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-secrets"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secrets"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secrets"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -18971,14 +18971,14 @@ func (s *Server) handleListSecretsRequest(args [1]string, argsEscaped bool, w ht
 //
 // List host trust requests.
 //
-// GET /projects/{projectId}/trust-requests
+// GET /api/projects/{projectId}/trust-requests
 func (s *Server) handleListTrustRequestsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("list-trust-requests"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/trust-requests"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/trust-requests"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -19118,14 +19118,14 @@ func (s *Server) handleListTrustRequestsRequest(args [1]string, argsEscaped bool
 //
 // Creates a directory. 409 when the path exists, unless parents is set and it is a directory.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir
 func (s *Server) handleMakeSandboxDirectoryRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("make-sandbox-directory"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/mkdir"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -19280,14 +19280,14 @@ func (s *Server) handleMakeSandboxDirectoryRequest(args [2]string, argsEscaped b
 //
 // Mint short-lived, status-read-only sandbox-agent tokens for sandboxes this pool hosts.
 //
-// POST /pool-agent/{poolId}/sandbox-agent-status-tokens
+// POST /api/pool-agent/{poolId}/sandbox-agent-status-tokens
 func (s *Server) handleMintSandboxAgentStatusTokensRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("mint-sandbox-agent-status-tokens"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-agent-status-tokens"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-agent-status-tokens"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -19440,14 +19440,14 @@ func (s *Server) handleMintSandboxAgentStatusTokensRequest(args [1]string, argsE
 // destination that does unless replace is set, which replaces whatever is there, a directory
 // included. A Windows discobox replaces a file only.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move
 func (s *Server) handleMoveSandboxFileRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("move-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/move"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -19602,14 +19602,14 @@ func (s *Server) handleMoveSandboxFileRequest(args [2]string, argsEscaped bool, 
 //
 // Publish a change to a sandbox's managed skills.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/skills
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/skills
 func (s *Server) handleMutateSandboxSkillsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("mutate-sandbox-skills"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/skills"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/skills"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -19764,14 +19764,14 @@ func (s *Server) handleMutateSandboxSkillsRequest(args [2]string, argsEscaped bo
 //
 // Reset a materialized source to a published commit.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset
 func (s *Server) handlePostSandboxSourceResetRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("post-sandbox-source-reset"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/reset"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -19934,14 +19934,14 @@ func (s *Server) handlePostSandboxSourceResetRequest(args [3]string, argsEscaped
 // (200) of the source's remote-tracking branches and tags in the pool's cache, which the sandbox
 // fetches from its discobox remote; nothing in the sandbox moves.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull
 func (s *Server) handlePullSandboxSourceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("pull-sandbox-source"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/sources/{slug}/pull"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -20104,14 +20104,14 @@ func (s *Server) handlePullSandboxSourceRequest(args [3]string, argsEscaped bool
 // row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
 // background regardless.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/purge
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 func (s *Server) handlePurgeSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("purge-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/purge"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/purge"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -20252,14 +20252,14 @@ func (s *Server) handlePurgeSandboxRequest(args [2]string, argsEscaped bool, w h
 // Every discobox of the project is routed through it from its next request; a discobox whose pool
 // cannot be reached yet takes it when the pool can.
 //
-// PUT /projects/{projectId}/gateways/{gatewayName}
+// PUT /api/projects/{projectId}/gateways/{gatewayName}
 func (s *Server) handlePutProjectGatewayRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("put-project-gateway"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/gateways/{gatewayName}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/gateways/{gatewayName}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -20415,14 +20415,14 @@ func (s *Server) handlePutProjectGatewayRequest(args [2]string, argsEscaped bool
 // Streams a file's content, or a byte range of it. 404 for a path that does not exist, 409 for a
 // directory.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 func (s *Server) handleReadSandboxFileRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("read-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -20574,14 +20574,14 @@ func (s *Server) handleReadSandboxFileRequest(args [2]string, argsEscaped bool, 
 //
 // Reconcile a pool.
 //
-// POST /projects/{projectId}/pools/{poolId}/reconcile
+// POST /api/projects/{projectId}/pools/{poolId}/reconcile
 func (s *Server) handleReconcilePoolRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reconcile-pool"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}/reconcile"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}/reconcile"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -20721,14 +20721,14 @@ func (s *Server) handleReconcilePoolRequest(args [2]string, argsEscaped bool, w 
 //
 // Reconcile a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/reconcile
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 func (s *Server) handleReconcileSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reconcile-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/reconcile"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/reconcile"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -20868,14 +20868,14 @@ func (s *Server) handleReconcileSandboxRequest(args [2]string, argsEscaped bool,
 //
 // Reconsider sandbox harness config changes.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
 func (s *Server) handleReconsiderSandboxHarnessConfigChangesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reconsider-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21034,14 +21034,14 @@ func (s *Server) handleReconsiderSandboxHarnessConfigChangesRequest(args [2]stri
 // and its sandboxes can never report an available upgrade. Built-in configs get this
 // automatically on server start; user-registered ones need this call.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image
 func (s *Server) handleRefreshHarnessConfigImageRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("refresh-harness-config-image"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/refresh-image"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21183,14 +21183,14 @@ func (s *Server) handleRefreshHarnessConfigImageRequest(args [2]string, argsEsca
 // Closes every open refresh request on the secret. The command a client reports is recorded, never
 // checked.
 //
-// POST /projects/{projectId}/secrets/{secretId}/refresh
+// POST /api/projects/{projectId}/secrets/{secretId}/refresh
 func (s *Server) handleRefreshSecretRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("refresh-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secrets/{secretId}/refresh"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secrets/{secretId}/refresh"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21343,14 +21343,14 @@ func (s *Server) handleRefreshSecretRequest(args [2]string, argsEscaped bool, w 
 
 // handleReleaseSandboxRequest handles release-sandbox operation.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/release
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/release
 func (s *Server) handleReleaseSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("release-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/release"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/release"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21490,14 +21490,14 @@ func (s *Server) handleReleaseSandboxRequest(args [2]string, argsEscaped bool, w
 //
 // Remove a person from the project.
 //
-// DELETE /projects/{projectId}/members
+// DELETE /api/projects/{projectId}/members
 func (s *Server) handleRemoveProjectMemberRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("remove-project-member"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/members"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/members"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21638,14 +21638,14 @@ func (s *Server) handleRemoveProjectMemberRequest(args [1]string, argsEscaped bo
 // Removes a file, a link, or a directory. 404 for a path that does not exist, 409 for a directory
 // that is not empty unless recursive is set.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove
 func (s *Server) handleRemoveSandboxFileRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("remove-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/remove"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21811,14 +21811,14 @@ func (s *Server) handleRemoveSandboxFileRequest(args [2]string, argsEscaped bool
 // waiting for its pool to come back after a restart or handover, which it goes on doing in the
 // background.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/repair
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/repair
 func (s *Server) handleRepairSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("repair-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/repair"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/repair"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -21958,14 +21958,14 @@ func (s *Server) handleRepairSandboxRequest(args [2]string, argsEscaped bool, w 
 //
 // Report what this pool and each sandbox on it are consuming.
 //
-// POST /pool-agent/{poolId}/resources
+// POST /api/pool-agent/{poolId}/resources
 func (s *Server) handleReportPoolResourcesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-pool-resources"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/resources"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/resources"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -22116,14 +22116,14 @@ func (s *Server) handleReportPoolResourcesRequest(args [1]string, argsEscaped bo
 //
 // Report observed sandbox states from the pool agent.
 //
-// POST /pool-agent/{poolId}/sandbox-states
+// POST /api/pool-agent/{poolId}/sandbox-states
 func (s *Server) handleReportPoolSandboxStatesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-pool-sandbox-states"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-states"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-states"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -22274,14 +22274,14 @@ func (s *Server) handleReportPoolSandboxStatesRequest(args [1]string, argsEscape
 //
 // Report polled sandbox-agent status for one or more hosted sandboxes.
 //
-// POST /pool-agent/{poolId}/sandbox-agent-status
+// POST /api/pool-agent/{poolId}/sandbox-agent-status
 func (s *Server) handleReportSandboxAgentStatusRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-sandbox-agent-status"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-agent-status"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-agent-status"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -22437,14 +22437,14 @@ func (s *Server) handleReportSandboxAgentStatusRequest(args [1]string, argsEscap
 // Report the inventory of one or more hosted sandboxes, in full when it changed and by digest when
 // it did not.
 //
-// POST /pool-agent/{poolId}/sandbox-inventories
+// POST /api/pool-agent/{poolId}/sandbox-inventories
 func (s *Server) handleReportSandboxInventoriesRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-sandbox-inventories"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-inventories"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-inventories"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -22595,14 +22595,14 @@ func (s *Server) handleReportSandboxInventoriesRequest(args [1]string, argsEscap
 //
 // Report what an upstream made of a swapped credential.
 //
-// POST /pool-agent/{poolId}/sandbox-secret-rejections
+// POST /api/pool-agent/{poolId}/sandbox-secret-rejections
 func (s *Server) handleReportSandboxSecretRejectionRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("report-sandbox-secret-rejection"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/sandbox-secret-rejections"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/sandbox-secret-rejections"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -22763,14 +22763,14 @@ func (s *Server) handleReportSandboxSecretRejectionRequest(args [1]string, argsE
 // anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure
 // of the sandbox itself.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision
 func (s *Server) handleReprovisionSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reprovision-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/reprovision"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -22914,14 +22914,14 @@ func (s *Server) handleReprovisionSandboxRequest(args [2]string, argsEscaped boo
 // The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
 // person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/reset
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 func (s *Server) handleResetHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("reset-harness-config"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/reset"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/reset"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -23065,14 +23065,14 @@ func (s *Server) handleResetHarnessConfigRequest(args [2]string, argsEscaped boo
 //
 // Resolve the provider key a pool's host holds a sentinel for.
 //
-// POST /pool-agent/{poolId}/resolve-driver-key
+// POST /api/pool-agent/{poolId}/resolve-driver-key
 func (s *Server) handleResolveDriverKeyRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-driver-key"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/resolve-driver-key"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/resolve-driver-key"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -23223,14 +23223,14 @@ func (s *Server) handleResolveDriverKeyRequest(args [1]string, argsEscaped bool,
 //
 // Resolve the server environment values a sandbox's gateway sets headers from.
 //
-// POST /pool-agent/{poolId}/resolve-gateway-headers
+// POST /api/pool-agent/{poolId}/resolve-gateway-headers
 func (s *Server) handleResolveGatewayHeadersRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-gateway-headers"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/resolve-gateway-headers"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/resolve-gateway-headers"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -23388,14 +23388,14 @@ func (s *Server) handleResolveGatewayHeadersRequest(args [1]string, argsEscaped 
 // carries is a 404, one two pins of different digests share is a 409, and a platform that cannot be
 // resolved is a 502.
 //
-// GET /pool-agent/{poolId}/assets/{name}
+// GET /api/pool-agent/{poolId}/assets/{name}
 func (s *Server) handleResolvePoolAssetRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-pool-asset"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/assets/{name}"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/assets/{name}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -23535,14 +23535,14 @@ func (s *Server) handleResolvePoolAssetRequest(args [2]string, argsEscaped bool,
 //
 // Resolve the value of a sandbox's raw binding, to hand the sandbox and to watch its requests for.
 //
-// POST /pool-agent/{poolId}/resolve-sandbox-raw-secret
+// POST /api/pool-agent/{poolId}/resolve-sandbox-raw-secret
 func (s *Server) handleResolveSandboxRawSecretRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-sandbox-raw-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/resolve-sandbox-raw-secret"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/resolve-sandbox-raw-secret"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -23693,14 +23693,14 @@ func (s *Server) handleResolveSandboxRawSecretRequest(args [1]string, argsEscape
 //
 // Resolve a sandbox sentinel secret.
 //
-// POST /pool-agent/{poolId}/resolve-sandbox-secret
+// POST /api/pool-agent/{poolId}/resolve-sandbox-secret
 func (s *Server) handleResolveSandboxSecretRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("resolve-sandbox-secret"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/resolve-sandbox-secret"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/resolve-sandbox-secret"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -23852,14 +23852,14 @@ func (s *Server) handleResolveSandboxSecretRequest(args [1]string, argsEscaped b
 // Restart the sandbox. Conflicts if it is archived, or if it is still owed its client's source
 // delivery - parked waiting for it, or failed before it arrived - since only that delivery starts it.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/restart
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/restart
 func (s *Server) handleRestartSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("restart-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/restart"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/restart"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24015,14 +24015,14 @@ func (s *Server) handleRestartSandboxRequest(args [2]string, argsEscaped bool, w
 // Stops the service if it is running and starts it again under the same exec ID. A service that is
 // not running is simply started.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 func (s *Server) handleRestartSandboxServiceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("restart-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24168,14 +24168,14 @@ func (s *Server) handleRestartSandboxServiceRequest(args [3]string, argsEscaped 
 // config or credential revisions have advanced. Unrelated fields and personal file overrides remain
 // intact. Candidate identity, harness assignment, manifest and validation checks still apply.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
 func (s *Server) handleSaveSandboxHarnessConfigChangesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("save-sandbox-harness-config-changes"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24332,14 +24332,14 @@ func (s *Server) handleSaveSandboxHarnessConfigChangesRequest(args [2]string, ar
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
 // for an exec with no terminal or closed input, or whose program has exited.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (s *Server) handleSendSandboxExecInputRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("send-sandbox-exec-input"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24498,14 +24498,14 @@ func (s *Server) handleSendSandboxExecInputRequest(args [3]string, argsEscaped b
 //
 // Set the project default harness config.
 //
-// PUT /projects/{projectId}/harness-configs/{harnessConfigId}/default
+// PUT /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 func (s *Server) handleSetDefaultHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-default-harness-config"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24645,14 +24645,14 @@ func (s *Server) handleSetDefaultHarnessConfigRequest(args [2]string, argsEscape
 //
 // Set the project default pool.
 //
-// PUT /projects/{projectId}/pools/{poolId}/default
+// PUT /api/projects/{projectId}/pools/{poolId}/default
 func (s *Server) handleSetDefaultPoolRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-default-pool"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}/default"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}/default"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24792,14 +24792,14 @@ func (s *Server) handleSetDefaultPoolRequest(args [2]string, argsEscaped bool, w
 //
 // Set the user's default project.
 //
-// PUT /projects/{projectId}/default
+// PUT /api/projects/{projectId}/default
 func (s *Server) handleSetDefaultProjectRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-default-project"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/default"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/default"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -24935,14 +24935,14 @@ func (s *Server) handleSetDefaultProjectRequest(args [1]string, argsEscaped bool
 //
 // Give a person a role in the project, or change the one they hold.
 //
-// PUT /projects/{projectId}/members
+// PUT /api/projects/{projectId}/members
 func (s *Server) handleSetProjectMemberRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-project-member"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/members"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/members"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -25095,14 +25095,14 @@ func (s *Server) handleSetProjectMemberRequest(args [1]string, argsEscaped bool,
 // file or directory, as the default user. Refuses symlinks. Does not apply ownership, ACLs or
 // privileged bits.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata
 func (s *Server) handleSetSandboxFileMetadataRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("set-sandbox-file-metadata"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/metadata"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -25265,14 +25265,14 @@ func (s *Server) handleSetSandboxFileMetadataRequest(args [2]string, argsEscaped
 // Only a person signed in to this server directly may sign in, and only once every server sharing
 // the database honors sign-ins.
 //
-// POST /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
+// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins
 func (s *Server) handleSignInHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("sign-in-harness-config"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -25429,14 +25429,14 @@ func (s *Server) handleSignInHarnessConfigRequest(args [2]string, argsEscaped bo
 // and the entries of the config's saved credential files that reference its variable.
 // The binding the sign-in replaced, and any sign-in it signed out, are not restored.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}
 func (s *Server) handleSignOutHarnessConfigRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("sign-out-harness-config"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/sign-ins/{provider}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -25585,14 +25585,14 @@ func (s *Server) handleSignOutHarnessConfigRequest(args [3]string, argsEscaped b
 //
 // the current phase. The final JSON response is unchanged.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/start
 func (s *Server) handleStartSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("start-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/start"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/start"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -25747,14 +25747,14 @@ func (s *Server) handleStartSandboxRequest(args [2]string, argsEscaped bool, w h
 //
 // Starts a prepared sandbox exec after any desired attach stream has connected.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start
 func (s *Server) handleStartSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("start-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/start"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -25899,14 +25899,14 @@ func (s *Server) handleStartSandboxExecRequest(args [3]string, argsEscaped bool,
 // Starts the service, or returns it unchanged when it is already running. A service that has run
 // before is relaunched under its existing exec ID rather than given a new one.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start
 func (s *Server) handleStartSandboxServiceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("start-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/start"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -26051,14 +26051,14 @@ func (s *Server) handleStartSandboxServiceRequest(args [3]string, argsEscaped bo
 // Reports one path as the discobox's default user sees it. Every files operation acts as that user,
 // with that user's permissions (ADR 26-10-22-499). 404 for a path that does not exist.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat
 func (s *Server) handleStatSandboxFileRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stat-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/stat"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -26202,14 +26202,14 @@ func (s *Server) handleStatSandboxFileRequest(args [2]string, argsEscaped bool, 
 //
 // Stop a sandbox.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/stop
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/stop
 func (s *Server) handleStopSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stop-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/stop"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/stop"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -26365,14 +26365,14 @@ func (s *Server) handleStopSandboxRequest(args [2]string, argsEscaped bool, w ht
 // Ends the service's run and keeps its record, so its output is still readable and starting it again
 // resumes the same exec identity.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop
 func (s *Server) handleStopSandboxServiceRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stop-sandbox-service"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/stop"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -26532,14 +26532,14 @@ func (s *Server) handleStopSandboxServiceRequest(args [3]string, argsEscaped boo
 // The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId
 // query parameter. An idle stream sends a comment every 15 seconds.
 //
-// GET /projects/{projectId}/events
+// GET /api/projects/{projectId}/events
 func (s *Server) handleStreamSandboxEventsRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stream-sandbox-events"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/events"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/events"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -26683,14 +26683,14 @@ func (s *Server) handleStreamSandboxEventsRequest(args [1]string, argsEscaped bo
 //
 // Stream opaque resource snapshots for a sandbox exec.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream
 func (s *Server) handleStreamSandboxExecResourcesRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stream-sandbox-exec-resources"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/resources/stream"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -26851,14 +26851,14 @@ func (s *Server) handleStreamSandboxExecResourcesRequest(args [3]string, argsEsc
 // not running, which this never starts: starting it would begin a new run. Its last reported
 // provisioning is in its status.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs
 func (s *Server) handleStreamSandboxProvisionLogsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("stream-sandbox-provision-logs"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/provision/logs"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27017,14 +27017,14 @@ func (s *Server) handleStreamSandboxProvisionLogsRequest(args [2]string, argsEsc
 // runtime cannot freeze it is refused, as is one that is not running. Like a stop, it
 // cancels the wake the sandbox asked for.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/suspend
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/suspend
 func (s *Server) handleSuspendSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("suspend-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/suspend"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/suspend"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27180,14 +27180,14 @@ func (s *Server) handleSuspendSandboxRequest(args [2]string, argsEscaped bool, w
 // Restore an archived sandbox. Its container is recreated against the data that was retained and
 // left stopped; the pool agent starts it on first use. Conflicts if the sandbox is not archived.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/unarchive
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 func (s *Server) handleUnarchiveSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("unarchive-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/unarchive"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/unarchive"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27327,14 +27327,14 @@ func (s *Server) handleUnarchiveSandboxRequest(args [2]string, argsEscaped bool,
 //
 // Clear the project default harness config.
 //
-// DELETE /projects/{projectId}/harness-configs/{harnessConfigId}/default
+// DELETE /api/projects/{projectId}/harness-configs/{harnessConfigId}/default
 func (s *Server) handleUnsetDefaultHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("unset-default-harness-config"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}/default"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27474,14 +27474,14 @@ func (s *Server) handleUnsetDefaultHarnessConfigRequest(args [2]string, argsEsca
 //
 // Clear the project default pool.
 //
-// DELETE /projects/{projectId}/pools/{poolId}/default
+// DELETE /api/projects/{projectId}/pools/{poolId}/default
 func (s *Server) handleUnsetDefaultPoolRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("unset-default-pool"),
 		semconv.HTTPRequestMethodKey.String("DELETE"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}/default"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}/default"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27621,14 +27621,14 @@ func (s *Server) handleUnsetDefaultPoolRequest(args [2]string, argsEscaped bool,
 //
 // Update a harness config.
 //
-// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
+// PATCH /api/projects/{projectId}/harness-configs/{harnessConfigId}
 func (s *Server) handleUpdateHarnessConfigRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-harness-config"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/harness-configs/{harnessConfigId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/harness-configs/{harnessConfigId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27783,14 +27783,14 @@ func (s *Server) handleUpdateHarnessConfigRequest(args [2]string, argsEscaped bo
 //
 // Replace trust settings for an existing OIDC issuer.
 //
-// PUT /oidc-issuers/{issuerId}
+// PUT /api/oidc-issuers/{issuerId}
 func (s *Server) handleUpdateOidcIssuerRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-oidc-issuer"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/oidc-issuers/{issuerId}"),
+		semconv.HTTPRouteKey.String("/api/oidc-issuers/{issuerId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -27941,14 +27941,14 @@ func (s *Server) handleUpdateOidcIssuerRequest(args [1]string, argsEscaped bool,
 //
 // Update a pool.
 //
-// PATCH /projects/{projectId}/pools/{poolId}
+// PATCH /api/projects/{projectId}/pools/{poolId}
 func (s *Server) handleUpdatePoolRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-pool"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/pools/{poolId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/pools/{poolId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -28103,14 +28103,14 @@ func (s *Server) handleUpdatePoolRequest(args [2]string, argsEscaped bool, w htt
 //
 // Update pool status.
 //
-// POST /pool-agent/{poolId}/status
+// POST /api/pool-agent/{poolId}/status
 func (s *Server) handleUpdatePoolStatusRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-pool-status"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/pool-agent/{poolId}/status"),
+		semconv.HTTPRouteKey.String("/api/pool-agent/{poolId}/status"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -28261,14 +28261,14 @@ func (s *Server) handleUpdatePoolStatusRequest(args [1]string, argsEscaped bool,
 //
 // Update a project.
 //
-// PATCH /projects/{projectId}
+// PATCH /api/projects/{projectId}
 func (s *Server) handleUpdateProjectRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-project"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -28419,14 +28419,14 @@ func (s *Server) handleUpdateProjectRequest(args [1]string, argsEscaped bool, w 
 //
 // Update a sandbox.
 //
-// PATCH /projects/{projectId}/sandboxes/{sandboxId}
+// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}
 func (s *Server) handleUpdateSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-sandbox"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -28584,14 +28584,14 @@ func (s *Server) handleUpdateSandboxRequest(args [2]string, argsEscaped bool, w 
 // the sandbox then holds and returns the sandbox with it. A stopped sandbox is started to take the
 // change, and a sandbox that cannot be reached is an error rather than a change recorded only here.
 //
-// PATCH /projects/{projectId}/sandboxes/{sandboxId}/meta
+// PATCH /api/projects/{projectId}/sandboxes/{sandboxId}/meta
 func (s *Server) handleUpdateSandboxMetaRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-sandbox-meta"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/meta"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/meta"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -28746,14 +28746,14 @@ func (s *Server) handleUpdateSandboxMetaRequest(args [2]string, argsEscaped bool
 //
 // Update a sandbox provider instance.
 //
-// PATCH /projects/{projectId}/providers/{providerId}
+// PATCH /api/projects/{projectId}/providers/{providerId}
 func (s *Server) handleUpdateSandboxProviderInstanceRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-sandbox-provider-instance"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/providers/{providerId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/providers/{providerId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -28908,14 +28908,14 @@ func (s *Server) handleUpdateSandboxProviderInstanceRequest(args [2]string, args
 //
 // Update a secret.
 //
-// PUT /projects/{projectId}/secrets/{secretId}
+// PUT /api/projects/{projectId}/secrets/{secretId}
 func (s *Server) handleUpdateSecretRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-secret"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secrets/{secretId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secrets/{secretId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -29070,14 +29070,14 @@ func (s *Server) handleUpdateSecretRequest(args [2]string, argsEscaped bool, w h
 //
 // Change a secret binding's routes, lifetime or variable.
 //
-// PATCH /projects/{projectId}/secret-bindings/{bindingId}
+// PATCH /api/projects/{projectId}/secret-bindings/{bindingId}
 func (s *Server) handleUpdateSecretBindingRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("update-secret-binding"),
 		semconv.HTTPRequestMethodKey.String("PATCH"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/secret-bindings/{bindingId}"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/secret-bindings/{bindingId}"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -29232,14 +29232,14 @@ func (s *Server) handleUpdateSecretBindingRequest(args [2]string, argsEscaped bo
 //
 // Upgrade a sandbox to its harness config's current image.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/upgrade
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/upgrade
 func (s *Server) handleUpgradeSandboxRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("upgrade-sandbox"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/upgrade"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/upgrade"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -29398,14 +29398,14 @@ func (s *Server) handleUpgradeSandboxRequest(args [2]string, argsEscaped bool, w
 // hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
 // until.after, so nothing recorded between two calls is missed.
 //
-// POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("wait-sandbox-exec"),
 		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -29581,14 +29581,14 @@ func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, 
 // sandbox that does not exist does. A client that gets a 404 for a sandbox it can list goes on
 // polling the execs, each terminal's screen and the harness hooks for it.
 //
-// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/watch
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch
 func (s *Server) handleWatchSandboxAgentRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("watch-sandbox-agent"),
 		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/watch"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
@@ -29731,14 +29731,14 @@ func (s *Server) handleWatchSandboxAgentRequest(args [2]string, argsEscaped bool
 // when ifExists refuses (as an If-None-Match does) or ifVersion no longer matches, 409 when the path
 // is a directory, 404 when ifMissing refuses.
 //
-// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
+// PUT /api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content
 func (s *Server) handleWriteSandboxFileRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
 	statusWriter := &codeRecorder{ResponseWriter: w}
 	w = statusWriter
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("write-sandbox-file"),
 		semconv.HTTPRequestMethodKey.String("PUT"),
-		semconv.HTTPRouteKey.String("/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/agent/files/content"),
 	}
 	// Add attributes from config.
 	otelAttrs = append(otelAttrs, s.cfg.Attributes...)

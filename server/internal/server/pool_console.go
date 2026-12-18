@@ -34,7 +34,7 @@ import (
 // helper on the pool's host, which speaks those frames itself, so the route
 // relays them unread (ADR 26-12-11-469).
 func registerPoolConsoleRoutes(router chi.Router, service services.PoolService) {
-	router.Method(http.MethodGet, "/projects/{projectId}/pools/{poolId}/console", poolConsoleHandler(service))
+	router.Method(http.MethodGet, "/api/projects/{projectId}/pools/{poolId}/console", poolConsoleHandler(service))
 }
 
 func poolConsoleHandler(service services.PoolService) http.Handler {

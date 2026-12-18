@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
-
-	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 )
 
 // The inline source question offers what the create card offers: what the
@@ -36,7 +34,7 @@ func TestProjectSourcesAreWhatTheProjectWasCutFrom(t *testing.T) {
 		_, _ = w.Write([]byte(`{"sandboxes":[` + listing + `]}`))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

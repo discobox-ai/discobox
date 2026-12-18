@@ -181,7 +181,7 @@ func TestSaveHarnessChangesSendsCandidateOnce(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client, err := api.NewClient(server.URL)
+			client, err := newServerAPIClient(server.URL, http.DefaultClient)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -227,7 +227,7 @@ func TestListingChecksHarnessChangesAgainstCurrentSavedState(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := api.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestHarnessOfferDoesNotWakeStoppedBoxesOrSurvivePreviewFailure(t *testing.T
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	client, err := api.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestMarkHarnessChangesExplainedUpdatesTheProject(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	client, err := api.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}

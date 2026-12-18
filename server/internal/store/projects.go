@@ -177,7 +177,7 @@ func (s *Store) GetDefaultProjectForUser(ctx context.Context, userID string) (*m
 // SetDefaultProjectForUser moves the user's default-project flag to projectID.
 // The flag lives on the project row, so moving it is a two-statement write that
 // has to be atomic: a crash between them would leave the user with two default
-// projects (or none), and /projects/default resolves by that flag alone.
+// projects (or none), and /api/projects/default resolves by that flag alone.
 func (s *Store) SetDefaultProjectForUser(ctx context.Context, userID, projectID string) (*model.Project, error) {
 	var project *model.Project
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {

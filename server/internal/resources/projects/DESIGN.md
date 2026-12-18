@@ -4,12 +4,12 @@
 membership boundary every other resource is scoped to, and the default-project
 flag the `default` alias resolves.
 
-- `/projects` admits any authenticated principal. A person lists the projects
+- `/api/projects` admits any authenticated principal. A person lists the projects
   they hold a role in. The operator, a non-user principal, and a person
   discobot asserted list every project (ADR 26-10-07-005 §2).
 - Create requires the operator or a person, and set-default the operator,
   checked in the service. The creator owns the project and is its first
-  `project_admin`. Every `/projects/{id}` route reaches this package already
+  `project_admin`. Every `/api/projects/{id}` route reaches this package already
   authorized: `auth.PersonAuthorizer` holds a person to their role, and
   `auth.ProjectAuthorizer` admits the operator and resolves `default` to the
   operator's default project. People are refused that alias.
@@ -89,7 +89,7 @@ copies from the project their assertion names, and only that one. See
 for what is copied and why.
 
 - The copy plan is resolved and authorized before the project row is written.
-  `copyFromProjectId` accepts `default`, resolved here because `POST /projects`
+  `copyFromProjectId` accepts `default`, resolved here because `POST /api/projects`
   has no project path for the authorizer to resolve. Selecting pools implies
   providers: a pool binds to a provider instance in its own project.
 - Provider instances and pools are created through the owning services

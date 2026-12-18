@@ -8,9 +8,10 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 )
 
-// Generated operations follow the current contract. Keep sending their legacy
-// paths until the CLI and console can assume the server also serves the new
-// paths. Translate before sending so even writes are issued only once.
+// Generated operations follow the current contract, under /api. Keep sending
+// what a server from before it serves, the legacy paths and the root ones,
+// until the CLI and console can assume the server also serves the new paths.
+// Translate before sending so even writes are issued only once.
 func newServerAPIClient(baseURL string, client *http.Client) (*apiclientgen.Client, error) {
 	base, err := url.Parse(baseURL)
 	if err != nil {
@@ -48,7 +49,11 @@ func (c legacyServerAPIClient) Do(r *http.Request) (*http.Response, error) {
 	return c.client.Do(req)
 }
 
-func legacyServerAPIPath(path string) string {
+func legacyServerAPIPath(published string) string {
+	path, ok := strings.CutPrefix(published, "/api")
+	if !ok || !strings.HasPrefix(path, "/") {
+		return published
+	}
 	if path == "/server/peer" {
 		return "/peer"
 	}

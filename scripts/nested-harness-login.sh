@@ -32,9 +32,9 @@ nested_login_socket() {
 api() {
 	if [ $# -ge 3 ]; then
 		printf '%s' "$3" | curl -sS --unix-socket "$SOCKET" -X "$1" -H 'Content-Type: application/json' \
-			--data-binary @- -w '\n%{http_code}' "http://discobox.local/projects/$PROJECT$2"
+			--data-binary @- -w '\n%{http_code}' "http://discobox.local/api/projects/$PROJECT$2"
 	else
-		curl -sS --unix-socket "$SOCKET" -X "$1" -w '\n%{http_code}' "http://discobox.local/projects/$PROJECT$2"
+		curl -sS --unix-socket "$SOCKET" -X "$1" -w '\n%{http_code}' "http://discobox.local/api/projects/$PROJECT$2"
 	fi
 }
 

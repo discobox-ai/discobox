@@ -79,7 +79,7 @@ func (b *liveBoxes) Dial(ctx context.Context, projectID, sandboxID, path string,
 			continue
 		}
 		socket := box.socket
-		conn, response, err := websocket.Dial(ctx, "ws://rex"+strings.TrimPrefix(path, "/rex"), &websocket.DialOptions{
+		conn, response, err := websocket.Dial(ctx, "ws://rex"+strings.TrimPrefix(path, "/api/rex"), &websocket.DialOptions{
 			HTTPClient: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 			}}},
@@ -186,7 +186,7 @@ func startEndpoint(t *testing.T) *liveEndpoint {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	home := t.TempDir()
-	return &liveEndpoint{url: server.URL + "/rex/proj_a", binary: binary, home: home, boxes: boxes}
+	return &liveEndpoint{url: server.URL + "/api/rex/proj_a", binary: binary, home: home, boxes: boxes}
 }
 
 func (e *liveEndpoint) rex(t *testing.T, args ...string) string {

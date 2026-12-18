@@ -9,21 +9,21 @@
 - Authorizers should assert what a route is, not what it is not. Avoid negative checks like "not a pool agent route" as authorization criteria because new or misspelled routes can be unintentionally allowed.
 - One successful authorizer is sufficient to allow the request; order authorizers from most specific to broadest.
 - Avoid authorization by exclusion. General authenticated authorization must use an explicit exact-path or path-prefix allow-list (`authenticatedAllowedPaths`).
-- A new pool agent route must add its action to `poolRuntimeActions` in the same change. Unlisted routes are not pool routes and answer 403 to the real agent, which no service-level test notices; `TestEveryPoolRouteInTheContractIsAllowlisted` fails for any path under `/pool-agent/{poolId}/` in `server.yaml` that is not on it, so a route there that is not the pool agent's must be named as an exception in that test. Mark an action as taking a trailing resource ID only if it does; accepting one everywhere lets an unlisted subroute inherit pool access.
+- A new pool agent route must add its action to `poolRuntimeActions` in the same change. Unlisted routes are not pool routes and answer 403 to the real agent, which no service-level test notices; `TestEveryPoolRouteInTheContractIsAllowlisted` fails for any path under `/api/pool-agent/{poolId}/` in `server.yaml` that is not on it, so a route there that is not the pool agent's must be named as an exception in that test. Mark an action as taking a trailing resource ID only if it does; accepting one everywhere lets an unlisted subroute inherit pool access.
 - Do not authorize from request-body fields. Use principal, method, path parameters, query parameters, headers, and resource ownership loaded from those attributes. There is no exception; do not add an unauthenticated registration route for a pool or a box — its maker enrolls its key over the channel it made it with (ADR 26-10-24-953 §4).
 - Pool authentication must derive the principal's `PoolID` from the validated assertion, never from the URL or request body; the URL pool ID is only checked against it.
 - Pool runtime operations must compare the authenticated pool principal's `PoolID` to the path `poolId` before updating state.
 - Keep the request context limited to identity/authorization metadata; do not store mutable resource payloads or credentials in context.
 - Preserve public-path bypass (`IsPublicPath`) only for `/healthz`,
-  `/openapi.yaml`, `/docs`, `/docs/*`, `/ssh`, and `/ssh/connect`. `GET /ssh`
+  `/openapi.yaml`, `/docs`, `/docs/*`, and `/api/ssh`. `GET /api/ssh`
   (ADR 0024) serves the SSH endpoint discovery document — the advertised
   address and the server's SSH host *public* key, neither of which is a
   credential; publishing the key is the point, the same as a `known_hosts`
   line — and, like docs/openapi, it must be fetchable
   (`discobox admin ssh-config`) before any other credential exists.
-  `/ssh/connect` carries an SSH connection over HTTP and needs no HTTP auth for
-  the same reason the SSH TCP listener does not: SSH authenticates by public
-  key inside its own protocol before any channel exists. Do not widen this list
+  `/api/ssh/connect` carries an SSH connection over HTTP and is not public:
+  `SSHConnectAuthorizer` admits the CLI's own user only.
+  Do not widen this list
   further without the same "must work pre-auth and reveals nothing sensitive,
   or authenticates in-band" justification.
 - What a public path answers is held to the same bar as adding one. `/healthz`
@@ -78,7 +78,7 @@
 - A trailing slash is refused for every person route except one ending in `**`
   (`matchRolePath` with `trailingSlash`), which takes it as the root of what it
   proxies, such as `sandboxes/*/http/*/` for a port's root. The project's own
-  root (`/projects/ID/`) and every other route stay refused, since the router
+  root (`/api/projects/ID/`) and every other route stay refused, since the router
   reads a trailing slash as another route. Test it through `Authorize`, not
   only `MatchPersonRoute`.
 - Read an issuer's JWKS through `parseOIDCKeys`, never `json.Unmarshal` into a

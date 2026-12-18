@@ -169,7 +169,7 @@ func TestEditHarnessFileUpdatesConfiguredBucket(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"hc_1","projectId":"project-1","slug":"claude","name":"Claude","runCommand":["claude"],"builtIn":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestEditHarnessFileSavesABundleFileAsAnOverride(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"hc_1","projectId":"project-1","slug":"claude","name":"Claude","runCommand":["claude"],"builtIn":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestEditHarnessFileNoChangeSkipsUpdate(t *testing.T) {
 		t.Fatalf("unexpected request %s %s; unchanged edits must not call the API", r.Method, r.URL.Path)
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestEditorSaveUsesOriginalRevisionAndReportsConflict(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":409,"title":"Conflict","detail":"harness configuration changed"}`))
 	}))
 	defer server.Close()
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

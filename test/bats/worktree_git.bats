@@ -69,7 +69,7 @@ setup_file() {
     DISCOBOX_BATS_AGENT_SCHEME=http
   fi
   export DISCOBOX_BATS_AGENT_SCHEME
-  export DISCOBOX_BATS_URL="$DISCOBOX_BATS_SERVER/projects/$DISCOBOX_BATS_PROJECT_ID/sandboxes/$DISCOBOX_BATS_SANDBOX_ID/git-repositories/primary.git"
+  export DISCOBOX_BATS_URL="$DISCOBOX_BATS_SERVER/api/projects/$DISCOBOX_BATS_PROJECT_ID/sandboxes/$DISCOBOX_BATS_SANDBOX_ID/git-repositories/primary.git"
 }
 
 # teardown_file purges the one discobox this suite made, by its recorded ID.

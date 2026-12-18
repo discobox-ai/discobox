@@ -67,7 +67,7 @@ func TestSSHIngressRouteServesTheHostKey(t *testing.T) {
 // TestSSHIngressIsPublic pins the auth exemption: ssh-config has to read this
 // before any other credential exists, and a host public key is not one.
 func TestSSHIngressIsPublic(t *testing.T) {
-	if !auth.IsPublicPath("/ssh") {
-		t.Fatal("/ssh must be reachable without authentication")
+	if !auth.IsPublicPath("/api/ssh") {
+		t.Fatal("/api/ssh must be reachable without authentication")
 	}
 }

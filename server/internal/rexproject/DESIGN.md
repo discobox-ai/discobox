@@ -1,15 +1,15 @@
 # A Project's Rex Endpoint
 
-`/rex/{projectId}/api/control` and `/api/data` are one Rex server to a Rex
+`/api/rex/{projectId}/api/control` and `/api/data` are one Rex server to a Rex
 client, the official rex CLI or Rex Desktop, whose sessions are the
 project's boxes
 ([ADR 26-12-08-817](../../../docs/adr/26-12-08-817-rex-server-runs-every-terminal-and-exec-in-a-box-and-the-sandbox-agent-keeps-its-api-over-it.md) §9).
 `ProjectAuthorizer` holds the route to the project's members, as it does
-`/projects/{projectId}/…` (`default` included); no role route names it.
+`/api/projects/{projectId}/…` (`default` included); no role route names it.
 
 ```mermaid
 flowchart LR
-  C[Rex client] -->|/rex/p/api/control| E[rexproject.Endpoint]
+  C[Rex client] -->|/api/rex/p/api/control| E[rexproject.Endpoint]
   E -->|answers itself| P[session.list, bootstrap,<br/>target.resolve, server.*]
   E -->|one upstream per box reached| R1[box 1's Rex route]
   E --> R2[box 2's Rex route]

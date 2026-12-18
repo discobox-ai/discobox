@@ -167,7 +167,7 @@ lags it by the 15s poll). `d cp` scripts into `/tmp`.
 
 # Verifying the sandbox event stream (`discobox events`, ADR 26-10-29-316)
 
-Follow it two ways at once: `curl -sN http://127.0.0.1:8080/projects/default/events > $S/raw.sse &`
+Follow it two ways at once: `curl -sN http://127.0.0.1:8080/api/projects/default/events > $S/raw.sse &`
 for the frames, and `d events` in a `tmux -L verify` pane for the CLI. Then
 drive a `d run -d -H shell --no-source` box through `stop`, `start`, `rm`
 and `admin box purge` (it takes `</dev/null`, no `--yes`).
@@ -193,11 +193,11 @@ for each request; `d rm` and `admin box purge` deny them afterwards. For
 the paths one box cannot reach (a refusal on several boxes, a server
 restart, a reset), drive the real binaries against a stand-in API instead:
 a small Python `ThreadingHTTPServer`
-that answers `/projects`, `/projects/<p>`, `.../sandboxes` (and
+that answers `/api/projects`, `/api/projects/<p>`, `.../sandboxes` (and
 `.../sandboxes/<id>` for the listed name), `.../approval-requests`,
 `.../secret-rejections` from a JSON file, and `.../events` by tailing a file
-of SSE blocks you append to (strip an `/api` prefix: the stream is read at
-`/api/projects/<p>/events`, the generated client at `/projects/...`).
+of SSE blocks you append to. Strip a leading `/api` in the stand-in: the CLI
+sends the other paths without it, and its event stream with it.
 
 - **The desktop:** `dbus-daemon --session --address=unix:path=/tmp/vbus.sock
   --fork --print-pid`, then a 20-line godbus program that exports
@@ -349,14 +349,14 @@ and that the process started after the build (no `ps` in the image: walk
   unswapped sentinel also gets a 401, so check the audit row's secret
   column. Sentinels are in
   the box's `/run/discobox/secrets/secrets.json` (root). What was recorded:
-  `curl 127.0.0.1:8080/projects/<project>/secret-rejections`.
+  `curl 127.0.0.1:8080/api/projects/<project>/secret-rejections`.
 - The control plane's judgment of a refusal (renewal, cooldown, generation)
   without an upstream: `d secret create --type oauth --token-url
   http://127.0.0.1:<port>/token ...` against a local token endpoint that logs
   each refresh, bind it to any box, read the sentinel from the loop's
   `.tmp/discobox/discobox.db` (`sandbox_secrets.sentinel`), and POST
   `{"sandboxId","sentinel","host","outcome":"rejected"[,"valueGeneration"]}`
-  to `/pool-agent/<pool>/sandbox-secret-rejections` as the dev pool (minted
+  to `/api/pool-agent/<pool>/sandbox-secret-rejections` as the dev pool (minted
   with the `secret:resolve` scope, [below](#verifying-a-pool-route-as-the-dev-pool-the-asset-api-any-pool-agentpoolid)).
   The token endpoint's log says what was renewed; `secret_rejections` in the
   same database what was recorded. A generation is the secret's ID, a dot,
@@ -592,7 +592,7 @@ env -i HOME=$HOME PATH=$PATH DISCOBOX_ENV_FILE=$S/empty.env \
   DISCOBOX_CONFIG_DIR=$S/config DISCOBOX_CACHE_DIR=$S/cache \
   DISCOBOX_SERVER_LISTEN=unix://$SOCK/s.sock,http://127.0.0.1:18471 \
   $S/discobox-server > $S/server.log 2>&1 &
-until curl -s 127.0.0.1:18471/projects | grep -q '"id"'; do sleep 1; done
+until curl -s 127.0.0.1:18471/api/projects | grep -q '"id"'; do sleep 1; done
 ```
 
 - Name a `unix://` socket of your own in `DISCOBOX_SERVER_LISTEN`: otherwise
@@ -603,7 +603,7 @@ until curl -s 127.0.0.1:18471/projects | grep -q '"id"'; do sleep 1; done
   creates a real pool per project: `discobox-vm-pool_<id>` containers,
   `discobox-pool-pool_<id>-docker` and anonymous volumes, and
   `discobox-sbnet-pool_<id>` networks. Remove only those named for *this*
-  server's pool IDs, read from its own API (`GET /projects/<id>/pools`)
+  server's pool IDs, read from its own API (`GET /api/projects/<id>/pools`)
   before stopping it. Never select by the `discobox-vm-pool_` prefix or by
   what is new since a snapshot: the dev loop recreates its own pool
   containers at any time, and on 10-08 a snapshot diff removed its default
@@ -754,7 +754,7 @@ server's output is `$DISCOBOX_STATE_DIR/*.log`; `systemctl --user list-units
 
 `new -d -H shell` a lead, and turn its discobox API on from outside — it is the
 sandbox's `discoboxApi` setting, a person's to set (`PATCH
-/projects/<p>/sandboxes/<id>` with `{"discoboxApi": true}`, or
+/api/projects/<p>/sandboxes/<id>` with `{"discoboxApi": true}`, or
 `discobox admin box update <lead> --discobox-api`). Then run `discobox …` inside the lead: the pool's gate
 forwards it, and the server answers in the sandbox role. Without the setting
 every call is a `403` saying this discobox may not call the discobox API.
@@ -832,7 +832,7 @@ opened. Notes:
 - `pgrep -f <cli path>` also matches your own tool shell, and a `kill` of
   that kills the shell (exit 144): use `pgrep -x`.
 
-# Verifying a pool route as the dev pool (the asset API, any `/pool-agent/{poolId}/…`)
+# Verifying a pool route as the dev pool (the asset API, any `/api/pool-agent/{poolId}/…`)
 
 A pool route answers only the pool's own signed assertion, so `curl` it with
 one minted from the dev pool's key. The key is in the pool container; copy it
@@ -919,7 +919,7 @@ docker exec <pool> cat /var/lib/discobox/projects/*/pools/*/sandboxes/<sbx>/deli
 d exec <sbx> -- curl -sS -D- https://assets.discobox.internal/discobox-platform
 ```
 
-- Pins on the server: `curl 127.0.0.1:8080/projects/<p>/sandboxes/<sbx>`
+- Pins on the server: `curl 127.0.0.1:8080/api/projects/<p>/sandboxes/<sbx>`
   (`config.bundleDigest`, `config.platformBundleDigest`, `runtime.upgrade`).
 - The pool's store is `/var/lib/discobox/cache/projects/*/pools/*/build/assets/
   blobs/sha256/` in the pool container; `rm` or `dd conv=notrunc` a blob there
@@ -1423,7 +1423,7 @@ discobox-access request ... --wait`, built with `CGO_ENABLED=0 go build
 or it races the listener (`connection refused`).
 
 The CLI's rendering of a power-down: a stub API (`python3 -I`) answering
-`GET /projects/default/sandboxes` with `{"sandboxes":[…]}` and `/healthz`;
+`GET /api/projects/default/sandboxes` with `{"sandboxes":[…]}` and `/healthz`;
 `./build/discobox --server http://127.0.0.1:<port> ls`. Each sandbox needs the
 schema's required `id`, `projectId`, `createdByUserId`, `displayName`,
 `config.name`, `createdAt`, `updatedAt` and `runtime`, whose own required
@@ -1441,7 +1441,7 @@ and harness bundles (`.env`'s `DISCOBOX_PLATFORM_BUNDLE` and
 box is pinned to an agent carrying the change.
 
 ```bash
-B=http://127.0.0.1:8080/projects/default/sandboxes/<sbx_id>/agent/files
+B=http://127.0.0.1:8080/api/projects/default/sandboxes/<sbx_id>/agent/files
 curl -s "$B/stat?path=~"
 printf hi | curl -s -X PUT -H 'Content-Type: application/octet-stream' \
   --data-binary @- "$B/content?path=notes/a.md&parents=true"
@@ -1567,7 +1567,7 @@ these exercise as unverified at runtime.
   `waiting for the control plane to open its channel` then `control-plane
   channel open`, and `/etc/discobox/pool-agent/bootstrap.json` has
   `controlPlaneChannel: true` and the socket URL. `curl --unix-socket
-  /run/discobox/control-plane.sock http://cp/projects` on the pool machine is
+  /run/discobox/control-plane.sock http://cp/api/projects` on the pool machine is
   a 401 (`...reaches only that pool's routes`), `/healthz` a 200.
 - Restart the server: the agent logs `control-plane channel closed`, then
   `open` again within seconds, the same pid.
@@ -1585,7 +1585,7 @@ $S/after`). In each copy, never the checkout:
   `probe_export.go` to `pool-agent/proxyagent` exporting a function that
   does `WriteResolveContext(layout.ContainerAt(dir), …, cpURL, token)`,
   `newSecretResolver`, sets `gateClient.Timeout` (1s), and calls `Gate` with
-  a `POST https://api.discobox.internal/projects/default/sandboxes/<id>/repair`.
+  a `POST https://api.discobox.internal/api/projects/default/sandboxes/<id>/repair`.
 - A `pool-agent/cmd/probe` main serves the control plane as
   `httptest.NewServer(requestprogress.Middleware(h))`, where `h` reports a
   phase, sleeps past the window, and answers. Before #1848 it fails at the
@@ -1593,7 +1593,7 @@ $S/after`). In each copy, never the checkout:
   answered. Also run it with `h` silent: it must still be cut.
 - The real CLI against a fake control plane with the same middleware (a main
   in the copy's `internal/cmd`): `admin box repair` first lists
-  `GET /projects/default/sandboxes` (`{"sandboxes":[…]}`, each with `id`,
+  `GET /api/projects/default/sandboxes` (`{"sandboxes":[…]}`, each with `id`,
   `projectId`, `createdByUserId`, `displayName`, `config.name`, `runtime`
   `desiredState`/`state` (`ready`)/`generation`/`observedGeneration`,
   `createdAt`, `updatedAt`), then posts the repair. `curl -sv -X POST` on it
@@ -1826,8 +1826,8 @@ says `standby`, `active` or `draining`.
   handover: never assume `a`) on the pool machine (`disco-vm --driver archil
   --pool prov-<provider> exec pool-<pool> sh -c …`) lets it move at once.
 - **Clean up**: `discobox rm` only archives, and an archived box still holds
-  its pool: purge with `POST /projects/default/sandboxes/<id>/purge` on
-  `http://127.0.0.1:8080` (no `/api` prefix), then `admin pool rm` and
+  its pool: purge with `POST /api/projects/default/sandboxes/<id>/purge` on
+  `http://127.0.0.1:8080`, then `admin pool rm` and
   `admin provider rm`.
 - A non-TTY `exec` whose stream is cut while a newer agent already answers
   exits 1 with `the stream ended without an exit status`, saying whether the

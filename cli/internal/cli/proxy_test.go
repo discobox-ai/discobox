@@ -252,14 +252,14 @@ func TestProxyDesktopLinkCarriesTheToken(t *testing.T) {
 	listing := `{"services":[{"id":"api","name":"API","status":"running"},` +
 		`{"id":"ai.discobox.desktop","name":"Desktop","status":"stopped","accessToken":"a/b+c"}]}`
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/projects/project-1/sandboxes/sbx-1/agent/services" {
+		if r.URL.Path != "/api/projects/project-1/sandboxes/sbx-1/services" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(listing))
 	}))
 	t.Cleanup(server.Close)
-	client, err := apiclientgen.NewClient(server.URL)
+	client, err := newServerAPIClient(server.URL, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
 	}

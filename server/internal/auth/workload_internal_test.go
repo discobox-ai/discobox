@@ -29,7 +29,7 @@ func TestWorkloadRoleRequiresOwnership(t *testing.T) {
 					method = http.MethodGet
 				}
 				ctx := WithPrincipal(t.Context(), Principal{Type: PrincipalTypeWorkload, UserID: owner, ProjectID: "proj-1"})
-				req := httptest.NewRequestWithContext(ctx, method, "/projects/default/"+path, nil)
+				req := httptest.NewRequestWithContext(ctx, method, "/api/projects/default/"+path, nil)
 				allowed, err := authorizer.Authorize(req)
 				if owner == "user-1" && (!allowed || err != nil) {
 					t.Fatalf("owner denied: %v", err)

@@ -24,16 +24,25 @@ func New(services services.Services) *Handler {
 	return &Handler{services: services}
 }
 
-// NewServer creates an http.Handler from the generated OpenAPI server scaffold.
-func NewServer(services services.Services, opts ...serverapi.ServerOption) (http.Handler, error) {
+// Server is the generated OpenAPI server, serving each request through a
+// responseWriter. Its FindPath says which paths are routes of the API.
+type Server struct {
+	*serverapi.Server
+}
+
+// ServeHTTP records how the generated route's response goes.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.Server.ServeHTTP(&responseWriter{ResponseWriter: w}, r)
+}
+
+// NewServer creates the API's server from the generated OpenAPI scaffold.
+func NewServer(services services.Services, opts ...serverapi.ServerOption) (*Server, error) {
 	opts = append(opts, serverapi.WithErrorHandler(problemErrorHandler))
 	generated, err := serverapi.NewServer(New(services), opts...)
 	if err != nil {
 		return nil, err
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		generated.ServeHTTP(&responseWriter{ResponseWriter: w}, r)
-	}), nil
+	return &Server{Server: generated}, nil
 }
 
 // responseWriter records how a generated route's response went, which
@@ -70,7 +79,7 @@ func (w *responseWriter) Write(p []byte) (int, error) {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *responseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// generatedResponse finds the responseWriter NewServer gave the generated
+// generatedResponse finds the responseWriter Server gave the generated
 // scaffold under w, which the scaffold wraps in a writer of its own.
 func generatedResponse(w http.ResponseWriter) *responseWriter {
 	for {

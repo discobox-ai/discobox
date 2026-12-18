@@ -64,7 +64,7 @@ func (s *Service) resolveCopyPlan(ctx context.Context, userID string, input serv
 			return copyPlan{}, apperrors.NewStatusError(http.StatusForbidden, "source project access denied: the discobot assertion is for another project")
 		}
 	}
-	// POST /projects carries no project path parameter, so the "default" alias
+	// POST /api/projects carries no project path parameter, so the "default" alias
 	// the project authorizer resolves for project-scoped routes has to be
 	// resolved here instead.
 	person := principal.Type == auth.PrincipalTypePerson
