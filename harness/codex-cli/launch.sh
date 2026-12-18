@@ -102,14 +102,6 @@ fi
 sudo -n flock /run/lock/discobox-codex-trust.lock \
 	node /usr/local/libexec/discobox/codex-trust.cjs "$PWD"
 
-# Codex copies to the native clipboard first and writes OSC 52 to its terminal
-# only when it sees an SSH (or tmux) session. The image's DISPLAY=:0 gives it a
-# native clipboard that works — the box's own X server, which nothing outside
-# the box reads — so without this a copy succeeds into that and never reaches
-# the user's terminal. A sandbox is a remote session in every sense Codex
-# means, and Codex tests only that the variable is set; the value is the
-# variable's documented shape ("client_ip client_port server_ip server_port")
-# with nothing real to put in it. A real SSH session's value is kept.
 # A client sign-in (ADR 26-12-15-359 §3) is written into ~/.codex/auth.json
 # before every launch, over any login there, and once it is signed out, what
 # was written for it is taken out. A failure is reported and the launch goes
@@ -119,6 +111,14 @@ flock -x "$HOME/.config/discobox/harness-capture.lock" \
 	node /usr/local/libexec/discobox/harness-capture/signin.cjs codex \
 	/usr/local/libexec/discobox/codex-image.json /usr/local/libexec/discobox/codex-signin.cjs || :
 
+# Codex copies to the native clipboard first and writes OSC 52 to its terminal
+# only when it sees an SSH (or tmux) session. The image's DISPLAY=:0 gives it a
+# native clipboard that works — the box's own X server, which nothing outside
+# the box reads — so without this a copy succeeds into that and never reaches
+# the user's terminal. A sandbox is a remote session in every sense Codex
+# means, and Codex tests only that the variable is set; the value is the
+# variable's documented shape ("client_ip client_port server_ip server_port")
+# with nothing real to put in it. A real SSH session's value is kept.
 export SSH_CONNECTION="${SSH_CONNECTION:-127.0.0.1 0 127.0.0.1 0}"
 
 # Codex has no supported setting for moving only its consolidated memory
