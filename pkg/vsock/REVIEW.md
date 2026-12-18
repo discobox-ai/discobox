@@ -17,7 +17,9 @@
   returns that error to its caller. The session ends when its reads do.
   yamux counts the dropped frames against the send window, so the failure
   must also wake a Write waiting for window (`wakeWriters`): without it that
-  Write waits for the reads to end.
+  Write waits for the reads to end. `framedConn`'s deadline setters put the
+  wake's past deadline back after a failure, since a caller resetting its own
+  deadline would otherwise undo it.
 - **The framing has no liveness of its own.** Keepalive is off, and a failed
   write no longer ends the session, so a framed connection lives exactly as
   long as its socket reads do, like an unframed one. Don't add a timer that

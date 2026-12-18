@@ -449,8 +449,27 @@ func (c *framedConn) Close() error {
 	return errors.Join(err, c.session.Close())
 }
 
-func (c *framedConn) LocalAddr() net.Addr                { return c.stream.LocalAddr() }
-func (c *framedConn) RemoteAddr() net.Addr               { return c.stream.RemoteAddr() }
-func (c *framedConn) SetDeadline(t time.Time) error      { return c.stream.SetDeadline(t) }
-func (c *framedConn) SetReadDeadline(t time.Time) error  { return c.stream.SetReadDeadline(t) }
-func (c *framedConn) SetWriteDeadline(t time.Time) error { return c.stream.SetWriteDeadline(t) }
+func (c *framedConn) LocalAddr() net.Addr               { return c.stream.LocalAddr() }
+func (c *framedConn) RemoteAddr() net.Addr              { return c.stream.RemoteAddr() }
+func (c *framedConn) SetReadDeadline(t time.Time) error { return c.stream.SetReadDeadline(t) }
+
+// SetDeadline sets both deadlines, the write one through SetWriteDeadline.
+func (c *framedConn) SetDeadline(t time.Time) error {
+	if err := c.SetReadDeadline(t); err != nil {
+		return err
+	}
+	return c.SetWriteDeadline(t)
+}
+
+// SetWriteDeadline sets the stream's write deadline. Once a write has failed,
+// it puts back the past deadline wakeWriters set, or a Write waiting for
+// window would wait again until the reads end. The failure is recorded before
+// wakeWriters sets its deadline, so a deadline stored after that one finds the
+// failure here.
+func (c *framedConn) SetWriteDeadline(t time.Time) error {
+	err := c.stream.SetWriteDeadline(t)
+	if c.transport.writeErr() != nil {
+		c.transport.wakeWriters()
+	}
+	return err
+}
