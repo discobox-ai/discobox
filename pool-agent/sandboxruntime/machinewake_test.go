@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/vm/pkg/machine"
+
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
 
@@ -231,5 +233,66 @@ func TestAStopThatLeavesTheMachineRunningIsStalled(t *testing.T) {
 	}
 	if resumed, _ := resumedAndWoken(agent.told()[before:]); len(resumed) != 0 {
 		t.Fatalf("a second use told the agent resumed %v", resumed)
+	}
+}
+
+// A sleep whose freeze takes effect late, which the state poll then reads
+// stopped (archil reads a sandbox it is resuming so) and the provider
+// resumes, is no longer frozen, and nothing told its guest it resumed. The
+// start made for its wake finds it running in the boot it slept in, and hands
+// the wake over, once, as #2518's third occurrence (sbx_0efpr74hs5hg40w0)
+// needed.
+func TestAWakeStartAfterAFreezeClearedByAStoppedReadHandsOverTheWake(t *testing.T) {
+	for _, placed := range []bool{true, false} {
+		id := "sbx_w12"
+		if !placed {
+			id = "sbx_w13"
+		}
+		f, inst := freezeFixture(t, nil, id)
+		ctx := context.Background()
+		r := f.runtime
+		f.driver.pauseLate.Store(true)
+		if _, err := r.PowerDownSandbox(ctx, id, PowerDownSleep); err != nil {
+			t.Fatalf("placed=%v: sleep: %v", placed, err)
+		}
+		requireFrozenRecord(t, r, id, true, "slept")
+		// Read stopped as the provider resumes it, then running.
+		f.driver.pending.Store(true)
+		if err := r.settleFrozen(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		f.driver.pending.Store(false)
+		requireFrozenRecord(t, r, id, false, "read stopped")
+		requirePoweredDownRecord(t, r, id, true, "read stopped")
+		if _, err := f.owner.Start(ctx, inst, machine.BootOptions{}); err != nil {
+			t.Fatalf("resume behind the pool's back: %v", err)
+		}
+		if !placed {
+			if err := os.Remove(r.placedRecordPath(id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		agent := f.agents.get(t, id)
+		before := len(agent.told())
+		if err := r.StartSandbox(ctx, id, wakeStart(wakeTime)); err != nil {
+			t.Fatalf("placed=%v: wake: %v", placed, err)
+		}
+		// Kept, the placement lets the start find the boot the sandbox
+		// slept in; removed, the start restarts it in place, and the new
+		// boot's agent is the one told.
+		told := agent.told()[before:]
+		if now := f.agents.get(t, id); placed != (now == agent) {
+			t.Fatalf("placed=%v: the wake's start kept the agent = %v", placed, now == agent)
+		} else if !placed {
+			if len(told) != 0 {
+				t.Fatalf("the boot the sandbox slept in was told %v before its restart", told)
+			}
+			told = now.told()
+		}
+		resumed, woken := resumedAndWoken(told)
+		if want := []string{"resumed 2026-12-05T12:00:00Z"}; !slices.Equal(resumed, want) || len(woken) != 0 {
+			t.Fatalf("placed=%v: the wake's start told the agent resumed %v and woken %v, want resumed %v", placed, resumed, woken, want)
+		}
+		requirePoweredDownRecord(t, r, id, false, "woken")
 	}
 }

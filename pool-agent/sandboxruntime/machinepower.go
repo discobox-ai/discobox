@@ -330,6 +330,14 @@ func (r *MachineSandboxRuntime) settleFrozen(ctx context.Context, sandboxID stri
 		slog.InfoContext(ctx, "a sandbox machine the pool froze runs again; running its after-thaw steps", "sandboxId", sandboxID)
 		return r.thawedLocked(ctx, sandboxID, &record, time.Time{})
 	case engine.Stopped:
+		// Logged, since this trusts a stopped read from every driver, and
+		// archil reads a sandbox it is resuming as stopped too: one cleared
+		// here may run again in the boot it slept in, with no after-thaw
+		// steps. After a confirmed power-down machineRecord.PoweredDown still
+		// stands, and the start made for its wake hands the wake over
+		// (#2518's third occurrence). After a suspend nothing makes those
+		// steps up; what a settle should do with archil's read is #2618's.
+		slog.InfoContext(ctx, "a sandbox machine the pool froze reads stopped; it is no longer frozen", "sandboxId", sandboxID)
 		record.Frozen = false
 		return r.writeMachineRecord(sandboxID, record)
 	}
