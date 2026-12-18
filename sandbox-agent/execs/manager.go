@@ -1407,14 +1407,14 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return err
 	}
 	if frames != nil {
+		// After the exit the client closes (ADR 26-11-24-684 §7): the host
+		// stream's close of frames leaves the connection open, draining the
+		// client (keepalive.Conn.Close), and its Attach returns only once its
+		// reader's read of the client has failed. Returning sooner would end
+		// the request context frames lives on, and so close it under a paused
+		// client.
 		defer func() { _ = frames.Close() }()
-		err := attach.serve(frames, replay)
-		// The client closes an attach whose exit it was sent (ADR
-		// 26-11-24-684 §7): the stream's own close of frames waits for that
-		// (keepalive.Conn.Close), and its reader goes on reading the client
-		// until then.
-		frames.Linger(ctx)
-		return err
+		return attach.serve(frames, replay)
 	}
 	defer func() { _ = conn.Close() }()
 	return attach.serve(shimruntime.FrameConn(conn, bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))), replay)

@@ -229,9 +229,9 @@ type AttachOptions struct {
 //
 // Attach owns conn while it serves and closes it before returning, which is
 // what releases this attach's reader and a writer blocked on a viewer that
-// stopped reading. A conn whose close after the exit waits for its client
-// (an agreed attach's keepalive.Conn, see execstream.Conn) releases the reader
-// only then, and passes it no frame meanwhile. Attach returns once both have
+// stopped reading. A conn whose close after the exit leaves it open for its
+// client (an agreed attach's keepalive.Conn, see execstream.Conn) releases the
+// reader only once the client has closed, and passes it no frame meanwhile. Attach returns once both have
 // stopped, so what a client sent has been applied and its resume state saved,
 // and the caller may release what OnFrame writes into. An OnFrame that blocks
 // therefore holds Attach for as long as it does, though the attacher has

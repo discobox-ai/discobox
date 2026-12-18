@@ -3,12 +3,14 @@ package execs
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
+	"github.com/discobox-ai/discobox/pkg/execstream/keepalive"
 	"github.com/discobox-ai/discobox/pkg/execstream/resume"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
@@ -621,5 +624,134 @@ func TestRexAttachEndsWhileItsInputIsWritten(t *testing.T) {
 				t.Fatal("the attach is over and its input still waits on rex")
 			}
 		})
+	}
+}
+
+// A rex attach that agreed the in-band keepalive, served by Manager.Attach
+// over a websocket: the agent judges the client only by what it reads, so a
+// client that pings while it reads nothing is not taken for gone past the
+// silence, and the run's output and its exit reach the client once it reads,
+// exit last. After the exit the agent writes nothing but keepalive frames
+// and Attach returns only once the client closes: returning sooner ends the
+// request context the connection lives on, and so closes it.
+func TestRexAttachWithKeepaliveHoldsAPausedClient(t *testing.T) {
+	timing := keepalive.Timing{Interval: 50 * time.Millisecond, Silence: time.Second, MaxGrace: 10 * time.Second}
+	saved := attachKeepalive
+	attachKeepalive.InBand = timing
+	t.Cleanup(func() { attachKeepalive = saved })
+	rex := &fakeRex{ready: true, open: fakeData(t), done: make(chan struct{})}
+	manager, _ := newRexManager(t, rex)
+	exec := startRex(t, manager)
+
+	served := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		served <- manager.Attach(r.Context(), w, r, exec.ID, false, func() {})
+	}))
+	t.Cleanup(server.Close)
+	ws, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{
+		Subprotocols:   []string{keepalive.Subprotocol},
+		OnPingReceived: func(context.Context, []byte) bool { return false },
+	})
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ws.Subprotocol(); got != keepalive.Subprotocol {
+		t.Fatalf("agent agreed subprotocol %q, want %q", got, keepalive.Subprotocol)
+	}
+	conn := websocket.NetConn(t.Context(), ws, websocket.MessageBinary)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	// The client pings, so the agent hears from it, but reads nothing yet.
+	stopPinging := make(chan struct{})
+	pinging := make(chan struct{})
+	go func() {
+		defer close(pinging)
+		for n := uint64(1); ; n++ {
+			select {
+			case <-stopPinging:
+				return
+			case <-time.After(timing.Interval):
+			}
+			var counter [8]byte
+			binary.BigEndian.PutUint64(counter[:], n)
+			if frame.Write(conn, frame.KeepalivePing, counter[:]) != nil {
+				return
+			}
+		}
+	}()
+	stop := sync.OnceFunc(func() { close(stopPinging); <-pinging })
+	t.Cleanup(stop)
+
+	// The run ends while the client is paused, which lasts past the agent's
+	// silence.
+	time.Sleep(timing.Silence / 2)
+	ended, _ := manager.readRuntime(exec.ID)
+	ended.Status, ended.ExitedAt = StatusExited, ptrTime(time.Now())
+	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+		t.Fatal(err)
+	}
+	close(rex.done)
+	select {
+	case err := <-served:
+		t.Fatalf("the attach ended while its client was paused: %v", err)
+	case <-time.After(3 * timing.Silence):
+	}
+
+	// The client reads again: the output, then the exit, last.
+	var stdout strings.Builder
+	exited := make(chan struct{})
+	readEnded := make(chan error, 1)
+	go func() {
+		sawExit := false
+		for {
+			next, err := frame.Read(conn)
+			if err != nil {
+				readEnded <- err
+				return
+			}
+			switch next.Type {
+			case frame.KeepalivePing, frame.KeepalivePong:
+			case frame.Exit:
+				sawExit = true
+				close(exited)
+			default:
+				if sawExit {
+					readEnded <- fmt.Errorf("frame %d after the exit", next.Type)
+					return
+				}
+				if next.Type == frame.Stdout {
+					stdout.WriteString(string(next.Payload))
+				}
+			}
+		}
+	}()
+	select {
+	case <-exited:
+	case err := <-readEnded:
+		t.Fatalf("the client's read ended before the exit: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no exit reached the client")
+	}
+	if !strings.Contains(stdout.String(), fakeDataOutput) {
+		t.Fatalf("no %q before the exit in %q", fakeDataOutput, stdout.String())
+	}
+
+	// After the exit the attach is served until the client closes.
+	select {
+	case err := <-served:
+		t.Fatalf("the attach ended after the exit, before the client closed: %v", err)
+	case err := <-readEnded:
+		t.Fatalf("the client's read ended after the exit: %v", err)
+	case <-time.After(3 * timing.Silence):
+	}
+	stop()
+	_ = ws.Close(websocket.StatusNormalClosure, "")
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach was still served after the client closed")
 	}
 }

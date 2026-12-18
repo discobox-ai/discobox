@@ -73,8 +73,7 @@ const (
 	// Agent is the sandbox agent's end. After it has written an exit frame
 	// it writes nothing but keepalive frames and leaves the close to the
 	// client: Close then closes the connection only once the client has
-	// closed it, been found gone or the Conn's context ended, and Linger
-	// waits for that.
+	// closed it, been found gone or the Conn's context ended.
 	Agent Side = iota
 	// Client is a client's end. It closes the connection once it has read an
 	// exit frame, so the agent's answering close reaches a client that reads.
@@ -134,8 +133,6 @@ type Conn struct {
 	answeredCh chan struct{}
 
 	ctx       context.Context
-	readDone  chan struct{}
-	readOnce  sync.Once
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
@@ -161,7 +158,6 @@ func New(ctx context.Context, conn net.Conn, side Side, timing Timing) *Conn {
 		judgeWake:  make(chan struct{}, 1),
 		answeredCh: make(chan struct{}),
 		ctx:        ctx,
-		readDone:   make(chan struct{}),
 		done:       make(chan struct{}),
 	}
 	go c.send(ctx)
@@ -197,7 +193,6 @@ func (c *Conn) read(p []byte) (int, error) {
 		if c.gone.Load() {
 			err = ErrPeerGone
 		}
-		c.readOnce.Do(func() { close(c.readDone) })
 	}
 	return n, err
 }
@@ -230,9 +225,10 @@ func (c *Conn) Next() (typ byte, size int, payload io.Reader, err error) {
 	return typ, size, payloadReader{c}, nil
 }
 
-// nextLocked is Next under readMu. After an agent's Close that waits for the
-// client (Close), it returns no frame at all: it reads and drops what the
-// client sends, keepalive frames still handled, until a read fails.
+// nextLocked is Next under readMu. After an agent's Close after the exit,
+// which leaves the connection open for the client, it returns no frame at
+// all: it reads and drops what the client sends, keepalive frames still
+// handled, until a read fails.
 func (c *Conn) nextLocked() (byte, int, error) {
 	r := connReader{c}
 	if c.payload.N > 0 {
@@ -344,27 +340,6 @@ func (c *Conn) Probe(ctx context.Context) error {
 		}
 	}
 }
-
-// Linger is what the agent's end does before it ends an attach whose exit
-// frame it has written: it waits for the client to close, while its reads go
-// on (the caller's), so the client's close is read and a client that is gone
-// is still found. It returns at once when no exit frame was written: a stream
-// that ended without one is closed at once, so the client reconnects.
-func (c *Conn) Linger(ctx context.Context) {
-	if c.side != Agent || !c.exitWritten.Load() {
-		return
-	}
-	select {
-	case <-c.readDone:
-	case <-c.done:
-	case <-ctx.Done():
-	case <-c.ctx.Done():
-	}
-}
-
-// ReadDone is closed once a read of the connection has failed: the peer
-// closed it, it was found gone, or it broke.
-func (c *Conn) ReadDone() <-chan struct{} { return c.readDone }
 
 // Close stops the keepalive and closes the connection. On the agent's end
 // after an exit frame it only arranges that: the close is the client's (ADR

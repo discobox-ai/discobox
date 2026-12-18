@@ -331,44 +331,22 @@ func TestAClientClosesOnceItHasReadTheExit(t *testing.T) {
 	}
 }
 
-// The agent lingers after it has written an exit until the client closes,
-// and not at all when it has written none.
-func TestTheAgentLingersAfterAnExitUntilTheClientCloses(t *testing.T) {
-	quiet := Timing{Interval: time.Hour, Silence: time.Hour, MaxGrace: time.Hour}
-	t.Run("no exit", func(t *testing.T) {
-		c, far := newPair(t, Agent, quiet)
-		newRawPeer(t, far)
-		readFrames(c)
-		done := make(chan struct{})
-		go func() { c.Linger(t.Context()); close(done) }()
+// An agent's Close with no exit written closes the connection at once: a
+// stream that ended without an exit is closed so the client reconnects.
+func TestAnAgentsCloseWithNoExitClosesAtOnce(t *testing.T) {
+	c, far := newPair(t, Agent, Timing{Interval: time.Hour, Silence: time.Hour, MaxGrace: time.Hour})
+	peer := newRawPeer(t, far)
+	_, result := readFrames(c)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ended := range []<-chan error{peer.ended, result} {
 		select {
-		case <-done:
+		case <-ended:
 		case <-time.After(5 * time.Second):
-			t.Fatal("lingered with no exit written")
+			t.Fatal("the connection stayed open after a Close with no exit written")
 		}
-	})
-	t.Run("exit", func(t *testing.T) {
-		c, far := newPair(t, Agent, quiet)
-		peer := newRawPeer(t, far)
-		readFrames(c)
-		if err := c.WriteFrame(frame.Exit, []byte(`{"status":"exited"}`)); err != nil {
-			t.Fatal(err)
-		}
-		<-peer.data
-		done := make(chan struct{})
-		go func() { c.Linger(t.Context()); close(done) }()
-		select {
-		case <-done:
-			t.Fatal("did not linger after the exit")
-		case <-time.After(200 * time.Millisecond):
-		}
-		_ = far.Close()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("still lingering after the client closed")
-		}
-	})
+	}
 }
 
 // On the agent's end, a Close after the exit (the host stream closes the conn
@@ -432,8 +410,8 @@ func TestAProbeWhosePingCannotBeWrittenIsSkipped(t *testing.T) {
 	_ = far.Close()
 }
 
-// After an agent's Close that waits for the client, nothing the client sends
-// reaches a caller, and the client is read even with no caller reading (a
+// After an agent's Close after the exit, which leaves the connection open for
+// the client, nothing the client sends reaches a caller, and the client is read even with no caller reading (a
 // host stream whose reader has already stopped), so its close is seen.
 func TestAnAgentsCloseAfterTheExitDrainsTheClient(t *testing.T) {
 	quiet := Timing{Interval: time.Hour, Silence: time.Hour, MaxGrace: time.Hour}

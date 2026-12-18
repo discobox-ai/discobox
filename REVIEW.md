@@ -109,10 +109,16 @@ Global review expectations:
   nothing is backed up. The two keepalives' graces are kept apart on purpose;
   a change to the stall rule is made to both, each with its own reset. Change
   the rule in that package, never in one end. An agent end's `Close` after
-  the exit waits for the client, since the host stream closes the conn it
-  served (the rex attach closed it under a paused client before that); from
-  then on it drains the client itself, never handing a caller a frame, so a
-  client's close is read even with no caller reading.
+  the exit does not close the connection, since the host stream closes the
+  conn it served (the rex attach closed it under a paused client before
+  that): it returns at once and leaves the connection open until a read of
+  the client fails, draining the client itself meanwhile, never handing a
+  caller a frame, so a client's close is read even with no caller reading.
+  `Close` returning is not the wait: the agent's handler must not return
+  before the client's read has failed (the host stream's `Attach` waits for
+  its reader; `bridgeFrames` for its input copy). The `Conn`'s context is the
+  request's, which net/http cancels once a hijacked handler returns, and that
+  closes the socket under a paused client, as the rex attach once did.
 - A hop that carries a Rex client's requests to a box's rex passes on only
   what `pkg/rexrelay.Refused` lets through: the methods `Forwarded` lists,
   each terminal method by its own name, a `block.method` only for a block
