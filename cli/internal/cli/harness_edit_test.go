@@ -332,7 +332,9 @@ func TestEditHarnessEnvSavesTheWholeEnvironment(t *testing.T) {
 	fakeEditor(t, "# a comment\nA=2\nAPI_TOKEN!=x\n\nB=b=c\r\n")
 	var gotBody map[string]any
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPatch && r.Method != http.MethodPut || r.URL.Path != "/projects/project-1/harness-configs/hc_1" {
+		// The generated client sends the route under /api once the server
+		// serves it there; the CLI's own client sends the older path.
+		if r.Method != http.MethodPatch && r.Method != http.MethodPut || strings.TrimPrefix(r.URL.Path, "/api") != "/projects/project-1/harness-configs/hc_1" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
