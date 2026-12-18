@@ -81,7 +81,7 @@ var surnames = [...]string{
 // famous lists the pairs of firstNames and surnames that name a well-known
 // person. Generate draws again when it lands on one, so a box is not named
 // after a public figure. The list can't be complete; it holds the pairs a
-// reader would recognise.
+// reader would recognize.
 var famous = [...]string{
 	"alice_cooper", "alice_walker", "amy_adams", "amy_cooper",
 	"amy_lee", "ben_johnson", "bob_ross", "brian_johnson",
