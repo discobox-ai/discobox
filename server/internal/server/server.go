@@ -97,12 +97,15 @@ func Run(ctx context.Context) error {
 	shutdownTelemetry, err := initTelemetry(ctx, TelemetryOptions{
 		MetricsEnabled:       cfg.OTelMetricsEnabled,
 		MetricExportInterval: cfg.OTelMetricExportInterval,
+		TracesEnabled:        cfg.OTelTracesEnabled,
 	})
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := shutdownTelemetry(context.Background()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+		defer cancel()
+		if err := shutdownTelemetry(ctx); err != nil {
 			log.Printf("shutdown telemetry: %v", err)
 		}
 	}()

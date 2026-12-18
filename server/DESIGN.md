@@ -608,9 +608,10 @@ gateway the API would refuse stops the server, and hands the `default` entry
 over apart from the ones named by ID. Applying them is the gateways service's
 (see [resources](internal/resources/DESIGN.md)).
 
-Two OpenTelemetry variables are read by hand rather than bound: `OTEL_METRICS_EXPORTER`
-names an exporter and `OTEL_METRIC_EXPORT_INTERVAL` counts milliseconds, both
-fixed by that specification. The file spells them as a boolean and a duration.
+Three OpenTelemetry variables are read by hand rather than bound:
+`OTEL_METRICS_EXPORTER` and `OTEL_TRACES_EXPORTER` name an exporter, and
+`OTEL_METRIC_EXPORT_INTERVAL` counts milliseconds, all fixed by that
+specification. The file spells them as booleans and a duration.
 
 Settings the server holds on a provider's behalf travel as
 `dockerworker.ServerDefaults` and `FactoryOptions`, not as environment reads
@@ -1120,8 +1121,8 @@ before anything stops:
 
 ## Runtime Observability
 
-`internal/server` owns optional process-level OpenTelemetry metrics startup as
-part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
+`internal/server` owns optional process-level OpenTelemetry metrics and trace
+startup as part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
 or `OTEL_METRICS_EXPORTER=otlp`), startup initializes the global meter provider
 and exports metrics through OTLP/HTTP every `otelMetricExportInterval`, using
 the standard OpenTelemetry exporter environment variables for the destination.
@@ -1131,8 +1132,22 @@ resource carries the SDK's attributes, `service.name` `discobox-server` and the
 build's `service.version`. `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`
 override those and add others, such as `deployment.environment`. A malformed
 `OTEL_RESOURCE_ATTRIBUTES` entry is logged and skipped, and startup goes on.
+When traces are enabled (`otelTracesEnabled`, or `OTEL_TRACES_EXPORTER=otlp`),
+startup installs a global tracer provider that batches spans to OTLP/HTTP under
+the same resource, and the W3C trace-context propagator, so an incoming
+`traceparent` continues its trace. Baggage is not propagated. The SDK reads
+`OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` itself. Startup sets both
+before it builds the router, because otelhttp and the generated ogen server take
+the global providers when they are built. The ogen operation span then nests
+under otelhttp's request span. otelhttp's server span records `url.path` but
+not the query string. Of the request headers it records only `User-Agent`, and
+`X-Forwarded-For` as `client.address` when a client sends it, so
+`Authorization` stays out of spans. On exit the
+server flushes metrics and spans for at most `telemetryShutdownTimeout` (5s),
+so an unreachable collector, which the exporters would retry for a minute,
+does not hold the exit.
 All HTTP traffic is wrapped with OpenTelemetry HTTP instrumentation, which
-records into whatever meter provider is installed. Local Discobot development
+records into whatever meter and tracer providers are installed. Local Discobot development
 services may provide an OTLP receiver/dashboard, but telemetry must remain
 optional so normal server startup does not require an observability backend.
 

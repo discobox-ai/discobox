@@ -9,8 +9,11 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 )
 
@@ -18,34 +21,76 @@ import (
 type TelemetryOptions struct {
 	MetricsEnabled       bool
 	MetricExportInterval time.Duration
+	TracesEnabled        bool
 }
 
+// telemetryShutdownTimeout bounds the final flush of metrics and spans when the
+// server stops. The OTLP exporters retry an unreachable collector for up to a
+// minute, and a collector that is down must not hold the server's exit that
+// long.
+const telemetryShutdownTimeout = 5 * time.Second
+
+// initTelemetry installs the global meter and tracer providers that are
+// enabled, and returns what flushes and stops them. It runs before the
+// router is built: otelhttp and the generated ogen server take the global
+// providers when they are constructed, and with the tracer provider and the
+// propagator set first, an incoming traceparent continues its trace and the
+// operation spans nest under the request's span.
 func initTelemetry(ctx context.Context, opts TelemetryOptions) (func(context.Context) error, error) {
-	if !opts.MetricsEnabled {
-		return func(context.Context) error { return nil }, nil
+	var shutdowns []func(context.Context) error
+	shutdown := func(ctx context.Context) error {
+		var errs []error
+		for _, stop := range shutdowns {
+			errs = append(errs, stop(ctx))
+		}
+		return errors.Join(errs...)
 	}
-	if opts.MetricExportInterval <= 0 {
-		opts.MetricExportInterval = time.Minute
+	if !opts.MetricsEnabled && !opts.TracesEnabled {
+		return shutdown, nil
 	}
 
 	res, err := telemetryResource(ctx)
 	if err != nil {
 		return nil, err
 	}
-	exporter, err := otlpmetrichttp.New(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("initialize OTLP metric exporter: %w", err)
+	if opts.MetricsEnabled {
+		if opts.MetricExportInterval <= 0 {
+			opts.MetricExportInterval = time.Minute
+		}
+		exporter, err := otlpmetrichttp.New(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("initialize OTLP metric exporter: %w", err)
+		}
+		provider := metric.NewMeterProvider(
+			metric.WithResource(res),
+			metric.WithReader(metric.NewPeriodicReader(exporter, metric.WithInterval(opts.MetricExportInterval))),
+		)
+		otel.SetMeterProvider(provider)
+		shutdowns = append(shutdowns, provider.Shutdown)
 	}
-	provider := metric.NewMeterProvider(
-		metric.WithResource(res),
-		metric.WithReader(metric.NewPeriodicReader(exporter, metric.WithInterval(opts.MetricExportInterval))),
-	)
-	otel.SetMeterProvider(provider)
-
-	return provider.Shutdown, nil
+	if opts.TracesEnabled {
+		exporter, err := otlptracehttp.New(ctx)
+		if err != nil {
+			_ = shutdown(ctx)
+			return nil, fmt.Errorf("initialize OTLP trace exporter: %w", err)
+		}
+		// The SDK reads OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG
+		// itself, and the batcher its OTEL_BSP_* settings, when no option
+		// here overrides them.
+		provider := sdktrace.NewTracerProvider(
+			sdktrace.WithResource(res),
+			sdktrace.WithBatcher(exporter),
+		)
+		otel.SetTracerProvider(provider)
+		// W3C trace context only. Baggage is left out: it is whatever the
+		// caller chose to send, and nothing here reads it.
+		otel.SetTextMapPropagator(propagation.TraceContext{})
+		shutdowns = append(shutdowns, provider.Shutdown)
+	}
+	return shutdown, nil
 }
 
-// telemetryResource describes this process to the metrics backend. Later
+// telemetryResource describes this process to the telemetry backend. Later
 // options win, so OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES override the
 // server's own service.name and service.version, and add attributes such as
 // deployment.environment. The semconv version matches the SDK's own detectors:

@@ -597,6 +597,10 @@
       "description": "Export OpenTelemetry metrics over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. The OTEL_METRICS_EXPORTER=otlp environment variable sets this too.",
       "type": "boolean"
     },
+    "otelTracesEnabled": {
+      "description": "Export OpenTelemetry traces over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. An incoming W3C traceparent header continues its trace, and the standard OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG environment variables choose which traces are kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too.",
+      "type": "boolean"
+    },
     "overlayDir": {
       "description": "Retired, and ignored: no harness is a file:// manifest file any more, and nothing is staged there. Read with a warning, and refused from the next release.",
       "examples": [
