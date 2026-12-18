@@ -402,9 +402,10 @@
 # provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise
 # name only a public host over TLS. It also lists the private addresses
 # that what signed-in people set, and their discoboxes on this machine,
-# may reach. A link-local address or a cloud machine's metadata address
-# is never reached by a discobox, whether it is listed or not. The
-# environment variable takes a comma-separated list.
+# may reach. A link-local address (169.254.0.0/16, fe80::/10), or the
+# cloud metadata addresses fd00:ec2::254, fd20:ce::254 and
+# 100.100.100.200, is never reached by a discobox, whether it is listed
+# or not. The environment variable takes a comma-separated list.
 # Example: providerEndpoints: [boxd.internal.example.com, 10.0.0.5:9443]
 # Environment: DISCOBOX_PROVIDER_ENDPOINTS
 #providerEndpoints:

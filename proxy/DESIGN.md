@@ -945,8 +945,9 @@ Key properties:
   clones of the proxy's own — is refused when the address the dialer actually
   connects to, after resolution, is loopback or unspecified in either family
   (IPv4-mapped included), so a name that resolves there is refused as surely
-  as the literal. A link-local address (`169.254.0.0/16`, `fe80::/10`) or
-  AWS's IPv6 metadata address `fd00:ec2::254`, IPv4-mapped or in the
+  as the literal. A link-local address (`169.254.0.0/16`, `fe80::/10`) or a
+  cloud metadata address outside them (AWS's `fd00:ec2::254`, Google
+  Cloud's `fd20:ce::254`, Alibaba Cloud's `100.100.100.200`), IPv4-mapped or in the
   well-known NAT64 prefix included (`publicaddr.LinkLocalOrMetadata`), is
   refused the same way, `errLinkLocalOrMetadata`: a cloud instance's
   metadata service is at `169.254.169.254`. Other private ranges stay

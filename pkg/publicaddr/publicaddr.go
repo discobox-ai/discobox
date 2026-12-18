@@ -67,13 +67,17 @@ func Is(addr netip.Addr) bool {
 }
 
 // linkLocalOrMetadata is every range no sandbox reaches on any pool, whatever
-// an operator allows: link-local unicast in either family, where a cloud
-// instance's metadata service answers at 169.254.169.254, with its NAT64
-// image, and AWS's IPv6 metadata address, which is in fc00::/7.
+// an operator allows: link-local unicast in either family, where most clouds'
+// metadata service answers at 169.254.169.254, and the metadata addresses
+// outside it: AWS's and Google Cloud's IPv6 ones, in fc00::/7, and Alibaba
+// Cloud's, in the shared range 100.64.0.0/10. Each IPv4 one is also refused
+// as its NAT64 image.
 var linkLocalOrMetadata = withNAT64Images([]netip.Prefix{
 	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("100.100.100.200/32"),
 	netip.MustParsePrefix("fe80::/10"),
 	netip.MustParsePrefix("fd00:ec2::254/128"),
+	netip.MustParsePrefix("fd20:ce::254/128"),
 })
 
 // LinkLocalOrMetadataRanges is the ranges LinkLocalOrMetadata answers true

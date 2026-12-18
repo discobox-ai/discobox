@@ -136,9 +136,11 @@ the proxy to `providerEndpoints`. Anyone who can use the pool can then ask that
 proxy for any address it reaches, and it decides which ones it serves.
 
 Every discobox, on any pool and whoever made it, is refused a link-local
-address (`169.254.0.0/16` and `fe80::/10`) and AWS's IPv6 metadata address
-`fd00:ec2::254`, by IP or by a name that resolves to one. That holds for its
-requests, its image builds, and the Git sources its pool fetches. Builds and
+address (`169.254.0.0/16` and `fe80::/10`) and these cloud metadata
+addresses outside them: AWS's `fd00:ec2::254`, Google Cloud's `fd20:ce::254`
+and Alibaba Cloud's `100.100.100.200`. That holds by IP or by a name that
+resolves to one, for its requests, its image builds, and the Git sources its
+pool fetches. Builds and
 Git fetches are held to it by nftables rules on the pool. A pool that has no
 `nft` or cannot load rules logs a warning and builds and fetches without
 them. On cgroup v1 it warns that the builder's own downloads, such as a
