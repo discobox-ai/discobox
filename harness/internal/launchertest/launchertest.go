@@ -131,6 +131,33 @@ func Run(t *testing.T, agent string, stubs, paths map[string]string, prompt stri
 		captureEnv = []string{"DISCOBOX_TEST_CAPTURE_RUNTIME=" + filepath.Join(captureDir, "runtime.cjs"), "DISCOBOX_TEST_CAPTURE_METADATA=" + metadata}
 		rewritten = strings.ReplaceAll(rewritten, "/usr/local/libexec/discobox/claude-code-capture init", `node "$DISCOBOX_TEST_CAPTURE_RUNTIME" claude-code "$DISCOBOX_TEST_CAPTURE_METADATA" init`)
 	}
+	// The sign-in writer runs from the repository: the shared engine, this
+	// harness's writer and its image.json (ADR 26-12-15-359 §3).
+	if strings.Contains(rewritten, signInEngine) {
+		engine, err := filepath.Abs("../signin/signin.cjs")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writers, err := filepath.Glob("*-signin.cjs")
+		if err != nil || len(writers) != 1 {
+			t.Fatalf("sign-in writer = %v, %v; want one", writers, err)
+		}
+		writer, err := filepath.Abs(writers[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		metadata, err := filepath.Abs("image.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := strings.TrimSuffix(writers[0], "-signin.cjs")
+		rewritten = strings.NewReplacer(
+			signInEngine, `"$DISCOBOX_TEST_SIGNIN_ENGINE"`,
+			"/usr/local/libexec/discobox/"+id+"-image.json", `"$DISCOBOX_TEST_SIGNIN_METADATA"`,
+			"/usr/local/libexec/discobox/"+id+"-signin.cjs", `"$DISCOBOX_TEST_SIGNIN_WRITER"`,
+		).Replace(rewritten)
+		captureEnv = append(captureEnv, "DISCOBOX_TEST_SIGNIN_ENGINE="+engine, "DISCOBOX_TEST_SIGNIN_METADATA="+metadata, "DISCOBOX_TEST_SIGNIN_WRITER="+writer)
+	}
 	launcher := filepath.Join(dir, "launch.sh")
 	if err := os.WriteFile(launcher, []byte(rewritten), 0o600); err != nil {
 		t.Fatal(err)
@@ -183,6 +210,9 @@ func Run(t *testing.T, agent string, stubs, paths map[string]string, prompt stri
 	}
 	return string(out), 0
 }
+
+// signInEngine is where a bundle installs the launchers' sign-in engine.
+const signInEngine = "/usr/local/libexec/discobox/harness-signin/signin.cjs"
 
 // LargePrompt is a prompt over what one argument can carry (ADR 26-12-01-209):
 // about 200 KB, on one line.

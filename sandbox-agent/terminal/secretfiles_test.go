@@ -14,6 +14,7 @@ import (
 	"time"
 
 	hc "github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
@@ -323,4 +324,91 @@ func TestRestoreSecretFilesWithClaudeCapture(t *testing.T) {
 
 func imageHarnessForCredentials() *hc.Definition {
 	return &hc.Definition{Providers: []hc.Provider{{ID: "anthropic", EnvName: "CLAUDE_CODE_OAUTH_TOKEN", Types: []string{"oauth"}}}, CredentialFiles: []string{credentialsPath}, CredentialSettings: []hc.Setting{{Path: credentialsPath, Fields: map[string]string{"claudeAiOauth.accessToken": "secret", "claudeAiOauth.refreshToken": "placeholder", "claudeAiOauth.expiresAt": "number", "claudeAiOauth.scopes": "string-array", "claudeAiOauth.subscriptionType": "string"}}}}
+}
+
+// piLike's credential document is one entry per provider.
+func piLike() *hc.Definition {
+	return &hc.Definition{
+		Providers:          []hc.Provider{{ID: "anthropic", EnvName: "A", Types: []string{"token"}}, {ID: "xai", EnvName: "X", Types: []string{"token"}}},
+		CredentialFiles:    []string{"auth.json"},
+		CredentialSettings: []hc.Setting{{Path: "auth.json", Fields: map[string]string{"*.type": "string", "*.key": "secret"}}},
+	}
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	return doc
+}
+
+// The installer and the restore loop leave a signed-in provider's entry to
+// the launcher and write the rest into the file there, keeping the person's
+// own entries (ADR 26-12-15-359 §3).
+func TestInstallLeavesASignedInEntryToTheLauncher(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "auth.json")
+	if err := os.WriteFile(path, []byte(`{"xai":{"type":"oauth","key":"the launcher's"},"mine":{"type":"api_key","key":"kept"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installer := FileInstaller{
+		HomeDirectory: home,
+		Definition:    piLike(),
+		Secrets:       func() map[string]string { return map[string]string{"A": "sentinel-a", "X": "sentinel-x"} },
+		Metadata: func() map[string]sandboxconfig.SecretMetadata {
+			return map[string]sandboxconfig.SecretMetadata{"X": {SignIn: &sandboxconfig.SecretSignIn{Provider: "xai", Type: "oauth"}}}
+		},
+	}
+	harness := config.Harness{ID: "pi", Files: []config.HarnessFile{{Path: "auth.json", Content: `{"anthropic":{"type":"api_key","key":{"$secret":"A"}},"xai":{"type":"api_key","key":{"$secret":"X"}}}`}}}
+	ctx := context.Background()
+	if err := installer.EnsureInstalled(ctx, harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"anthropic": map[string]any{"type": "api_key", "key": "sentinel-a"},
+		"xai":       map[string]any{"type": "oauth", "key": "the launcher's"},
+		"mine":      map[string]any{"type": "api_key", "key": "kept"},
+	}
+	if got := readJSON(t, path); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("installed = %v, want %v", got, want)
+	}
+	if err := os.WriteFile(path, []byte(`{"xai":{"type":"oauth","key":"the launcher's"},"mine":{"type":"api_key","key":"kept"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := installer.RestoreSecretFiles(ctx, harness, nil)
+	if err != nil || len(restored) != 1 {
+		t.Fatalf("restored = %v, %v", restored, err)
+	}
+	if got := readJSON(t, path); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("restored = %v, want %v", got, want)
+	}
+	// What the launcher reads names the sign-in, though the harness
+	// captures nothing.
+	context := readJSON(t, filepath.Join(home, ".config/discobox/harness-sentinels.json"))
+	if fmt.Sprint(context["metadata"]) != "map[X:map[signIn:map[provider:xai type:oauth]]]" {
+		t.Fatalf("context = %v", context)
+	}
+}
+
+// A document whose every entry is withheld, or references a variable with
+// no sentinel, is not installed, and fails nothing.
+func TestADocumentWithNoLoginLeftIsNotInstalled(t *testing.T) {
+	home := t.TempDir()
+	installer := FileInstaller{HomeDirectory: home, Definition: piLike(), Secrets: func() map[string]string { return nil }}
+	harness := config.Harness{ID: "pi", Files: []config.HarnessFile{{Path: "auth.json", Content: `{"anthropic":{"type":"api_key","key":{"$secret":"A"}}}`}}}
+	if err := installer.EnsureInstalled(context.Background(), harness, "", nil); err != nil {
+		t.Fatalf("install with an unbound reference = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("a document with no login left was installed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".config/discobox/harness-sentinels.json")); !os.IsNotExist(err) {
+		t.Fatalf("a context with nothing to say was written: %v", err)
+	}
 }

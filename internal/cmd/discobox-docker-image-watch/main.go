@@ -604,6 +604,8 @@ func dockerImageSpecs(ctx context.Context, repoRoot, builder string) ([]imageSpe
 			for _, name := range []string{"runtime.cjs", "settings.cjs", "settings-LICENSE.txt"} {
 				addFile(repoRoot, filepath.Join("harness", "capture", name), bundleSeen)
 			}
+			// The shared engine of a client sign-in's writer.
+			addFile(repoRoot, filepath.Join("harness", "signin", "signin.cjs"), bundleSeen)
 		}
 		// Every harness has one, `shell` included: a bundle names the platform
 		// API version it runs on (ADR 26-10-16-423 §2).

@@ -17,3 +17,6 @@ COPY harness/opencode/launch-plugin /features/opencode/launch-plugin
 COPY harness/opencode/capture.sh harness/opencode/image.json harness/opencode/opencode-normalize.cjs /features/opencode/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
 COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/opencode/harness-capture/
+COPY harness/opencode/opencode-signin.cjs /features/opencode/
+# The sign-in engine every launcher that writes a sign-in shares.
+COPY harness/signin/signin.cjs /features/opencode/harness-signin/

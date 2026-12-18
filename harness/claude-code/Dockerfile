@@ -16,3 +16,6 @@ COPY harness/claude-code/capture.sh harness/claude-code/image.json /features/cla
 COPY harness/claude-code/claude-code-normalize.cjs /features/claude-code/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
 COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/claude-code/harness-capture/
+COPY harness/claude-code/claude-code-signin.cjs /features/claude-code/
+# The sign-in engine every launcher that writes a sign-in shares.
+COPY harness/signin/signin.cjs /features/claude-code/harness-signin/

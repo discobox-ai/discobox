@@ -151,6 +151,15 @@ if [ -s "$CREDENTIALS" ]; then
 	) 9>"$HOME/.config/discobox/harness-capture.lock"
 fi
 
+# A client sign-in (ADR 26-12-15-359 §3) is written into omp's credential
+# store before every launch, after the delivered credentials are imported, as
+# its provider's only credential; once it is signed out, what was written for
+# it is taken out. A failure is reported and the launch goes on.
+mkdir -p "$HOME/.config/discobox"
+flock -x "$HOME/.config/discobox/harness-capture.lock" \
+	node /usr/local/libexec/discobox/harness-signin/signin.cjs omp \
+	/usr/local/libexec/discobox/omp-image.json /usr/local/libexec/discobox/omp-signin.cjs || :
+
 # --auto-approve approves every tool. The sandbox is the isolation boundary, so
 # omp's own prompts would only guard a machine that exists to be written to —
 # the same baseline the other images set. A flag rather than the settings

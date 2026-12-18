@@ -1062,7 +1062,11 @@ function initialize(id, normalizer) {
   let context = {};
   try { context = JSON.parse(read(".config/discobox/harness-sentinels.json")); }
   catch(e) { if(e.code !== "ENOENT") throw e; }
-  const key = context.sentinels?.ANTHROPIC_API_KEY;
+  // A variable a client sign-in holds, or displaces, is the sign-in writer's
+  // (harness-signin/signin.cjs, ADR 26-12-15-359 §3), which runs first.
+  const signIns = Object.entries(context.metadata || {}).filter(([, m]) => m && m.signIn);
+  const withheld = (env) => signIns.some(([name, m]) => name === env || (m.signIn.displaces || []).includes(env));
+  const key = withheld("ANTHROPIC_API_KEY") ? undefined : context.sentinels?.ANTHROPIC_API_KEY;
   if (key && (!state.primaryApiKey || (context.knownSentinels?.ANTHROPIC_API_KEY || []).includes(state.primaryApiKey))) state.primaryApiKey = key;
   // A bound OAuth token with no credential document has nowhere to be read
   // from: the variable is file-delivered, so never exported. Give it the file
@@ -1073,7 +1077,7 @@ function initialize(id, normalizer) {
   // when absent, when it holds a known old alias of the binding, or when it is
   // still the file init last wrote. A delivered document or a newer local
   // login is kept.
-  const oauth = context.sentinels?.CLAUDE_CODE_OAUTH_TOKEN;
+  const oauth = withheld("CLAUDE_CODE_OAUTH_TOKEN") ? undefined : context.sentinels?.CLAUDE_CODE_OAUTH_TOKEN;
   const credentials = ".claude/.credentials.json",
     written = ".config/discobox/claude-code-credentials.sha256";
   let rendered;

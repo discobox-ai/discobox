@@ -3,6 +3,8 @@ package sandboxconfig
 import (
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // SecretMetadata is what a bound credential was recorded to be, without being
@@ -83,6 +85,30 @@ func HasSignIn(metadata map[string]SecretMetadata) bool {
 	for _, entry := range metadata {
 		if entry.SignIn != nil {
 			return true
+		}
+	}
+	return false
+}
+
+// Withheld reports whether metadata's sign-ins hold back env from every
+// credential document and every login a box would save: it is a sign-in,
+// which the harness's launcher writes, one a sign-in displaces, or a numbered
+// form (NAME_2) of either (ADR 26-12-15-359 §3).
+func Withheld(metadata map[string]SecretMetadata, env string) bool {
+	names := []string{env}
+	if i := strings.LastIndex(env, "_"); i > 0 {
+		if n, err := strconv.Atoi(env[i+1:]); err == nil && n >= 2 && env[i+1] != '0' {
+			names = append(names, env[:i])
+		}
+	}
+	for name, entry := range metadata {
+		if entry.SignIn == nil {
+			continue
+		}
+		for _, candidate := range names {
+			if candidate == name || slices.Contains(entry.SignIn.Displaces, candidate) {
+				return true
+			}
 		}
 	}
 	return false

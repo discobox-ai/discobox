@@ -43,3 +43,9 @@ steps:
     file: {path: /usr/local/libexec/discobox/pi-image.json, source: image.json}
   - name: capture-normalizer
     file: {path: /usr/local/libexec/discobox/pi-normalize.cjs, source: pi-normalize.cjs}
+  # A client sign-in's writer (ADR 26-12-15-359 §3): the launcher runs it
+  # before every launch. The engine is shared, the writer this CLI's.
+  - name: signin-runtime
+    file: {path: /usr/local/libexec/discobox/harness-signin/signin.cjs, source: harness-signin/signin.cjs}
+  - name: signin-writer
+    file: {path: /usr/local/libexec/discobox/pi-signin.cjs, source: pi-signin.cjs}

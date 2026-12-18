@@ -15,3 +15,6 @@ COPY harness/pi/agent.conf harness/pi/check-cli.sh harness/pi/check-launcher.sh 
 COPY harness/pi/capture.sh harness/pi/image.json harness/pi/pi-normalize.cjs /features/pi/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
 COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/pi/harness-capture/
+COPY harness/pi/pi-signin.cjs /features/pi/
+# The sign-in engine every launcher that writes a sign-in shares.
+COPY harness/signin/signin.cjs /features/pi/harness-signin/

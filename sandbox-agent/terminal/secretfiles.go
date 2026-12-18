@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 )
 
@@ -62,7 +63,9 @@ func (s *Service) WatchSecretFiles(ctx context.Context, logger *slog.Logger) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if len(s.harness.Files) == 0 && s.capture == nil {
+	// Metadata can name a sign-in later, so a harness with no files keeps
+	// watching too: its launcher reads the context this publishes.
+	if s.harness.ID == "" {
 		return
 	}
 	ticker := time.NewTicker(secretFilesInterval)
@@ -93,6 +96,17 @@ func (s *Service) WatchSecretFiles(ctx context.Context, logger *slog.Logger) {
 // harness it was handed to. A credential delivered that way is delivered once
 // by contract; reconciling it would break the contract rather than the bug.
 func (i FileInstaller) RestoreSecretFiles(ctx context.Context, harness config.Harness, env map[string]string) ([]string, error) {
+	if i.Capture == nil && sandboxconfig.HasSignIn(i.metadata()) {
+		// What a launcher reads of sign-ins changes while the box runs, and a
+		// harness that captures nothing has no observation to publish it.
+		home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
+		if err != nil {
+			return nil, fmt.Errorf("harness %q has a sign-in to publish but %w", harness.ID, err)
+		}
+		if err := publishSentinelContext(filepath.Clean(home), i.User, i.sentinels(), nil, i.metadata(), false); err != nil {
+			return nil, err
+		}
+	}
 	if i.Definition == nil {
 		return nil, nil
 	}
@@ -120,12 +134,12 @@ func (i FileInstaller) RestoreSecretFiles(ctx context.Context, harness config.Ha
 		if err != nil {
 			return restored, fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
-		content, err := i.Definition.ResolveCredential(file.Path, file.Content, sentinels)
+		content, install, err := i.credential(path, file)
 		if err != nil {
 			return restored, fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
 		delivered := deliveredSentinels(content, sentinels)
-		if len(delivered) == 0 {
+		if !install || len(delivered) == 0 {
 			continue
 		}
 		onDisk, err := os.ReadFile(path)
