@@ -304,7 +304,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`pkg/pprofserve`](pkg/pprofserve) | One process's Go pprof listener, by one set of rules: opt-in, a loopback address checked as written and as bound, its own `http.Server` and mux, a fresh token on every start in a 0600 file required as the basic-auth password, no write timeout, and a bind failure failing the start. Shared because the server and a pool's agent, proxy and BuildKit mediator each serve one ([ADR 26-11-24-418](docs/adr/26-11-24-418-a-pool-serves-pprof-on-its-loopback-and-an-admin-fetches-it-through-its-agent.md) §1). |
 | [`pkg/health`](pkg/health) | Wire contract for the server's readiness endpoint, which the CLI polls after launching a server. |
 | [`pkg/version`](pkg/version) | The release a binary was cut from, for `discobox --version` and the server's `/healthz`, and the shape of a main build's version (`v<next patch>-main.<count>.g<sha7>`, ADR 26-11-16-249 §5): `MainBuildVersion` makes one, `MainBuild` recognises one. |
-| [`pkg/randomname`](pkg/randomname) | Friendly Docker-style random names. |
+| [`pkg/randomname`](pkg/randomname) | The handle a new box gets when none is given: a first and last name. |
 
 Submodule package docs belong in their owning module trees and are intentionally
 not listed here.
