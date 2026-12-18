@@ -189,7 +189,10 @@ function signIns(context, providers) {
 }
 
 // applyEdits writes the writer's edits for every sign-in, and takes out each
-// recorded entry no sign-in writes now that still holds its sentinel. It
+// recorded entry no sign-in writes now that still holds its sentinel. When
+// that leaves a file holding nothing, it removes the file, since a CLI can
+// read an empty file as a login: Codex reads {} as ChatGPT with no plan and
+// will not start. It
 // returns what is written now, and the paths it could not change.
 function applyEdits(writer, current, recorded, record) {
   const wanted = [];
@@ -241,7 +244,9 @@ function applyEdits(writer, current, recorded, record) {
           setAt(next, w.key, w.value);
           changed = true;
         }
-      if (changed) writeAtomic(p, json(next));
+      if (changed && !Object.keys(next).length)
+        fs.rmSync(safePath(p), { force: true });
+      else if (changed) writeAtomic(p, json(next));
     } catch {
       failed.push(p);
       kept.push(...stale.filter((w) => w.path === p));
@@ -272,7 +277,9 @@ function run(harness, image, writer) {
   const record = (value) => writeAtomic(recordPath, json(value));
   if (writer.store) {
     const next = writer.store(current, recorded.store || {}, lib);
-    record({ store: next.recorded });
+    if (object(next.recorded) && Object.keys(next.recorded).length)
+      record({ store: next.recorded });
+    else fs.rmSync(safePath(recordPath), { force: true });
     return next.failed || [];
   }
   const result = applyEdits(writer, current, recorded, record);
