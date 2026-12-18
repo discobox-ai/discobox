@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestToTUIHarness(t *testing.T) {
 		UpdatedAt: time.Unix(10, 0),
 	}
 
-	harness := toTUIHarness(cfg, "hc_1")
+	harness := toTUIHarness(cfg, "hc_1", nil)
 	if !harness.Default || !harness.BuiltIn {
 		t.Fatalf("harness = %+v, want a default, built-in harness", harness)
 	}
@@ -53,12 +54,12 @@ func TestToTUIHarness(t *testing.T) {
 
 	// A person's override of a path leads, naming the file it hides.
 	cfg.FileOverrides = apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{{Path: "settings.json", Content: "mine"}})
-	if files := toTUIHarness(cfg, "hc_1").Files; len(files) != 2 || files[0].Path != "settings.json" ||
+	if files := toTUIHarness(cfg, "hc_1", nil).Files; len(files) != 2 || files[0].Path != "settings.json" ||
 		files[0].Source != tui.HarnessFileOverride || len(files[0].Shadows) != 1 || files[0].Shadows[0] != tui.HarnessFileFromBundle {
 		t.Fatalf("files = %+v, want the override of settings.json first, over the bundle's", files)
 	}
 
-	if other := toTUIHarness(cfg, "hc_other"); other.Default {
+	if other := toTUIHarness(cfg, "hc_other", nil); other.Default {
 		t.Fatal("a harness that is not the project's default should not say it is")
 	}
 }
@@ -162,5 +163,24 @@ func TestCreateHarnessVariantUsesSelectedServersCreateAPI(t *testing.T) {
 	}
 	if calls != 1 || got.ID != "new-id" || got.Parent != "parent-id" {
 		t.Fatalf("calls=%d harness=%+v", calls, got)
+	}
+}
+
+// The console lists each provider with how it can be signed in to.
+func TestTUIHarnessListsItsProviders(t *testing.T) {
+	var cfg apimodel.HarnessConfig
+	if err := json.Unmarshal([]byte(`{"id":"hc_1","projectId":"p","slug":"codex","name":"Codex","runCommand":["codex"],"builtIn":true,"providers":[`+
+		`{"id":"openai","envName":"OPENAI_API_KEY","types":["token","oauth"],"signIn":{"account":"ChatGPT","clientId":"c","tokenUrl":"https://t.example.com","encoding":"form","flow":{"kind":"codex-device-code"}}},`+
+		`{"id":"custom","envName":"C","types":["token"],"manualRoutes":"bind your own"}],`+
+		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	got := toTUIHarness(cfg, "", []string{"openai"}).Providers
+	want := []tui.HarnessProvider{
+		{ID: "openai", Account: "ChatGPT", Key: true, SignedIn: true},
+		{ID: "custom", Key: true, Manual: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("providers = %+v, want %+v", got, want)
 	}
 }

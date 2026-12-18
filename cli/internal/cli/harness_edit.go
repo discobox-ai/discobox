@@ -89,7 +89,7 @@ with "harnesses update HARNESS --remove-file PATH".`,
 			if err != nil {
 				return err
 			}
-			changed, err := a.editHarnessFile(cmd.Context(), client, projectID, harness, args[1],
+			changed, err := a.editHarnessFile(cmd.Context(), client, projectID, harness, args[1], false,
 				cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
@@ -107,10 +107,14 @@ with "harnesses update HARNESS --remove-file PATH".`,
 // editHarnessFile opens the named config file in the user's editor and, when
 // the content changed, replaces the file's bucket via the update API. It
 // reports whether an update was made.
-func (a *App) editHarnessFile(ctx context.Context, client *apiclientgen.Client, projectID string, cfg *apimodel.HarnessConfig, path string,
+func (a *App) editHarnessFile(ctx context.Context, client *apiclientgen.Client, projectID string, cfg *apimodel.HarnessConfig, path string, create bool,
 	stdin io.Reader, stdout, stderr io.Writer,
 ) (bool, error) {
 	file, ok := findHarnessFile(cfg, path)
+	if !ok && create {
+		// A new file is the person's own, and the server checks its path.
+		file, ok = harnessFile{HarnessConfigFile: apimodel.HarnessConfigFile{Path: path}, Source: tui.HarnessFileOverride}, true
+	}
 	if !ok {
 		files := harnessEffectiveFiles(cfg)
 		if len(files) == 0 {

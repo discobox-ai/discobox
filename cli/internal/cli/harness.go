@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -609,19 +610,15 @@ func updateHarnessEnv(cmd *cobra.Command, opts harnessUpdateOptions, current *ap
 	}
 	for _, value := range opts.env {
 		name, val, ok := strings.Cut(value, "=")
-		name, forcePlain := strings.CutSuffix(name, "!")
-		if !ok || strings.TrimSpace(name) == "" {
+		if !ok || strings.TrimSpace(strings.TrimSuffix(name, "!")) == "" {
 			// Unlike run's --env, a bare NAME is not read from this shell:
 			// the value is stored on the harness for every project member's
 			// boxes, which a value in a local environment rarely means.
 			return fmt.Errorf("--env must be NAME=VALUE, got %q; a harness stores the value, so it is never read from this shell", value)
 		}
-		// A credential written here would be stored as plain text, shown by
-		// harness get to the whole project and given to every box as the
-		// real value. The name rule is run's --env's, where such a name
-		// becomes a secret; here it is refused unless forced plain.
-		if !forcePlain && sandboxcreate.KeyLooksSecret(name) {
-			return fmt.Errorf("--env %s: the name looks like a credential, and a harness stores its environment as plain text for everyone in the project; bind it with \"discobox secret bind SECRET --harness %s --as %s\", or write %s!=VALUE to store a plain value", name, cmp.Or(current.Slug, current.ID), name, name)
+		name, err := harnessEnvName(name, current)
+		if err != nil {
+			return fmt.Errorf("--env %w", err)
 		}
 		if slices.Contains(opts.removeEnv, name) {
 			return fmt.Errorf("--env and --remove-env both name %q", name)
@@ -630,6 +627,80 @@ func updateHarnessEnv(cmd *cobra.Command, opts harnessUpdateOptions, current *ap
 	}
 	body.SetEnvOverrides(apiclientgen.NewOptNilUpdateHarnessConfigBodyEnvOverrides(env))
 	return nil
+}
+
+// harnessEnvName is the variable NAME or NAME! sets. A credential written
+// to a harness's environment would be stored as plain text, shown by harness
+// get to the whole project and given to every box as the real value. The
+// name rule is run's --env's, where such a name becomes a secret; here it is
+// refused unless forced plain with the !.
+func harnessEnvName(name string, current *apimodel.HarnessConfig) (string, error) {
+	name, forcePlain := strings.CutSuffix(name, "!")
+	if !forcePlain && sandboxcreate.KeyLooksSecret(name) {
+		return "", fmt.Errorf("%s: the name looks like a credential, and a harness stores its environment as plain text for everyone in the project; bind it with \"discobox secret bind SECRET --harness %s --as %s\", or write %s!=VALUE to store a plain value", name, cmp.Or(current.Slug, current.ID), name, name)
+	}
+	return name, nil
+}
+
+// harnessEnvText is the environment a person set on cfg as the editor shows
+// it. A name that looks like a credential was stored forced plain, so it is
+// written NAME!=VALUE, which saves again as it is.
+func harnessEnvText(cfg *apimodel.HarnessConfig) string {
+	current := cfg.EnvOverrides.Or(nil)
+	var text strings.Builder
+	fmt.Fprintf(&text, "# The environment variables you set on %s, one NAME=VALUE a line.\n", harnessDisplayName(*cfg))
+	text.WriteString("# Each reaches every discobox on it, over the bundle's value of the name.\n")
+	text.WriteString("# A credential belongs in a bound secret: a name that looks like one is\n")
+	text.WriteString("# refused unless written NAME!=VALUE. Lines starting with # are ignored.\n")
+	for _, name := range slices.Sorted(maps.Keys(current)) {
+		mark := ""
+		if sandboxcreate.KeyLooksSecret(name) {
+			mark = "!"
+		}
+		fmt.Fprintf(&text, "%s%s=%s\n", name, mark, current[name])
+	}
+	return text.String()
+}
+
+// editHarnessEnv opens the environment a person set on cfg in the user's
+// editor, one NAME=VALUE a line, and saves it whole when it changed.
+func editHarnessEnv(ctx context.Context, client *apiclientgen.Client, projectID string, cfg *apimodel.HarnessConfig, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	current := cfg.EnvOverrides.Or(nil)
+	edited, changed, err := editInEditor(ctx, "environment.env", harnessEnvText(cfg), stdin, stdout, stderr)
+	if err != nil || !changed {
+		return false, err
+	}
+	env := apiclientgen.UpdateHarnessConfigBodyEnvOverrides{}
+	for i, line := range strings.Split(edited, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		name, value, ok := strings.Cut(line, "=")
+		name = strings.TrimSpace(name)
+		if !ok || strings.TrimSuffix(name, "!") == "" {
+			return false, fmt.Errorf("line %d is not NAME=VALUE; nothing was saved", i+1)
+		}
+		name, err := harnessEnvName(name, cfg)
+		if err != nil {
+			return false, fmt.Errorf("line %d: %w; nothing was saved", i+1, err)
+		}
+		if _, dup := env[name]; dup {
+			return false, fmt.Errorf("line %d sets %s again; nothing was saved", i+1, name)
+		}
+		env[name] = value
+	}
+	if maps.Equal(env, apiclientgen.UpdateHarnessConfigBodyEnvOverrides(current)) {
+		return false, nil
+	}
+	body := &apimodel.UpdateHarnessConfigBody{Revision: cfg.Revision.Or(0)}
+	body.SetEnvOverrides(apiclientgen.NewOptNilUpdateHarnessConfigBodyEnvOverrides(env))
+	res, err := client.UpdateHarnessConfig(ctx, body, apiclientgen.UpdateHarnessConfigParams{ProjectId: projectID, HarnessConfigId: cfg.ID})
+	if err != nil {
+		return false, err
+	}
+	_, err = expectResponse[apimodel.HarnessConfig](res)
+	return err == nil, err
 }
 
 func parseHarnessFileFlags(values []string, createOnlyFiles []string) ([]apimodel.HarnessConfigFile, error) {

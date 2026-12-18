@@ -734,9 +734,31 @@ type Harness struct {
 	// EnvOverrides is how many environment variables a person set on it,
 	// which a plain reset keeps like their files.
 	EnvOverrides int
+	// Providers are the credential providers its bundle declares, in its
+	// order.
+	Providers []HarnessProvider
 
 	Updated time.Time
 }
+
+// HarnessProvider is one credential provider a harness's bundle declares,
+// and how a person can sign in to it from here.
+type HarnessProvider struct {
+	ID string
+	// Account is what its own login signs in with ("ChatGPT"), empty when
+	// it declares none.
+	Account string
+	// Key is whether it takes an API key.
+	Key bool
+	// Manual is a provider with no fixed destination: it is bound a secret
+	// with routes of the person's own, never signed in to.
+	Manual bool
+	// SignedIn is whether the harness is signed in to it.
+	SignedIn bool
+}
+
+// CanSignIn is whether a person can sign in to the provider from here.
+func (p HarnessProvider) CanSignIn() bool { return !p.Manual && (p.Account != "" || p.Key) }
 
 // NewHarnessVariant creates an independent account following a root's bundle.
 type NewHarnessVariant struct {
@@ -2475,7 +2497,25 @@ type DataSource interface {
 	// EditHarnessFile opens one of the harness's files in the user's editor and
 	// saves what it wrote back, reporting whether anything changed. The window
 	// is suspended for it, for the same reason.
-	EditHarnessFile(ctx context.Context, server, harnessID, path string, stdin io.Reader, stdout, stderr io.Writer) (bool, error)
+	//
+	// With create, path may be a file the harness does not carry yet: the
+	// editor opens on it empty, and what it wrote becomes the person's file.
+	EditHarnessFile(ctx context.Context, server, harnessID, path string, create bool, stdin io.Reader, stdout, stderr io.Writer) (bool, error)
+
+	// EditHarnessEnv opens the environment variables a person set on the
+	// harness in the user's editor, one NAME=VALUE a line, and saves what it
+	// wrote back, reporting whether anything changed. The window is
+	// suspended for it.
+	EditHarnessEnv(ctx context.Context, server, harnessID string, stdin io.Reader, stdout, stderr io.Writer) (bool, error)
+
+	// SignInHarness signs the harness in to one of its providers, with an
+	// API key when key is set or the provider has no login of its own, and
+	// otherwise with the login its bundle declares, which asks the person to
+	// confirm where it goes first. The window is suspended for it.
+	SignInHarness(ctx context.Context, server, harnessID, provider string, key bool, stdin io.Reader, stdout, stderr io.Writer) error
+
+	// SignOutHarness signs the harness out of one of its providers.
+	SignOutHarness(ctx context.Context, server, harnessID, provider string) error
 
 	// Execs is a snapshot of a sandbox's exec sessions. The workspace polls it
 	// while it is open; it is a snapshot rather than a stream because the

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,34 +67,7 @@ signs out.`,
 			if err != nil {
 				return err
 			}
-			body := apimodel.HarnessSignInBody{Revision: cfg.Revision.Or(0), Provider: provider.ID}
-			declared, hasSignIn := provider.SignIn.Get()
-			takesKey := slices.Contains(provider.Types, "token")
-			switch {
-			case useKey && !takesKey:
-				return fmt.Errorf("%s takes no API key; sign in without --key", provider.ID)
-			case useKey || !hasSignIn:
-				key, err := readSignInKey(cmd, provider.ID, keyStdin)
-				if err != nil {
-					return err
-				}
-				body.Key = apiclientgen.NewOptString(key)
-			default:
-				ui, err := newSignInUI(cmd)
-				if err != nil {
-					return err
-				}
-				tokens, err := runSignIn(cmd.Context(), declared, ui)
-				if err != nil {
-					return err
-				}
-				body.OAuth = apiclientgen.NewOptHarnessSignInTokens(tokens)
-			}
-			res, err := client.SignInHarnessConfig(cmd.Context(), &body, apiclientgen.SignInHarnessConfigParams{ProjectId: projectID, HarnessConfigId: harnessID})
-			if err != nil {
-				return err
-			}
-			signedIn, err := expectResponse[apimodel.HarnessConfig](res)
+			signedIn, err := signInHarnessProvider(cmd.Context(), client, projectID, cfg, provider, useKey, keyStdin, cmd.InOrStdin(), cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
@@ -129,11 +103,7 @@ again.`,
 			if err != nil {
 				return err
 			}
-			res, err := client.SignOutHarnessConfig(cmd.Context(), apiclientgen.SignOutHarnessConfigParams{ProjectId: projectID, HarnessConfigId: harnessID, Provider: args[1]})
-			if err != nil {
-				return err
-			}
-			cfg, err := expectResponse[apimodel.HarnessConfig](res)
+			cfg, err := signOutHarnessProvider(cmd.Context(), client, projectID, harnessID, args[1])
 			if err != nil {
 				return err
 			}
@@ -144,6 +114,62 @@ again.`,
 			return err
 		},
 	}
+}
+
+// signInHarnessProvider signs the harness config in to provider: with an API
+// key when useKey is set or the provider has no login of its own, otherwise
+// with the login its bundle declares. It asks on in and out, a terminal
+// unless the key comes from in.
+func signInHarnessProvider(ctx context.Context, client *apiclientgen.Client, projectID string, cfg *apimodel.HarnessConfig, provider apimodel.HarnessProvider,
+	useKey, keyFromIn bool, in io.Reader, out io.Writer,
+) (*apimodel.HarnessConfig, error) {
+	if provider.ManualRoutes.IsSet() {
+		return nil, manualRoutesError(cfg, provider)
+	}
+	body := apimodel.HarnessSignInBody{Revision: cfg.Revision.Or(0), Provider: provider.ID}
+	declared, hasSignIn := provider.SignIn.Get()
+	takesKey := slices.Contains(provider.Types, "token")
+	switch {
+	case !takesKey && !hasSignIn:
+		return nil, fmt.Errorf("%s takes no API key and declares no login to sign in with from here", provider.ID)
+	case (useKey || keyFromIn) && !takesKey:
+		return nil, fmt.Errorf("%s takes no API key; sign in without --key", provider.ID)
+	case useKey || keyFromIn || !hasSignIn:
+		key, err := readSignInKey(in, out, provider.ID, keyFromIn)
+		if err != nil {
+			return nil, err
+		}
+		body.Key = apiclientgen.NewOptString(key)
+	default:
+		ui, err := newSignInUI(in, out)
+		if err != nil {
+			return nil, err
+		}
+		tokens, err := runSignIn(ctx, declared, ui)
+		if err != nil {
+			return nil, err
+		}
+		body.OAuth = apiclientgen.NewOptHarnessSignInTokens(tokens)
+	}
+	res, err := client.SignInHarnessConfig(ctx, &body, apiclientgen.SignInHarnessConfigParams{ProjectId: projectID, HarnessConfigId: cfg.ID})
+	if err != nil {
+		return nil, err
+	}
+	return expectResponse[apimodel.HarnessConfig](res)
+}
+
+// signOutHarnessProvider signs the harness config out of provider.
+func signOutHarnessProvider(ctx context.Context, client *apiclientgen.Client, projectID, harnessID, provider string) (*apimodel.HarnessConfig, error) {
+	res, err := client.SignOutHarnessConfig(ctx, apiclientgen.SignOutHarnessConfigParams{ProjectId: projectID, HarnessConfigId: harnessID, Provider: provider})
+	if err != nil {
+		return nil, err
+	}
+	return expectResponse[apimodel.HarnessConfig](res)
+}
+
+func manualRoutesError(cfg *apimodel.HarnessConfig, provider apimodel.HarnessProvider) error {
+	return fmt.Errorf("%s has no fixed destination, so it is not signed in to from here: bind a secret of yours to it with 'discobox admin secret bind SECRET --harness %s --as %s'",
+		provider.ID, cmp.Or(cfg.Slug, cfg.ID), provider.EnvName)
 }
 
 func getHarnessConfig(ctx context.Context, client *apiclientgen.Client, projectID, harnessID string) (*apimodel.HarnessConfig, error) {
@@ -171,8 +197,7 @@ func (a *App) pickSignInProvider(cmd *cobra.Command, client *apiclientgen.Client
 		}
 		provider := cfg.Providers[i]
 		if provider.ManualRoutes.IsSet() {
-			return apimodel.HarnessProvider{}, fmt.Errorf("%s has no fixed destination, so it is not signed in to from here: bind a secret of yours to it with 'discobox admin secret bind SECRET --harness %s --as %s'",
-				provider.ID, cfg.Slug, provider.EnvName)
+			return apimodel.HarnessProvider{}, manualRoutesError(cfg, provider)
 		}
 		return provider, nil
 	}
@@ -180,10 +205,11 @@ func (a *App) pickSignInProvider(cmd *cobra.Command, client *apiclientgen.Client
 	if useKey {
 		providers = slices.DeleteFunc(providers, func(p apimodel.HarnessProvider) bool { return !slices.Contains(p.Types, "token") })
 	}
-	signedIn, err := harnessSignIns(cmd.Context(), client, projectID, cfg.ID)
+	signIns, err := harnessSignIns(cmd.Context(), client, projectID)
 	if err != nil {
 		return apimodel.HarnessProvider{}, err
 	}
+	signedIn := signIns[cfg.ID]
 	items := make([]pickerItem, 0, len(providers))
 	for _, p := range providers {
 		detail := "API key"
@@ -210,8 +236,9 @@ func (a *App) pickSignInProvider(cmd *cobra.Command, client *apiclientgen.Client
 	return providers[slices.IndexFunc(providers, func(p apimodel.HarnessProvider) bool { return p.ID == id })], nil
 }
 
-// harnessSignIns are the providers a harness config is signed in to.
-func harnessSignIns(ctx context.Context, client *apiclientgen.Client, projectID, harnessID string) ([]string, error) {
+// harnessSignIns are the providers each of the project's harness configs is
+// signed in to, by config.
+func harnessSignIns(ctx context.Context, client *apiclientgen.Client, projectID string) (map[string][]string, error) {
 	res, err := client.ListSecrets(ctx, apiclientgen.ListSecretsParams{ProjectId: projectID})
 	if err != nil {
 		return nil, err
@@ -220,26 +247,26 @@ func harnessSignIns(ctx context.Context, client *apiclientgen.Client, projectID,
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	out := map[string][]string{}
 	for _, s := range secrets.Secrets {
-		if s.SignInHarnessConfigId.Or("") == harnessID {
-			out = append(out, s.SignInProvider.Or(""))
+		if config, ok := s.SignInHarnessConfigId.Get(); ok {
+			out[config] = append(out[config], s.SignInProvider.Or(""))
 		}
 	}
 	return out, nil
 }
 
-// readSignInKey reads an API key, unechoed from a terminal.
-func readSignInKey(cmd *cobra.Command, provider string, fromStdin bool) (string, error) {
-	in := cmd.InOrStdin()
-	if !fromStdin {
+// readSignInKey reads an API key: all of in when fromIn, otherwise a line
+// typed unechoed at the terminal in is.
+func readSignInKey(in io.Reader, out io.Writer, provider string, fromIn bool) (string, error) {
+	if !fromIn {
 		file, ok := in.(*os.File)
 		if !ok || !term.IsTerminal(int(file.Fd())) {
 			return "", errors.New("an API key is read from a terminal; pass --key-stdin to read it from standard input")
 		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "API key for %s: ", provider)
+		fmt.Fprintf(out, "API key for %s: ", terminalSafe(provider))
 		raw, err := term.ReadPassword(int(file.Fd()))
-		fmt.Fprintln(cmd.ErrOrStderr())
+		fmt.Fprintln(out)
 		if err != nil {
 			return "", err
 		}
@@ -304,11 +331,11 @@ type signInUI struct {
 	out io.Writer
 }
 
-func newSignInUI(cmd *cobra.Command) (*signInUI, error) {
-	if !isTerminalStream(cmd.InOrStdin()) || !isTerminalStream(cmd.ErrOrStderr()) {
+func newSignInUI(in io.Reader, out io.Writer) (*signInUI, error) {
+	if !isTerminalStream(in) || !isTerminalStream(out) {
 		return nil, errors.New("signing in asks you to confirm where it goes and to open a page, so it runs in a terminal; an API key can be given with --key-stdin")
 	}
-	return &signInUI{in: bufio.NewReader(cmd.InOrStdin()), out: cmd.ErrOrStderr()}, nil
+	return &signInUI{in: bufio.NewReader(in), out: out}, nil
 }
 
 func (u *signInUI) Confirm(ctx context.Context, question string) (bool, error) {

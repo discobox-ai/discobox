@@ -175,7 +175,7 @@ func TestEditHarnessFileUpdatesConfiguredBucket(t *testing.T) {
 	}
 
 	a := &App{}
-	changed, err := a.editHarnessFile(context.Background(), client, "project-1", editTestConfig(), ".claude.json", nil, os.Stdout, os.Stderr)
+	changed, err := a.editHarnessFile(context.Background(), client, "project-1", editTestConfig(), ".claude.json", false, nil, os.Stdout, os.Stderr)
 	if err != nil {
 		t.Fatalf("editHarnessFile: %v", err)
 	}
@@ -229,7 +229,7 @@ func TestEditHarnessFileSavesABundleFileAsAnOverride(t *testing.T) {
 	})
 	cfg.FileOverrides = apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{{Path: "mine.txt", Content: "mine"}})
 
-	if _, err := (&App{}).editHarnessFile(context.Background(), client, "project-1", cfg, "bundle.json", nil, os.Stdout, os.Stderr); err != nil {
+	if _, err := (&App{}).editHarnessFile(context.Background(), client, "project-1", cfg, "bundle.json", false, nil, os.Stdout, os.Stderr); err != nil {
 		t.Fatalf("editHarnessFile: %v", err)
 	}
 	for _, key := range []string{"files", "configuredFiles"} {
@@ -260,7 +260,7 @@ func TestEditHarnessFileNoChangeSkipsUpdate(t *testing.T) {
 	}
 
 	a := &App{}
-	changed, err := a.editHarnessFile(context.Background(), client, "project-1", editTestConfig(), "settings.json", nil, os.Stdout, os.Stderr)
+	changed, err := a.editHarnessFile(context.Background(), client, "project-1", editTestConfig(), "settings.json", false, nil, os.Stdout, os.Stderr)
 	if err != nil {
 		t.Fatalf("editHarnessFile: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestEditHarnessFileNoChangeSkipsUpdate(t *testing.T) {
 
 func TestEditHarnessFileUnknownPathListsFiles(t *testing.T) {
 	a := &App{}
-	_, err := a.editHarnessFile(context.Background(), nil, "project-1", editTestConfig(), "nope", nil, os.Stdout, os.Stderr)
+	_, err := a.editHarnessFile(context.Background(), nil, "project-1", editTestConfig(), "nope", false, nil, os.Stdout, os.Stderr)
 	if err == nil {
 		t.Fatal("expected an error for an unknown path")
 	}
@@ -306,8 +306,95 @@ func TestEditorSaveUsesOriginalRevisionAndReportsConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := (&App{}).editHarnessFile(t.Context(), client, "project-1", cfg, ".claude.json", nil, os.Stdout, os.Stderr)
+	changed, err := (&App{}).editHarnessFile(t.Context(), client, "project-1", cfg, ".claude.json", false, nil, os.Stdout, os.Stderr)
 	if changed || err == nil || !strings.Contains(err.Error(), "409") {
 		t.Fatalf("stale editor save: changed=%v err=%v", changed, err)
+	}
+}
+
+func envTestConfig() *apimodel.HarnessConfig {
+	cfg := editTestConfig()
+	cfg.Slug = "claude"
+	cfg.EnvOverrides = apiclientgen.NewOptNilHarnessConfigEnvOverrides(apiclientgen.HarnessConfigEnvOverrides{"A": "1", "API_TOKEN": "x"})
+	return cfg
+}
+
+// A value stored forced plain is shown forced plain, so saving the text
+// unchanged but for another line keeps it.
+func TestHarnessEnvTextMarksAForcedPlainName(t *testing.T) {
+	text := harnessEnvText(envTestConfig())
+	if !strings.Contains(text, "\nA=1\nAPI_TOKEN!=x\n") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
+func TestEditHarnessEnvSavesTheWholeEnvironment(t *testing.T) {
+	fakeEditor(t, "# a comment\nA=2\nAPI_TOKEN!=x\n\nB=b=c\r\n")
+	var gotBody map[string]any
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch && r.Method != http.MethodPut || r.URL.Path != "/projects/project-1/harness-configs/hc_1" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode update body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"hc_1","projectId":"project-1","slug":"claude","name":"Claude","runCommand":["claude"],"builtIn":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := apiclientgen.NewClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := editHarnessEnv(t.Context(), client, "project-1", envTestConfig(), nil, os.Stdout, os.Stderr)
+	if err != nil || !changed {
+		t.Fatalf("editHarnessEnv = %v, %v", changed, err)
+	}
+	env, _ := json.Marshal(gotBody["envOverrides"])
+	if string(env) != `{"A":"2","API_TOKEN":"x","B":"b=c"}` || gotBody["revision"] != float64(7) {
+		t.Fatalf("body = %v", gotBody)
+	}
+}
+
+func TestEditHarnessEnvRefusesACredentialName(t *testing.T) {
+	for _, text := range []string{"A=1\nSECRET_KEY=v\n", "A=1\nA=2\n", "A=1\nnot a line\n"} {
+		fakeEditor(t, text)
+		client, err := apiclientgen.NewClient("http://127.0.0.1:1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, err := editHarnessEnv(t.Context(), client, "project-1", envTestConfig(), nil, os.Stdout, os.Stderr)
+		if err == nil || changed || !strings.Contains(err.Error(), "nothing was saved") {
+			t.Fatalf("%q: editHarnessEnv = %v, %v, want it refused", text, changed, err)
+		}
+	}
+}
+
+// A new file is the person's own, added beside their others.
+func TestEditHarnessFileCreatesAPersonsFile(t *testing.T) {
+	fakeEditor(t, "model = \"x\"\n")
+	var gotBody map[string]any
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode update body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"hc_1","projectId":"project-1","slug":"claude","name":"Claude","runCommand":["claude"],"builtIn":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := apiclientgen.NewClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := (&App{}).editHarnessFile(t.Context(), client, "project-1", editTestConfig(), ".codex/config.toml", true, nil, os.Stdout, os.Stderr)
+	if err != nil || !changed {
+		t.Fatalf("editHarnessFile = %v, %v", changed, err)
+	}
+	files, _ := gotBody["fileOverrides"].([]any)
+	if len(files) != 1 || files[0].(map[string]any)["path"] != ".codex/config.toml" || files[0].(map[string]any)["content"] != "model = \"x\"\n" {
+		t.Fatalf("fileOverrides = %v", gotBody["fileOverrides"])
+	}
+	if _, ok := gotBody["configuredFiles"]; ok {
+		t.Fatalf("a new file touched the saved files: %v", gotBody)
 	}
 }
