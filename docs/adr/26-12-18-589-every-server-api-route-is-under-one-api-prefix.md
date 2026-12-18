@@ -1,6 +1,6 @@
 # 26-12-18-589 — Every server API route is under one `/api` prefix
 
-- **Status**: Proposed (supersedes [26-11-18-571](26-11-18-571-a-server-routes-path-says-who-answers-it-and-nothing-is-under-api.md)
+- **Status**: Accepted (supersedes [26-11-18-571](26-11-18-571-a-server-routes-path-says-who-answers-it-and-nothing-is-under-api.md)
   §1's "nothing is under `/api`" and its root for the server's own routes;
   §2's "Becomes" column; §4's keying of pool authorization and the
   inventory limit on `/pool-agent/{poolId}/`, now `/api/pool-agent/{poolId}/`;
@@ -8,6 +8,7 @@
   alternative "Put everything under `/api`". 571's segment meanings, §3, the
   rest of §4 and §5, §6, and its reasons for them stand.)
 - **Date**: 2026-12-18
+- Accepted by merging #2621, 2026-12-18
 - **Issue**: [#2620](https://github.com/discobox-ai/discobox/issues/2620)
 - **Relates to**: #1353 and #1375 (the CLI's move to 571's paths, PR #2609,
   held for this ADR);

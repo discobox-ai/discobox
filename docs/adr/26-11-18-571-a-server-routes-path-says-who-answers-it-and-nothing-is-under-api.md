@@ -1,6 +1,7 @@
 # 26-11-18-571 — A server route's path says who answers it, and nothing is under `/api`
 
 - **Status**: Accepted
+- **Superseded in part by**: [26-12-18-589](26-12-18-589-every-server-api-route-is-under-one-api-prefix.md) — §1's "nothing is under `/api`" and its root for the server's own routes, §2's "Becomes" column, §4's keying of pool authorization and the inventory limit on `/pool-agent/{poolId}/`, §5's closing clause, and the rejected alternative "Put everything under `/api`": every API route is under `/api`. The rest of 571 stands.
 - **Date**: 2026-11-18
 - Accepted by the owner by merging #1354, 2026-11-18
 - **Relates to**: issue #1353; #1351 (`discobox admin api serve`, where a
