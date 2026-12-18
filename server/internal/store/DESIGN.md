@@ -449,7 +449,7 @@ Keep files split by resource area:
 | `vmproviders.go` | The upgrade of each retired `vm` provider row to its driver's type, and the drop of `deliverProviderKey` from every linked driver's row (`MigrateVMProviders`). |
 | `pools.go` | Pool persistence: CRUD, enrollment (the key a pool's maker read from its box) and heartbeats (the first registers it), telemetry, the schedulable-pool placement gate, and pool-scoped sandbox counts. |
 | `secrets.go` | Secrets (sealed values), secret requests and refresh requests. |
-| `secret_bindings.go`, `effective_bindings.go` | Bindings with their events and cascades, and what applies at a target (narrowest per variable). |
+| `secret_bindings.go`, `effective_bindings.go` | Bindings with their events and cascades, and what applies at a target (narrowest per variable, unless a harness config's sign-in applies there: then the sign-in). |
 | `sandbox_secrets.go` | Sandbox secret assignments: every binding is injected into its sandbox. |
 | `egress.go` | A sandbox's effective egress policy, merged from its four levels (`EffectiveSandboxEgress`), the same merge without the sandbox's own level for provisioning on no sandbox's behalf (`ProvisionEgress`), and the setters that alone write a level (ADR 26-10-01-032). |
 | `project_skills_sources.go` | A project's skills sources, in the order added (`position`, one past the last, not the creation time, which a coarse clock shares between two adds); an add holds the project's row for update and refuses a repeat or a second ref of one repository in the same transaction (ADR 26-10-14-894). |

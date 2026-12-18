@@ -44,7 +44,8 @@ flowchart LR
 ```
 
 - **What applies is resolved, not stacked** (`store.ResolveBindings`): per
-  variable, the use binding on the narrowest of four levels that has one —
+  variable, unless a harness config's sign-in applies there (next point), the
+  use binding on the narrowest of four levels that has one —
   the sandbox, its harness config, the harness configs attached to it to run a
   second harness ([ADR 26-10-27-172](../../../../docs/adr/26-10-27-172-a-harness-config-attached-to-a-discobox-binds-it-for-use.md)),
   then the project — and every live delegate binding on any level but an

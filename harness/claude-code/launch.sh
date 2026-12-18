@@ -126,7 +126,7 @@ fi
 # is reported and the launch goes on.
 mkdir -p "$HOME/.config/discobox"
 flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-signin/signin.cjs claude-code \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs claude-code \
 	/usr/local/libexec/discobox/claude-code-image.json /usr/local/libexec/discobox/claude-code-signin.cjs || :
 
 /usr/local/libexec/discobox/claude-code-capture init

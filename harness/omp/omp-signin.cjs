@@ -1,4 +1,4 @@
-// omp's half of a client sign-in (harness/signin/signin.cjs). omp keeps its
+// omp's half of a client sign-in (harness/capture/signin.cjs). omp keeps its
 // credentials in SQLite (agent.db). `omp auth import` replaces only the same
 // account's login, and omp has no command to drop the others, so this runs
 // omp-signin-store.ts under omp's own Bun, which sets each signed-in

@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"syscall"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/publicaddr"
 )
 
 // NewHTTPClient is the client a sign-in talks to a provider with (ADR
@@ -46,22 +48,8 @@ func refuseNonPublic(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
-	if !Public(addr) {
+	if !publicaddr.Is(addr) {
 		return fmt.Errorf("sign-in refuses to connect to %s: it %w", addr, errNotPublic)
 	}
 	return nil
-}
-
-// sharedAddressSpace is RFC 6598's carrier-grade NAT range, which is no more
-// public than a private one.
-var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
-
-// Public reports whether addr is an address a sign-in may connect to: a
-// global unicast address outside every private, loopback, link-local and
-// shared range.
-func Public(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
-		!addr.IsLinkLocalUnicast() && !addr.IsMulticast() && !addr.IsUnspecified() &&
-		(!addr.Is4() || !sharedAddressSpace.Contains(addr))
 }

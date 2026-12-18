@@ -1,4 +1,4 @@
-// pi's half of a client sign-in (harness/signin/signin.cjs): the provider's
+// pi's half of a client sign-in (harness/capture/signin.cjs): the provider's
 // entry in ~/.pi/agent/auth.json, replaced whole. pi reads auth.json before
 // a provider's environment variable. A key is {type: api_key}; an OAuth
 // sign-in {type: oauth} with an expiry pi never reaches, so it never tries a

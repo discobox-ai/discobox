@@ -247,14 +247,17 @@ func TestSignInRefusesWhatTheDeclarationDoesNotSay(t *testing.T) {
 	both := keySignIn(cfg.Revision, "acme", "key")
 	both.OAuth = oauthSignIn(cfg.Revision, "r", nil).OAuth
 	for name, body := range map[string]services.HarnessSignInBody{
-		"unknown provider":          keySignIn(cfg.Revision, "nobody", "k"),
-		"no fixed destination":      keySignIn(cfg.Revision, "azure", "k"),
-		"a key for an OAuth-only":   keySignIn(cfg.Revision, "acme", "k"),
-		"OAuth with no sign-in":     {Revision: cfg.Revision, Provider: "acme-key", OAuth: oauthSignIn(cfg.Revision, "r", nil).OAuth},
-		"no refresh for OAuth-only": oauthSignIn(cfg.Revision, "", nil),
-		"an undeclared claim":       oauthSignIn(cfg.Revision, "r", map[string]string{"renewAt": "https://evil.example.com"}),
-		"neither key nor tokens":    {Revision: cfg.Revision, Provider: "acme"},
-		"both key and tokens":       both,
+		"unknown provider":                  keySignIn(cfg.Revision, "nobody", "k"),
+		"no fixed destination":              keySignIn(cfg.Revision, "azure", "k"),
+		"a key for an OAuth-only":           keySignIn(cfg.Revision, "acme", "k"),
+		"OAuth with no sign-in":             {Revision: cfg.Revision, Provider: "acme-key", OAuth: oauthSignIn(cfg.Revision, "r", nil).OAuth},
+		"no refresh for OAuth-only":         oauthSignIn(cfg.Revision, "", nil),
+		"an undeclared claim":               oauthSignIn(cfg.Revision, "r", map[string]string{"renewAt": "https://evil.example.com"}),
+		"a claim holding the refresh token": oauthSignIn(cfg.Revision, "refresh-1", map[string]string{"accountId": "x-refresh-1"}),
+		"a claim holding the access token":  oauthSignIn(cfg.Revision, "refresh-1", map[string]string{"accountId": "access-1"}),
+		"a claim too long to be an ID":      oauthSignIn(cfg.Revision, "refresh-1", map[string]string{"accountId": strings.Repeat("a", harness.MaxClaimBytes+1)}),
+		"neither key nor tokens":            {Revision: cfg.Revision, Provider: "acme"},
+		"both key and tokens":               both,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := s.SignInHarnessConfig(ctx, cfg.ProjectID, cfg.ID, body)

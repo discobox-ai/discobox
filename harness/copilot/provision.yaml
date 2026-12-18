@@ -7,6 +7,10 @@ requires: [core, node]
 steps:
   - name: capture-runtime
     file: {path: /usr/local/libexec/discobox/harness-capture/runtime.cjs, source: harness-capture/runtime.cjs}
+  # The capture runtime takes its file writes from the sign-in engine, which
+  # copilot needs no writer for: it reads its sign-in from its variable.
+  - name: signin-runtime
+    file: {path: /usr/local/libexec/discobox/harness-capture/signin.cjs, source: harness-capture/signin.cjs}
   - name: capture-settings
     file: {path: /usr/local/libexec/discobox/harness-capture/settings.cjs, source: harness-capture/settings.cjs}
   - name: capture-licenses

@@ -121,7 +121,11 @@ omp keeps credentials in SQLite, so `omp-signin.cjs` is a `store` writer (see
 `omp-signin-store.ts` under Bun, which loads `@oh-my-pi/pi-ai/auth-broker`
 from omp's own install and calls `replaceAuthCredentials(provider,
 [credential])`. That drops every other account of the provider, which `omp
-auth import` would keep. After sign-out it removes each of the provider's
+auth import` would keep. The store API it calls
+(`openLocalAuthCredentialStore`, a synchronous `listAuthCredentials`, an
+asynchronous `replaceAuthCredentials`) is omp 19.7.1's; a later omp that
+changes it fails the store call, which the launcher reports and the record
+survives, so the next start tries again. After sign-out it removes each of the provider's
 credentials that holds the sentinel. When the store fails, the record is kept
 and the launcher reports `~/.omp/agent/agent.db`. omp reads the ChatGPT
 account ID from the access token, and a sentinel is not a JWT, so a sign-in

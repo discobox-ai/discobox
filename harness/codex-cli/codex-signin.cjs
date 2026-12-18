@@ -1,4 +1,4 @@
-// Codex's half of a client sign-in (harness/signin/signin.cjs), in
+// Codex's half of a client sign-in (harness/capture/signin.cjs), in
 // ~/.codex/auth.json. A ChatGPT sign-in is `tokens`, with OPENAI_API_KEY null:
 // Codex uses a key when one is there. Codex reads the account and plan from
 // the id_token's claims, so it is one carrying the sign-in's recorded claims

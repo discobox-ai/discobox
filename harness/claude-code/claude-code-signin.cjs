@@ -1,4 +1,4 @@
-// Claude Code's half of a client sign-in (harness/signin/signin.cjs): an
+// Claude Code's half of a client sign-in (harness/capture/signin.cjs): an
 // OAuth sign-in is ~/.claude/.credentials.json's claudeAiOauth, an API key
 // .claude.json's primaryApiKey. Claude Code uses a primaryApiKey before an
 // OAuth login, so a sign-in of either kind takes out the other's entry. The

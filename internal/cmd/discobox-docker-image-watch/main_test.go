@@ -567,14 +567,11 @@ func TestCaptureAssetsBelongToHarnessBundles(t *testing.T) {
 		if spec.contextDir != root || spec.dockerfile != filepath.Join("harness", harnessDir(name), "Dockerfile") || spec.buildArgs[len(spec.buildArgs)-1] != "." {
 			t.Errorf("%s does not build from repository root: %+v", name, spec)
 		}
-		for _, asset := range []string{"runtime.cjs", "settings.cjs", "settings-LICENSE.txt"} {
+		for _, asset := range []string{"runtime.cjs", "signin.cjs", "settings.cjs", "settings-LICENSE.txt"} {
 			path := filepath.Join(root, "harness", "capture", asset)
 			if got := contains(spec.files, path); got != (name != "shell") {
 				t.Errorf("%s watches %s = %t", name, asset, got)
 			}
-		}
-		if got := contains(spec.files, filepath.Join(root, "harness", "signin", "signin.cjs")); got != (name != "shell") {
-			t.Errorf("%s watches the sign-in engine = %t", name, got)
 		}
 	}
 	platform, ok := specNamed(specs, platformSpecName)

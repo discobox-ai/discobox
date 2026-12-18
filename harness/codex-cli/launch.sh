@@ -116,7 +116,7 @@ sudo -n flock /run/lock/discobox-codex-trust.lock \
 # on.
 mkdir -p "$HOME/.config/discobox"
 flock -x "$HOME/.config/discobox/harness-capture.lock" \
-	node /usr/local/libexec/discobox/harness-signin/signin.cjs codex \
+	node /usr/local/libexec/discobox/harness-capture/signin.cjs codex \
 	/usr/local/libexec/discobox/codex-image.json /usr/local/libexec/discobox/codex-signin.cjs || :
 
 export SSH_CONNECTION="${SSH_CONNECTION:-127.0.0.1 0 127.0.0.1 0}"

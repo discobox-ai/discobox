@@ -34,7 +34,9 @@ func Load(t testing.TB, source string) Feature {
 	if err := os.MkdirAll(filepath.Join(staged, "harness-capture"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"runtime.cjs", "settings.cjs", "settings-LICENSE.txt"} {
+	// The capture runtime, and the launcher's sign-in engine it shares its
+	// file writes with (ADR 26-12-15-359 §3).
+	for _, name := range []string{"runtime.cjs", "signin.cjs", "settings.cjs", "settings-LICENSE.txt"} {
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "capture", name))
 		if err != nil {
 			t.Fatal(err)
@@ -42,17 +44,6 @@ func Load(t testing.TB, source string) Feature {
 		if err := os.WriteFile(filepath.Join(staged, "harness-capture", name), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// And the launcher's shared sign-in engine (ADR 26-12-15-359 §3).
-	if err := os.MkdirAll(filepath.Join(staged, "harness-signin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	engine, err := os.ReadFile(filepath.Join(filepath.Dir(dir), "signin", "signin.cjs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(staged, "harness-signin", "signin.cjs"), engine, 0o600); err != nil {
-		t.Fatal(err)
 	}
 	feature, err := provisionspec.LoadFeature(staged)
 	if err != nil {

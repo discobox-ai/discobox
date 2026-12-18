@@ -6,9 +6,10 @@ their manifests, harness-owned hook definitions, launchers, and save-back
 exporters.
 
 A harness has no setup step (ADR 26-11-02-152). Every registered harness runs;
-a box on one with no login saved starts it signed out, the person signs in
+a box on one with no login saved starts it signed out. The person signs in
 there, and that box's save-back offers the login and settings as a harness
-change to save for every box on the harness config.
+change to save for every box on the harness config, or signs in from a
+client outside any box ([A sign-in in the launcher](#a-sign-in-in-the-launcher)).
 
 ## Presentation
 
@@ -152,6 +153,9 @@ What a handoff does beyond that is each harness's (its `DESIGN.md`).
 
 A harness whose credentials live in a database (opencode, omp) reads and
 writes them through the CLI's native auth export/import commands, never SQL.
+omp's sign-in writer is the one exception: `omp auth import` keeps the
+provider's other accounts, and a sign-in must replace them, so the writer
+calls the store API omp itself loads (see [omp](omp/DESIGN.md#a-sign-in-from-a-client)).
 Live database harness processes defer handoff
 until they stop. Both launch import paths take the same
 `~/.config/discobox/harness-capture.lock` as the agent, then check current exports
@@ -719,8 +723,11 @@ flowchart LR
     engine --> record["~/.config/discobox/<id>-signin.json"]
 ```
 
-- **One engine, a writer per harness.** `harness/signin/signin.cjs` is the
-  engine every bundle installs. It takes a sign-in only for a provider the
+- **One engine, a writer per harness.** `harness/capture/signin.cjs` is the
+  engine every bundle installs, beside the capture runtime in
+  `/usr/local/libexec/discobox/harness-capture/`. The capture runtime uses its
+  `safePath`, `atomic` and `withheld`, so both write files and withhold
+  variables one way. It takes a sign-in only for a provider the
   bundle declares whose variable matches and whose sentinel the box holds.
   A writer, `<id>-signin.cjs`, says what the entry is in that CLI's format.
   It returns either JSON edits (`edits`: keys to set and keys to remove, per
@@ -729,7 +736,10 @@ flowchart LR
 - **The launcher runs it under the capture lock.** Each `launch.sh` runs the
   engine with `flock` on `~/.config/discobox/harness-capture.lock` before it
   starts the CLI, and goes on if it fails. A failure prints which file it
-  could not write and never an error's detail.
+  could not write and never an error's detail. The sandbox agent writes the
+  context file while a sign-in applies, and after a sign-out goes on writing
+  it while the file is there, so the sign-out reaches the engine, even in a
+  box with no credential file to install.
 - **The engine removes only its own entries.** It records each key it wrote,
   with the value and sentinel, in `~/.config/discobox/<id>-signin.json`,
   before and after it writes. After sign-out it removes a recorded key that
@@ -742,7 +752,9 @@ flowchart LR
 - **A person's files are not edited.** The agent's install leaves out an
   entry of a credential document for a variable the sign-in displaces or has
   no sentinel, and merges what is left into the file there
-  (`harnesscapture.InstallableCredential`, `MergeCredential`). Save-back's
+  (`harnesscapture.InstallableCredential`, `MergeCredential`). It merges
+  whenever a sign-in applies, so it never replaces the launcher's entry for a
+  provider the document lacks. Save-back's
   capture leaves those entries out of what it exports, so a sign-in is never
   saved back as an in-box login.
 

@@ -25,7 +25,7 @@ func signInConfig(t *testing.T, s *store.Store, id string, signedIn bool) *model
 	}
 	secret := &model.Secret{ID: "signin-" + id, ProjectID: "project-1", Name: "signin-" + id, Type: model.SecretTypeOAuth,
 		SignInHarnessConfigID: id, SignInProvider: "vendor", Claims: map[string]string{"accountId": "acct-1"},
-		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}, EncryptedValue: []byte(`{"token":"t","scopes":["a"]}`)}
+		Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}, EncryptedValue: []byte(`{"token":"access-token-value","refreshToken":"refresh-token-value","scopes":["a"]}`)}
 	if err := s.CreateSecret(ctx, secret); err != nil {
 		t.Fatal(err)
 	}
@@ -164,5 +164,32 @@ func TestSecretMetadataNamesTheSignInThatApplies(t *testing.T) {
 	}
 	if got["OAUTH_TOKEN"].SignIn != nil {
 		t.Fatalf("a sign-in the box's own config outranks is marked: %+v", got)
+	}
+}
+
+// A claim that holds the login's token never goes into a box, whatever the
+// bundle declared it to be.
+func TestSecretMetadataLeavesOutAClaimHoldingTheToken(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, _ := bindingFixture(t)
+	signIn := signInConfig(t, s, "own", true)
+	secret, err := s.GetSecret(ctx, "project-1", signIn.SecretID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.Claims = map[string]string{"accountId": "acct-1", "leak": "x.refresh-token-value.y", "access": "access-token-value"}
+	if err := s.UpdateSecret(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
+	if stored, err := s.GetSecret(ctx, "project-1", signIn.SecretID); err != nil || len(stored.Claims) != 3 {
+		t.Fatalf("stored claims = %v, %v", stored, err)
+	}
+	rows := []model.SandboxSecret{{SecretID: signIn.SecretID, BindingID: signIn.ID, EnvName: "OAUTH_TOKEN", Sentinel: "s-1"}}
+	got, err := s.SecretMetadata(ctx, onConfigs("own"), rows, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims := got["OAUTH_TOKEN"].SignIn.Claims; len(claims) != 1 || claims["accountId"] != "acct-1" {
+		t.Fatalf("claims = %v, want the account ID alone", claims)
 	}
 }

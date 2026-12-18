@@ -49,7 +49,8 @@ flowchart LR
 
 The harnesses screen has no setup to run: every harness can run, and is signed
 in and set up inside a discobox the way it is on anybody's own machine
-(ADR 26-11-02-152). What a box changes reaches the harness config when somebody
+(ADR 26-11-02-152), or signed in to a provider from here (`l`) without
+opening a box (ADR 26-12-15-359). What a box changes reaches the harness config when somebody
 saves it (see **The harness-changes band**); the screen keeps the project
 default (`s`), the config card (`v`, Enter), files (`f`), logins (`l`), and reset (`r`,
 `HarnessReset`), which asks first and forgets the settings and logins saved to

@@ -4,6 +4,9 @@ const fs = require("fs"),
   crypto = require("crypto"),
   cp = require("child_process");
 const { project, jsonc } = require("./settings.cjs");
+// The sign-in engine owns writing a file under HOME, and which variables a
+// sign-in holds back (ADR 26-12-15-359 §3).
+const { safePath, atomic, withheld } = require("./signin.cjs");
 const REFRESH = "discobox-refresh-happens-in-the-control-plane";
 const canonical = (x) =>
   Array.isArray(x)
@@ -30,55 +33,11 @@ const credentialPath = {
   "claude-code": ".claude/.credentials.json",
   copilot: ".copilot/config.json",
 };
-function safePath(p) {
-  const home = path.resolve(process.env.HOME),
-    absolute = path.resolve(home, p);
-  if (!absolute.startsWith(home + path.sep)) throw Error("path");
-  let cursor = home;
-  for (const part of p.split("/")) {
-    cursor = path.join(cursor, part);
-    try {
-      if (fs.lstatSync(cursor).isSymbolicLink()) throw Error("symlink");
-    } catch (e) {
-      if (e.code !== "ENOENT") throw e;
-    }
-  }
-  return absolute;
-}
 function read(p) {
   const f = safePath(p);
   const st = fs.statSync(f);
   if (!st.isFile() || st.size > 2 * 1024 * 1024) throw Error("file");
   return fs.readFileSync(f, "utf8");
-}
-function atomic(p, content, durable = false) {
-  const f = safePath(p);
-  fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 });
-  const tmp = f + ".capture-" + crypto.randomBytes(8).toString("hex");
-  try {
-    fs.writeFileSync(tmp, content, { mode: 0o600, flag: "wx" });
-    if (durable) {
-      const fd = fs.openSync(tmp, "r");
-      try {
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
-    fs.renameSync(tmp, f);
-    if (durable) {
-      const fd = fs.openSync(path.dirname(f), "r");
-      try {
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
-  } finally {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {}
-  }
 }
 function command(bin, args, input) {
   return cp.execFileSync(bin, args, {
@@ -803,7 +762,7 @@ function openCodeHandoff(input, credential, wanted, doc) {
       wasActive: !!current.active,
       others: others(doc),
     };
-    atomic(journal, json(progress), true);
+    atomic(journal, json(progress), { durable: true });
   }
   if (others(doc) !== progress.others) return "local-conflict";
   if (current && !delivered()) {
@@ -1063,10 +1022,8 @@ function initialize(id, normalizer) {
   try { context = JSON.parse(read(".config/discobox/harness-sentinels.json")); }
   catch(e) { if(e.code !== "ENOENT") throw e; }
   // A variable a client sign-in holds, or displaces, is the sign-in writer's
-  // (harness-signin/signin.cjs, ADR 26-12-15-359 §3), which runs first.
-  const signIns = Object.entries(context.metadata || {}).filter(([, m]) => m && m.signIn);
-  const withheld = (env) => signIns.some(([name, m]) => name === env || (m.signIn.displaces || []).includes(env));
-  const key = withheld("ANTHROPIC_API_KEY") ? undefined : context.sentinels?.ANTHROPIC_API_KEY;
+  // (signin.cjs, ADR 26-12-15-359 §3), which runs first.
+  const key = withheld(context, "ANTHROPIC_API_KEY") ? undefined : context.sentinels?.ANTHROPIC_API_KEY;
   if (key && (!state.primaryApiKey || (context.knownSentinels?.ANTHROPIC_API_KEY || []).includes(state.primaryApiKey))) state.primaryApiKey = key;
   // A bound OAuth token with no credential document has nowhere to be read
   // from: the variable is file-delivered, so never exported. Give it the file
@@ -1077,7 +1034,7 @@ function initialize(id, normalizer) {
   // when absent, when it holds a known old alias of the binding, or when it is
   // still the file init last wrote. A delivered document or a newer local
   // login is kept.
-  const oauth = withheld("CLAUDE_CODE_OAUTH_TOKEN") ? undefined : context.sentinels?.CLAUDE_CODE_OAUTH_TOKEN;
+  const oauth = withheld(context, "CLAUDE_CODE_OAUTH_TOKEN") ? undefined : context.sentinels?.CLAUDE_CODE_OAUTH_TOKEN;
   const credentials = ".claude/.credentials.json",
     written = ".config/discobox/claude-code-credentials.sha256";
   let rendered;

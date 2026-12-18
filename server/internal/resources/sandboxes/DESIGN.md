@@ -1444,7 +1444,7 @@ and static file metadata stay inside the image.
 Every sandbox is a run sandbox: there is no harness mode (ADR 26-11-02-152 §2).
 Nothing gates a create, a harness change or an import on the harness's
 declared credentials: one nothing binds leaves the harness signed out, to be
-signed in inside the box and saved back. See
+signed in inside the box and saved back, or signed in from a client. See
 `resources/harnessconfigs/DESIGN.md`.
 
 Secret assignments commit in the same transaction as the sandbox row and its

@@ -412,3 +412,78 @@ func TestADocumentWithNoLoginLeftIsNotInstalled(t *testing.T) {
 		t.Fatalf("a context with nothing to say was written: %v", err)
 	}
 }
+
+// While a sign-in applies, a document with no entry for its provider is
+// still written into the file there: the launcher's entry and the person's
+// stay, at install and at restore.
+func TestInstallKeepsTheLaunchersEntryForAProviderTheDocumentLacks(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "auth.json")
+	launcher := `{"xai":{"type":"oauth","key":"the launcher's"},"mine":{"type":"api_key","key":"kept"}}`
+	if err := os.WriteFile(path, []byte(launcher), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installer := FileInstaller{
+		HomeDirectory: home,
+		Definition:    piLike(),
+		Secrets:       func() map[string]string { return map[string]string{"A": "sentinel-a", "X": "sentinel-x"} },
+		Metadata: func() map[string]sandboxconfig.SecretMetadata {
+			return map[string]sandboxconfig.SecretMetadata{"X": {SignIn: &sandboxconfig.SecretSignIn{Provider: "xai", Type: "oauth"}}}
+		},
+	}
+	harness := config.Harness{ID: "pi", Files: []config.HarnessFile{{Path: "auth.json", Content: `{"anthropic":{"type":"api_key","key":{"$secret":"A"}}}`}}}
+	ctx := context.Background()
+	if err := installer.EnsureInstalled(ctx, harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"anthropic": map[string]any{"type": "api_key", "key": "sentinel-a"},
+		"xai":       map[string]any{"type": "oauth", "key": "the launcher's"},
+		"mine":      map[string]any{"type": "api_key", "key": "kept"},
+	}
+	if got := readJSON(t, path); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("installed = %v, want %v", got, want)
+	}
+	if err := os.WriteFile(path, []byte(launcher), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installer.RestoreSecretFiles(ctx, harness, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(t, path); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("restored = %v, want %v", got, want)
+	}
+}
+
+// A harness with no files and no capture still tells its launcher of a
+// sign-out, so the launcher removes what it wrote.
+func TestASignOutReachesALauncherWithNothingInstalled(t *testing.T) {
+	home := t.TempDir()
+	signedIn := true
+	installer := FileInstaller{
+		HomeDirectory: home,
+		Secrets:       func() map[string]string { return map[string]string{"X": "sentinel-x"} },
+		Metadata: func() map[string]sandboxconfig.SecretMetadata {
+			if !signedIn {
+				return nil
+			}
+			return map[string]sandboxconfig.SecretMetadata{"X": {SignIn: &sandboxconfig.SecretSignIn{Provider: "xai", Type: "oauth"}}}
+		},
+	}
+	harness := config.Harness{ID: "copilot"}
+	ctx := context.Background()
+	if err := installer.EnsureInstalled(ctx, harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	contextPath := filepath.Join(home, ".config/discobox/harness-sentinels.json")
+	if got := readJSON(t, contextPath); got["metadata"] == nil {
+		t.Fatalf("context = %v, want the sign-in", got)
+	}
+	signedIn = false
+	if _, err := installer.RestoreSecretFiles(ctx, harness, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(t, contextPath); got["metadata"] != nil {
+		t.Fatalf("context after sign-out = %v, want no sign-in", got)
+	}
+}

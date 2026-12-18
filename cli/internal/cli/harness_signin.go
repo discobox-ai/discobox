@@ -298,7 +298,9 @@ func runSignIn(ctx context.Context, declared apimodel.HarnessSignIn, ui signin.U
 	}
 	result, err := signin.Run(ctx, s, ui, signin.Options{})
 	if err != nil {
-		return apimodel.HarnessSignInTokens{}, err
+		// A provider's answer is outside text, and the CLI and the console
+		// both print this error raw.
+		return apimodel.HarnessSignInTokens{}, errors.New(terminalSafe(err.Error()))
 	}
 	tokens := apimodel.HarnessSignInTokens{AccessToken: result.AccessToken, Scopes: result.Scopes}
 	if result.RefreshToken != "" {

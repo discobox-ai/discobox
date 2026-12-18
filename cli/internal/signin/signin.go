@@ -245,8 +245,8 @@ func (r *runner) deviceCode(ctx context.Context) (map[string]any, error) {
 	}
 	r.ui.Show(fmt.Sprintf("Open this page and enter the code %s:\n\n  %s", userCode, page))
 	r.ui.Open(page)
-	interval := seconds(device["interval"], 5)
-	deadline := r.now().Add(seconds(device["expires_in"], 900))
+	interval := seconds(device["interval"], 5, time.Hour)
+	deadline := r.now().Add(seconds(device["expires_in"], 900, time.Hour))
 	for {
 		if err := r.sleep(ctx, interval); err != nil {
 			return nil, err
@@ -300,7 +300,7 @@ func (r *runner) codexDeviceCode(ctx context.Context) (map[string]any, error) {
 	page := r.s.Flow.VerificationURL
 	r.ui.Show(fmt.Sprintf("Open this page and enter the code %s:\n\n  %s", userCode, page))
 	r.ui.Open(page)
-	interval := seconds(device["interval"], 5)
+	interval := seconds(device["interval"], 5, time.Hour)
 	deadline := r.now().Add(15 * time.Minute)
 	for {
 		if err := r.sleep(ctx, interval); err != nil {
@@ -430,8 +430,8 @@ func (r *runner) do(req *http.Request) (map[string]any, int, error) {
 func providerError(step string, status int, body map[string]any) error {
 	code, _ := body["error"].(string)
 	description, _ := body["error_description"].(string)
-	if len(description) > 200 {
-		description = description[:200]
+	if runes := []rune(description); len(runes) > 200 {
+		description = string(runes[:200])
 	}
 	switch {
 	case code != "" && description != "":
@@ -443,8 +443,8 @@ func providerError(step string, status int, body map[string]any) error {
 }
 
 // seconds reads a duration in seconds a provider sent as a number or a
-// numeric string, else fallback seconds; at least a second.
-func seconds(v any, fallback int) time.Duration {
+// numeric string, else fallback seconds; at least a second and at most most.
+func seconds(v any, fallback int, most time.Duration) time.Duration {
 	n := float64(fallback)
 	switch v := v.(type) {
 	case float64:
@@ -457,8 +457,8 @@ func seconds(v any, fallback int) time.Duration {
 	if n < 1 {
 		n = 1
 	}
-	if n > 3600 {
-		n = 3600
+	if n > most.Seconds() {
+		return most
 	}
 	return time.Duration(n * float64(time.Second))
 }
@@ -470,7 +470,9 @@ func (r *runner) result(ctx context.Context, tokens map[string]any) (Result, err
 	}
 	out := Result{AccessToken: access, Claims: map[string]string{}}
 	out.RefreshToken, _ = tokens["refresh_token"].(string)
-	if expires := seconds(tokens["expires_in"], 0); tokens["expires_in"] != nil && expires > time.Second {
+	// A token's lifetime is the provider's: Anthropic's is 8 hours, Codex's
+	// days. Capped only where a time.Duration still holds it.
+	if expires := seconds(tokens["expires_in"], 0, 100*365*24*time.Hour); tokens["expires_in"] != nil && expires > time.Second {
 		out.ExpiresAt = r.now().Add(expires).UTC().Truncate(time.Second)
 	}
 	if scope, _ := tokens["scope"].(string); scope != "" {

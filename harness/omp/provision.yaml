@@ -49,7 +49,7 @@ steps:
   # A client sign-in's writer (ADR 26-12-15-359 §3): the launcher runs it
   # before every launch. The engine is shared, the writer this CLI's.
   - name: signin-runtime
-    file: {path: /usr/local/libexec/discobox/harness-signin/signin.cjs, source: harness-signin/signin.cjs}
+    file: {path: /usr/local/libexec/discobox/harness-capture/signin.cjs, source: harness-capture/signin.cjs}
   - name: signin-writer
     file: {path: /usr/local/libexec/discobox/omp-signin.cjs, source: omp-signin.cjs}
   - name: signin-store
