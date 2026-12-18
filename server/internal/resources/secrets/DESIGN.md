@@ -63,6 +63,8 @@ flowchart LR
   its group and the numbered forms of its variable and theirs
   (`AppliedSignIn.Displaces`). Those are still delivered, and the sandbox's
   agent withholds them, so an agent from before sign-ins sees today's set.
+  A raw binding at a displaced variable is the exception: a raw value is a
+  file the sandbox user can read, so a send leaves it out (`sandboxes`).
   A write of the sandbox's own bindings is judged against
   `ResolveSandboxBindingsBeneathSignIns`, the resolution with every sign-in
   signed out, since a sign-in refuses none of them.

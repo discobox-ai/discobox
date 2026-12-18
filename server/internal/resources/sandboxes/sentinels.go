@@ -115,7 +115,22 @@ func readSentinelSend(ctx context.Context, st *store.Store, sb *model.Sandbox) (
 	if send.Metadata, err = st.SecretMetadata(ctx, sb, assignments, now); err != nil {
 		return sentinelSend{}, fmt.Errorf("list secret metadata: %w", err)
 	}
+	withholdDisplacedRaw(send.RawSecrets, send.Metadata)
 	return send, nil
+}
+
+// withholdDisplacedRaw drops from raw every raw secret at a variable a
+// delivered sign-in displaces (ADR 26-12-15-359 §3). The box's agent keeps
+// a sentinel it is sent there from its processes, but a raw value is a file
+// the sandbox user can read, so it is not sent at all. It goes by the sign-in
+// metadata the same send carries, read by the rule the box reads it by
+// (sandboxconfig.DisplacedVariables), so the two agree on what is displaced.
+func withholdDisplacedRaw(raw map[string]RawSecret, metadata map[string]sandboxconfig.SecretMetadata) {
+	displaced := sandboxconfig.DisplacedVariables(metadata)
+	maps.DeleteFunc(raw, func(_ string, secret RawSecret) bool {
+		_, found := slices.BinarySearch(displaced, secret.EnvName)
+		return found
+	})
 }
 
 // same reports whether two sends carry the same delivery. None and empty are
