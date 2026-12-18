@@ -304,7 +304,7 @@ func TestSignInIsAPersonsOwn(t *testing.T) {
 type olderServers []string
 
 func (o olderServers) MembersBelow(_ context.Context, level int) ([]string, error) {
-	if level != model.ServerLevelSignIns {
+	if level != model.ServerLevelSignInsWin {
 		return nil, errors.New("asked about another level")
 	}
 	return o, nil

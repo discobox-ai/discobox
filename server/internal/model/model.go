@@ -337,11 +337,15 @@ func PersonWrite(ctx context.Context) bool {
 // on its cluster lease. ServerLevelPeople applies every rule a signed-in
 // person is held to. ServerLevelSignIns honors a sign-in made from a client
 // (ADR 26-12-15-359 §2): its save-back never writes over one, and its secret
-// and binding APIs never change or remove one.
+// and binding APIs never change or remove one. ServerLevelSignInsWin
+// resolves a box's bindings with a sign-in winning at its variable (ADR
+// 26-12-15-359 §3): a member below it resolves the narrowest binding, and
+// would deliver a box another set of sentinels than the members at it.
 const (
-	ServerLevelPeople  = 1
-	ServerLevelSignIns = 2
-	ServerLevel        = ServerLevelSignIns
+	ServerLevelPeople     = 1
+	ServerLevelSignIns    = 2
+	ServerLevelSignInsWin = 3
+	ServerLevel           = ServerLevelSignInsWin
 )
 
 // A person's role in a project (ADR 26-12-14-049 §2). Only people are held

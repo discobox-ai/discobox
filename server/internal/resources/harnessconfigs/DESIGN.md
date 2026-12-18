@@ -325,7 +325,7 @@ variable, and it is never in `ConfiguredSecretIDs`.
 ```mermaid
 flowchart LR
     client["client runs the login"] -->|"revision, provider, key or tokens"| route["POST sign-ins"]
-    route --> check["person signed in directly; every server at ServerLevelSignIns"]
+    route --> check["person signed in directly; every server at ServerLevelSignInsWin"]
     check --> tx["one transaction, config locked"]
     tx --> secret["secret: token URL, client, encoding, routes from the config's snapshot of the declaration"]
     tx --> binding["config binding at the variable, replacing the one there"]
@@ -347,8 +347,10 @@ flowchart LR
 - **Only a direct person signs in.** The caller is the operator or a person a
   people issuer named, with `project_admin`. A discobox, a workload and an
   asserted person are refused. The route is also refused while any live
-  server is below `model.ServerLevelSignIns`, because an older server's
-  save-back or secret edit could replace a sign-in for good.
+  server is below `model.ServerLevelSignInsWin`. An older server's
+  save-back or secret edit could replace a sign-in for good, and one from
+  before a sign-in won at its variable would resolve a box's bindings
+  another way, so two servers would deliver it different sentinels.
 - **One commit per revision.** `signIn` locks the config, compares its
   revision with the one the client read, and claims it. A replayed request
   therefore conflicts instead of storing a refresh token that may have
