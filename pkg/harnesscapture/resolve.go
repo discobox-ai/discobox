@@ -92,8 +92,8 @@ func (d Definition) InstallableCredential(file File, sentinels map[string]string
 // withoutBookkeeping is a credential document that references no variable,
 // less the top-level fields its schema names; empty when no other is left.
 func (d Definition) withoutBookkeeping(path, content string) (string, error) {
-	var doc map[string]any
-	if json.Unmarshal([]byte(content), &doc) != nil || doc == nil {
+	doc, ok := jsonObject[any](content)
+	if !ok {
 		// Not an object: it holds entries alone, and none is left.
 		return "", nil
 	}
@@ -113,13 +113,23 @@ func (d Definition) withoutBookkeeping(path, content string) (string, error) {
 	return string(b) + "\n", err
 }
 
+// jsonObject is content decoded as a JSON object, and whether it is one.
+func jsonObject[V any](content string) (map[string]V, bool) {
+	var doc map[string]V
+	if err := json.Unmarshal([]byte(content), &doc); err != nil {
+		return nil, false
+	}
+	return doc, doc != nil
+}
+
 // MergeCredential writes an installable credential document into the file a
 // sandbox already has: the document's top-level fields replace the file's,
 // and the file's other fields stay (ADR 26-12-15-359 §3). When either is not a
 // JSON object, the document replaces the file whole.
 func MergeCredential(existing, content string) (string, error) {
-	var into, from map[string]json.RawMessage
-	if json.Unmarshal([]byte(existing), &into) != nil || into == nil || json.Unmarshal([]byte(content), &from) != nil || from == nil {
+	into, ok := jsonObject[json.RawMessage](existing)
+	from, isObject := jsonObject[json.RawMessage](content)
+	if !ok || !isObject {
 		return content, nil
 	}
 	maps.Copy(into, from)

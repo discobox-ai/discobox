@@ -76,3 +76,13 @@ These apply to every harness; a harness's own pitfalls are in its
   variable (`RefuseRuntimeEnvVar`) at registration; save-back's list is not,
   and agrees with `providers` whenever both are declared. `providers` first
   did neither.
+- A sign-in writer (`<id>-signin.cjs`) says only what an entry is in its CLI's
+  format. Reading the context, choosing the providers, the record of what was
+  written, the removal after sign-out and the file writes are the engine's
+  (`harness/signin/signin.cjs`), the same for every harness. A writer that
+  writes a file itself skips the engine's symlink refusal and its record, and
+  then sign-out cannot remove what it wrote.
+- After sign-out the engine removes only an entry that still holds the
+  sentinel or the value it recorded. Removing by key alone deletes a login the
+  person made in the box since. A launcher's sign-in failure prints the file
+  it could not write and never an error's detail, which can hold a token.

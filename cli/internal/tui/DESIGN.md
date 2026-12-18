@@ -51,7 +51,7 @@ The harnesses screen has no setup to run: every harness can run, and is signed
 in and set up inside a discobox the way it is on anybody's own machine
 (ADR 26-11-02-152). What a box changes reaches the harness config when somebody
 saves it (see **The harness-changes band**); the screen keeps the project
-default (`s`), the config card (`v`, Enter), file edits (`f`), and reset (`r`,
+default (`s`), the config card (`v`, Enter), files (`f`), logins (`l`), and reset (`r`,
 `HarnessReset`), which asks first and forgets the settings and logins saved to
 the harness, back to its bundle's defaults. A person's own files (overrides)
 are kept: on a harness that has any, the question offers "Reset, keep your
@@ -59,6 +59,15 @@ files" first and "Reset your files too" (`HarnessResetOverrides`) second
 (ADR 26-11-04-711 §1). A change the review shows at a path a person overrode
 is marked shadowed: saving keeps it beneath the override, and boxes go on
 being given the person's file (§2).
+
+The file picker (`f`) also adds a new file of the person's own and edits the
+environment they set, one `NAME=VALUE` a line in `$EDITOR`, by the rules of
+`admin harness update --env` (ADR 26-12-15-359 §4). The login picker (`l`)
+lists each provider's own login and its API key, then sign-out of each
+provider signed in to. A sign-in hands the terminal to `admin harness
+login`'s flow (`DataSource.SignInHarness`), which asks its questions on the
+plain terminal, as an editor does. A provider with no fixed destination is
+not listed: it is bound a secret with routes of the person's own.
 
 ## The workspace tree
 

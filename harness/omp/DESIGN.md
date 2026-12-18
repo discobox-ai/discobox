@@ -113,3 +113,17 @@ login uses).
   before a first prompt is answered, which it passes over. Otherwise the
   launcher starts fresh with the prompt. It matches by header, not by the
   bucket's name, which omp has changed across releases (omp 19.4.9).
+
+## A sign-in from a client
+
+omp keeps credentials in SQLite, so `omp-signin.cjs` is a `store` writer (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)). It runs
+`omp-signin-store.ts` under Bun, which loads `@oh-my-pi/pi-ai/auth-broker`
+from omp's own install and calls `replaceAuthCredentials(provider,
+[credential])`. That drops every other account of the provider, which `omp
+auth import` would keep. After sign-out it removes each of the provider's
+credentials that holds the sentinel. When the store fails, the record is kept
+and the launcher reports `~/.omp/agent/agent.db`. omp reads the ChatGPT
+account ID from the access token, and a sentinel is not a JWT, so a sign-in
+to `openai-codex` sends no account header, as a login saved from a box does
+today.

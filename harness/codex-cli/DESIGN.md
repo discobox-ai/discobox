@@ -123,6 +123,17 @@ the `accountId` and `subscriptionType` claims read from the id_token's
   explicitly; in the server migration, it is kept as literal text and logged
   (ADR 26-12-08-708).
 
+### A sign-in from a client
+
+`codex-signin.cjs` writes a sign-in into `~/.codex/auth.json` (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)). An OAuth
+sign-in sets `tokens`: the sentinel as the access token, a placeholder refresh
+token, the account ID, and an unsigned `id_token` that carries the account ID
+and plan from the sign-in's claims, which is all Codex reads from it. It sets
+`OPENAI_API_KEY` to null and `last_refresh` to 2100, so Codex never refreshes,
+and removes `auth_mode`, which Codex then infers from `tokens`. A key sign-in
+sets `OPENAI_API_KEY` and removes `tokens`, `last_refresh` and `auth_mode`.
+
 ## Launcher
 
 - **The launcher starts Codex again when it failed before its session

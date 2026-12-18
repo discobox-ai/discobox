@@ -84,19 +84,25 @@ func newProvider(t *testing.T) *provider {
 func answer(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func instant(context.Context, time.Duration) error { return nil }
 
-func jwt(claims any) string {
-	payload, _ := json.Marshal(claims)
+func jwt(t *testing.T, claims any) string {
+	t.Helper()
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return "e30." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
 }
 
 func TestPKCEPasteSignsInWithTheDeclaredClient(t *testing.T) {
 	p := newProvider(t)
-	p.handle["/token"] = func(w http.ResponseWriter, form url.Values) {
+	p.handle["/token"] = func(w http.ResponseWriter, _ url.Values) {
 		answer(w, 200, map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "scope": "a b", "account": map[string]any{"plan": "max"}})
 	}
 	p.handle["/me"] = func(w http.ResponseWriter, _ url.Values) {
@@ -224,7 +230,7 @@ func TestCodexDeviceCodeExchangesThePolledCode(t *testing.T) {
 		answer(w, 200, map[string]any{"authorization_code": "ac", "code_verifier": "cv"})
 	}
 	p.handle["/token"] = func(w http.ResponseWriter, _ url.Values) {
-		answer(w, 200, map[string]any{"access_token": "at", "refresh_token": "rt", "id_token": jwt(map[string]any{"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-1"}})})
+		answer(w, 200, map[string]any{"access_token": "at", "refresh_token": "rt", "id_token": jwt(t, map[string]any{"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-1"}})})
 	}
 	s := harness.SignIn{Account: "ChatGPT", ClientID: "app", TokenURL: p.URL + "/token", Encoding: harness.SignInEncodingJSON,
 		Flow:   harness.SignInFlow{Kind: harness.SignInCodexDeviceCode, DeviceAuthorizationURL: p.URL + "/usercode", VerificationURL: p.URL + "/device", PollURL: p.URL + "/poll", RedirectURI: p.URL + "/callback"},
@@ -278,7 +284,14 @@ func TestTheClientRefusesAnAddressThatIsNotPublic(t *testing.T) {
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
-	_, err := NewHTTPClient().Get(server.URL)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := NewHTTPClient().Do(req)
+	if err == nil {
+		res.Body.Close()
+	}
 	if err == nil || !strings.Contains(err.Error(), "not a public address") {
 		t.Fatalf("a loopback request = %v", err)
 	}
@@ -286,6 +299,7 @@ func TestTheClientRefusesAnAddressThatIsNotPublic(t *testing.T) {
 
 // Hosts names every host a sign-in reaches, claim URLs included.
 func TestHostsNamesEveryHost(t *testing.T) {
+	//nolint:gosec // G101 reads TokenURL as a credential; these are example hosts.
 	s := harness.SignIn{TokenURL: "https://token.example/t", Flow: harness.SignInFlow{Kind: harness.SignInCodexDeviceCode,
 		DeviceAuthorizationURL: "https://auth.example/d", VerificationURL: "https://page.example/v", PollURL: "https://auth.example/p", RedirectURI: "https://auth.example/cb"},
 		Claims: map[string]harness.Claim{"x": {Source: harness.ClaimFromURL, URL: "https://claims.example/me"}}}

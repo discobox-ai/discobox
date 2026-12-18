@@ -52,6 +52,19 @@ flowchart LR
   `store.Covers`). A binding that has lapsed, or whose parent has gone or
   lapsed, is not there. `ListBoundSecrets` is that view, with each binding's
   route lists and the earlier of its and its parent's expiry.
+- **A sign-in wins at its variable** (ADR 26-12-15-359 §3,
+  `EffectiveBindings.SignIns`). A sign-in bound to a harness config the
+  sandbox runs on, or has attached, is the use at its variable, over a
+  narrower binding of the sandbox or a wider one of the project. The bindings
+  it beats stand in `Unapplied` with the config's slug in their reason. Per
+  `oneOfGroup` one sign-in applies: the first config, in target order, that
+  binds the group decides it. A sign-in also displaces the other variables of
+  its group and the numbered forms of its variable and theirs
+  (`AppliedSignIn.Displaces`). Those are still delivered, and the sandbox's
+  agent withholds them, so an agent from before sign-ins sees today's set.
+  A write of the sandbox's own bindings is judged against
+  `ResolveSandboxBindingsBeneathSignIns`, the resolution with every sign-in
+  signed out, since a sign-in refuses none of them.
 - **An addition stacks; nothing else does** ([ADR 26-11-03-329](../../../../docs/adr/26-11-03-329-a-box-may-be-granted-routes-for-a-time-beside-its-binding-without-replacing-it.md)).
   `SecretBinding.Adds` is a use on a sandbox, by sentinel, with or without expiry,
   that applies beside the plain binding delivering its variable at whatever

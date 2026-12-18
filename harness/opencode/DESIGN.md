@@ -201,3 +201,14 @@ and scopes pi's xAI login uses).
   `webSearch`: `false` denies the `websearch` permission through
   `OPENCODE_CONFIG_CONTENT`, which takes the tool away from the model; `true`
   and `null` — the image's baseline — leave opencode's default.
+
+## A sign-in from a client
+
+`opencode-signin.cjs` writes each sign-in to
+`~/.config/discobox/opencode-signins.json`, by provider: `{integrationID,
+value}`, where the value is `{type: key, key}` or `{type: oauth, methodID,
+access, refresh, expires}` with the sentinel as the access token (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)).
+`credentials.sh`'s sync then drops the saved entries whose integration a
+sign-in holds and delivers the sign-in's in their place, so opencode's own
+`auth.json` is never edited.

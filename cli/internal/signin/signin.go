@@ -378,7 +378,10 @@ func (r *runner) post(ctx context.Context, target, encoding string, fields map[s
 		}
 		body, contentType = []byte(values.Encode()), "application/x-www-form-urlencoded"
 	} else {
-		body, _ = json.Marshal(fields)
+		var err error
+		if body, err = json.Marshal(fields); err != nil {
+			return nil, 0, err
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
@@ -492,6 +495,24 @@ func (r *runner) result(ctx context.Context, tokens map[string]any) (Result, err
 	return out, nil
 }
 
+// jwtPayload is the decoded payload of a JWT, and whether jwt is one. Its
+// signature is not checked: the token came from the token endpoint itself.
+func jwtPayload(jwt string) (any, bool) {
+	parts := strings.Split(jwt, ".")
+	if len(parts) != 3 {
+		return nil, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return nil, false
+	}
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, false
+	}
+	return payload, true
+}
+
 // claim reads one declared claim; "" when the document has no such value.
 func (r *runner) claim(ctx context.Context, c harness.Claim, tokens map[string]any, access string) (string, error) {
 	var doc any
@@ -500,14 +521,11 @@ func (r *runner) claim(ctx context.Context, c harness.Claim, tokens map[string]a
 		doc = tokens
 	case harness.ClaimFromJWT:
 		jwt, _ := tokens[c.Field].(string)
-		parts := strings.Split(jwt, ".")
-		if len(parts) != 3 {
+		payload, ok := jwtPayload(jwt)
+		if !ok {
 			return "", nil
 		}
-		payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-		if err != nil || json.Unmarshal(payload, &doc) != nil {
-			return "", nil
-		}
+		doc = payload
 	case harness.ClaimFromURL:
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.URL, nil)
 		if err != nil {

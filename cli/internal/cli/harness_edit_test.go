@@ -350,7 +350,10 @@ func TestEditHarnessEnvSavesTheWholeEnvironment(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("editHarnessEnv = %v, %v", changed, err)
 	}
-	env, _ := json.Marshal(gotBody["envOverrides"])
+	env, err := json.Marshal(gotBody["envOverrides"])
+	if err != nil {
+		t.Fatal(err)
+	}
 	if string(env) != `{"A":"2","API_TOKEN":"x","B":"b=c"}` || gotBody["revision"] != float64(7) {
 		t.Fatalf("body = %v", gotBody)
 	}

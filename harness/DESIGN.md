@@ -656,9 +656,12 @@ says where its baseline is and why.
 
 ## Credentials
 
-A harness has no setup command (ADR 26-11-02-152). A box on a harness config
-with no login saved starts its CLI signed out; the person signs in there with
-the CLI's own sign-in, and the box's save-back exports what the CLI wrote as a
+A harness has no setup command (ADR 26-11-02-152). A person signs in to a
+harness config from the CLI or the console, outside any box, and every box on
+it starts with the CLI signed in (see
+[A sign-in in the launcher](#a-sign-in-in-the-launcher)). A box on a config
+with no login starts its CLI signed out; the person can sign in there with the
+CLI's own sign-in, and the box's save-back exports what the CLI wrote as a
 harness change. Saving it stores each credential as a secret bound to the
 harness config and its settings in the config's overlay, and every later box
 on the config receives them: credentials as sentinels in the document the CLI
@@ -698,6 +701,53 @@ every built-in also offers a device-code, paste-back or key sign-in for when
 it is not.
 
 Literal settings and explicit credential references follow [ADR 26-10-30-457](../docs/adr/26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md).
+
+## A sign-in in the launcher
+
+A sign-in made from a client reaches a box as a sentinel at its variable, like
+any bound secret, and the secret metadata names it: provider, type, claims
+and the variables it displaces (ADR 26-12-15-359 §3). Each launcher writes it
+into the CLI's own credential store before the CLI starts, so the CLI prefers
+it over a login saved from a box, a migrated file or one made in the box.
+
+```mermaid
+flowchart LR
+    agent["sandbox agent"] -->|"harness-sentinels.json: sentinels, metadata"| engine["signin.cjs"]
+    image["<id>-image.json: harness.providers"] --> engine
+    engine -->|"one entry per signed-in provider"| writer["<id>-signin.cjs"]
+    writer -->|"edits or a store"| store["the CLI's credentials"]
+    engine --> record["~/.config/discobox/<id>-signin.json"]
+```
+
+- **One engine, a writer per harness.** `harness/signin/signin.cjs` is the
+  engine every bundle installs. It takes a sign-in only for a provider the
+  bundle declares whose variable matches and whose sentinel the box holds.
+  A writer, `<id>-signin.cjs`, says what the entry is in that CLI's format.
+  It returns either JSON edits (`edits`: keys to set and keys to remove, per
+  file) or, for a CLI whose store is not a file the engine can edit, a
+  `store` call of its own. Nothing in the engine knows a provider.
+- **The launcher runs it under the capture lock.** Each `launch.sh` runs the
+  engine with `flock` on `~/.config/discobox/harness-capture.lock` before it
+  starts the CLI, and goes on if it fails. A failure prints which file it
+  could not write and never an error's detail.
+- **The engine removes only its own entries.** It records each key it wrote,
+  with the value and sentinel, in `~/.config/discobox/<id>-signin.json`,
+  before and after it writes. After sign-out it removes a recorded key that
+  still holds the sentinel or the recorded value, and the keys written with
+  it. A key the CLI rewrote since is left alone. It writes through no
+  symlink, atomically, and keeps the file's mode.
+- **It removes a credential the CLI would prefer.** A CLI that prefers one
+  credential over another, such as Claude Code's `primaryApiKey` over its
+  OAuth tokens, has the other removed when the sign-in is written.
+- **A person's files are not edited.** The agent's install leaves out an
+  entry of a credential document for a variable the sign-in displaces or has
+  no sentinel, and merges what is left into the file there
+  (`harnesscapture.InstallableCredential`, `MergeCredential`). Save-back's
+  capture leaves those entries out of what it exports, so a sign-in is never
+  saved back as an in-box login.
+
+Each harness's `DESIGN.md` says what its writer writes. Copilot has none: it
+reads its variable.
 
 ## Credential destination policy
 

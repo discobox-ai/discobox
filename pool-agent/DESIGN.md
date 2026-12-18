@@ -3396,7 +3396,14 @@ flowchart LR
   kept in the pool's own record, `secret-metadata.json` beside the sandbox's
   tree, and the runtime-config document carries them
   (`RuntimeConfig.SecretMetadata`) only to a sandbox whose status advertised
-  `secretMetadata`, as `rawSecrets` is gated. The resolve answer names the generation
+  `secretMetadata`, as `rawSecrets` is gated. An entry's `signIn` (ADR
+  26-12-15-359 §5) goes further only to a sandbox whose agent advertised
+  `signIns`. Its status says so, and before the first document reaches a new
+  box the pool asks the agent's `/healthz` when a record holds a sign-in.
+  Any other sandbox gets the entry without it. The pool declares `signIns` to
+  the control plane, which sends a sign-in to no pool that has not. A
+  credential environment the pool publishes leaves out a displaced variable.
+  The resolve answer names the generation
   of the value it hands out, and a rejection report names it back. The watcher stages the new lists
   beside those of any sentinel leaving before it moves the sentinel set, so no
   sentinel is ever swappable without its lists. `Authorize` holds the request

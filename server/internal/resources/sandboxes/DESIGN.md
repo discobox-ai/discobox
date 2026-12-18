@@ -1519,7 +1519,11 @@ credential swapped at a place in a client's WebSocket message, ADR
 `Pool.SentinelWebSocket`. Each secret-bound variable's recorded scopes and
 plan (`store.SecretMetadata`, read from the bound secret's value, ADR
 26-12-03-730) ride with the secret environment to a pool whose agent declared
-it takes them (`Pool.SecretMetadata`). The set, the secret environment and
+it takes them (`Pool.SecretMetadata`). An entry for a sign-in that applies
+also names the sign-in, its provider, type, claims and the variables it
+displaces (`SecretSignIn`), sent only to a pool that declared `Pool.SignIns`.
+`AssignSandboxHarnessSecrets` leaves a displaced variable out of the harness
+secrets a box is assigned. The set, the secret environment and
 that metadata are each sent empty, never left out, when nothing is in them: the pool keeps what it was last sent of a field
 left out, so the last sentinel removed, or turned raw, would otherwise stay in
 the sandbox — where an `env` raw delivery's variable would still hold the

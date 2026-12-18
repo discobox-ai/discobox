@@ -63,5 +63,5 @@ func Public(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	return addr.IsValid() && addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() &&
 		!addr.IsLinkLocalUnicast() && !addr.IsMulticast() && !addr.IsUnspecified() &&
-		!(addr.Is4() && sharedAddressSpace.Contains(addr))
+		(!addr.Is4() || !sharedAddressSpace.Contains(addr))
 }
