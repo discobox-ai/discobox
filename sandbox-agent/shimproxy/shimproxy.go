@@ -229,7 +229,7 @@ func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request
 	}
 	if frames != nil {
 		defer frames.Close()
-		bridgeFrames(ctx, frames, shimConn, shimReader)
+		bridgeFrames(frames, shimConn, shimReader)
 		return nil
 	}
 	defer clientConn.Close()
@@ -272,14 +272,18 @@ const outputChunk = 64 * 1024
 // forwards every other frame to the shim as it is.
 //
 // Once the shim's exit frame is written the agent writes nothing more but
-// keepalive frames and waits for the client to close (client.Linger), reading
-// it meanwhile: its close frame is a control write under coder/websocket's
+// keepalive frames and waits for the client to close, reading it meanwhile:
+// the agent's Close after the exit leaves the connection open
+// (keepalive.Conn.Close), and bridgeFrames returns only once the input copy's
+// read of the client has failed. Returning sooner would end the request
+// context the Conn lives on, and so close it. The wait is there because the
+// agent's own close frame would be a control write under coder/websocket's
 // five-second bound, and started while a paused client leaves output queued
 // it would cut off the queued tail and the exit. A shim stream that ends
 // without an exit frame (a viewer the shim detached for falling behind, or a
 // shim that died) closes the attach at once, so the client reconnects. A
 // client whose reading ends (it closed, or was found gone) ends the attach.
-func bridgeFrames(ctx context.Context, client *keepalive.Conn, shimConn net.Conn, shimReader *bufio.Reader) {
+func bridgeFrames(client *keepalive.Conn, shimConn net.Conn, shimReader *bufio.Reader) {
 	inputDone := make(chan struct{})
 	go func() {
 		defer close(inputDone)
@@ -290,7 +294,6 @@ func bridgeFrames(ctx context.Context, client *keepalive.Conn, shimConn net.Conn
 		_ = shimConn.Close()
 	}()
 	copyOutput(client, shimReader)
-	client.Linger(ctx)
 	_ = client.Close()
 	_ = shimConn.Close()
 	<-inputDone
