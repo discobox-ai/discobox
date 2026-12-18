@@ -50,6 +50,8 @@ func TestLinkLocalOrMetadataIsEitherFamilyMappedOrNAT64(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"169.254.169.254": true, "169.254.0.1": true, "::ffff:169.254.169.254": true, "64:ff9b::a9fe:a9fe": true,
 		"fe80::1": true, "fe80::1%eth0": true, "febf::1": true, "fd00:ec2::254": true, "fd00:ec2::253": false,
+		"fd20:ce::254": true, "fd20:ce::253": false, "100.100.100.200": true, "::ffff:100.100.100.200": true,
+		"64:ff9b::6464:64c8": true, "100.100.100.201": false, "100.64.0.1": false,
 		"10.0.0.1": false, "172.17.0.1": false, "192.168.1.1": false, "fd00::1": false, "fec0::1": false,
 		"127.0.0.1": false, "::1": false, "8.8.8.8": false, "64:ff9b::808:808": false, "64:ff9b::a00:1": false,
 		"224.0.0.1": false, "ff02::1": false,
@@ -62,7 +64,7 @@ func TestLinkLocalOrMetadataIsEitherFamilyMappedOrNAT64(t *testing.T) {
 		t.Error("no address is link-local")
 	}
 	// Every range is written out here, apart from the list the code keeps.
-	want := []string{"169.254.0.0/16", "fe80::/10", "fd00:ec2::254/128", "64:ff9b::a9fe:0/112"}
+	want := []string{"169.254.0.0/16", "100.100.100.200/32", "fe80::/10", "fd00:ec2::254/128", "fd20:ce::254/128", "64:ff9b::a9fe:0/112", "64:ff9b::6464:64c8/128"}
 	got := LinkLocalOrMetadataRanges()
 	if len(got) != len(want) {
 		t.Fatalf("ranges = %v, want %v", got, want)

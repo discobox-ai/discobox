@@ -4066,7 +4066,9 @@ refuses a sandbox (#2573), whatever the operator allows. On a pool held to
 public addresses it also holds them to that rule (ADR 26-12-14-049 §6),
 refusing every address that is not public except the operator's allowed ones.
 The pool's name servers on port 53 are let through first, since a cloud's may
-be link-local (Google Cloud's is at `169.254.169.254`). An upstream
+be link-local (Google Cloud's is at `169.254.169.254`). They are read from
+`/etc/resolv.conf` and systemd-resolved's `/run/systemd/resolve/resolv.conf`,
+which BuildKit gives build steps in place of the resolved stub. An upstream
 proxy on a private address is refused like anything else unless the operator
 allows it, since a build step that reached it could ask it for any address it
 reaches.

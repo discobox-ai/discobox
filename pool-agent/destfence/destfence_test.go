@@ -3,7 +3,9 @@ package destfence
 import (
 	"context"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -103,8 +105,8 @@ func TestEveryPoolRefusesLinkLocalAndMetadataAddresses(t *testing.T) {
 	got := render(host{resolvers: resolvers("nameserver 169.254.169.254\n"), builder: true})
 	for _, want := range []string{
 		"ip daddr 169.254.169.254 meta l4proto { tcp, udp } th dport 53 return",
-		"ip daddr { 169.254.0.0/16 } meta l4proto tcp reject with tcp reset",
-		"ip6 daddr { fe80::/10, fd00:ec2::254/128, 64:ff9b::a9fe:0/112 } reject",
+		"ip daddr { 169.254.0.0/16, 100.100.100.200/32 } meta l4proto tcp reject with tcp reset",
+		"ip6 daddr { fe80::/10, fd00:ec2::254/128, fd20:ce::254/128, 64:ff9b::a9fe:0/112, 64:ff9b::6464:64c8/128 } reject",
 		`iifname "buildkit0" jump refuse`,
 		"meta skgid 64697 jump refuse",
 		`socket cgroupv2 level 1 "system.slice/discobox-buildkitd.service" jump refuse`,
@@ -128,9 +130,31 @@ func TestAnAllowedLinkLocalAddressIsStillRefused(t *testing.T) {
 		allowed:    []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("169.254.169.254"), 0)},
 	})
 	resolver := strings.Index(got, "ip daddr 169.254.169.254 meta l4proto { tcp, udp } th dport 53 return")
-	refused := strings.Index(got, "ip daddr { 169.254.0.0/16 }")
+	refused := strings.Index(got, "ip daddr { 169.254.0.0/16, 100.100.100.200/32 }")
 	allowed := strings.Index(got, "ip daddr 169.254.169.254 return")
 	if resolver < 0 || refused < 0 || allowed < 0 || resolver >= refused || refused >= allowed {
 		t.Fatalf("want the name server, then the link-local refusal, then the allowed address:\n%s", got)
+	}
+}
+
+// The name servers are read from /etc/resolv.conf and from systemd-resolved's
+// upstream list, which BuildKit gives build steps in place of the stub, so a
+// cloud's name server on the metadata address keeps answering them.
+func TestNameServersIncludeSystemdResolvedsUpstreams(t *testing.T) {
+	dir := t.TempDir()
+	stub, upstream := filepath.Join(dir, "resolv.conf"), filepath.Join(dir, "resolved.conf")
+	if err := os.WriteFile(stub, []byte("nameserver 127.0.0.53\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(upstream, []byte("nameserver 169.254.169.254\nnameserver 127.0.0.53\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := resolvConfs
+	resolvConfs = []string{stub, upstream, filepath.Join(dir, "absent.conf")}
+	t.Cleanup(func() { resolvConfs = old })
+	got := current(t.Context(), egress.Destinations{}, false).resolvers
+	want := []netip.Addr{netip.MustParseAddr("127.0.0.53"), netip.MustParseAddr("169.254.169.254")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("resolvers = %v, want %v", got, want)
 	}
 }

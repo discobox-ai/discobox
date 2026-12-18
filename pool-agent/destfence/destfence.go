@@ -159,15 +159,32 @@ func load(ctx context.Context, rule egress.Destinations, builder bool) error {
 	return nil
 }
 
+// resolvConfs are the files the pool's name servers are read from. Where
+// /etc/resolv.conf names systemd-resolved's stub, BuildKit gives build steps
+// the upstream servers resolved writes to its own file instead, and on Google
+// Cloud that is the metadata address.
+var resolvConfs = []string{"/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"}
+
 // current is what the rule set is rendered from on this pool now.
 func current(ctx context.Context, rule egress.Destinations, builder bool) host {
-	resolvConf, err := os.ReadFile("/etc/resolv.conf")
-	if err != nil {
-		slog.Warn("read the pool's name servers", "error", err)
+	var servers []netip.Addr
+	for _, path := range resolvConfs {
+		resolvConf, err := os.ReadFile(path)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) || path == resolvConfs[0] {
+				slog.Warn("read the pool's name servers", "path", path, "error", err)
+			}
+			continue
+		}
+		for _, addr := range resolvers(string(resolvConf)) {
+			if !slices.Contains(servers, addr) {
+				servers = append(servers, addr)
+			}
+		}
 	}
 	h := host{
 		publicOnly: rule.PublicOnly,
-		resolvers:  resolvers(string(resolvConf)),
+		resolvers:  servers,
 		builder:    builder,
 	}
 	if rule.PublicOnly {

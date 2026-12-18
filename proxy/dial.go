@@ -33,8 +33,8 @@ var errOwnLoopback = errors.New("the destination is the pool's own loopback, whi
 
 // errLinkLocalOrMetadata is a destination at a link-local address or a
 // cloud's metadata address (publicaddr.LinkLocalOrMetadata). A cloud
-// instance's metadata service answers at 169.254.169.254, or AWS's at
-// fd00:ec2::254, and gives the pool's credentials to whoever asks, so no
+// instance's metadata service answers at 169.254.169.254, or at another
+// address the list names, and gives the pool's credentials to whoever asks, so no
 // pool's sandbox reaches one. Private ranges stay reachable: a pool's own
 // networks are on them.
 var errLinkLocalOrMetadata = errors.New("the destination is a link-local address or a cloud's metadata address, which no sandbox reaches through its proxy")
