@@ -506,7 +506,7 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 func harnessNewFileDialog(harness Harness) *dialog {
 	return inputDialog("New file — "+harness.displayName(),
 		"The path in the home directory of every discobox on it. It is yours: a bundle update never changes it, and a reset keeps it unless you ask.",
-		".claude/settings.json", "", func(path string) tea.Cmd {
+		"notes/setup.md", "", func(path string) tea.Cmd {
 			path = strings.TrimSpace(path)
 			if path == "" {
 				return nil
