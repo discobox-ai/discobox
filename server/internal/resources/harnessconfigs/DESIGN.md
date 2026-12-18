@@ -369,6 +369,13 @@ flowchart LR
   (`HarnessConfig.WithoutCredentialEntries`), so a new box never installs an
   entry for a variable nothing binds. The binding the sign-in replaced, and a
   sign-in it signed out, are not restored.
+- **Delivery.** Every discobox on the config gets the sign-in at its
+  variable, over its own binding and the project's there. The secret
+  metadata names the sign-in, its provider, its type, its claims and the
+  variables it displaces, and the box's launcher writes the login into the
+  CLI's own credential store. See
+  [resolution](../secrets/DESIGN.md) and the
+  [harness launchers](../../../../harness/DESIGN.md#a-sign-in-in-the-launcher).
 - **Locking.** A sign-in, a sign-out and a save-back each lock the config's
   row first with `store.LockHarnessConfig`, so they run one at a time. The
   partial unique index `idx_secret_sign_in` allows one sign-in per config and

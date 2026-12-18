@@ -248,7 +248,7 @@ func (d *apiDataSource) EditHarnessEnv(ctx context.Context, server, harnessID st
 
 // SignInHarness runs `admin harness login` for one provider, on the terminal
 // the window handed over.
-func (d *apiDataSource) SignInHarness(ctx context.Context, server, harnessID, provider string, key bool, stdin io.Reader, stdout, stderr io.Writer) error {
+func (d *apiDataSource) SignInHarness(ctx context.Context, server, harnessID, provider string, key bool, stdin io.Reader, _, stderr io.Writer) error {
 	d, err := d.on(ctx, server)
 	if err != nil {
 		return err

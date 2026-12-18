@@ -110,6 +110,19 @@ no `subscriptionType` claim: the plan `.credentials.json` records (`max`,
 value at a path a claim can name. A credential bound with no recorded plan
 is written with its scopes alone (see the launcher, below).
 
+### A sign-in from a client
+
+`claude-code-signin.cjs` writes a sign-in (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)). An OAuth
+sign-in sets `claudeAiOauth` in `~/.claude/.credentials.json`: the sentinel as
+the access token, a placeholder refresh token, an expiry in 2100, the scopes
+it was granted (`user:inference` when none were recorded) and its plan as
+`subscriptionType`. The proxy renews the real token, so the CLI never
+refreshes. It removes `primaryApiKey` from `~/.claude.json`, which Claude Code
+would prefer. A key sign-in sets `primaryApiKey` and removes `claudeAiOauth`.
+The capture's `init` writes no `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`
+entry for a variable a sign-in holds or displaces.
+
 ## Launcher and save-back
 
 - The launcher runs `claude-code-capture init`. It merges onboarding, the

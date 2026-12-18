@@ -117,14 +117,25 @@
   bytes.** A preview's `previous` is the stored file as the bundle shipped
   it and its `file` is exporter output; laid out differently, a one-setting
   change diffs as the whole file. The first fix compared them byte for byte.
-- **Nothing teaches configuring a harness.** A harness is signed in and set
-  up inside a discobox, and a box's change is saved with `admin harness save`
-  or the console's harness-changes band (ADR 26-11-02-152). Help, a hint or a
-  band that sends somebody to a setup out here is the model that was removed.
+- **Nothing teaches configuring a harness.** A harness is set up inside a
+  discobox, and a box's change is saved with `admin harness save` or the
+  console's harness-changes band (ADR 26-11-02-152). Help, a hint or a band
+  that sends somebody to a setup out here is the model that was removed.
+  Signing in from here (`admin harness login`, the console's `l`) is a login,
+  not a setup (ADR 26-12-15-359 §2).
   Saying what signing in and saving expose — a login typed in a box is
   readable there, a save shares settings that can run commands — is not.
   `admin harness reset --include-overrides` is the one way back to a config
   with nothing but its bundle's files; a plain reset keeps a person's own.
+- **A sign-in flow sends nothing before the person confirms.** Every request
+  of `internal/signin` goes through its own client (`NewHTTPClient`: no
+  redirect, no environment proxy, no address that is not public), and after
+  `Run`'s confirmation that names each host. A new endpoint, a claim fetch or
+  a retry on `http.DefaultClient`, or before the confirmation, sends a code or
+  a token where the person never agreed. Nothing in it names a provider: a
+  provider's URLs, client and scopes are its bundle's declaration. Show a
+  provider's error as its `error` and `error_description` alone, shortened,
+  since a response body can echo a code or a token.
 - **The status line owns its rows while it is up.** Anything else written to that
   stream goes through `print`, `note`, or `suspend`; written past it, a line
   comes out with the spinner glued to its front.

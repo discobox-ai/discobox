@@ -50,6 +50,12 @@ A provider has no sign-in here: a client signs in from the harness's
 which the pool is never sent. A save-back `signIn` an older bundle declares is
 not decoded.
 
+`InstallableCredential` is the credential document a box installs: it leaves
+out each entry for a variable that has no sentinel or that a sign-in holds or
+displaces, and returns nothing when no entry is left. `MergeCredential` writes
+what is left over the file already there, key by key at the top level, so the
+entry a sign-in's launcher wrote stays.
+
 A credential entry is one login in a credential document.
 `WithoutCredentialEntries` removes every whole entry that references a given
 variable and keeps every other field. An entry is the subtree up to the first

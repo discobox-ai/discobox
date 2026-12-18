@@ -99,3 +99,14 @@ client and scopes).
   `sessions/--<cwd, separators and colons made "-">--/` under the agent
   directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), which holds this
   directory's alone.
+
+## A sign-in from a client
+
+`pi-signin.cjs` replaces the provider's entry in `~/.pi/agent/auth.json` (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)). A key is
+`{type: api_key, key}`. A login is `{type: oauth, access, refresh, expires}`
+with the sentinel as the access token, a placeholder refresh token and an
+expiry in 2100, plus `accountId` when the sign-in recorded one. Copilot's
+entry holds the sentinel as its refresh token, which pi exchanges in the box
+for a Copilot token, so its access token is a placeholder that expires at
+once.

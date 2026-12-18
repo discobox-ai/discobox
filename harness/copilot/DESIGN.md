@@ -83,3 +83,9 @@ so the entry is `token`-typed and declares no renewal.
   `session-state/<id>/` holding an `events.jsonl`, which Copilot writes with
   the first message, from any directory, so the launcher continues only when
   one exists and otherwise starts fresh with the prompt (Copilot 1.0.122).
+
+## A sign-in from a client
+
+Copilot reads its token from the environment, so a sign-in needs no writer:
+the launcher's sentinel at `harness.providers`' variable is the login (see
+[A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)).
