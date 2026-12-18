@@ -16,6 +16,7 @@ import (
 
 	"github.com/discobox-ai/discobox/api/openapi"
 	"github.com/discobox-ai/discobox/pkg/health"
+	"github.com/discobox-ai/discobox/pkg/serverroutes"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/handlers"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -44,8 +45,8 @@ var pathParameter = regexp.MustCompile(`\{[^}]+\}|\*`)
 func TestLegacyServerRoutesTargetRegisteredPaths(t *testing.T) {
 	api := testAPIRoutes(t)
 	aliases := map[string]string{}
-	maps.Copy(aliases, legacyServerPaths)
-	for _, root := range rootServerPaths {
+	maps.Copy(aliases, serverroutes.LegacyPaths)
+	for _, root := range serverroutes.RootPaths {
 		aliases[root] = "/api" + root
 	}
 	for old, canonical := range aliases {
@@ -57,6 +58,29 @@ func TestLegacyServerRoutesTargetRegisteredPaths(t *testing.T) {
 		}
 		if !api.serves(&url.URL{Path: canonical}) {
 			t.Errorf("%s: alias target %s is missing", old, canonical)
+		}
+	}
+}
+
+// A client translates a published path for a server from before /api. Whatever
+// it sends has to reach the same operation on this server too.
+func TestThePathsClientsSendForOlderServersReachEveryOperation(t *testing.T) {
+	var doc struct {
+		Paths map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(openapi.ServerYAML, &doc); err != nil {
+		t.Fatal(err)
+	}
+	api := testAPIRoutes(t)
+	for path := range doc.Paths {
+		published := pathParameter.ReplaceAllString(path, "example")
+		sent := serverroutes.OlderServerPath(published)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sent, nil)
+		if got := canonicalServerRequest(r).URL.Path; got != published {
+			t.Errorf("%s is sent as %s, which reaches %s", published, sent, got)
+		}
+		if !api.serves(&url.URL{Path: published}) {
+			t.Errorf("%s is not served", published)
 		}
 	}
 }

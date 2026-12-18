@@ -318,9 +318,11 @@ second call (`SetIrohLogging`).
 The server's API is under `/api`, and older registered servers do not serve it
 there. Until the CLI and console can assume a server does, they send what an
 older one serves: `newServerAPIClient` takes each generated operation's
-published path to the legacy or root path it had, and hand-built streaming and
-upgrade requests use those paths directly. A server that serves `/api` answers
-both as aliases.
+published path to the legacy or root path it had
+(`pkg/serverroutes.OlderServerPath`), and hand-built streaming and upgrade
+requests use those paths directly. An operation newer than `/api` has no older
+path and is sent as published. A server that serves `/api` answers every one of
+these.
 
 ## A Client Remembers Where a Server Answered
 
