@@ -432,6 +432,16 @@ func (m *captureManager) observe(ctx context.Context) error {
 	if err := m.definition.ValidateFiles(observed.Files); err != nil {
 		return errors.New("invalid harness settings export")
 	}
+	// A client sign-in is the launcher's to write, and outlasts any login the
+	// box makes for its provider (ADR 26-12-15-359 §3): neither its entries
+	// nor such a login is a change to save, nor a reason to keep the
+	// delivered files from being installed.
+	var metadata map[string]sandboxconfig.SecretMetadata
+	if m.metadata != nil {
+		metadata = m.metadata()
+	}
+	withheld := func(env string) bool { return sandboxconfig.Withheld(metadata, env) }
+	observed.Credentials = slices.DeleteFunc(observed.Credentials, func(c hc.Credential) bool { return !c.Keep && withheld(c.EnvName) })
 	digest, err := exportDigest(observed)
 	if err != nil {
 		return err
@@ -459,7 +469,15 @@ func (m *captureManager) observe(ctx context.Context) error {
 	if m.state.Discarded != "" && digest == m.state.Discarded {
 		return nil
 	}
-	changes := captureDiff(m.state.Normalized.Files, observed.Files, m.state.Baseline.ProjectFiles)
+	before, err := m.withoutWithheld(m.state.Normalized.Files, withheld)
+	if err != nil {
+		return err
+	}
+	after, err := m.withoutWithheld(observed.Files, withheld)
+	if err != nil {
+		return err
+	}
+	changes := captureDiff(before, after, m.state.Baseline.ProjectFiles)
 	changes = slices.DeleteFunc(changes, func(f hc.FileChange) bool {
 		if !f.Remove {
 			return false
@@ -519,6 +537,21 @@ func (m *captureManager) observe(ctx context.Context) error {
 	m.state.State = "pending"
 	return m.persist()
 }
+
+// withoutWithheld is files with each credential document's entries for a
+// withheld variable left out.
+func (m *captureManager) withoutWithheld(files []hc.File, withheld func(string) bool) ([]hc.File, error) {
+	out := slices.Clone(files)
+	for i := range out {
+		content, _, err := m.definition.WithoutCredentialEntries(out[i], withheld)
+		if err != nil {
+			return nil, err
+		}
+		out[i].Content = content
+	}
+	return out, nil
+}
+
 func captureDiff(before, after []hc.File, project []string) []hc.FileChange {
 	old := map[string]hc.File{}
 	for _, f := range before {
@@ -1149,34 +1182,69 @@ func invalidateCaptureState(dir string) error {
 // exporters never consume it as authority for capture or server validation.
 func (m *captureManager) publishSentinelContext() error {
 	// The metadata rides along so the launcher can render a bound login's file
-	// with what its credential was recorded to be (ADR 26-12-03-730). Like
-	// the sentinels, it is not a credential.
+	// with what its credential was recorded to be (ADR 26-12-03-730), and
+	// write a client sign-in into it (ADR 26-12-15-359 §3). Like the
+	// sentinels, it is not a credential.
 	var metadata map[string]sandboxconfig.SecretMetadata
 	if m.metadata != nil {
 		metadata = m.metadata()
+	}
+	return publishSentinelContext(m.home, m.user, m.sentinels(), m.state.KnownSentinels, metadata, true)
+}
+
+// publishSentinelContext writes the context a harness's launchers read,
+// .config/discobox/harness-sentinels.json, for the run user. always is false
+// for a harness that captures nothing: with no sentinel and no metadata it
+// writes a file only to replace one already there.
+func publishSentinelContext(home string, user *execs.User, sentinels map[string]string, known map[string][]string, metadata map[string]sandboxconfig.SecretMetadata, always bool) error {
+	const path = ".config/discobox/harness-sentinels.json"
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if !always && len(sentinels) == 0 && len(metadata) == 0 {
+		if _, err := root.Lstat(path); os.IsNotExist(err) {
+			return nil
+		}
+	}
+	if sentinels == nil {
+		sentinels = map[string]string{}
+	}
+	if known == nil {
+		known = map[string][]string{}
 	}
 	data, err := json.Marshal(struct {
 		Sentinels      map[string]string                       `json:"sentinels"`
 		KnownSentinels map[string][]string                     `json:"knownSentinels"`
 		Metadata       map[string]sandboxconfig.SecretMetadata `json:"metadata,omitempty"`
-	}{m.sentinels(), m.state.KnownSentinels, metadata})
+	}{sentinels, known, metadata})
 	if err != nil {
 		return err
 	}
 	if len(data) > 256<<10 {
 		return errors.New("sentinel context exceeds limit")
 	}
-	root, err := os.OpenRoot(m.home)
-	if err != nil {
+	if err := root.MkdirAll(".config/discobox", 0o700); err != nil {
 		return err
 	}
-	defer root.Close()
-	file, err := fsdurable.CreateIn(root, ".config/discobox/harness-sentinels.json", 0o600)
+	for _, name := range []string{".config", ".config/discobox"} {
+		dir, err := root.Open(name)
+		if err != nil {
+			return err
+		}
+		err = chownCapture(dir, FileInstaller{User: user})
+		_ = dir.Close()
+		if err != nil {
+			return err
+		}
+	}
+	file, err := fsdurable.CreateIn(root, path, 0o600)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Discard() }()
-	if err = chownCapture(file.File, FileInstaller{User: m.user}); err != nil {
+	if err = chownCapture(file.File, FileInstaller{User: user}); err != nil {
 		return err
 	}
 	if _, err = file.Write(data); err != nil {

@@ -15,3 +15,6 @@ COPY harness/omp/agent.conf harness/omp/check-cli.sh harness/omp/check-launcher.
 COPY harness/omp/capture.sh harness/omp/image.json harness/omp/omp-normalize.cjs /features/omp/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
 COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/omp/harness-capture/
+COPY harness/omp/omp-signin.cjs harness/omp/omp-signin-store.ts /features/omp/
+# The sign-in engine every launcher that writes a sign-in shares.
+COPY harness/signin/signin.cjs /features/omp/harness-signin/

@@ -119,5 +119,15 @@ if [ -d "$SOURCE_DATA" ]; then
 	fi
 fi
 
+# A client sign-in (ADR 26-12-15-359 §3) is written into Claude Code's
+# credential files before every launch, over any login there for its
+# provider, and once it is signed out, what was written for it is taken out.
+# It runs before init, which then leaves a signed-in variable alone. A failure
+# is reported and the launch goes on.
+mkdir -p "$HOME/.config/discobox"
+flock -x "$HOME/.config/discobox/harness-capture.lock" \
+	node /usr/local/libexec/discobox/harness-signin/signin.cjs claude-code \
+	/usr/local/libexec/discobox/claude-code-image.json /usr/local/libexec/discobox/claude-code-signin.cjs || :
+
 /usr/local/libexec/discobox/claude-code-capture init
 exec claude "$@"

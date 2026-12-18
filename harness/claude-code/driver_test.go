@@ -372,7 +372,8 @@ func TestLaunchInitializerPathsAreLiteral(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "source with spaces ' and $dollars")
 	work := filepath.Join(root, "harness", "claude-code")
 	capture := filepath.Join(root, "harness", "capture")
-	for _, dir := range []string{work, capture} {
+	signIn := filepath.Join(root, "harness", "signin")
+	for _, dir := range []string{work, capture, signIn} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -382,6 +383,8 @@ func TestLaunchInitializerPathsAreLiteral(t *testing.T) {
 		{"image.json", filepath.Join(work, "image.json")},
 		{"../capture/runtime.cjs", filepath.Join(capture, "runtime.cjs")},
 		{"../capture/settings.cjs", filepath.Join(capture, "settings.cjs")},
+		{"claude-code-signin.cjs", filepath.Join(work, "claude-code-signin.cjs")},
+		{"../signin/signin.cjs", filepath.Join(signIn, "signin.cjs")},
 	} {
 		data, err := os.ReadFile(file.source)
 		if err != nil {

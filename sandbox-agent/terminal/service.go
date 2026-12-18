@@ -249,6 +249,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				HomeDirectory: cfg.ExecDefaults.HomeDirectory,
 				Definition:    cfg.Harness.SaveBack,
 				Secrets:       cfg.SecretEnv,
+				Metadata:      cfg.SecretMetadata,
 			},
 		}}
 	}
@@ -1095,10 +1096,13 @@ type FileInstaller struct {
 	Definition *harnesscapture.Definition
 	// Secrets is the fresh sentinel map, including file-only credentials.
 	Secrets func() map[string]string
+	// Metadata is the fresh secret metadata: which variables are sign-ins
+	// and which they displace.
+	Metadata func() map[string]sandboxconfig.SecretMetadata
 }
 
 func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harness, _ string, env map[string]string) error {
-	if len(harness.Files) == 0 && i.Capture == nil {
+	if len(harness.Files) == 0 && i.Capture == nil && !sandboxconfig.HasSignIn(i.metadata()) {
 		return nil
 	}
 	release, err := i.Capture.guard(ctx)
@@ -1121,9 +1125,13 @@ func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harne
 		}
 		content := file.Content
 		if i.Definition != nil && slices.Contains(i.Definition.CredentialFiles, file.Path) {
-			content, err = i.Definition.ResolveCredential(file.Path, content, i.sentinels())
+			var install bool
+			content, install, err = i.credential(path, file)
 			if err != nil {
 				return fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
+			}
+			if !install {
+				continue
 			}
 		}
 		if err := writeHarnessFile(path, content, file.CreateOnly, i.uid(), i.gid()); err != nil {
@@ -1134,7 +1142,44 @@ func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harne
 		i.Capture.state.Installed = true
 		return i.Capture.persist()
 	}
-	return nil
+	// A harness that captures nothing still has launchers that read which
+	// variables are sign-ins (ADR 26-12-15-359 §3); capture publishes it as
+	// it observes.
+	return publishSentinelContext(home, i.User, i.sentinels(), nil, i.metadata(), false)
+}
+
+// credential is what to install of a credential document at path, and
+// whether to install anything (ADR 26-12-15-359 §3). The entries a sign-in
+// delivers or displaces, or that reference a variable with no sentinel, are
+// left out; what is left of a document missing some is written into the
+// file already there, keeping its other fields, and a document left with
+// nothing is not installed.
+func (i FileInstaller) credential(path string, file config.HarnessFile) (string, bool, error) {
+	metadata := i.metadata()
+	content, partial, err := i.Definition.InstallableCredential(harnesscapture.File{Path: file.Path, Content: file.Content}, i.sentinels(),
+		func(env string) bool { return sandboxconfig.Withheld(metadata, env) })
+	if err != nil || !partial {
+		return content, err == nil, err
+	}
+	if content == "" {
+		return "", false, nil
+	}
+	existing, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return content, true, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	content, err = harnesscapture.MergeCredential(string(existing), content)
+	return content, err == nil, err
+}
+
+func (i FileInstaller) metadata() map[string]sandboxconfig.SecretMetadata {
+	if i.Metadata == nil {
+		return nil
+	}
+	return i.Metadata()
 }
 
 func (i FileInstaller) sentinels() map[string]string {

@@ -25,6 +25,7 @@ set -eu
 # Home-relative, as harness files are.
 CREDENTIALS_PATH=.config/discobox/opencode-credentials.json
 LEGACY_AUTH_PATH=.local/share/opencode/auth.json
+SIGNINS_PATH=.config/discobox/opencode-signins.json
 
 # own stamps each entry as the image's: a fixed id per provider, active, so a
 # credential it delivers takes over from whatever its provider used before.
@@ -74,8 +75,8 @@ from_auth_json() {
 	' | own
 }
 
-# delivered prints the import entries the configuration delivered into this home.
-delivered() {
+# configured prints the import entries the configuration delivered into this home.
+configured() {
 	if [ -f "$HOME/$CREDENTIALS_PATH" ]; then
 		jq -c 'if type == "array" then . else [] end' "$HOME/$CREDENTIALS_PATH"
 	elif [ -f "$HOME/$LEGACY_AUTH_PATH" ]; then
@@ -83,6 +84,21 @@ delivered() {
 	else
 		echo '[]'
 	fi
+}
+
+# delivered prints the import entries to hold: the configured ones, with a
+# client sign-in's entry in place of its provider's (ADR 26-12-15-359 §3). The
+# launcher's sign-in writer (opencode-signin.cjs) keeps the sign-ins, by
+# provider, in their own file.
+delivered() {
+	signins='{}'
+	if [ -f "$HOME/$SIGNINS_PATH" ]; then
+		signins=$(jq -c 'if type == "object" then . else {} end' "$HOME/$SIGNINS_PATH")
+	fi
+	own_signins=$(printf '%s' "$signins" | jq -c '[.[]]' | own | jq -c .)
+	configured | jq -c --argjson signins "$signins" --argjson own "$own_signins" '
+		[.[] | select(.integrationID as $i | $signins | has($i) | not)] + $own
+	'
 }
 
 # sync makes opencode's store hold exactly the delivered credentials among the

@@ -573,6 +573,9 @@ func TestCaptureAssetsBelongToHarnessBundles(t *testing.T) {
 				t.Errorf("%s watches %s = %t", name, asset, got)
 			}
 		}
+		if got := contains(spec.files, filepath.Join(root, "harness", "signin", "signin.cjs")); got != (name != "shell") {
+			t.Errorf("%s watches the sign-in engine = %t", name, got)
+		}
 	}
 	platform, ok := specNamed(specs, platformSpecName)
 	if !ok {

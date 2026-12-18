@@ -16,3 +16,6 @@ COPY harness/codex-cli/capture.sh harness/codex-cli/image.json /features/codex-c
 COPY harness/codex-cli/codex-normalize.cjs /features/codex-cli/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
 COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/codex-cli/harness-capture/
+COPY harness/codex-cli/codex-signin.cjs /features/codex-cli/
+# The sign-in engine every launcher that writes a sign-in shares.
+COPY harness/signin/signin.cjs /features/codex-cli/harness-signin/
