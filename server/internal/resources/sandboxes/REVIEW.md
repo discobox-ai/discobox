@@ -334,3 +334,13 @@
   on the built-in image). A first cut counted the fields set and let
   `{"user":{"name":""}}` past the default account onto root (ADR
   26-11-19-859). Convert with `SandboxUserFields.User` and ask `Named`.
+
+## Raw values in a box
+
+- **A raw value the box should not use must not be sent to it.** The sandbox
+  agent writes every raw secret it is sent to `/run/discobox/raw-secrets`,
+  where any process of the sandbox user can read it, whatever a process's
+  environment says. So a rule that keeps a variable from a box's processes
+  (a sign-in's displacement, say) also drops that variable from the send's
+  `RawSecrets`. Why: #2408's first fix kept a displaced raw value out of
+  every process's environment, and the file still held it.

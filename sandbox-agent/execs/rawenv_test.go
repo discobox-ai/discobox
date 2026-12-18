@@ -86,6 +86,52 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 	}
 }
 
+// A raw secret at a variable a sign-in displaces, a sibling of its group or a
+// numbered form of its own, reaches no process: the CLI would prefer it over
+// the sign-in.
+func TestARawSecretASignInDisplacesReachesNoProcess(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN_2", "OTHER_KEY"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("raw-"+name), 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &fakeUnitManager{}
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace", RuntimeDir: t.TempDir(), Units: runner,
+		RawSecrets: func() map[string]string {
+			return map[string]string{
+				"ANTHROPIC_API_KEY":         sandboxconfig.RawDeliveryEnv,
+				"CLAUDE_CODE_OAUTH_TOKEN_2": sandboxconfig.RawDeliveryFile,
+				"OTHER_KEY":                 sandboxconfig.RawDeliveryEnv,
+			}
+		},
+		RawSecretPath: func(name string) string { return filepath.Join(dir, name) },
+		SecretEnv:     func() map[string]string { return map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sentinel"} },
+		SecretMetadata: func() map[string]sandboxconfig.SecretMetadata {
+			return map[string]sandboxconfig.SecretMetadata{"CLAUDE_CODE_OAUTH_TOKEN": {SignIn: &sandboxconfig.SecretSignIn{
+				Provider: "anthropic", Type: "oauth", Displaces: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN_2"},
+			}}}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}}); err != nil {
+		t.Fatal(err)
+	}
+	env, start := runner.envs[len(runner.envs)-1], runner.starts[len(runner.starts)-1]
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != "sentinel" {
+		t.Fatalf("the sign-in's own variable = %q", env["CLAUDE_CODE_OAUTH_TOKEN"])
+	}
+	if got, ok := env["CLAUDE_CODE_OAUTH_TOKEN_2"]; ok {
+		t.Fatalf("a displaced file-delivered raw secret was exported as %q", got)
+	}
+	if got := rawEnvList(start.RawEnv); !slices.Equal(got, []string{"OTHER_KEY=raw-OTHER_KEY"}) {
+		t.Fatalf("process environment additions = %v, want only OTHER_KEY", got)
+	}
+}
+
 func TestRawEnvListLeavesOutAValueWhoseFileIsGone(t *testing.T) {
 	if got := rawEnvList(map[string]string{"GONE": filepath.Join(t.TempDir(), "GONE")}); len(got) != 0 {
 		t.Fatalf("rawEnvList = %v", got)

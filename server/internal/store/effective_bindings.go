@@ -65,8 +65,9 @@ type AppliedSignIn struct {
 }
 
 // Displaces reports whether the sign-in displaces envName: another variable
-// of its oneOfGroup, or a numbered form of its own variable or theirs. What
-// is bound there is still delivered to the box, whose agent withholds it.
+// of its oneOfGroup, or a numbered form of its own variable or theirs. A
+// sentinel bound there is still delivered to the box, whose agent withholds
+// it; a raw value is not sent at all (sandboxes' withholdDisplacedRaw).
 func (a AppliedSignIn) Displaces(envName string) bool {
 	return envName != a.Binding.EnvName && a.Config.SignInCovers(a.Binding.EnvName, envName)
 }

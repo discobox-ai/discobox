@@ -476,7 +476,8 @@ func NewManagerWithConfig(cfg ManagerConfig) (*Manager, error) {
 // Environment resolves the common execution environment. Live secret sentinels
 // override the base environment; explicit request variables override both.
 // File-delivered credentials remain available to file templates only, and a
-// variable a sign-in displaces reaches no process (ADR 26-12-15-359 §3). A
+// variable a sign-in displaces reaches no process, as a sentinel or as a raw
+// secret (ADR 26-12-15-359 §3). A
 // file-delivered raw secret's variable is the path of its file; an
 // env-delivered one's is absent, because its value is put only into the
 // started process's environment (rawEnv).
@@ -484,10 +485,7 @@ func (m *Manager) Environment(override map[string]string, user *User) map[string
 	base := m.env
 	if m.secretEnv != nil {
 		secrets := m.secretEnv()
-		var displaced []string
-		if m.secretMetadata != nil {
-			displaced = sandboxconfig.DisplacedVariables(m.secretMetadata())
-		}
+		displaced := m.displaced()
 		exported := make(map[string]string, len(secrets))
 		for name, sentinel := range secrets {
 			if !slices.Contains(m.fileSecrets, name) && !slices.Contains(displaced, name) {
@@ -516,15 +514,25 @@ func (m *Manager) awaitRawSecrets(ctx context.Context) error {
 	return m.awaitRaw(ctx)
 }
 
+// displaced is the variables the sign-ins that apply now displace.
+func (m *Manager) displaced() []string {
+	if m.secretMetadata == nil {
+		return nil
+	}
+	return sandboxconfig.DisplacedVariables(m.secretMetadata())
+}
+
 // rawSecretsDelivered is the variables of the raw secrets held now with
-// delivery.
+// delivery, but for one a sign-in displaces: a raw value there would be
+// preferred over the sign-in by the CLI that reads both.
 func (m *Manager) rawSecretsDelivered(delivery string) []string {
 	if m.rawSecrets == nil || m.rawSecretPath == nil {
 		return nil
 	}
+	displaced := m.displaced()
 	var out []string
 	for name, held := range m.rawSecrets() {
-		if held == delivery {
+		if held == delivery && !slices.Contains(displaced, name) {
 			out = append(out, name)
 		}
 	}
