@@ -53,7 +53,7 @@ under that user's home and the agent that reads it back runs as the same user.
 
 ## One session bus
 
-`discobox-session-bus.service` is a `dbus-daemon --session`, socket-activated by
+`discobox-session-bus.service` is a session `dbus-daemon` with its own config, socket-activated by
 `discobox-session-bus.socket` on a fixed path, `/run/discobox/session/bus`. The
 Xfce session and this service name it in their unit environment, and every
 sandbox terminal is given it as `DBUS_SESSION_BUS_ADDRESS` through the image
@@ -71,6 +71,25 @@ starts X and this whole stack. Socket activation is what lets the address be
 handed out unconditionally: it always answers, and nothing runs until a client
 connects. The bus is not part of the desktop: reaching it starts only the
 daemon, never X.
+
+The bus does not activate the Secret Service (`org.freedesktop.secrets`).
+Ubuntu's gnome-keyring provides it, and with no keyring yet it answers a
+client's first store by asking for a new keyring password on `:0`. Nobody sees
+that prompt, so the client waits for good, and the prompter starts X behind it.
+So the daemon reads its own config, `session-bus/session.conf`, which is the
+stock session config with one service directory ahead of the standard ones.
+dbus-daemon takes a name from the first directory that provides it, and that
+directory's `org.freedesktop.secrets.service` runs `/bin/false`. A client
+storing a secret gets an activation error at once and uses its own fallback,
+as it does on an image without gnome-keyring. The other choice was a login
+keyring with an empty password made at boot. It was rejected because it works
+only where the image ships gnome-keyring and keeps secrets on disk under a
+password everyone knows (#2616).
+`TestTheSessionBusCannotActivateTheSecretService` pins it. The daemon reads
+the unit, the config and the mask only as it starts, so each of their steps
+names the bus in `restart`.
+That restart also restarts the units that require the bus, a running Xfce
+session included, once, on the box's first provisioning of a change to them.
 
 The socket unit owns the path, so the service has no `RuntimeDirectory=` — one
 would be removed when the daemon stops and take the listening socket with it.
