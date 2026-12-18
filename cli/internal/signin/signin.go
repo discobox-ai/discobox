@@ -26,6 +26,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/http/httpproxy"
+
 	"github.com/discobox-ai/discobox/harness"
 )
 
@@ -395,7 +397,14 @@ func (r *runner) post(ctx context.Context, target, encoding string, fields map[s
 func (r *runner) do(req *http.Request) (map[string]any, int, error) {
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("reach %s: %w", req.URL.Host, err)
+		err = fmt.Errorf("reach %s: %w", req.URL.Host, err)
+		// The client takes no proxy, so that its address check holds for the
+		// provider and not for a proxy. Where the shell names one, its
+		// network may reach the provider only through it: say so.
+		if proxy, perr := httpproxy.FromEnvironment().ProxyFunc()(req.URL); perr == nil && proxy != nil {
+			err = fmt.Errorf("%w; a sign-in connects to the provider directly, never through the proxy this shell sets, so it needs a network that reaches the provider", err)
+		}
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))

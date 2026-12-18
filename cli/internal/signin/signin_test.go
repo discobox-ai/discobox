@@ -299,6 +299,35 @@ func TestTheClientRefusesAnAddressThatIsNotPublic(t *testing.T) {
 	}
 }
 
+// failingTransport fails every request, as a network that does not reach the
+// provider does.
+type failingTransport struct{}
+
+func (failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("connection reset")
+}
+
+// A request that fails says the sign-in never goes through the shell's proxy,
+// only when the shell sets one, and never names the proxy.
+func TestAFailedRequestSaysTheProxyIsNotUsed(t *testing.T) {
+	// A test declaration's token URL, not a credential.
+	//nolint:gosec // G101 reads TokenURL as a credential.
+	s := harness.SignIn{Account: "Vendor", ClientID: "c", TokenURL: "https://auth.example.com/token", Encoding: harness.SignInEncodingForm,
+		Flow: harness.SignInFlow{Kind: harness.SignInDeviceCode, DeviceAuthorizationURL: "https://auth.example.com/device"}}
+	client := &http.Client{Transport: failingTransport{}}
+	for proxy, want := range map[string]bool{"": false, "http://proxy.example.com:3128": true} {
+		t.Setenv("HTTPS_PROXY", proxy)
+		t.Setenv("https_proxy", proxy)
+		_, err := Run(t.Context(), s, &fakeUI{confirm: []bool{true}}, Options{Client: client})
+		if err == nil || strings.Contains(err.Error(), "never through the proxy") != want {
+			t.Errorf("HTTPS_PROXY=%q: %v", proxy, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "proxy.example.com") {
+			t.Errorf("the error names the proxy, which can hold a password: %v", err)
+		}
+	}
+}
+
 // Hosts names every host a sign-in reaches, claim URLs included.
 func TestHostsNamesEveryHost(t *testing.T) {
 	//nolint:gosec // G101 reads TokenURL as a credential; these are example hosts.
