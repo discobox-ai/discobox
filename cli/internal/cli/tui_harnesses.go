@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
@@ -34,9 +35,13 @@ func (d *apiDataSource) Harnesses(ctx context.Context, server string) ([]tui.Har
 	if err != nil {
 		return nil, err
 	}
+	signIns, err := harnessSignIns(ctx, d.client, d.projectID)
+	if err != nil {
+		return nil, err
+	}
 	harnesses := make([]tui.Harness, 0, len(configs))
 	for _, cfg := range configs {
-		harnesses = append(harnesses, toTUIHarness(cfg, defaultID))
+		harnesses = append(harnesses, toTUIHarness(cfg, defaultID, signIns[cfg.ID]))
 	}
 	return harnesses, nil
 }
@@ -59,10 +64,12 @@ func (d *apiDataSource) CreateHarnessVariant(ctx context.Context, server string,
 	if err != nil {
 		return tui.Harness{}, err
 	}
-	return toTUIHarness(*cfg, ""), nil
+	return toTUIHarness(*cfg, "", nil), nil
 }
 
-func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string) tui.Harness {
+// toTUIHarness is cfg as the console lists it; signedIn are the providers
+// it is signed in to.
+func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string, signedIn []string) tui.Harness {
 	harness := tui.Harness{
 		Parent:   cfg.Extends.Or(""),
 		ID:       cfg.ID,
@@ -84,6 +91,15 @@ func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string) tui.Harness {
 			Required: secret.Required.Or(false),
 			OneOf:    secret.OneOfGroup.Or(""),
 			Declared: true,
+		})
+	}
+	for _, p := range cfg.Providers {
+		harness.Providers = append(harness.Providers, tui.HarnessProvider{
+			ID:       terminalSafe(p.ID),
+			Account:  terminalSafe(p.SignIn.Or(apimodel.HarnessSignIn{}).Account),
+			Key:      slices.Contains(p.Types, "token"),
+			Manual:   p.ManualRoutes.IsSet(),
+			SignedIn: slices.Contains(signedIn, p.ID),
 		})
 	}
 	// Each path once, as a discobox is given it: a person's files lead, then
@@ -199,7 +215,7 @@ func (d *apiDataSource) DoHarness(ctx context.Context, server string, verb tui.H
 // EditHarnessFile opens one of the harness's files in the user's editor and
 // saves what it wrote back. The config is re-read first, so the editor opens on
 // what the file is now rather than on what the listing said it was.
-func (d *apiDataSource) EditHarnessFile(ctx context.Context, server, harnessID, path string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+func (d *apiDataSource) EditHarnessFile(ctx context.Context, server, harnessID, path string, create bool, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
 	d, err := d.on(ctx, server)
 	if err != nil {
 		return false, err
@@ -212,5 +228,49 @@ func (d *apiDataSource) EditHarnessFile(ctx context.Context, server, harnessID, 
 	if err != nil {
 		return false, err
 	}
-	return d.app.editHarnessFile(ctx, d.client, d.projectID, cfg, path, stdin, stdout, stderr)
+	return d.app.editHarnessFile(ctx, d.client, d.projectID, cfg, path, create, stdin, stdout, stderr)
+}
+
+// EditHarnessEnv opens the environment variables a person set on the harness
+// in the user's editor and saves what it wrote back, as `admin harness update
+// --env` and `--remove-env` would.
+func (d *apiDataSource) EditHarnessEnv(ctx context.Context, server, harnessID string, stdin io.Reader, stdout, stderr io.Writer) (bool, error) {
+	d, err := d.on(ctx, server)
+	if err != nil {
+		return false, err
+	}
+	cfg, err := getHarnessConfig(ctx, d.client, d.projectID, harnessID)
+	if err != nil {
+		return false, err
+	}
+	return editHarnessEnv(ctx, d.client, d.projectID, cfg, stdin, stdout, stderr)
+}
+
+// SignInHarness runs `admin harness login` for one provider, on the terminal
+// the window handed over.
+func (d *apiDataSource) SignInHarness(ctx context.Context, server, harnessID, provider string, key bool, stdin io.Reader, stdout, stderr io.Writer) error {
+	d, err := d.on(ctx, server)
+	if err != nil {
+		return err
+	}
+	cfg, err := getHarnessConfig(ctx, d.client, d.projectID, harnessID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(cfg.Providers, func(p apimodel.HarnessProvider) bool { return p.ID == provider })
+	if i < 0 {
+		return fmt.Errorf("%s no longer declares %s", harnessDisplayName(*cfg), provider)
+	}
+	_, err = signInHarnessProvider(ctx, d.client, d.projectID, cfg, cfg.Providers[i], key, false, stdin, stderr)
+	return err
+}
+
+// SignOutHarness runs `admin harness logout`.
+func (d *apiDataSource) SignOutHarness(ctx context.Context, server, harnessID, provider string) error {
+	d, err := d.on(ctx, server)
+	if err != nil {
+		return err
+	}
+	_, err = signOutHarnessProvider(ctx, d.client, d.projectID, harnessID, provider)
+	return err
 }

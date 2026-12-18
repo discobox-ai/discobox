@@ -330,7 +330,7 @@ func TestHarnessesEditFile(t *testing.T) {
 	if m.dialog == nil || m.dialog.kind != dlgActions {
 		t.Fatal("f should open the file picker")
 	}
-	if len(m.dialog.items) != 2 || m.dialog.items[0].label != ".claude.json" {
+	if len(m.dialog.items) != 4 || m.dialog.items[0].label != ".claude.json" {
 		t.Fatalf("files = %+v, want the saved ones first", m.dialog.items)
 	}
 
@@ -350,14 +350,15 @@ func TestHarnessesEditFile(t *testing.T) {
 	}
 }
 
-// A harness with no files has nothing to edit, and says so.
-func TestHarnessesEditNeedsFiles(t *testing.T) {
+// A harness with no files still takes a new one, and its environment.
+func TestHarnessesFilesWithoutFiles(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(t, newFakeSource())
 	send(t, m, keyPress("f3"), keyPress("G"), keyPress("f"))
 
-	if m.dialog == nil || m.dialog.kind != dlgMessage {
-		t.Fatal("f on a harness with no files should explain itself")
+	if m.dialog == nil || m.dialog.kind != dlgActions || len(m.dialog.items) != 2 ||
+		m.dialog.items[0].label != "new file" || m.dialog.items[1].label != "environment" {
+		t.Fatalf("f on a harness with no files should offer a new file and the environment: %s", describe(m.dialog))
 	}
 }
 
@@ -671,5 +672,79 @@ func TestHarnessChoicesOfferEveryHarness(t *testing.T) {
 	want := []string{"codex", "shell", "claude"}
 	if got := m.opts.opts[optHarness].choices; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("choices = %v, want %v", got, want)
+	}
+}
+
+// Login offers each provider's own login and its API key, then sign-out of
+// what is signed in, and hands the one picked to the data source.
+func TestHarnessesSignInAndOut(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.harnesses[0].Providers = []HarnessProvider{
+		{ID: "anthropic", Account: "Claude", Key: true, SignedIn: true},
+		{ID: "custom", Key: true, Manual: true},
+		{ID: "bedrock"},
+	}
+	m := newTestModel(t, ds)
+	send(t, m, keyPress("f3"), keyPress("l"))
+
+	if m.dialog == nil || m.dialog.kind != dlgActions {
+		t.Fatal("l should open the provider picker")
+	}
+	var details []string
+	for _, item := range m.dialog.items {
+		details = append(details, item.label+": "+item.detail)
+	}
+	want := "anthropic: Sign in with Claude (signed in)|anthropic: API key (signed in)|anthropic: Sign out: remove its login from every discobox on it"
+	if strings.Join(details, "|") != want {
+		t.Fatalf("choices = %q, want %q: a manual provider and one with neither login nor key are not offered", strings.Join(details, "|"), want)
+	}
+	send(t, m, keyPress("2"))
+	send(t, m, keyPress("l"), keyPress("enter"))
+	send(t, m, keyPress("l"), keyPress("3"))
+	if want := "in hc_claude anthropic key|in hc_claude anthropic login|out hc_claude anthropic"; strings.Join(ds.signIns, "|") != want {
+		t.Fatalf("sign-ins = %v, want %s", ds.signIns, want)
+	}
+	if !strings.Contains(plainFrame(m), "signed Claude out of anthropic") {
+		t.Fatalf("the status line should report the sign-out:\n%s", plainFrame(m))
+	}
+}
+
+// A harness whose providers can't be signed in to from here says so.
+func TestHarnessesSignInNeedsAProvider(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.harnesses[0].Providers = []HarnessProvider{{ID: "custom", Key: true, Manual: true}}
+	m := newTestModel(t, ds)
+	send(t, m, keyPress("f3"), keyPress("l"))
+	if m.dialog == nil || m.dialog.kind != dlgMessage {
+		t.Fatal("l should explain why it cannot")
+	}
+	if len(ds.signIns) != 0 {
+		t.Fatalf("sign-ins = %v", ds.signIns)
+	}
+}
+
+// A new file is named first and then opened in the editor as a new one; the
+// environment opens straight in the editor. Both are on the file picker.
+func TestHarnessesNewFileAndEnvironment(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.editChanged = true
+	m := newTestModel(t, ds)
+	send(t, m, keyPress("f3"), keyPress("f"), keyPress("n"))
+	if m.dialog == nil || m.dialog.kind != dlgInput {
+		t.Fatalf("n should ask for the new file's path: %s", describe(m.dialog))
+	}
+	for _, r := range ".codex/config.toml" {
+		send(t, m, keyPress(string(r)))
+	}
+	send(t, m, keyPress("enter"))
+	send(t, m, keyPress("f"), keyPress("e"))
+	if want := "hc_claude .codex/config.toml (new)|hc_claude environment"; strings.Join(ds.editedFiles, "|") != want {
+		t.Fatalf("edited = %v, want %s", ds.editedFiles, want)
+	}
+	if !strings.Contains(plainFrame(m), "updated the environment") {
+		t.Fatalf("the status line should report the edit:\n%s", plainFrame(m))
 	}
 }

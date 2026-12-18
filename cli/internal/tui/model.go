@@ -1731,7 +1731,16 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.runHarnessVerb(msg.verb, msg.harness, nil)
 
 	case harnessFileMsg:
-		return m.editHarnessFile(msg.harness, msg.path)
+		return m.editHarnessFile(msg.harness, msg.path, msg.create)
+	case harnessNewFileMsg:
+		m.dialog = harnessNewFileDialog(msg.harness)
+		return nil
+	case harnessEnvMsg:
+		return m.editHarnessEnv(msg.harness)
+	case harnessSignInMsg:
+		return m.signInHarness(msg.harness, msg.provider, msg.key)
+	case harnessSignOutMsg:
+		return m.signOutHarness(msg.harness, msg.provider)
 
 	case harnessChangesLoadedMsg:
 		return m.showHarnessChanges(msg)

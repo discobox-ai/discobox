@@ -403,6 +403,7 @@ type fakeSource struct {
 	ended         []string // exec ids ended by EndExec
 	didHarness    []string // "verb id"
 	editedFiles   []string // "id path"
+	signIns       []string // "in id provider login|key", "out id provider"
 }
 
 // promptText is the request's prompt as one string, which is what a test
@@ -1607,12 +1608,43 @@ func (f *fakeSource) DoHarness(_ context.Context, server string, verb HarnessVer
 	return nil
 }
 
-func (f *fakeSource) EditHarnessFile(_ context.Context, server, id, path string, _ io.Reader, _, _ io.Writer) (bool, error) {
+func (f *fakeSource) EditHarnessFile(_ context.Context, server, id, path string, create bool, _ io.Reader, _, _ io.Writer) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.onServer = append(f.onServer, "EditHarnessFile@"+server)
+	if create {
+		path += " (new)"
+	}
 	f.editedFiles = append(f.editedFiles, id+" "+path)
 	return f.editChanged, nil
+}
+
+func (f *fakeSource) EditHarnessEnv(_ context.Context, server, id string, _ io.Reader, _, _ io.Writer) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "EditHarnessEnv@"+server)
+	f.editedFiles = append(f.editedFiles, id+" environment")
+	return f.editChanged, nil
+}
+
+func (f *fakeSource) SignInHarness(_ context.Context, server, id, provider string, key bool, _ io.Reader, _, _ io.Writer) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "SignInHarness@"+server)
+	how := "login"
+	if key {
+		how = "key"
+	}
+	f.signIns = append(f.signIns, "in "+id+" "+provider+" "+how)
+	return nil
+}
+
+func (f *fakeSource) SignOutHarness(_ context.Context, server, id, provider string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "SignOutHarness@"+server)
+	f.signIns = append(f.signIns, "out "+id+" "+provider)
+	return nil
 }
 
 // fakeTerminal is a sandbox terminal on the end of a pipe: what a test sends
