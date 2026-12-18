@@ -70,7 +70,10 @@ address autolaunches one through `dbus-launch`, which connects to `:0` and so
 starts X and this whole stack. Socket activation is what lets the address be
 handed out unconditionally: it always answers, and nothing runs until a client
 connects. The bus is not part of the desktop: reaching it starts only the
-daemon, never X.
+daemon, not X. A service activated on the bus can still start X. On an image
+with gnome-keyring (boxd's Ubuntu), a client that asks the Secret Service for a
+key when there is no keyring starts `gcr-prompter`, which connects to `:0`.
+Chromium is kept from asking (`--password-store=basic`, below).
 
 The socket unit owns the path, so the service has no `RuntimeDirectory=` — one
 would be removed when the daemon stops and take the listening socket with it.
