@@ -84,7 +84,8 @@ test("an API key sign-in is Claude Code's primaryApiKey and takes out its OAuth 
   h.context({ ANTHROPIC_API_KEY: "sentinel-key" }, { ANTHROPIC_API_KEY: signedIn("anthropic-key", "token") });
   run("claude-code", image("claude-code"), writer("claude-code", "claude-code"));
   assert.equal(h.read(".claude.json").primaryApiKey, "sentinel-key");
-  assert.deepEqual(h.read(".claude/.credentials.json"), {});
+  // The OAuth login was all the file held, so the file goes with it.
+  assert.equal(h.exists(".claude/.credentials.json"), false);
 });
 
 test("a ChatGPT sign-in is Codex's tokens, with the recorded account", () => {
@@ -114,6 +115,20 @@ test("a key sign-in is Codex's OPENAI_API_KEY alone", () => {
   h.context({ OPENAI_API_KEY: "sentinel-key" }, { OPENAI_API_KEY: signedIn("openai-key", "token") });
   run("codex", image("codex-cli"), writer("codex-cli", "codex"));
   assert.deepEqual(h.read(".codex/auth.json"), { OPENAI_API_KEY: "sentinel-key" });
+});
+
+test("a sign-out removes a file it leaves holding nothing, which Codex would read as a login", () => {
+  for (const before of [undefined, { tokens: { access_token: "in-box" }, last_refresh: "x" }]) {
+    const h = home();
+    if (before) h.write(".codex/auth.json", before);
+    h.context({ OPENAI_API_KEY: "sentinel-key" }, { OPENAI_API_KEY: signedIn("openai-key", "token") });
+    run("codex", image("codex-cli"), writer("codex-cli", "codex"));
+    assert.deepEqual(h.read(".codex/auth.json"), { OPENAI_API_KEY: "sentinel-key" });
+    h.context({}, {});
+    assert.deepEqual(run("codex", image("codex-cli"), writer("codex-cli", "codex")), []);
+    assert.equal(h.exists(".codex/auth.json"), false);
+    assert.equal(h.exists(".config/discobox/codex-signin.json"), false);
+  }
 });
 
 test("pi's entry for the provider is replaced and every other is kept", () => {
@@ -186,6 +201,13 @@ test("omp's sign-in replaces the provider's accounts through its own store", () 
     run("omp", image("omp"), writer("omp", "omp"));
     h.context({ OMP_OPENAI_CODEX_CREDENTIAL: "sentinel-c" }, { OMP_OPENAI_CODEX_CREDENTIAL: signedIn("openai-codex", "oauth", { claims: { accountId: "acct-1" } }) });
     run("omp", image("omp"), writer("omp", "omp"));
+    assert.equal(h.exists(".config/discobox/omp-signin.json"), true);
+    // Signed out of both: nothing is recorded, so the record goes and the
+    // next launch runs no store call.
+    h.context({}, {});
+    run("omp", image("omp"), writer("omp", "omp"));
+    assert.equal(h.exists(".config/discobox/omp-signin.json"), false);
+    run("omp", image("omp"), writer("omp", "omp"));
   } finally {
     process.env.PATH = PATH;
   }
@@ -197,6 +219,7 @@ test("omp's sign-in replaces the provider's accounts through its own store", () 
       remove: {},
     },
     { apply: { "openai-codex": codex }, remove: { "github-copilot": "sentinel-gh" } },
+    { apply: {}, remove: { "openai-codex": "sentinel-c" } },
   ]);
 });
 

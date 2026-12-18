@@ -744,8 +744,11 @@ flowchart LR
   with the value and sentinel, in `~/.config/discobox/<id>-signin.json`,
   before and after it writes. After sign-out it removes a recorded key that
   still holds the sentinel or the recorded value, and the keys written with
-  it. A key the CLI rewrote since is left alone. It writes through no
-  symlink, atomically, and keeps the file's mode.
+  it. A key the CLI rewrote since is left alone. A file that this leaves
+  holding nothing is removed, since a CLI can read an empty file as a login
+  (Codex reads `{}` as ChatGPT and will not start). A store writer's record
+  goes once it records nothing, so a launch after sign-out runs no store
+  call. It writes through no symlink, atomically, and keeps the file's mode.
 - **It removes a credential the CLI would prefer.** A CLI that prefers one
   credential over another, such as Claude Code's `primaryApiKey` over its
   OAuth tokens, has the other removed when the sign-in is written.

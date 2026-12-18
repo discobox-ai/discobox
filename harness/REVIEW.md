@@ -93,3 +93,8 @@ These apply to every harness; a harness's own pitfalls are in its
   sentinel or the value it recorded. Removing by key alone deletes a login the
   person made in the box since. A launcher's sign-in failure prints the file
   it could not write and never an error's detail, which can hold a token.
+- Check a sign-out against the CLI itself, not only against the file. Codex
+  reads an empty `auth.json` as a ChatGPT login and will not start, so the
+  engine removes a file its removal leaves empty. Why: the first engine left
+  `{}`, its tests passed, and Codex failed to launch after every sign-out
+  (#2408 verify).
