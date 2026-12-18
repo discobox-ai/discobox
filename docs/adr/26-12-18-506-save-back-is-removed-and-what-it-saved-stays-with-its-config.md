@@ -1,36 +1,49 @@
 # 26-12-18-506 — Save-back is removed, and what it saved stays with its config
 
-- **Status**: Proposed. Supersedes
-  [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md)
-  (save-back), with what was left of
-  [26-10-30-775](26-10-30-775-a-user-can-force-save-a-reviewed-harness-candidate.md)
-  and
-  [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md);
-  [26-11-09-062](26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md)
-  (a harness change wakes the pool); and
-  [26-11-19-219](26-11-19-219-a-person-can-keep-a-login-in-discobox.md) §2
-  (the `logins` route, never built). Narrows
-  [26-11-02-152](26-11-02-152-a-harness-is-set-up-in-the-box-it-runs-in-and-configure-is-removed.md)
-  §1 (the configured overlay stays), §3 (what reset removes) and §4 (the
-  console's explainer and band);
-  [26-11-04-711](26-11-04-711-a-reset-keeps-a-persons-harness-files-and-a-save-never-writes-them.md)
-  §1 (what a plain reset deletes) and §2;
-  [26-11-04-028](26-11-04-028-a-persons-harness-files-are-their-own-layer-and-a-bundle-refresh-never-writes-it.md)
-  §2 and §4 (three file sets become two);
-  [26-11-04-426](26-11-04-426-a-harness-config-follows-its-parents-bundle-and-keeps-its-own-account.md)
-  §2 (a child's saved account files);
-  [26-11-04-772](26-11-04-772-built-in-harness-credentials-have-explicit-provider-destinations.md)
-  §1 (the inventory reads `saveBack.providers`) and §5 (for the secrets §4
-  here migrates);
-  [26-10-30-457](26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md)
-  §3 and §4 (the capture lock and capture's consumers of credential
-  documents);
-  [0059](0059-a-rejected-swapped-credential-is-retried-once.md) (which
-  credential files the agent restores); and
-  [26-12-07-505](26-12-07-505-defer-stopped-sandbox-upgrades.md) (a project
-  that upgrades by hand keeps its pins), for a box built before this ADR's
-  release. Restores [0011](0011-oauth-secrets-refresh-server-side-on-resolve.md) §2, which
-  573 §5 narrowed.
+- **Status**: Proposed.
+  - Supersedes
+    [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md)
+    (save-back), with what was left of
+    [26-10-30-775](26-10-30-775-a-user-can-force-save-a-reviewed-harness-candidate.md)
+    and
+    [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md);
+    [26-11-09-062](26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md)
+    (a harness change wakes the pool); and
+    [26-11-19-219](26-11-19-219-a-person-can-keep-a-login-in-discobox.md) §2
+    (the `logins` route, never built).
+  - Narrows, for the harness files and secrets a config keeps:
+    [26-11-02-152](26-11-02-152-a-harness-is-set-up-in-the-box-it-runs-in-and-configure-is-removed.md)
+    §1 (the configured overlay stays), §3 (what reset removes) and §4 (the
+    console's explainer and band);
+    [26-11-04-711](26-11-04-711-a-reset-keeps-a-persons-harness-files-and-a-save-never-writes-them.md)
+    §1 (what a plain reset deletes) and §2;
+    [26-11-04-028](26-11-04-028-a-persons-harness-files-are-their-own-layer-and-a-bundle-refresh-never-writes-it.md)
+    §2 and §4 (three file sets become two);
+    [26-11-04-426](26-11-04-426-a-harness-config-follows-its-parents-bundle-and-keeps-its-own-account.md)
+    §2 (a child's saved account files);
+    [26-11-04-772](26-11-04-772-built-in-harness-credentials-have-explicit-provider-destinations.md)
+    §1 (the inventory reads `saveBack.providers`) and §5 (for the secrets §4
+    here migrates); and
+    [26-12-15-359](26-12-15-359-a-client-signs-in-to-a-harness-from-its-bundles-declaration.md)
+    §2 (sign-out and project copy edit saved documents).
+  - Narrows, for the box:
+    [26-10-30-457](26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md)
+    §3 and §4 (the capture lock and capture's consumers of credential
+    documents);
+    [0059](0059-a-rejected-swapped-credential-is-retried-once.md) (which
+    credential files the agent restores); and
+    [26-12-07-505](26-12-07-505-defer-stopped-sandbox-upgrades.md) (a project
+    that upgrades by hand keeps its pins), for a box built before this ADR's
+    release.
+  - Narrows, for the console and the event stream:
+    [26-12-02-358](26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)
+    (the harness change band row and `harnessChanges`);
+    [26-12-03-793](26-12-03-793-the-console-follows-the-sandbox-event-stream.md)
+    §5 (re-reading a harness change); and
+    [26-12-07-683](26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)
+    (`harnessConfigCandidate` in the summary).
+  - Restores [0011](0011-oauth-secrets-refresh-server-side-on-resolve.md)
+    §2, which 573 §5 narrowed.
 - **Date**: 2026-12-18
 - **Issue**: [#2500](https://github.com/discobox-ai/discobox/issues/2500)
 - **Relates to**:
@@ -39,7 +52,7 @@
   [26-12-08-417](26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
   §7, whose rule for dropping a column §7 here follows; and
   [26-11-05-143](26-11-05-143-a-start-waits-for-a-compatible-pool-and-its-pending-upgrade.md),
-  whose wait §6 reuses.
+  whose create protocol revision and bounded wait §6 reuses.
 
 ## Context
 
@@ -75,11 +88,21 @@ Today, at `bd11b3c8`:
 - A save writes `HarnessConfig.ConfiguredFiles` and appends a secret it
   creates to `ConfiguredSecretIDs`. A box receives `FileOverrides` over
   `ConfiguredFiles` over the bundle's `Files`, by path.
-- `ConfiguredSecretIDs` is read by three things: reset deletes every secret
-  in it (`harnessconfigs/reset.go`); `syncConfiguredSecretRoutes`
-  narrows those secrets' routes when a bundle moves (ADR 26-11-04-772 §5);
-  and `harnessSecretOwners` names their config as the owner of a refused
-  login (`store/sandbox_attention.go`).
+- Reset deletes every secret in `ConfiguredSecretIDs`
+  (`harnessconfigs/reset.go`). `syncConfiguredSecretRoutes` narrows those
+  secrets' routes when a bundle moves (ADR 26-11-04-772 §5).
+  `harnessSecretOwners` names their config as the owner of a refused login
+  (`store/sandbox_attention.go`), one config per secret. The delete hint for
+  a built-in and project copy read the list too.
+- Sign-out and project copy remove a sign-in's entries from the saved
+  documents in `ConfiguredFiles` (`model.go`, `WithoutCredentialEntries`;
+  `signin.go`; `projects/copy.go`).
+- `FileOverrides` is NULL on a config that hasn't been split yet (ADR
+  26-11-04-028 §6). Only a re-snapshot splits one, and a config with no
+  readable bundle can't be re-snapshotted (`harnessconfigs/service.go`,
+  `unsplitConflict`).
+- `UpdateHarnessConfig` checks the revision and writes every column
+  (`store/harness_configs.go`).
 - The restore loop runs only beside capture. It takes its sentinels from
   capture's state (`KnownSentinels`), and capture's `protect()` keeps it from
   erasing a login made in the box before that login is saved.
@@ -88,8 +111,13 @@ Today, at `bd11b3c8`:
   26-12-15-359 among them.
 - A sandbox agent reports `harnessConfigCandidate` and `harnessConfigState`
   in its status. The agent status schema is `additionalProperties: false`.
-- The project's `harnessChangesExplained` is a required field of the
-  `Project` response.
+- The server's responses carry save-back in `HarnessConfig.saveBack` and
+  `configuredFiles`, `SandboxAgentSummary.harnessConfigCandidate`,
+  `SandboxEvent.harnessChanges`, and the project's
+  `harnessChangesExplained`, which is required. Every response schema is
+  `additionalProperties: false`, and `server/REVIEW.md` says a removed
+  optional response field stays, deprecated, until no supported server
+  sends it.
 
 The issue settles three things this ADR follows. Capture stops in the release
 that ships this, with no wind-down. A box built before the upgrade keeps its
@@ -140,33 +168,57 @@ The rest of `saveBack` is deleted: `version`, `watch`, `exportCommand`,
 agrees with `harness.providers`. Every reader of `saveBack.providers` reads
 `harness.providers`, ADR 26-11-04-772 §1's inventory included.
 
-The server snapshots the declaration like the bundle's other fields and
-publishes it read-only on `HarnessConfig`. Registration and re-snapshot refuse
-a bundle that still declares `saveBack`, with a message that it is retired and
-where its credential fields went, as ADR 26-11-02-152 §2 refused a configure
-declaration. A stored config whose bundle declares it keeps its last snapshot
-until the bundle is rebuilt. The migration in §3 copies that snapshot's two
-credential fields from `save_back`.
+The server snapshots the declaration like the bundle's other fields and sends
+it to the pool (§6). It is not added to the `HarnessConfig` response: no
+client needs it, and a field added to that strict schema would break an older
+CLI. Registration and re-snapshot refuse a bundle that still declares
+`saveBack`, with a message that it is retired and where its credential fields
+went, as ADR 26-11-02-152 §2 refused a configure declaration. A stored config
+whose bundle declares it keeps its last snapshot until the bundle is rebuilt.
+The move in §3 copies that snapshot's two credential fields from `save_back`.
 
-### 3. What save-back stored moves once, at each start, until its columns go
+### 3. What save-back stored moves into the config's own sets
 
-A migration runs at every server start while the old columns exist:
+A server job, the move, takes each config in turn:
 
 - Each entry in `ConfiguredFiles` becomes a `FileOverrides` entry, unless
   `FileOverrides` already holds that path. An entry at such a path is
-  dropped. It never reached a box (ADR 26-11-04-711 §2). `ConfiguredFiles` is
-  then emptied.
+  dropped: an override shadowed it, so boxes didn't receive it (ADR
+  26-11-04-711 §2). `ConfiguredFiles` is then emptied.
 - Each secret in `ConfiguredSecretIDs` keeps its value, its routes and its
   binding to the config. `ConfiguredSecretIDs` is then emptied.
 - A config with a stored `save_back` gets its `credentialFiles` and
-  `credentialSettings`, if it has none of its own.
-- A config whose `FileOverrides` is still NULL (not yet split, ADR 26-11-04-028
-  §6) keeps its `ConfiguredFiles` until the split runs, and the move follows
-  it.
+  `credentialSettings`, if it has none of its own. `save_back` itself is
+  left as it is (§6, Several servers).
 
-The move is idempotent, so running it at every start is safe. In a rolling
-upgrade the last server to restart starts after every older one has stopped.
-Its run therefore moves what an older server saved during the roll.
+Each config's move is one write under the revision the job read, and it bumps
+the revision. A write from a stale read, on a new server or an older one, is
+then refused as any stale write is, so it can neither drop the moved entries
+nor put `ConfiguredFiles` back. A config whose revision moved under the job is
+read again and moved on the next pass.
+
+**When it runs.** The move runs at every server start. It also repeats every
+minute while `cluster.Member.MembersBelow` names a live member below this
+release's server level, and once more after the last one leaves. That covers
+an older server's saves in a rolling upgrade, however the roll orders its
+stops and starts. A config with nothing left to move costs one read.
+
+**A config not yet split.** `FileOverrides` is NULL on a config that hasn't
+been split (ADR 26-11-04-028 §6), and the move can't add to it without ending
+the split. The job splits such a config first, the way a re-snapshot does,
+against the file list of the bundle digest the config is pinned to, without
+taking that bundle's `saveBack`. A config registered before bundles has no
+bundle files, so all of its `Files` entries go to `FileOverrides`. Until a
+config is split and moved, servers of this release still deliver its
+`ConfiguredFiles` beneath its `Files`, as today. The next release ends the
+wait for a bundle it can't read (§7).
+
+**Sign-out and project copy** stop editing documents. A moved document is in
+`FileOverrides`, and ADR 26-12-15-359 §4 says sign-out never edits a person's
+file. An entry that references a signed-in, displaced or unbound variable is
+left out when a box installs the document (359 §3), so a sign-out's or a
+copy's dropped binding still keeps that entry out of every box. This narrows
+359 §2's removal of entries from saved documents.
 
 A box then receives `FileOverrides` over the bundle's `Files`, by path. The
 `configured` file source is gone from `admin harnesses get` and the console,
@@ -182,29 +234,39 @@ bound to the config, like one a person bound with `secret bind`:
   secret keeps the routes it has, and a later bundle that narrows a route
   does not reach it (ADR 26-11-04-772 §5). A sign-in at its variable replaces
   its binding and does follow the declaration.
-- **A refused login** is attributed to the config whose use binding holds the
-  secret at a variable the config declares, or to the config a sign-in names.
-  That replaces membership in `ConfiguredSecretIDs` in `harnessSecretOwners`.
+- **A refused login** is attributed to every config whose use binding holds
+  the secret at a variable that config declares, and to the config a sign-in
+  names. A key shared by `claude-code` and its variants shows its refusal on
+  the boxes of each. This replaces membership in `ConfiguredSecretIDs`, and
+  one owner per secret, in `harnessSecretOwners`. It applies to every bound
+  secret, including one a person bound by hand.
 
-Reset (`admin harness reset`, `POST .../reset`) now signs out every sign-in
-on the config. With `includeOverrides` it also clears `FileOverrides` and
-`EnvOverrides`, which includes files the migration moved. It deletes no other
-secret and removes no other binding.
+Reset (`admin harness reset`, `POST .../reset`) signs out every sign-in on the
+config, as it does today. It no longer deletes saved files or saved secrets,
+since none are left. With `includeOverrides` it also clears `FileOverrides`
+and `EnvOverrides`, which includes files the move put there.
 
 ### 5. In the box: the restore loop, the lock and the sentinel history
 
 The restore loop stays, and no longer depends on capture. Every 30 seconds it
-looks at each credential file the harness declares and the box was
-delivered. It repairs an entry only when one of these holds:
+looks at each credential file the harness declares and the box was delivered.
+It considers only the entries whose delivered form carries a sentinel. A file
+whose delivered form carries none, such as Copilot's `.copilot/config.json`,
+is never restored.
 
-- the file is gone;
-- every secret leaf of the entry is empty; or
-- every secret leaf of the entry holds a sentinel this box was delivered for
-  that variable earlier.
+- **A login made in the box.** When a secret leaf of the file holds a value
+  that is neither empty nor a sentinel this box was delivered for that
+  variable, the loop leaves the whole file alone. Today `protect()` does the
+  same once it sees a login made in the box. A CLI that logs in may change
+  other entries of its file, so judging each entry alone could undo part of
+  that login.
+- **Otherwise**, the loop repairs each considered entry that is absent,
+  whose secret leaves are all empty, or whose secret leaves all hold a
+  sentinel this box was delivered earlier. A file that is gone counts as
+  every entry absent.
 
-A leaf with any other value is a login made in the box, and the loop leaves
-the entry alone. ADR 0059's recovery after a 401 still works: a harness that
-clears its login is signed in again. ADR 26-12-15-359 §3's rules for a
+ADR 0059's recovery after a 401 still works: a harness that clears or
+deletes its login is signed in again. ADR 26-12-15-359 §3's rules for a
 signed-in, displaced or unbound variable apply to what the loop writes, as
 they do to the install.
 
@@ -221,11 +283,13 @@ read the credential declaration from `harness` (§2).
 
 **The pool wire.** The server never sends `saveBack` or `captureBaseline`. An
 older pool requires a baseline only when `saveBack` is present, so it takes
-the result. The server sends `credentialFiles` and `credentialSettings` only
-to a pool that reports it reads them. An older pool would refuse them. A box
-create or start on a config with a credential declaration waits for such a
-pool, the way ADR 26-11-05-143 waits for a compatible pool. Without that wait,
-an older agent would write a moved credential document as a literal file.
+the result. Adding `credentialFiles` and `credentialSettings` to the pool's
+`ResolvedHarnessConfig` advances the create protocol revision of ADR
+26-11-05-143 §1, which an older pool's strict decoder needs. A create on an
+older pool then waits under 143's bounded create wait while the pool's
+reconcile upgrades it. When the wait runs out, the create fails with its
+reason. Nothing sends a create without the fields, since an older agent would
+write a moved credential document as a literal file.
 
 **Agent status.** `harnessConfigCandidate` and `harnessConfigState` stay in
 the sandbox agent's and the pool's status schemas, accepted and ignored. An
@@ -238,50 +302,68 @@ release:
 - While it runs, it keeps the `sandbox.json` it was built with. Its agent may
   still capture inside the box, but nothing calls its capture routes, so what
   it captures stays in the box.
-- Its next start or upgrade rebuilds it onto the current pins with the
-  converted config, in every project. In a project that upgrades by hand,
-  this narrows ADR 26-12-07-505 for these boxes only. Their older agent needs
-  a `saveBack` with a baseline to start, or it writes credential documents as
-  literal files, and the server keeps neither.
+- Its next start that the server admits, or its next upgrade, rebuilds it onto
+  the current pins with the converted config, in every project. In a project
+  that upgrades by hand, this narrows ADR 26-12-07-505 for these boxes only.
+  Their older agent needs a `saveBack` with a baseline to start, or it writes
+  credential documents as literal files, and the server keeps neither. A start
+  at the pool on its delivered pins, with no server involved (505), keeps the
+  old config, and the warning below covers it.
 - While it runs, a sign-in on its config can pair the sign-in's token with
   the account claims in the box's saved document (ADR 26-12-15-359 §5). So a
   running box like this gets a warning when its agent does not honor
   sign-ins, its harness declares credential files, and a sign-in applies to
-  it. The warning names the harness and says a restart rebuilds the box. No
-  box is restarted for it.
+  it. The warning names the harness and says a restart rebuilds the box. The
+  restart is the rebuild. No box is restarted for it, as 359 rejected
+  restarting other people's running boxes.
 
 **Several servers.** During a rolling upgrade, an older server still serves
-save-back. Its saves land in the old columns, and §3's run at the last
-restart moves them. An older server can also create a box with `saveBack` from
-the stored column, and that box counts as built before the upgrade. A server
-rolled back to the older release delivers the moved files from
-`FileOverrides`, and its reset no longer deletes the migrated secrets.
+save-back. Its saves land in the old columns, and §3's repeated move takes
+them. An older server can also create a box with `saveBack` from the stored
+column, and that box counts as built before the upgrade. Once a new server
+has re-pinned a built-in to a bundle with no capture commands, such a box's
+export fails, and capture's `protect()` then skips its credential files. The
+box starts signed out until a restart rebuilds it. This lasts only while the
+roll does. Clearing `save_back` would not help: an older agent without it
+writes the moved documents as literal files. Keeping `save_back` also lets a
+server rolled back to the older release send it again. That server delivers
+the moved files from `FileOverrides`, and its reset no longer deletes the
+migrated secrets.
 
 ### 7. The API changes now, and the columns go a release later
 
 In this release:
 
-- The server API drops the harness-changes routes, `HarnessConfig.saveBack`,
-  `configuredFiles` on `HarnessConfig` and `UpdateHarnessConfigBody`,
-  `SandboxAgentSummary.harnessConfigCandidate`, and the
-  `urn:discobox:harness-config-revision-conflict` problem type. None is a
-  required response field, so an older CLI still reads harness configs. Its
-  save-back commands get a 404.
+- The server API drops the harness-changes routes and
+  `UpdateHarnessConfigBody.configuredFiles`. An older CLI's save-back
+  commands get a 404.
+- `HarnessConfig.saveBack` and `configuredFiles`,
+  `SandboxAgentSummary.harnessConfigCandidate` and
+  `SandboxEvent.harnessChanges` stay in the response schemas, `deprecated`
+  and free-form, and the server never sends them. A client of this release
+  then still reads an older server, mid-roll or remote, as `server/REVIEW.md`
+  requires.
+- `Project.harnessChangesExplained` becomes optional and deprecated. The
+  server still returns it, so an older CLI still reads projects, and no
+  longer reads it.
 - The sandbox agent's API drops `harness-config-capture`, `-ack`,
   `-reconsider`, `-changes` and `-changes/discard`.
-- `Project.harnessChangesExplained` becomes optional and deprecated. It is
-  still returned, so an older CLI still reads projects, and the server no
-  longer reads it.
 - The server stops reading and writing `harness_configs.save_back`,
   `configured_files` and `configured_secret_ids`,
   `harness_capture_receipts`, `secrets.saved_env_name` and
-  `projects.harness_changes_explained`, except for §3's migration.
+  `projects.harness_changes_explained`. The exceptions are §3's move, and
+  delivering `configured_files` for a config not yet moved.
 
-The next release runs §3's move once more, then drops those columns and the
-table, and drops `harnessChangesExplained` from the API. ADR 26-12-08-417 §7
-asks for two releases because an older server writes every model column
+The next release runs §3's move once more. A config it still can't split,
+because its pinned bundle can't be read, gets every `Files` entry and then
+every `ConfiguredFiles` entry as overrides, and the server logs it by name,
+as ADR 26-12-08-708 logs a template it can't convert. Its bundle's files are
+then frozen as overrides, which a person can see and remove with
+`--remove-file`, and nothing is lost. That release then drops the columns and
+the table, and drops `harnessChangesExplained` from the API. ADR 26-12-08-417
+§7 asks for two releases because an older server writes every model column
 (`UpdateHarnessConfig` uses `Select("*")`) and would fail against a dropped
-one.
+one. The deprecated response fields go once no supported server sends them.
 
 ### 8. #2408's invariants still hold
 
@@ -289,14 +371,17 @@ one.
 | --- | --- | --- |
 | A token goes only where the declaration said | Nothing here adds a token URL or route. A migrated secret keeps the refresh settings it was saved with | A migrated OAuth secret renews against its stored token URL after the upgrade |
 | A sign-in wins | ADR 26-12-15-359 §3 in every box built on this release, and §6's warning in a box built before | A sign-in over a migrated binding and a moved document: a new box uses the sign-in, and an older running box shows the warning |
-| A person's files are left alone | §3 writes `FileOverrides` once, at paths it doesn't hold. §5's loop never rewrites a login made in the box | A file at an overridden path survives the migration. An in-box login survives 60 seconds of the restore loop, and an emptied one is repaired |
-| Older pools and agents are gated | §6 | An older pool gets no new field, and a start on it waits. An older agent's status with a candidate is accepted |
+| A person's files are left alone | §3 writes `FileOverrides` only at paths it doesn't hold, under the config's revision. §5's loop leaves a file with a login made in the box alone | A file at an overridden path survives the move, and a stale `fileOverrides` write after it is refused. An in-box login survives 60 seconds of the restore loop, and an emptied or deleted entry is repaired |
+| Older pools and agents are gated | §6 | A create on an older pool waits and then fails, with no field stripped. An older agent's status with a candidate is accepted |
 
 The migration is tested on a database from the last release that shipped
 save-back. A config there holds saved files, at an overridden path and at a
 free one, and saved secrets. After the upgrade, a new box on it receives
 those files and secrets, a plain reset keeps them, and a box built before the
-upgrade gets the converted config at its next start.
+upgrade gets the converted config at its next start. A second test runs an
+older server beside a new one, saves through the older one after the new one
+started, and checks that the repeated move takes the save. A third upgrades a
+config that was never split.
 
 ## Alternatives rejected
 
@@ -319,6 +404,18 @@ upgrade gets the converted config at its next start.
   declaration.
 - **Keep a project's manual pins for a box built before the upgrade.** Its
   agent needs what the server no longer has (§6).
+- **Rely on a roll that stops each older server before starting its
+  replacement**, so one run of the move at the last start is enough.
+  `dev:ha` rolls that way, but nothing requires a deployment to.
+  `MembersBelow` already says when the last older server is gone.
+- **Clear `save_back` once the move copies its two fields.** A box an older
+  server creates in the roll would then get its moved documents written as
+  literal files rather than skipped, and a server rolled back to the older
+  release could not send `saveBack` again.
+- **In the next release, move a config that was never split by its
+  `ConfiguredFiles` alone.** The person's files that are still in its `Files`
+  would be lost at the config's next re-snapshot. Freezing every file as an
+  override loses nothing, and shows what it froze.
 - **Drop the columns in this release.** An older server in the roll would
   fail its config writes (ADR 26-12-08-417 §7).
 - **Remove `harnessConfigCandidate` from the agent status schemas now.** An
@@ -337,8 +434,13 @@ upgrade gets the converted config at its next start.
 
 ## Open to implementation
 
-- Where the config stores the credential declaration, and the pool
-  capability's name.
+- Where the config stores the credential declaration.
+- The move's place among the startup steps and `cluster.LockStartup`, and how
+  this release's model leaves out the old columns while the move reads them.
+- What the deprecated `harnessChangesExplained` returns, and whether
+  `UpdateProjectBody` still takes it.
+- How the delete hint for a built-in and project copy stop reading
+  `ConfiguredSecretIDs` and `SavedEnvName`.
 - The bound on the sentinel history, and its file.
 - How the server tells a box built before the upgrade from its pins, and the
   warning's text and place.
@@ -357,6 +459,14 @@ upgrade gets the converted config at its next start.
 - In a project that upgrades by hand, a box built before this release moves
   to the current pins at its next start.
 - An older CLI loses its save-back commands.
+- A create on a pool that hasn't upgraded waits, and fails once ADR
+  26-11-05-143's wait runs out.
+- A refusal of any bound secret, hand-bound ones included, shows on the boxes
+  of every config that binds it at a declared variable.
+- During a rolling upgrade, a box an older server creates on a re-pinned
+  built-in starts signed out until a restart.
+- A config whose pinned bundle can't be read by the next release has its
+  bundle's files frozen as overrides.
 - Once no box built before this release runs, the control plane is again the
   only refresher of an OAuth login (ADR 0011 §2).
 - `harness/DESIGN.md`, `harness/REVIEW.md`, `pkg/harnesscapture/DESIGN.md`,
