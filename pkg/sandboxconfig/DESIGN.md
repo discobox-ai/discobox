@@ -256,8 +256,9 @@ the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Beside it,
 whose status advertised `secretMetadata`. An entry's `SignIn` names the
 sign-in a variable holds, with its provider, type, claims and the variables
 it displaces (ADR 26-12-15-359 §3). The pool sends it only to a sandbox whose
-status or health advertised `signIns`; a health probe that got no answer
-leaves what the status said. `DisplacedVariables` is what the box keeps out of a
+status or health advertised `signIns`, or whose recorded document already
+carried a sign-in; a health probe that got no answer leaves what the status
+said. `DisplacedVariables` is what the box keeps out of a
 process's environment: only what a sign-in displaces, since a CLI such as
 Copilot reads the sign-in from its own variable. `Withheld` says whether the
 box keeps a variable's entries out of an installed credential document and

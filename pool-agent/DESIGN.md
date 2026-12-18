@@ -3400,7 +3400,10 @@ flowchart LR
   26-12-15-359 §5) goes further only to a sandbox whose agent advertised
   `signIns`. Its status says so, and before the first document reaches a new
   box the pool asks the agent's `/healthz` when a record holds a sign-in.
-  Any other sandbox gets the entry without it. The pool declares `signIns` to
+  A probe with no answer leaves what the agent last said. Before either has
+  reached a pool agent that just started, a sandbox whose recorded document
+  carried a sign-in keeps it, since only an agent that takes one was sent
+  it. Any other sandbox gets the entry without it. The pool declares `signIns` to
   the control plane, which sends a sign-in to no pool that has not. A
   credential environment the pool publishes leaves out a displaced variable.
   The resolve answer names the generation

@@ -63,9 +63,14 @@ func TestASignInGoesOnlyToAnAgentKnownToTakeIt(t *testing.T) {
 	without := map[string]sandboxconfig.SecretMetadata{"CODEX_OAUTH_TOKEN": {SubscriptionType: "pro"}}
 	with := map[string]sandboxconfig.SecretMetadata{"CODEX_OAUTH_TOKEN": {SubscriptionType: "pro", SignIn: &sandboxconfig.SecretSignIn{
 		Provider: "openai", Type: "oauth", Claims: map[string]string{"accountId": "acct-1"}, Displaces: []string{"OPENAI_API_KEY"}}}}
-	// A document recorded with one before this agent started says nothing of
-	// the agent in the box now.
-	if got, err := r.secretMetadataOf("sbx_1", sandboxconfig.RuntimeConfig{SecretMetadata: with}); err != nil || !reflect.DeepEqual(got, without) {
+	// Before its status or health reaches this agent, a box whose recorded
+	// document carried a sign-in has an agent that took one: a pool agent
+	// that restarts keeps the box's sign-in. One whose document carried none
+	// is not known to take them.
+	if got, err := r.secretMetadataOf("sbx_1", sandboxconfig.RuntimeConfig{SecretMetadata: with}); err != nil || !reflect.DeepEqual(got, with) {
+		t.Fatalf("to the agent that took the recorded sign-in = %+v, %v", got, err)
+	}
+	if got, err := r.secretMetadataOf("sbx_1", sandboxconfig.RuntimeConfig{SecretMetadata: without}); err != nil || !reflect.DeepEqual(got, without) {
 		t.Fatalf("to an unknown agent = %+v, %v", got, err)
 	}
 	r.signInsTaken.Store("sbx_1", true)

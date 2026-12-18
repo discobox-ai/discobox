@@ -54,8 +54,12 @@ func (r *sandboxCore) recordSecretMetadata(sandboxID string, metadata map[string
 // it: what its status last advertised, or, before the poll has reached it
 // since this agent started, whether the recorded document already carried it,
 // as rawSecretsOf decides. What it says of sign-ins goes only to an agent
-// known to take them (signInsTaken). None is nil, so a document without any is the same
-// document whichever agent it is for.
+// known to take them: what its status or health last said (signInsTaken),
+// or, before either has reached it since this agent started, whether the
+// recorded document already carried a sign-in, which went only to an agent
+// that took it. A pool agent that restarts then keeps a box's sign-in. None
+// is nil, so a document without any is the same document whichever agent it
+// is for.
 func (r *sandboxCore) secretMetadataOf(sandboxID string, recorded sandboxconfig.RuntimeConfig) (map[string]sandboxconfig.SecretMetadata, error) {
 	takes := recorded.SecretMetadata != nil
 	if advertised, ok := r.secretMetadataTaken.Load(sandboxID); ok {
@@ -68,7 +72,11 @@ func (r *sandboxCore) secretMetadataOf(sandboxID string, recorded sandboxconfig.
 	if err != nil {
 		return nil, err
 	}
-	if signIns, _ := r.signInsTaken.Load(sandboxID); signIns != true {
+	signIns := sandboxconfig.HasSignIn(recorded.SecretMetadata)
+	if advertised, ok := r.signInsTaken.Load(sandboxID); ok {
+		signIns, _ = advertised.(bool)
+	}
+	if !signIns {
 		record = sandboxconfig.WithoutSignIns(record)
 	}
 	if len(record) == 0 {

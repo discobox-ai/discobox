@@ -290,9 +290,10 @@ func (r *sandboxCore) recordRuntimeConfig(sandboxID string, change func(*sandbox
 }
 
 // noteHealth records what an answer to the /healthz probe says the agent
-// takes. An agent never heard from counts as older (ADR 26-12-15-359 §5). A
-// probe that got no answer, from an agent too busy to give one, leaves what
-// its status last said: forgetting it would take the sign-in out of a
+// takes. An agent never heard from counts as older (ADR 26-12-15-359 §5),
+// unless the document recorded for it carried a sign-in (secretMetadataOf).
+// A probe that got no answer, from an agent too busy to give one, leaves
+// what its status last said: forgetting it would take the sign-in out of a
 // running box until its next status.
 func (r *sandboxCore) noteHealth(sandboxID string, health agentlayer.Health, err error) {
 	if err != nil {
