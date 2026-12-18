@@ -89,13 +89,14 @@
   helper's stream. Its one frame is the error for a helper that never ran.
   Nothing may run the helper under a shell that prints (a login shell's
   profile): those bytes would precede the first frame.
-- A generated route whose streamed body has to be cut off when its read fails
-  returns the read's error: `problemErrorHandler` aborts a response that has
-  begun. Before it did, it wrote a second status for every error after the
-  status, which `net/http` logged as a superfluous `WriteHeader` with
-  otelhttp's wrapper as the caller, and the pool asset routes carried a reader
-  that aborted on its own. A client that went away is not aborted: a panic
-  skips otelhttp's request metrics, and there is nothing left to cut off.
+- A generated route never sets a status or aborts the connection itself once
+  its body has begun. Its body's read returns the error, and
+  `problemErrorHandler` handles it. `problemErrorHandler` never writes a
+  status for a response that has begun. It returns for a client that went
+  away, and aborts for a body that failed to read. Why: a second status is
+  dropped and logged as a superfluous `WriteHeader` with otelhttp's wrapper
+  as the caller, and an abort for a client that went away skips otelhttp's
+  request metrics.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.
