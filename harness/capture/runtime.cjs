@@ -917,6 +917,10 @@ function handoff(id, input, normalizer) {
     atomic(credentialPath[id], json(doc));
   return finish("applied");
 }
+// opencodeHeld is where opencode-credentials sync records which credentials
+// in opencode's store are the image's own, at the default XDG_STATE_HOME as
+// the database's path here is at the default XDG_DATA_HOME.
+const opencodeHeld = ".local/state/discobox/opencode-credentials.held";
 function guard(id, definition, normalizer) {
   const database =
     id === "omp" ? ".omp/agent/agent.db" : ".local/share/opencode/opencode.db";
@@ -927,13 +931,23 @@ function guard(id, definition, normalizer) {
     throw e;
   }
   const p = credentialPath[id];
+  // What the store is checked against is what Discobox last put in it. For
+  // opencode that is the record its sync keeps of the store's image-owned
+  // credentials, after a sync that failed too, a client sign-in's entry
+  // included (ADR 26-12-15-359 §3): a sign-in lives outside the delivered
+  // document, so once one is signed in, or signed out, only that record still
+  // says which store entries are the image's own. A box that has not synced
+  // since the record was added falls back to the delivered document.
   let delivered;
-  try {
-    delivered = read(p);
-  } catch (e) {
-    if (e.code === "ENOENT") return false;
-    throw e;
+  for (const source of id === "opencode" ? [opencodeHeld, p] : [p]) {
+    try {
+      delivered = read(source);
+      break;
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
   }
+  if (delivered === undefined) return false;
   // This user-readable context belongs only to launcher convergence. Capture
   // candidates never read it: their Keep authority comes from private input.
   let context = { sentinels: {}, knownSentinels: {} };

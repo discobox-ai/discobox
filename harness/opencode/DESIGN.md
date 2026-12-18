@@ -177,7 +177,13 @@ and scopes pi's xAI login uses).
   opencode's own legacy mapping, so it keeps working until a new sign-in is
   saved, and on a sandbox that ran opencode 1 the switch keeps it active over
   opencode's own import of the same file. The helper is the one place the
-  image's entries are made (`own`).
+  image's entries are made (`own`). Its guard (`opencode-capture guard`)
+  checks the store against the record sync keeps of its image-owned
+  credentials, a client sign-in's entry included, written after a sync that
+  failed too (from a fresh export), and against the delivered document only
+  when there is no record. A sign-in is not in the delivered document, so with nothing
+  else bound there is no delivered document, and a sign-in or sign-out after
+  the first launch would never be synced.
 - **Handoff** after a save journals the acknowledged entry's digest and active
   choice before retiring its native ID. The journal contains no credentials;
   it lets a retry resume after logout succeeded but import failed. After
