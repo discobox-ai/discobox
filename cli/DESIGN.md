@@ -1190,7 +1190,12 @@ absolute) and the `XDG_*_HOME` directories, so an autolaunched server looks for
 `server.yaml` and resolves its default directories where `admin server` from
 the same shell would. A shell that sets an `XDG_*_HOME` the user manager does
 not have therefore moves an autolaunched server's defaults to it, and nothing
-migrates what the old directories held.
+migrates what the old directories held. The list also carries every
+`DISCOBOX_ENCRYPTION_*` setting and every `OTEL_*`
+variable, so the shell's collector, sampler and resource reach the server
+with its exporter switches. `systemd-run` is given each variable's name and
+reads its value from its own environment, so no value, some of them secrets,
+appears on a command line another local user can read.
 
 Advanced configuration and low-level resource commands are grouped beneath the
 visible `discobox admin` command (`internal/cli/admin.go`): `project`, `box`,
