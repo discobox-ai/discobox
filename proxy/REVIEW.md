@@ -667,12 +667,13 @@
 - A test whose origin reads a refused upgrade's upstream, which the proxy
   closes at once with the origin's bytes unread (`refuseUpgrade`), accepts a
   reset there as well as an EOF, matched through `isConnReset`
-  (`syscall.ECONNRESET` never matches on Windows), and still fails on its
-  deadline, which is the proxy never closing. A client connection the proxy
+  (`syscall.ECONNRESET` never matches on Windows, which reports the reset as
+  `WSAECONNRESET` or `WSAECONNABORTED`), and still fails on its deadline,
+  which is the proxy never closing. A client connection the proxy
   took over is different: its close lingers (`servedConn.Close`), so a client
   test never accepts a reset. Why: a close with bytes unread is a reset, which
   a plain origin reads on every OS and a TLS one reads on Windows in place of
-  the close_notify sent before it (#2305).
+  the close_notify sent before it (#2305, and #2636 for the abort).
 - When `splice`'s far side ends first, the client is half-closed and drained,
   never closed with input unread; when the bound closes the far side under a
   blocked write, the client still gets its own short drain (`spliceDrain`).
