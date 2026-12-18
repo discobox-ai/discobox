@@ -183,7 +183,11 @@ test("an opencode sign-in is an entry of the file sync imports", () => {
   });
 });
 
-test("omp's sign-in replaces the provider's accounts through its own store", () => {
+// The stand-in for bun is a shell script, which Windows cannot run. The
+// launcher it stands in for runs only in a Linux discobox.
+const noShell = process.platform === "win32" && "a shell script stands in for bun";
+
+test("omp's sign-in replaces the provider's accounts through its own store", { skip: noShell }, () => {
   const h = home();
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "signin-bun-"));
   const told = path.join(bin, "told.json");
