@@ -198,6 +198,64 @@ func TestFramedConnWriteWaitingForWindowReturnsWhenAWriteFails(t *testing.T) {
 	}
 }
 
+// A caller can reset its deadline after a write failed, as net.Conn users do.
+// That must not undo the past deadline the failure set, or a Write waiting for
+// window waits again until the reads end.
+func TestFramedConnDeadlineResetKeepsAFailedWriteWaking(t *testing.T) {
+	guest, host := socketPair(t, 1<<20)
+	guestSide := &failingWrites{Conn: guest}
+	listener := newChanListener()
+	framed := FrameListener(listener, nil)
+	t.Cleanup(func() { _ = framed.Close() })
+	listener.push(host)
+	dialed, err := FrameDialed(guestSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dialed.Close() })
+	accepted, err := framed.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = accepted.Close() })
+
+	// The failed write's dropped frames use up the send window.
+	guestSide.fail.Store(true)
+	if _, err := dialed.Write(bytes.Repeat([]byte("w"), 2*FrameWindow)); !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("Write = %v; want EPIPE", err)
+	}
+
+	for _, reset := range []struct {
+		name string
+		set  func(time.Time) error
+	}{
+		{"SetWriteDeadline", dialed.SetWriteDeadline},
+		{"SetDeadline", dialed.SetDeadline},
+	} {
+		for _, deadline := range []time.Time{{}, time.Now().Add(time.Hour)} {
+			if err := reset.set(deadline); err != nil {
+				t.Fatal(err)
+			}
+			// framedConn.Write returns the failure before it reaches the
+			// stream, so wait on the stream itself, as a Write that was
+			// already waiting for window does.
+			done := make(chan error, 1)
+			go func() {
+				_, err := dialed.(*framedConn).stream.Write([]byte("x"))
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if !errors.Is(err, yamux.ErrTimeout) {
+					t.Fatalf("%s(%v): stream Write = %v; want the woken wait's timeout", reset.name, deadline, err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%s(%v) undid the wake: a Write waiting for window outlived the failed write", reset.name, deadline)
+			}
+		}
+	}
+}
+
 // heldReads holds every Read while hold is set, until release is closed or
 // the connection is.
 type heldReads struct {
