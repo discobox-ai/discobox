@@ -367,7 +367,8 @@ func nonLoopbackIPv4(t *testing.T) string {
 		t.Skipf("interface addresses: %v", err)
 	}
 	for _, addr := range addrs {
-		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
+		// A link-local address is refused as a destination like loopback.
+		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && !ipnet.IP.IsLinkLocalUnicast() && ipnet.IP.To4() != nil {
 			return ipnet.IP.String()
 		}
 	}

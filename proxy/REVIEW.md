@@ -189,8 +189,17 @@
   directory must be describable by the index, or it leaks past that ceiling.
 - Every dial to a client's destination goes through `destinationDialer`
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
-  a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). A transport for
+  a sandbox off the pool's own loopback (ADR 26-10-29-160 §3) and off
+  link-local and cloud metadata addresses (`publicaddr.LinkLocalOrMetadata`). A transport for
   client traffic is a clone of the proxy's `Tr`, which carries it.
+- Nothing lifts the link-local and metadata refusal: not
+  `AllowLoopbackDestinations`, not a `PublicOnly` pool's `Allowed` list, and
+  no pool setting or environment variable. `pool-agent/destfence` holds the
+  builder and Git fetches to the same ranges, from the same list. Why: the
+  sponsor decided it is not configurable (#2573), and an operator's list
+  naming a metadata address hands the pool's cloud credentials to every
+  sandbox. Other private ranges are not refused by default; only
+  `PublicOnly` refuses them.
 - `destinationDialer` records each connection it makes with the rule it was
   made under, and `closeStale` closes every one made under an earlier rule,
   busy ones too, when the rule narrows. Closing the idle pool alone leaves an
@@ -697,7 +706,7 @@
   (`refuseHop`). Why: under `PublicOnly`, naming the upstream's address
   reached it as an ordinary request. The exemption is keyed on the address string
   dialed, and `refuseHop` reads only a loopback literal or `localhost` as
-  loopback, so a client's own dial (`DialDestination`, SOCKS's) gets no
-  exemption at all. Why: SOCKS dials names as written (#2568), and an
+  loopback, and a link-local or metadata literal as such, so a client's own dial
+  (`DialDestination`, SOCKS's) gets no exemption at all. Why: SOCKS dials names as written (#2568), and an
   upstream set by another name that resolves to loopback was one SOCKS
   CONNECT away.
