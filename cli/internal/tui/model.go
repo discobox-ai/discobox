@@ -625,7 +625,7 @@ func New(ctx context.Context, ds DataSource, options ...Option) *Model {
 		exec:           tea.Exec,
 		copyOS:         func(text string) error { return osClipboard(ctx, text) },
 		readClipboard:  clipimage.Clipboard,
-		openOS:         func(url string) error { return openURL(context.WithoutCancel(ctx), url) },
+		openOS:         func(url string) error { return OpenURL(context.WithoutCancel(ctx), url) },
 		chromeGrid:     &frameGrid{},
 		noise:          newNoise(),
 		now:            time.Now,

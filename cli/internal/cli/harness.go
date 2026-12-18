@@ -51,6 +51,7 @@ func (a *App) newHarnessCommand() *cobra.Command {
 	cmd.AddCommand(a.newHarnessUnsetDefaultCommand())
 	cmd.AddCommand(a.newHarnessDeleteCommand())
 	cmd.AddCommand(a.newHarnessSecretsCommand())
+	cmd.AddCommand(a.newHarnessLoginCommand(), a.newHarnessLogoutCommand())
 	return cmd
 }
 

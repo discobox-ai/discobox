@@ -1606,9 +1606,10 @@ func (UnimplementedHandler) SetSandboxFileMetadata(ctx context.Context, req *San
 //
 // Store a login a person made from a client for one of the harness config's providers, and bind it
 // to the config at the provider's variable, replacing the config's binding there.
-// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox
-// whose credential at that variable comes from this config's binding is given the new credential;
-// one with a narrower binding of its own there keeps that.
+// Any other sign-in of the same group of alternatives on the config is signed out. Every discobox on
+// the config is given the new credential at that variable, over a secret bound to the discobox or
+// the project there and over any other login of the provider its harness's CLI holds; a variable the
+// sign-in displaces, such as an alternative of its group, is not delivered to it.
 // The token URL, client and routes the login is stored with are the provider's as the harness
 // declares them now; a later bundle refresh never changes where it renews.
 // Only a person signed in to this server directly may sign in, and only once every server sharing

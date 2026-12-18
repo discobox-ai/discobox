@@ -98,7 +98,7 @@ func sandboxPort(parsed *url.URL) (int, bool) {
 // taken as having opened it before anyone wonders whether the click landed.
 const launcherGrace = 2 * time.Second
 
-// openURL hands a URL to whatever this machine opens URLs with: a plain click
+// OpenURL hands a URL to whatever this machine opens URLs with: a plain click
 // on a header link. The window draws those links for the local end of its
 // forward (`http://localhost:<port>`), which is the only end anything here can
 // reach.
@@ -117,7 +117,7 @@ const launcherGrace = 2 * time.Second
 // (context.WithoutCancel, at the call site): quitting the window must not take
 // a browser with it wherever the launcher is the process still holding one,
 // and a page opened from here should outlive the window that opened it.
-func openURL(ctx context.Context, target string) error {
+func OpenURL(ctx context.Context, target string) error {
 	return launch(openCommand(ctx, target), launcherGrace)
 }
 

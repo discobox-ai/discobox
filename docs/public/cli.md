@@ -1880,6 +1880,75 @@ discobox admin harness get HARNESS [flags]
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
+## discobox admin harness login
+
+~~~~text
+Sign in to one of a harness's providers from here, with an API key or the
+provider's own login, and give that login to every discobox on the harness.
+
+The login is stored as a secret of the project and bound to the harness config
+at the provider's variable. In a discobox it wins over any other login of the
+provider: one saved from a discobox, one made inside it, and a secret bound to
+the discobox or the project at that variable. A running discobox uses it from
+its next harness launch.
+
+Before anything is opened or sent, the account and every host the login
+reaches are shown for you to confirm. A provider that only takes an API key
+asks for one; --key asks for one from a provider that also has a login, and
+--key-stdin reads it from standard input. A provider with no fixed destination
+is not signed in to here: bind a secret of yours to it with
+'discobox admin secret bind SECRET --harness HARNESS --as VARIABLE'.
+
+Signing in replaces the harness config's binding at that variable and signs
+out any other sign-in it is an alternative to. 'discobox admin harness logout'
+signs out.
+~~~~
+
+```text
+discobox admin harness login HARNESS [PROVIDER] [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for login Value when passed without an argument: true. |
+| --key | bool | false | Sign in with an API key, for a provider that also has a login Value when passed without an argument: true. |
+| --key-stdin | bool | false | Read the API key from standard input Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox admin harness logout
+
+~~~~text
+Sign out of a harness's provider: remove the login 'discobox admin harness login'
+stored, its binding, and the entries of the harness's saved credential files
+for its variable. Each discobox on the harness takes the login out of its CLI
+at its next harness launch.
+
+The binding the sign-in replaced, and any sign-in it signed out, are not
+restored; a secret bound to a discobox or the project at that variable applies
+again.
+~~~~
+
+```text
+discobox admin harness logout HARNESS PROVIDER [flags]
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for logout Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
 ## discobox admin harness ls
 
 ~~~~text
