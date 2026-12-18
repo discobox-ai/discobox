@@ -3995,9 +3995,13 @@ The same loop sweeps what an interrupted snapshot build left.
 
 The pool proxy applies the pool's destination rule to what goes through it. Two
 things leave a pool without it: `buildkitd` with its build steps, and the
-agent's `git fetch`. An nftables table on the pool holds them to the same rule
-(ADR 26-12-14-049 §6), refusing every address that is not public except the
-operator's allowed ones and the pool's name servers on port 53. An upstream
+agent's `git fetch`. An nftables table on every pool refuses them a link-local
+or cloud metadata address (`publicaddr.LinkLocalOrMetadata`), as the proxy
+refuses a sandbox (#2573), whatever the operator allows. On a pool held to
+public addresses it also holds them to that rule (ADR 26-12-14-049 §6),
+refusing every address that is not public except the operator's allowed ones.
+The pool's name servers on port 53 are let through first, since a cloud's may
+be link-local (Google Cloud's is at `169.254.169.254`). An upstream
 proxy on a private address is refused like anything else unless the operator
 allows it, since a build step that reached it could ask it for any address it
 reaches.
@@ -4013,10 +4017,13 @@ rule is written or removed, and a create or update fails if a restricting rule c
 loaded. A create loads its rule (`Runtime.FenceDestinations`) before it pulls
 a source, since the Git fetch runs beside the create and the create loads the
 rule only when it stages the sandbox. A running builder whose cgroup cannot be
-matched (cgroup v1) is refused the same way: the rule is not loaded without it. The builder's unit loads it again as an `ExecStartPre`
+matched (cgroup v1) is refused the same way on a pool held to public
+addresses: the rule is not loaded without it. The builder's unit loads it again as an `ExecStartPre`
 (`destination-fence`), because a restart gives the unit a new cgroup, and fails
 if the rules restrict and there is no cgroup v2 to match. A pool
-with no restriction has no table. Allowed host names are resolved when the
+with no restriction loads the link-local and metadata refusal alone; where it
+cannot be loaded (no nft, no right to load rules), or the builder's cgroup
+cannot be matched, the agent warns and the pool carries on. Allowed host names are resolved when the
 table is loaded.
 
 A builder that sends through an allowed upstream proxy is not held to the rule

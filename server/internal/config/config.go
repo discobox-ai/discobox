@@ -166,7 +166,7 @@ type Config struct {
 	// from its own network with the provider's key, so nothing else that is
 	// not public is. It is also the allow list for the private addresses a
 	// person's settings and discoboxes may reach (ADR 26-12-14-049 §§5, 6).
-	ProviderEndpoints []string `yaml:"providerEndpoints" env:"DISCOBOX_PROVIDER_ENDPOINTS" doc:"Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. The environment variable takes a comma-separated list." example:"[boxd.internal.example.com, 10.0.0.5:9443]"`
+	ProviderEndpoints []string `yaml:"providerEndpoints" env:"DISCOBOX_PROVIDER_ENDPOINTS" doc:"Endpoints a provider may send its key to beyond public https hosts, private ones included: each a HOST (every port) or HOST:PORT. A provider's endpoint fields, such as boxd's addr and tokenUrl, otherwise name only a public host over TLS. It also lists the private addresses that what signed-in people set, and their discoboxes on this machine, may reach. A link-local address or a cloud machine's metadata address is never reached by a discobox, whether it is listed or not. The environment variable takes a comma-separated list." example:"[boxd.internal.example.com, 10.0.0.5:9443]"`
 
 	// RetiredDockerPoolImage is server.yaml's dockerPoolImage, which named the
 	// pool-agent image a Docker pool's container ran. A pool's container runs
