@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 )
 
 // platformPool is a pool hosting platform, as the API returns one.
@@ -117,11 +120,12 @@ func TestRunWithoutDefaultPool(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		pools string
+		cause error
 		want  []string
 	}{
-		{"no pools", "[]", []string{"no pools", "discobox admin pool create", "--provider", "--pool"}},
-		{"no default", "[" + platformPool("pool_win", "win", "windows/amd64") + "]", []string{"no default pool", "--pool", "discobox admin pool set-default"}},
-		{"listing refused", "", []string{"no default pool", "--pool"}},
+		{"no pools", "[]", sandboxcreate.ErrNoPools, []string{"no pools", "discobox admin provider ls", "discobox admin pool create", "--provider", "--pool", "discobox admin pool set-default"}},
+		{"no default", "[" + platformPool("pool_win", "win", "windows/amd64") + "]", sandboxcreate.ErrNoDefaultPool, []string{"no default pool", "--pool", "discobox admin pool set-default"}},
+		{"listing refused", "", sandboxcreate.ErrPoolsUnknown, []string{"no default pool", "--pool", "If there are no pools"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			serveSSH := preparePromptCreateSSHSync(t)
@@ -153,8 +157,11 @@ func TestRunWithoutDefaultPool(t *testing.T) {
 			cmd.SetErr(&errOut)
 			cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "run", "-d", "--no-source", "-p", "say hi"})
 			err := cmd.Execute()
+			if !errors.Is(err, tc.cause) {
+				t.Fatalf("run error = %v, want %v", err, tc.cause)
+			}
 			for _, hint := range tc.want {
-				if err == nil || !strings.Contains(err.Error(), hint) {
+				if !strings.Contains(err.Error(), hint) {
 					t.Fatalf("run error = %v, want %q", err, hint)
 				}
 			}

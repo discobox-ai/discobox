@@ -130,14 +130,14 @@ func (a *App) readNewSandboxPlacement(ctx context.Context, client *apiclientgen.
 // pools to choose from. List them only to tailor the advice. A refused list
 // must not be mistaken for the refused project read that allows a create.
 func missingPoolError(ctx context.Context, client *apiclientgen.Client, projectID string) error {
-	const create = "ask a project admin to run discobox admin pool create <name> --provider <provider> --project <project>"
+	const create = "a project admin can run discobox admin provider ls, then discobox admin pool create <name> --provider <provider> --project <project>"
 	res, err := client.ListPools(ctx, apiclientgen.ListPoolsParams{ProjectId: projectID})
 	body, ok := res.(*apimodel.ListPoolsBody)
 	if err != nil || !ok {
-		return errors.New("this project has no default pool. Pass --pool <pool> for this box or, if there are no pools, " + create)
+		return fmt.Errorf("%w. Pass --pool <pool> for this box. If there are no pools, %s", sandboxcreate.ErrPoolsUnknown, create)
 	}
 	if len(body.GetPools()) == 0 {
-		return errors.New("this project has no pools. To create one, " + create + ", then pass --pool <name> for this box")
+		return fmt.Errorf("%w. To add one, %s. Then pass --pool <name> for this box or set the project default with discobox admin pool set-default <name> --project <project>", sandboxcreate.ErrNoPools, create)
 	}
-	return errors.New("this project has no default pool. Pass --pool <pool> for this box or ask a project admin to run discobox admin pool set-default <pool> --project <project>")
+	return fmt.Errorf("%w. Pass --pool <pool> for this box. A project admin can run discobox admin pool set-default <pool> --project <project>", sandboxcreate.ErrNoDefaultPool)
 }
