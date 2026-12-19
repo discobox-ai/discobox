@@ -279,12 +279,14 @@ type machineRecord struct {
 	// the freeze or the stop is asked, and cleared by the next
 	// start that finishes, once it has handed the sandbox its wakes, by one
 	// that boots the machine however it ends, or by a thaw's after-thaw
-	// steps (thawedLocked). Unlike Frozen, a stop leaves
+	// steps (thawedLocked), or by the power-down that wrote it failing with
+	// the machine reading running, which never froze as far as the pool can
+	// tell. Unlike Frozen, a stop leaves
 	// it: a freeze that timed out and a stop the driver reported done may
 	// both leave the guest in the boot it slept in, which its next start then
-	// finds running (#2518). That start is the sandbox's wake whatever it
-	// finds, so one that finds the machine running tells its agent it
-	// resumed, as a thaw does. The one start that leaves it is the state
+	// finds running (#2518). While it stands, that start is the sandbox's
+	// wake whatever it finds, so one that finds the machine running tells its
+	// agent it resumed, as a thaw does. The one start that leaves it is the state
 	// poll's resume of the machine paused, with no freeze recorded and no
 	// restart, which nobody asked for: it tells the agent nothing, and the
 	// wake's start hands the wake over (pausedSleep).

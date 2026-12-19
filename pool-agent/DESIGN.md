@@ -1672,13 +1672,15 @@ flowchart LR
     after-thaw steps (`settleFrozen`). Stopped clears the record.
   - **The pool records a power-down on the sandbox's own request**
     (`machineRecord.PoweredDown`), a confirmed one only, before the freeze
-    or the stop, and only a start that finishes clears it, or a thaw's
-    after-thaw steps; the state poll's resume of it, below, is the one start
-    that leaves it. A stop
-    leaves it, as it does not leave `Frozen`: a freeze that timed out
-    and a stop the driver reported done can both leave the guest in the boot
-    it slept in (#2518). A start that finds such a machine running is its
-    wake all the same, and hands over the wakes as a thaw does, naming the
+    or the stop. The after-thaw steps clear it wherever they run, the
+    settle's of a thaw outside the pool included, which names no wake
+    (#2618); so does a start that finishes, and one that boots the machine
+    however it ends; the state poll's resume of it, below, is the one start
+    that leaves it. A stop leaves it, as it does not leave `Frozen`: a
+    freeze that timed out and a stop the driver reported done can both
+    leave the guest in the boot it slept in (#2518). A start that finds a
+    machine with the record running is its wake all the same, and hands
+    over the wakes as a thaw does, naming the
     wake the start was made for: the runtime-config document and
     `autostop/resumed` (`tellThawed`), or `autostop/resumed` once an agent
     restarted in place answers. `tellThawed` records no `AgentRunStarted`,
@@ -1686,6 +1688,10 @@ flowchart LR
     one, as any start of the agent does (`beginBoot`). A start that boots
     the machine clears the record however it ends, since its boot hands
     over the wakes due, detached when its caller leaves (`finishBoot`). A
+    power-down that ends in neither a freeze nor a stop clears a record it
+    wrote itself when the machine then reads running: that machine never
+    froze as far as the pool can tell, and gets no wake start. A record an
+    earlier power-down left stays, owed its wake start. A
     machine found paused is resumed, and gets
     `afterThaw` whole, as a sleep's thaw (ADR 26-11-21-395 §5), though with
     no freeze recorded 395 §4 reads it as a pause its provider made: a
@@ -1705,7 +1711,8 @@ flowchart LR
     Told it resumed with no wake, the guest would set aside only the wakes
     due by then, and the wake's start would find nothing owed (#2518). A
     resume that restarts the machine boots it, and its boot hands over the
-    wakes due and clears the record.
+    wakes due and clears the record: the wake not yet due stays pending,
+    and costs one sleep (#2585).
   - **Every start thaws it** through the one resume a provider's pause has
     (`resumeLocked`: `engine.Start`, detached). It is then a running machine:
     one that holds what it boots on now gets `afterThaw`, shared with the

@@ -191,9 +191,10 @@ func TestAWakeStartFindingAPoweredDownMachineRunningHandsOverTheWake(t *testing.
 
 // A stop the driver reports done on a machine that then reads running is not
 // a stop: its outcome is unknown (stalled), and the sandbox is not recorded
-// stopped. The next use of the machine, still in the boot it slept in, tells
-// its agent it resumed, and a use after that tells it nothing more. Neither
-// use begins a run of this pool's, so neither records one: an unconfirmed
+// stopped. The power-down failed with the machine running, which never froze
+// as far as the pool can tell, so it keeps no record of the power-down (ADR
+// 26-12-19-095 §1): the next use tells its agent nothing, and neither use
+// begins a run of this pool's, so neither records one: an unconfirmed
 // power-down would otherwise wait for a run that never answers (#2254).
 func TestAStopThatLeavesTheMachineRunningIsStalled(t *testing.T) {
 	f, _ := freezeFixture(t, nil, "sbx_w7")
@@ -211,7 +212,7 @@ func TestAStopThatLeavesTheMachineRunningIsStalled(t *testing.T) {
 	if status, ok := r.lastObserved("sbx_w7"); ok && status == StatusStopped {
 		t.Fatal("a machine whose stop did not stop it was seen stopped")
 	}
-	requirePoweredDownRecord(t, r, "sbx_w7", true, "after the stop that did not stop it")
+	requirePoweredDownRecord(t, r, "sbx_w7", false, "after the stop that left it running")
 	f.driver.pausePending.Store(false)
 	f.driver.pending.Store(false)
 	agent := f.agents.get(t, "sbx_w7")
@@ -224,10 +225,9 @@ func TestAStopThatLeavesTheMachineRunningIsStalled(t *testing.T) {
 	if evidence, ok := value.(*agentReachability); !ok || !evidence.answered {
 		t.Fatalf("a start that found the machine running recorded a run of this pool's: %+v", value)
 	}
-	if resumed, _ := resumedAndWoken(agent.told()[before:]); !slices.Equal(resumed, []string{"resumed"}) {
-		t.Fatalf("the use told the agent resumed %v, want one resumed with no wake", resumed)
+	if resumed, woken := resumedAndWoken(agent.told()[before:]); len(resumed) != 0 || len(woken) != 0 {
+		t.Fatalf("the use told the agent resumed %v and woken %v, want neither", resumed, woken)
 	}
-	requirePoweredDownRecord(t, r, "sbx_w7", false, "used")
 	before = len(agent.told())
 	if err := r.EnsureSandboxRunning(ctx, "sbx_w7"); err != nil {
 		t.Fatal(err)
@@ -480,4 +480,79 @@ func TestARestartWhoseStopLeavesTheMachineUpIsStalled(t *testing.T) {
 		}
 		requirePoweredDownRecord(t, r, id, true, left+": after the restart that did not stop it")
 	}
+}
+
+// A power-down that ends in neither a freeze nor a stop keeps its record only
+// when the machine does not read running after it (ADR 26-12-19-095 §1). One
+// left running never froze as far as the pool can tell, and a use tells its
+// agent nothing. One left paused may have frozen: the fake's pause is a read
+// only, so the use finds it running again, and tells its agent it resumed,
+// with no wake.
+func TestAFailedPowerDownKeepsItsRecordOnlyOffARunningMachine(t *testing.T) {
+	for i, left := range []string{"running", "paused"} {
+		id := fmt.Sprintf("sbx_w4%d", i+1)
+		f, _ := freezeFixture(t, nil, id)
+		ctx := context.Background()
+		r := f.runtime
+		f.driver.pauseRefused.Store(true)
+		f.driver.stopSkipped.Store(true)
+		f.driver.stopLeavesPaused.Store(left == "paused")
+		_, err := r.PowerDownSandbox(ctx, id, PowerDownSleep)
+		if !errors.Is(PowerOutcome(err), ErrStalled) {
+			t.Fatalf("%s: the sleep ended %v, want a stalled outcome", left, err)
+		}
+		held := left == "paused"
+		requirePoweredDownRecord(t, r, id, held, left+": after the failed power-down")
+		f.driver.stopSkipped.Store(false)
+		f.driver.stopLeavesPaused.Store(false)
+		f.driver.readsPaused.Store(false)
+		agent := f.agents.get(t, id)
+		before := len(agent.told())
+		if err := r.EnsureSandboxRunning(ctx, id); err != nil {
+			t.Fatalf("%s: use: %v", left, err)
+		}
+		want := []string(nil)
+		if held {
+			want = []string{"resumed"}
+		}
+		if resumed, woken := resumedAndWoken(f.agents.get(t, id).told()[before:]); !slices.Equal(resumed, want) || len(woken) != 0 {
+			t.Fatalf("%s: the use told the agent resumed %v and woken %v, want resumed %v", left, resumed, woken, want)
+		}
+		requirePoweredDownRecord(t, r, id, false, left+": used")
+	}
+}
+
+// A failed power-down clears only the record it wrote itself. One an earlier
+// power-down left, its sleep resumed early by the state poll, stays for the
+// wake start the control plane still holds for it, which then hands the wake
+// over (#2645's merge review).
+func TestAFailedPowerDownKeepsAnEarlierPowerDownsRecord(t *testing.T) {
+	id := "sbx_w43"
+	f, _ := freezeFixture(t, nil, id)
+	ctx := context.Background()
+	r := f.runtime
+	record, ok, err := r.readMachineRecord(id)
+	if err != nil || !ok {
+		t.Fatalf("read the record: ok=%v err=%v", ok, err)
+	}
+	record.PoweredDown = true
+	if err := r.writeMachineRecord(id, record); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.pauseRefused.Store(true)
+	f.driver.stopSkipped.Store(true)
+	if _, err := r.PowerDownSandbox(ctx, id, PowerDownSleep); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("the second sleep ended %v, want a stalled outcome", err)
+	}
+	requirePoweredDownRecord(t, r, id, true, "after a failed power-down over an earlier one's record")
+	f.driver.stopSkipped.Store(false)
+	agent := f.agents.get(t, id)
+	before := len(agent.told())
+	if err := r.StartSandbox(ctx, id, wakeStart(wakeTime)); err != nil {
+		t.Fatalf("the earlier sleep's wake start: %v", err)
+	}
+	if resumed, woken := resumedAndWoken(f.agents.get(t, id).told()[before:]); len(resumed) != 1 || len(woken) != 0 {
+		t.Fatalf("the wake's start told the agent resumed %v and woken %v, want one resumed", resumed, woken)
+	}
+	requirePoweredDownRecord(t, r, id, false, "woken")
 }

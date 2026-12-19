@@ -881,6 +881,19 @@ cleared, and the wake's start found nothing owed (#2518's fourth and fifth
 occurrences). Holding every start for no wake instead would withhold a use's
 after-thaw steps, which ADR 26-11-21-395 §5 gives every start.
 
+Clear `machineRecord.PoweredDown` when a power-down on the sandbox's own
+request fails with the machine reading running (`PowerDownSandbox`,
+`readsRunning`), and keep it when it reads anything else. Why: that machine
+never froze as far as the pool can tell, and the control plane makes no
+wake start for a failed power-down; a later use that told its guest it
+resumed would set aside wakes, and the next start's notes, that its running
+harness never sees (#2645's merge review). Left pending, they cost one
+sleep at most. Clear only a record that power-down wrote itself
+(`markPoweredDown` reports it). Why: a record an earlier power-down left,
+its sleep resumed early by the state poll (`pausedSleep`), still owes the
+wake start the control plane holds for it, and clearing it drops that wake
+(#2518's symptom).
+
 Clear `machineRecord.PoweredDown` once a start has booted the machine
 (`booted` in `startLocked`), whatever the start then returns. Why: a boot
 hands over the wakes due itself, and its handover goes on detached when the
