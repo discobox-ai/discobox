@@ -19,6 +19,13 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+# Taskfile's ci:ux-smoke bounds the whole run, and passes its bound here.
+STARTED = time.monotonic()
+RUN_LIMIT = int(os.environ.get("UX_SMOKE_LIMIT", "1500"))
+# What the run keeps back from the sandbox base image's build: the boot, flows
+# and teardown after it take about two and a half minutes, and a build that
+# times out still has its log tails printed and the stack torn down.
+AFTER_BUILDS = 300
 ARTIFACTS = ROOT / "build/ux-smoke" / uuid.uuid4().hex[:12]
 ARTIFACTS.mkdir(parents=True)
 # Never inherit the enclosing box's identity or a developer's server configuration.
@@ -145,6 +152,14 @@ def bundle(name, dockerfile, context=".", target=None, metadata=None):
             "digest": index["manifests"][0]["digest"], "layout": str(layout)}
 
 
+def base_image_limit():
+    """Seconds the sandbox base image's build may take: the rest of the run's
+    bound, less what the run keeps back for after the builds, so the build
+    times out in the runner, with its log tails, before Taskfile's bound ends
+    the run."""
+    return max(60, int(RUN_LIMIT - (time.monotonic() - STARTED) - AFTER_BUILDS))
+
+
 def build_stack():
     ENV["BUILDKIT_PROGRESS"] = "plain"
     started = time.monotonic()
@@ -156,7 +171,11 @@ def build_stack():
         prerequisites = [
             builds.submit(command, ["go", "build", "-o", ARTIFACTS,
                                     "./server/cmd/discobox-server", "./cli/cmd/discobox"], limit=300),
-            builds.submit(command, ["go", "tool", "task", "build:sandbox-base-image", "BASE_IMAGE=" + BASE], limit=600),
+            # The base image's apt steps retry a slow mirror on another one, so
+            # its build gets what is left of the run's bound less AFTER_BUILDS,
+            # not a fixed share: 600s cut its retries off (#2635).
+            builds.submit(command, ["go", "tool", "task", "build:sandbox-base-image", "BASE_IMAGE=" + BASE],
+                          limit=base_image_limit()),
         ]
         bundles = [
             builds.submit(bundle, "pool", "pool-agent/Dockerfile"),

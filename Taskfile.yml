@@ -1625,9 +1625,13 @@ tasks:
   ci:ux-smoke:
     desc: Run required Docker restart recovery, terminal, harness and adoption smoke flows
     platforms: [linux]
+    vars:
+      # The whole run's bound, in seconds (25 minutes). The runner sizes the
+      # sandbox base image's build from it.
+      LIMIT: 1500
     cmds:
       - python3 -B test/ux-smoke/test_runner.py
-      - timeout --signal=TERM --kill-after=60s 25m python3 test/ux-smoke/run.py
+      - UX_SMOKE_LIMIT={{.LIMIT}} timeout --signal=TERM --kill-after=60s {{.LIMIT}}s python3 test/ux-smoke/run.py
 
   ci:live-run:
     desc: "Live run of one remote driver on this commit's own server, as the daily Live providers workflow runs it; skips when the driver's key is unset (usage: go tool task ci:live-run DRIVER=boxd|archil)"
