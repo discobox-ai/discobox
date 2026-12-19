@@ -95,12 +95,30 @@ def bindings(slug):
                   for b in response.get("secretBindings") or [])
 
 
+def saved_files(slug):
+    # The release kept what it saved in configuredFiles; this one moves it
+    # into fileOverrides, so the files a config holds are the two together.
+    harness = config(slug)
+    files = {f["path"]: f["content"] for f in harness.get("configuredFiles") or []}
+    files.update({f["path"]: f["content"] for f in harness.get("fileOverrides") or []})
+    return files
+
+
 def state(slug):
     harness = config(slug)
-    result = {key: harness.get(key) for key in
-              ("id", "extends", "configuredFiles", "fileOverrides", "boundSecrets")}
+    result = {key: harness.get(key) for key in ("id", "extends", "boundSecrets")}
+    result["files"] = saved_files(slug)
     result["bindings"] = bindings(slug)
     return result
+
+
+def kept(slug, baseline):
+    # Splitting a config the release never split adds the bundle files it
+    # changed, so the upgrade keeps every file the release held and may add.
+    now = state(slug)
+    missing = {p: c for p, c in baseline["files"].items() if now["files"].get(p) != c}
+    assert not missing, (slug, missing)
+    assert {k: v for k, v in now.items() if k != "files"} == {k: v for k, v in baseline.items() if k != "files"}, slug
 
 
 def pending(box, path, credential_count):
@@ -230,8 +248,8 @@ waitForExit();
 
 
 def assert_saved(slug, path, expected):
-    files = config(slug).get("configuredFiles") or []
-    assert any(f["path"] == path and expected in f["content"] for f in files), (slug, path, files)
+    files = saved_files(slug)
+    assert expected in files.get(path, ""), (slug, path, files)
 
 
 def effective_home(slug, box, fixture, old):
@@ -341,7 +359,7 @@ def upgrade_fixture(boxes, baseline):
     for slug, box in boxes.items():
         if slug != CHILD:
             stack.cli("admin", "harness", "refresh", slug)
-        assert state(slug) == baseline[slug], slug
+        kept(slug, baseline[slug])
         target = config(slug)["bundleDigest"]
         current = stack.obj("admin", "box", "get", box)
         if current["config"]["bundleDigest"] != target or current["runtime"]["upgrade"]["available"]:
@@ -359,33 +377,27 @@ def upgrade_fixture(boxes, baseline):
         wait_home(box)
         stack.eventually("restarted login and home " + slug,
                          lambda: home_ready(slug, box, baseline[slug]), seconds=120)
-        # Saving a settings edit with a delivered login present must keep its
-        # binding. A sentinel re-captured as a new credential would replace it.
+        # What the release saved is the config's own now, and nothing reads a
+        # home back: the child's edit left pending before the upgrade is
+        # never saved.
         fixture = FIXTURES[slug]
         if fixture:
-            if "export" not in fixture:
-                stop_fixture_app(box, slug)
-            path = fixture["settings"]
-            expected = LITERAL + (" pending across upgrade" if slug == CHILD else " after restart")
             if slug == "codex":
                 assert has_prior_alias(box, baseline[slug]["bindings"][0][3]), "lost prior Codex sentinel"
-                run_in_box(box, "sh", "-ec",
-                           'mv "$HOME/.codex/migration-prior-auth.json" "$HOME/.codex/auth.json"')
-            if slug != CHILD:
-                write_home(box, path, settings(path, expected))
-            candidate, _ = save_change(box, path, credential_count=0, expected=expected)
-            if slug == "codex":
-                assert not candidate.get("diagnostics"), candidate
-            assert_saved(slug, path, expected)
+            path = fixture["settings"]
+            assert_saved(slug, path, LITERAL)
+            assert "pending across upgrade" not in saved_files(slug).get(path, ""), slug
             assert bindings(slug) == baseline[slug]["bindings"], slug
         assert config(slug)["id"] == baseline[slug]["id"]
     assert stack.obj("admin", "project", "get", "default")["defaultHarnessConfigId"] == baseline[CHILD]["id"]
-    # Reset the child first so its independent account is observed before the parent resets.
-    for slug in (CHILD, *(s for s in boxes if s != CHILD)):
+    # A saved login is an ordinary bound secret now: a reset signs out
+    # sign-ins alone, and only --include-overrides takes the files away.
+    for slug in boxes:
         stack.cli("admin", "harness", "reset", slug)
-        reset = config(slug)
-        assert not reset.get("configuredFiles") and not bindings(slug), slug
-        assert reset["fileOverrides"] == baseline[slug]["fileOverrides"], slug
+        assert bindings(slug) == baseline[slug]["bindings"], slug
+        assert saved_files(slug).get("personal.txt") == LITERAL, slug
+        stack.cli("admin", "harness", "reset", "--include-overrides", slug)
+        assert not config(slug).get("fileOverrides") and bindings(slug) == baseline[slug]["bindings"], slug
 
 
 def main(candidate):
