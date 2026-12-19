@@ -500,8 +500,8 @@ func (o *optionSet) setHarnesses(harnesses []Harness) {
 	}
 }
 
-// unsetPool is what the Pool row leads with when the project names no default
-// pool: a create with no --pool goes wherever the server places it.
+// unsetPool leaves the choice to the project default. If the project has
+// none, the user must choose a pool before the box can be created.
 const unsetPool = "(default)"
 
 // poolHint is what the Pool row says before the listing has said which pool
