@@ -365,34 +365,18 @@ def smoke():
     assert timed["reason"] == "timeout", timed
     print("PASS terminal send/send-key/wait/capture and timeout 124", flush=True)
 
-    cli("exec", primary, "--", "sh", "-c", "printf '%s\\n' '{\"model\":\"reviewed\"}' > ~/.ux-smoke.json")
-    cli("exec", primary, "--", "sh", "-c", "printf '%s' 'synthetic-not-a-real-secret' > ~/.ux-smoke-token")
-    def captured():
-        preview = obj("admin", "harness", "changes", primary)
-        return preview if preview.get("candidateId") and preview.get("credentials") and preview.get("files") else None
-    preview = eventually("settings and synthetic login captured", captured, seconds=30)
-    (ARTIFACTS / "candidate.json").write_text(json.dumps(preview, indent=2))
-    assert preview["state"] == "pending" and preview["candidateId"], preview
-    assert any(f["path"] == ".ux-smoke.json" and
-               json.loads(f["file"]["content"])["model"] == "reviewed" for f in preview["files"]), preview
-    assert len(preview["credentials"]) == 1 and preview["credentials"][0]["envName"] == "UX_SMOKE_TOKEN", preview
-    cli("admin", "harness", "save", primary, preview["candidateId"])
-    saved = obj("admin", "harness", "get", "ux-smoke")
-    assert any(f["path"] == ".ux-smoke.json" and
-               json.loads(f["content"])["model"] == "reviewed" for f in saved["configuredFiles"]), saved
-    assert saved["boundSecrets"] == 1, saved
-    # Preserve an independent personal override through the default reset.
+    # A harness change is the config's own: a box's files are never read back.
     cli("admin", "harness", "update", "ux-smoke", "--file", "personal.txt=personal-override")
     cli("admin", "harness", "reset", "ux-smoke")
-    reset = obj("admin", "harness", "get", "ux-smoke")
-    assert any(f["path"] == "personal.txt" and f["content"] == "personal-override" for f in reset["fileOverrides"]), reset
-    assert not reset.get("configuredFiles") and reset["boundSecrets"] == 0, reset
-    assert any(f["path"] == ".ux-smoke.json" and
-               json.loads(f["content"])["model"] == "bundle" for f in reset["files"]), reset
+    kept = obj("admin", "harness", "get", "ux-smoke")
+    assert any(f["path"] == "personal.txt" and f["content"] == "personal-override" for f in kept["fileOverrides"]), kept
     fresh = create_box("ux-reset", requester=True)
     assert cli("exec", fresh, "--", "sh", "-c", 'cat "$HOME/personal.txt"').strip() == "personal-override"
     assert json.loads(cli("exec", fresh, "--", "sh", "-c", 'cat "$HOME/.ux-smoke.json"'))["model"] == "bundle"
-    print("PASS harness candidate review/save/reset preserves personal override", flush=True)
+    cli("admin", "harness", "reset", "--include-overrides", "ux-smoke")
+    reset = obj("admin", "harness", "get", "ux-smoke")
+    assert not reset.get("fileOverrides"), reset
+    print("PASS harness reset keeps a file override until --include-overrides", flush=True)
 
     requester = primary
     created = json.loads(cli("exec", fresh, "--", "discobox", "--output", "json",
