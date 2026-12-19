@@ -7,16 +7,24 @@ helper=${APT_RETRY_HELPER:-/usr/lib/apt/apt-helper}
 attempts=${APT_RETRY_ATTEMPTS:-3}
 limit=${APT_RETRY_LIMIT:-150}
 pause=${APT_RETRY_WAIT:-10}
+# The mirrors attempts failed on, oldest first, kept for the runs after this
+# one in the same Dockerfile RUN: BuildKit gives each RUN its own /dev/shm, so
+# the record ends with the step and never reaches the image.
+failed=${APT_RETRY_FAILED:-/dev/shm/apt-get-retry.failed}
 case "${1-}" in update | install) ;; *) echo "usage: apt-get-retry update | install ARGS..." >&2; exit 2 ;; esac
 suite=$(sed -n "s/^VERSION_CODENAME=//p" /etc/os-release)
 tmp=$(mktemp -d)
 cp "$list" "$tmp/list"
+cat "$failed" >"$tmp/failed" 2>/dev/null || : >"$tmp/failed"
 restore() { cp "$tmp/list" "$list"; rm -rf "$tmp"; }
 trap restore EXIT
 trap "exit 130" INT TERM
 # order N writes the list attempt N reads: the mirrors that serve InRelease
-# within 5s (all of them, if none does), turned N-1 places so a retry starts
-# on another mirror and reads InRelease and its indexes from that one host.
+# within 5s (all of them, if none does), those no attempt failed on first, in
+# the list's order, then those one did, the longest ago first. A retry
+# therefore starts on another mirror and reads InRelease and its indexes from
+# that one host, and an install starts on the mirror its update's indexes came
+# from, not on one the update stalled on.
 order() {
   : >"$tmp/up"
   : >"$tmp/down"
@@ -34,8 +42,8 @@ order() {
     echo "apt-get-retry: no mirror served $suite InRelease within 5s; attempt $1 reads them all" >&2
     cut -f1 "$tmp/list" | grep . >"$tmp/up"
   fi
-  skip=$((($1 - 1) % $(wc -l <"$tmp/up")))
-  { tail -n +$((skip + 1)) "$tmp/up"; head -n "$skip" "$tmp/up"; } | { i=0; while read -r mirror; do i=$((i + 1)); printf "%s\tpriority:%d\n" "$mirror" "$i"; done; } >"$list"
+  tac "$tmp/failed" | awk '!seen[$0]++' | tac | grep -xF -f "$tmp/up" >"$tmp/last"
+  { grep -vxF -f "$tmp/last" "$tmp/up"; cat "$tmp/last"; } | { i=0; while read -r mirror; do i=$((i + 1)); printf "%s\tpriority:%d\n" "$mirror" "$i"; done; } >"$list"
   echo "apt-get-retry: attempt $1 of $attempts reads $(cut -f1 "$list" | paste -sd" " -)" >&2
 }
 # retry ARGS runs apt-get ARGS until it succeeds, at most $attempts times,
@@ -61,6 +69,8 @@ retry() {
     why="failed with status $status"
     [ "$status" -ne 124 ] || why="took over ${limit}s"
     echo "apt-get-retry: apt-get $step $why, attempt $n of $attempts" >&2
+    head -n1 "$list" | cut -f1 >>"$tmp/failed"
+    cp "$tmp/failed" "$failed" 2>/dev/null || :
     if [ "$1" = install ]; then refresh=1; [ "$step $status" != "install 124" ] || refresh=; fi
     [ "$n" -lt "$attempts" ] || return "$status"
     sleep $((pause * n))
