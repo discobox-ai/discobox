@@ -23,9 +23,10 @@ func summaryRow(t *testing.T, sb apimodel.Sandbox) apimodel.Sandbox {
 
 // A summary row reads as its full row does in everything a row shows of the
 // report across the project: the program's state and kind, the primary
-// source's Git state and diff, a final provisioning failure, and the harness
-// change candidate. What only the full report holds — the program's text,
-// the title, ports, the provisioning text — is the focused box's detail.
+// source's Git state and diff, and a final provisioning failure. An older
+// agent's harnessConfigCandidate is in the report and read by neither. What
+// only the full report holds — the program's text, the title, ports, the
+// provisioning text — is the focused box's detail.
 func TestASummaryRowReadsAsItsFullRow(t *testing.T) {
 	full := gitStateSandbox(t, spawnSHA, "")
 	full.Runtime.RuntimeState = apiclientgen.NewOptSandboxRuntimeRuntimeState(apiclientgen.SandboxRuntimeRuntimeStateRunning)
@@ -52,9 +53,6 @@ func TestASummaryRowReadsAsItsFullRow(t *testing.T) {
 	}
 	if !fullRow.ProvisionFailed || !summaryRow.ProvisionFailed {
 		t.Errorf("provisionFailed: full %v, summary %v", fullRow.ProvisionFailed, summaryRow.ProvisionFailed)
-	}
-	if fullRow.HarnessConfigCandidate != "cand" || summaryRow.HarnessConfigCandidate != "cand" {
-		t.Errorf("candidate: full %q, summary %q", fullRow.HarnessConfigCandidate, summaryRow.HarnessConfigCandidate)
 	}
 	if got, want := programStatusColumn(summary), programStatusColumn(full); got != want {
 		t.Errorf("AGENT column: summary %q, full %q", got, want)

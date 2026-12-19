@@ -27,8 +27,9 @@ type harnessFile struct {
 }
 
 // harnessEffectiveFiles lists every path of a config once, as a sandbox is
-// given it (ADR 26-11-04-028 §2): a person's files first, then the configure
-// flow's, then the bundle's.
+// given it (ADR 26-12-18-506 §3): a person's files first, then the bundle's.
+// A configuredFiles an older server still sends is not read: those files are
+// moved into the overrides on upgrade.
 func harnessEffectiveFiles(cfg *apimodel.HarnessConfig) []harnessFile {
 	var files []harnessFile
 	index := map[string]int{}
@@ -37,7 +38,6 @@ func harnessEffectiveFiles(cfg *apimodel.HarnessConfig) []harnessFile {
 		files  []apimodel.HarnessConfigFile
 	}{
 		{tui.HarnessFileOverride, cfg.FileOverrides.Or(nil)},
-		{tui.HarnessFileSaved, cfg.ConfiguredFiles.Or(nil)},
 		{tui.HarnessFileFromBundle, cfg.Files.Or(nil)},
 	} {
 		for _, file := range set.files {
@@ -70,10 +70,9 @@ func (a *App) newHarnessEditCommand() *cobra.Command {
 
 PATH is the file's path as shown by "harnesses get" or the console's harnesses
 screen, which is what "discobox configure" opens. The file edited is the one a
-discobox is given at PATH. A file saved from a discobox's harness change is
-edited in place, and stays a saved file. A file from the harness's bundle is saved as
-your override of it, so the edit survives the bundle being updated; remove it
-with "harnesses update HARNESS --remove-file PATH".`,
+discobox is given at PATH. Every edit is saved as your file: a file from the
+harness's bundle becomes your override of it, so the edit survives the bundle
+being updated; remove it with "harnesses update HARNESS --remove-file PATH".`,
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: a.completeHarnessConfigs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -136,15 +135,10 @@ func (a *App) editHarnessFile(ctx context.Context, client *apiclientgen.Client, 
 	}
 	file.Content = edited
 
-	// A saved file is edited in the saved set, and stays a saved file.
 	// A bundle's file is the bundle's, re-read whenever it moves, so an edit
 	// to it is the person's override, as an edit to their own file is.
 	body := &apimodel.UpdateHarnessConfigBody{Revision: cfg.Revision.Or(0)}
-	if file.Source == tui.HarnessFileSaved {
-		body.SetConfiguredFiles(apiclientgen.NewOptNilHarnessConfigFileArray(withHarnessFile(cfg.ConfiguredFiles.Or(nil), file.HarnessConfigFile)))
-	} else {
-		body.SetFileOverrides(apiclientgen.NewOptNilHarnessConfigFileArray(withHarnessFile(cfg.FileOverrides.Or(nil), file.HarnessConfigFile)))
-	}
+	body.SetFileOverrides(apiclientgen.NewOptNilHarnessConfigFileArray(withHarnessFile(cfg.FileOverrides.Or(nil), file.HarnessConfigFile)))
 	res, err := client.UpdateHarnessConfig(ctx, body, apiclientgen.UpdateHarnessConfigParams{ProjectId: projectID, HarnessConfigId: cfg.ID})
 	if err != nil {
 		return false, err

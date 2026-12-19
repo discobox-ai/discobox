@@ -3,8 +3,8 @@
 // a provider's environment variable. A key is {type: api_key}; an OAuth
 // sign-in {type: oauth} with an expiry pi never reaches, so it never tries a
 // refresh. GitHub Copilot's token is its GitHub token, which pi keeps as the
-// refresh token and exchanges for a Copilot token through the proxy, as
-// save-back's delivery does (pi-normalize.cjs).
+// refresh token and exchanges for a Copilot token through the proxy, as a
+// delivered credential document does.
 "use strict";
 
 const AUTH = ".pi/agent/auth.json";

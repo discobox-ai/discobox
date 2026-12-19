@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"math"
 	"path"
@@ -24,7 +23,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/internal/originkey"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
@@ -264,11 +263,11 @@ type Project struct {
 	// the bundle it was built with, since a rebuild discards whatever was
 	// written to the container's filesystem outside its durable volumes.
 	SandboxUpgradePolicy string `gorm:"column:sandbox_upgrade_policy;not null;type:text;default:''" json:"sandboxUpgradePolicy,omitempty" doc:"Whether this project's stopped and failed sandboxes follow their harness config's bundle. Empty means the server default, which is automatic." enum:"automatic,manual"`
-	// HarnessChangesExplained records that this project has explained saving a
-	// discobox's harness changes (ADR 26-11-02-152 §4): the console shows it the
-	// first time it sees a discobox with changes to save, once per project across
-	// all client machines.
-	HarnessChangesExplained bool `gorm:"column:harness_changes_explained;not null;default:false" json:"harnessChangesExplained" doc:"Whether this project has already explained saving a discobox's harness changes"`
+	// HarnessChangesExplained is always true, and not stored: an older client
+	// read it to decide whether to explain saving a discobox's harness
+	// changes, which there are no more of (ADR 26-12-18-506 §7). Its column
+	// stays until the next release drops it.
+	HarnessChangesExplained bool `gorm:"-" json:"harnessChangesExplained"`
 	// Warnings is what a create's answer asks its caller to know, such as a
 	// default provider that could not be copied. It is not stored.
 	Warnings []string `gorm:"-" json:"warnings,omitempty"`
@@ -290,7 +289,14 @@ type Project struct {
 
 func (Project) TableName() string { return "projects" }
 
+// AfterFind sets what every read project answers and nothing stores.
+func (p *Project) AfterFind(_ *gorm.DB) error {
+	p.HarnessChangesExplained = true
+	return nil
+}
+
 func (p *Project) BeforeCreate(_ *gorm.DB) error {
+	p.HarnessChangesExplained = true
 	if p.ID == "" {
 		var err error
 		p.ID, err = id.New(id.PrefixProject)
@@ -341,11 +347,15 @@ func PersonWrite(ctx context.Context) bool {
 // resolves a box's bindings with a sign-in winning at its variable (ADR
 // 26-12-15-359 §3): a member below it resolves the narrowest binding, and
 // would deliver a box another set of sentinels than the members at it.
+// ServerLevelNoSaveBack saves nothing from a box: a member below it may still
+// write save-back's columns, which the move takes again while one is live
+// (ADR 26-12-18-506 §3).
 const (
 	ServerLevelPeople     = 1
 	ServerLevelSignIns    = 2
 	ServerLevelSignInsWin = 3
-	ServerLevel           = ServerLevelSignInsWin
+	ServerLevelNoSaveBack = 4
+	ServerLevel           = ServerLevelNoSaveBack
 )
 
 // A person's role in a project (ADR 26-12-14-049 §2). Only people are held
@@ -439,17 +449,17 @@ func (ServerState) TableName() string { return "server_state" }
 //
 // A harness config is the single harness concept: the included harnesses are
 // seeded as built-in configs rather than surfaced as separate definitions.
-// Every registered config can run (ADR 26-11-02-152 §1); what discoboxes save
-// back to it overlays its bundle's defaults, and Reset removes that overlay.
+// Every registered config can run (ADR 26-11-02-152 §1). A box on it is given
+// the person's FileOverrides over its bundle's Files, by path (ADR
+// 26-12-18-506 §3).
 type HarnessConfig struct {
-	ExtendsID *string                    `gorm:"column:extends_id;type:text;index" json:"extends,omitempty"`
-	Revision  int64                      `gorm:"not null;default:1" json:"revision"`
-	SaveBack  *harnesscapture.Definition `gorm:"type:text;serializer:json" json:"saveBack,omitempty"`
-	ID        string                     `gorm:"primaryKey;type:text" json:"id" doc:"Stable harness config ID"`
-	ProjectID string                     `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_harness_config_project_name,priority:1" json:"projectId" doc:"Project ID"`
-	Slug      string                     `gorm:"column:slug;not null;type:text;default:'';index" json:"slug" doc:"Stable, URL-safe identifier used to select the harness config (e.g. codex). Unique within the project." pattern:"^[a-z0-9][a-z0-9-]*$"`
-	BuiltIn   bool                       `gorm:"column:built_in;not null;default:false" json:"builtIn" doc:"True for the included harnesses seeded by the server. Built-in configs track their bundle and cannot be deleted."`
-	Name      string                     `gorm:"column:name;not null;type:text;uniqueIndex:idx_harness_config_project_name,priority:2" json:"name" doc:"Harness config name" maxLength:"200"`
+	ExtendsID *string `gorm:"column:extends_id;type:text;index" json:"extends,omitempty"`
+	Revision  int64   `gorm:"not null;default:1" json:"revision"`
+	ID        string  `gorm:"primaryKey;type:text" json:"id" doc:"Stable harness config ID"`
+	ProjectID string  `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_harness_config_project_name,priority:1" json:"projectId" doc:"Project ID"`
+	Slug      string  `gorm:"column:slug;not null;type:text;default:'';index" json:"slug" doc:"Stable, URL-safe identifier used to select the harness config (e.g. codex). Unique within the project." pattern:"^[a-z0-9][a-z0-9-]*$"`
+	BuiltIn   bool    `gorm:"column:built_in;not null;default:false" json:"builtIn" doc:"True for the included harnesses seeded by the server. Built-in configs track their bundle and cannot be deleted."`
+	Name      string  `gorm:"column:name;not null;type:text;uniqueIndex:idx_harness_config_project_name,priority:2" json:"name" doc:"Harness config name" maxLength:"200"`
 	// Bundle is the harness bundle the manifest is read from and every box on
 	// the harness applies (ADR 26-10-16-423 §2); a harness is nothing else
 	// (ADR 26-11-01-122). A config registered before bundles has none, and
@@ -465,7 +475,7 @@ type HarnessConfig struct {
 	ManifestDigest   string                `gorm:"column:manifest_digest;not null;type:text;default:''" json:"manifestDigest,omitempty" doc:"Digest of the manifest composed from the harness bundle's labels on the platform's layer, which moves when either does"`
 	RunCommand       []string              `gorm:"column:run_command;type:text;serializer:json" json:"runCommand,omitempty" doc:"Run argv snapshotted from the registered bundle's label."`
 	RelaunchCommand  []string              `gorm:"column:relaunch_command;type:text;serializer:json" json:"relaunchCommand,omitempty" doc:"Relaunch argv snapshotted from the registered bundle's label."`
-	Files            []HarnessConfigFile   `gorm:"column:files;type:text;serializer:json" json:"files,omitempty" doc:"Non-secret files declared by the bundle's label. Baseline only, rewritten whenever the bundle is re-read; files saved back from discoboxes live in ConfiguredFiles and a person's in FileOverrides."`
+	Files            []HarnessConfigFile   `gorm:"column:files;type:text;serializer:json" json:"files,omitempty" doc:"Non-secret files declared by the bundle's label. Baseline only, rewritten whenever the bundle is re-read; a person's live in FileOverrides."`
 	Secrets          []HarnessConfigSecret `gorm:"column:secrets;type:text;serializer:json" json:"secrets,omitempty" doc:"Environment-variable secret declarations snapshotted from the image label."`
 	Env              map[string]string     `gorm:"column:env;type:text;serializer:json" json:"env,omitempty" doc:"Default environment variables snapshotted from the image label."`
 	Volumes          []harness.Volume      `gorm:"column:volumes;type:text;serializer:json" json:"volumes,omitempty" doc:"Declarative volumes snapshotted from the image label."`
@@ -479,6 +489,15 @@ type HarnessConfig struct {
 	// API's config. A row from before them holds none until a snapshot
 	// writes them.
 	harness.Presentation `gorm:"embedded;embeddedPrefix:presentation_"`
+	// Credentials are the credential documents the bundle declares (ADR
+	// 26-12-18-506 §2): which files a box resolves {"$secret": NAME} leaves
+	// in. Snapshotted like the rest of the manifest and sent to the pool, but
+	// not served: no client needs it, and the strict response schema would
+	// refuse it. Nil (a NULL column) is a config no server of this release
+	// has snapshotted or moved yet, whose declaration is still its
+	// save-back's (CredentialDeclaration); a snapshot of a bundle that
+	// declares nothing stores an empty one.
+	Credentials *harnesscred.Declaration `gorm:"column:credentials;type:text;serializer:json" json:"-"`
 	// Providers are the credential providers the bundle declares (ADR
 	// 26-12-15-359 §1): what a client signs in with, snapshotted like the
 	// rest of the manifest and published read-only. A sandbox and its pool
@@ -499,22 +518,30 @@ type HarnessConfig struct {
 	// apart from ImageEgressHosts so registering a new bundle replaces what the
 	// bundle declares and leaves what a person chose alone.
 	Egress egress.Policy `gorm:"column:egress;type:text;serializer:json" json:"egress" doc:"The harness config's egress policy level"`
-	// ConfiguredFiles and ConfiguredSecretIDs record what discoboxes' saved
-	// harness changes produced (ADR 26-10-26-573), kept separate from the
-	// bundle-declared baseline so Reset can remove exactly what they created and
-	// leave the baseline intact.
-	ConfiguredFiles     []HarnessConfigFile `gorm:"column:configured_files;type:text;serializer:json" json:"configuredFiles,omitempty" doc:"Files saved from discoboxes' harness changes. Overlay the bundle-declared Files by path when resolving a sandbox, beneath FileOverrides."`
-	ConfiguredSecretIDs []string            `gorm:"column:configured_secret_ids;type:text;serializer:json" json:"-" doc:"Secrets created by saved harness changes, deleted on reset."`
+	// SavedSaveBack, SavedFiles and SavedSecretIDs are the columns save-back
+	// wrote (ADR 26-10-26-573), read-only here: only
+	// store.UpdateHarnessConfigSavedData writes them, for the move
+	// (harnessconfigs.MoveSavedHarnessData) to empty them once it has moved
+	// what they held into FileOverrides and the config's own bindings (ADR
+	// 26-12-18-506 §3), and for a project copy of a config the move can't take
+	// yet. Until a config is moved its SavedFiles
+	// are still delivered beneath its Files, and its SavedSaveBack's
+	// credential documents stand in for Credentials. The next release drops
+	// the columns (§7); an older server in a rolling upgrade still writes
+	// them.
+	SavedSaveBack  *harnesscred.Declaration `gorm:"column:save_back;->;type:text;serializer:json" json:"-"`
+	SavedFiles     []HarnessConfigFile      `gorm:"column:configured_files;->;type:text;serializer:json" json:"-"`
+	SavedSecretIDs []string                 `gorm:"column:configured_secret_ids;->;type:text;serializer:json" json:"-"`
 	// FileOverrides are the files a person wrote (ADR 26-11-04-028): each adds
-	// a path or replaces the saved or bundle file at it. Only a person's
-	// request writes it; a bundle re-snapshot and a saved harness change leave
+	// a path or replaces the bundle file at it. Only a person's request, and
+	// the move of what save-back saved, write it; a bundle re-snapshot leaves
 	// it alone, and a reset keeps it unless asked to clear it too.
 	//
 	// nil (a NULL column) marks a config from before the set existed, whose
 	// person-added files may still sit in Files; splitFileOverrides moves them
 	// out once, and every config it has seen, or created since, holds a non-nil
 	// set, even an empty one.
-	FileOverrides []HarnessConfigFile `gorm:"column:file_overrides;type:text;serializer:json" json:"fileOverrides,omitempty" doc:"Files a person added or overrode. Each wins by path over a saved file and the bundle's, and survives a bundle refresh, a saved harness change and a plain reset."`
+	FileOverrides []HarnessConfigFile `gorm:"column:file_overrides;type:text;serializer:json" json:"fileOverrides,omitempty" doc:"Files a person added or overrode. Each wins by path over the bundle's, and survives a bundle refresh and a plain reset."`
 	// EnvOverrides are the environment variables a person set (ADR
 	// 26-12-15-359 §4), plain values only. Like FileOverrides, only a
 	// person's request writes them: a re-snapshot replaces Env and never
@@ -531,7 +558,7 @@ type HarnessConfig struct {
 	// bindings into it on every read (store.withBoundSecrets), so a client can
 	// tell a harness that runs with no credentials at all from one that has
 	// them without a request per harness.
-	BoundSecrets int       `gorm:"column:bound_secrets;->;-:migration" json:"boundSecrets" doc:"How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out, until a sign-in made in one is saved."`
+	BoundSecrets int       `gorm:"column:bound_secrets;->;-:migration" json:"boundSecrets" doc:"How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out."`
 	CreatedAt    time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt    time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
@@ -548,7 +575,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.RunCommand, a.RelaunchCommand = parent.RunCommand, parent.RelaunchCommand
 	a.Files, a.Secrets, a.Env = parent.Files, parent.Secrets, parent.Env
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
-	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
+	a.Credentials, a.ImageEgressHosts = parent.Credentials, parent.ImageEgressHosts
 	a.Presentation, a.Providers = parent.Presentation, parent.Providers
 	a.HookEvents = parent.HookEvents
 	a.ImageUsageRoutes = parent.ImageUsageRoutes
@@ -579,22 +606,17 @@ func (a *HarnessConfig) EffectiveEnv() map[string]string {
 }
 
 // CredentialVariable returns the variable the config's bundle declares for
-// a credential — a secret, or a save-back provider's variable — that name is,
-// or is a numbered account of (harnesscapture.CredentialVariable).
+// a credential — a secret, or a provider's variable — that name is, or is a
+// numbered account of (harnesscred.CredentialVariable).
 func (a *HarnessConfig) CredentialVariable(name string) (string, bool) {
 	declared := make([]string, 0, len(a.Secrets))
 	for _, secret := range a.Secrets {
 		declared = append(declared, secret.Name)
 	}
-	if a.SaveBack != nil {
-		for _, provider := range a.SaveBack.Providers {
-			declared = append(declared, provider.EnvName)
-		}
-	}
 	for _, provider := range a.Providers {
 		declared = append(declared, provider.EnvName)
 	}
-	return harnesscapture.CredentialVariable(name, declared)
+	return harnesscred.CredentialVariable(name, declared)
 }
 
 // SignInCovers reports whether a sign-in at envName covers name: name is
@@ -617,34 +639,55 @@ func (a *HarnessConfig) SignInCovers(envName, name string) bool {
 		}
 	}
 	for _, base := range bases {
-		if name == base || harnesscapture.NumberedAccount(name, base) {
+		if name == base || harnesscred.NumberedAccount(name, base) {
 			return true
 		}
 	}
 	return false
 }
 
-// WithoutCredentialEntries leaves out of the config's saved credential
-// documents every entry that references env
-// (harnesscapture.Definition.WithoutCredentialEntries). A sign-in that ends,
-// or that a project copy leaves behind, takes them with it, so a new box
-// installs no reference to a variable nothing binds (ADR 26-12-15-359 §2).
-func (a *HarnessConfig) WithoutCredentialEntries(env string) error {
-	if a.SaveBack == nil || env == "" {
-		return nil
+// CredentialDeclaration is the credential documents a box on the config
+// resolves: the bundle's, or for a config the move has not reached yet, its
+// save-back's, which it still delivers SavedFiles beside (ADR 26-12-18-506
+// §3). A credential document delivered with no declaration would be written
+// as a literal file.
+func (a *HarnessConfig) CredentialDeclaration() harnesscred.Declaration {
+	switch {
+	case a.Credentials != nil:
+		return *a.Credentials
+	case a.SavedSaveBack != nil:
+		return harnesscred.Declaration{CredentialFiles: a.SavedSaveBack.CredentialFiles, CredentialSettings: a.SavedSaveBack.CredentialSettings}
 	}
-	files := slices.Clone(a.ConfiguredFiles)
-	for i, file := range files {
-		content, changed, err := a.SaveBack.WithoutCredentialEntries(harnesscapture.File{Path: file.Path, Content: file.Content}, func(name string) bool { return name == env })
-		if err != nil {
-			return fmt.Errorf("saved credential file %s is not valid JSON: %w", file.Path, err)
+	return harnesscred.Declaration{}
+}
+
+// TakeSavedData moves what save-back saved into what the config keeps now
+// (ADR 26-12-18-506 §3), in memory, and reports whether anything was taken.
+// Each saved file whose path FileOverrides lacks joins them, and one a
+// person's own file already shadows is dropped; a config not yet split
+// (FileOverrides nil) keeps its saved files, since the split has to come
+// first. The saved secrets stay bound as they are, so their list is simply
+// emptied. A config no server of this release has snapshotted takes its
+// save-back's credential documents. What is left in SavedFiles and
+// SavedSecretIDs is what the caller's write leaves in their columns.
+func (a *HarnessConfig) TakeSavedData() bool {
+	taken := len(a.SavedSecretIDs) > 0
+	a.SavedSecretIDs = nil
+	if a.FileOverrides != nil && a.SavedFiles != nil {
+		for _, file := range a.SavedFiles {
+			if !slices.ContainsFunc(a.FileOverrides, func(own HarnessConfigFile) bool { return own.Path == file.Path }) {
+				a.FileOverrides = append(a.FileOverrides, file)
+			}
 		}
-		if changed {
-			files[i].Content = content
-		}
+		a.SavedFiles = nil
+		taken = true
 	}
-	a.ConfiguredFiles = files
-	return nil
+	if a.Credentials == nil && a.SavedSaveBack != nil {
+		declared := a.CredentialDeclaration()
+		a.Credentials = &declared
+		taken = true
+	}
+	return taken
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -1577,9 +1620,33 @@ func (m *SandboxManifest) SetPins(platform, harness BundlePin) {
 	}
 }
 
-// SetAgentPin pins the sandbox to the agent bundle pin.
-func (m *SandboxManifest) SetAgentPin(pin BundlePin) {
-	m.AgentBundle, m.AgentBundleDigest = pin.Reference, pin.Digest
+// SetAgentPin pins the sandbox to the agent bundle pin, and records that a
+// server that saves nothing from a box pinned it.
+func (s *Sandbox) SetAgentPin(pin BundlePin) {
+	s.AgentBundle, s.AgentBundleDigest = pin.Reference, pin.Digest
+	s.NoSaveBackAgentDigest = pin.Digest
+}
+
+// BuiltBeforeSaveBackRemoval reports a box whose agent pin no server that
+// saves nothing from a box set: one built before the upgrade that removed
+// save-back, or re-pinned since by an older server (ADR 26-12-18-506 §6).
+// Its agent may still capture in the box and expects the save-back config.
+// A sandbox pinned to no agent is not one: it predates the agent bundle,
+// and PinUndeliveredSandboxes moves it whatever its project's policy.
+func (s *Sandbox) BuiltBeforeSaveBackRemoval() bool {
+	return s.AgentBundleDigest != "" && s.AgentBundleDigest != s.NoSaveBackAgentDigest
+}
+
+// AgentHonorsSignIns reports whether the sandbox's agent said, in the status
+// it last reported, that it takes what its secret metadata says of a sign-in
+// (ADR 26-12-15-359 §5). An agent that has not reported counts as one that
+// does not. It decodes through a local struct, as primaryTerminalTitleAndMsg
+// does, so a field this server does not know fails nothing.
+func (s *Sandbox) AgentHonorsSignIns() bool {
+	var status struct {
+		SignIns bool `json:"signIns"`
+	}
+	return json.Unmarshal(s.AgentStatus, &status) == nil && status.SignIns
 }
 
 // SandboxHarnessChange is a proposed spec, kept separate until the pool has
@@ -1605,6 +1672,15 @@ type Sandbox struct {
 	// UpgradeGeneration identifies a re-pin; prior success is recorded independently.
 	UpgradeGeneration    int64 `gorm:"not null;default:0" json:"-"`
 	LastSuccessfulCreate int64 `gorm:"not null;default:0" json:"-"`
+
+	// NoSaveBackAgentDigest is the agent digest a server that saves nothing
+	// from a box last pinned the sandbox to (SetAgentPin). It tells a box
+	// built before save-back was removed from its pins (ADR 26-12-18-506 §6,
+	// BuiltBeforeSaveBackRemoval). A row from before the column has none. An
+	// older server in a rolling upgrade does not know the column, so a box it
+	// pins keeps the digest it had, which then differs from the agent pin.
+	// Outside SandboxManifest, so no fingerprint reads it.
+	NoSaveBackAgentDigest string `gorm:"column:no_save_back_agent_digest;type:text;not null;default:''" json:"-"`
 
 	PendingHarnessConfigID *string               `gorm:"type:text;index" json:"-"`
 	PendingHarnessConfig   *HarnessConfig        `gorm:"foreignKey:PendingHarnessConfigID" json:"-"`
@@ -2359,11 +2435,6 @@ type Secret struct {
 	// bindings that stand and turns those delegations' DelegateRaw off.
 	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation passing it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"`
 
-	// SavedEnvName is the variable a saved harness change last stored the
-	// credential for, empty for a secret no save wrote. It outlives the
-	// binding, so a later login for the variable takes the limit set on it.
-	SavedEnvName string `gorm:"column:saved_env_name;type:text;not null;default:''" json:"-"`
-
 	// Account and Plan say whose login the credential is and its tier, for a
 	// person to tell credentials apart (ADR 26-11-19-219 §3). Only a person
 	// this server signed in reads or sets them; replacing the value clears them.
@@ -3111,8 +3182,14 @@ type SecretRejection struct {
 	SecretName        string `gorm:"-" json:"secretName,omitempty" doc:"Name of the refused secret"`
 	SecretType        string `gorm:"-" json:"secretType,omitempty" doc:"Type of the refused secret" enum:"token,oauth"`
 	EnvName           string `gorm:"-" json:"envName,omitempty" doc:"Environment variable the credential is delivered in, when one names it"`
-	HarnessConfigID   string `gorm:"-" json:"harnessConfigId,omitempty" doc:"Harness config whose saved harness changes own this credential, when one does"`
+	HarnessConfigID   string `gorm:"-" json:"harnessConfigId,omitempty" doc:"A harness config that binds this credential at a variable it declares for one, or whose sign-in holds it, when one does"`
 	HarnessConfigName string `gorm:"-" json:"harnessConfigName,omitempty" doc:"Display name of that harness config"`
+	// HarnessConfigIDs is every config that owns the secret, in ID order,
+	// HarnessConfigID first, when more than one does: a refusal shows on the
+	// boxes of each (ADR 26-12-18-506 §4), in the console as in the event
+	// stream. With one owner it is left out, since a client from before the
+	// field refuses a response carrying it.
+	HarnessConfigIDs []string `gorm:"-" json:"harnessConfigIds,omitempty" doc:"Every harness config that binds this credential at a variable it declares for one, or whose sign-in holds it, when more than one does"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }
@@ -3142,7 +3219,6 @@ func AllModels() []any {
 		&VerifiedBundle{},
 		&EncryptionKey{},
 		&HarnessConfig{},
-		&HarnessCaptureReceipt{},
 		&Sandbox{},
 		&SandboxProviderInstance{},
 		&Pool{},

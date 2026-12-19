@@ -18,7 +18,7 @@ func snapshotsSource(t *testing.T, startedFrom string) *apiDataSource {
 		t.Fatal(err)
 	}
 	server := completionServer(t, map[string]string{
-		"/projects/project-1":                     `{"id":"project-1","name":"one","default":true,"ownerUserId":"user-1","harnessChangesExplained":true,"defaultPoolId":"pool-1","createdAt":"2026-08-27T11:00:00Z","updatedAt":"2026-08-27T11:00:00Z"}`,
+		"/projects/project-1":                     `{"id":"project-1","name":"one","default":true,"ownerUserId":"user-1","defaultPoolId":"pool-1","createdAt":"2026-08-27T11:00:00Z","updatedAt":"2026-08-27T11:00:00Z"}`,
 		"/projects/project-1/pools":               `{"pools":[` + pool.String() + `]}`,
 		"/projects/project-1/pools/pool-1":        pool.String(),
 		"/projects/project-1/sandboxes/sandbox-1": box,

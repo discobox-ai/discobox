@@ -324,30 +324,12 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 	if err != nil {
 		return nil, err
 	}
-	// A sign-in stays behind (copySecret), and so its variable is bound by
-	// nothing in the copy: the saved credential entries that reference it go
-	// too, as when it is signed out.
-	signIns, err := s.store.ListSignIns(ctx, sourceConfig.ProjectID, sourceConfig.ID)
-	if err != nil {
-		return nil, err
-	}
-	for _, binding := range bindings {
-		if slices.ContainsFunc(signIns, func(signIn model.Secret) bool { return signIn.ID == binding.SecretID }) {
-			if err := sourceConfig.WithoutCredentialEntries(binding.EnvName); err != nil {
-				return nil, err
-			}
-		}
-	}
-	configuredSecretIDs := make([]string, 0, len(sourceConfig.ConfiguredSecretIDs))
-	for _, sourceSecretID := range sourceConfig.ConfiguredSecretIDs {
-		secretID, err := s.copySecret(ctx, sourceConfig.ProjectID, projectID, sourceSecretID, secretIDs, person)
-		if err != nil {
-			return nil, err
-		}
-		if secretID != "" {
-			configuredSecretIDs = append(configuredSecretIDs, secretID)
-		}
-	}
+	// A copy holds what a source not yet moved saved as the source will
+	// once moved (ADR 26-12-18-506 §3). The secrets a box saved come across
+	// with the config's bindings, like any secret bound to it. Saved files a
+	// source not yet split still holds are copied as they are, for the move
+	// to take from the copy as it will from the source.
+	sourceConfig.TakeSavedData()
 
 	config, err := s.store.GetHarnessConfigBySlug(ctx, projectID, sourceConfig.Slug)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -360,7 +342,6 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 		*config = *sourceConfig
 		config.ID = id.NewString(id.PrefixHarnessConfig)
 		config.ProjectID = projectID
-		config.ConfiguredSecretIDs = configuredSecretIDs
 		config.PersonSet = config.PersonSet || person
 		if err := s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
 			if config.ExtendsID != nil {
@@ -376,26 +357,34 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 				}
 				config.InheritBundle(parent)
 			}
-			return tx.CreateHarnessConfig(ctx, config)
+			if err := tx.CreateHarnessConfig(ctx, config); err != nil {
+				return err
+			}
+			if config.SavedFiles == nil {
+				return nil
+			}
+			return tx.UpdateHarnessConfigSavedData(ctx, config)
 		}); err != nil {
 			return nil, err
 		}
 	} else {
-		config.ConfiguredFiles = sourceConfig.ConfiguredFiles
-		config.ConfiguredSecretIDs = configuredSecretIDs
-		// A person's files are theirs, like what boxes saved. A
+		// A person's files are theirs, what boxes once saved among them. A
 		// source from before the set existed has none to give, and the seeded
 		// config keeps its own.
 		if sourceConfig.FileOverrides != nil {
 			config.FileOverrides = sourceConfig.FileOverrides
 		}
+		// The seeded config is split, so what an unsplit source saved is
+		// taken into its files here, as the move would.
+		config.SavedFiles = sourceConfig.SavedFiles
+		config.TakeSavedData()
 		config.EnvOverrides = sourceConfig.EnvOverrides
 		config.PersonSet = config.PersonSet || person
 		if err := s.store.UpdateHarnessConfig(ctx, config); err != nil {
 			return nil, err
 		}
-		// The egress level a person set is theirs, like its saved changes; the hosts the image declares come with the new project's own
-		// seeding.
+		// The egress level a person set is theirs, like its files; the hosts
+		// the image declares come with the new project's own seeding.
 		if err := s.store.SetHarnessConfigEgress(ctx, projectID, config.ID, sourceConfig.Egress); err != nil {
 			return nil, err
 		}
@@ -463,7 +452,7 @@ func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, so
 	sourceSecret, err := s.store.GetSecret(ctx, sourceProjectID, sourceSecretID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			// A binding or configured-secret ID that outlived its secret is not
+			// A binding that outlived its secret is not
 			// worth failing the whole project copy over.
 			return "", nil
 		}
@@ -503,7 +492,6 @@ func (s *Service) copySecret(ctx context.Context, sourceProjectID, projectID, so
 		AllowRaw:       sourceSecret.AllowRaw,
 		Account:        sourceSecret.Account,
 		Plan:           sourceSecret.Plan,
-		SavedEnvName:   sourceSecret.SavedEnvName,
 		EncryptedValue: plaintext,
 		PersonSet:      sourceSecret.PersonSet || person,
 	}

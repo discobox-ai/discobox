@@ -49,11 +49,35 @@ func TestPinsKeepTheFormASandboxWasPinnedIn(t *testing.T) {
 // The agent is in neither fingerprint: it is placed at every start, and what
 // the box applies is its bundles.
 func TestTheAgentIsInNoFingerprint(t *testing.T) {
-	var m SandboxManifest
+	var m Sandbox
 	m.SetPins(platformPin, harnessPin)
 	full, delivered := m.Fingerprint(), m.DeliveredFingerprint()
 	m.SetAgentPin(BundlePin{Reference: "ghcr.io/discobox-ai/discobox-agent:v1", Digest: movedPin.Digest})
 	if m.Fingerprint() != full || m.DeliveredFingerprint() != delivered {
 		t.Fatal("pinning the agent changed a fingerprint")
+	}
+}
+
+// A box is built before save-back was removed while no server that saves
+// nothing has pinned its agent: a row from before the column, or one an older
+// server re-pinned since (ADR 26-12-18-506 §6).
+func TestABoxIsBuiltBeforeSaveBackRemovalUntilThisServerPinsItsAgent(t *testing.T) {
+	agent := BundlePin{Reference: "ghcr.io/discobox-ai/discobox-agent:v1", Digest: movedPin.Digest}
+	older := Sandbox{SandboxManifest: SandboxManifest{AgentBundle: agent.Reference, AgentBundleDigest: agent.Digest}}
+	if !older.BuiltBeforeSaveBackRemoval() {
+		t.Fatal("a box pinned before the column is not built before")
+	}
+	var pinned Sandbox
+	pinned.SetAgentPin(agent)
+	if pinned.BuiltBeforeSaveBackRemoval() {
+		t.Fatal("a box this server pinned is built before")
+	}
+	// An older server's whole-row save moves the agent and leaves the column.
+	pinned.AgentBundle, pinned.AgentBundleDigest = "ghcr.io/discobox-ai/discobox-agent:v0", platformPin.Digest
+	if !pinned.BuiltBeforeSaveBackRemoval() {
+		t.Fatal("a box an older server re-pinned is not built before")
+	}
+	if (&Sandbox{}).BuiltBeforeSaveBackRemoval() {
+		t.Fatal("a box pinned to no agent is built before")
 	}
 }

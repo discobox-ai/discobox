@@ -66,8 +66,6 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 				value.Set(reflect.ValueOf(&model.SandboxEventProgram{State: "working", App: "a"}))
 			case *model.SandboxPoolRestart:
 				value.Set(reflect.ValueOf(&model.SandboxPoolRestart{At: time.Unix(3, 0), Reason: "the pool's VM was gone"}))
-			case *model.SandboxEventHarnessChanges:
-				value.Set(reflect.ValueOf(&model.SandboxEventHarnessChanges{CandidateID: "c", State: "pending"}))
 			default:
 				replacement := reflect.New(value.Type().Elem())
 				if reflect.DeepEqual(value.Interface(), replacement.Interface()) {

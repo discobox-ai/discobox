@@ -99,78 +99,9 @@
         }
       }
     ],
-    "saveBack": {
-      "version": 1,
-      "watch": [
-        ".copilot/settings.json",
-        ".copilot/config.json"
-      ],
-      "exportCommand": [
-        "/usr/local/libexec/discobox/copilot-capture",
-        "export"
-      ],
-      "handoffCommand": [
-        "/usr/local/libexec/discobox/copilot-capture",
-        "handoff"
-      ],
-      "providers": [
-        {
-          "id": "github",
-          "envName": "COPILOT_GITHUB_TOKEN",
-          "types": [
-            "token"
-          ],
-          "routes": [
-            {
-              "hosts": [
-                "*.githubcopilot.com",
-                "githubcopilot.com"
-              ],
-              "paths": [
-                "/agents/swe/internal/memory/**",
-                "/chat/completions/**",
-                "/embeddings/**",
-                "/mcp/readonly/**",
-                "/models/**",
-                "/responses/**",
-                "/telemetry/**",
-                "/v1/messages/**"
-              ]
-            },
-            {
-              "hosts": [
-                "*.api.github.com",
-                "api.github.com"
-              ],
-              "paths": [
-                "/copilot_internal/**",
-                "/repos/github/copilot-cli/releases/**"
-              ]
-            }
-          ]
-        }
-      ],
-      "settings": [
-        {
-          "path": ".copilot/settings.json",
-          "format": "jsonc",
-          "exclude": [
-            "apiKey",
-            "api_key",
-            "authTokens",
-            "lastLoggedInUser",
-            "env",
-            "mcpServers.*.env",
-            "mcpServers.*.headers",
-            "storeTokenPlaintext"
-          ]
-        }
-      ],
-      "credentialFiles": [
-        ".copilot/config.json"
-      ],
-      "credentialSettings": []
-    },
+    "credentialFiles": [
+      ".copilot/config.json"
+    ],
     "hooks": {
       "provider": "copilot",
       "events": [

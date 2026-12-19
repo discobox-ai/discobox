@@ -19,8 +19,8 @@ import (
 // them: make one the project default, read what it is set to, edit the files
 // it carries, and reset it to its bundle's defaults. Every harness can run;
 // there is no setup to pass first (ADR 26-11-02-152). A harness is signed in
-// inside a discobox, and what a box changes reaches the harness when somebody
-// saves it there (harness_changes.go).
+// from here, for every discobox on it (ADR 26-12-15-359); a login made inside
+// a discobox stays in that discobox (ADR 26-12-18-506).
 //
 // It is `discobox configure`, folded into the window. That command is this
 // screen opened directly (WithHarnesses), so there is one list of harnesses
@@ -431,7 +431,7 @@ func harnessActions(h Harness) []action {
 		{key: "l", press: "l", label: "login", detail: "sign in to a provider from here, for every discobox on it, or sign out",
 			enabled: slices.ContainsFunc(h.Providers, func(p HarnessProvider) bool { return p.CanSignIn() || p.SignedIn }),
 			why:     "it declares no provider to sign in to from here"},
-		{key: "r", press: "r", label: "reset", detail: "forget saved settings and saved logins, back to the bundle's defaults", enabled: true},
+		{key: "r", press: "r", label: "reset", detail: "sign out of every provider signed in to from here", enabled: true},
 	}
 }
 
@@ -462,10 +462,9 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 	case "c":
 		return m.newHarnessVariantForm(harness)
 	case "r":
-		// Reset deletes what saves from discoboxes put on the harness —
-		// settings files and the logins they created. Nothing brings those
-		// back but signing in and saving again, so it asks.
-		question := fmt.Sprintf("Reset %s to its bundle's defaults? The settings and logins saved to it from discoboxes are deleted. New discoboxes on it start signed out until a login made in one is saved again; secrets you bound to it by hand are kept.",
+		// Reset signs out every sign-in on the harness (ADR 26-12-18-506
+		// §4). Nothing brings those back but signing in again, so it asks.
+		question := fmt.Sprintf("Reset %s? Every provider signed in to from here is signed out, and its login deleted. Secrets you bound to it by hand are kept.",
 			harness.displayName())
 		if !harness.hasOverrides() {
 			m.dialog = confirmDialog("Reset", question, func(string) tea.Cmd {
@@ -473,8 +472,8 @@ func (m *Model) harnessAct(key string) tea.Cmd {
 			})
 			return nil
 		}
-		// A person's own files and environment are not what a box saved, so
-		// a reset keeps them unless asked, and keeping them comes first (ADR
+		// A person's own files and environment are not a sign-in, so a reset
+		// keeps them unless asked, and keeping them comes first (ADR
 		// 26-11-04-711 §1, ADR 26-12-15-359 §4).
 		items := []action{
 			{key: "r", press: "r", label: "Reset, keep your files and environment", detail: "the files you added or overrode, and the environment variables you set, stay", enabled: true},
@@ -638,7 +637,7 @@ func (m *Model) newHarnessVariantForm(parent Harness) tea.Cmd {
 		variant := NewHarnessVariant{ParentID: parent.ID, Name: strings.TrimSpace(f.value("name")), Slug: strings.TrimSpace(f.value("slug"))}
 		return m.createHarnessVariant(server, variant, d)
 	})
-	d.body = "Follows the parent's bundle updates. Starts with its own account: saved logins, secret bindings and personal files are not copied."
+	d.body = "Follows the parent's bundle updates. Starts with its own account: sign-ins, secret bindings and personal files are not copied."
 	d.keys = []hint{says("↑↓ moves"), pressing("enter creates", "enter"), pressing("esc cancels", "esc")}
 	m.dialog = d
 	return nil
@@ -809,21 +808,13 @@ func (h Harness) overridesNote() string {
 
 func harnessFileDetail(file HarnessFile) string {
 	notes := []string{humanBytes(int64(len(file.Content)))}
-	switch file.Source {
-	case HarnessFileSaved:
-		notes = append(notes, "saved from a discobox")
-	case HarnessFileOverride:
+	if file.Source == HarnessFileOverride {
 		notes = append(notes, "yours")
-	default:
+	} else {
 		notes = append(notes, "from the image")
 	}
 	if len(file.Shadows) > 0 {
-		switch file.Shadows[0] {
-		case HarnessFileSaved:
-			notes = append(notes, "over the saved one")
-		default:
-			notes = append(notes, "over the image's")
-		}
+		notes = append(notes, "over the image's")
 	}
 	if file.CreateOnly {
 		notes = append(notes, "create-only")

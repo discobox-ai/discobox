@@ -87,9 +87,6 @@ func TestEveryPublishedOperationIsServedByTheServer(t *testing.T) {
 		"GET sources":                      "get-sandbox-source-states",
 		"GET sources/{slug}/project-layer": "get-sandbox-source-project-layer",
 		"PATCH meta":                       "update-sandbox-agent-meta",
-		"POST harness-config-capture":      "capture-sandbox-harness-config",
-		"POST harness-config-ack":          "acknowledge-sandbox-harness-config",
-		"POST harness-config-reconsider":   "reconsider-sandbox-harness-config",
 	}
 	for key, id := range private {
 		method, suffix, _ := strings.Cut(key, " ")

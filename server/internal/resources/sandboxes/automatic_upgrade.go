@@ -32,8 +32,29 @@ func (trigger automaticRepinTrigger) eligible(sb *model.Sandbox) bool {
 		(trigger != automaticRepinStop || sb.PinRefresh == model.SandboxPinsUpgradeDue)
 }
 
+// admits reports whether trigger may re-pin sb to repin. The project's
+// upgrade policy decides, except for a box built before save-back was
+// removed. Its next start that the server admits rebuilds it onto the
+// current pins whatever the policy (ADR 26-12-18-506 §6, narrowing ADR
+// 26-12-07-505 for these boxes). Its older agent needs a save-back config to
+// start, and the server keeps none, so any re-pin of it must move the agent
+// too, in every project: one that leaves the agent waits for a release
+// whose agent resolves.
+func (trigger automaticRepinTrigger) admits(sb *model.Sandbox, repin sandboxRepin) bool {
+	if !repin.Available {
+		return false
+	}
+	if sb.BuiltBeforeSaveBackRemoval() && repin.Agent.Digest == "" {
+		return false
+	}
+	if model.SandboxUpgradesAutomatically(sb.Project) {
+		return true
+	}
+	return trigger == automaticRepinStart && sb.BuiltBeforeSaveBackRemoval() && repin.Agent.Digest != ""
+}
+
 func (s *Service) maybeRepinStoppedSandbox(ctx context.Context, sb *model.Sandbox, trigger automaticRepinTrigger) (*model.Sandbox, error) {
-	if !trigger.eligible(sb) || (trigger == automaticRepinStart && !model.SandboxUpgradesAutomatically(sb.Project)) {
+	if !trigger.eligible(sb) || (trigger == automaticRepinStart && !model.SandboxUpgradesAutomatically(sb.Project) && !sb.BuiltBeforeSaveBackRemoval()) {
 		return sb, nil
 	}
 	repin, err := s.repinForRelease(ctx, sb, s.latestRelease())
@@ -62,7 +83,7 @@ func (s *Service) recordAutomaticRepin(ctx context.Context, observed *model.Sand
 			(trigger == automaticRepinStart && sb.WakeEpoch != observed.WakeEpoch) {
 			return nil
 		}
-		if !repin.Available || !model.SandboxUpgradesAutomatically(sb.Project) {
+		if !trigger.admits(sb, repin) {
 			if sb.PinRefresh != "" {
 				sb.PinRefresh = ""
 				return txStore.ClearSandboxPinRefresh(ctx, sb.ProjectID, sb.ID)

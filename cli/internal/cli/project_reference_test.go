@@ -14,9 +14,9 @@ func TestAProjectNameThatIsAlsoAShortIDIsRefused(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"projects":[` +
-			`{"id":"` + operators + `","ownerUserId":"u","name":"ops","default":false,"harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},` +
-			`{"id":"` + persons + `","ownerUserId":"p","name":"abcd","default":false,"harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},` +
-			`{"id":"prj_mmmm9999nnnn8888","ownerUserId":"p","name":"plain","default":false,"harnessChangesExplained":true,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`))
+			`{"id":"` + operators + `","ownerUserId":"u","name":"ops","default":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},` +
+			`{"id":"` + persons + `","ownerUserId":"p","name":"abcd","default":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"},` +
+			`{"id":"prj_mmmm9999nnnn8888","ownerUserId":"p","name":"plain","default":false,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`))
 	}))
 	t.Cleanup(api.Close)
 	client, err := newServerAPIClient(api.URL, http.DefaultClient)

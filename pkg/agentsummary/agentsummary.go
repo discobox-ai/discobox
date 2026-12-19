@@ -1,7 +1,7 @@
 // Package agentsummary derives the row observations a sandbox listing serves
 // in place of a sandbox's agent report (ADR 26-12-07-683 §1): the primary
 // program's state, the primary source's Git position, whether provisioning
-// failed for good, and the harness config change candidate.
+// failed for good.
 //
 // The server serves it for a summary listing, and the CLI derives it the same
 // way from a full row, so a row reads the same whichever view, or whichever
@@ -55,12 +55,6 @@ func Derive(sb apimodel.Sandbox) (apimodel.SandboxAgentSummary, bool) {
 	}
 	if running && provisionFailed(report["provision"]) {
 		summary.ProvisionFailed.SetTo(true)
-	}
-	var candidate string
-	if json.Unmarshal(report["harnessConfigCandidate"], &candidate) == nil {
-		if candidate = strings.TrimSpace(candidate); candidate != "" {
-			summary.HarnessConfigCandidate.SetTo(candidate)
-		}
 	}
 	return summary, true
 }

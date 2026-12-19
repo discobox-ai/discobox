@@ -12,7 +12,6 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/featuretest"
 	"github.com/discobox-ai/discobox/harness/internal/launchertest"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -161,10 +160,10 @@ type imageManifest struct {
 		RelaunchCommand []string       `json:"relaunchCommand"`
 		Files           []harness.File `json:"files"`
 		Secrets         []struct {
-			Name     string                 `json:"name"`
-			Required bool                   `json:"required"`
-			Delivery string                 `json:"delivery"`
-			Routes   []harnesscapture.Route `json:"routes"`
+			Name     string          `json:"name"`
+			Required bool            `json:"required"`
+			Delivery string          `json:"delivery"`
+			Routes   []harness.Route `json:"routes"`
 		} `json:"secrets"`
 	} `json:"harness"`
 }

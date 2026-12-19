@@ -39,8 +39,6 @@ func OlderServerPath(published string) string {
 // alwaysUnderAPI are the routes every server has served under /api.
 var alwaysUnderAPI = []string{
 	"/api/projects/{projectId}/events",
-	"/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes",
-	"/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/{action}",
 }
 
 // hadLegacyPath reports whether a concrete canonical path is one an older
@@ -196,10 +194,6 @@ var RootPaths = []string{ //nolint:gosec // Route templates, including routes th
 	"/projects/{projectId}/sandboxes/{sandboxId}/git-caches/*",
 	"/projects/{projectId}/sandboxes/{sandboxId}/git-origins/*",
 	"/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*",
-	"/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes",
-	"/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard",
-	"/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider",
-	"/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save",
 	"/projects/{projectId}/sandboxes/{sandboxId}/harness-secrets",
 	"/projects/{projectId}/sandboxes/{sandboxId}/host-trusts",
 	"/projects/{projectId}/sandboxes/{sandboxId}/host-trusts/{trustId}",

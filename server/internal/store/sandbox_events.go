@@ -512,27 +512,8 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 		// A stopped sandbox keeps the last status it posted, and says nothing
 		// about now.
 		data.Program = primaryProgramStatus(sandbox.AgentStatus)
-		data.HarnessChanges = offeredHarnessChanges(sandbox.AgentStatus)
 	}
 	return data
-}
-
-// offeredHarnessChanges is the harness change candidate the sandbox's agent
-// status offers to save, or nil when it offers none. Whether the candidate
-// differs from the stored config is not decided here: only the sandbox holds
-// its files (ADR 26-12-02-358 §1).
-func offeredHarnessChanges(status []byte) *model.SandboxEventHarnessChanges {
-	if len(status) == 0 {
-		return nil
-	}
-	var document struct {
-		Candidate string `json:"harnessConfigCandidate"`
-		State     string `json:"harnessConfigState"`
-	}
-	if json.Unmarshal(status, &document) != nil || document.Candidate == "" || !model.HarnessChangeOffered(document.State) {
-		return nil
-	}
-	return &model.SandboxEventHarnessChanges{CandidateID: document.Candidate, State: document.State}
 }
 
 // primaryProgramStatus is the program status of the primary session, by the

@@ -7,10 +7,6 @@ requires: [core, node]
 steps:
   - name: capture-runtime
     file: {path: /usr/local/libexec/discobox/harness-capture/runtime.cjs, source: harness-capture/runtime.cjs}
-  - name: capture-settings
-    file: {path: /usr/local/libexec/discobox/harness-capture/settings.cjs, source: harness-capture/settings.cjs}
-  - name: capture-licenses
-    file: {path: /usr/local/libexec/discobox/harness-capture/settings-LICENSE.txt, source: harness-capture/settings-LICENSE.txt}
   - name: cli
     check: check-cli.sh
     run: install-cli.sh
@@ -28,6 +24,9 @@ steps:
   - name: harness-run
     check: check-launcher.sh
     file: {path: /usr/local/bin/discobox-harness-run, source: launch.sh, mode: "0755"}
+  # The launcher's init: Claude Code's onboarding and trust, and a bound
+  # credential written into its own files. Its names keep the capture they
+  # began as.
   - name: capture
     file: {path: /usr/local/libexec/discobox/claude-code-capture, source: capture.sh, mode: "0755"}
   - name: capture-metadata

@@ -16,11 +16,11 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
-// The secrets saved harness changes create (ConfiguredSecretIDs): how one is
-// named, routed and bound to its config.
+// The secrets a sign-in creates: how one is named, routed and bound to its
+// config.
 
 // bindHarnessSecret makes envName on the harness config deliver secret for
-// use: the one binding save-back writes (ADR 26-10-27-880 §5),
+// use: the one binding a sign-in writes (ADR 26-10-27-880 §5),
 // with no routes of its own — it inherits the secret's — and the secret's
 // binding limit as its lifetime, so no expiry unless a person set a limit. One
 // already standing for another secret is replaced. The sandboxes running the
@@ -49,19 +49,6 @@ func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, t
 		return nil
 	}
 	return s.sandboxes.MarkBindingHoldersDirtyTx(ctx, txStore, txDB, config.ProjectID, append(removed, *binding))
-}
-
-// configuredRoutes are where a secret a save-back stores may go: the routes
-// the image declares for its variable, else the host its provider names —
-// that exact host — else anywhere (ADR 26-10-27-939 §2).
-func configuredRoutes(config *model.HarnessConfig, envName, host string) []model.SecretRoute {
-	if declared := declaredRoutesByEnv(config)[envName]; len(declared) > 0 {
-		return declared
-	}
-	if host != "" {
-		return []model.SecretRoute{{Hosts: []string{host}}}
-	}
-	return []model.SecretRoute{{Hosts: []string{secretroute.AnyHost}}}
 }
 
 // secretNameTaken reports whether another secret of the project has name.
@@ -97,34 +84,27 @@ func (s *Service) freeSecretName(ctx context.Context, config *model.HarnessConfi
 	return "", fmt.Errorf("no free name for secret %q", name)
 }
 
-// syncConfiguredSecretRoutes adds the image's static/provider policy as an
-// independent restriction on each owned secret (ADR 26-11-04-772),
-// so every request the harness sends it in must fall on one. Only those
-// secrets are written: one a person bound to the config is theirs to describe.
-// It runs in the caller's transaction, wherever the image is re-read, and marks the sandboxes holding
+// syncSignInRoutes narrows each sign-in's secret on the config by its
+// provider's routes as the bundle declares them now, and never widens one
+// (ADR 26-12-15-359 §2); a sign-in whose provider or variable the bundle
+// dropped keeps its routes. Every other secret bound to the config is a
+// person's, a secret a box once saved included, and its policy is never the
+// bundle's to rewrite (ADR 26-12-18-506 §4). It runs in the caller's
+// transaction, wherever the image is re-read, and marks the sandboxes holding
 // a secret whose routes changed for reconcile in it: the routes and their
 // delivery commit together or not at all, so a retry finds them still to do.
-func (s *Service) syncConfiguredSecretRoutes(ctx context.Context, txStore *store.Store, txDB *gorm.DB, config *model.HarnessConfig) error {
-	configured := make(map[string]bool, len(config.ConfiguredSecretIDs))
-	for _, secretID := range config.ConfiguredSecretIDs {
-		configured[strings.TrimSpace(secretID)] = true
-	}
-	// A sign-in is narrowed as a saved login is, by its provider's routes
-	// as the bundle declares them now, and never widened; one whose
-	// provider or variable the bundle dropped keeps its routes (ADR
-	// 26-12-15-359 §2).
+func (s *Service) syncSignInRoutes(ctx context.Context, txStore *store.Store, txDB *gorm.DB, config *model.HarnessConfig) error {
 	signIns, err := txStore.ListSignIns(ctx, config.ProjectID, config.ID)
 	if err != nil {
 		return err
+	}
+	if len(signIns) == 0 {
+		return nil
 	}
 	signedIn := make(map[string]string, len(signIns))
 	for _, signIn := range signIns {
 		signedIn[signIn.ID] = signIn.SignInProvider
 	}
-	if len(configured) == 0 && len(signedIn) == 0 {
-		return nil
-	}
-	declared := declaredRoutesByEnv(config)
 	bindings, err := txStore.ListTargetUseBindings(ctx, config.ProjectID, model.SecretBindingTargetHarnessConfig, config.ID)
 	if err != nil {
 		return err
@@ -134,8 +114,11 @@ func (s *Service) syncConfiguredSecretRoutes(ctx context.Context, txStore *store
 	slices.SortStableFunc(bindings, func(a, b model.SecretBinding) int { return strings.Compare(a.SecretID, b.SecretID) })
 	for _, binding := range bindings {
 		providerID, signIn := signedIn[binding.SecretID]
-		// A manually bound secret is a person's policy, never the bundle's to rewrite.
-		if !configured[binding.SecretID] && !signIn {
+		if !signIn {
+			continue
+		}
+		provider, ok := configProvider(config, providerID)
+		if !ok || provider.EnvName != binding.EnvName || provider.ManualRoutes != "" {
 			continue
 		}
 		// Locked: the routes read are written back with the constraint, and
@@ -148,70 +131,41 @@ func (s *Service) syncConfiguredSecretRoutes(ctx context.Context, txStore *store
 			}
 			return err
 		}
-		routes, found := declared[binding.EnvName]
-		if signIn {
-			routes, found = nil, false
-			if provider, ok := configProvider(config, providerID); ok && provider.EnvName == binding.EnvName && provider.ManualRoutes == "" {
-				for _, route := range provider.CredentialRoutes(secret.Type) {
-					routes = append(routes, model.SecretRoute(route))
-				}
-				found = len(routes) > 0
-			}
-		} else if config.SaveBack != nil {
-			for _, provider := range config.SaveBack.Providers {
-				if _, matches := config.SaveBack.Provider(provider.ID, binding.EnvName); matches {
-					if provider.ManualRoutes != "" || len(provider.CredentialRoutes(secret.Type)) > 0 {
-						routes = nil
-						for _, route := range provider.CredentialRoutes(secret.Type) {
-							routes = append(routes, model.SecretRoute(route))
-						}
-						found = true
-					}
-					break
-				}
-			}
+		var routes []model.SecretRoute
+		for _, route := range provider.CredentialRoutes(secret.Type) {
+			routes = append(routes, model.SecretRoute(route))
 		}
-		if !found {
+		if len(routes) == 0 {
 			continue
 		}
 		prior := *secret
 		changed, err := secret.RestrictRoutes(routes)
 		if err != nil {
-			return fmt.Errorf("routes of configured secret %q: %w", binding.EnvName, err)
+			return fmt.Errorf("routes of sign-in secret %q: %w", binding.EnvName, err)
 		}
 		if !changed {
 			continue
 		}
 		if err := txStore.UpdateSecret(ctx, secret); err != nil {
-			return fmt.Errorf("write routes of configured secret %q: %w", binding.EnvName, err)
+			return fmt.Errorf("write routes of sign-in secret %q: %w", binding.EnvName, err)
 		}
 		if err := s.removeStrandedBindingsTx(ctx, txStore, txDB, &prior, secret, "the routes harness config "+config.ID+" declares"); err != nil {
-			return fmt.Errorf("remove the bindings configured secret %q's routes strand: %w", binding.EnvName, err)
+			return fmt.Errorf("remove the bindings sign-in secret %q's routes strand: %w", binding.EnvName, err)
 		}
 		if s.sandboxes != nil {
 			if err := s.sandboxes.MarkSecretHoldersDirtyTx(ctx, txStore, txDB, config.ProjectID, secret.ID); err != nil {
-				return fmt.Errorf("mark the holders of configured secret %q: %w", binding.EnvName, err)
+				return fmt.Errorf("mark the holders of sign-in secret %q: %w", binding.EnvName, err)
 			}
 		}
 	}
 	return nil
 }
 
-// declaredRoutesByEnv is the routes the config's image declares, by the
-// environment variable each secret is bound to.
-func declaredRoutesByEnv(config *model.HarnessConfig) map[string][]model.SecretRoute {
-	declared := make(map[string][]model.SecretRoute, len(config.Secrets))
-	for _, secret := range config.Secrets {
-		declared[secret.Name] = secret.Routes
-	}
-	return declared
-}
-
 // removeStrandedBindingsTx takes from the standing bindings of secret the
 // routes that the route constraint a harness writer just added to it, from
 // prior's, strands (store.StrandedPlaceBindings, #1105): a body place no
 // list allows any more, which the proxy would refuse on every use while the
-// binding stood reported as granted. A config apply and a login save-back run
+// binding stood reported as granted. A config apply and a sign-in run
 // with nobody to read a refusal, and refusing would fail the apply or lose the
 // login, so the stranded routes go instead: a binding keeps the routes that
 // still work, and one left with no open route is removed, each change

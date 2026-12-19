@@ -1009,13 +1009,20 @@ func TestMigrateLiftsTheLimitOnConfiguredHarnessSecrets(t *testing.T) {
 		}
 	}
 	if err := db.Write.WithContext(ctx).Create(&model.HarnessConfig{
-		ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", Bundle: "img:1", ConfiguredSecretIDs: []string{configured.ID, chosen.ID},
+		ID: "hc-1", ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", Bundle: "img:1",
 	}).Error; err != nil {
 		t.Fatalf("seed harness config: %v", err)
 	}
-
-	if err := db.Write.WithContext(ctx).Migrator().DropColumn(&model.Secret{}, "saved_env_name"); err != nil {
-		t.Fatalf("drop saved_env_name: %v", err)
+	// The secrets save-back made, in the column only the move writes now.
+	if err := db.Write.WithContext(ctx).Exec(`UPDATE harness_configs SET configured_secret_ids = ? WHERE id = 'hc-1'`,
+		`["`+configured.ID+`","`+chosen.ID+`"]`).Error; err != nil {
+		t.Fatalf("seed saved secrets: %v", err)
+	}
+	// A database from before secrets.saved_env_name.
+	if db.Write.Migrator().HasColumn("secrets", "saved_env_name") {
+		if err := db.Write.WithContext(ctx).Migrator().DropColumn("secrets", "saved_env_name"); err != nil {
+			t.Fatalf("drop saved_env_name: %v", err)
+		}
 	}
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate: %v", err)
@@ -1054,63 +1061,6 @@ func TestMigrateLiftsTheLimitOnConfiguredHarnessSecrets(t *testing.T) {
 	}
 	if kept.MaxBindingTTL != 3600 {
 		t.Fatalf("saved login's limit after a restart = %d, want the 3600 a person set", kept.MaxBindingTTL)
-	}
-}
-
-// A login saved before its secret recorded the variable is given it from the
-// binding that stands, so its limit is still found once the binding is gone.
-// A secret a person bound to the config is not a saved login.
-func TestMigrateRecordsTheVariableOfSavedLogins(t *testing.T) {
-	ctx := context.Background()
-	db, err := database.New(database.Config{
-		Driver: gormdb.DriverSQLite,
-		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
-	})
-	if err != nil {
-		t.Fatalf("open database: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			t.Fatalf("close database: %v", err)
-		}
-	})
-	if err := db.Migrate(ctx); err != nil {
-		t.Fatalf("initial migrate: %v", err)
-	}
-	create := func(value any) {
-		t.Helper()
-		if err := db.Write.WithContext(ctx).Create(value).Error; err != nil {
-			t.Fatalf("seed %T: %v", value, err)
-		}
-	}
-	create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"})
-	saved := &model.Secret{ID: "sec_saved", ProjectID: "project-1", Name: "saved", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"a"}`)}
-	byHand := &model.Secret{ID: "sec_byhand", ProjectID: "project-1", Name: "mine", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"b"}`)}
-	// A saved login a person also bound under a variable of their own.
-	twice := &model.Secret{ID: "sec_twice", ProjectID: "project-1", Name: "twice", Type: model.SecretTypeToken, EncryptedValue: []byte(`{"token":"c"}`)}
-	create(saved)
-	create(byHand)
-	create(twice)
-	create(&model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", Bundle: "img:1", ConfiguredSecretIDs: []string{saved.ID, twice.ID}})
-	for env, secretID := range map[string]string{"SAVED_TOKEN": saved.ID, "MINE": byHand.ID, "TWICE_TOKEN": twice.ID, "ALSO_MINE": twice.ID} {
-		create(&model.SecretBinding{ProjectID: "project-1", SecretID: secretID, TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: "hc-1", Use: true, EnvName: env})
-	}
-
-	if err := db.Write.WithContext(ctx).Migrator().DropColumn(&model.Secret{}, "saved_env_name"); err != nil {
-		t.Fatalf("drop saved_env_name: %v", err)
-	}
-	if err := db.Migrate(ctx); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-
-	for id, want := range map[string]string{saved.ID: "SAVED_TOKEN", byHand.ID: "", twice.ID: ""} {
-		var secret model.Secret
-		if err := db.Write.WithContext(ctx).First(&secret, "id = ?", id).Error; err != nil {
-			t.Fatalf("read %s: %v", id, err)
-		}
-		if secret.SavedEnvName != want {
-			t.Fatalf("%s saved variable = %q, want %q", id, secret.SavedEnvName, want)
-		}
 	}
 }
 
@@ -1155,7 +1105,8 @@ func TestMigrateHarnessTemplatesToLiteralSettingsAndCredentialBindings(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Write.Model(&row).UpdateColumns(map[string]any{"configured_files": string(raw), "updated_at": stamp}).Error; err != nil {
+	// The column only the move writes now, as a save-back release wrote it.
+	if err := db.Write.Exec("UPDATE harness_configs SET configured_files = ?, updated_at = ? WHERE id = ?", string(raw), stamp, row.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -1166,11 +1117,11 @@ func TestMigrateHarnessTemplatesToLiteralSettingsAndCredentialBindings(t *testin
 		if err := db.Write.First(&got, "id = ?", row.ID).Error; err != nil {
 			t.Fatal(err)
 		}
-		if len(got.ConfiguredFiles) != 2 || got.ConfiguredFiles[0].Content != "model = \"saved\"\n" {
-			t.Fatalf("settings lost: %#v", got.ConfiguredFiles)
+		if len(got.SavedFiles) != 2 || got.SavedFiles[0].Content != "model = \"saved\"\n" {
+			t.Fatalf("settings lost: %#v", got.SavedFiles)
 		}
 		var auth map[string]any
-		if err := json.Unmarshal([]byte(got.ConfiguredFiles[1].Content), &auth); err != nil {
+		if err := json.Unmarshal([]byte(got.SavedFiles[1].Content), &auth); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(auth["OPENAI_API_KEY"], map[string]any{"$secret": "OPENAI_API_KEY"}) { //nolint:gosec // A binding name, not a credential.
@@ -1809,8 +1760,8 @@ func TestMigrateRespellsDiscoVMImageKinds(t *testing.T) {
 }
 
 // A database from before save-back keeps its config rows and gains an initial
-// CAS revision; accepted capture receipts are a separate additive table.
-func TestHarnessCaptureMigrationPreservesConfig(t *testing.T) {
+// CAS revision.
+func TestHarnessConfigRevisionMigrationPreservesConfig(t *testing.T) {
 	ctx := context.Background()
 	db, err := database.New(database.Config{DSN: ":memory:"})
 	if err != nil {
@@ -1838,9 +1789,6 @@ func TestHarnessCaptureMigrationPreservesConfig(t *testing.T) {
 	}
 	if cfg.Revision != 1 || cfg.Name != "Before" {
 		t.Fatalf("migration changed existing config: revision=%d name=%q", cfg.Revision, cfg.Name)
-	}
-	if !db.Write.Migrator().HasTable(&model.HarnessCaptureReceipt{}) {
-		t.Fatal("missing receipt table")
 	}
 }
 

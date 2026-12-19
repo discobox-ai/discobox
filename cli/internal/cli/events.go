@@ -69,9 +69,8 @@ A line is also printed when what the console would show a band for changes:
 approvals=N is how many requests the discobox filed wait on a person
 (credentials, host trust and the rest, with their kinds after the count when
 they are not all credential requests), rejected=N how many credentials an
-upstream refused are shown on it, and harness-changes that it offers a
-harness change to save. Each is left out when there is none. A script that
-remembers the request IDs, refusals and candidate it has seen (-o json) can
+upstream refused are shown on it. Each is left out when there is none. A
+script that remembers the request IDs and refusals it has seen (-o json) can
 tell a new one from one it was told about before.
 
 A discobox in which the kernel has killed a process for want of memory says
@@ -154,12 +153,12 @@ type sandboxEventData struct {
 	// PoolRestart is the restart of its pool's host that stopped the
 	// discobox, until it runs again (ADR 26-12-02-200 §3).
 	PoolRestart *sandboxEventPoolRestart `json:"poolRestart,omitempty"`
-	// Approvals, Rejections and HarnessChanges are what raises a console
-	// band on the discobox (ADR 26-12-02-358 §1).
-	Approvals      []sandboxEventApproval      `json:"approvals,omitempty"`
-	Rejections     []sandboxEventRejection     `json:"rejections,omitempty"`
-	HarnessChanges *sandboxEventHarnessChanges `json:"harnessChanges,omitempty"`
-	OOMKill        *sandboxEventOOMKill        `json:"oomKill,omitempty"`
+	// Approvals and Rejections are what raises a console band on the
+	// discobox (ADR 26-12-02-358 §1). The harnessChanges an older server
+	// sends is not read (ADR 26-12-18-506 §7).
+	Approvals  []sandboxEventApproval  `json:"approvals,omitempty"`
+	Rejections []sandboxEventRejection `json:"rejections,omitempty"`
+	OOMKill    *sandboxEventOOMKill    `json:"oomKill,omitempty"`
 }
 
 type sandboxEventApproval struct {
@@ -172,11 +171,6 @@ type sandboxEventRejection struct {
 	Host            string     `json:"host"`
 	FirstSeen       *time.Time `json:"firstSeen,omitempty"`
 	HarnessConfigID string     `json:"harnessConfigId,omitempty"`
-}
-
-type sandboxEventHarnessChanges struct {
-	CandidateID string `json:"candidateId"`
-	State       string `json:"state"`
 }
 
 type sandboxEventPoolRestart struct {
@@ -428,9 +422,6 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 	}
 	if len(data.Rejections) > 0 {
 		fields = append(fields, "rejected="+strconv.Itoa(len(data.Rejections)))
-	}
-	if data.HarnessChanges != nil {
-		fields = append(fields, "harness-changes")
 	}
 	_, err := fmt.Fprintln(out, strings.Join(fields, "  "))
 	return err

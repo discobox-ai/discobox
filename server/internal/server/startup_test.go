@@ -100,7 +100,7 @@ func TestStartupWarningsSurviveReadiness(t *testing.T) {
 	}
 }
 
-func TestStartupHarnessChangesReturnsDecodableUnavailable(t *testing.T) {
+func TestStartupLegacyErrorOperationReturnsDecodableUnavailable(t *testing.T) {
 	const phase = "starting services"
 	server := httptest.NewServer(newStartupHandler(phase))
 	defer server.Close()
@@ -108,7 +108,7 @@ func TestStartupHarnessChangesReturnsDecodableUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.GetSandboxHarnessConfigChanges(t.Context(), serverapi.GetSandboxHarnessConfigChangesParams{ProjectId: "default", SandboxId: "box"})
+	response, err := client.GetSandboxExec(t.Context(), serverapi.GetSandboxExecParams{ProjectId: "default", SandboxId: "box", ExecId: "exec"})
 	if err != nil {
 		t.Fatalf("startup 503 must decode as an API error carrying phase %q: %v", phase, err)
 	}
@@ -136,11 +136,11 @@ func TestStartupProblemErrorsDecodeWithGeneratedClient(t *testing.T) {
 	}
 }
 
-func TestStartupSaveChangesUsesProblemJSON(t *testing.T) {
+func TestStartupSandboxBindingUsesProblemJSON(t *testing.T) {
 	h := newStartupHandler("starting services")
-	// Save is a problem-JSON operation beside the legacy capture operations.
+	// A binding is a problem-JSON operation beside the legacy exec operations.
 	for _, prefix := range []string{"", "/api"} {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, prefix+"/projects/default/sandboxes/box/harness-config-changes/save", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, prefix+"/projects/default/sandboxes/box/secret-bindings", nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != http.StatusServiceUnavailable || w.Header().Get("Content-Type") != "application/problem+json" || w.Header().Get("Cache-Control") != "no-store" {

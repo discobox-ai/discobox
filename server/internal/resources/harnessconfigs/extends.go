@@ -121,7 +121,7 @@ func (s *Service) writeSnapshot(ctx context.Context, tx *store.Store, db *gorm.D
 	if err := tx.UpdateHarnessConfig(ctx, cfg); err != nil {
 		return err
 	}
-	if err := s.syncConfiguredSecretRoutes(ctx, tx, db, cfg); err != nil {
+	if err := s.syncSignInRoutes(ctx, tx, db, cfg); err != nil {
 		return err
 	}
 	changed := !slices.Equal(previousHosts, cfg.ImageEgressHosts) || !reflect.DeepEqual(previousUsage, cfg.ImageUsageRoutes)

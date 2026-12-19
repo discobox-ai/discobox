@@ -122,6 +122,15 @@ func (s *Service) rebuildOnUse(ctx context.Context, sb *model.Sandbox, use servi
 		return true, nil
 	case sb.State == model.SandboxStateReady:
 		if !*marked {
+			// A box built before save-back was removed is re-pinned as it
+			// is rebuilt, or refused while it cannot be.
+			if handled, err := s.repinBuiltBeforeForRebuild(ctx, sb); handled {
+				if err != nil {
+					return false, err
+				}
+				*marked = true
+				return true, nil
+			}
 			if s.engine == nil {
 				return false, errors.New("reconcile engine is required")
 			}
@@ -172,7 +181,9 @@ func automaticRepairFailed(sb *model.Sandbox) error {
 //     the second finds a generation it did not judge.
 //   - It re-pins only where the project's sandboxes follow their harness image
 //     on their own. Nobody asked for this repair, so under a `manual` policy
-//     it rebuilds on the pin the sandbox has.
+//     it rebuilds on the pin the sandbox has. A box built before save-back
+//     was removed is re-pinned whatever the policy, since its older agent
+//     cannot start on the config the rebuild delivers (ADR 26-12-18-506 §6).
 //   - It is not driven inline and sends no start. The action that caused it is
 //     waiting for the reconcile, and starts the sandbox itself when it lands.
 func (s *Service) recordAutomaticRepair(ctx context.Context, observed *model.Sandbox, use services.SandboxUse) (bool, error) {
@@ -184,10 +195,17 @@ func (s *Service) recordAutomaticRepair(ctx context.Context, observed *model.San
 	if err != nil {
 		return false, err
 	}
-	if model.SandboxUpgradesAutomatically(project) {
+	if model.SandboxUpgradesAutomatically(project) || observed.BuiltBeforeSaveBackRemoval() {
 		if repin, err = s.currentRepin(ctx, observed); err != nil {
 			return false, err
 		}
+	}
+	if observed.BuiltBeforeSaveBackRemoval() && repin.Agent.Digest == "" {
+		// Rebuilt on its older agent, the box would write its credential
+		// documents as literal files (ADR 26-12-18-506 §6). It stays failed,
+		// and the action is told why; the next use repairs it once the
+		// release's agent resolves.
+		return false, errBuiltBeforeAgentUnresolved
 	}
 	var record *model.AutomaticRepair
 	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {

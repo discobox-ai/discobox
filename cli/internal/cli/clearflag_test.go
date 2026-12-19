@@ -118,17 +118,14 @@ func TestHarnessUpdateRefusesARemovalItCannotMake(t *testing.T) {
 	}
 }
 
-// harnesses get lists each path once with the set it comes from, the one an
-// override hides, and a saved path escaped: a discobox's saved harness change
-// wrote it.
+// harnesses get lists each path once with the set it comes from and the one
+// an override hides, and escapes a path: the upgrade moved files a box wrote
+// into the overrides, paths and all.
 func TestWriteHarnessListsEachFileWithItsSource(t *testing.T) {
 	cfg := updateTestConfig()
 	cfg.FileOverrides = apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
-		{Path: ".claude/settings.json", Content: "mine"},
+		{Path: ".claude.json", Content: "mine"},
 		{Path: ".config/x.txt", Content: "x"},
-	})
-	cfg.ConfiguredFiles = apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
-		{Path: ".claude/settings.json", Content: "configured"},
 		{Path: "evil\x1b]0;pwned\x07", Content: "x"},
 	})
 	cmd := (&App{}).newHarnessUpdateCommand()
@@ -148,9 +145,9 @@ func TestWriteHarnessListsEachFileWithItsSource(t *testing.T) {
 		}
 	}
 	want := []string{
-		".claude/settings.json yours (over saved) no",
+		".claude.json yours (over bundle) no",
 		".config/x.txt yours no",
-		".claude.json bundle yes",
+		".claude/settings.json bundle no",
 	}
 	if strings.Join(rows, "|") != strings.Join(want, "|") {
 		t.Fatalf("file rows = %q, want %q\n%s", rows, want, got)

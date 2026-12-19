@@ -57,13 +57,9 @@ func run() error {
 			if !ok {
 				return fmt.Errorf("%s: marked sandbox agent path %s must start with %s", sourcePath, path, prefix)
 			}
-			// The sandbox also serves its own changes and discard endpoints.
-			// On the control plane those are local, with no agent segment.
-			if suffix != "harness-config-changes" && suffix != "harness-config-changes/discard" {
-				suffix, ok = strings.CutPrefix(suffix, "agent/")
-				if !ok {
-					return fmt.Errorf("%s: forwarded sandbox agent path %s must include /agent/", sourcePath, path)
-				}
+			suffix, ok = strings.CutPrefix(suffix, "agent/")
+			if !ok {
+				return fmt.Errorf("%s: forwarded sandbox agent path %s must include /agent/", sourcePath, path)
 			}
 			outPaths[prefix+suffix] = nextPathItem
 		}

@@ -544,7 +544,6 @@ func testConfig(t *testing.T, publicKey string) Config {
 		ListenAddress:         ":0",
 		WorkingRoot:           "/workspace",
 		RuntimeDir:            runtimeDir,
-		CaptureStateDir:       t.TempDir(),
 		DatabasePath:          filepath.Join(runtimeDir, "harness.db"),
 		Harness: config.Harness{
 			ID:      "codex",
