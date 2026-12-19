@@ -63,6 +63,11 @@ upgrade creates the table (`reconcile.Migrate`) so such a mark always finds it. 
 mark, which the engine claims from the table once it starts; anything running
 beside an engine marks through the engine, so it is woken.
 
+`reconcile.ForgetTypeTx` deletes every mark of a type no server of the cluster
+registers any longer, so its rows are not listed as pending forever. Its
+caller decides when no server still claims the type: the harness configs'
+move does it once no server below `ServerLevelNoSaveBack` is live.
+
 - The `Tx` forms take the caller's transaction so a write and the dirty mark
   it earns commit atomically (transactional outbox): an intent write, or an
   observation whose mark nothing else would re-find if it were lost.
@@ -322,8 +327,7 @@ resource forever.
     ([ADR 26-12-07-180](../../../docs/adr/26-12-07-180-limit-sandbox-delivery-reconcile-slots-per-pool.md)).
     The pool provider also bounds each delivery to an agent to 5 minutes
     ([ADR 26-12-05-248](../../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)).
-  - `harnessConfig` delivers save-back acknowledgments. `sandboxEventPrune`,
-    `secretBindingExpiry` and `secretRejectionExpiry` are a single row each.
+  - `sandboxEventPrune`, `secretBindingExpiry` and `secretRejectionExpiry` are a single row each.
 - **Per-partition**: A registration can give the engine a SQL expression
   deriving the partition key from a dirty row. A nonempty key can use at
   most half the type's local slots, rounded down. The claim query excludes
@@ -357,7 +361,6 @@ resource forever.
 | `sandboxSentinels` | [sandboxes](../resources/sandboxes/DESIGN.md) | none: marked by every change to a secret's routes or value, or to a binding covering the sandbox, and when the sandbox comes up |
 | `sandboxProxyPolicy` | [sandboxes](../resources/sandboxes/DESIGN.md#proxy-policy) | none: marked with every egress level or gateway change and every write after a create |
 | `sandboxPower` | [sandboxes](../resources/sandboxes/DESIGN.md#sleep-idle-and-the-scheduled-start) | none: marked as drift by a status that asks for a power-down, and with intent by every outside power instruction and archive and by its pool's turn to active and ready while its wake is due; the wake is a `RequeueAt` timer on its own dirty row, with `wake_at` as the durable copy, kept under failure backoff until the pool takes the start |
-| `harnessConfig` | [harnessconfigs](../resources/harnessconfigs/DESIGN.md) | none |
 | `sandboxEventPrune` | [sandboxes](../resources/sandboxes/DESIGN.md#state-changes-are-a-stream) | one row (`all`), found when an event that is no sandbox's latest is past retention: nothing marks it, so after a quiet spell the scan is what starts it; armed with `RequeueAt` for the next event due |
 | `secretRejectionExpiry` | [secrets](../resources/secrets/DESIGN.md) | one row (`all`), found when a refusal has gone unseen for 30 minutes unswept; armed with `RequeueAt` for the next refusal due. It clears them because sandbox events carry them, and nothing else reads them with no console open |
 | `secretBindingExpiry` | [secrets](../resources/secrets/DESIGN.md#bindings-authorize) | one row (`all`), found when a binding has lapsed unswept; armed with `RequeueAt` for the next expiry, and marked at each binding's expiry by the store in the transaction that writes it (`MarkAtTx`) |

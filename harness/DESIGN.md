@@ -2,14 +2,15 @@
 
 This package owns the shared harness bundle contract (the manifest labels and
 their layering, volume and env resolution) and the built-in harness bundles:
-their manifests, harness-owned hook definitions, launchers, and save-back
-exporters.
+their manifests, harness-owned hook definitions, launchers, and the
+launch-time credential writers.
 
 A harness has no setup step (ADR 26-11-02-152). Every registered harness runs;
-a box on one with no login saved starts it signed out. The person signs in
-there, and that box's save-back offers the login and settings as a harness
-change to save for every box on the harness config, or signs in from a
-client outside any box ([A sign-in in the launcher](#a-sign-in-in-the-launcher)).
+a box on one with no login starts it signed out. The person signs in from a
+client outside any box ([A sign-in in the launcher](#a-sign-in-in-the-launcher)),
+which every box on the harness config then uses, or with the CLI's own sign-in
+in one box, which stays in that box. Nothing reads a harness's files out of a
+box ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)).
 
 ## Presentation
 
@@ -51,18 +52,13 @@ and absolute HTTPS URLs without user information or a fragment
 (`ValidatePublicURL`). Approving a destination is the client's trust policy,
 never the bundle's.
 
-Until `saveBack` is removed, a bundle declaring both lists declares the same
-providers in each, agreeing on variable, types, accounts and routes, and an
-entry save-back renews by `oauth` has a `signIn` naming the same client ID,
-token URL and encoding (`providersAgreeWithSaveBack`): both name one grant,
-whose renewal is save-back's `oauth` until it is removed and the declaration's
-after, and a mismatched encoding can spend a rotating refresh token. Save-back carries no `signIn`; a
-bundle's older one is not read. `harness.secrets` stays the only source of
-`oneOfGroup` and `delivery`, and a variable in both lists has the same routes
-in each. A layer that declares providers replaces the list, as it does
-save-back.
+`harness.secrets` stays the only source of `oneOfGroup` and `delivery`, and
+a variable in both lists has the same routes in each. A layer that declares
+providers replaces the list. A bundle that still declares `saveBack` is
+refused, with a message naming where its credential fields went
+(ADR 26-12-18-506 §2).
 
-The built-ins declare their save-back providers here. Sign-in is on the
+The built-ins declare their providers here. Sign-in is on the
 entries whose login a client can run: Claude Code's, omp's and pi's
 `anthropic` (`pkce-paste`); Codex's `openai`, omp's `openai-codex` and
 opencode's `openai` (`codex-device-code`, with the account ID and plan read
@@ -77,107 +73,72 @@ moment, and its routes come from the same snapshot. A later bundle never
 changes where the sign-in renews. See
 [harness configs](../server/internal/resources/harnessconfigs/DESIGN.md#sign-ins-from-a-client).
 
-## Saving local configuration
+## Credential documents
 
-The six coding harnesses declare `harness.saveBack` (ADR 26-10-26-573): watched
-home-relative paths, installed export/handoff commands, settings exclusions,
-credential-file schemas, and authoritative provider metadata. Each built-in coding
-harness bundle carries `capture/runtime.cjs`, `capture/settings.cjs`, and the parser
-licenses beside its metadata and normalization module. The generic platform
-ships none of these: export/handoff are arbitrary installed commands, not a Node
-API. These six built-ins use Node through their own feature dependency. Save-back
-is the only way a login or setting reaches a harness config from a box;
-onboarding and workspace trust are each launcher's, never something a save
-carries.
+A harness declares which of its files are credential documents in
+`harness.credentialFiles`, and each one's schema in
+`harness.credentialSettings` (`harnesscred.Declaration`, embedded in `Image`;
+ADR 26-12-18-506 §2). A credential document holds exact JSON objects
+`{"$secret":"ENV_NAME"}`, and the sandbox agent replaces each with the box's
+sentinel, only at a leaf the schema types as a secret kind. The substitution
+uses JSON encoding, with no template language and no access to the rest of
+the sandbox's configuration. Every other file, and literal template-like text
+in one, is literal ([ADR 26-10-30-457](../docs/adr/26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md)).
+The agent's install and its restore loop are in
+[the sandbox agent's design](../sandbox-agent/DESIGN.md#harness-credential-documents).
 
-Export is noninteractive JSON over stdin/stdout. It preserves ordinary settings,
-omits the harness-declared credential/local paths, and converts supported local
-logins to secret values plus safe
-credential documents. Unknown providers, credential commands, unsafe metadata,
-and malformed inputs produce value-free diagnostics and protect local credential
-files. A login a harness's export reads as signed out (Claude Code's cleared
-OAuth tokens) leaves delivery restorable; an unsupported local login stays
-protected. Exporter
-failures emit fixed diagnostic codes, which the agent alone allowlists into its
-log; exception messages and stacks never leave the exporter. Omission never
-revokes a login. `BaselineOnly` reads the delivered,
-rendered baseline, not current disk settings. Current sentinels and privately supplied prior aliases become `keep`
-bindings. An old delivered alias remains a reference while runtime reminting
-converges; its exported document names the binding, so ordinary repair can install
-the current sentinel. A sentinel belonging to another provider is never new
-secret material.
-Sentinels have vendor-compatible shapes, so only exact membership can identify
-them; the server also rejects values matching its assignments.
+Workspace trust and onboarding are each launcher's. A launcher whose CLI keeps
+trust in a file (claude-code, codex-cli) records it in box-local state before
+starting the CLI, taking the credential lock when that state shares a file
+with credentials; the others trust through the image's env or a launch flag,
+or have no trust step (each harness's `DESIGN.md` says which).
 
-Reconsideration is a pure projection of the immutable candidate and the current
-server credential documents: only selected credentials replace entries, while other current
-bindings remain. It never reads a newer local login. A shared credential document
-is rebuilt together with its binding selection; portable file selection cannot
-separately select an auth document.
+The launch-time writers put a delivered credential into the box, and none
+reads one out. They take `~/.config/discobox/harness-capture.lock`, the lock
+the agent holds to install and restore, and read the agent's
+`~/.config/discobox/harness-sentinels.json`: the current `sentinels`, every
+sentinel the box was delivered (`knownSentinels`), and the variables'
+`metadata`. `capture/runtime.cjs` holds the shared ones, run through each
+harness's `<id>-capture` wrapper. The names keep the save-back they began
+in.
 
-Settings preserve unknown preferences, nested objects, arrays, hooks and custom
-provider configuration rather than maintaining a second copy of each vendor's
-preference schema. Each manifest names known credential-bearing paths to exclude
-(including inline API keys and mixed environment/header maps), as well as local
-state such as trust and recent-model history. Exclusion patterns match actual
-object path segments, with `*` for one and `**` for any depth. This is known-shape
-normalization, not a scanner for secrets embedded in arbitrary strings.
-Parents emptied by exclusions are omitted; explicitly empty user objects remain.
-Bookkeeping a CLI writes on its own first run is local and is excluded from
-both current settings and delivered baselines.
-Credential files still use strict schemas and sentinel references; they are never
-ordinary settings. Recognized exclusions do not themselves create diagnostics.
-JSON/JSONC accepts comments and trailing commas where the CLI does. TOML and YAML
-use the pinned `smol-toml` and `yaml` parsers, bundled into `settings.cjs` by
-`go tool task generate:harness-settings`; its source is `settings-source.cjs`.
-The checked-in parser bundle and `settings-LICENSE.txt` ship with each coding
-harness, so export
-requires no package installation. Parse failures retain prior state. Older
-settings allowlist definitions require a harness metadata refresh; they are not
-silently treated as unrestricted documents.
-Portable settings are literal files. Workspace trust is never exported into
-shared settings. A launcher whose CLI keeps trust in a file (claude-code,
-codex-cli) records it in box-local state before starting the CLI, taking the
-capture lock when that state shares a file with credentials; the others trust
-through the image's env or a launch flag, or have no trust step (each
-harness's `DESIGN.md` says which).
-Credential documents use exact JSON objects `{"$secret":"ENV_NAME"}` at registered
-secret leaves. The installer substitutes current sentinels using JSON encoding;
-there is no template language or access to arbitrary sandbox configuration.
-Literal template-like text in preferences remains ordinary text.
-
-Handoff runs only after durable acceptance. A digest of the exact captured entry
-prevents overwriting a newer login; already-applied entries are idempotent. File
-stores replace only acknowledged entries and retain other local accounts.
-What a handoff does beyond that is each harness's (its `DESIGN.md`).
+- **Claude Code's `init`** writes the `primaryApiKey` sentinel into
+  `.claude.json`, and for a bound `CLAUDE_CODE_OAUTH_TOKEN` the credentials
+  file a document would, with its recorded scopes and plan
+  (`claude-code-normalize.cjs`, `credentialsFile`). It replaces only what is
+  absent, an earlier sentinel, or the file it wrote itself.
+- **omp's and opencode's `guard`** say whether the CLI's native store, read
+  through its own `auth export`, holds only what Discobox delivered: every
+  login in it carries a sentinel this box was delivered for a variable of
+  that login's provider (`harness.providers`: `envName`, and its numbered
+  accounts with `multipleAccounts`), or the delivered document's own value
+  for that provider. Only then does the launcher import the delivered
+  document over it, so a login made in the box is kept. A store not created
+  yet holds nothing to lose. A context that does not read, or that names one
+  sentinel under two variables, fails closed.
+- **The sign-in writers** ([A sign-in in the launcher](#a-sign-in-in-the-launcher)).
 
 A harness whose credentials live in a database (opencode, omp) reads and
-writes them through the CLI's native auth export/import commands, never SQL.
-omp's sign-in writer is the one exception: `omp auth import` keeps the
+writes them through the CLI's native auth export and import commands, never
+SQL. omp's sign-in writer is the one exception: `omp auth import` keeps the
 provider's other accounts, and a sign-in must replace them, so the writer
 calls the store API omp itself loads (see [omp](omp/DESIGN.md#a-sign-in-from-a-client)).
-Live database harness processes defer handoff
-until they stop. Both launch import paths take the same
-`~/.config/discobox/harness-capture.lock` as the agent, then check current exports
-before importing: a new or unsupported local login blocks an older delivery.
-The launcher guard also reads the agent's local `harness-sentinels.json` context
-under that lock to recognize older DB aliases after reminting. This user-readable
-context is never consulted by a server-bound capture export, which takes aliases
-only from the private agent input. Malformed guard context fails closed.
-The lock coordinates Discobox operations; it cannot serialize a vendor CLI's
-OAuth refresh against the control plane, the accepted race in the ADR.
+The lock coordinates Discobox's writers; it cannot serialize a vendor CLI's
+own OAuth refresh.
 
-`capture/runtime.test.cjs` tests normalization, sentinel handling, generation
-conflicts and native-command DB handoff. `TestBuiltInCaptureProtocol` also runs
-all six actual exporter commands and validates their output using the server's
-shared protocol validator.
+`capture/settings.cjs` is the pinned `smol-toml` and `yaml` parsers, which
+Codex's trust writer (`codex-cli/trust.cjs`) reads its TOML with, bundled by
+`go tool task generate:harness-settings` from `settings-source.cjs`. It and
+`settings-LICENSE.txt` ship in the codex-cli bundle alone.
+`capture/runtime.test.cjs` and `capture/signin.test.cjs` test the writers, and
+`TestCaptureRuntime` runs them.
 
 ## Image Contract
 
 Built-in harness Dockerfiles use the repository root as their build context,
-including release and remote dev builds, so each can copy the shared capture
-implementation into its own feature. The watcher tracks those assets for all six
-coding harnesses; shell carries no capture implementation.
+including release and remote dev builds, so each can copy the shared launcher
+scripts in `capture/` into its own feature. The watcher tracks those assets for
+all six coding harnesses; shell carries none.
 
 - **A harness is a bundle** ([ADR 26-10-16-423](../docs/adr/26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   §2): a `FROM scratch` image of its features, `/features/<name>/`, applied
@@ -189,16 +150,17 @@ coding harnesses; shell carries no capture implementation.
   image — and the sandbox agent applies its platform and harness bundles at
   every start (§7, `agentlayer`).
 - One bundle contains at most one harness. Its identity, seed files,
-  secret declarations, save-back declaration, env defaults, declarative
+  secret declarations, credential documents, env defaults, declarative
   volumes, supplementary groups (`additionalGroups`), features, the
   destinations it needs to reach (`harness.egressHosts`, joining the harness's
   egress level and never restricting anything themselves, ADR 26-10-01-032 §3),
   the hooks its wiring publishes (`harness.hooks`, below), and any command
   overrides are published in the bundle's OCI labels (`harness.ImageMetadata`) for
   server-side registration. `image.json` is the authoring source a label is
-  compacted from (see `Taskfile.yml`). Save-back bundles also install that same
-  document beside their capture command, which reads its provider
-  definitions, so refresh clients and route policy have one source.
+  compacted from (see `Taskfile.yml`). A bundle with a sign-in writer or a
+  launch-time writer also installs that same document as
+  `<id>-image.json`, whose `harness.providers` they read, so a client's
+  sign-in and the box's writers have one source.
 - **A configure declaration is refused** (ADR 26-11-02-152 §2): a `config`
   key under `harness` — the configure command, its reminder, its callback
   ports — fails to parse (`Image.UnmarshalJSON`), naming the retired key, so a
@@ -369,7 +331,7 @@ coding harnesses; shell carries no capture implementation.
 - Runtime commands are never supplied by the server or pool-agent: the
   harness's feature installs its CLI when a box provisions it, as the next
   point says.
-- Each harness folder owns its `Dockerfile`, `image.json`, launcher, exporter,
+- Each harness folder owns its `Dockerfile`, `image.json`, launcher, writers,
   and other image-specific assets. The folder is the harness's feature
   ([ADR 26-10-16-423](../docs/adr/26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   §4): its `provision.yaml` installs the CLI (`install-cli.sh`) and places
@@ -380,7 +342,7 @@ coding harnesses; shell carries no capture implementation.
   commands linked into `/usr/local/bin` — never `npm install -g`, whose npm
   and prefix are whatever the box's PATH finds, on boxd one user's nvm. The
   `cli` step's `check-cli.sh` (`npm-global check`) puts it back when it
-  left the prefix or was shadowed. Launchers, configure and capture scripts
+  left the prefix or was shadowed. Launchers and their writers
   run `node` by name: the node feature links the chosen one into
   `/usr/local/bin`. See
   [`provision`](../sandbox-agent/provision/DESIGN.md#where-a-feature-installs).
@@ -420,11 +382,12 @@ coding harnesses; shell carries no capture implementation.
     mounts for the disposable paths beneath it.
   - `/var/lib/discobox` is a `data` volume that carries sandbox-agent state.
     The nested `/var/lib/discobox/harness-capture` declaration keeps the
-    existing backing path mounted with mode `0700`, including when the parent
-    is an overlay. It keeps capture recovery checkpoints across boots and
-    excludes them from export. The agent also excludes capture state from
-    ancestor backing trees when exporting older layouts. See
-    [Harness configuration capture](../sandbox-agent/DESIGN.md#harness-configuration-capture).
+    backing path an older agent kept save-back's checkpoints in mounted with
+    mode `0700` and out of an export. An agent of this release empties it
+    when it starts, and boot also excludes that state from ancestor backing
+    trees when exporting older layouts. Dropping the declaration would leave
+    an existing box's backing tree where the agent no longer reaches it. See
+    [Harness credential documents](../sandbox-agent/DESIGN.md#harness-credential-documents).
   - The four `/nix` volumes: `/nix` on `cache` with `scope: shared`, with
     `/nix/var/nix/profiles`, `/nix/var/nix/gcroots` and
     `/nix/var/nix/daemon-socket` carved back onto `data`. The store is
@@ -525,13 +488,12 @@ coding harnesses; shell carries no capture implementation.
   26-11-01-122). See
   [`resources/harnessconfigs/DESIGN.md`](../server/internal/resources/harnessconfigs/DESIGN.md).
 - A harness has no setup command. Every included coding harness starts
-  signed out in a box with nothing saved, and declares `saveBack` so a sign-in
-  there can be saved for the harness config — see
+  signed out in a box on a config with no login. See
   [Credentials](#credentials).
 - Provider-specific implementations live in one folder per harness, each with
   its own `DESIGN.md` (and `REVIEW.md` where it has pitfalls of its own) for
-  what is particular to it — its image, hooks, memory, credentials, launcher
-  and save-back:
+  what is particular to it, such as its image, hooks, memory, credentials and
+  launcher:
   - [`claude-code`](claude-code/DESIGN.md) — Claude Code.
   - [`codex-cli`](codex-cli/DESIGN.md) — OpenAI's Codex CLI.
   - [`opencode`](opencode/DESIGN.md) — opencode 2 (`@opencode/cli`).
@@ -643,7 +605,7 @@ unused (each harness's `DESIGN.md` says which):
 - The path is the CLI's environment, not a launch flag, wherever the CLI
   allows: the harness terminal launches at sandbox start, and the CLI typed
   into any shell afterwards must find the same memory. It lives in a layer
-  a saved harness change does not replace (claude-code: a managed drop-in;
+  a file override does not replace (claude-code: a managed drop-in;
   codex-cli: its system layer and a bind mount).
 
 Pool-agent and sandbox-agent know only the generic source-data mount and never
@@ -651,10 +613,9 @@ a harness memory format.
 
 A harness's *policy* baseline turns its CLI's own approval prompts and inner
 sandbox off, since the sandbox is the isolation boundary. Where it lives
-decides whether a saved harness change can override it, so it is chosen per
+decides whether a file override can replace it, so it is chosen per
 harness: a system layer the user's settings file cannot replace (codex-cli),
-the image's env or a launch flag (opencode, copilot, omp, pi), or a bundle
-default in the user's own settings file that a saved or configured file
+the image's env or a launch flag (opencode, copilot, omp, pi), or a bundle default in the user's own settings file that a file override
 deliberately takes precedence over (claude-code). Each harness's `DESIGN.md`
 says where its baseline is and why.
 
@@ -665,26 +626,23 @@ harness config from the CLI or the console, outside any box, and every box on
 it starts with the CLI signed in (see
 [A sign-in in the launcher](#a-sign-in-in-the-launcher)). A box on a config
 with no login starts its CLI signed out; the person can sign in there with the
-CLI's own sign-in, and the box's save-back exports what the CLI wrote as a
-harness change. Saving it stores each credential as a secret bound to the
-harness config and its settings in the config's overlay, and every later box
-on the config receives them: credentials as sentinels in the document the CLI
-reads, settings as literal files. What each CLI writes, what its export makes
-of it, and how it is delivered is in that harness's `DESIGN.md`.
+CLI's own sign-in, which stays in that box. A config's own files
+(`FileOverrides`) and the secrets bound to it reach every box on it:
+credentials as sentinels in the credential document the CLI reads, settings
+as literal files. What each CLI reads, and how it is delivered, is in that
+harness's `DESIGN.md`.
 
 **A credential never reaches another sandbox.** Delivery is a sentinel the
 proxy swaps for the real value on an outbound request, only while a binding
-covers it. The box that signed in holds the real credential until the save's
-handoff replaces it with the accepted sentinel (ADR 26-10-26-573 §4).
+covers it. A login made in a box with the CLI's own sign-in stays in that box.
 
 **A secret may declare routes** (`Secret.Routes`,
 [ADR 26-10-02-924](../docs/adr/26-10-02-924-a-secret-may-carry-routes-and-every-request-it-is-sent-in-must-fall-on-one.md)):
 where the harness itself sends the credential, the image's alone. Each route
 uses the shared [credential route model](../pkg/secretroute/DESIGN.md).
-A save writes routes onto the secret it creates. Policy changes add
-independent restrictions for owned secrets. A manually bound secret
-keeps its owner-approved routes. Name the harness endpoints and scopes
-it needs for each credential it captures.
+A sign-in's secret takes its routes from the declaration. A manually bound
+secret keeps its owner-approved routes. Name the harness endpoints and scopes
+it needs for each credential it declares.
 
 **A secret may declare a `rejectionScope`** (`harness.RejectionRule`: a host,
 and path prefixes on a segment boundary), naming the requests that answer for
@@ -712,7 +670,7 @@ A sign-in made from a client reaches a box as a sentinel at its variable, like
 any bound secret, and the secret metadata names it: provider, type, claims
 and the variables it displaces (ADR 26-12-15-359 §3). Each launcher writes it
 into the CLI's own credential store before the CLI starts, so the CLI prefers
-it over a login saved from a box, a migrated file or one made in the box.
+it over a login in the config's own files or one made in the box.
 
 ```mermaid
 flowchart LR
@@ -724,22 +682,23 @@ flowchart LR
 ```
 
 - **One engine, a writer per harness.** `harness/capture/signin.cjs` is the
-  engine every bundle installs, beside the capture runtime in
-  `/usr/local/libexec/discobox/harness-capture/`. The capture runtime uses its
-  `safePath`, `atomic` and `withheld`, so both write files and withhold
-  variables one way. It takes a sign-in only for a provider the
+  engine every bundle with a writer installs, in
+  `/usr/local/libexec/discobox/harness-capture/`. The launch-time writers in
+  `runtime.cjs` use its `safePath`, `atomic` and `withheld`, so both write
+  files and withhold variables one way. It takes a sign-in only for a provider the
   bundle declares whose variable matches and whose sentinel the box holds.
   A writer, `<id>-signin.cjs`, says what the entry is in that CLI's format.
   It returns either JSON edits (`edits`: keys to set and keys to remove, per
   file) or, for a CLI whose store is not a file the engine can edit, a
   `store` call of its own. Nothing in the engine knows a provider.
-- **The launcher runs it under the capture lock.** Each `launch.sh` runs the
+- **The launcher runs it under the credential lock.** Each `launch.sh` runs the
   engine with `flock` on `~/.config/discobox/harness-capture.lock` before it
   starts the CLI, and goes on if it fails. A failure prints which file it
   could not write and never an error's detail. The sandbox agent writes the
-  context file while a sign-in applies, and after a sign-out goes on writing
-  it while the file is there, so the sign-out reaches the engine, even in a
-  box with no credential file to install.
+  context file for every harness while there is a sentinel or a sign-in, and
+  after a sign-out goes on writing it while the file is there, so the
+  sign-out reaches the engine, even in a box with no credential file to
+  install.
 - **The engine removes only its own entries.** It records each key it wrote,
   with the value and sentinel, in `~/.config/discobox/<id>-signin.json`,
   before and after it writes. After sign-out it removes a recorded key that
@@ -755,20 +714,19 @@ flowchart LR
 - **A person's files are not edited.** The agent's install leaves out an
   entry of a credential document for a variable the sign-in displaces or has
   no sentinel, and merges what is left into the file there
-  (`harnesscapture.InstallableCredential`, `MergeCredential`). It merges
+  (`harnesscred.InstallableCredential`, `MergeCredential`). It merges
   whenever a sign-in applies, so it never replaces the launcher's entry for a
-  provider the document lacks. Save-back's
-  capture leaves those entries out of what it exports, so a sign-in is never
-  saved back as an in-box login.
+  provider the document lacks. The restore loop writes those entries back
+  only by the same rule.
 
 Each harness's `DESIGN.md` says what its writer writes. Copilot has none: it
 reads its variable.
 
 ## Credential destination policy
 
-Built-in static secrets and captured providers declare destination policy in their
+Built-in static secrets and providers declare destination policy in their
 manifests (ADR 26-11-04-772). Per-type `typeRoutes` overrides common `routes`;
-`manualRoutes` refuses automatic capture of account-specific endpoints, with a
-fixed diagnostic and local-file protection. See [the inventory and evidence](credential-destinations.md).
+`manualRoutes` says why a provider has no fixed destination, such as an
+account-specific endpoint. See [the inventory and evidence](credential-destinations.md).
 The shell harness collects no credentials. Server-side refresh endpoints are separate from
 sandbox access-token spending.

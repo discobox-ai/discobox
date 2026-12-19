@@ -35,7 +35,7 @@ while native socket consumers are fenced at daemon startup. See
 | `procio` | Running a process and owning its descriptors: a PTY of its own, pipes, or a terminal the caller already holds (`Options.Terminal`, the rex launcher's: the program's controlling terminal, borrowed, so hangup and close leave it open), stdin close, signal mapping (each request reported as a `Delivery` of what it became), exit status and the signal that ended it, and which failed starts were the program's own (`NotRunnableError`: not there, or not executable, with the shell's 127 or 126; the working directory's stays a plain error). No sockets, no frames, no attach — which is what makes its traps testable with a real process and nothing else. |
 | [`services`](services) | The sandbox's declared services, from the repository's `.discobox/services` and the image's own directory in the same format, which the sandbox starts at boot and `discobox admin service` and the workspace act on afterwards ([ADR 0070](../docs/adr/0070-services-are-declared-execs-the-sandbox-starts-for-you.md)). Like `terminal` it is a typed layer over `execs` and owns no runtime of its own: a service is an exec created with `Shell`/`ShellCommandLine` (the script, under the run user's login shell), on pipes rather than a PTY, tagged `serviceId`/`serviceName` in exec metadata, and run in the repository root it was declared in. That workdir is named on the request rather than left to the exec default: discovery is rooted at the primary source's own directory (`execs.Manager.SourceRoot`), which the exec default leaves when the create named a directory inside the source to start in (ADR 26-10-15-664 §3), and a service script reads its own repository through relative paths, so which directory those are relative to must be a property of the declaration rather than a coincidence of two derivations agreeing. It keeps no state — declarations are re-read from disk on every listing, and run state is the exec record — so two clients, or a client and the boot flow, cannot disagree about what is running. A declaration may also name the ports it serves, which `ports` reports whatever the scan finds ([ADR 0076](../docs/adr/0076-a-service-may-declare-a-port-discovery-cannot-see.md)); `Declarations` is the seam it is asked through, and it reads the files rather than the exec records, because a port is declared by a file and not by a run.  A declaration is a script with front matter or, for one with nothing to run, a `.yaml` file, which starts never; the file shapes are the root `declared` package's ([ADR 0125](../docs/adr/0125-tools-are-declared-in-files-the-way-services-are.md) §1). It reads two directories in the same format ([ADR 26-09-05-409](../docs/adr/26-09-05-409-an-image-declares-services-in-the-format-a-repository-does.md)): the repository's, and the image's at `/usr/local/share/discobox/services` — the same pairing `.discobox/skills` has with the image's skills directory (ADR 0080), because some services are true of the sandbox whatever repository is worked on in it. A repository declaration wins on a shared id. Four front-matter keys exist for the image's case: `feature:`, the feature an image declaration belongs to, which drops it while provisioning reports that feature off (the desktop's is `desktop`; a repository's is ignored); `protocol:`, reported instead of probing the port and the default transport of the ports that name none — `protocol: udp` makes them UDP, the remedy for a UDP server discovery cannot see ([ADR 0109](../docs/adr/0109-a-bound-udp-port-is-listed-and-forwarded-as-datagrams.md)) — while a port's own `/udp` or `/tcp` suffix sets its transport alone, so `ports: 53, 53/udp` is one service on both; each `Definition` port carries its transport and stated protocol, and the API reports them in `declaredPorts` beside the bare numbers older readers take ([ADR 26-11-24-806](../docs/adr/26-11-24-806-a-declared-port-may-name-its-transport-and-the-services-api-reports-each-ports.md)); `start: never`, which declares ports without declaring anything to run — a socket-activated unit already serves them, and a declaration with nothing to run is not a broken script; and `id:`, a stated lowercase reverse-DNS identity replacing the filename-derived one, so a client can recognize `ai.discobox.desktop` whatever the file is called. That prefix is reserved for image declarations, because a repository wins on a shared id and one claiming the desktop's would take its link with it. |
 | [`monitors`](monitors/DESIGN.md) | The sandbox's event monitors ([ADR 26-10-31-073](../docs/adr/26-10-31-073-a-box-runs-the-monitors-its-agent-enables-and-queues-their-events-until-it-pops-them.md)): declared like services, in the repository's `.discobox/monitors` and the image's `/usr/local/share/discobox/monitors`, or named by path from anywhere — a skill's own ([ADR 26-11-01-375](../docs/adr/26-11-01-375-a-monitor-is-enabled-by-its-path-an-instance-changes-its-options-in-place-and-test-starts-in-the-past.md)) — and run only once an agent enables an instance. The agent's part is the `Reconciler`, a typed layer over `execs` that keeps one pipe exec, tagged with the monitor, the instance's name and its per-enable identity (`monitors/DESIGN.md`), running each enabled instance's runner and removes the exec of one no longer enabled; the runner, the queue and the instance files are the package's own and need no agent. Monitors written in Go run behind a declared script through `monitors/builtin`; `monitors/githubrepo` is the image's `github-repo`, and `monitors/discoboxbox` its `discobox-box`. |
-| `terminal` | Harness-terminal layer built on top of `execs`: image harness resolution, configured-file setup, primary-terminal lifecycle, and revive-in-place. A terminal is an exec created in harness mode, tagged `harnessId`/`primary` in exec metadata, and its exec id is its durable identity across runs (ADR 0038); all runtime mechanics belong to `execs`. Also owns the one thing about an installed file that outlives its install (`secretfiles.go`): a declared credential document resolved with a sentinel must still contain it, because a harness reading an upstream 401 as an expired login clears its own credential file and cannot restore it — the refresh token it holds is a placeholder, since refreshing happens in the control plane. A standing loop resolves and repairs any such file, so the next launch is signed in. See ADR 0059. Owns the skills install (`skills.go`): the trees and created-with skills copied, and the skills sources linked, into `~/.claude/skills` and `~/.agents/skills` on the primary terminal's *first* launch only — the image's own at `/usr/local/share/discobox/skills`, which every sandbox gets whatever it was made from (ADR 0080), then the primary source's `.discobox/skills`, which exist only while that repository is worked on inside a sandbox, beside the `.discobox/services` [`services`](services) reads (ADR 0072). The repository is copied second, so it wins on a name the two share, and the skills the sandbox was created with are written third, from content (ADR 26-10-09-395). It hangs off the first launch rather than the per-terminal installer because the copies belong to the harness once they land, and because it reads the source tree, which only that launch is sequenced behind. An absent image tree installs nothing — that is an older image, not a misconfiguration. The skills sources' skills are linked in last, from their checkouts, so an edit can be pushed back (ADR 26-10-14-294). Every launch — `Create`, the primary's, and `Revive`, which an attach by a terminal's own id reaches — first waits for provisioning's readiness (`AwaitProvision`, the agent's `provision.Tracker`), on the caller's context, so a harness never starts before what it requires, and a failed readiness is the launch's error, naming each failed feature's log. For the launcher's sign-in engine, the installer publishes the secret metadata in the `harness-sentinels.json` context whenever a sign-in applies, and after a sign-out goes on publishing it while that file is there, so the sign-out reaches the launcher, also for a harness with no save-back or nothing to install. It leaves a signed-in or displaced variable's entries out of a credential document and merges the rest into the file there while a sign-in applies, and capture leaves those entries out of what it exports. |
+| `terminal` | Harness-terminal layer built on top of `execs`: image harness resolution, configured-file setup, primary-terminal lifecycle, and revive-in-place. A terminal is an exec created in harness mode, tagged `harnessId`/`primary` in exec metadata, and its exec id is its durable identity across runs (ADR 0038); all runtime mechanics belong to `execs`. Also owns the one thing about an installed file that outlives its install (`secretfiles.go`): an entry of a declared credential document delivered with a sentinel must still hold it, because a harness reading an upstream 401 as an expired login clears its own credential file and cannot restore it. The refresh token it holds is a placeholder, since refreshing happens in the control plane. A standing loop repairs such an entry, so the next launch is signed in. See [Harness credential documents](#harness-credential-documents) and ADR 0059. Owns the skills install (`skills.go`): the trees and created-with skills copied, and the skills sources linked, into `~/.claude/skills` and `~/.agents/skills` on the primary terminal's *first* launch only — the image's own at `/usr/local/share/discobox/skills`, which every sandbox gets whatever it was made from (ADR 0080), then the primary source's `.discobox/skills`, which exist only while that repository is worked on inside a sandbox, beside the `.discobox/services` [`services`](services) reads (ADR 0072). The repository is copied second, so it wins on a name the two share, and the skills the sandbox was created with are written third, from content (ADR 26-10-09-395). It hangs off the first launch rather than the per-terminal installer because the copies belong to the harness once they land, and because it reads the source tree, which only that launch is sequenced behind. An absent image tree installs nothing — that is an older image, not a misconfiguration. The skills sources' skills are linked in last, from their checkouts, so an edit can be pushed back (ADR 26-10-14-294). Every launch — `Create`, the primary's, and `Revive`, which an attach by a terminal's own id reaches — first waits for provisioning's readiness (`AwaitProvision`, the agent's `provision.Tracker`), on the caller's context, so a harness never starts before what it requires, and a failed readiness is the launch's error, naming each failed feature's log. The installer leaves a signed-in or displaced variable's entries out of a credential document and merges the rest into the file there while a sign-in applies. |
 | `shimruntime` | The platform half of an exec attach: Unix socket setup, the HTTP upgrade, the PTY, and the screen emulator behind repaint-on-attach. The stream itself — attachers, ordering, buffering, exit retention — is the root module's `pkg/execstream/host`, which this drives and implements `host.Replayer` for. An attach to a run on rex uses only its frame connection (`FrameConn`) and scrollback default: it drives `pkg/execstream/host` itself ([Attach](#attach)). |
 | `shimproxy` | The agent's client of a shim's Unix socket: status reads on a short dial timeout, JSON calls (`CallJSON`), and bridging an exec attach through to the caller as an HTTP upgrade or a websocket (`AttachHTTPUpgrade`, `AttachWebSocket`). An attach to a run on rex has no shim socket to bridge to: it takes the client's websocket with the same keepalive (`AcceptWebSocket`). A websocket attach whose client asks for the subprotocol `discobox-exec-keepalive` (the CLI and the SSH server do) carries its keepalive as frames in its own stream, `pkg/execstream/keepalive` ([ADR 26-11-24-684](../docs/adr/26-11-24-684-an-exec-attachs-keepalive-is-a-frame-in-its-own-stream.md)): the bridge reads frame headers (`bridgeFrames`), writes the shim's output as frames of at most 64 KiB through one frame writer with the keepalive's frames between them, strips the client's keepalive frames before the shim, and takes the client for gone only when a read of it has waited 40s, plus the grace below, with nothing arriving. Once it has written the shim's exit frame it writes nothing more but keepalive frames and leaves the close to the client, still reading it; a shim stream that ends without an exit frame closes the attach at once. A rex attach that agreed it serves the stream over the same `keepalive.Conn`; the host stream's close of it after the exit leaves the connection open, draining the client (`keepalive.Conn.Close`), and the host stream's `Attach` returns only once its reader's read of the client has failed, so the handler, and the request context the `Conn` lives on, lasts until the client closes, as `bridgeFrames` does by waiting for its input copy. The grace on that 40s is the stops of the reads, summed, as in the fallback, but a pong clears only the stops counted before its ping was written. Every other client gets the websocket keepalive below, and on its attach the bridge stays a byte pipe that never decodes a frame. That fallback runs `pkg/wskeepalive`'s keepalive, the one the CLI's end runs too: it pings its client every 30s, only while the attach is idle (a read waiting on the client, no output write pending), and ends the attach when the connection closes under a ping or a ping fails or goes 10s unanswered with the attach idle the whole time. An unanswered ping is judged only once the read of the client has waited as long as the reads were stopped (input backed up behind a shim that is not reading, or reading slowly), summed since the client last answered a ping and capped at 2 minutes; pings are still sent meanwhile, and an answer starts the count again: a segment TCP dropped while the reads were stopped is sent again only when a timeout backed off through them runs out, and until then nothing arrives and the client, its input write still pending, answers no ping ([ADR 26-12-11-473](../docs/adr/26-12-11-473-a-keepalive-waits-out-the-quiet-a-stall-of-reads-leaves.md)). While an output write is pending it answers no ping either. A client that paused reading (`| less`) backs that write up, and input backed up behind a shim that is not reading stops the agent's reads; either way the exec is held back as a pipe would hold it. A client that dies behind a blocked output write is left to the transport to fail that write (TCP's retransmission timeout, where the agent's peer is the client's end); one that dies while its input is backed up is not found until the command reads its input (and the agent's read has then waited out that grace) or exits, since the agent can neither read a pong nor has a write to the client to fail. An attach whose reading of the client has ended (the client closed the websocket, or a read failed) ends too, since no pong could be read; one whose shim has stopped taking input is left to deliver the shim's last output and exit frame. One window is open on the fallback alone (#1695): a ping or pong is written only while no write is pending, but a full kernel send buffer stalls it with none pending, and the websocket library closes the connection 5s into a stalled ping or pong. |
 | `hooks` | Local Unix-socket collector and publisher protocol for coding-harness lifecycle payloads: one JSON line in, one reply line (`ok` or the error) out, which the publisher reads to its newline and never to EOF (REVIEW.md). Arbitrary run users publish through a dedicated sibling runtime directory (0711) and writable socket (0666), while terminal attach sockets remain private. These events are not an authorization boundary: anything in the sandbox may publish one. They are recorded for `discobox admin audit hooks` to read back and for a terminal wait to match (ADR 0137 §3). The collector records the hook under the name its harness used; the canonical name beside it is the store's to derive, on the way in and in one place (ADR 0146 §4, `harness.CanonicalHookEvent`). |
@@ -64,7 +64,7 @@ while native socket consumers are fenced at daemon startup. See
 | `oomwatch` | The kernel's out-of-memory kills in the sandbox ([ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §2), reported as the status's `oomKills`. The count is the sum of `oom_kill` in `memory.events` over the top-level groups under the box's cgroup root (hierarchical, so every process in the box); the root is the group of the box's init above its `init.scope`, so a box sharing its host's cgroup namespace counts only its own, and a group whose read fails while it is still there keeps its last count, so its next read counts no kill twice (one removed since it was listed is forgotten). The terminal is the exec unit (`execs.IsExecUnit`, under `execs.UnitSlice`) whose own counter rose, each unit's file watched (inotify) because a collected unit takes its counter with it; a unit's rise and the sum's may be read in either order. The process and the limit are the kernel log's `oom-kill:` line, read from `/dev/kmsg` from when the agent starts (an older line may be another boot's, and its clock cannot be compared with the box's); a box with no log (a Windows guest, a container not given `/dev/kmsg`) says so once and names no kill, and any other failure to open or read it is retried, backing off to a minute, for as long as the agent runs. Only facility-0 records, the kernel's own, are read, and in a container a line counts only when it names an exec unit whose own counter rose with it: the log is the pool VM's, and another box's root can write to it or name a group of its own after this box's unit. A machine (`boxcgroup.IsMachine`) reads its own kernel's lines. The limit is the box's for a machine running out of memory, for a container's own limit (`oom_memcg` its root) and for the workload's cap (`oom_memcg` the box's `system.slice`, sized as the cap `workload.Apply` set, [ADR 26-12-12-200](../docs/adr/26-12-12-200-a-box-caps-its-workload-below-its-memory-and-keeps-a-reserve-for-its-sandbox-agent.md) §5), the host's for a container where it runs ran out, and none for any other group's limit inside the box. The record is kept in `/run/discobox/oom-kills.json`: an agent restart keeps it, a new boot of the box starts with none. Its change signal wakes the pool's status wait. darwin has no watcher. |
 | `workload` | The box's memory split ([ADR 26-12-12-200](../docs/adr/26-12-12-200-a-box-caps-its-workload-below-its-memory-and-keeps-a-reserve-for-its-sandbox-agent.md)): `system.slice` is the workload, capped at the agent's start (`Apply`, runtime properties over D-Bus) at the box's memory less a reserve, with no swap; the agent, dbus and journald run in `discobox.slice` outside it, and rex-server in `discobox-terminals.slice` under half the reserve. See [The workload and the agent's reserve](#the-workload-and-the-agents-reserve). |
 | `boxcgroup` | Where the box is in the cgroup tree and what memory it runs in, read one way for `resources`, `oomwatch` and `workload`: `IsMachine`, `BoxCgroupRoot` (the group of the box's init, above its `init.scope`) and `MemTotalBytes`. |
-| `statuswait` | The version behind `GET .../status/wait` (`status:read`): each part of the status that wakes the pool keeps a `Signal` — a per-process epoch and a change count — and `Wait` joins them into one opaque version, answering at once unless the caller names the current one, which is held until any signal moves or 25 s pass. Four parts do: the listening ports (`ports.Watcher.Changes`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md)), the harness configuration capture, which moves its signal only when the published candidate or state does ([ADR 26-11-09-062](../docs/adr/26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md)), and provisioning (`provision.Tracker.Changes`), which moves when the document's state, its readiness or a feature's state does, never a step ([ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6), and with a running step's progress at most once per `provision.ProgressSpacing`, 5 s ([ADR 26-11-24-336](../docs/adr/26-11-24-336-a-provisioning-step-reports-its-progress-and-the-agent-counts-what-the-box-receives.md) §5); and out-of-memory kills (`oomwatch.Watcher.Changes`), which move when a kill is recorded or learns its process ([ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §3). The response field is still `portsVersion`, so a pool and an agent upgraded apart read each other. |
+| `statuswait` | The version behind `GET .../status/wait` (`status:read`): each part of the status that wakes the pool keeps a `Signal` — a per-process epoch and a change count — and `Wait` joins them into one opaque version, answering at once unless the caller names the current one, which is held until any signal moves or 25 s pass. Three parts do: the listening ports (`ports.Watcher.Changes`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md)), provisioning (`provision.Tracker.Changes`), which moves when the document's state, its readiness or a feature's state does, never a step ([ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6), and with a running step's progress at most once per `provision.ProgressSpacing`, 5 s ([ADR 26-11-24-336](../docs/adr/26-11-24-336-a-provisioning-step-reports-its-progress-and-the-agent-counts-what-the-box-receives.md) §5); and out-of-memory kills (`oomwatch.Watcher.Changes`), which move when a kill is recorded or learns its process ([ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §3). The response field is still `portsVersion`, so a pool and an agent upgraded apart read each other. |
 | `store` | Sandbox-local SQLite/GORM audit log, exec records and observed state snapshots, retained resource blobs, harness hook events (what `discobox admin audit hooks` reads), each under the name its harness used and the canonical name for it when Claude Code has one (ADR 0146), filled for rows written before the column by a backfill on open, and exec events, both readable across terminals and execs with a `since` bound and forward order for a follower and an `until` bound for a reader paging back, the primary-terminal launched marker (`AgentState`), and compressed exec/terminal transcript chunks (see ADR 0028). `ExecSignal` is closed by a write that changes an exec's recorded state — an observation that differs from the stored one, an event, a deleted record — and never by an observation that finds the exec as it was, which every listing makes. Such an observation writes nothing either, so `ExecState.ObservedAt` is when the state last changed. The agent is the only process that writes `exec_records` and `exec_states`, so the store keeps both in memory, loaded on first use, and reads of them never scan the tables. `gormdb` sets `journal_size_limit` on every connection, so a checkpoint that resets the WAL also truncates it. |
 | `image.json` | The platform's manifest layer, which the server composes under every harness bundle's own (ADR 26-10-16-423 §2), baked into the platform bundle as the `io.discobox.image.v1.10-platform` label (every build of it takes `IMAGE_LAYER_METADATA`, the watcher's included): the env and PATH (including `DISPLAY` and the session bus's `DBUS_SESSION_BUS_ADDRESS`, which go together — see [`desktop`](desktop/DESIGN.md#one-session-bus)), the data/cache volumes `boot` wires, the `additionalGroups` the sandbox user joins (`brew`, `docker`, `kvm`, and `systemd-journal`, so a Discobox server run inside a sandbox can read its Docker daemon's journal for `pool logs`), and seed harness files. A group grant on a host device such as `/dev/kvm` lands only where the image's GID for that group matches the host's; the sandbox base image pins `kvm` at 992 for that reason (see `REVIEW.md`). |
 | `image.darwin.json` | The platform's manifest layer on the platform bundle's darwin entry ([ADR 26-11-11-963](../docs/adr/26-11-11-963-one-vm-provider-type-every-pool-runs-a-linux-pool-agent-in-a-machine-its-driver-makes.md) §9), passed as `DARWIN_IMAGE_LAYER_METADATA` by every build that includes darwin: a macOS sandbox's env and PATH (Homebrew at `/opt/homebrew`, nix's profiles, the same home-relative tool directories and placeholders as Linux's), and no volumes, groups, desktop or nested Docker, which a macOS sandbox lacks and its manifest declares absent by leaving out ([ADR 0145](../docs/adr/0145-a-sandbox-declares-its-platform-and-a-non-linux-one-is-a-vm-template.md) §§3, 7). It names no account or shell: the macOS sandbox's, which its manifest gains where it is composed. |
@@ -579,8 +579,7 @@ flowchart TB
   dependencies stop it at shutdown, and journald in it, early. The proxy bridges stay in the workload:
   they carry the box's egress, not the agent's answer to its pool.
 - **What the agent starts that runs the box's code goes back in the
-  workload.** A feature's provisioning command and a run-once command
-  (`execs.RunOnce`, the harness capture hook among them) start through
+  workload.** A feature's provisioning command starts through
   `workload.Start`: the agent's own binary (`/proc/self/exe`) takes the
   program's place as its `workload-hold` subcommand, blocked on a pipe;
   `execs.UnitManager.Contain` puts it in a scope of its own under
@@ -591,9 +590,9 @@ flowchart TB
   Nothing the program forks is left in the agent's group, as a rex run's
   launcher is adopted before its program starts. A contain is bounded at 10
   s; one that fails is logged and the program runs in the agent's group. The
-  scope is started by a `SystemdRunner`, over its own connection: an exec
-  manager's for a run-once command, and one of provisioning's own, since a
-  runner's unit watch takes its connection's one subscriber.
+  scope is started by a `SystemdRunner`, over provisioning's own
+  connection, since a runner's unit watch takes its connection's one
+  subscriber.
   `workload.Apply` dials once more at the agent's start, for the limits. A
   monitor needs nothing: its runner is an exec.
 - **No child keeps the agent's -1000.** The agent's own short tool calls
@@ -1279,96 +1278,67 @@ in `.env`. On restart the server converges that manifest onto every Docker
 daemon before reconciling its pool-agent container, so local-VM, cloud, exec,
 and host-Docker providers use the same development images without a registry.
 
-## Harness configuration capture
+## Harness credential documents
 
-`terminal/capture.go` owns the save-back lifecycle (ADR 26-10-26-573). The
-resolved harness supplies a versioned export/handoff protocol and bounded HOME
-watch paths. Filesystem notifications trigger debounced exports, backed by a
-periodic rescan; DB WAL inputs are declared by the harness. The protocol is
-language-independent: each harness supplies its own executables and runtime.
-The core platform neither installs nor invokes Node for capture. Commands run
-through `execs.RunOnce` as the resolved sandbox user with
-bounded private input/output and a 60-second deadline, outside exec history and
-audit. Status reads an atomic snapshot of the last completed observation, so
-a slow native credential export never holds up status polling.
+A harness declares which of its files are credential documents
+(`config.Harness.Declaration`, `harness.credentialFiles` and
+`credentialSettings` in its bundle). Their `{"$secret": NAME}` leaves resolve
+to the box's sentinels, and only at a leaf the document's schema types as a
+secret ([`pkg/harnesscred`](../pkg/harnesscred/DESIGN.md)). Nothing reads a
+harness's files out of a box: save-back and its capture are gone
+([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
+§1). An agent of this release empties the state an older agent kept for
+capture, `/run/discobox/harness-capture` and the `harness-capture` directory
+beside its database, when it starts (`terminal.RemoveCaptureState`). First it
+adds the sentinels the older agent recorded in its checkpoint to the sentinel
+history (`terminal.ImportCaptureSentinels`, §5), so a credential file that
+still holds one is repaired rather than kept as a login made in the box. Boot still
+keeps that directory out of an export, for a box stopped before its agent was
+upgraded.
 
-The initial comparison is the exporter's normalization of **delivered files**,
-not the first local observation. Portable settings exclude project-owned paths.
-Acknowledgment applies only the accepted local patch to this delivered baseline;
-remote write revisions are separate, so remote settings never delivered to this
-box do not become apparent local edits. Reconsideration selects portable files
-only; the harness projects credential documents from the selected immutable
-credentials and current bindings, keeping credentials and delivery atomic.
-Random immutable candidates, observations and export output live in
-`/run/discobox/harness-capture`, in a mode-0700 directory with atomic mode-0600
-writes. `server.Config.CaptureStateDir` can override this directory; router tests
-use a temporary directory per test. They survive agent restart but disappear on sandbox reboot. The durable
-checkpoint beside the agent DB contains delivered/accepted credential documents, revisions,
-sentinel aliases and acknowledgment metadata. Frozen saves retain only their
-candidate identity, changed paths/removals and credential fingerprints; no raw
-candidate values or unaccepted file contents enter the checkpoint. The checkpoint
-commits before the ephemeral snapshot, whose sequence must match on reload.
+```mermaid
+flowchart LR
+  install["FileInstaller.EnsureInstalled<br/>(terminal create, revive)"] --> lock["harness-capture.lock"]
+  restore["RestoreSecretFiles<br/>(every 30 s)"] --> lock
+  launchers["launchers' init, guard,<br/>sign-in writers"] --> lock
+  install --> history["SentinelHistory<br/>(harness-sentinels.json beside the agent DB)"]
+  restore --> history
+  history --> context["~/.config/discobox/harness-sentinels.json"]
+  context --> launchers
+```
 
-After reboot, unsaved changes are exported afresh with new candidate IDs. A
-server-committed save can still finish: its receipt supplies accepted files and
-sentinels, and a fresh local export must match the frozen credential fingerprints
-before handoff. A newer login is preserved as a local conflict. Retryable handoff
-keeps the server receipt pending. Recovery retains at most 128 frozen saves,
-preserving the active receipt; an evicted acknowledgment advances only write
-revisions and leaves all local files and comparison baselines untouched for
-fresh review. Completed handoff and discard purge raw
-snapshots and abandoned staging files. Legacy durable raw state is removed on
-migration; its export exclusions remain for older sandboxes. Bootstrap's config
-identity and manifest digest are authoritative over persisted state.
-
-Filesystem notifications
-on declared files' parent directories trigger capture after one second of quiet.
-Ancestor watches cover directories created or replaced during login; atomic
-file replacements remain visible. A 30-second rescan repairs missing watches
-and covers missed events or filesystems without notifications. Notifications
-only trigger the exporter; normalized comparison decides whether a candidate
-exists. Publishing a new candidate or state moves the capture's status-wait
-signal, so the pool checks the box in at once and the console's save offer is
-not a 15-second poll behind the sign-in (ADR 26-11-09-062); a rescan that finds
-the same candidate does not.
-
-The agent serializes observation, installation, restoration and handoff with the
-launcher's HOME `.config/discobox/harness-capture.lock`. The file is opened with
-`os.Root` confinement before locking, so root never follows a user-controlled
-escaping symlink. Export errors preserve watched inputs; new credentials and
-unsupported/partial logins protect credential files. Existing watched settings
-survive terminal recreation.
-
-Only a durable server acknowledgment permits sentinel handoff. The receipt is
-persisted first and retried after restart. The bundle conditionally updates the
-captured generation, preserving a newer local login; accepted credential documents and
-sentinels remain the restoration baseline even while the runtime secrets feed
-catches up. The acknowledgment bridge remembers the runtime sentinel it
-replaced, yields as soon as delivery catches up or changes again, and records
-bounded nonsecret aliases so a stale delivered sentinel is never offered as a
-new real credential. Refreshing the manifest of the same harness config
-preserves these aliases and invalidates candidates reviewed against the prior
-manifest. Switching harness configs starts a new alias history. Alias
-exhaustion preserves local inputs and fails capture closed. Native launch guards read only the nonsecret, atomically written HOME
-`.config/discobox/harness-sentinels.json` context under the shared lock; export
-and server validation never trust that user-readable file as capture authority.
-No process restart is forced. The accepted OAuth refresh race with
-a process that cached its real token remains possible.
-
-A terminal supersession receipt purges the accepted private material without
-writing local files or adopting remote state. Nonsecret generation fingerprints
-suppress that stale login until a fresh login is observed, including across
-restart; newer distinct pending logins survive. Changed manifest definitions
-refuse reconsideration before invoking the installed exporter and require current
-bundle delivery and recapture. Delivery of a different or unsupported harness
-invalidates its predecessor's reserved spool.
-
-The public changes endpoint exposes portable file changes and credential
-metadata; agent status reports only candidate ID/state. Real credential values
-travel only through the private capture route under explicit control-plane
-`harness-config:capture` authority. Ack, reconsider and discard require explicit
-`harness-config:write`; neither scope is implied by `*` or accepted from a pool
-signer. Error output never includes exporter stderr or parse fragments.
+- **The lock.** The install, the restore loop and the launchers' credential
+  writers take `~/.config/discobox/harness-capture.lock`
+  (`terminal/credentiallock.go`). It keeps its name because every bundle's
+  launcher, an older one too, takes it there. The agent opens it through
+  `os.Root`, so root never follows a symlink out of the home, and tries it
+  without waiting: a restore tries again at its next tick.
+- **The sentinel history** (`terminal/sentinels.go`, `SentinelHistory`). The
+  agent records each sentinel it delivers, 32 per variable with the oldest
+  dropped first, for at most 128 variables. It keeps them in
+  `harness-sentinels.json` beside its database, mode 0600. That is the agent's
+  own state, which the run user cannot write, so no value the user adds makes
+  the loop overwrite a login. The file outlives the agent and the box's
+  restarts, since a home keeps an earlier sentinel across both, and it travels
+  in an export with the home whose files hold those sentinels. A sentinel the
+  history lost reads as a login, so the bounds fail toward keeping a file.
+- **The launchers' context.** At every install and restore tick, for every
+  harness, one with no credential document too, the agent publishes
+  `~/.config/discobox/harness-sentinels.json`: the current `sentinels`, every
+  one delivered (`knownSentinels`), and the variables' `metadata`, which names
+  sign-ins. It writes while there is something to say, and while the file is
+  there, so a sign-out reaches the launcher. None of it is a credential.
+- **The restore loop** (`terminal/secretfiles.go`, ADR 26-12-18-506 §5). It
+  considers only an entry whose delivered form carries a sentinel, by the
+  entry rule of `harnesscred.CredentialEntries`. A document delivered with
+  none, like Copilot's `.copilot/config.json`, is never restored, nor is a
+  createOnly file. When any secret leaf of the file on disk holds a value that
+  is neither empty nor a sentinel this box was delivered for its variable,
+  the loop leaves the whole file alone, as a login made in the box. Otherwise
+  it writes back, in place, each considered entry whose secret leaves do not
+  all hold the current sentinel, and keeps the rest of the file. A missing
+  file is every entry absent. An entry a sign-in holds or displaces is not
+  delivered, so not considered (ADR 26-12-15-359 §3).
 
 ## Runtime Rules
 
@@ -1944,7 +1914,7 @@ file-delivered one's variable is the path of its file, an ordinary variable.
 An env-delivered one's is never in the map: `Create` and `Relaunch` name it,
 with its file, in `StartRequest.RawEnv` (unless the request sets the variable
 itself), and the exec shim reads the value into the command's environment as
-it starts it (`rawEnvList`); `RunOnce` does the same for its command. So no
+it starts it (`rawEnvList`). So no
 exec record (the runtime file, the durable record, the API and the inventory
 posted to the control plane), no shim argument and no unit property ever
 carries the value, and a running process keeps the value it started with

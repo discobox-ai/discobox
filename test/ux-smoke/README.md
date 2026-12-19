@@ -1,8 +1,8 @@
 # Docker UX smoke
 
 `nix develop -c go tool task ci:ux-smoke` is the required Linux CI lane for
-send → send-key → wait → capture (and timeout exit 124), reviewed harness
-candidate save and default reset, and sandbox-requested adoption with person
+send → send-key → wait → capture (and timeout exit 124), harness reset, and
+sandbox-requested adoption with person
 approval/denial and release. Missing prerequisites and failed cases fail the
 job; there are no opt-in gates or skipped cases. It needs a Docker daemon.
 
@@ -26,10 +26,11 @@ the containerd image store, or a run-owned fallback builder on classic Docker.
 The selected builder is bootstrapped before concurrent builds connect, so a
 new fallback container must have a ready BuildKit socket first. On failure its
 container state and daemon logs are retained before the builder is removed.
-The synthetic shell harness exports a
-JSON settings file and a fake token scoped to `ux-smoke.invalid`; it has no
-login or external credential requirement. Save and reset assert creation and
-removal of the synthetic shared binding as well as settings.
+The synthetic shell harness ships a
+JSON settings file and declares an optional token; it has no login or
+external credential requirement. A plain reset keeps a file override, which a
+new box receives beside the bundle's settings file, and
+`reset --include-overrides` removes it.
 
 Bootstrap runs at most three builds concurrently, with both host binaries built
 in one Go invocation. It keeps the existing Go/BuildKit caches and performs a
@@ -59,6 +60,5 @@ is best effort: failures are printed and retained in
 `diagnostic-errors.log`, and collection continues for the other containers.
 Teardown errors fail an otherwise successful run and remain in
 `cleanup-errors.log`; they do not replace an existing smoke failure. CI retains
-command/server/pool logs, candidate
-previews and screen captures on failure for seven days; build archives and
+command/server/pool logs and screen captures on failure for seven days; build archives and
 binaries are removed rather than uploaded.

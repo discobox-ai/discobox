@@ -2,7 +2,7 @@
 
 The `claude-code` bundle: Claude Code on the shared harness contract. What every
 harness shares (the bundle contract, managed layers, canonical hook names,
-source-scoped memory, save-back) is in [`harness/DESIGN.md`](../DESIGN.md);
+source-scoped memory, credential documents) is in [`harness/DESIGN.md`](../DESIGN.md);
 this is what is particular to Claude Code.
 
 ## Image
@@ -54,8 +54,8 @@ so the launcher records it as the managed drop-in
 `claude`. That makes it the sandbox's environment rather than a launch flag:
 the harness terminal launches at sandbox start, and a `claude` typed into
 any shell afterwards finds the same memory. The policy layer also keeps it
-out of `.claude/settings.json`, which a saved harness change replaces with
-the user's own settings, and outranks anything that file says.
+out of `.claude/settings.json`, which is the user's own file, and outranks
+anything that file says.
 
 Claude Code's temp tree — session scratchpads among it — is environmental
 too: the image's env sets `CLAUDE_CODE_TMPDIR=/var/lib/claude-code` and
@@ -65,25 +65,27 @@ beneath it and refuses a directory another uid owns.
 
 ## Credentials
 
-`/login` inside a box writes one of two credentials, both read by the export:
+The harness declares two credential documents in `harness.credentialFiles`
+and `harness.credentialSettings`:
 
-- `~/.claude/.credentials.json` — a subscription login's rotating OAuth blob
-  (access token + **refresh token** + expiry), saved as an `oauth` secret
-  (`CLAUDE_CODE_OAUTH_TOKEN`) with the fixed Anthropic `tokenUrl`/`clientId`
-  from the provider definition, so the control plane refreshes the access
-  token as it expires (see `resources/harnessconfigs/DESIGN.md` → OAuth
-  secrets). Only `/login` yields a refresh token; `claude setup-token` does
-  not. The blob's `scopes` and `subscriptionType` travel with it. They are not
-  credentials — they say what the login may do — and Claude Code gates Remote
+- `~/.claude/.credentials.json` holds a subscription login's OAuth blob. Its
+  `claudeAiOauth.accessToken` is the secret leaf, bound to
+  `CLAUDE_CODE_OAUTH_TOKEN`, an `oauth` secret with the fixed Anthropic
+  `tokenUrl` and `clientId` from the provider definition, so the control
+  plane refreshes the access token as it expires (see
+  `resources/harnessconfigs/DESIGN.md`, OAuth secrets). The refresh token is
+  a placeholder. The blob's `scopes` and `subscriptionType` are not
+  credentials. They say what the login may do, and Claude Code gates Remote
   Control on finding `user:profile` recorded beside the token, so they are
   kept rather than assumed.
-- `primaryApiKey` in `~/.claude.json` — an Anthropic Console account's
-  long-lived managed key, saved as a plain `token` secret
-  (`ANTHROPIC_API_KEY`). A later sandbox gets its sentinel back **in the same
-  field**, through a credential document whose `primaryApiKey` is an explicit
-  secret reference. Startup also initializes this field from the current
-  sentinel context when absent or carrying a known old alias; it preserves a
-  newer local login.
+- `primaryApiKey` in `~/.claude.json` holds an Anthropic Console account's
+  long-lived managed key, a plain `token` secret (`ANTHROPIC_API_KEY`).
+  Startup also initializes this field from the current sentinel context when
+  it is absent or carries a known old alias. A newer local login is kept.
+
+A `/login` inside a box writes one of these files with a real credential. It
+stays in that box: nothing reads it out, and the agent's install and restore
+loop leave a file holding it alone.
 
 Neither credential is exported as an environment variable. Both are declared
 `delivery: file` (`harness.SecretDeliveryFile`), so the sentinel is minted and
@@ -120,17 +122,17 @@ it was granted (`user:inference` when none were recorded) and its plan as
 `subscriptionType`. The proxy renews the real token, so the CLI never
 refreshes. It removes `primaryApiKey` from `~/.claude.json`, which Claude Code
 would prefer. A key sign-in sets `primaryApiKey` and removes `claudeAiOauth`.
-The capture's `init` writes no `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`
+The launcher's `init` writes no `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`
 entry for a variable a sign-in holds or displaces.
 
-## Launcher and save-back
+## Launcher
 
 - The launcher runs `claude-code-capture init`. It merges onboarding, the
   auto-mode nudge marker, and trust for the actual current directory into
   `.claude.json`, preserving other projects, preferences and newer local
   credentials. Malformed state is left intact and startup fails. The
-  initializer takes the capture lock while merging, serializing with
-  credential handoff; trust is never exported into shared settings.
+  initializer takes the credential lock (`harness-capture.lock`) while
+  merging, so it never interleaves with the agent's install or restore.
 - A `CLAUDE_CODE_OAUTH_TOKEN` bound with no credential document (a
   `claude setup-token` token, or any token bound by hand) logs in from the
   same sentinel context
@@ -144,9 +146,8 @@ entry for a variable a sign-in holds or displaces.
   file `init` last wrote (its digest in
   `.config/discobox/claude-code-credentials.sha256`), so metadata that
   arrives after the first launch reaches the next one. A delivered document
-  or a newer local login is kept. Capture sees the file as `keep`, never as a
-  new login. It is not a delivered document, so the agent's restore loop
-  does not repair it after a 401.
+  or a newer local login is kept. It is not a delivered document, so the
+  agent's restore loop does not repair it after a 401.
 - **A resume continues only a conversation there is.** `claude --continue`
   with none for its directory exits 1, leaving the login shell, and a primary
   relaunched before anyone sent a message has none. So the launcher continues
@@ -162,12 +163,10 @@ entry for a variable a sign-in holds or displaces.
   Claude Code's `@path` mentions would attach the file instead, but whether
   one that size reaches the first message whole is unchecked, so they are not
   used.
-- `.claude/settings.json` is exported as the user left it, and remains
-  literal. The bundle defaults to bypass-permission mode and disables
-  claude.ai connectors with `disableClaudeAiConnectors: true`. A saved or
-  explicitly configured settings file takes precedence over the bundle default.
+- `.claude/settings.json` is literal. The bundle defaults to
+  bypass-permission mode and disables claude.ai connectors with
+  `disableClaudeAiConnectors: true`. A configured settings file takes
+  precedence over the bundle default.
   The OAuth route to `mcp-proxy.anthropic.com` remains available when connectors
   are enabled. `~/.claude.json` carries the credential and per-workspace trust
   map and stays local to the box.
-- Cleared OAuth tokens in an export represent sign-out and leave delivery
-  restorable; a remaining refresh token stays protected.

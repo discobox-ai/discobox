@@ -16,9 +16,9 @@ what is particular to Codex.
 
 The codex feature lays `/etc/codex/config.toml` (`system-config.toml`), Codex's
 system layer, and keeps there what Discobox decides for every box rather than
-in the user's `.codex/config.toml`, which is the user's: save-back exports
-whatever the user left in it, and a baseline living there would be replaced
-by the first saved change.
+in the user's `.codex/config.toml`. That file is the user's, and a
+configured file replaces it whole, so a baseline living there would be lost
+to the first configured file.
 
 - **The policy baseline** is `approval_policy = "never"` and
   `sandbox_mode = "danger-full-access"` — the sandbox is the isolation
@@ -70,7 +70,7 @@ machine.
 `harness.providers` declares both providers. `openai` carries the `signIn`
 a client outside a box runs (ADR 26-12-15-359 §1): `codex-device-code`, with
 the `accountId` and `subscriptionType` claims read from the id_token's
-`https://api.openai.com/auth` object, as the normalizer reads them.
+`https://api.openai.com/auth` object.
 
 - **Both credentials are delivered as a file, never an environment variable**
   (`delivery: file`). Codex leaves no choice: the interactive TUI reads no
@@ -78,10 +78,11 @@ the `accountId` and `subscriptionType` claims read from the id_token's
   ChatGPT token has no variable to be read from. `~/.codex/auth.json` is the
   one delivery both halves of the harness agree on, so it is delivered as a
   credential document with the sentinel in the credential's place.
-- An **API key** sign-in leaves `{"OPENAI_API_KEY": "sk-…"}`, saved as a plain
-  `token` secret (`OPENAI_API_KEY`).
-- A **ChatGPT** sign-in leaves `tokens.{id_token, access_token, refresh_token,
-  account_id}`, saved as an `oauth` secret (`CODEX_OAUTH_TOKEN`) with OpenAI's
+- An **API key** credential is a plain `token` secret (`OPENAI_API_KEY`),
+  delivered as `{"OPENAI_API_KEY": <sentinel>}`.
+- A **ChatGPT** credential fills `tokens.{id_token, access_token,
+  refresh_token, account_id}`. It is an `oauth` secret (`CODEX_OAUTH_TOKEN`)
+  with OpenAI's
   fixed token endpoint and client id and the access token's own `exp`, so the
   control plane refreshes it as it expires. Two details of the delivered file
   follow from the credential living in the control plane:
@@ -98,27 +99,24 @@ the `accountId` and `subscriptionType` claims read from the id_token's
     `subscriptionType`, the same non-secret "what this grant is" metadata
     claude-code records scopes as.
 - There is no baseline auth.json: an empty one reads as signed in.
-- Literal user preferences in `~/.codex/config.toml` are exported, excluding
-  parsed `[projects]` tables. Codex's first-run bookkeeping, its
-  model-availability tooltip state and its `tui.screen_reader_detection_done`
-  flag, is local and is excluded from both current settings and delivered
-  baselines.
+- A login made with `codex login` inside a box stays in that box. Nothing
+  reads `auth.json` out, and the agent's install and restore loop leave a
+  file holding it alone.
 - **Workspace trust.** Before every start the launcher records its actual cwd
   in `/etc/codex/config.toml`, under a system-layer lock. The system file
   combines the image's defaults with an inline TOML `projects` map, retaining
   previously trusted folders. Restarts, source-less boxes and alternate
   working directories use the same path. Later direct `codex` starts in those
   folders see the same trust, without launch flags or edits to portable user
-  preferences. Trusting `/` does not trust child repositories. Trust is never
-  exported into shared settings.
+  preferences. Trusting `/` does not trust child repositories.
   The pinned-binary PTY test (`task test:codex-trust`) runs the old override
   as an untrusted control, then launch, restart and direct starts. It removes
   explicit approval/sandbox defaults from its fixture because those can hide
   a broken trust entry. Its Codex version is pinned in
   `test/codex-trust/version`; a vendor upgrade updates that contract test.
 - Existing stored trust suffixes and credential references are converted in
-  place by the server migration. Old sandbox bootstraps and capture checkpoints
-  use the same bounded conversion on read. Nothing evaluates a template or
+  place by the server migration. Old sandbox bootstraps use the same bounded
+  conversion on read. Nothing evaluates a template or
   discards user preferences: on read, an unknown executable template fails
   explicitly; in the server migration, it is kept as literal text and logged
   (ADR 26-12-08-708).

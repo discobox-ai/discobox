@@ -1540,7 +1540,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/reconcile` | Level-triggered reconcile engine: dirty set, lease-based claiming, failure backoff, periodic scan. |
 | `internal/cluster` | This server among those sharing the database: its member lease, the leases of duties only one server may do, and the startup lock. |
 | `internal/resources/jobs` | Jobs API: a read and force view over the reconcile engine's dirty set. |
-| `internal/resources/harnessconfigs` | Harness config definition, project-scoped harness config API behavior, built-in seeding, saving a discobox's harness changes, and the reconciler that delivers their acknowledgments. |
+| `internal/resources/harnessconfigs` | Harness config definition, project-scoped harness config API behavior, built-in seeding, sign-in and reset, and the move of what harness save-back saved into each config's own files ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)). |
 | `internal/resources/projects` | Project create, update, delete, set-default, and copying configuration into a new project. |
 | `internal/resources/sandboxes` | Sandbox API service behavior, intent writes, the sandbox reconciler, agent observation ingest, and sandbox provider catalog helpers. |
 | `internal/resources/pools` | Pool resource API, the pool-agent surface (status, observation and resource reports), the pool and pool-image reconcilers, and the trusted control plane provider drivers call. |
