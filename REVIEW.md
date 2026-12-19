@@ -591,6 +591,12 @@ Global review expectations:
   indexes, so retrying the download alone repeats a failure a stale mirror's
   indexes caused, three times over (#2269). After a download timeout it
   keeps them, so a slow mirror is never traded for a stale one.
+- What `apt-get-retry` remembers between its calls (the mirrors attempts
+  failed on, #2635) lives in `/dev/shm`, the tmpfs BuildKit gives each `RUN`
+  its own of, and nowhere else: on the root filesystem it would land in the
+  image layer and reach later builds through the layer cache. Nothing in a
+  box may call `apt-get-retry`, since a box's `/dev/shm` lasts as long as
+  the box and the record would never expire.
 - `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
   the holder's record past it (`recordOffset`). Every earlier holder locks
   byte 0, so another range stops excluding them, and a Windows range lock

@@ -747,9 +747,22 @@ change of its own, made after that release's first point release.
   file its timeouts and retries before apt moves on, and a mirror mid-sync
   serves an index that does not match the `InRelease` another host served.
   So each attempt reads only the mirrors that serve the release's `InRelease`
-  within five seconds (all of them, should none), and turns them one place
-  per earlier attempt, so a retry reads `InRelease` and its indexes from
-  another host. Each `apt-get` an attempt runs is bounded at 150 seconds (and
+  within five seconds (all of them, should none), and puts last the mirrors
+  an earlier attempt failed on, the longest ago first, so a retry reads
+  `InRelease` and its indexes from another host. That record outlives one
+  `apt-get-retry` call: it is kept in `/dev/shm`, which BuildKit gives each
+  `RUN` its own of, so the install after an update in the same `RUN` starts
+  on the mirror the update's indexes came from. The record ends with the
+  `RUN` and never reaches the image, so each later `RUN` probes again from
+  the list's own order, and a mirror that passes the probe and then stalls
+  can cost each later update one more bounded attempt. A record on the
+  image's file system would sit in its layers, and a cached layer would hand
+  a later build a week-old verdict on a mirror; one in a BuildKit cache mount
+  would need every apt `RUN` of every image on the pin to mount it, and
+  `check:ubuntu` taught to require it. Without it, an install went back
+  to a mirror that had stalled its update for 150 seconds and passed the
+  five-second probe, and fetched its packages there at 20 seconds each
+  (#2635). Each `apt-get` an attempt runs is bounded at 150 seconds (and
   killed 10 seconds after), up to three attempts, 10 then 20 seconds apart.
   An update runs with `--error-on=any`, since a plain one exits 0 having
   fetched no index at all. An install retries only its `--download-only`
