@@ -205,12 +205,12 @@ func (s *Service) recordAutomaticRepair(ctx context.Context, observed *model.San
 			return false, err
 		}
 	}
-	if observed.BuiltBeforeSaveBackRemoval() && repin.Agent.Digest == "" {
-		// Rebuilt on its older agent, the box would write its credential
-		// documents as literal files (ADR 26-12-18-506 §6). It stays failed,
-		// and the action is told why; the next use repairs it once the
-		// release's agent resolves.
-		return false, errBuiltBeforeAgentUnresolved
+	// Rebuilt on its older agent, a box built before save-back was removed
+	// would write its credential documents as literal files (ADR
+	// 26-12-18-506 §6). It stays failed, and the action is told why; the
+	// next use repairs it once the release's agent resolves.
+	if err := refuseOlderAgentRebuild(observed, repin); err != nil {
+		return false, err
 	}
 	var record *model.AutomaticRepair
 	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
