@@ -15,12 +15,11 @@ import (
 )
 
 // The pool waits on every running sandbox's status wait, so a port a program
-// binds, or a harness sign-in to save, reaches the control plane at once rather
-// than at the next 15-second check-in (ADR 26-11-03-815 §3, ADR 26-11-09-062).
-// The sandbox agent may not call out (ADR 0030), so the pool holds a request
-// open instead: the agent answers it the moment its ports or its harness
-// configuration capture change, or with nothing new once its own hold is up,
-// and the waiter asks again. The version is opaque here: the pool never learns
+// binds reaches the control plane at once rather than at the next 15-second
+// check-in (ADR 26-11-03-815 §3). The sandbox agent may not call out (ADR
+// 0030), so the pool holds a request open instead: the agent answers it the
+// moment its ports change, or with nothing new once its own hold is up, and
+// the waiter asks again. The version is opaque here: the pool never learns
 // which of them moved it.
 //
 // A waiter only learns that something changed. The standing loop is what polls
@@ -167,8 +166,8 @@ func (p *sandboxAgentStatusPoller) stopWaiterLocked(sandboxID string) {
 // is a newer one.
 //
 // The first answer wakes the loop too. The waiter may have started with the
-// sandbox, before its agent was up, and a port bound or a sign-in captured
-// while it was getting there would otherwise wait for the tick; one extra check-in per waiter is the
+// sandbox, before its agent was up, and a port bound while it was getting
+// there would otherwise wait for the tick; one extra check-in per waiter is the
 // price.
 func (p *sandboxAgentStatusPoller) waitForChanges(ctx context.Context, sandboxID string) {
 	var version string

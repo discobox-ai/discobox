@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -449,5 +451,47 @@ func TestStateReportRecordsWhatABoxStartedFrom(t *testing.T) {
 	}
 	if got := loadSandbox(ctx, t, st, "sandbox-2").StartedFrom; got != nil {
 		t.Errorf("sandbox-2, never reported on, started from %s", got)
+	}
+}
+
+// A box built before save-back was removed whose runtime is reported gone is
+// marked for its reconcile as any other box is, whether it is meant to exist
+// or is being deleted: the report changes no pin, and ensure is what keeps
+// its rebuild off its older agent (ADR 26-12-18-506 §6).
+func TestAMissingRuntimeOfABoxBuiltBeforeSaveBackRemovalIsReconciled(t *testing.T) {
+	for _, desired := range []string{model.DesiredStatePresent, model.DesiredStateDeleted} {
+		t.Run(desired, func(t *testing.T) {
+			ctx, service, st := stateReportFixture(t)
+			box := loadSandbox(ctx, t, st, "sandbox-2")
+			box.DesiredState = desired
+			box.AgentBundle, box.AgentBundleDigest = agentRef, agentOld
+			if err := st.UpdateSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			// Stopped before its container went, so the sync reports it
+			// missing rather than stopping. Only reports write the runtime
+			// state, so SQL does here.
+			if err := st.Transaction(ctx, func(_ *store.Store, db *gorm.DB) error {
+				return db.Exec("UPDATE sandboxes SET runtime_state = ? WHERE id = ?", model.SandboxRuntimeStateStopped, "sandbox-2").Error
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.ReportSandboxStates(ctx, store.SandboxStateReportBatch{
+				PoolID: "pool-1", BootID: "boot-1", Sequence: 1, ReportedAt: time.Now().UTC(), Complete: true,
+				Reports: []store.SandboxStateReport{{SandboxID: "sandbox-1", State: model.SandboxRuntimeStateRunning}},
+			}); err != nil {
+				t.Fatalf("report states: %v", err)
+			}
+			dirty, err := service.engine.ListDirty(ctx, SandboxResourceType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(dirty) != 1 || dirty[0].ResourceID != SandboxDirtyID("project-1", "sandbox-2") {
+				t.Fatalf("sandbox reconciles = %v, want sandbox-2's", dirty)
+			}
+			if got := loadSandbox(ctx, t, st, "sandbox-2").AgentBundleDigest; got != agentOld {
+				t.Fatalf("agent = %q, want it left to the reconcile", got)
+			}
+		})
 	}
 }

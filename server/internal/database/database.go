@@ -13,7 +13,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
@@ -182,10 +182,10 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := moveSandboxSkillsToTable(write); err != nil {
 		return err
 	}
-	// Before AutoMigrate: the column is added here, with saved logins' old
-	// default limit lifted in one transaction, since nothing tells a database
-	// from before the column from one since once it exists.
-	if err := addSavedSecretEnvName(write); err != nil {
+	// Before AutoMigrate, on the one upgrade from a release before
+	// secrets.saved_env_name: that column's release lifted saved logins' old
+	// default limit as it added it.
+	if err := liftSavedSecretGrantLimitsBeforeSavedEnvName(write); err != nil {
 		return err
 	}
 	backfillPoolKinds := addsColumn(write, &model.Pool{}, "image_kind")
@@ -299,11 +299,6 @@ func (db *DB) Migrate(ctx context.Context) error {
 		return err
 	}
 	if err := retireSecretGrants(write); err != nil {
-		return err
-	}
-	// After retireSecretGrants, which makes bindings out of the grants a
-	// release from before them saved a login with.
-	if err := backfillSavedSecretEnvNames(write); err != nil {
 		return err
 	}
 	// After retireCredentialJudge, which finds a judge by the harness mode
@@ -446,22 +441,36 @@ func addSandboxAgentStatusEarlierRun(db *gorm.DB) error {
 	})
 }
 
-// addSavedSecretEnvName adds secrets.saved_env_name and, once, lifts the old
-// default limit off the saved logins (liftConfiguredSecretGrantLimits): a save
-// honors a limit from this column's release on, and a lift run at every start
-// would erase an hour a person set.
-func addSavedSecretEnvName(db *gorm.DB) error {
+// liftSavedSecretGrantLimitsBeforeSavedEnvName lifts the old default limit
+// off saved logins (liftConfiguredSecretGrantLimits) once, on a database from
+// before secrets.saved_env_name, and adds the column, as the release that
+// introduced it did: the column is what makes the lift run once, so a limit a
+// person sets afterwards is kept. Nothing reads or writes the column's values
+// any more (ADR 26-12-18-506 §7), and the release that drops it drops this
+// step with it.
+func liftSavedSecretGrantLimitsBeforeSavedEnvName(db *gorm.DB) error {
 	migrator := db.Migrator()
-	if !migrator.HasTable(&model.Secret{}) || migrator.HasColumn(&model.Secret{}, "saved_env_name") {
+	if !migrator.HasTable(&model.Secret{}) {
+		return nil
+	}
+	if migrator.HasColumn(&savedEnvNameColumn{}, "saved_env_name") {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Migrator().AddColumn(&model.Secret{}, "SavedEnvName"); err != nil {
-			return fmt.Errorf("add secrets.saved_env_name: %w", err)
+		if err := liftConfiguredSecretGrantLimits(tx); err != nil {
+			return err
 		}
-		return liftConfiguredSecretGrantLimits(tx)
+		return tx.Migrator().AddColumn(&savedEnvNameColumn{}, "SavedEnvName")
 	})
 }
+
+// savedEnvNameColumn is secrets.saved_env_name, the variable a saved login
+// was saved under, which no server of this release reads.
+type savedEnvNameColumn struct {
+	SavedEnvName string `gorm:"column:saved_env_name;type:text;not null;default:''"`
+}
+
+func (savedEnvNameColumn) TableName() string { return "secrets" }
 
 // addsColumn reports whether the table of model predates column: it exists,
 // and has none for AutoMigrate to add. A step gated on it runs on the one
@@ -875,7 +884,7 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 	}
 	var ids []string
 	for _, config := range configs {
-		for _, secretID := range config.ConfiguredSecretIDs {
+		for _, secretID := range config.SavedSecretIDs {
 			if secretID = strings.TrimSpace(secretID); secretID != "" {
 				ids = append(ids, secretID)
 			}
@@ -887,59 +896,6 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 	return db.Model(&model.Secret{}).
 		Where("id IN ? AND max_binding_ttl_seconds = ?", ids, defaultGrantTTLSecondsBeforeItWasACeiling).
 		Update("max_binding_ttl_seconds", 0).Error
-}
-
-// backfillSavedSecretEnvNames records, on each saved login's secret, the
-// variable its harness config binds it as, for the rows saved before
-// Secret.SavedEnvName. A later save takes the secret's binding limit by it
-// after the binding itself is gone.
-//
-// A secret bound under more than one variable is not recorded while it is: a
-// person added one of them, and nothing says which the save made. It runs on
-// every start, for the logins an older server saves during a rolling upgrade,
-// so a start after a person removes a binding records the variable left.
-func backfillSavedSecretEnvNames(db *gorm.DB) error {
-	migrator := db.Migrator()
-	if !migrator.HasTable(&model.HarnessConfig{}) || !migrator.HasTable(&model.Secret{}) || !migrator.HasTable(&model.SecretBinding{}) {
-		return nil
-	}
-	var configs []model.HarnessConfig
-	if err := db.Select("id", "configured_secret_ids").Find(&configs).Error; err != nil {
-		return err
-	}
-	// The variables each saved secret is bound as.
-	envs := map[string]map[string]bool{}
-	for _, config := range configs {
-		if len(config.ConfiguredSecretIDs) == 0 {
-			continue
-		}
-		var bindings []model.SecretBinding
-		if err := db.Select("secret_id", "env_name").
-			Where("target_kind = ? AND target_id = ? AND use AND secret_id IN ?", model.SecretBindingTargetHarnessConfig, config.ID, config.ConfiguredSecretIDs).
-			Find(&bindings).Error; err != nil {
-			return err
-		}
-		for _, binding := range bindings {
-			if envs[binding.SecretID] == nil {
-				envs[binding.SecretID] = map[string]bool{}
-			}
-			envs[binding.SecretID][binding.EnvName] = true
-		}
-	}
-	for secretID, names := range envs {
-		if len(names) != 1 {
-			continue
-		}
-		for name := range names {
-			// UpdateColumn: this records where the value came from and is no
-			// write of the secret, so its generation and updated_at stand.
-			if err := db.Model(&model.Secret{}).Where("id = ? AND saved_env_name = ?", secretID, "").
-				UpdateColumn("saved_env_name", name).Error; err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // defaultGrantTTLSecondsBeforeItWasACeiling is the hour every secret carried
@@ -965,7 +921,7 @@ func migrateHarnessFileBindings(db *gorm.DB) error {
 				return err
 			}
 			for _, row := range rows {
-				next, refused, err := harnesscapture.UpgradeLegacyJSONLeniently([]byte(row.Data))
+				next, refused, err := harnesscred.UpgradeLegacyJSONLeniently([]byte(row.Data))
 				if err != nil {
 					log.Printf("left the %s of harness config %s (%s) of project %s as it is: it cannot be read to upgrade its harness file templates: %v",
 						column, row.ID, row.Slug, row.ProjectID, err)
@@ -979,27 +935,6 @@ func migrateHarnessFileBindings(db *gorm.DB) error {
 					if err := tx.Table("harness_configs").Where("id = ?", row.ID).UpdateColumn(column, string(next)).Error; err != nil {
 						return err
 					}
-				}
-			}
-		}
-		var receipts []struct{ ProjectID, SandboxID, HarnessConfigID, CandidateID, Baseline string }
-		if err := tx.Table("harness_capture_receipts").Select("project_id,sandbox_id,harness_config_id,candidate_id,baseline").Find(&receipts).Error; err != nil {
-			return err
-		}
-		for _, row := range receipts {
-			next, refused, err := harnesscapture.UpgradeLegacyJSONLeniently([]byte(row.Baseline))
-			if err != nil {
-				log.Printf("left the capture receipt baseline of sandbox %s on harness config %s of project %s as it is: it cannot be read to upgrade its harness file templates: %v",
-					row.SandboxID, row.HarnessConfigID, row.ProjectID, err)
-				continue
-			}
-			for _, file := range refused {
-				log.Printf("kept %q in the capture receipt baseline of sandbox %s on harness config %s of project %s as literal text: it was a harness file template from before settings were literal that cannot be converted (%v)",
-					file.Path, row.SandboxID, row.HarnessConfigID, row.ProjectID, file.Err)
-			}
-			if string(next) != row.Baseline {
-				if err := tx.Table("harness_capture_receipts").Where("project_id = ? AND sandbox_id = ? AND harness_config_id = ? AND candidate_id = ?", row.ProjectID, row.SandboxID, row.HarnessConfigID, row.CandidateID).UpdateColumn("baseline", string(next)).Error; err != nil {
-					return err
 				}
 			}
 		}

@@ -991,7 +991,7 @@ user waits on every single start.
   one: any file a harness or another process may hold open while the agent
   replaces it counts, not only the ones that look like records. Tests too: a
   read on a rename's notification can land before `MoveFileEx` lets go of
-  the file, the likely way the capture watch test lost a notification
+  the file, the likely way a watch test lost a notification
   (#2297). Both sides, every time: giving a reader the retry
   does not spare its writer, which is refused while the reader holds the
   file (the intake's replacements of the secrets files were, once
@@ -1226,9 +1226,9 @@ user waits on every single start.
   pipes open past the kill, so without it the poll outlasts its deadline.
 - **The status wait holds only on the current version.** `GET .../status/wait`
   answers at once unless the caller named the version it has now — one
-  opaque token joining the port snapshot's signal, the harness capture's,
-  provisioning's and the out-of-memory kills' (`statuswait.Wait`, ADR
-  26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3);
+  opaque token joining the port snapshot's signal, provisioning's and the
+  out-of-memory kills' (`statuswait.Wait`, ADR 26-11-11-560 §6, ADR
+  26-12-01-242 §3). A harness change moves none of them (ADR 26-12-18-506 §1);
   the hold is the agent's (`statuswait.Hold`), never a parameter. A change to
   any must move the version, and a tick or rescan that changed nothing must not, or the pool
   re-pushes the same status twice a second.
@@ -1236,10 +1236,8 @@ user waits on every single start.
   computation here (git status for every source) and a control-plane write;
   a test run's short-lived listeners already move it on most ticks, which the
   pool's per-sandbox wake spacing is what bounds. A change that makes the
-  version move more often — a new field in the snapshot, a finer probe state,
-  a capture signal moved on anything but a new candidate or state
-  (`terminal/capture.go` `publish`) — is weighed against that, not only
-  against the scan.
+  version move more often, such as a new field in the snapshot or a finer
+  probe state, is weighed against that, not only against the scan.
 - **Output is not activity; a changed screen is.** `screenBuffer.sumText`
   hashes cell content only. Adding styles, the cursor, the scrollback (filled
   on every `CSI 2J`), or raw byte counts to it makes a self-drawn blinking
@@ -1278,46 +1276,50 @@ user waits on every single start.
   cap or on a question has edited the tree since an earlier run's card, and is
   exactly when the user is handed the change to judge.
 
-## Private harness capture routes
+## Routes told by their path
 
-- Match capture scopes using ogen's `uri.NormalizeEscapedPath` convention,
-  preserving encoded slashes. Comparing raw escaped literals misses routes such
-  as `%68arness-config-capture` that ogen dispatches as `harness-config-capture`.
-  This holds for every route a scope is told by its whole path (`routedPath`):
-  the autostop and cache-clear routes were matched on the raw escaped path, so
-  `cache/%63lear` reached the handler with no scope required at all.
-  Exercise the authenticator and generated router together when changing these
-  scopes; helper-only tests cannot detect disagreement between the two.
+- Match a route's scope using ogen's `uri.NormalizeEscapedPath` convention,
+  preserving encoded slashes. Comparing raw escaped literals misses a route
+  spelled with an escaped letter that ogen dispatches as the route. This
+  holds for every route a scope is told by its whole path (`routedPath`):
+  the autostop and cache-clear routes were matched on the raw escaped path,
+  so `cache/%63lear` reached the handler with no scope required at all.
+  Exercise the authenticator and generated router together when changing
+  these scopes; helper-only tests cannot detect disagreement between the two.
 
-## Harness capture baselines
+## Harness credential documents
 
-- A versioned exporter response is not necessarily a complete baseline. Partial
-  diagnostics can omit valid delivered settings during bundle startup or parser
-  failure. Normalize into a temporary result, validate completeness before
-  caching it, and retry incomplete cached projections from the original
-  delivered files. Otherwise every omitted baseline file becomes a false local
-  change, even after the exporter recovers. Cover restart with a persisted
-  version-1/partial baseline and an already-created false candidate.
-- **Nothing is compared before the harness's files are installed**
-  (`captureManager.observe`, `state.Installed`). The watcher looks as the
-  agent starts, before the primary's first launch writes the delivered
-  files, and a home without them reads as every delivered file removed: a
-  fresh box offered "remove `.claude/settings.json`" for its first seconds,
-  long enough for a status check-in to raise the band and the explainer over
-  a review that then said `clean`. A new early observer, or a new way files
-  are laid down, keeps that order.
+- **The restore loop never takes a login made in the box.** A file any of
+  whose secret leaves holds a value that is neither empty nor a sentinel the
+  box was delivered for its variable is left alone whole
+  (`FileInstaller.restore`, ADR 26-12-18-506 §5). A CLI that logs in may
+  change other entries of its file, so a change that judges or repairs each
+  entry alone, or that reads "delivered" as anything but the current
+  sentinels and `SentinelHistory`, can undo part of a login.
+- **The sentinel history is the agent's, never the run user's.** It lives
+  beside the agent's database (`config.SentinelHistoryPath`), never under the
+  home: a value the user could add there would make the loop overwrite the
+  login that holds it. The published `harness-sentinels.json` in the home is
+  the launchers' copy, and nothing in the agent reads it back.
+- **`harness-capture.lock` keeps its path.** Every bundle's launcher takes it
+  there, an older bundle's too, and the agent takes it around both the install
+  and the restore. A new writer of a credential file in the home takes it
+  too.
+
+## fsnotify watchers
+
 - **Never call an fsnotify watcher's `Add` or `Remove` on the goroutine that
-  drains its `Events` and `Errors`** (`terminal/capture_watch.go`
-  `forwardCaptureEvents`). fsnotify's Windows backend services `Add` and
-  `Remove` on the thread that sends those events, `Errors` is unbuffered, and
-  a `Remove` sends while it is serviced: the loop waits on the reply, the
-  thread waits on the send, and capture stops for good. Linux's inotify can't
-  hit it, so only the `windows` job shows it, as a flake (#1303).
-- **Drop fsnotify watches by path only for a directory renamed away**
-  (`terminal/capture_watch.go` `forwardCaptureEvents`). A removed directory's
-  watches go with it in every backend, and `Remove` resolves a path to
-  whatever directory is there now: handling a late `Remove` event that way
-  after the directory was recreated drops the replacement's watches (#1810).
+  drains its `Events` and `Errors`.** fsnotify's Windows backend services
+  `Add` and `Remove` on the thread that sends those events, `Errors` is
+  unbuffered, and a `Remove` sends while it is serviced: the loop waits on
+  the reply, the thread waits on the send, and the watch stops for good.
+  Linux's inotify can't hit it, so only the `windows` job shows it, as a
+  flake (#1303).
+- **Drop fsnotify watches by path only for a directory renamed away.** A
+  removed directory's watches go with it in every backend, and `Remove`
+  resolves a path to whatever directory is there now: handling a late
+  `Remove` event that way after the directory was recreated drops the
+  replacement's watches (#1810).
 
 ## Clearing caches
 
@@ -1428,8 +1430,7 @@ user waits on every single start.
   reader, so one error left unread (an inotify overflow) holds back every
   later event until `Close`, and the watch quietly falls back to its resync
   ticker. Treat an error as a wake: look again. `monitors.Queue.Wait` and
-  `monitors.Reconciler.Run` both missed it; `terminal/capture_watch.go`
-  reads it.
+  `monitors.Reconciler.Run` both missed it; `execs/watch.go` reads it.
 
 ## The kernel log
 

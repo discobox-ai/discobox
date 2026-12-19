@@ -540,7 +540,8 @@ flowchart TD
   re-read in the transaction that records it, against the generation the pool
   answered for. A loser finds a generation not yet observed, and waits.
 - **It re-pins only under an `automatic` upgrade policy.** Under `manual` it
-  rebuilds on the pin the sandbox has.
+  rebuilds on the pin the sandbox has, unless the box was built before
+  save-back was removed (below).
 - **Reports never trigger it.** "Container gone" arrives on every complete
   sync; acting on it there is the loop a settled failure exists to prevent
   (ADR 0017 §4). Only a use of the sandbox does.
@@ -684,6 +685,44 @@ the next stop. Both Docker and machine pools use this policy.
 Failed sandboxes observed stopped or never observed retain the immediate
 retry on a digest change (ADR 0121). A sandbox owed a client push is skipped.
 Manual projects do not take automatic re-pins.
+
+**A box built before save-back was removed** is the exception
+([ADR 26-12-18-506](../../../../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
+§6). `Sandbox.SetAgentPin` records the agent digest it pins in
+`NoSaveBackAgentDigest`, outside the manifest. A box whose agent pin differs
+from it is `BuiltBeforeSaveBackRemoval`. That is a row from before the column,
+or one an older server re-pinned during a rolling upgrade, since that server
+does not know the column. A box pinned to no agent is not one.
+
+- No build of such a box runs on its older agent, whatever the project's
+  policy: that agent cannot start on the config a build delivers. `ensure`
+  holds the rule for every build, however it was asked for: a start, a lost
+  container's rebuild, a stop's reconcile, a harness change or an unarchive.
+  It re-pins the box onto the release, agent included
+  (`repinBuiltBeforeForRebuild`), and builds the new generation; while the
+  release's agent cannot be resolved, the build is refused and the engine
+  retries it. A settled failure is not built, as for any box: a use repairs
+  it. Nor is a converged box that is live (`model.SandboxIsLive`: starting,
+  running, stopping, suspended or awaiting its source), as a forced reconcile
+  reaches one, so none is restarted for this. The re-pin's new generation
+  carries a pending asked or automatic repair, or upgrade, with it; one that
+  landed stays where it was. So such a box is rebuilt at its first build after
+  the upgrade, a stop's reconcile included, in a manual project too. One
+  already on the release's agent, pinned before the column, has that pin
+  recorded and is built as it is.
+- The actions that record a rebuild check first, so a person is told why
+  and nothing is recorded while the agent cannot be resolved: a start or
+  use, an automatic repair, an asked repair, upgrade or harness change
+  (`refuseOlderAgentRebuild`), and each automatic re-pin
+  (`automaticRepinTrigger.admits`). The re-pin's create rebuilds a Docker pool's
+  container whose `sandbox.json` an older pool wrote, since this release's
+  agent reads no `saveBack` in it
+  ([pool-agent DESIGN.md, Delivering the Agent](../../../../pool-agent/DESIGN.md#delivering-the-agent)).
+- A running one is warned on every read (`services.SandboxSignInWarning`, in
+  `Sandbox.warnings`) when its agent's status does not say `signIns`, its
+  config's credential declaration names files, and its config holds a
+  sign-in. The warning names the harness and says a restart rebuilds the box.
+  `UpgradeBasis` reads the signed-in configs once for the project.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,
 and every ten minutes (`StartPinningUndelivered`), so one that was running
@@ -1498,7 +1537,7 @@ effect there, and nothing it would refuse whole is sent. Each sentinel's value
 generation (`store.SentinelGenerations`, `Secret.ValueGeneration`) rides with
 the grants to a pool whose agent declared it takes them
 (`Pool.SentinelGenerations`): a write that replaces a secret's value — an
-update, an answered refresh request, a harness save over the login it owns —
+update, an answered refresh request, a sign-in over the login it replaces —
 marks the secret's holders, and the pool drops the value its proxy holds of
 the old generation, which would otherwise be what the next request spends
 until its cache lapsed. A renewal in place keeps the generation and marks

@@ -46,21 +46,23 @@ so the entry is `token`-typed and declares no renewal.
 - **Storage is `~/.copilot/config.json`**, Copilot's own state file (JSON
   under `//` comment lines): `authTokens["<host>:<login>"].token`, for the
   account `lastLoggedInUser` names. A sandbox has no keychain, and Copilot
-  stores the token in plaintext only under `storeTokenPlaintext`, which the
-  export never carries into shared settings.
+  stores the token in plaintext only under `storeTokenPlaintext`. The harness
+  declares `config.json` a credential file with no secret leaves, so a login
+  made with `/login` in a box stays in that box and is never repaired over.
+  The sandbox agent writes a delivered `config.json`, such as a file override,
+  only where the home has none (`boxOwns`, ADR 26-12-18-506 §8): nothing in
+  it tells the delivered file from one Copilot rewrote. A change to that
+  override reaches a new box, not one that already has the file.
 - **One `token` secret, `COPILOT_GITHUB_TOKEN`, delivered in the
   environment.** Copilot documents that variable for headless use and it
   outranks a stored login; `gh` and git never read it, and Copilot strips it
   from the environment of the commands its agent runs. Neither sign-in yields
-  anything to refresh. `config.json` is never exported as a file: it is
-  Copilot's state, rewritten as it runs. After a save the handoff removes the
-  acknowledged plaintext token; a running process keeps its previous
-  environment until it restarts, when the sentinel is delivered.
-- **Only github.com.** A login to another host is refused by the export: an
-  Enterprise Cloud account also needs `COPILOT_GH_HOST` in every sandbox, and
-  a harness change carries no env.
+  anything to refresh.
+- **Only github.com.** The `github` provider signs in to github.com. An
+  Enterprise Cloud account also needs `COPILOT_GH_HOST` in every sandbox,
+  which the harness does not set.
 - **The token is held to Copilot's own traffic.** `COPILOT_GITHUB_TOKEN`
-  declares routes (ADR 26-10-02-924), which a save writes onto the secret:
+  declares routes (ADR 26-10-02-924), which a sign-in writes onto the secret:
   Copilot's own endpoints under `githubcopilot.com` (its model, embedding,
   telemetry, read-only MCP and agent-memory paths) and `api.github.com` (its
   token exchange and the CLI's releases) are allowed. A separate binding
@@ -68,8 +70,6 @@ so the entry is `token`-typed and declares no renewal.
 - Older logins whose saved lists contained a block are unavailable after
   migration. Enroll the login again under the current bundle policy. A new
   credential takes the image's current routes.
-- It exports `~/.copilot/settings.json` as the user left it (`/config model`,
-  theme, status line), minus `storeTokenPlaintext`.
 - **The policy baseline is two switches.** `COPILOT_ALLOW_ALL=true` in the
   image's env trusts the directory Copilot starts in — without it an
   interactive launch stops on a folder-trust dialog that `--allow-all` does

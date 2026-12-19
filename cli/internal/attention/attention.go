@@ -13,9 +13,6 @@
 // and recorded again has a new first-seen. So a read that comes back without
 // a box's occurrences (its server did not answer, or the poll was cut short)
 // cannot make them new again when the next read has them.
-//
-// A harness change is not a kind here: it is an offer that stops nothing, so
-// neither consumer announces it.
 package attention
 
 import "time"

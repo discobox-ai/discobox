@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -149,14 +148,13 @@ func seedSourceProject(ctx context.Context, t *testing.T, st *store.Store) *mode
 	}
 	config := &model.HarnessConfig{ProjectID: project.ID, Slug: "codex", Name: "Codex", BuiltIn: true, Bundle: "codex:stale",
 		Egress: egress.Policy{Allow: []string{"api.openai.com"}}}
-	config.ConfiguredFiles = []model.HarnessConfigFile{{Path: "/home/user/.codex/config", Content: "hello"}}
 	config.EnvOverrides = map[string]string{"MY_FLAG": "1"}
 	if err := st.CreateHarnessConfig(ctx, config); err != nil {
 		t.Fatalf("create harness config: %v", err)
 	}
 	secretID := id.NewString(id.PrefixSecret)
 	secret := &model.Secret{ID: secretID, ProjectID: project.ID, Name: "CODEX_TOKEN", Type: "bearer", EncryptedValue: []byte(`{"token":"t0ken"}`),
-		Account: "fixture-account", Plan: "fixture-plan", SavedEnvName: "CODEX_TOKEN"}
+		Account: "fixture-account", Plan: "fixture-plan"}
 	if err := st.CreateSecret(ctx, secret); err != nil {
 		t.Fatalf("create secret: %v", err)
 	}
@@ -166,16 +164,32 @@ func seedSourceProject(ctx context.Context, t *testing.T, st *store.Store) *mode
 	}, store.BindingChange{Actor: "user-1"}); err != nil {
 		t.Fatalf("bind secret: %v", err)
 	}
-	config.ConfiguredSecretIDs = []string{secret.ID}
-	if err := st.UpdateHarnessConfig(ctx, config); err != nil {
-		t.Fatalf("update harness config: %v", err)
-	}
+	// What save-back saved there, which the move has not taken yet: a file,
+	// and the login, in the columns only the move writes.
+	saveBackEra(t, st, config.ID, `[{"path":"/home/user/.codex/config","content":"hello"}]`, `["`+secret.ID+`"]`)
 	project.DefaultPoolID = pool.ID
 	project.DefaultHarnessConfigID = config.ID
 	if err := st.UpsertProject(ctx, project); err != nil {
 		t.Fatalf("update source project: %v", err)
 	}
 	return project
+}
+
+// saveBackEra writes what a server of a release with save-back left on a
+// config, in the columns only the move writes now.
+func saveBackEra(t *testing.T, st *store.Store, configID, files, secretIDs string) {
+	t.Helper()
+	nullable := func(s string) any {
+		if s == "" {
+			return nil
+		}
+		return s
+	}
+	if err := st.Transaction(context.Background(), func(_ *store.Store, db *gorm.DB) error {
+		return db.Exec("UPDATE harness_configs SET configured_files = ?, configured_secret_ids = ? WHERE id = ?", nullable(files), nullable(secretIDs), configID).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func statusOf(t *testing.T, err error, want int) {
@@ -263,8 +277,10 @@ func TestCreateProjectCopiesProvidersPoolsAndConfiguredHarnesses(t *testing.T) {
 		t.Fatalf("harness configs = %#v; want one", configs)
 	}
 	config := configs[0]
-	if len(config.ConfiguredFiles) != 1 {
-		t.Fatalf("copied harness config = %#v; want the saved overlay carried across", config)
+	// The copy holds the saved file as the source will once moved: among
+	// the person's files.
+	if len(config.FileOverrides) != 1 || config.FileOverrides[0].Content != "hello" || config.SavedFiles != nil {
+		t.Fatalf("copied harness files = %#v, saved %#v; want the saved file among the person's", config.FileOverrides, config.SavedFiles)
 	}
 	if config.EnvOverrides["MY_FLAG"] != "1" {
 		t.Fatalf("copied harness env overrides = %v; want the person's environment carried across", config.EnvOverrides)
@@ -298,11 +314,8 @@ func TestCreateProjectCopiesProvidersPoolsAndConfiguredHarnesses(t *testing.T) {
 	if secrets[0].Account != "fixture-account" || secrets[0].Plan != "fixture-plan" {
 		t.Fatalf("copied secret account, plan = %q, %q; want the source's", secrets[0].Account, secrets[0].Plan)
 	}
-	if secrets[0].SavedEnvName != "CODEX_TOKEN" {
-		t.Fatalf("copied secret saved variable = %q, want CODEX_TOKEN", secrets[0].SavedEnvName)
-	}
-	if len(config.ConfiguredSecretIDs) != 1 || config.ConfiguredSecretIDs[0] != secrets[0].ID {
-		t.Fatalf("configured secret IDs = %#v, want the copy's ID", config.ConfiguredSecretIDs)
+	if config.SavedSecretIDs != nil {
+		t.Fatalf("saved secret IDs = %#v, want none: the copy's login is a bound secret", config.SavedSecretIDs)
 	}
 	bindings, err := st.ListTargetUseBindings(ctx, project.ID, model.SecretBindingTargetHarnessConfig, config.ID)
 	if err != nil {
@@ -452,8 +465,8 @@ func TestCreateProjectCopySelectionExcludesPoolsAndHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list harness configs: %v", err)
 	}
-	if len(configs) != 1 || len(configs[0].ConfiguredFiles) != 0 {
-		t.Fatalf("harness configs = %#v; want the seeded built-in, with nothing saved", configs)
+	if len(configs) != 1 || len(configs[0].FileOverrides) != 0 {
+		t.Fatalf("harness configs = %#v; want the seeded built-in, with no files of a person's", configs)
 	}
 	if secrets, err := st.ListSecrets(ctx, project.ID); err != nil || len(secrets) != 0 {
 		t.Fatalf("secrets = %#v, %v; want none", secrets, err)
@@ -808,44 +821,27 @@ func TestUpdateProjectSetsTheEgressLevel(t *testing.T) {
 	statusOf(t, err, http.StatusBadRequest)
 }
 
-// Saving harness changes is explained once per project:
-// recorded on the project, kept across unrelated updates, and cleared to
-// explain again (ADR 26-11-02-152 §4).
-func TestUpdateProjectRecordsTheHarnessChangesExplainer(t *testing.T) {
+// There are no harness changes to explain any more: every project answers
+// that it has explained them, so an older client never shows its explainer,
+// and an update setting it is accepted and changes nothing (ADR 26-12-18-506
+// §7).
+func TestAProjectHasAlwaysExplainedHarnessChanges(t *testing.T) {
 	svc, _, ctx := newService(t)
 	project, err := svc.CreateProject(ctx, services.CreateProjectBody{Name: "Fresh"})
 	if err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	if project.HarnessChangesExplained {
-		t.Fatal("a new project has already explained harness changes")
-	}
-	updated, err := svc.UpdateProject(ctx, project.ID, services.UpdateProjectBody{
-		HarnessChangesExplained: apigen.NewOptBool(true),
-	})
-	if err != nil {
-		t.Fatalf("update project: %v", err)
-	}
-	if !updated.HarnessChangesExplained {
-		t.Fatalf("explained = %v, want the explainer recorded", updated.HarnessChangesExplained)
-	}
-	renamed, err := svc.UpdateProject(ctx, project.ID, services.UpdateProjectBody{
-		Name: apigen.NewOptString("Renamed"),
-	})
-	if err != nil {
-		t.Fatalf("update project: %v", err)
-	}
-	if !renamed.HarnessChangesExplained {
-		t.Fatal("renaming a project forgot the explainer")
+	if !project.HarnessChangesExplained {
+		t.Fatal("a new project answers that it has not explained harness changes")
 	}
 	cleared, err := svc.UpdateProject(ctx, project.ID, services.UpdateProjectBody{
-		HarnessChangesExplained: apigen.NewOptBool(false),
+		HarnessChangesExplained: apigen.NewOptBool(false), //nolint:staticcheck // an older client still sends the deprecated field
 	})
 	if err != nil {
 		t.Fatalf("update project: %v", err)
 	}
-	if cleared.HarnessChangesExplained {
-		t.Fatal("the explainer could not be cleared")
+	if !cleared.HarnessChangesExplained {
+		t.Fatal("clearing the explainer changed what the project answers")
 	}
 }
 
@@ -856,10 +852,11 @@ func TestProjectCopyRemapsVariantAndTakesDestinationParentSnapshot(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := &model.HarnessConfig{ProjectID: source.ID, Slug: "work", Name: "Work", ExtendsID: &root.ID, Bundle: "codex:stale", FileOverrides: []model.HarnessConfigFile{{Path: "mine", Content: "work"}}, ConfiguredFiles: []model.HarnessConfigFile{{Path: "account", Content: "work"}}}
+	child := &model.HarnessConfig{ProjectID: source.ID, Slug: "work", Name: "Work", ExtendsID: &root.ID, Bundle: "codex:stale", FileOverrides: []model.HarnessConfigFile{{Path: "mine", Content: "work"}}}
 	if err := st.CreateHarnessConfig(ctx, child); err != nil {
 		t.Fatal(err)
 	}
+	saveBackEra(t, st, child.ID, `[{"path":"account","content":"work"}]`, "")
 	project, err := svc.CreateProject(ctx, services.CreateProjectBody{Name: "Variant copy", CopyFromProjectId: apigen.NewOptString(source.ID)})
 	if err != nil {
 		t.Fatal(err)
@@ -878,8 +875,8 @@ func TestProjectCopyRemapsVariantAndTakesDestinationParentSnapshot(t *testing.T)
 	if copied.Bundle != "codex:current" {
 		t.Fatal("copied stale source snapshot")
 	}
-	if len(copied.ConfiguredFiles) != 1 || copied.ConfiguredFiles[0].Content != "work" || len(copied.FileOverrides) != 1 || copied.FileOverrides[0].Content != "work" {
-		t.Fatal("lost independent personal state")
+	if len(copied.FileOverrides) != 2 || copied.FileOverrides[0].Content != "work" || copied.FileOverrides[1].Path != "account" {
+		t.Fatalf("files = %+v, lost independent personal state", copied.FileOverrides)
 	}
 }
 
@@ -893,15 +890,9 @@ func TestCreateProjectCopyLeavesASignInBehind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A login saved before the sign-in, referencing its variable.
-	config.SaveBack = &harnesscapture.Definition{
-		Version: 1, CredentialFiles: []string{".codex/auth.json"},
-		CredentialSettings: []harnesscapture.Setting{{Path: ".codex/auth.json", Format: "json", Fields: map[string]string{
-			"tokens.access_token": "secret", "tokens.account_id": "string",
-		}}},
-		Providers: []harnesscapture.Provider{{ID: "openai", EnvName: "CODEX_OAUTH_TOKEN", Types: []string{"oauth"}}},
-	}
-	config.ConfiguredFiles = []model.HarnessConfigFile{{Path: ".codex/auth.json", Content: `{"tokens":{"access_token":{"$secret":"CODEX_OAUTH_TOKEN"},"account_id":"acct"},"auth_mode":"chatgpt"}`}}
+	// A person's file referencing the sign-in's variable.
+	file := model.HarnessConfigFile{Path: ".codex/auth.json", Content: `{"tokens":{"access_token":{"$secret":"CODEX_OAUTH_TOKEN"},"account_id":"acct"},"auth_mode":"chatgpt"}`}
+	config.FileOverrides = []model.HarnessConfigFile{file}
 	if err := st.UpdateHarnessConfig(ctx, config); err != nil {
 		t.Fatal(err)
 	}
@@ -946,9 +937,9 @@ func TestCreateProjectCopyLeavesASignInBehind(t *testing.T) {
 	if len(bindings) != 1 {
 		t.Fatalf("bindings = %+v, want only the saved login's", bindings)
 	}
-	// Nothing in the copy binds the sign-in's variable, so the saved entry
-	// referencing it is left behind too.
-	if len(configs[0].ConfiguredFiles) != 1 || strings.Contains(configs[0].ConfiguredFiles[0].Content, "CODEX_OAUTH_TOKEN") || !strings.Contains(configs[0].ConfiguredFiles[0].Content, `"auth_mode"`) {
-		t.Fatalf("copied files = %+v, want the sign-in's entry gone and the rest kept", configs[0].ConfiguredFiles)
+	// The person's file comes across as they wrote it: nothing in the copy
+	// binds the sign-in's variable, so a box's install leaves its entry out.
+	if !slices.Contains(configs[0].FileOverrides, file) {
+		t.Fatalf("copied files = %+v, want the person's file as it was", configs[0].FileOverrides)
 	}
 }

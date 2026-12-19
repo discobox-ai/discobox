@@ -1,6 +1,6 @@
 # 26-10-30-775 — A user can force-save a reviewed harness candidate
 
-- **Status**: Superseded for ordinary-save conflicts and explicit force by [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md) (narrows [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md) §3's conflict-resolution requirement)
+- **Status**: Superseded by [26-12-18-506](26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md), which removes save-back; before that, superseded for ordinary-save conflicts and explicit force by [26-11-04-538](26-11-04-538-saving-a-harness-candidate-overwrites-without-a-revision-conflict.md) (narrows [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md) §3's conflict-resolution requirement)
 - **Date**: 2026-10-30
 
 ## Context

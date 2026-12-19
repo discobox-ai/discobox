@@ -859,8 +859,8 @@ func TestSchedulablePoolExpiryOnAPoolThatServedBeforeIsComingBack(t *testing.T) 
 	}
 }
 
-func TestCaptureLeaseForwardsSandboxAgentAuthority(t *testing.T) {
-	for _, scope := range []string{"harness-config:read", "harness-config:capture", "harness-config:write"} {
+func TestSandboxAgentLeaseForwardsSandboxAgentAuthority(t *testing.T) {
+	for _, scope := range []string{poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite} {
 		t.Run(scope, func(t *testing.T) {
 			runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 			runtimeProvider.staticToken = true

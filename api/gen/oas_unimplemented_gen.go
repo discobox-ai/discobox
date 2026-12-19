@@ -483,15 +483,6 @@ func (UnimplementedHandler) DenyTrustRequest(ctx context.Context, req OptDenyReq
 	return r, ht.ErrNotImplemented
 }
 
-// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
-//
-// Discard sandbox harness config changes.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-func (UnimplementedHandler) DiscardSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (r DiscardSandboxHarnessConfigChangesRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
 // DismissSecretRefreshRequest implements dismiss-secret-refresh-request operation.
 //
 // Dismiss a refresh request without writing a value.
@@ -678,15 +669,6 @@ func (UnimplementedHandler) GetSandboxExecResources(ctx context.Context, params 
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 func (UnimplementedHandler) GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (r GetSandboxExecScreenRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// GetSandboxHarnessConfigChanges implements get-sandbox-harness-config-changes operation.
-//
-// Get sandbox harness config changes.
-//
-// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-func (UnimplementedHandler) GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (r GetSandboxHarnessConfigChangesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -1315,15 +1297,6 @@ func (UnimplementedHandler) ReconcileSandbox(ctx context.Context, params Reconci
 	return r, ht.ErrNotImplemented
 }
 
-// ReconsiderSandboxHarnessConfigChanges implements reconsider-sandbox-harness-config-changes operation.
-//
-// Reconsider sandbox harness config changes.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
-func (UnimplementedHandler) ReconsiderSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (r ReconsiderSandboxHarnessConfigChangesRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
 // RefreshHarnessConfigImage implements refresh-harness-config-image operation.
 //
 // Re-inspect the harness config's bundle and re-snapshot its label
@@ -1461,11 +1434,9 @@ func (UnimplementedHandler) ReprovisionSandbox(ctx context.Context, params Repro
 
 // ResetHarnessConfig implements reset-harness-config operation.
 //
-// Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-// harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152
-// §3).
-// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
-// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+// Return the harness config to its bundle's defaults: sign out every sign-in on it.
+// The bundle-declared baseline and every secret bound to it are left intact, and so are a person's
+// fileOverrides and envOverrides unless includeOverrides is set.
 //
 // POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 func (UnimplementedHandler) ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (r ResetHarnessConfigRes, _ error) {
@@ -1541,17 +1512,6 @@ func (UnimplementedHandler) RestartSandbox(ctx context.Context, req *RestartSand
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 func (UnimplementedHandler) RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (r RestartSandboxServiceRes, _ error) {
-	return r, ht.ErrNotImplemented
-}
-
-// SaveSandboxHarnessConfigChanges implements save-sandbox-harness-config-changes operation.
-//
-// Save applies the chosen candidate patch over current saved settings and credentials, even if
-// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
-// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
-func (UnimplementedHandler) SaveSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (r SaveSandboxHarnessConfigChangesRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

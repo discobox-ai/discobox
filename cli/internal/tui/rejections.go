@@ -121,7 +121,8 @@ func (m *Model) rejectionsFor(box Sandbox) []SecretRejection {
 		if m.session.serverName(rejection.Server) != m.session.serverName(box.Server) {
 			continue
 		}
-		if rejection.harnessOwned() && box.HarnessID != "" && rejection.HarnessConfigID == box.HarnessID ||
+		if rejection.harnessOwned() && box.HarnessID != "" &&
+			(rejection.HarnessConfigID == box.HarnessID || slices.Contains(rejection.HarnessConfigIDs, box.HarnessID)) ||
 			!rejection.harnessOwned() && rejection.SandboxID == box.ID && box.ID != "" {
 			out = append(out, rejection)
 		}
@@ -166,9 +167,9 @@ func (m *Model) viewRejectedBanner(width int) string {
 	// A box can provoke a refusal of its harness's login (a 403 the harness
 	// declared, for a model or policy it may not use), so the band never
 	// leaves a person to sign in again in the box it shows on: a login typed
-	// there is readable by the code running there. Its parts are dropped
-	// whole on a narrow window, never cut: "sign in again in…" would say the
-	// opposite of what the whole does.
+	// there is readable by the code running there, and stays in that box. It
+	// names the sign-in from a client instead. Its parts are dropped whole on
+	// a narrow window, never cut: "sign in again" alone would read as "here".
 	if rejection.harnessOwned() {
 		key := m.leader() + " " + bannerDismissKey
 		sep := st.attentionHint.Render("  ·  ")
@@ -176,14 +177,14 @@ func (m *Model) viewRejectedBanner(width int) string {
 		if waiting != "" {
 			fields = append(fields, st.attentionHint.Render(waiting))
 		}
-		subject = strings.Join(fitFields(fields, sep, bannerSubjectRoom(st, alertPalette, width, key)), sep)
-		return bannerRow(st, alertPalette, width, subject, "", key, 0)
+		subject = strings.Join(fitFields(fields, sep, bannerSubjectRoom(st, width, key)), sep)
+		return bannerRow(st, width, subject, "", key, 0)
 	}
 	if waiting != "" {
 		subject += st.attentionHint.Render("  ·  " + waiting)
 	}
 	call := bannerChip(st, "click to replace it on this machine", colAlertChip)
-	return bannerRow(st, alertPalette, width, subject, call, m.leader()+" "+rejectedKey, 0)
+	return bannerRow(st, width, subject, call, m.leader()+" "+rejectedKey, 0)
 }
 
 // rejectionHeadline is the bar's sentence: what was refused, and by whom.
@@ -200,7 +201,7 @@ func rejectionHeadline(rejection SecretRejection) string {
 	return rejection.name() + " refused"
 }
 
-const signInElsewhere = "sign in again in a new discobox you trust"
+const signInElsewhere = "sign in again with discobox admin harness login"
 
 // openRejectedRemedy answers a press on the band: the refused secret's card,
 // over the workspace, ending back on the discobox you were watching.
@@ -216,8 +217,8 @@ func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 	if rejection.harnessOwned() {
 		// The band above names the harness; the report is only the advice.
 		// A status line too narrow for it is cut from the middle, keeping
-		// two thirds from the end, so the advice ends on where to sign in:
-		// any cut that keeps "sign in again" keeps that too.
+		// two thirds from the end, so the advice ends on how to sign in: any
+		// cut that keeps "sign in again" keeps that too.
 		return m.report(false, "%s", signInElsewhere)
 	}
 	m.busy = "reading " + rejection.name() + "…"

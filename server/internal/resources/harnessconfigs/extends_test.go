@@ -37,16 +37,14 @@ func TestVariantFollowsWholeSnapshotAndKeepsAccount(t *testing.T) {
 	ctx := context.Background()
 	svc, inspector := bundleService(t)
 	parent := variantRoot(t, svc)
-	parent.ConfiguredFiles = []model.HarnessConfigFile{{Path: "account", Content: "parent"}}
 	parent.FileOverrides = []model.HarnessConfigFile{{Path: "personal", Content: "parent"}}
 	if err := svc.store.UpdateHarnessConfig(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 	child := newVariant(t, svc, parent, "acme-work")
-	if len(child.ConfiguredFiles) != 0 || len(child.FileOverrides) != 0 {
+	if len(child.FileOverrides) != 0 {
 		t.Fatal("parent personal files inherited")
 	}
-	child.ConfiguredFiles = []model.HarnessConfigFile{{Path: "account", Content: "child"}}
 	child.FileOverrides = []model.HarnessConfigFile{{Path: "personal", Content: "child"}}
 	if err := svc.store.UpdateHarnessConfig(ctx, child); err != nil {
 		t.Fatal(err)
@@ -69,7 +67,7 @@ func TestVariantFollowsWholeSnapshotAndKeepsAccount(t *testing.T) {
 	if got.BundleDigest != child.BundleDigest || got.ManifestDigest == child.ManifestDigest || got.Env["NEW"] != "yes" || !slices.Equal(got.RunCommand, []string{"new-run"}) || len(got.Files) != 1 {
 		t.Fatalf("snapshot not propagated: %+v", got)
 	}
-	if !reflect.DeepEqual(got.ConfiguredFiles, child.ConfiguredFiles) || !reflect.DeepEqual(got.FileOverrides, child.FileOverrides) {
+	if !reflect.DeepEqual(got.FileOverrides, child.FileOverrides) {
 		t.Fatal("child account changed")
 	}
 	if len(runtime.upgraded) != 2 || !slices.Contains(runtime.upgraded, child.ID) {
@@ -111,7 +109,7 @@ func TestVariantConversionDetachAndRelationshipValidation(t *testing.T) {
 		t.Fatal("both sources accepted")
 	}
 	// Detach retains identity and personal data, and the old parent becomes deletable.
-	child.ConfiguredFiles = []model.HarnessConfigFile{{Path: "account", Content: "work"}}
+	child.FileOverrides = []model.HarnessConfigFile{{Path: "account", Content: "work"}}
 	if err := svc.store.UpdateHarnessConfig(ctx, child); err != nil {
 		t.Fatal(err)
 	}
@@ -119,14 +117,14 @@ func TestVariantConversionDetachAndRelationshipValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if detached.ExtendsID != nil || detached.ID != child.ID || !reflect.DeepEqual(detached.ConfiguredFiles, child.ConfiguredFiles) {
+	if detached.ExtendsID != nil || detached.ID != child.ID || !reflect.DeepEqual(detached.FileOverrides, child.FileOverrides) {
 		t.Fatal("detach lost state")
 	}
 	converted, err := svc.UpdateHarnessConfig(ctx, child.ProjectID, child.ID, services.UpdateHarnessConfigBody{Revision: detached.Revision, Extends: apigen.NewOptString(root.ID)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if converted.ExtendsID == nil || *converted.ExtendsID != root.ID || !reflect.DeepEqual(converted.ConfiguredFiles, child.ConfiguredFiles) {
+	if converted.ExtendsID == nil || *converted.ExtendsID != root.ID || !reflect.DeepEqual(converted.FileOverrides, child.FileOverrides) {
 		t.Fatal("conversion lost state")
 	}
 }

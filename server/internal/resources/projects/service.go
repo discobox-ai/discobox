@@ -224,11 +224,8 @@ func (s *Service) UpdateProject(ctx context.Context, projectID string, input ser
 		}
 		project.SandboxUpgradePolicy = value
 	}
-	if explained, ok := input.HarnessChangesExplained.Get(); ok {
-		// Settable both ways: the console sets it once it has
-		// explained saving harness changes, and clearing it explains again.
-		project.HarnessChangesExplained = explained
-	}
+	// HarnessChangesExplained is accepted and ignored: there are no harness
+	// changes to explain any more (ADR 26-12-18-506 §7).
 	egressChanged := false
 	if level, ok := input.Egress.Get(); ok {
 		if project.Egress, err = services.EgressPolicyToModel(level); err != nil {

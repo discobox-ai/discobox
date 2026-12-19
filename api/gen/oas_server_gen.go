@@ -327,12 +327,6 @@ type Handler interface {
 	//
 	// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 	DenyTrustRequest(ctx context.Context, req OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
-	// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
-	//
-	// Discard sandbox harness config changes.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-	DiscardSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (DiscardSandboxHarnessConfigChangesRes, error)
 	// DismissSecretRefreshRequest implements dismiss-secret-refresh-request operation.
 	//
 	// Dismiss a refresh request without writing a value.
@@ -462,12 +456,6 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 	GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (GetSandboxExecScreenRes, error)
-	// GetSandboxHarnessConfigChanges implements get-sandbox-harness-config-changes operation.
-	//
-	// Get sandbox harness config changes.
-	//
-	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-	GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (GetSandboxHarnessConfigChangesRes, error)
 	// GetSandboxProviderInstance implements get-sandbox-provider-instance operation.
 	//
 	// Get a sandbox provider instance.
@@ -893,12 +881,6 @@ type Handler interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 	ReconcileSandbox(ctx context.Context, params ReconcileSandboxParams) (ReconcileSandboxRes, error)
-	// ReconsiderSandboxHarnessConfigChanges implements reconsider-sandbox-harness-config-changes operation.
-	//
-	// Reconsider sandbox harness config changes.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
-	ReconsiderSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (ReconsiderSandboxHarnessConfigChangesRes, error)
 	// RefreshHarnessConfigImage implements refresh-harness-config-image operation.
 	//
 	// Re-inspect the harness config's bundle and re-snapshot its label
@@ -1000,11 +982,9 @@ type Handler interface {
 	ReprovisionSandbox(ctx context.Context, params ReprovisionSandboxParams) (ReprovisionSandboxRes, error)
 	// ResetHarnessConfig implements reset-harness-config operation.
 	//
-	// Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-	// harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152
-	// §3).
-	// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
-	// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+	// Return the harness config to its bundle's defaults: sign out every sign-in on it.
+	// The bundle-declared baseline and every secret bound to it are left intact, and so are a person's
+	// fileOverrides and envOverrides unless includeOverrides is set.
 	//
 	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 	ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (ResetHarnessConfigRes, error)
@@ -1059,14 +1039,6 @@ type Handler interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 	RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (RestartSandboxServiceRes, error)
-	// SaveSandboxHarnessConfigChanges implements save-sandbox-harness-config-changes operation.
-	//
-	// Save applies the chosen candidate patch over current saved settings and credentials, even if
-	// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
-	// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
-	SaveSandboxHarnessConfigChanges(ctx context.Context, req *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (SaveSandboxHarnessConfigChangesRes, error)
 	// SendSandboxExecInput implements send-sandbox-exec-input operation.
 	//
 	// Writes text and named keys to the terminal, in order, the way typing into an attach does, and

@@ -56,7 +56,7 @@ func TestCacheClearIsThePoolsAlone(t *testing.T) {
 	}
 	// The generated router decodes an escaped letter, so the route is told
 	// the way it reads it: an escaped spelling needs the same scope
-	// (sandbox-agent/REVIEW.md, private harness capture routes).
+	// (sandbox-agent/REVIEW.md, routes told by their path).
 	for _, path := range []string{
 		"/api/projects/project-1/sandboxes/sandbox-1/cache/%63lear",
 		"/api/projects/project-1/sandboxes/sandbox-1/%63ache/clear",

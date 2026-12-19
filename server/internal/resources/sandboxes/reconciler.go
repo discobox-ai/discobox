@@ -69,7 +69,9 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 }
 
 // sandboxReconcileJob admits deferred upgrades before handing the recorded
-// spec to the runtime executor. Inline reconciles execute existing intent.
+// spec to the runtime executor. Inline reconciles execute existing intent,
+// except that ensure re-pins a box built before save-back was removed before
+// it builds one (ADR 26-12-18-506 §6).
 type sandboxReconcileJob struct {
 	*SandboxReconciler
 	service *Service
@@ -174,6 +176,10 @@ type SandboxReconciler struct {
 	// serverPeerID names this server in the address each sandbox is started
 	// with. Empty starts sandboxes with no address.
 	serverPeerID string
+	// repinBuiltBefore re-pins a box built before save-back was removed onto
+	// the release's agent before ensure builds it (Service.
+	// repinBuiltBeforeForRebuild). Nil refuses every such build.
+	repinBuiltBefore func(context.Context, *model.Sandbox) (bool, error)
 }
 
 // SandboxReconcilerOption configures a sandbox reconciler.
@@ -239,6 +245,14 @@ func WithServerPeerID(id string) SandboxReconcilerOption {
 	}
 }
 
+// WithBuiltBeforeRepin is how ensure moves a box built before save-back was
+// removed onto the release's agent before it builds it.
+func WithBuiltBeforeRepin(repin func(context.Context, *model.Sandbox) (bool, error)) SandboxReconcilerOption {
+	return func(reconciler *SandboxReconciler) {
+		reconciler.repinBuiltBefore = repin
+	}
+}
+
 // ReconcileSandbox converges the given (freshly loaded) sandbox toward its
 // desired state. The sandbox's current generation guards every write, so newer
 // intent arriving mid-run surfaces as a Superseded error, which the reconciler
@@ -279,6 +293,8 @@ func (r *SandboxReconciler) ReconcileSandbox(ctx context.Context, sandbox *model
 //
 // The spec is taken as it stands. Nothing here advances the image pin: a
 // sandbox runs what it is pinned to until an upgrade re-pins it (ADR 0021 §2).
+// The one exception is a box built before save-back was removed, which is
+// re-pinned before it is built (ADR 26-12-18-506 §6).
 func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, generation int64) (reconcile.Result, error) {
 	// A settled failure is converged by design and needs new intent, not another
 	// attempt (ADR 0017 §4). Anything else gets the idempotent ensure below,
@@ -287,6 +303,25 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// generations already in agreement.
 	if sandbox.Converged() && sandbox.ErrorMessage != nil {
 		return reconcile.Result{}, nil
+	}
+	// A box built before save-back was removed is never built on its older
+	// agent, which would write the harness's credential documents as literal
+	// files (ADR 26-12-18-506 §6). Every build reaches it here: new intent,
+	// such as a start, a harness change or an unarchive, and a stop's or a
+	// lost container's reconcile. It is re-pinned onto the release's agent
+	// first, and the new generation is what is built; while that agent
+	// cannot be resolved, the build is refused and retried. A converged box
+	// that is live (model.SandboxIsLive: starting, running, stopping,
+	// suspended or awaiting its source) builds nothing here, as a forced
+	// reconcile of one does, so it is not restarted for this.
+	if sandbox.BuiltBeforeSaveBackRemoval() && (!sandbox.Converged() || !model.SandboxIsLive(sandbox)) {
+		if r.repinBuiltBefore == nil {
+			return reconcile.Result{}, errBuiltBeforeAgentUnresolved
+		}
+		if _, err := r.repinBuiltBefore(ctx, sandbox); err != nil {
+			return reconcile.Result{}, err
+		}
+		return reconcile.RequeueAfter(0), nil
 	}
 
 	firstCreate := sandboxHasNeverRun(sandbox.State)
@@ -949,33 +984,25 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		if err != nil {
 			return CreateOptions{}, fmt.Errorf("resolve harness config %s for sandbox %s: %w", *sb.HarnessConfigID, sb.ID, err)
 		}
-		{
-			baseline, err := r.store.CaptureBaseline(ctx, sb.ProjectID, cfg.ID)
-			if err != nil {
-				return opts, err
-			}
-			if cfg.Revision != baseline.ConfigRevision {
-				return opts, store.ErrGenerationConflict
-			}
-			// Its harness's usage routes go to the pool proxy with its
-			// egress, so its first model response is counted (ADR
-			// 26-12-01-953 §3).
-			opts.UsageRoutes = cfg.ImageUsageRoutes
-			opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
-				SaveBack:         cfg.SaveBack,
-				CaptureBaseline:  &baseline,
-				ID:               cfg.ID,
-				Name:             cfg.Name,
-				RunCommand:       cfg.RunCommand,
-				RelaunchCommand:  cfg.RelaunchCommand,
-				Files:            cfg.Files,
-				ConfiguredFiles:  cfg.ConfiguredFiles,
-				FileOverrides:    cfg.FileOverrides,
-				Secrets:          cfg.Secrets,
-				Env:              cfg.EffectiveEnv(),
-				Volumes:          cfg.Volumes,
-				AdditionalGroups: cfg.AdditionalGroups,
-			}
+		// Its harness's usage routes go to the pool proxy with its egress,
+		// so its first model response is counted (ADR 26-12-01-953 §3).
+		opts.UsageRoutes = cfg.ImageUsageRoutes
+		// A config the move has not reached yet still delivers what
+		// save-back saved, over its Files, with the credential documents
+		// it saved them under (ADR 26-12-18-506 §3); a moved one has none.
+		opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
+			Credentials:      cfg.CredentialDeclaration(),
+			ID:               cfg.ID,
+			Name:             cfg.Name,
+			RunCommand:       cfg.RunCommand,
+			RelaunchCommand:  cfg.RelaunchCommand,
+			Files:            cfg.Files,
+			ConfiguredFiles:  cfg.SavedFiles,
+			FileOverrides:    cfg.FileOverrides,
+			Secrets:          cfg.Secrets,
+			Env:              cfg.EffectiveEnv(),
+			Volumes:          cfg.Volumes,
+			AdditionalGroups: cfg.AdditionalGroups,
 		}
 	}
 	opts.SpecFingerprint = sourceDataFingerprint(specFingerprint(sb), opts.SourceDataKey, opts.SourceCodeReferenceDataKeys)

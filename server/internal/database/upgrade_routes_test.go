@@ -3,6 +3,7 @@ package database_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -90,8 +91,7 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		&model.SecretBindingEvent{ID: "bev-1", ProjectID: "project-1", BindingID: "bind-1", SecretID: "sec-legacy", Event: model.SecretBindingEventCreated, Actor: "user-1", At: time.Now().UTC(),
 			Binding: model.SecretBinding{ID: "bind-1", ProjectID: "project-1", SecretID: "sec-legacy", TargetKind: model.SecretBindingTargetSandbox, TargetID: "sbx-1", Use: true, EnvName: "GH_TOKEN"}},
 		&model.HarnessConfig{ID: "hc-1", ProjectID: "project-1", Slug: "copilot", Name: "Copilot",
-			Secrets:  []model.HarnessConfigSecret{{Name: "COPILOT_GITHUB_TOKEN"}},
-			SaveBack: &harnesscapture.Definition{Version: 1, Providers: []harnesscapture.Provider{{ID: "github", EnvName: "COPILOT_GITHUB_TOKEN", Types: []string{"token"}, Host: "github.com"}}}},
+			Secrets: []model.HarnessConfigSecret{{Name: "COPILOT_GITHUB_TOKEN"}}},
 	} {
 		if err := write.Create(row).Error; err != nil {
 			t.Fatalf("create %T: %v", row, err)
@@ -190,10 +190,24 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 			len(config.Secrets[0].RejectionScope) != 1 || config.Secrets[0].RejectionScope[0].Host != "api.githubcopilot.com" {
 			t.Fatalf("run %d: declared secrets = %+v, want their routes converted and the rest kept", run, config.Secrets)
 		}
-		saved := []harnesscapture.Route{harnesscapture.Route(secretroute.RefusingList()[0])}
-		if config.SaveBack == nil || len(config.SaveBack.Providers) != 1 || !reflect.DeepEqual(config.SaveBack.Providers[0].Routes, saved) ||
-			config.SaveBack.Providers[0].Host != "github.com" {
-			t.Fatalf("run %d: save-back = %+v, want its providers' routes converted", run, config.SaveBack)
+		saved := []harness.Route{harness.Route(secretroute.RefusingList()[0])}
+		// The save_back column a server of a save-back release wrote: read
+		// raw, since nothing in the model decodes its providers any more.
+		var rawSaveBack string
+		if err := write.Raw("SELECT save_back FROM harness_configs WHERE id = ?", "hc-1").Scan(&rawSaveBack).Error; err != nil {
+			t.Fatal(err)
+		}
+		var saveBack struct {
+			Providers []struct {
+				Host   string          `json:"host"`
+				Routes []harness.Route `json:"routes"`
+			} `json:"providers"`
+		}
+		if err := json.Unmarshal([]byte(rawSaveBack), &saveBack); err != nil {
+			t.Fatal(err)
+		}
+		if len(saveBack.Providers) != 1 || !reflect.DeepEqual(saveBack.Providers[0].Routes, saved) || saveBack.Providers[0].Host != "github.com" {
+			t.Fatalf("run %d: save-back = %s, want its providers' routes converted", run, rawSaveBack)
 		}
 		if len(config.Providers) != 1 || !reflect.DeepEqual(config.Providers[0].Routes, saved) || !reflect.DeepEqual(config.Providers[0].TypeRoutes["oauth"], saved) {
 			t.Fatalf("run %d: providers = %+v, want their routes and type routes converted", run, config.Providers)

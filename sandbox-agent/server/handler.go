@@ -612,14 +612,14 @@ func (h *handler) ListHarnessHooks(ctx context.Context, params sandboxapi.ListHa
 }
 
 // WaitSandboxAgentStatus answers with the version of what wakes the pool — the
-// listening ports, the harness configuration capture, the state of the box's
-// provisioning and its features, and its out-of-memory kills — holding a
-// caller that names the current one until any changes (ADR 26-11-03-815 §2,
-// ADR 26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3). The hold is the agent's to bound, and the request's context
+// listening ports, the state of the box's provisioning and its features, and
+// its out-of-memory kills — holding a caller that names the current one until
+// any changes (ADR 26-11-03-815 §2, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3).
+// A harness change no longer wakes it (ADR 26-12-18-506 §1). The hold is the agent's to bound, and the request's context
 // ends it early when the pool hangs up. The field keeps its ports name so a
 // pool and agent upgraded apart still read each other.
 func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.WaitSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusWaitResponse, error) {
-	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.terminals.HarnessConfigChangeSignal(), h.provision.Changes(), h.oomKills.Changes())
+	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.provision.Changes(), h.oomKills.Changes())
 	return &sandboxapi.SandboxAgentStatusWaitResponse{PortsVersion: version}, nil
 }
 
@@ -675,11 +675,6 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 		response.MetaError = sandboxapi.NewOptString(metaErr)
 	} else {
 		response.Meta = sandboxapi.NewOptSandboxMeta(sandboxAgentMeta(meta))
-	}
-	if h.terminals != nil {
-		preview := h.terminals.HarnessConfigStatus()
-		response.HarnessConfigCandidate = sandboxapi.NewOptString(preview.CandidateID)
-		response.HarnessConfigState = sandboxapi.NewOptString(preview.State)
 	}
 	for _, source := range sources {
 		response.Sources = append(response.Sources, sandboxAgentGitSourceStatus(source))

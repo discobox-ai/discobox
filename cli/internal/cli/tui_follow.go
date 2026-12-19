@@ -57,19 +57,9 @@ type sandboxFollow struct {
 	boxes    map[string]apimodel.Sandbox
 	// marked is the boxes an event named since they were last read.
 	marked map[string]bool
-	// harness is each box's last harness-change answer, kept for as long as
-	// its candidate is the same (§5).
-	harness map[string]harnessAnswer
 	// plans is each login's plan windows as last read, by secret ID: from a
 	// whole listing, or from a followed beat's read of a row's login.
 	plans map[string]tui.SecretPlan
-}
-
-// harnessAnswer is whether a box's harness change was worth offering, when
-// its candidate was candidate.
-type harnessAnswer struct {
-	candidate string
-	pending   bool
 }
 
 func newSandboxFollow(ctx context.Context, app *App, projectID string, notify func()) *sandboxFollow {
@@ -144,33 +134,6 @@ func (f *sandboxFollow) sandboxes() []apimodel.Sandbox {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Collect(maps.Values(f.boxes))
-}
-
-// harnessAnswerFor is a box's kept harness answer, when its candidate is
-// still the one it answered for.
-func (f *sandboxFollow) harnessAnswerFor(id, candidate string) (bool, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	answer, ok := f.harness[id]
-	if !ok || answer.candidate != candidate {
-		return false, false
-	}
-	return answer.pending, true
-}
-
-// keepHarness records the answers just read, and forgets the boxes the copy
-// no longer holds.
-func (f *sandboxFollow) keepHarness(answers map[string]harnessAnswer) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.harness == nil {
-		f.harness = map[string]harnessAnswer{}
-	}
-	maps.Copy(f.harness, answers)
-	maps.DeleteFunc(f.harness, func(id string, _ harnessAnswer) bool {
-		_, ok := f.boxes[id]
-		return !ok
-	})
 }
 
 // keepPlans replaces the kept plans with a whole listing's.

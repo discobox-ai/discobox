@@ -1,49 +1,12 @@
 
-## Harness changes
-
-`admin harness changes SANDBOX` previews the immutable candidate the sandbox captured.
-Only the server's validated portable settings and credential identities reach
-this command. Each changed file prints as `add`, `update`, `remove` or `reset`
-(a removal that falls back to the harness's own file) and its unified diff
-hunks from the preview's `previous` to its `file` — what the server says a
-save replaces and leaves — so a reviewer reads what changes, not the whole
-result; the console's review card draws the same hunks (`harnessChangeDiff`).
-A side that is JSON is re-indented as the exporters write it (`diffText`)
-before the comparison: `previous` is stored as it shipped, often on one line,
-and `file` is exporter output, so byte for byte every line would differ.
-Past `harnessDiffLines` the file is shown replaced whole, so a box cannot make
-the comparison cost the client unbounded memory.
-`admin harness save SANDBOX CANDIDATE` commits that exact candidate;
-repeating it retries acknowledgment. `admin harness reconsider` requires explicit
-`--keep-file` and `--replace-credential` selections before creating a new
-candidate against current revisions. `admin harness discard` leaves local files alone.
-The console reads a candidate ID from agent status and checks its current
-server preview each time a listing reads the box before offering a save: on
-every listing with no event stream, and with one, for the boxes the beat read
-(the focus, the boxes an event marked, every box on the minute's whole
-listing), the rest keeping their last answer while their candidate is the same
-(ADR 26-12-03-793 §5). Empty settings diffs
-with no credential changes suppress the band and first-time explainer;
-pending credential handoffs remain visible. The checks run concurrently with
-a bounded deadline and concurrency; failed or mismatched previews offer
-nothing until a later successful check. Stopped boxes are never woken for the
-offer. Nothing is discarded or permanently dismissed by this check, so a
-shared edit can make the same candidate relevant again. `H` opens its review
-card with explicit save and discard actions. CLI previews print the commands for
-the exact displayed candidate and identify diagnostic-only candidates as having
-no saveable changes. Save-back is the only way a harness's settings and
-logins reach its config (ADR 26-11-02-152).
+## Harness config edits
 
 Harness update requests carry the revision read before editing. The editor keeps
 that revision while open and does not reload it at save time; a concurrent
-save-back or configuration edit returns a conflict instead of replacing a newer
-file bucket. The ordinary update command reads config and egress together once.
-
-Harness save-back overwrites the candidate's saved paths and captured credentials
-using current locked rows, even after a concurrent edit or renewal (ADR
-26-11-04-538). The CLI and console submit the displayed candidate once, without
-a force flag or second overwrite confirmation. Identity, manifest and candidate
-validation still apply; unrelated fields and personal overrides remain intact.
+configuration edit returns a conflict instead of replacing a newer file set.
+Every file edit is written to `fileOverrides`, the person's set: the bundle's
+`files` are re-read whenever the bundle moves (ADR 26-12-18-506 §3). The
+ordinary update command reads config and egress together once.
 
 ## WebSocket audit recordings
 

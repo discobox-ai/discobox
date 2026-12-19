@@ -109,19 +109,18 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox
   ([ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)):
-  its pending approval requests of every inbox kind (`approvals`), the
-  refusals shown on it (`rejections`), and the harness change its agent
-  status offers (`harnessChanges`, from `agent_status`). The first two live in
-  their own tables, so their writers note the sandboxes they move
+  its pending approval requests of every inbox kind (`approvals`) and the
+  refusals shown on it (`rejections`). Both live in their own tables, so their writers note the sandboxes they move
   (`sandbox_attention.go`): filing a request or closing one notes the sandbox
   that asked (`attentionChanged`; `DenySandboxOpenRequestsTx` also notes the
   requesters of adoptions naming the archived child); a new refusal, one
   moving to another sandbox and a cleared one note every sandbox it shows on
-  (`noteRejectionsTx`: each sandbox on the harness config that owns the
-  secret, else the one that last hit it). A refusal seen again where it was
-  notes nothing. A change to which config owns a secret is not followed:
-  configs gain only secrets they just created, and a reset deletes them,
-  clearing their refusals. Owner and refusal are derived once, here
+  (`noteRejectionsTx`: each sandbox on a harness config that owns the
+  secret, else the one that last hit it). A config owns a secret its use
+  binding holds at a variable the config declares, and the secret of a
+  sign-in it names (ADR 26-12-18-506 §4). A refusal seen again where it was
+  notes nothing. A change to which configs own a secret, by a binding or a
+  sign-in, is not followed: it notes no sandbox. Owners and refusal are derived once, here
   (`SecretHarnessOwners`, `rejectionShownOn`), and only on a sandbox whose
   desired state is present. A refusal aged out is cleared, and noted, by the
   secrets resource's expiry sweep (`ClearSecretRejectionsSeenBefore`).
@@ -473,11 +472,11 @@ use the same health derivation; see [pools](../resources/pools/DESIGN.md).
 
 `UpdateHarnessConfig` compares the caller's `Revision`, advances it on success,
 and returns `ErrGenerationConflict` on a stale snapshot; it never inserts a row
-as a fallback. `CaptureBaseline` records config revision and the identity plus
-`Revision` of every bound secret. Save-back checks it under row locks, so both
-binding replacement and an OAuth refresh invalidate an earlier candidate.
-`HarnessCaptureReceipt` records the accepted baseline under project, sandbox,
-config and opaque candidate ID; it retains no exported credential material.
+as a fallback. It never writes `configured_files` or `configured_secret_ids`,
+the columns save-back wrote. Only `UpdateHarnessConfigSavedData` writes them,
+under the same revision check, for the move of what save-back saved and a
+project copy of a config the move has not taken yet (ADR 26-12-18-506 §3).
+`ListEveryHarnessConfig` reads every project's configs for the move.
 
 ## Parent changes
 

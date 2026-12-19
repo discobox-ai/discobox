@@ -20,7 +20,6 @@ require (
 	github.com/discobox-ai/x v0.0.0-20261214155242-a69ca81bd522
 	github.com/go-faster/jx v1.2.0
 	github.com/godbus/dbus/v5 v5.2.2
-	github.com/hexops/gotextdiff v1.0.3
 	github.com/ogen-go/ogen v1.20.3
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
@@ -34,7 +33,6 @@ require (
 )
 
 require (
-	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/alecthomas/chroma/v2 v2.27.0 // indirect
 	github.com/aymerick/douceur v0.2.0 // indirect

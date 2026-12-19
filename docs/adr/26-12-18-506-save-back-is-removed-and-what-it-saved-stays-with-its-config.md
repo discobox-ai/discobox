@@ -1,6 +1,6 @@
 # 26-12-18-506 — Save-back is removed, and what it saved stays with its config
 
-- **Status**: Proposed.
+- **Status**: Accepted.
   - Supersedes
     [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md)
     (save-back), with what was left of
@@ -45,6 +45,8 @@
   - Restores [0011](0011-oauth-secrets-refresh-server-side-on-resolve.md)
     §2, which 573 §5 narrowed.
 - **Date**: 2026-12-18
+
+  Accepted by merging #2626, 2026-12-19.
 - **Issue**: [#2500](https://github.com/discobox-ai/discobox/issues/2500)
 - **Relates to**:
   [26-12-15-359](26-12-15-359-a-client-signs-in-to-a-harness-from-its-bundles-declaration.md),

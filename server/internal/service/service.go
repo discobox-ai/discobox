@@ -79,7 +79,9 @@ type Service struct {
 	stopWatchingProviders func()
 	// stopWatchingLevels ends the check of the other servers' levels.
 	stopWatchingLevels func()
-	oidc               *oidc.Service
+	// stopMovingSavedData ends the move of what harness save-back saved.
+	stopMovingSavedData func()
+	oidc                *oidc.Service
 }
 
 type Options struct {
@@ -188,11 +190,8 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 		options.Cluster)
 	harnessConfigService.SetEndpointPolicy(options.ProviderEndpoints)
 	harnessConfigService.SetDevelopmentBundles(options.DevelopmentBundles)
-	// Save-back reaches the sandbox a candidate was captured in, fans a saved
-	// change out to the config's sandboxes, and delivers captures through the
-	// reconcile engine, so it needs both.
+	// A config change fans out to the config's sandboxes.
 	harnessConfigService.SetSandboxRuntime(sandboxService)
-	harnessConfigService.SetDirtier(engine)
 	// One service answers both: host trust is the credential broker's act
 	// about a different thing (ADR 0149), and shares its pool-ownership check.
 	secretService := secrets.NewService(store, options.Cluster, options.ProviderEndpoints)
@@ -354,6 +353,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return fmt.Errorf("upgrade vm providers: %w", err)
 	}
 	s.watchServerLevels(ctx)
+	s.moveSavedHarnessData(ctx)
 	if err := s.engine.Start(ctx); err != nil {
 		return err
 	}
@@ -378,6 +378,22 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	s.watchProviderInstances(ctx)
 	return nil
+}
+
+// moveSavedHarnessData moves what harness save-back saved into each config's
+// own files, in the background, at start and while an older server that
+// still saves shares the database (ADR 26-12-18-506 §3).
+func (s *Service) moveSavedHarnessData(ctx context.Context) {
+	moveCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	done := make(chan struct{})
+	s.stopMovingSavedData = func() {
+		cancel()
+		<-done
+	}
+	go func() {
+		defer close(done)
+		s.harnessConfigs.KeepMovingSavedHarnessData(moveCtx)
+	}()
 }
 
 // watchServerLevels checks, at start and then regularly, that every server
@@ -426,6 +442,9 @@ func (s *Service) Stop(ctx context.Context) error {
 	if s.engine != nil {
 		err = s.engine.Stop(ctx)
 	}
+	if s.stopMovingSavedData != nil {
+		s.stopMovingSavedData()
+	}
 	if s.stopWatchingLevels != nil {
 		s.stopWatchingLevels()
 	}
@@ -442,11 +461,6 @@ func (s *Service) registerReconcilers() error {
 		Sandbox: s.options.SandboxReconcileJobConcurrency,
 		Power:   s.options.SandboxPowerReconcileJobConcurrency,
 	}); err != nil {
-		return err
-	}
-	// Delivers committed harness capture acknowledgments, including ones that
-	// outlive a server restart.
-	if err := s.engine.Register(harnessconfigs.HarnessConfigResourceType, s.harnessConfigs); err != nil {
 		return err
 	}
 	// Removes lapsed bindings with their expired events (ADR 26-10-27-880 §3).

@@ -67,7 +67,7 @@ internal/resources/sandboxes.Service            (+ SandboxReconciler)
 internal/resources/pools.Service
 internal/resources/pools.ControlPlane           (+ PoolReconciler)
 internal/resources/providers.Service
-internal/resources/harnessconfigs.Service       (also the harnessConfig reconciler)
+internal/resources/harnessconfigs.Service
 internal/resources/jobs.Service
 internal/resources/projects.Service
 internal/resources/secrets.Service
@@ -93,10 +93,8 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
 1. Registers reconcilers: `sandbox` and `sandboxPower`
    (`sandboxes.Service.RegisterJobs`, with
    `Options.SandboxReconcileJobConcurrency` and
-   `Options.SandboxPowerReconcileJobConcurrency`), `harnessConfig`
-   (`harnessconfigs.Service`, so committed save-back acknowledgments are
-   delivered across a restart),
-   and `pool` (`pools.ControlPlane.RegisterJobs`).
+   `Options.SandboxPowerReconcileJobConcurrency`) and `pool`
+   (`pools.ControlPlane.RegisterJobs`).
 2. On a server that started with no other member live
    (`cluster.Member.OthersLiveAtJoin`, ADR 26-12-08-417 §4): invalidates
    previous pool health with `Store.BeginPoolHealthChecks`, before any worker
@@ -120,7 +118,11 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    sealed, and before the engine, whose reconciles resolve providers by
    type; the same step takes `deliverProviderKey` off every linked driver's
    row (§9). It is the one place the server reads a driver's environment
-   variable. Then it starts the engine, whose reconciles resolve
+   variable. Then it starts the move of what harness save-back saved
+   (`harnessconfigs.Service.KeepMovingSavedHarnessData`, ADR 26-12-18-506
+   §3) in the background. The move runs a pass now, then one every minute
+   while a live server below `model.ServerLevelNoSaveBack` shares the
+   database, and a last one after it leaves. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
    The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
@@ -145,7 +147,7 @@ It runs once the server has stopped serving, after the cluster member drains
 longer takes, let their leases go as it drains, alongside the stop rather
 than after it. `Service.Stop(ctx)` stops the
 engine first, waiting for in-flight reconciles,
-then the provider instance watch, so it builds no provider after the
+then the move of saved harness data, then the provider instance watch, so it builds no provider after the
 providers close, then the asset service, waiting for every fetch and resolution in flight,
 whoever started it, and the work it runs when the release moves, and the
 secret service, waiting for an OAuth token renewal in flight without canceling

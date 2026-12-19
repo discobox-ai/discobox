@@ -1,6 +1,6 @@
 # 26-11-09-062 — A harness change wakes the pool like a port
 
-- **Status**: Accepted (narrows [26-11-03-815](26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md)
+- **Status**: Superseded by [26-12-18-506](26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md), which removes the harness change it woke the pool for. Before that: Accepted (narrows [26-11-03-815](26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md)
   §2, whose version moves only with the port snapshot, and §4, "Only ports
   wake the pool")
 - **Date**: 2026-11-09

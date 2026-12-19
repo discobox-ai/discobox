@@ -117,7 +117,6 @@ func HarnessConfigFor(ctx context.Context, config *model.HarnessConfig) *model.H
 	}
 	out := *config
 	out.Files = blankFiles(config.Files)
-	out.ConfiguredFiles = blankFiles(config.ConfiguredFiles)
 	out.FileOverrides = nil
 	out.Env = blankValues(config.Env)
 	out.EnvOverrides = blankValues(config.EnvOverrides)

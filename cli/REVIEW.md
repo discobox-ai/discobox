@@ -108,23 +108,22 @@
   the description they draw.
 - **Bound the work done on text from a box.** A diff, parse or layout run over
   content a sandbox supplied has a cost bound, not only escaped output: a
-  line-by-line diff's memory grows with lines times edits, and a settings
-  file under the 2 MiB capture limit was enough to exhaust the client.
+  line-by-line diff's memory grows with lines times edits, and a 2 MiB
+  settings file from a box was enough to exhaust the client.
   Bound the output, not only the input: re-indenting JSON grows by depth
   times values, and a 118 KB document indented to a gigabyte — the same
   mistake, made twice in one function.
-- **Compare a harness file's stored and exported forms by content, not
-  bytes.** A preview's `previous` is the stored file as the bundle shipped
-  it and its `file` is exporter output; laid out differently, a one-setting
-  change diffs as the whole file. The first fix compared them byte for byte.
-- **Nothing teaches configuring a harness.** A harness is set up inside a
-  discobox, and a box's change is saved with `admin harness save` or the
-  console's harness-changes band (ADR 26-11-02-152). Help, a hint or a band
-  that sends somebody to a setup out here is the model that was removed.
-  Signing in from here (`admin harness login`, the console's `l`) is a login,
-  not a setup (ADR 26-12-15-359 §2).
-  Saying what signing in and saving expose — a login typed in a box is
-  readable there, a save shares settings that can run commands — is not.
+- **Nothing teaches configuring a harness.** A harness runs with no setup
+  (ADR 26-11-02-152). Help, a hint or a band that sends somebody to a setup
+  out here is the model that was removed. Signing in from here
+  (`admin harness login`, the console's `l`) is a login, not a setup (ADR
+  26-12-15-359 §2).
+- **Nothing offers to save what a box changed.** A login made in a box stays
+  in that box (ADR 26-12-18-506). Help or console text that says a box's
+  settings or login can be saved, shared or reviewed for other boxes
+  describes a feature that is gone; sharing one is a sign-in from here or a
+  bound secret. Saying that a login typed in a box is readable there is
+  fine.
   `admin harness reset --include-overrides` is the one way back to a config
   with nothing but its bundle's files; a plain reset keeps a person's own.
 - **A sign-in flow sends nothing before the person confirms.** Every request
@@ -199,9 +198,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   as it stands, which is what keeps a deleted discobox's audit readable.
   `resolveSandboxID` is the rule of `admin box rm`, `unarchive` and `purge`
   alone. `selectSandbox` once resolved IDs only, so `attach mybox` sent a
-  name to the server as an ID; the other raw `admin box` forms and `admin
-  harness changes` refused a name as no such short ID until they called
-  `selectSandbox` too.
+  name to the server as an ID; the other raw `admin box` forms refused a name
+  as no such short ID until they called `selectSandbox` too.
 - **A blank DISCOBOX is refused by `selectSandbox` itself.** A given
   argument always goes to `selectSandbox`, which refuses `""` and whitespace
   ("DISCOBOX is blank"); no argument at all goes to `pickSandbox`, reached

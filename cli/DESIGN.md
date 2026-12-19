@@ -710,10 +710,7 @@ is an error rather than a lost convenience.
     above, and a dropped one is resumed from its cursor after the server's
     `retry:`, doubling while it fails to catch up. A deleted box is marked as
     well as dropped, so a read in flight that puts it back is read again. The
-    per-box harness-change preview follows the same rule: only the boxes this
-    beat read are asked again, and the rest keep their answer while their
-    candidate is the same (`refreshHarnessChanges`). The logins' plan windows
-    too (`attachLoginPlans`): a whole listing lists the secrets once, a beat
+    logins' plan windows follow the same rule (`attachLoginPlans`): a whole listing lists the secrets once, a beat
     reads only the logins of the boxes it read, and every other login keeps
     its last windows; usage is not on the stream, so a login spent only out
     of focus lags until the next whole listing. The credential inbox and
@@ -722,7 +719,7 @@ is an error rather than a lost convenience.
     ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
     `listSandboxes` asks `view=summary`, whose rows carry
     `runtime.agentSummary` (program state and kind, Git, a final provisioning
-    failure, the harness candidate) instead of the agent report, and
+    failure) instead of the agent report, and
     `withFocusDetail` replaces the focus's row with its `GetSandbox`, the one
     read beside it, polling or seeding a followed copy: the box somebody is
     reading keeps its ports, program text and provisioning text, and
@@ -1902,10 +1899,10 @@ first each discobox's state now, then each change (`events.go`).
   any (ADR 26-11-01-560 §2). Then what raises a console band on the box, each
   only when present (ADR 26-12-02-358 §5): `approvals=N`, with the kinds in
   parentheses when any is not a credential request (`formatApprovals`),
-  `rejected=N`, and `harness-changes`. The text line gives counts, never a
-  candidate ID or secret; `-o json` carries the IDs, so a script can tell a
-  new one from one it has seen. In a box with the discobox API it reads the
-  box's whole project, as `ls` does. `-o json` is one line of
+  and `rejected=N`. The text line gives counts, never a request ID or
+  secret; `-o json` carries the IDs, so a script can tell a new one from one
+  it has seen. An older server's `harnessChanges` is not decoded. In a box
+  with the discobox API it reads the box's whole project, as `ls` does. `-o json` is one line of
   JSON per event (`writeTerminalSafeJSONLine`): its `id`, `event` and `data`.
 - The console reads the same stream through the same `readSandboxEvents`, to
   know which box to read again rather than to draw an event (`sandboxFollow`;
@@ -1930,7 +1927,7 @@ waiting on its person, with no console open
   through `apiDataSource`, the console's own decoding; a plainer line when a
   read fails. A refusal on several boxes (a harness's) is announced once.
   The stream's opening snapshot is not a baseline: what is already waiting
-  is announced once. Harness changes notify nothing.
+  is announced once.
 - `desknotify` raises it. When that fails the bell rings on stderr (and
   always, with `--bell`), and the reason is printed when it differs from the
   last one printed. Every notification is also a line on stdout.
@@ -4090,29 +4087,25 @@ is a server only half the CLI can reach.
 
 ## Harnesses
 
-There is no configure step (ADR 26-11-02-152): every registered harness runs,
-and a harness is signed in and set up inside a discobox, or signed in from
-here (see below). What a box changes —
-settings, a login — is captured by its agent as a candidate, reviewed with
-`admin harness changes`, and saved with `admin harness save` (or discarded),
-which makes it the default for every discobox on that harness config. Save
-overwrites the chosen saved paths and captured credentials even after a
-concurrent edit, with no force mode or second confirmation (ADR 26-11-04-538).
-The
-console says the same with its green harness-changes band and, the first time
-a project sees one, an explainer recorded on the project
-(`harnessChangesExplained`, `admin project update --harness-changes-explained`).
-Before the save, `changes` and the console's review card say how long each login
-will stay bound for future boxes, forever said in words
-(`harnessLoginLifetime`, from the preview's `bindingTtlSeconds`).
+There is no configure step (ADR 26-11-02-152): every registered harness runs.
+Nothing reads a harness's files out of a box (ADR 26-12-18-506): a login made
+inside a discobox stays in that discobox. A login reaches every discobox on a
+harness config by a sign-in from here (see below) or a bound secret, and a file
+by an override (`harnesses update --file`, `harnesses edit`).
 
-`admin harness reset` (`internal/cli/harness.go`) forgets what was saved — the
-files and the logins saves created — returning the config to its bundle's
-defaults. A person's own files (overrides) are kept unless `--include-overrides`
-is given (ADR 26-11-04-711 §1). The project default is left alone: a reset
-harness still runs. `admin harness changes` marks a change at a path a person
-overrode as shadowed: a save keeps it beneath the override (§2). A reset also
-signs out of every provider signed in to from a client.
+A config's files are two sets, listed each path once (`harnessEffectiveFiles`):
+the person's `fileOverrides` over the bundle's `files`. `harnesses get` and the
+console's card say which set a file comes from and which it hides.
+`harnesses edit` writes every edit to `fileOverrides`, a bundle file's edit
+included. The deprecated `configuredFiles` and `saveBack` an older server may
+still send are decoded and never read: the upgrade moves the saved files into
+the overrides.
+
+`admin harness reset` (`internal/cli/harness.go`) signs out of every provider
+signed in to from a client. Secrets bound by hand stay bound. A person's own
+files and environment are kept unless `--include-overrides` is given, which
+leaves only the bundle's (ADR 26-11-04-711 §1). The project default is left
+alone: a reset harness still runs.
 
 `admin harness login HARNESS [PROVIDER]` (`internal/cli/harness_signin.go`)
 signs in to a provider the config's bundle declares, without a box (ADR
@@ -4120,7 +4113,7 @@ signs in to a provider the config's bundle declares, without a box (ADR
 for an API key with `--key` or `--key-stdin`, and sends the result to the config's sign-in
 route; the server stores it and binds it at the provider's variable, where
 it wins over every other binding. `admin harness logout HARNESS PROVIDER`
-removes it and the saved credential entries at its variable. A provider with `manualRoutes` has no fixed destination and is
+removes it and its binding. A provider with `manualRoutes` has no fixed destination and is
 refused: it is bound a secret with routes of the person's own.
 `admin harness update --env` sets the person's own environment on the
 config, by the same rules as the console's environment editor.
@@ -4140,9 +4133,7 @@ real terminal, handed over with `tea.Exec`: `EditHarnessFile` reuses
 `editHarnessFile`, with `create` for a new file of the person's own;
 `EditHarnessEnv` edits the environment as `NAME=VALUE` lines; and
 `SignInHarness` runs `admin harness login`'s flow on the plain terminal.
-`SignOutHarness` needs none. The listing row carries the box's reported
-`harnessConfigCandidate` (`Sandbox.HarnessConfigCandidate`), which is the
-harness-changes band's occurrence.
+`SignOutHarness` needs none.
 
 ## Pool Health Display
 

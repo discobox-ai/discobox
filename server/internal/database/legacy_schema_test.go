@@ -149,11 +149,11 @@ func testMigrateFromRelease(t *testing.T, release string) {
 		if err := db.Write.First(&login, "id = ?", "sec_login").Error; err != nil {
 			t.Fatal(err)
 		}
-		if login.MaxBindingTTL != 0 || login.SavedEnvName != "CLAUDE_CODE_OAUTH_TOKEN" {
-			t.Fatalf("saved login: limit %d, variable %q, want no limit and CLAUDE_CODE_OAUTH_TOKEN", login.MaxBindingTTL, login.SavedEnvName)
+		if login.MaxBindingTTL != 0 {
+			t.Fatalf("saved login: limit %d, want no limit", login.MaxBindingTTL)
 		}
 	}
-	// The harness's binding is the saved login's, checked above by its variable.
+	// The harness's binding is the saved login's.
 	var bindings []model.SecretBinding
 	if err := db.Write.Where("target_kind <> ?", model.SecretBindingTargetHarnessConfig).Find(&bindings).Error; err != nil {
 		t.Fatal(err)
@@ -276,8 +276,8 @@ func TestMigrateSavedLoginFromAReleaseWithBindings(t *testing.T) {
 	if err := db.Write.First(&login, "id = ?", "sec_login").Error; err != nil {
 		t.Fatal(err)
 	}
-	if login.MaxBindingTTL != 0 || login.SavedEnvName != "CLAUDE_CODE_OAUTH_TOKEN" {
-		t.Fatalf("saved login: limit %d, variable %q, want no limit and CLAUDE_CODE_OAUTH_TOKEN", login.MaxBindingTTL, login.SavedEnvName)
+	if login.MaxBindingTTL != 0 {
+		t.Fatalf("saved login: limit %d, want no limit", login.MaxBindingTTL)
 	}
 }
 

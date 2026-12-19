@@ -1152,6 +1152,11 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	if err != nil {
 		return nil, err
 	}
+	// The teardown is what a box built before save-back was removed cannot
+	// come back from on its older agent (ADR 26-12-18-506 §6).
+	if err := refuseOlderAgentRebuild(sandbox, repin); err != nil {
+		return nil, err
+	}
 	admitted, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStatePresent, true, func(sb *model.Sandbox) {
 		sb.RepairGeneration = sb.Generation
 		repin.apply(sb)
@@ -1452,6 +1457,11 @@ func (s *Service) UpgradeSandbox(ctx context.Context, projectID, sandboxID strin
 	}
 	repin, err := s.currentRepin(ctx, existing)
 	if err != nil {
+		return nil, err
+	}
+	// A harness pin that moved alone would rebuild a box built before
+	// save-back was removed on its older agent (ADR 26-12-18-506 §6).
+	if err := refuseOlderAgentRebuild(existing, repin); err != nil {
 		return nil, err
 	}
 	if !repin.Available {
@@ -1822,11 +1832,16 @@ func (s *Service) latestRelease() services.ReleasePins {
 // which report a sandbox's available upgrade and must give the same answer this
 // service applies. The release's bundles are the ones last resolved, never
 // asked for afresh: a read is not held up by a registry.
+//
+// It reads the configs that hold a sign-in too, which a running box built
+// before save-back was removed is warned against (ADR 26-12-18-506 §6).
 func (s *Service) UpgradeBasis(ctx context.Context, projectID string) (services.SandboxUpgradeBasis, error) {
 	basis := services.SandboxUpgradeBasis{Release: s.latestRelease()}
 	fallback, err := s.fallbackHarnessConfig(ctx, projectID)
 	basis.Fallback = fallback
-	return basis, err
+	signedIn, signedInErr := s.store.SignedInHarnessConfigs(ctx, projectID)
+	basis.SignedIn = signedIn
+	return basis, errors.Join(err, signedInErr)
 }
 
 // CompleteSandboxSourcePush reports that a client finished delivering a
@@ -1980,6 +1995,7 @@ func (s *Service) NewSandboxReconciler() *SandboxReconciler {
 		WithSandboxReconcileEngine(s.engine),
 		WithArchiveRetention(s.archiveRetention),
 		WithServerPeerID(s.serverPeerID),
+		WithBuiltBeforeRepin(s.repinBuiltBeforeForRebuild),
 	)
 }
 

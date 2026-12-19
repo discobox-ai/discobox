@@ -180,7 +180,6 @@ func TestPeopleReachWhatTheirRoleAllows(t *testing.T) {
 		"change the project":     {http.MethodPatch, "", map[string]any{}},
 		"add a member":           {http.MethodPut, "/members", map[string]any{"userId": personID("x"), "role": "project_admin"}},
 		"bind to own discobox":   {http.MethodPost, "/sandboxes/" + memberBox + "/secret-bindings", map[string]any{}},
-		"save harness changes":   {http.MethodPost, "/sandboxes/" + memberBox + "/harness-config-changes/save", map[string]any{}},
 		"approve a secret":       {http.MethodPost, "/secret-requests/x/approve", map[string]any{}},
 		"approve API access":     {http.MethodPost, "/api-access-requests/x/approve", map[string]any{}},
 		"create a pool":          {http.MethodPost, "/pools", map[string]any{}},

@@ -22,7 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/callbudget"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -134,32 +134,6 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, errDestinationsNotTaken
 	}
 	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata, p.takesSignIns, p.takesUsage)
-	if opts.ResolvedHarnessConfig != nil {
-		resolved := request.ResolvedHarnessConfig.Value
-		if value := opts.ResolvedHarnessConfig.SaveBack; value != nil {
-			data, err := json.Marshal(value)
-			if err != nil {
-				return nil, state, err
-			}
-			var converted poolclient.HarnessConfigSaveBack
-			if err := json.Unmarshal(data, &converted); err != nil {
-				return nil, state, err
-			}
-			resolved.SaveBack = poolclient.NewOptHarnessConfigSaveBack(converted)
-		}
-		if value := opts.ResolvedHarnessConfig.CaptureBaseline; value != nil {
-			data, err := json.Marshal(value)
-			if err != nil {
-				return nil, state, err
-			}
-			var converted poolclient.HarnessCaptureBaseline
-			if err := json.Unmarshal(data, &converted); err != nil {
-				return nil, state, err
-			}
-			resolved.CaptureBaseline = poolclient.NewOptHarnessCaptureBaseline(converted)
-		}
-		request.ResolvedHarnessConfig.SetTo(resolved)
-	}
 	poolSandbox, err := client.PoolCreateSandbox(ctx, request, poolclient.PoolCreateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID})
 	if err != nil {
 		mapped := mapPoolClientError(err)
@@ -918,8 +892,7 @@ func (p *poolAgentClient) sandboxAgentAuthTokenProvider(ref sandbox.SandboxRef, 
 func requiresSandboxAgentToken(scopes []string) bool {
 	for _, scope := range scopes {
 		switch scope {
-		case harnesscapture.ScopeRead, harnesscapture.ScopeCapture, harnesscapture.ScopeWrite,
-			poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite,
+		case poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite,
 			poolagentauth.ScopeFilesRead, poolagentauth.ScopeFilesWrite,
 			poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUDPConnect, poolagentauth.ScopeUnixConnect,
 			// The worktree's Git route is served by the sandbox agent, which
@@ -1235,6 +1208,12 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 		}
 		if len(rhc.AdditionalGroups) > 0 {
 			resolved.AdditionalGroups = poolclient.NewOptNilStringArray(rhc.AdditionalGroups)
+		}
+		if files := rhc.Credentials.CredentialFiles; len(files) > 0 {
+			resolved.CredentialFiles = poolclient.NewOptNilStringArray(files)
+		}
+		if settings := poolCredentialSettings(rhc.Credentials.CredentialSettings); len(settings) > 0 {
+			resolved.CredentialSettings = poolclient.NewOptNilHarnessCredentialSettingArray(settings)
 		}
 		out.ResolvedHarnessConfig = poolclient.NewOptResolvedHarnessConfig(resolved)
 	}
@@ -1870,4 +1849,21 @@ func (p *poolAgentClient) RefreshSource(ctx context.Context, ref sandbox.Sandbox
 		out.Updates = append(out.Updates, sourcecache.RefUpdate{Ref: update.Ref, Old: update.Old.Or(""), New: update.New.Or("")})
 	}
 	return out, nil
+}
+
+// poolCredentialSettings is the harness's credential document schemas in the
+// pool API's shape.
+func poolCredentialSettings(settings []harnesscred.Setting) []poolclient.HarnessCredentialSetting {
+	out := make([]poolclient.HarnessCredentialSetting, 0, len(settings))
+	for _, setting := range settings {
+		converted := poolclient.HarnessCredentialSetting{Path: setting.Path, Format: setting.Format, Exclude: setting.Exclude}
+		if setting.Fields != nil {
+			converted.Fields = poolclient.NewOptHarnessCredentialSettingFields(poolclient.HarnessCredentialSettingFields(setting.Fields))
+		}
+		if setting.CreateOnly {
+			converted.CreateOnly = poolclient.NewOptBool(true)
+		}
+		out = append(out, converted)
+	}
+	return out
 }

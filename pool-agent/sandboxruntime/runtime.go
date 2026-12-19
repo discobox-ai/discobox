@@ -29,7 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -786,9 +786,15 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 			// compares the bundles), so an agent that does not read the file,
 			// running or stopped, takes a new container, which writes one it
 			// reads (ADR 26-11-24-519 §3).
-			readsWritten := true
+			readsWritten, credentialsUnread := true, false
 			if moved != movedBase && delivery(req).PlacesAgent() {
 				if readsWritten, err = r.agentReadsWritten(ctx, sandboxID); err != nil {
+					return nil, err
+				}
+				// The same holds for a file an older pool wrote with the
+				// harness's credential files declared only in saveBack, which
+				// the agent no longer reads (ADR 26-12-18-506 §6).
+				if credentialsUnread, err = r.declaresCredentialsUnread(sandboxID, req); err != nil {
 					return nil, err
 				}
 			}
@@ -801,6 +807,8 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 				reason = "its pins and the sandbox base image moved"
 			case !readsWritten:
 				reason = "its agent pin moved to an agent that does not read its sandbox.json"
+			case credentialsUnread:
+				reason = "its sandbox.json declares its harness's credential files where its agent does not read them"
 			case moved == movedPins && existing.Status == StatusRunning:
 				// Restarted into them, keeping its store and what it
 				// provisioned. An upgrade restarts a running sandbox and
@@ -1471,6 +1479,8 @@ func (r *DockerSandboxRuntime) writeSandboxHarnessConfig(ctx context.Context, sa
 	if err := writeSandboxManifest(configDir, data); err != nil {
 		return err
 	}
+	// This pool writes no saveBack (ADR 26-12-18-506 §6).
+	version.NoSaveBack = true
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
 		return err
 	}
@@ -1777,35 +1787,19 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 		doc.Runtime.ProxyEnvs = proxyEnvNames
 	}
 	if resolved, ok := req.ResolvedHarnessConfig.Get(); ok {
-		if value, ok := resolved.SaveBack.Get(); ok {
-			data, err := json.Marshal(&value)
-			if err != nil {
-				return doc, err
-			}
-			doc.Image.SaveBack = new(harnesscapture.Definition)
-			if err := json.Unmarshal(data, doc.Image.SaveBack); err != nil {
-				return doc, err
-			}
-			if err := doc.Image.SaveBack.Validate(); err != nil {
-				return doc, err
-			}
+		// The harness's credential documents (ADR 26-12-18-506 §2): only
+		// these resolve a {"$secret": NAME} leaf in the box. A declaration
+		// that does not validate is refused rather than delivered, since the
+		// box would install its documents as literal files.
+		doc.Image.CredentialFiles = resolved.CredentialFiles.Or(nil)
+		for _, setting := range resolved.CredentialSettings.Or(nil) {
+			doc.Image.CredentialSettings = append(doc.Image.CredentialSettings, harnesscred.Setting{
+				Path: setting.Path, Format: setting.Format, Fields: map[string]string(setting.Fields.Or(nil)),
+				Exclude: setting.Exclude, CreateOnly: setting.CreateOnly.Or(false),
+			})
 		}
-		if value, ok := resolved.CaptureBaseline.Get(); ok {
-			data, err := json.Marshal(&value)
-			if err != nil {
-				return doc, err
-			}
-			doc.Runtime.CaptureBaseline = new(harnesscapture.Baseline)
-			if err := json.Unmarshal(data, doc.Runtime.CaptureBaseline); err != nil {
-				return doc, err
-			}
-		}
-	}
-	if doc.Image.SaveBack != nil {
-		baseline := doc.Runtime.CaptureBaseline
-		resolved := req.ResolvedHarnessConfig.Value
-		if baseline == nil || baseline.HarnessConfigID != resolved.ID || baseline.ConfigRevision < 1 || baseline.ManifestDigest == "" {
-			return doc, errors.New("harness capture requires matching delivery provenance")
+		if err := doc.Image.Validate(); err != nil {
+			return doc, fmt.Errorf("harness credentials: %w", err)
 		}
 	}
 

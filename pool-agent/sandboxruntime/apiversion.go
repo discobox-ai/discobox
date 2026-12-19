@@ -13,6 +13,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
 
 // The sandbox.json apiVersion a pool writes is one the sandbox's pinned agent
@@ -44,6 +45,11 @@ type sandboxConfigRecord struct {
 	Layer string `json:"layer"`
 	// Writes is the version the pool writes for Layer: the newest it reads.
 	Writes string `json:"writes"`
+	// NoSaveBack is whether a pool that writes no saveBack wrote the
+	// sandbox.json, with the harness's credential documents declared under
+	// harness, where this release's agent reads them (ADR 26-12-18-506 §2).
+	// False for a file an older pool wrote, or one from before the record.
+	NoSaveBack bool `json:"noSaveBack,omitempty"`
 }
 
 func (r *sandboxCore) sandboxConfigRecordPath(sandboxID string) string {
@@ -181,5 +187,24 @@ func (r *sandboxCore) agentReadsWritten(ctx context.Context, sandboxID string) (
 	}
 	// This layer reads the file too, which the next create need not ask its
 	// bundle again, and the next file written for it is its newest.
-	return true, r.recordSandboxConfig(sandboxID, sandboxConfigRecord{APIVersion: written, Layer: layer, Writes: writes})
+	return true, r.recordSandboxConfig(sandboxID, sandboxConfigRecord{APIVersion: written, Layer: layer, Writes: writes, NoSaveBack: record.NoSaveBack})
+}
+
+// declaresCredentialsUnread reports whether the sandbox's sandbox.json was
+// written before save-back was removed while its harness declares credential
+// files. That file declares them only in saveBack, which this release's agent
+// does not read, so the agent would install the harness's credential
+// documents as literal files. A container keeps the file when its pins move
+// in place, so such a container is rebuilt, which writes the declaration
+// where the agent reads it (ADR 26-12-18-506 §6).
+func (r *sandboxCore) declaresCredentialsUnread(sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (bool, error) {
+	resolved, ok := req.ResolvedHarnessConfig.Get()
+	if !ok || len(resolved.CredentialFiles.Or(nil)) == 0 {
+		return false, nil
+	}
+	record, recorded, err := r.readSandboxConfig(sandboxID)
+	if err != nil {
+		return false, err
+	}
+	return !recorded || !record.NoSaveBack, nil
 }

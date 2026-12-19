@@ -12,9 +12,9 @@ ARG HARNESS_METADATA
 # so the expansion does.
 LABEL io.discobox.image.v1="${HARNESS_METADATA:?HARNESS_METADATA build argument is required: pass --build-arg HARNESS_METADATA=\"\$(jq -c . harness/codex-cli/image.json)\"}"
 COPY harness/codex-cli/agent.conf harness/codex-cli/check-cli.sh harness/codex-cli/check-launcher.sh harness/codex-cli/hooks.json harness/codex-cli/install-cli.sh harness/codex-cli/launch.sh harness/codex-cli/trust.cjs harness/codex-cli/provision.yaml harness/codex-cli/system-config.toml /features/codex-cli/
-COPY harness/codex-cli/capture.sh harness/codex-cli/image.json /features/codex-cli/
-COPY harness/codex-cli/codex-normalize.cjs /features/codex-cli/
-# The exporter is owned by this harness; the generic platform has no JS runtime.
-COPY harness/capture/runtime.cjs harness/capture/signin.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/codex-cli/harness-capture/
+COPY harness/codex-cli/image.json /features/codex-cli/
+# The trust writer's settings parser and the sign-in engine are owned by this
+# harness; the generic platform has no JS runtime.
+COPY harness/capture/signin.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/codex-cli/harness-capture/
 COPY harness/codex-cli/codex-signin.cjs /features/codex-cli/
 # The sign-in engine every launcher that writes a sign-in shares.

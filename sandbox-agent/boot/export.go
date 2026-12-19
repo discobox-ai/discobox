@@ -178,9 +178,11 @@ func runtimeStateExportExclusions(volumes []harness.ResolvedVolume, uid int) map
 	return out
 }
 
-// A previous image's manifest may have only /var/lib/discobox. Explicitly
-// exclude private capture state in every ancestor backing tree, including an
-// overlay upper, as well as its dedicated volume when one is present.
+// The capture state an agent from before ADR 26-12-18-506 kept, which a box
+// stopped before its agent was upgraded still holds: a previous image's
+// manifest may have only /var/lib/discobox. Explicitly exclude it in every
+// ancestor backing tree, including an overlay upper, as well as its dedicated
+// volume when one is present.
 func captureExportExclusions(volumes []harness.ResolvedVolume, uid int, privatePath string) map[string]struct{} {
 	out := map[string]struct{}{}
 	for _, v := range volumes {

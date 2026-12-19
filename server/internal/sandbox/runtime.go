@@ -10,7 +10,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/auditid"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -423,8 +423,9 @@ type UpdateOptions struct {
 // ResolvedHarnessConfig is the sandbox-local harness configuration captured
 // at sandbox create time.
 type ResolvedHarnessConfig struct {
-	SaveBack        *harnesscapture.Definition
-	CaptureBaseline *harnesscapture.Baseline
+	// Credentials are which of the files are credential documents, whose
+	// {"$secret": NAME} leaves the box resolves (ADR 26-12-18-506 §2).
+	Credentials     harnesscred.Declaration
 	ID              string
 	Name            string
 	Description     string
@@ -432,8 +433,8 @@ type ResolvedHarnessConfig struct {
 	RelaunchCommand []string
 	Files           []model.HarnessConfigFile
 	// ConfiguredFiles overlays Files by path (docs/adr/0012 §1's Files
-	// overlay rule): files saved back from a box, kept separate from the
-	// image baseline so a save never has to reconstruct or duplicate it.
+	// overlay rule): the files save-back saved, on a config the move has
+	// not reached yet (ADR 26-12-18-506 §3). Empty once it has.
 	ConfiguredFiles []model.HarnessConfigFile
 	// FileOverrides are a person's files (ADR 26-11-04-028), overlaying both
 	// sets above by path.

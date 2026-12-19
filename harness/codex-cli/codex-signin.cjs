@@ -2,7 +2,7 @@
 // ~/.codex/auth.json. A ChatGPT sign-in is `tokens`, with OPENAI_API_KEY null:
 // Codex uses a key when one is there. Codex reads the account and plan from
 // the id_token's claims, so it is one carrying the sign-in's recorded claims
-// and nothing else, unsigned, as save-back's is (codex-normalize.cjs). An API
+// and nothing else, unsigned, as a credential document's is. An API
 // key is OPENAI_API_KEY alone. Either takes out auth_mode, which would
 // otherwise choose between them, and last_refresh goes with the tokens.
 "use strict";

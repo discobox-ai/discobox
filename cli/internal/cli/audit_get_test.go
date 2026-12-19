@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -172,5 +173,27 @@ func TestAuditGetJSONIsTheRecord(t *testing.T) {
 	}
 	if got.ID != "evt_hook" || got.Event != "PreToolUse" {
 		t.Fatalf("record = %+v", got)
+	}
+}
+
+// indentedSize is what keeps a layout bounded, so it is never under what
+// json.Indent writes: not for whitespace the document already has, which
+// indenting drops, and not for whitespace after its last token, which it keeps.
+func TestIndentedSizeIsAnUpperBound(t *testing.T) {
+	for _, doc := range []string{
+		`{"a":[1,2]}`,
+		"  \n\t{\"a\":[1,2]}",
+		"[1]" + strings.Repeat(" ", 100),
+		"{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}\n\n",
+		`{"s":"  spaces, inside: [a string] "}`,
+		`[[],{},[[]],""]`,
+	} {
+		var indented bytes.Buffer
+		if err := json.Indent(&indented, []byte(doc), "", "  "); err != nil {
+			t.Fatalf("%q: %v", doc, err)
+		}
+		if size := indentedSize(doc, auditBodyShown); size < indented.Len() {
+			t.Errorf("%q: indentedSize %d is under the indented size %d", doc, size, indented.Len())
+		}
 	}
 }

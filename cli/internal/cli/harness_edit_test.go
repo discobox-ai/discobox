@@ -27,32 +27,31 @@ func editTestConfig() *apimodel.HarnessConfig {
 		Files: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
 			{Path: "settings.json", Content: "declared"},
 		}),
-		ConfiguredFiles: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
-			{Path: ".claude.json", Content: "configured", CreateOnly: apiclientgen.NewOptBool(true)},
-			{Path: "settings.json", Content: "configured overlay"},
+		FileOverrides: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
+			{Path: ".claude.json", Content: "mine", CreateOnly: apiclientgen.NewOptBool(true)},
+			{Path: "notes.md", Content: "notes"},
 		}),
 	}
 }
 
 // Each path is listed once, as a sandbox is given it: a person's override
-// over the configured overlay over the bundle's file.
+// over the bundle's file.
 func TestFindHarnessFileIsTheEffectiveFile(t *testing.T) {
 	cfg := editTestConfig()
 	file, ok := findHarnessFile(cfg, "settings.json")
-	if !ok || file.Source != tui.HarnessFileSaved || file.Content != "configured overlay" ||
-		len(file.Shadows) != 1 || file.Shadows[0] != tui.HarnessFileFromBundle {
-		t.Fatalf("findHarnessFile(settings.json) = %+v, %v; want the configured overlay over the bundle's", file, ok)
+	if !ok || file.Source != tui.HarnessFileFromBundle || file.Content != "declared" || len(file.Shadows) != 0 {
+		t.Fatalf("findHarnessFile(settings.json) = %+v, %v; want the bundle's", file, ok)
 	}
 	if _, ok := findHarnessFile(cfg, "missing"); ok {
 		t.Fatal("findHarnessFile should miss unknown paths")
 	}
-	cfg.FileOverrides = apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{{Path: "settings.json", Content: "mine"}})
+	cfg.FileOverrides = apiclientgen.NewOptNilHarnessConfigFileArray(append(cfg.FileOverrides.Or(nil), apimodel.HarnessConfigFile{Path: "settings.json", Content: "mine"}))
 	file, _ = findHarnessFile(cfg, "settings.json")
 	if file.Source != tui.HarnessFileOverride || file.Content != "mine" ||
-		len(file.Shadows) != 2 || file.Shadows[0] != tui.HarnessFileSaved {
-		t.Fatalf("findHarnessFile(settings.json) = %+v; want the override over both", file)
+		len(file.Shadows) != 1 || file.Shadows[0] != tui.HarnessFileFromBundle {
+		t.Fatalf("findHarnessFile(settings.json) = %+v; want the override over the bundle's", file)
 	}
-	if n := len(harnessEffectiveFiles(cfg)); n != 2 {
+	if n := len(harnessEffectiveFiles(cfg)); n != 3 {
 		t.Fatalf("effective files = %d, want each path once", n)
 	}
 }
@@ -154,7 +153,9 @@ func fakeEditor(t *testing.T, write string) {
 	t.Setenv(fakeEditorEnv, write)
 }
 
-func TestEditHarnessFileUpdatesConfiguredBucket(t *testing.T) {
+// A person's own file is edited in place among their overrides, which keep
+// their order and flags.
+func TestEditHarnessFileEditsAnOverrideInPlace(t *testing.T) {
 	fakeEditor(t, "edited")
 
 	var gotBody map[string]any
@@ -186,12 +187,12 @@ func TestEditHarnessFileUpdatesConfiguredBucket(t *testing.T) {
 	if gotBody["revision"] != float64(7) {
 		t.Fatalf("lost original editor revision: %v", gotBody["revision"])
 	}
-	if _, ok := gotBody["fileOverrides"]; ok {
-		t.Fatalf("editing a configured file must not touch a person's files: %v", gotBody)
+	if _, ok := gotBody["files"]; ok {
+		t.Fatalf("editing an override sent the bundle's files: %v", gotBody)
 	}
-	files, ok := gotBody["configuredFiles"].([]any)
+	files, ok := gotBody["fileOverrides"].([]any)
 	if !ok || len(files) != 2 {
-		t.Fatalf("configuredFiles = %v, want the full 2-entry set", gotBody["configuredFiles"])
+		t.Fatalf("fileOverrides = %v, want the full 2-entry set", gotBody["fileOverrides"])
 	}
 	edited := files[0].(map[string]any)
 	if edited["path"] != ".claude.json" || edited["content"] != "edited" {
@@ -200,7 +201,7 @@ func TestEditHarnessFileUpdatesConfiguredBucket(t *testing.T) {
 	if edited["createOnly"] != true {
 		t.Fatalf("edited entry lost its createOnly flag: %v", edited)
 	}
-	if other := files[1].(map[string]any); other["content"] != "configured overlay" {
+	if other := files[1].(map[string]any); other["path"] != "notes.md" || other["content"] != "notes" {
 		t.Fatalf("sibling file content changed: %v", other)
 	}
 }
@@ -232,10 +233,8 @@ func TestEditHarnessFileSavesABundleFileAsAnOverride(t *testing.T) {
 	if _, err := (&App{}).editHarnessFile(context.Background(), client, "project-1", cfg, "bundle.json", false, nil, os.Stdout, os.Stderr); err != nil {
 		t.Fatalf("editHarnessFile: %v", err)
 	}
-	for _, key := range []string{"files", "configuredFiles"} {
-		if _, ok := gotBody[key]; ok {
-			t.Fatalf("editing a bundle file sent %s: %v", key, gotBody)
-		}
+	if _, ok := gotBody["files"]; ok {
+		t.Fatalf("editing a bundle file sent the bundle's files: %v", gotBody)
 	}
 	files, ok := gotBody["fileOverrides"].([]any)
 	if !ok || len(files) != 2 {
@@ -396,10 +395,7 @@ func TestEditHarnessFileCreatesAPersonsFile(t *testing.T) {
 		t.Fatalf("editHarnessFile = %v, %v", changed, err)
 	}
 	files, _ := gotBody["fileOverrides"].([]any)
-	if len(files) != 1 || files[0].(map[string]any)["path"] != ".codex/config.toml" || files[0].(map[string]any)["content"] != "model = \"x\"\n" {
+	if len(files) != 3 || files[2].(map[string]any)["path"] != ".codex/config.toml" || files[2].(map[string]any)["content"] != "model = \"x\"\n" {
 		t.Fatalf("fileOverrides = %v", gotBody["fileOverrides"])
-	}
-	if _, ok := gotBody["configuredFiles"]; ok {
-		t.Fatalf("a new file touched the saved files: %v", gotBody)
 	}
 }

@@ -41,7 +41,6 @@ type harnessUpdateOptions struct {
 func (a *App) newHarnessCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "harness", Aliases: []string{"harnesses"}, Short: "Manage harness configs"}
 	cmd.AddCommand(a.newHarnessListCommand())
-	cmd.AddCommand(a.newHarnessChangesCommand(), a.newHarnessSaveCommand(), a.newHarnessDiscardCommand(), a.newHarnessReconsiderCommand())
 	cmd.AddCommand(a.newHarnessGetCommand())
 	cmd.AddCommand(a.newHarnessCreateCommand())
 	cmd.AddCommand(a.newHarnessResetCommand())
@@ -218,21 +217,19 @@ func (a *App) newHarnessCreateCommand() *cobra.Command {
 	return cmd
 }
 
-// newHarnessResetCommand returns a harness config to its bundle's defaults
-// (ADR 26-11-02-152 §3): the files and logins saved from discoboxes' harness
-// changes go, and the bundle's own baseline is what every box gets again.
+// newHarnessResetCommand signs a harness config out of every provider and,
+// with --include-overrides, returns its files and environment to the bundle's
+// (ADR 26-12-18-506 §4).
 func (a *App) newHarnessResetCommand() *cobra.Command {
 	var includeOverrides bool
 	cmd := &cobra.Command{
 		Use:   "reset HARNESS",
-		Short: "Forget a harness's saved settings and logins",
-		Long: "Return the harness to its bundle's defaults: remove the settings files saved\n" +
-			"from discoboxes' harness changes, and the logins those saves created along with\n" +
-			"their bindings. Secrets you bound to the harness by hand are kept, and so are\n" +
-			"the files you added or overrode and the environment variables you set yourself,\n" +
-			"unless --include-overrides is given.\n" +
-			"New discoboxes on the harness start from the bundle's defaults, signed out; a\n" +
-			"login made in one of them can be saved again.",
+		Short: "Sign a harness out of every provider",
+		Long: "Sign the harness out of every provider 'discobox admin harness login' signed it\n" +
+			"in to, removing those logins and their bindings. Secrets you bound to the\n" +
+			"harness with 'discobox admin secret bind' are kept. So are the files you added\n" +
+			"or overrode and the environment variables you set, unless --include-overrides\n" +
+			"is given: then they go too, and the harness is left with only its bundle's.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeHarnessConfigs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -269,8 +266,8 @@ func (a *App) newHarnessRefreshImageCommand() *cobra.Command {
 			"tag keeps describing a bundle that no longer exists under it — and its discoboxes\n" +
 			"never report an available upgrade. Built-in harnesses refresh themselves on\n" +
 			"server start; harnesses registered from your own bundle need this. A harness\n" +
-			"registered before bundles needs one first: `update --bundle`. Saved settings\n" +
-			"and logins are kept.",
+			"registered before bundles needs one first: `update --bundle`. Your files,\n" +
+			"environment variables and logins are kept.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeHarnessConfigs,
 		RunE: func(cmd *cobra.Command, args []string) error {

@@ -15,8 +15,8 @@ import (
 )
 
 // A harness config becomes a harness row: its identity, whether it is the
-// project default, and its files with the ones saved from discoboxes first,
-// since those overlay the image-declared file of the same path.
+// project default, and its files with a person's overrides first, since those
+// overlay the image-declared file of the same path.
 func TestToTUIHarness(t *testing.T) {
 	cfg := apimodel.HarnessConfig{
 		ID: "hc_1", Name: "Claude", Slug: "claude", BuiltIn: true,
@@ -27,8 +27,6 @@ func TestToTUIHarness(t *testing.T) {
 		}),
 		Files: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
 			{Path: "settings.json", Content: "{}"},
-		}),
-		ConfiguredFiles: apiclientgen.NewOptNilHarnessConfigFileArray([]apimodel.HarnessConfigFile{
 			{Path: ".claude.json", Content: "{}", CreateOnly: apiclientgen.NewOptBool(true)},
 		}),
 		UpdatedAt: time.Unix(10, 0),
@@ -43,13 +41,13 @@ func TestToTUIHarness(t *testing.T) {
 		t.Fatalf("secrets = %+v, want the declaration carried through", harness.Secrets)
 	}
 	if len(harness.Files) != 2 {
-		t.Fatalf("files = %+v, want both sets", harness.Files)
+		t.Fatalf("files = %+v, want both of the bundle's", harness.Files)
 	}
-	if harness.Files[0].Path != ".claude.json" || harness.Files[0].Source != tui.HarnessFileSaved || !harness.Files[0].CreateOnly {
-		t.Fatalf("first file = %+v, want the saved .claude.json", harness.Files[0])
+	if harness.Files[0].Path != "settings.json" || harness.Files[0].Source != tui.HarnessFileFromBundle {
+		t.Fatalf("first file = %+v, want the image-declared settings.json", harness.Files[0])
 	}
-	if harness.Files[1].Path != "settings.json" || harness.Files[1].Source != tui.HarnessFileFromBundle {
-		t.Fatalf("second file = %+v, want the image-declared settings.json", harness.Files[1])
+	if harness.Files[1].Path != ".claude.json" || harness.Files[1].Source != tui.HarnessFileFromBundle || !harness.Files[1].CreateOnly {
+		t.Fatalf("second file = %+v, want the create-only .claude.json", harness.Files[1])
 	}
 
 	// A person's override of a path leads, naming the file it hides.

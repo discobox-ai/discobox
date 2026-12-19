@@ -1201,10 +1201,9 @@ func TestRunningWarningKeepsActions(t *testing.T) {
 	boxes := testSandboxes()[:1]
 	boxes[0].Message = "ensure failed"
 	ds := newFakeSource(boxes...)
-	ds.harnessChanges = HarnessChanges{CandidateID: "warning-review", State: "pending", Files: []HarnessChangedFile{{Path: "settings.json", Action: "add"}}}
 	m := newTestModel(t, ds)
 	send(t, m, keyPress("tab"))
-	for _, label := range []string{"attach", "shell", "stop", "review config"} {
+	for _, label := range []string{"attach", "shell", "stop"} {
 		found := false
 		for _, action := range m.actions(m.list.targets()) {
 			if action.label == label {
@@ -1220,10 +1219,6 @@ func TestRunningWarningKeepsActions(t *testing.T) {
 	}
 	if got := m.list.count(); got != len(boxes) {
 		t.Fatalf("count %d, want %d", got, len(boxes))
-	}
-	send(t, m, keyPress("H"))
-	if !strings.Contains(dialogText(m), "settings.json") {
-		t.Fatalf("review config did not open: %s", dialogText(m))
 	}
 }
 
