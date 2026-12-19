@@ -732,7 +732,10 @@ does not know the column. A box pinned to no agent is not one.
   sync that finds its container gone re-pins it rather than rebuilding it as
   it is (`repinBuiltBeforeForRebuild`). While the release's agent cannot be
   resolved, each of these is refused: the action gets the reason, and
-  nothing is recorded. A running one is never restarted for it.
+  nothing is recorded. A running one is never restarted for it. The re-pin's
+  create rebuilds a Docker pool's container whose `sandbox.json` an older
+  pool wrote, since this release's agent reads no `saveBack` in it
+  ([pool-agent DESIGN.md, Delivering the Agent](../../../../pool-agent/DESIGN.md#delivering-the-agent)).
 - A running one is warned on every read (`services.SandboxSignInWarning`, in
   `Sandbox.warnings`) when its agent's status does not say `signIns`, its
   config's credential declaration names files, and its config holds a

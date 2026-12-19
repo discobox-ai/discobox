@@ -803,9 +803,15 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 			// compares the bundles), so an agent that does not read the file,
 			// running or stopped, takes a new container, which writes one it
 			// reads (ADR 26-11-24-519 §3).
-			readsWritten := true
+			readsWritten, credentialsUnread := true, false
 			if moved != movedBase && delivery(req).PlacesAgent() {
 				if readsWritten, err = r.agentReadsWritten(ctx, sandboxID); err != nil {
+					return nil, err
+				}
+				// The same holds for a file an older pool wrote with the
+				// harness's credential files declared only in saveBack, which
+				// the agent no longer reads (ADR 26-12-18-506 §6).
+				if credentialsUnread, err = r.declaresCredentialsUnread(sandboxID, req); err != nil {
 					return nil, err
 				}
 			}
@@ -818,6 +824,8 @@ func (r *DockerSandboxRuntime) createAccepted(ctx context.Context, sandboxID str
 				reason = "its pins and the sandbox base image moved"
 			case !readsWritten:
 				reason = "its agent pin moved to an agent that does not read its sandbox.json"
+			case credentialsUnread:
+				reason = "its sandbox.json declares its harness's credential files where its agent does not read them"
 			case moved == movedPins && existing.Status == StatusRunning:
 				// Restarted into them, keeping its store and what it
 				// provisioned. An upgrade restarts a running sandbox and
@@ -1488,6 +1496,8 @@ func (r *DockerSandboxRuntime) writeSandboxHarnessConfig(ctx context.Context, sa
 	if err := writeSandboxManifest(configDir, data); err != nil {
 		return err
 	}
+	// This pool writes no saveBack (ADR 26-12-18-506 §6).
+	version.NoSaveBack = true
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
 		return err
 	}
