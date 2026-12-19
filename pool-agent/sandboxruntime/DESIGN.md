@@ -1,17 +1,12 @@
 
-## Harness capture bootstrap
+## Harness credential declaration
 
-The resolved harness config carries its registered save-back definition and the
-control plane's delivery baseline. Writing the sandbox document validates the
-definition and places it on the image layer, with baseline revisions on the
-runtime layer. The pool does not receive captured credentials; private capture
-requests pass through to the agent under explicit control-plane scopes.
-
-`buildSandboxDocument` owns this conversion and can fail before any manifest is
-written. A capture-enabled harness requires a baseline for the same config ID,
-with a positive revision and manifest digest. The serialized sandbox document
-contains the effective config (not the raw layers); its harness retains the
-config-owned baseline while project-owned additions remain protected.
+The resolved harness config carries the bundle's credential declaration,
+`credentialFiles` and `credentialSettings` (ADR 26-12-18-506 §2).
+`buildSandboxDocument` places it on the image layer and validates it before
+any manifest is written. It refuses a declaration that does not validate,
+since the box would install those documents as literal files. The pool
+receives no credential values and reads nothing out of a box.
 
 ## Machine agent endpoints
 

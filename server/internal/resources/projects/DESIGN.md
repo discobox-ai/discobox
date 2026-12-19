@@ -26,8 +26,8 @@ flag the `default` alias resolves.
   unambiguously; create and rename check it first to report a conflict rather
   than an index violation. There is no slug (ADR 0023 §5).
 - `UpdateProject` edits only the project's own settings: name,
-  `ArchiveRetentionSeconds`, `SandboxUpgradePolicy` (`automatic` or `manual`),
-  and `HarnessChangesExplained`. Zero retention and an empty policy are values, not absence:
+  `ArchiveRetentionSeconds` and `SandboxUpgradePolicy` (`automatic` or
+  `manual`). Zero retention and an empty policy are values, not absence:
   they restore the server default, which the project then tracks (ADR 0022 §4,
   ADR 0082 §3). Membership and ownership are not editable here.
 - `UpdateProject` also sets the project's egress level (`Project.Egress`,
@@ -57,9 +57,10 @@ flag the `default` alias resolves.
   configuration rows, including enrolled SSH keys, in one transaction. The
   store checks the default flag and remaining project references in that
   transaction. The service reports a blocker as a 409 conflict.
-- `Project.HarnessChangesExplained` records that the console has explained saving
-  harness changes, once per project across client machines. `UpdateProject` can
-  set or clear it so the explanation can be shown again.
+- `Project.HarnessChangesExplained` is deprecated. Every project answers it
+  true and nothing stores it, so an older console never explains harness
+  changes, which no longer exist. `UpdateProject` accepts it and ignores it
+  (ADR 26-12-18-506 §7).
 - The default project itself is created by `internal/service`'s
   `InitializeDefaults`, which is startup policy: it also owns the one-time
   provider/pool installation gated on `server_state`.
@@ -113,13 +114,16 @@ for what is copied and why.
   (ADR 26-11-22-507 §1).
 - Harness config copies, their secrets, and the bindings on them and on the
   project are written through the store, each recorded as the system's copy. A seeded built-in takes only the
-  source's saved overlay and egress level, never its bundle; a user-created config is copied
-  whole. Each secret is opened and re-sealed under a new ID, once per copy.
+  source's file and environment overrides and egress level, never its bundle; a user-created config is copied
+  whole. A source the move has not reached yet is copied as the move would
+  leave it (`TakeSavedData`): its saved files join the overrides, and the
+  secrets a box saved come across with its bindings (ADR 26-12-18-506 §3).
+  The saved files of a source not yet split are copied as they are, for the
+  move to take from the copy. Each secret is opened and re-sealed under a new ID, once per copy.
   A sign-in from a client is not copied, and neither is any binding of it.
   Two copies of one rotating refresh token would each invalidate the other on
-  renewal. The copied config also drops the saved credential entries that
-  reference the sign-in's variable (ADR 26-12-15-359 §2). Reads come straight
-  from the store.
+  renewal. A copied file keeps its entries for the sign-in's variable, which
+  no box installs while nothing binds it. Reads come straight from the store.
 
 Ordering is load-bearing: providers and harnesses are database-only and roll
 the project back on failure, so pools — which schedule real hosts — run last. A

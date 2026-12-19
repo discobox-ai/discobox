@@ -26,8 +26,7 @@
 - `Withheld`, the launcher engine's `withheld` (`harness/capture/signin.cjs`)
   and `HarnessConfig.SignInCovers` say one thing: a sign-in's variable, a
   variable it displaces, or a numbered form of either by
-  `harnesscapture.NumberedAccount`. Change all three together, with a test for
+  `harnesscred.NumberedAccount`. Change all three together, with a test for
   each. Why: the agent's first rule parsed the suffix itself and took only
   2 and up with no leading zero, while the server takes any run of digits, so
-  a box installed and saved back a `KEY_1` entry the server treats as
-  displaced (#2408 review).
+  a box installed a `KEY_1` entry the server treats as displaced (#2408 review).

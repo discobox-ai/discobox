@@ -60,7 +60,7 @@ browser sign-in (ChatGPT 1455, Anthropic 54545, Gemini CLI 8085, Antigravity
 51121, OpenRouter 54549) also takes the redirect URL pasted back, which is the
 way when its port is taken on the user's machine.
 
-`harness.providers` declares the same providers as save-back. Three carry
+`harness.providers` declares omp's providers. Three carry
 the `signIn` a client outside a box runs (ADR 26-12-15-359 §1): `anthropic`
 (`pkce-paste`, with pi's scopes), `openai-codex` (`codex-device-code`, as
 Codex's) and `xai-oauth` (`device-code`, with the client and scopes pi's xAI
@@ -70,28 +70,29 @@ login uses).
   with `omp auth export` and `omp auth import`: `{version: 1, credentials:
   [{provider, credential}]}`, where a credential is `{type: api_key, key}` or
   `{type: oauth, access, refresh, expires, …identity}`. An import replaces the
-  same provider's key and the same account's login, and keeps the rest; a
-  handoff preserves account identity.
+  same provider's key and the same account's login, and keeps the rest.
 - **One secret per credential**, `OMP_<PROVIDER>_CREDENTIAL`, a second account
-  of one provider `_2`. omp exports several accounts in no fixed order, so a
-  credential is named by which secret it is: the one whose sentinel it still
-  holds, else the previous secret of the same account (provider, `accountId`,
-  `email`), else the provider's lowest free name. A key is a `token`; an OAuth
+  of one provider `_2`. A key is a `token`; an OAuth
   login the control plane can renew — Anthropic and ChatGPT with the clients
   the claude-code and codex images are renewed with, xAI form-encoded — is an
-  `oauth` secret; any other login is a `token` holding its access token, and
-  the export says when it expires, or that it has.
-- **Delivery is the export document as a credential document**,
+  `oauth` secret; any other login is a `token` holding its access token.
+- **Delivery is an `omp auth export` document as a credential document**,
   `.config/discobox/omp-credentials.json`, with sentinels in place of keys and
   access tokens, `refresh` a placeholder (or the sentinel, for GitHub Copilot,
   which stores its token in both), and `expires` far future where the control
-  plane renews. `launch.sh` imports it before starting omp, on every launch.
+  plane renews. `launch.sh` imports it before starting omp, on every launch,
+  when `omp-capture guard` finds that the store holds nothing but what
+  Discobox delivered: no provider outside `harness.providers`, and every
+  credential's key or access token a known sentinel of its own provider's
+  variable or the delivered document's value. A login made with `/login` in
+  the box fails that test, so the import is skipped and the login stays in
+  that box. The guard reads the store with `omp auth export` and the
+  sentinel context in `~/.config/discobox/harness-sentinels.json`.
   An imported sentinel goes out as the request's credential and is never
   refreshed. omp reads ChatGPT's `chatgpt-account-id` from the access token's
   claims, which a sentinel does not carry.
-- It exports `.omp/agent/config.yml` as omp wrote it; not `models.yml`, which
-  holds literal keys and `!` commands, as pi's `models.json` does, so custom
-  providers are configured in each sandbox.
+- `models.yml` holds literal keys and `!` commands, as pi's `models.json`
+  does, so custom providers are configured in each sandbox.
 - **The policy baseline** is `PI_CONFIG_FILES=/etc/omp/discobox.yml` in the
   image's env — `startup.setupWizard: false`, whose wizard otherwise stalls an
   unattended launch, and `startup.checkUpdate: false` — and the launcher's
@@ -129,5 +130,4 @@ survives, so the next start tries again. After sign-out it removes each of the p
 credentials that holds the sentinel. When the store fails, the record is kept
 and the launcher reports `~/.omp/agent/agent.db`. omp reads the ChatGPT
 account ID from the access token, and a sentinel is not a JWT, so a sign-in
-to `openai-codex` sends no account header, as a login saved from a box does
-today.
+to `openai-codex` sends no account header.
