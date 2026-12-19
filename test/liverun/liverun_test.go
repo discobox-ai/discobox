@@ -98,10 +98,8 @@ run*)
 		echo 'request failed: 409 Conflict: no harness given and this project has no default; pass --harness, or set one with ` + "`discobox admin harness set-default <harness>`" + `' >&2; exit 1
 	fi
 	touch "$STUB/created-first"
-	prompt=$(printf '%s\n' "$@" | awk 'match($0, /string [0-9a-f]+ written/) { print substr($0, RSTART+7, RLENGTH-15) }')
-	# Reversed in awk: rev is util-linux's, which neither the devShell nor a
-	# discobox provides.
-	printf '%s' "$prompt" | awk '{ for (i = length($0); i > 0; i--) printf "%s", substr($0, i, 1) }' >"$STUB/answer"
+	# The harness's answer: the sum the prompt asks for.
+	printf '%s\n' "$@" | awk 'match($0, /sum of [0-9]+ and [0-9]+/) { split(substr($0, RSTART, RLENGTH), w, " "); printf "%d", w[3] + w[5] }' >"$STUB/answer"
 	# The CLI's progress goes to stderr, beside the JSON.
 	echo "Creating discobox... syncing SSH config" >&2
 	echo '{"id":"sbx_T1"}' ;;
@@ -115,8 +113,7 @@ exec*)
 		# $STUB/claude-out, when there, is a Claude Code that is not logged in:
 		# it says so on stdout and exits 1 at once.
 		[ ! -e "$STUB/claude-out" ] || { cat "$STUB/claude-out"; exit 1; }
-		prompt=$(printf '%s\n' "$@" | grep -o 'string [0-9a-f]* written' | awk '{print $2}')
-		printf '%s' "$prompt" | awk '{for (i = length($0); i > 0; i--) printf "%s", substr($0, i, 1); print ""}' ;;
+		printf '%s\n' "$@" | awk 'match($0, /sum of [0-9]+ and [0-9]+/) { split(substr($0, RSTART, RLENGTH), w, " "); print w[3] + w[5] }' ;;
 	*/run/discobox/secrets/secrets.json*) echo true ;;
 	# The on-demand discobox asks for the allowed host alone.
 	*" allowed") cat "$STUB/od-egress" 2>/dev/null || cat "$STUB/probes" ;;
