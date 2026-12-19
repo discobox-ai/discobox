@@ -188,7 +188,13 @@ A server job, the move, takes each config in turn:
 - Each entry in `ConfiguredFiles` becomes a `FileOverrides` entry, unless
   `FileOverrides` already holds that path. An entry at such a path is
   dropped: an override shadowed it, so boxes didn't receive it (ADR
-  26-11-04-711 §2). `ConfiguredFiles` is then emptied.
+  26-11-04-711 §2). `ConfiguredFiles` is then emptied. A save an older
+  server makes during the roll, at a path the move already took, is the
+  open choice below.
+- A split (below) leaves out of `FileOverrides` any `Files` entry at a path
+  `ConfiguredFiles` also holds. On a config not yet split, a saved file
+  overlays `Files`, so boxes received the saved file and not that entry, and
+  the saved file takes the path.
 - Each secret in `ConfiguredSecretIDs` keeps its value, its routes and its
   binding to the config. `ConfiguredSecretIDs` is then emptied.
 - A config with a stored `save_back` gets its `credentialFiles` and
@@ -214,7 +220,7 @@ against the file list of the bundle digest the config is pinned to, without
 taking that bundle's `saveBack`. A config registered before bundles has no
 bundle files, so all of its `Files` entries go to `FileOverrides`. Until a
 config is split and moved, servers of this release still deliver its
-`ConfiguredFiles` beneath its `Files`, as today. The next release ends the
+`ConfiguredFiles` over its `Files`, as today. The next release ends the
 wait for a bundle it can't read (§7).
 
 **Sign-out and project copy** stop editing documents. A moved document is in
@@ -306,9 +312,14 @@ release:
 - While it runs, it keeps the `sandbox.json` it was built with. Its agent may
   still capture inside the box, but nothing calls its capture routes, so what
   it captures stays in the box.
-- Its next start that the server admits, or its next upgrade, rebuilds it onto
-  the current pins with the converted config, in every project. In a project
-  that upgrades by hand, this narrows ADR 26-12-07-505 for these boxes only.
+- Its next build rebuilds it onto the current pins with the converted config,
+  in every project: a start that the server admits, an upgrade, a repair, a
+  harness change, an unarchive, or the reconcile of its stop or of a lost
+  container. No build runs on its older agent; while the release's agent can't
+  be resolved, the build is refused. A live box (starting, running, stopping,
+  suspended or awaiting its source) that nothing has changed is not rebuilt.
+  In a project that upgrades by hand, this narrows ADR 26-12-07-505 for these
+  boxes only.
   Their older agent needs a `saveBack` with a baseline to start, or it writes
   credential documents as literal files, and the server keeps neither. A start
   at the pool on its delivered pins, with no server involved (505), keeps the
@@ -435,6 +446,37 @@ config that was never split.
 - **Removing `harnessConfigCandidate` and `harnessConfigState` from the agent
   and pool status schemas.** Revisit when a release refuses agents older than
   this one, or no box built before it can still run.
+
+## Open choice: a save during the roll, at a path the move took
+
+The sponsor picks one of these before this ADR's amendment merges.
+
+During a roll, an older server keeps saving from its boxes into the old
+columns. Say it saves a newer `~/.codex/auth.json` at a path the move has
+already made an override:
+
+- The next pass, within a minute, drops the newer document, because the
+  override holds its path.
+- The older server has already written the new token into the secret.
+- Boxes then get the earlier `auth.json` with the new token. Its account
+  fields, such as the account ID, can belong to the earlier sign-in.
+
+Only a save during the roll causes this. Once caused, it stays: every new box
+gets the same mismatched pair until the person signs in again.
+
+1. Accept it for the length of the roll. §3 stays as it is.
+2. For a credential document only, a saved file replaces the override at its
+   path while `cluster.Member.MembersBelow` names a live member. That keeps
+   the document and its token from the same sign-in. A person's own override
+   of a credential document, made during the roll, is then replaced by a
+   box's save.
+3. Record which overrides the move made, and let a later save replace only
+   those. That is exact, but it needs a new column for one release's roll.
+
+The proposal is option 2. The mismatch harms only credential documents, and
+as a rule only a box writes those. Option 2 needs no schema change, and it
+applies only while older servers run. Option 1 costs anyone who signs in
+during the roll a second sign-in.
 
 ## Open to implementation
 
