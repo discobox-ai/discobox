@@ -678,7 +678,7 @@ func (a *rexAttach) resizeRun(ref rexexec.RunRef, size frame.ResizePayload) {
 	a.m.rex.Touch(ref)
 }
 
-// signal sends the program a signal, through its launcher. One that could not
+// signal sends the program a signal. One that could not
 // be delivered is recorded on the run and leaves the client attached.
 func (a *rexAttach) signal(name string) error {
 	ref, started, err := a.awaitStarted()

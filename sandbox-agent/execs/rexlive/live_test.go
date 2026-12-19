@@ -2,8 +2,8 @@
 
 // Package rexlive runs terminal execs under a real rex-server, as a box with
 // the rex feature does (ADR 26-12-08-817): the exec manager, the box's
-// discobox-rex.service, systemd for the run's scope, and the launcher in a
-// process of its own. It is its own package because the launcher writes the
+// discobox-rex-user.service, systemd for the run's scope, and the launcher and keeper
+// in processes of their own. It is its own package because the keeper writes the
 // transcript through the agent's store, which imports execs.
 package rexlive_test
 
@@ -27,14 +27,18 @@ import (
 )
 
 // rexEnv opts in, as for the rex conformance tests: these need root,
-// systemd, and discobox-rex.service running.
+// systemd, and discobox-rex-user.service running.
 const rexEnv = "DISCOBOX_TEST_REX"
 
 // TestMain makes this binary the launcher a block runs, as the agent's own
 // binary is in a box.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 4 && os.Args[1] == rexexec.LauncherCommand {
-		os.Exit(execs.RunRexLauncher(os.Args[2], os.Args[3], func(ctx context.Context, path string) (execs.RexLauncherStore, error) {
+		os.Exit(execs.RunRexLauncher(os.Args[2], os.Args[3]))
+	}
+	// And the keeper a run's unit runs.
+	if len(os.Args) == 3 && os.Args[1] == execs.KeeperCommand {
+		os.Exit(execs.RunRexKeeper(os.Args[2], func(ctx context.Context, path string) (execs.RexKeeperStore, error) {
 			return agentstore.Open(ctx, path)
 		}))
 	}
@@ -52,13 +56,13 @@ type box struct {
 func newBox(t *testing.T) box {
 	t.Helper()
 	if os.Getenv(rexEnv) == "" {
-		t.Skipf("set %s, and run as root with discobox-rex.service running, to run execs under rex", rexEnv)
+		t.Skipf("set %s, and run as root with discobox-rex-user.service running, to run execs under rex", rexEnv)
 	}
 	if os.Geteuid() != 0 {
 		t.Fatal("rex runs need root: the launcher is adopted into a scope of its own")
 	}
 	if _, err := os.Stat(rexexec.ServerSocket); err != nil {
-		t.Fatalf("discobox-rex.service is not running: %v", err)
+		t.Fatalf("discobox-rex-user.service is not running: %v", err)
 	}
 	// Short: a Unix socket's path has about a hundred bytes.
 	dir, err := os.MkdirTemp("", "rexlive")
@@ -107,9 +111,17 @@ func reopenBox(t *testing.T, dir string, feature provisionspec.State) box {
 		Adopt: func(ctx context.Context, unit string, pid int) error {
 			return manager.AdoptRun(ctx, unit, pid)
 		},
-		// No sweep: the session may be a box agent's, whose blocks are not
-		// this test's to close.
-		Claimed: func(string) bool { return true },
+		Keep: func(ctx context.Context, spec rexexec.KeeperSpec) error {
+			return manager.KeepRun(ctx, spec)
+		},
+		// The box's unit, which CI runs as root with restore off; no unit
+		// control, so the test's runtime takes the session as it is.
+		InRexGroup: func(pid int) bool {
+			data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
+			return err == nil && strings.HasSuffix(strings.TrimSpace(string(data)), "/"+rexexec.Unit)
+		},
+		// No Runs, so no sweep: the session may be a box agent's, whose
+		// blocks are not this test's to close.
 		RecordInput: func(ctx context.Context, unit string, data []byte) {
 			manager.RecordRexInput(ctx, unit, data)
 		},
@@ -123,6 +135,7 @@ func reopenBox(t *testing.T, dir string, feature provisionspec.State) box {
 		Audit:        store,
 		Logs:         store,
 		Rex:          rex,
+		RexStore:     store,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -443,9 +456,9 @@ func TestRexRestartLosesTheRun(t *testing.T) {
 		name, setup string
 		rex         []string
 	}{
-		{name: "hangup", rex: []string{"restart", "discobox-rex.service"}},
-		{name: "clean exit on hangup", setup: "trap 'exit 0' HUP", rex: []string{"restart", "discobox-rex.service"}},
-		{name: "rex killed", setup: "trap 'exit 0' HUP", rex: []string{"kill", "--signal=KILL", "discobox-rex.service"}},
+		{name: "hangup", rex: []string{"restart", "discobox-rex-user.service"}},
+		{name: "clean exit on hangup", setup: "trap 'exit 0' HUP", rex: []string{"restart", "discobox-rex-user.service"}},
+		{name: "rex killed", setup: "trap 'exit 0' HUP", rex: []string{"kill", "--signal=KILL", "discobox-rex-user.service"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBox(t)

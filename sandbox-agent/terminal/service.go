@@ -15,7 +15,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -46,12 +45,11 @@ type CreateRequest struct {
 	Rows     uint16
 	Cols     uint16
 
-	// primary and command are set only by the sandbox-agent's own primary
-	// terminal launch, never from the terminal create API. command, when set,
-	// replaces the resolved harness command entirely (used for the
-	// relaunch/resume command on subsequent sandbox starts).
+	// primary and resume are set only by the sandbox-agent's own primary
+	// terminal launch, never from the terminal create API. resume runs the
+	// harness's relaunch command, as on a sandbox start after the first.
 	primary bool
-	command []string
+	resume  bool
 }
 
 type Installer interface {
@@ -138,8 +136,12 @@ type Service struct {
 	// run user's own home stands in for it everywhere else (resolveHomeDir).
 	homeDirectory string
 	bootPrompt    []string
-	// promptsDir holds each terminal's prompt file (writePrompt).
+	// promptsDir holds each terminal's prompt file (writePrompt), and
+	// restartFile the harness's restart declaration. restoreWake is the wake
+	// each restored shell was given, for a takeover that fails.
 	promptsDir            string
+	restartFile           string
+	restoreWake           sync.Map
 	skills                sandboxconfig.Skills
 	skillsSources         []sandboxconfig.SkillsSource
 	skillsMu              sync.Mutex
@@ -210,6 +212,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		homeDirectory:         strings.TrimSpace(cfg.ExecDefaults.HomeDirectory),
 		bootPrompt:            append([]string(nil), cfg.Prompt...),
 		promptsDir:            promptsDir(cfg.RuntimeDir),
+		restartFile:           RestartFile,
 		skills:                cfg.Skills,
 		managedSkillsStateDir: cfg.ManagedSkillsStateDir,
 		managedSkillsOwner:    cfg.ManagedSkillsOwner,
@@ -329,8 +332,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 	}
 	// The shell fallback harness IS the login shell, so it has no command to
 	// type and no prompt to give one.
-	runsHarness := harnessID != ShellHarnessID && len(harness.Command) > 0
-	if !runsHarness && req.Prompt != "" {
+	if !runsHarness(harness, harnessID) && req.Prompt != "" {
 		return execs.Exec{}, errors.New("a shell terminal takes no prompt")
 	}
 	// The prompt is a file the wrapper reads (ADR 26-12-01-209 §1); the
@@ -351,10 +353,18 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 			_ = s.removePrompt(id)
 		}
 	}()
-	command := append([]string{}, req.command...)
-	if len(command) == 0 {
-		command = append([]string{}, harness.Command...)
+	// Every terminal runs as the resolved login shell so its command is the
+	// shell's own foreground job rather than the exec's session leader: a
+	// session leader's process group is orphaned (Setsid) and the kernel
+	// discards SIGTSTP sent to it, so Ctrl-Z typed at a harness would do
+	// nothing. A child of the shell is not orphaned, so Ctrl-Z stops it and
+	// the shell is left to hand back a prompt, same as any local terminal. The
+	// shell fallback harness IS that shell, so it needs no command typed in.
+	startup, runnerEnv, err := s.startupCommand(harness, harnessID, req.primary, req.resume)
+	if err != nil {
+		return execs.Exec{}, err
 	}
+	maps.Copy(env, runnerEnv)
 	metadata := cloneMap(req.Metadata)
 	if metadata == nil {
 		metadata = map[string]string{}
@@ -376,22 +386,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 		Cols:     req.Cols,
 		Metadata: metadata,
 	}
-	// Every terminal runs as the resolved login shell so its command is the
-	// shell's own foreground job rather than the exec's session leader: a
-	// session leader's process group is orphaned (Setsid) and the kernel
-	// discards SIGTSTP sent to it, so Ctrl-Z typed at a harness would do
-	// nothing. A child of the shell is not orphaned, so Ctrl-Z stops it and
-	// the shell is left to hand back a prompt, same as any local terminal. The
-	// shell fallback harness IS that shell, so it needs no command typed in.
-	if runsHarness {
-		execReq.StartupCommand = command
-	}
-	if req.primary {
-		execReq.StartupCommand, err = s.primaryStartupCommand(execReq.StartupCommand)
-		if err != nil {
-			return execs.Exec{}, err
-		}
-	}
+	execReq.StartupCommand, execReq.HarnessRunner = startup, len(runnerEnv) > 0
 	exec, err := s.execs.Create(ctx, execReq)
 	if err != nil {
 		return execs.Exec{}, err
@@ -429,6 +424,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 // the socket the first one's shim has just bound, leaving a live run nothing
 // can attach to.
 func (s *Service) Revive(ctx context.Context, id string) (execs.Exec, error) {
+	// Nothing starts a terminal before rex has restored it.
+	if err := s.execs.AwaitRestore(ctx, id); err != nil {
+		return execs.Exec{}, err
+	}
 	// Only a relaunch waits: a terminal still running needs nothing the box
 	// provisions, and attaching to it must not wait on, or fail with, a run
 	// started under it by an agent restart.
@@ -492,6 +491,37 @@ func (s *Service) awaitProvisioned(ctx context.Context) error {
 	return fmt.Errorf("provision the sandbox: %w", err)
 }
 
+// reviveEnv is the environment a terminal comes back with, with the harness's
+// hooks and files installed for it.
+func (s *Service) reviveEnv(ctx context.Context, exec execs.Exec, harness config.Harness) (map[string]string, error) {
+	env := s.execs.Environment(nil, s.defaultUser)
+	env["DISCOBOX_TERMINAL_ID"] = exec.ID
+	if s.hookSocketPath != "" {
+		env["DISCOBOX_HOOK_SOCKET"] = s.hookSocketPath
+	}
+	// Hook and file setup is idempotent and re-ensured per run — the previous
+	// run's environment may predate a reboot or a config change.
+	if err := s.installer.EnsureInstalled(ctx, harness, exec.Workdir, env); err != nil {
+		return nil, err
+	}
+	return env, nil
+}
+
+// revivePrompt writes, or finds, the prompt file a terminal comes back with.
+// Only a harness reads a prompt: the shell types nothing. The primary's is
+// rewritten for every launch; any other terminal's is whatever its create
+// request left (keptPrompt).
+func (s *Service) revivePrompt(id string, primary, runs bool) (map[string]string, error) {
+	switch {
+	case !runs:
+		return nil, nil
+	case primary:
+		return s.writePrompt(id, strings.Join(s.bootPrompt, " "))
+	default:
+		return s.keptPrompt(id)
+	}
+}
+
 func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 	exec, ok := s.execs.Get(id)
 	if !ok {
@@ -513,16 +543,10 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 	if err != nil {
 		return execs.Exec{}, err
 	}
-	env := s.execs.Environment(nil, s.defaultUser)
-	env["DISCOBOX_TERMINAL_ID"] = id
-	if s.hookSocketPath != "" {
-		env["DISCOBOX_HOOK_SOCKET"] = s.hookSocketPath
-	}
-	// Hook and file setup is idempotent and re-ensured per run — the previous
-	// run's environment may predate a reboot or a config change.
 	s.markInstalling(id)
 	defer s.unmarkInstalling(id)
-	if err := s.installer.EnsureInstalled(ctx, harness, exec.Workdir, env); err != nil {
+	env, err := s.reviveEnv(ctx, exec, harness)
+	if err != nil {
 		return execs.Exec{}, err
 	}
 	// Taken only now, and given back if the relaunch fails, so a failed
@@ -539,35 +563,24 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 			s.returnWake(wake)
 		}
 	}
-	startup := reviveStartupCommand(harness, harnessID)
-	// Only a harness reads a prompt: the shell types nothing. The primary's
-	// is rewritten for every launch; any other terminal's is whatever its
-	// create request left (keptPrompt).
-	var promptEnv map[string]string
-	switch {
-	case len(startup) == 0:
-	case primary:
-		promptEnv, err = s.writePrompt(id, strings.Join(s.bootPrompt, " "))
-	default:
-		promptEnv, err = s.keptPrompt(id)
+	startup, runnerEnv, err := s.startupCommand(harness, harnessID, primary, true)
+	if err != nil {
+		giveBack()
+		return execs.Exec{}, err
 	}
+	maps.Copy(env, runnerEnv)
+	promptEnv, err := s.revivePrompt(id, primary, runsHarness(harness, harnessID))
 	if err != nil {
 		giveBack()
 		return execs.Exec{}, fmt.Errorf("write the terminal's prompt: %w", err)
 	}
 	maps.Copy(env, promptEnv)
-	if primary {
-		startup, err = s.primaryStartupCommand(startup)
-		if err != nil {
-			giveBack()
-			return execs.Exec{}, err
-		}
-	}
 	revived, err := s.execs.Relaunch(ctx, execs.RelaunchRequest{
 		ID:  id,
 		Env: env,
 		// No user, as for a launch: the default is s.defaultUser.
 		StartupCommand: startup,
+		HarnessRunner:  len(runnerEnv) > 0,
 	})
 	if err != nil {
 		giveBack()
@@ -578,45 +591,6 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		giveBack()
 	}
 	return started, err
-}
-
-// primaryStartupCommand composes the platform's primary runner with the
-// resolved command. The runner runs the source's gate, then the harness as
-// its child, and reports how the harness ended (ADR 26-12-01-895), so every
-// harness runs under it. Validation and interactive execution belong to the
-// runner, never to readiness or the lifecycle lock (ADR 26-11-05-719). A
-// primary that types nothing (the shell harness) is composed only when the
-// source has a gate to run: with no harness there is nothing to report.
-func (s *Service) primaryStartupCommand(command []string) ([]string, error) {
-	if runtime.GOOS != "linux" {
-		return command, nil
-	}
-	root, err := s.execs.SourceRoot()
-	if err != nil {
-		return nil, err
-	}
-	if len(command) == 0 {
-		_, err = os.Lstat(filepath.Join(root, ".discobox", "scripts", "pre-harness"))
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-	}
-	// Include invalid and unreadable entries: the runner reports the failure
-	// in the terminal and leaves the login shell available for recovery.
-	return append([]string{"discobox-primary-run", root}, command...), nil
-}
-
-// reviveStartupCommand is the command a revived terminal types into its fresh
-// login shell: the harness's relaunch (resume) command when it has one, the
-// bare harness command otherwise, with nothing after it (ADR 26-12-01-209 §2):
-// a revived primary's prompt is in the file PromptFileEnv names. The shell
-// harness types nothing: the shell IS the terminal, recorded as the exec's
-// own command.
-func reviveStartupCommand(harness config.Harness, harnessID string) []string {
-	if harnessID == ShellHarnessID || len(harness.Command) == 0 {
-		return nil
-	}
-	return resumeStartupCommand(harness)
 }
 
 // resumeStartupCommand is the command a terminal types when it comes back to a
@@ -1022,7 +996,7 @@ func primaryCreateRequest(harness config.Harness, harnessID string, prompt []str
 	// still carries the prompt: the launch that was supposed to consume it is
 	// exactly the one that may have failed (ADR 0086 §4, ADR 26-12-01-209 §1).
 	case launched:
-		req.command = resumeStartupCommand(harness)
+		req.resume = true
 		req.Prompt = strings.Join(prompt, " ")
 	default:
 		req.Prompt = strings.Join(prompt, " ")

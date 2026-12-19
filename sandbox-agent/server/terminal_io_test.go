@@ -260,10 +260,6 @@ func TestWaitingStatusJudgesTheShimsAnswer(t *testing.T) {
 	}
 }
 
-// primaryRunCommand makes this test binary the primary runner
-// (`discobox-primary-run`), as the agent's binary is under that name.
-const primaryRunCommand = "primary-run"
-
 // runTestShim is the agent's exec-shim entry point without the transcript
 // store, as execs' own tests run it.
 func runTestShim(args []string) int {
@@ -299,8 +295,20 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-	self, err := os.Executable()
+	runner, err := filepath.Abs("../features/core/discobox-primary-run")
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The agent the runner calls, reporting as its `runner report 1` does,
+	// which primaryrun's own tests hold to.
+	bin := t.TempDir()
+	report := programstatus.Record{State: programstatus.Error, Progress: -1, App: "discobox", Msg: "the harness exited with status 1"}.Sequence()
+	reportPath := filepath.Join(bin, "report")
+	if err := os.WriteFile(reportPath, []byte(report), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := "#!/bin/sh\n[ \"$2 $3\" != \"report 1\" ] || cat " + execs.QuoteShellArg(reportPath) + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "discobox-sandbox-agent"), []byte(agent), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	publicKey, signToken := sandboxAgentTestSigner(t)
@@ -331,12 +339,18 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	created, err := manager.Create(ctx, execs.CreateRequest{
-		Shell:          true,
-		Workdir:        workdir,
-		StartupCommand: []string{self, primaryRunCommand, workdir, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
-		TTY:            true,
-		Rows:           10,
-		Cols:           80,
+		Shell:   true,
+		Workdir: workdir,
+		// The login shell's profile resets PATH, so the agent is put on it
+		// here.
+		StartupCommand: []string{"env", "PATH=" + bin + ":/usr/bin:/bin", runner},
+		Env: map[string]string{
+			"DISCOBOX_HARNESS_COMMAND": execs.QuoteShellArg("sh") + " -c " + execs.QuoteShellArg("echo 'error: unknown option' >&2; exit 1"),
+			"DISCOBOX_HARNESS_GATE":    workdir,
+		},
+		TTY:  true,
+		Rows: 10,
+		Cols: 80,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)

@@ -19,11 +19,16 @@ import (
 // terminalOptions is a terminal block's options as an exec's block takes
 // them: the launcher as the block's program, run directly, and the block left
 // open once it exits, so its screen can still be read (ADR 26-12-08-817 §4).
-func terminalOptions(command []string, rows, cols uint16) map[string]any {
+func terminalOptions(command []string, env map[string]string, rows, cols uint16) map[string]any {
 	options := map[string]any{
 		"shell":   "none",
 		"command": command,
 		"exit":    map[string]any{"on_completion": false},
+	}
+	// rex keeps this across a restore, and writes it to disk: it names the
+	// exec and nothing else (ADR 26-12-12-338 §2).
+	if len(env) > 0 {
+		options["env"] = env
 	}
 	if rows > 0 && cols > 0 {
 		options["size"] = map[string]any{"columns": cols, "rows": rows}
@@ -33,11 +38,11 @@ func terminalOptions(command []string, rows, cols uint16) map[string]any {
 
 // openTerminal opens a window holding one terminal block running command,
 // and returns the block.
-func (c *control) openTerminal(ctx context.Context, session, label string, command []string, rows, cols uint16) (string, error) {
+func (c *control) openTerminal(ctx context.Context, session, label string, command []string, env map[string]string, rows, cols uint16) (string, error) {
 	var created struct {
 		Blocks []string `json:"block_ids"`
 	}
-	block := map[string]any{"flavor": shellFlavor, "options": terminalOptions(command, rows, cols)}
+	block := map[string]any{"flavor": shellFlavor, "options": terminalOptions(command, env, rows, cols)}
 	if label != "" {
 		block["label"] = truncate(label, 128)
 	}

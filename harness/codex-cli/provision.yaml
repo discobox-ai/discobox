@@ -38,6 +38,12 @@ steps:
   - name: harness-run
     check: check-launcher.sh
     file: {path: /usr/local/bin/discobox-harness-run, source: launch.sh, mode: "0755"}
+  # How this harness is restarted: it reports nothing, so rex runs its runner
+  # again. Every harness installs its own, since a switch removes nothing the
+  # last harness installed.
+  - name: restart
+    check: check-restart.sh
+    file: {path: /usr/local/libexec/discobox/harness-restart.json, source: harness-restart.json}
   - name: capture
     file: {path: /usr/local/libexec/discobox/codex-capture, source: capture.sh, mode: "0755"}
   - name: capture-metadata

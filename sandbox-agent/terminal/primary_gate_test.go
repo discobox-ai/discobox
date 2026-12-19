@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
 
 func TestPrimaryGateCreationAndRevival(t *testing.T) {
@@ -46,39 +47,47 @@ func TestPrimaryGateCreationAndRevival(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := []string{"discobox-primary-run", root}
-			if !shell {
-				want = append(want, "custom-agent", "--launch")
+			command, relaunch := "'custom-agent' '--launch'", "'custom-agent' '--resume'"
+			if shell {
+				command, relaunch = "", ""
 			}
-			if !slices.Equal(ex.StartupCommand, want) {
-				t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
+			check := func(ex execs.Exec, want ...string) {
+				t.Helper()
+				if !slices.Equal(ex.StartupCommand, want) {
+					t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
+				}
+				if ex.Env[HarnessCommandEnv] != command || ex.Env[HarnessRelaunchEnv] != relaunch {
+					t.Fatalf("commands %q and %q, want %q and %q", ex.Env[HarnessCommandEnv], ex.Env[HarnessRelaunchEnv], command, relaunch)
+				}
+			}
+			check(ex, Runner)
+			if ex.Env[HarnessGateEnv] != root {
+				t.Fatalf("gate %q, want %q", ex.Env[HarnessGateEnv], root)
 			}
 			aux, err := svc.Create(context.Background(), CreateRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(aux.StartupCommand) > 0 && aux.StartupCommand[0] == "discobox-primary-run" {
-				t.Fatal("auxiliary terminal ran gate")
+			if aux.Env[HarnessGateEnv] != "" {
+				t.Fatal("auxiliary terminal ran the gate")
 			}
 			markExited(t, svc, ex.ID)
 			revived, err := svc.Revive(context.Background(), ex.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want = []string{"discobox-primary-run", root}
-			if !shell {
-				want = append(want, "custom-agent", "--resume")
-			}
-			if !slices.Equal(revived.StartupCommand, want) {
-				t.Fatalf("revive %q, want %q", revived.StartupCommand, want)
+			if shell {
+				check(revived, Runner)
+			} else {
+				check(revived, Runner, ResumeFlag)
 			}
 		})
 	}
 }
 
-// Without a pre-harness hook, a primary harness still runs under the runner,
-// which reports how it ended (ADR 26-12-01-895); a primary that types nothing
-// has nothing to report, so it is left as the shell alone.
+// Without a pre-harness hook, a harness still runs under the runner, which
+// reports how the primary's ended (ADR 26-12-01-895); a primary that types
+// nothing has nothing to report, so it is left as the shell alone.
 func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux primary runner")
@@ -92,16 +101,16 @@ func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"discobox-primary-run", root, "custom-agent"}; !slices.Equal(ex.StartupCommand, want) {
-		t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
+	if !slices.Equal(ex.StartupCommand, []string{Runner}) || ex.Env[HarnessCommandEnv] != "'custom-agent'" || ex.Env[HarnessGateEnv] != root {
+		t.Fatalf("startup %q env %q", ex.StartupCommand, ex.Env)
 	}
 	assertPromptFile(t, ex.Env[PromptFileEnv], "go")
 	aux, err := svc.Create(context.Background(), CreateRequest{Prompt: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(aux.StartupCommand) > 0 && aux.StartupCommand[0] == "discobox-primary-run" {
-		t.Fatalf("auxiliary terminal %q ran under the runner", aux.StartupCommand)
+	if !slices.Equal(aux.StartupCommand, []string{Runner}) || aux.Env[HarnessGateEnv] != "" {
+		t.Fatalf("auxiliary terminal %q env %q, want the runner without the gate", aux.StartupCommand, aux.Env)
 	}
 
 	shell := newReviveService(t, config.Harness{ID: "registered-shell"}).svc

@@ -26,12 +26,12 @@ import (
 // ServeControl carries a Rex client's control connection onto the box's
 // rex-server.
 func (r *Runtime) ServeControl(w http.ResponseWriter, req *http.Request) {
-	if !r.Ready(req.Context()) {
+	if !r.serving(req.Context()) {
 		http.Error(w, "Rex is not running in this discobox", http.StatusServiceUnavailable)
 		return
 	}
 	ctx := req.Context()
-	upstream, err := dialWebSocket(ctx, r.cfg.Socket, "/api/control", rexrelay.ControlProtocol)
+	upstream, err := dialWebSocket(ctx, r.cfg.Socket, 0, "/api/control", rexrelay.ControlProtocol)
 	if err != nil {
 		slog.Warn("open a Rex control connection for a client", "error", err)
 		http.Error(w, "Rex is not answering in this discobox", http.StatusBadGateway)
@@ -302,13 +302,13 @@ func (r *Runtime) focusedBlock(ctx context.Context, sessionID string) (string, e
 // ServeData carries a Rex client's data connection onto the box's
 // rex-server, as it is, with the subprotocol the client asked for.
 func (r *Runtime) ServeData(w http.ResponseWriter, req *http.Request) {
-	if !r.Ready(req.Context()) {
+	if !r.serving(req.Context()) {
 		http.Error(w, "Rex is not running in this discobox", http.StatusServiceUnavailable)
 		return
 	}
 	ctx := req.Context()
 	upstream, response, err := websocket.Dial(ctx, "ws://rex/api/data", &websocket.DialOptions{
-		HTTPClient: unixHTTPClient(r.cfg.Socket), Subprotocols: rexrelay.Subprotocols(req),
+		HTTPClient: unixHTTPClient(r.cfg.Socket, 0), Subprotocols: rexrelay.Subprotocols(req),
 	})
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()

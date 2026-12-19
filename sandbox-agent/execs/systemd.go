@@ -16,6 +16,8 @@ import (
 	godbus "github.com/godbus/dbus/v5"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
+	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
 // unitPattern matches every generation of every exec unit, for the one call
@@ -24,6 +26,9 @@ const unitPattern = "discobox-exec-*" + unitType
 
 // scopePattern matches every rex run's scope.
 const scopePattern = "discobox-exec-*" + scopeType
+
+// keeperPattern matches every rex run's keeper.
+const keeperPattern = keeperPrefix + "*" + unitType
 
 // connectTimeout is how long connection waits for a dial to produce a usable
 // connection before giving up on it.
@@ -269,6 +274,47 @@ func runUnitProperties(id string) []sddbus.Property {
 	}
 }
 
+// beforeRex orders a rex run's units before the rex unit, so that at a box's
+// stop rex goes first, saving what each program reported while the program
+// still runs (ADR 26-12-12-338 §6).
+func beforeRex() sddbus.Property {
+	return sddbus.Property{Name: "Before", Value: godbus.MakeVariant([]string{rexexec.Unit})}
+}
+
+// Keep starts a rex run's keeper in the terminals' slice, outside the box's
+// memory cap, and returns once it says it is ready.
+func (r *SystemdRunner) Keep(ctx context.Context, req KeepRequest) error {
+	if req.Unit == "" || len(req.Command) == 0 {
+		return fmt.Errorf("keep: a unit and a command are required")
+	}
+	conn, err := r.connection(ctx)
+	if err != nil {
+		return err
+	}
+	props := []sddbus.Property{
+		sddbus.PropDescription("Discobox exec " + req.ID + " keeper"),
+		sddbus.PropSlice(workload.TerminalsSlice),
+		sddbus.PropType("notify"),
+		sddbus.PropExecStart(req.Command, false),
+		beforeRex(),
+		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
+		{Name: "TimeoutStopUSec", Value: godbus.MakeVariant(uint64(scopeStopGrace / time.Microsecond))},
+	}
+	job := make(chan string, 1)
+	if _, err := conn.StartTransientUnitContext(ctx, req.Unit, "replace", props, job); err != nil {
+		return fmt.Errorf("start %s: %w", req.Unit, err)
+	}
+	select {
+	case result := <-job:
+		if result != "done" {
+			return fmt.Errorf("start %s: job %s", req.Unit, result)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // scopeStopGrace is how long a stopped scope's processes have to end before
 // systemd kills them, as a shim gives its command's session.
 const scopeStopGrace = 5 * time.Second
@@ -285,8 +331,15 @@ func (r *SystemdRunner) Adopt(ctx context.Context, req AdoptRequest) error {
 		return err
 	}
 	name := unitBaseName(req.Unit) + scopeType
+	pids := []uint32{uint32(req.PID)}
+	for _, pid := range req.With {
+		if pid > 0 {
+			pids = append(pids, uint32(pid))
+		}
+	}
 	props := append(runUnitProperties(req.ID),
-		sddbus.PropPids(uint32(req.PID)),
+		sddbus.PropPids(pids...),
+		beforeRex(),
 		sddbus.Property{Name: "SendSIGHUP", Value: godbus.MakeVariant(true)},
 		sddbus.Property{Name: "TimeoutStopUSec", Value: godbus.MakeVariant(uint64(scopeStopGrace / time.Microsecond))},
 	)
@@ -460,7 +513,7 @@ func (r *SystemdRunner) List(ctx context.Context) ([]UnitStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	units, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern, scopePattern})
+	units, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern, scopePattern, keeperPattern})
 	if err != nil {
 		return nil, err
 	}
@@ -514,11 +567,19 @@ func (r *SystemdRunner) Watch(ctx context.Context) (<-chan string, error) {
 					return
 				}
 			case update := <-updates:
-				if update == nil || !IsExecUnit(update.UnitName) {
+				if update == nil {
+					continue
+				}
+				// A keeper's change is its exec's run's.
+				name := update.UnitName
+				if rest, ok := strings.CutPrefix(name, keeperPrefix); ok {
+					name = "discobox-exec-" + rest
+				}
+				if !IsExecUnit(name) {
 					continue
 				}
 				select {
-				case names <- unitBaseName(update.UnitName):
+				case names <- unitBaseName(name):
 				case <-ctx.Done():
 					return
 				}
