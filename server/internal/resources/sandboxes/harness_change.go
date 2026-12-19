@@ -46,6 +46,18 @@ func (s *Service) prepareHarnessChange(ctx context.Context, sb *model.Sandbox, c
 	if sb.DesiredState != model.DesiredStatePresent || sb.State != model.SandboxStateReady || !sb.Converged() || sb.PendingHarnessChange != nil {
 		return nil, apperrors.NewStatusError(http.StatusConflict, "harness changes require a settled, stopped sandbox; stop it with `discobox stop DISCOBOX` first")
 	}
+	// The change's build re-pins a box built before save-back was removed
+	// onto the release's agent (ensure). While that agent cannot be
+	// resolved, the change is refused here, before anything is recorded.
+	if sb.BuiltBeforeSaveBackRemoval() {
+		repin, err := s.currentRepin(ctx, sb)
+		if err != nil {
+			return nil, err
+		}
+		if err := refuseOlderAgentRebuild(sb, repin); err != nil {
+			return nil, err
+		}
+	}
 	pins, err := createHarnessPins(target)
 	if err != nil {
 		return nil, err

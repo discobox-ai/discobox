@@ -355,3 +355,30 @@
   (a sign-in's displacement, say) also drops that variable from the send's
   `RawSecrets`. Why: #2408's first fix kept a displaced raw value out of
   every process's environment, and the file still held it.
+
+## Rules about what a box is built on
+
+- **A rule about which pins a box may be built on belongs in `ensure`, not
+  in the callers that record intent.** Every build passes through `ensure`,
+  whatever recorded it: a start, a repair, an upgrade, a harness change, an
+  unarchive, a lost container's observation, a stop's reconcile. A caller
+  may check the rule as well to tell a person why, but never instead. Why:
+  the first rule that a box built before save-back was removed is never
+  rebuilt on its older agent (ADR 26-12-18-506 §6) was five caller-side
+  checks, and a harness change and an unarchive still rebuilt it on that
+  agent (#2639's ninth review).
+- **Intent `ensure` writes carries a pending request keyed on the
+  generation it replaces, and nothing else.** The requests are
+  `RepairGeneration`, `UpgradeGeneration` and an `AutomaticRepair` that has
+  not landed; a new kind of request that names a generation joins them. A
+  request moves only while the box has not converged: one that landed stays,
+  or its teardown runs again on a box nobody asked to repair. The
+  per-attempt fields, `PoolWaitGeneration`, `StallGeneration` and
+  `TeardownErrorGeneration`, are left behind on purpose: they describe the
+  attempt the new generation replaces. Left behind, a pending request loses
+  what it is for: an asked repair skips its teardown and adopts the container
+  it was asked to replace, an upgrade loses its provenance and its start's
+  wait, and an automatic repair never lands, so its notice never shows and a
+  second one is recorded past its one-repair bound. Why: the first re-pin in
+  `ensure` carried none, the next carried two, and the next carried landed
+  ones too (#2639's eleventh to thirteenth reviews).

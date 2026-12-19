@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
+
+	api "github.com/discobox-ai/discobox/api/gen"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -206,5 +209,202 @@ func TestARebuildOfABoxBuiltBeforeSaveBackRemovalMovesItsAgent(t *testing.T) {
 	}
 	if handled, err := svc.repinBuiltBeforeForRebuild(ctx, read(pinnedHere.ID)); handled || err != nil {
 		t.Fatalf("a box this release pinned = %v, %v; want it rebuilt as it is", handled, err)
+	}
+}
+
+// A repair or an upgrade a person asks for of a box built before save-back
+// was removed is refused with the reason while the release's agent cannot be
+// resolved, and nothing is recorded: the harness pin moving alone would
+// rebuild it on its older agent. Once the agent resolves, the upgrade moves
+// it. A box this release pinned is upgraded as before.
+func TestAnAskedRepairOrUpgradeOfABoxBuiltBeforeSaveBackRemovalWaitsForTheAgent(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newUpgradeEngineFixture(t)
+	manualProject(t, svc)
+	config := bundledConfig(t, st, codexBundle, codexBundleV2)
+	builtBefore := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+		sb.AgentBundle, sb.AgentBundleDigest = agentRef, agentOld
+	})
+	pinnedHere := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+		sb.SetAgentPin(model.BundlePin{Reference: agentRef, Digest: agentV1})
+	})
+
+	// No release resolved: the agent cannot move.
+	if _, err := svc.RepairSandbox(ctx, "project-1", builtBefore.ID); !errors.Is(err, errAgentUnresolved) {
+		t.Fatalf("repair with the agent unresolved = %v; want it refused with the reason", err)
+	}
+	if _, err := svc.UpgradeSandbox(ctx, "project-1", builtBefore.ID, services.UpgradeSandboxBody{}); !errors.Is(err, errAgentUnresolved) {
+		t.Fatalf("upgrade with the agent unresolved = %v; want it refused with the reason", err)
+	}
+	got, err := st.GetSandbox(ctx, "project-1", builtBefore.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Generation != builtBefore.Generation || got.RepairGeneration != builtBefore.RepairGeneration || got.HarnessPin().Digest != codexBundleV1 {
+		t.Fatalf("generation %d, repair %d, harness %q; want the box as it was", got.Generation, got.RepairGeneration, got.HarnessPin().Digest)
+	}
+	if _, err := svc.UpgradeSandbox(ctx, "project-1", pinnedHere.ID, services.UpgradeSandboxBody{}); err != nil {
+		t.Fatalf("upgrade of a box this release pinned = %v", err)
+	}
+
+	svc.SetReleaseBundles(release(platformNew))
+	if _, err := svc.UpgradeSandbox(ctx, "project-1", builtBefore.ID, services.UpgradeSandboxBody{}); err != nil {
+		t.Fatalf("upgrade with the agent resolved = %v", err)
+	}
+	moved, err := st.GetSandbox(ctx, "project-1", builtBefore.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.AgentBundleDigest != agentV1 || moved.HarnessPin().Digest != codexBundleV2 || moved.BuiltBeforeSaveBackRemoval() {
+		t.Fatalf("agent %q harness %q; want the release's agent and the config's harness", moved.AgentBundleDigest, moved.HarnessPin().Digest)
+	}
+}
+
+// No build of a box built before save-back was removed runs on its older
+// agent, whichever way it reaches ensure (ADR 26-12-18-506 §6): ensure
+// re-pins it onto the release's agent and builds that, or is refused while
+// the agent cannot be resolved. The stop of a box, as one whose running
+// container vanished, reaches it in any project, and new intent, such as a
+// harness change or an unarchive, reaches it too. A settled failure is left
+// for a use to repair, and a box this release pinned is built as it is.
+func TestEnsureNeverBuildsABoxBuiltBeforeSaveBackRemovalOnItsOlderAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		manual, resolved    bool
+		builtBefore         bool
+		intent, failed      bool
+		running, sameAgent  bool
+		suspended, repair   bool
+		automaticRepair     bool
+		landedRepair        bool
+		wantErr             error
+		wantAgent           string
+		wantCreates         int
+		wantGenerationMoved bool
+	}{
+		{"its stop, manual, the agent resolved", true, true, true, false, false, false, false, false, false, false, false, nil, agentV1, 0, true},
+		{"its stop, automatic, the agent resolved", false, true, true, false, false, false, false, false, false, false, false, nil, agentV1, 0, true},
+		{"its stop, the agent unresolved", false, false, true, false, false, false, false, false, false, false, false, errAgentUnresolved, agentOld, 0, false},
+		{"new intent, the agent unresolved", true, false, true, true, false, false, false, false, false, false, false, errAgentUnresolved, agentOld, 0, false},
+		{"new intent, the agent resolved", true, true, true, true, false, false, false, false, false, false, false, nil, agentV1, 0, true},
+		{"a settled failure", true, true, true, false, true, false, false, false, false, false, false, nil, agentOld, 0, false},
+		{"a converged running box, as a forced reconcile reaches it", true, true, true, false, false, true, false, false, false, false, false, nil, agentOld, 1, false},
+		{"new intent on a box already on the release's agent", true, true, true, true, false, false, true, false, false, false, false, nil, agentV1, 0, true},
+		{"a box this release pinned", true, true, false, false, false, false, false, false, false, false, false, nil, agentV1, 1, false},
+		{"a converged suspended box", true, true, true, false, false, false, false, true, false, false, false, nil, agentOld, 1, false},
+		{"a repair of a box already on the release's agent", true, true, true, true, false, false, true, false, true, false, false, nil, agentV1, 0, true},
+		{"an automatic repair of a box already on the release's agent", true, true, true, true, false, false, true, false, false, true, false, nil, agentV1, 0, true},
+		{"the stop of a box whose repairs landed long ago", true, true, true, false, false, false, false, false, false, false, true, nil, agentV1, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, st := newUpgradeEngineFixture(t)
+			if tc.manual {
+				manualProject(t, svc)
+			}
+			if tc.resolved {
+				svc.SetReleaseBundles(release(platformNew))
+			}
+			config := bundledConfig(t, st, codexBundle, codexBundleV2)
+			sb := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+				sb.PinRefresh = model.SandboxPinsUpgradeDue
+				if tc.builtBefore {
+					sb.AgentBundle, sb.AgentBundleDigest = agentRef, agentOld
+					if tc.sameAgent {
+						// Pinned before the column, on the digest the
+						// release names now, under an older reference.
+						sb.AgentBundle, sb.AgentBundleDigest = "example.com/older/discobox-agent:v0", agentV1
+						sb.BundleDigest = codexBundleV2
+						sb.PlatformBundle, sb.PlatformBundleDigest = platformRef, platformNew
+					}
+				} else {
+					sb.SetAgentPin(model.BundlePin{Reference: agentRef, Digest: agentV1})
+				}
+				if tc.intent {
+					sb.PinRefresh = ""
+					sb.Generation = sb.ObservedGeneration + 1
+				}
+				if tc.running {
+					sb.PinRefresh = ""
+					sb.RuntimeState = model.SandboxRuntimeStateRunning
+				}
+				if tc.suspended {
+					sb.PinRefresh = ""
+					sb.RuntimeState = model.SandboxRuntimeStateSuspended
+				}
+				if tc.repair {
+					sb.RepairGeneration = sb.Generation
+				}
+				if tc.landedRepair {
+					// Repaired, by hand and automatically, at the
+					// generation it has since converged on.
+					landed := time.Now()
+					sb.RepairGeneration = sb.Generation
+					sb.AutomaticRepair = &model.AutomaticRepair{Generation: sb.Generation, Trigger: "start", LandedAt: &landed}
+				}
+				if tc.automaticRepair {
+					sb.AutomaticRepair = &model.AutomaticRepair{Generation: sb.Generation, Trigger: "start"}
+				}
+				if tc.failed {
+					sb.PinRefresh = ""
+					sb.State = model.SandboxStateFailed
+					message := "it failed"
+					sb.ErrorMessage = &message
+				}
+			})
+			provider := &retryRecordingProvider{}
+			job := &sandboxReconcileJob{SandboxReconciler: svc.NewSandboxReconciler(), service: svc}
+			job.provider = provider
+			_, err := job.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID))
+			if (tc.wantErr == nil && err != nil) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
+				t.Fatalf("reconcile = %v, want %v", err, tc.wantErr)
+			}
+			got, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.sameAgent && (got.BuiltBeforeSaveBackRemoval() || got.AgentBundle != agentRef) {
+				t.Fatalf("agent %s@%s, built before %v; want the release's reference recorded", got.AgentBundle, got.AgentBundleDigest, got.BuiltBeforeSaveBackRemoval())
+			}
+			if tc.automaticRepair && (got.AutomaticRepair == nil || got.AutomaticRepair.Generation != got.Generation) {
+				t.Fatalf("automatic repair %+v at generation %d; want it carried to the re-pin", got.AutomaticRepair, got.Generation)
+			}
+			if tc.landedRepair && (got.RepairGeneration != sb.Generation || got.AutomaticRepair == nil || got.AutomaticRepair.Generation != sb.Generation) {
+				t.Fatalf("repair generation %d, automatic repair %+v; want the landed repairs left at %d", got.RepairGeneration, got.AutomaticRepair, sb.Generation)
+			}
+			if tc.repair && got.RepairGeneration != got.Generation {
+				t.Fatalf("repair generation %d at generation %d; want the repair carried to the re-pin", got.RepairGeneration, got.Generation)
+			}
+			if got.AgentBundleDigest != tc.wantAgent || provider.creates != tc.wantCreates || (got.Generation != sb.Generation) != tc.wantGenerationMoved {
+				t.Fatalf("agent %q, creates %d, generation %d from %d; want agent %q, creates %d, generation moved %v",
+					got.AgentBundleDigest, provider.creates, got.Generation, sb.Generation, tc.wantAgent, tc.wantCreates, tc.wantGenerationMoved)
+			}
+		})
+	}
+}
+
+// A harness change of a box built before save-back was removed is refused
+// when it is asked for, while the release's agent cannot be resolved: its
+// build would be refused, so nothing is recorded and the person is told why.
+// Once the agent resolves, the change is proposed.
+func TestAHarnessChangeOfABoxBuiltBeforeSaveBackRemovalWaitsForTheAgent(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newUpgradeEngineFixture(t)
+	current := bundledConfig(t, st, codexBundle, codexBundleV1)
+	target := &model.HarnessConfig{ProjectID: "project-1", Slug: "other", Name: "Other", Bundle: codexBundle, BundleDigest: codexBundleV2}
+	if err := st.CreateHarnessConfig(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	sb := eligibleSandbox(t, st, current.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+		sb.AgentBundle, sb.AgentBundleDigest = agentRef, agentOld
+	})
+	change := api.SandboxUpdateConfig{Harness: api.NewOptString(target.Slug)}
+
+	if _, err := svc.prepareHarnessChange(ctx, sb, change); !errors.Is(err, errAgentUnresolved) {
+		t.Fatalf("harness change with the agent unresolved = %v; want it refused with the reason", err)
+	}
+	svc.SetReleaseBundles(release(platformNew))
+	if proposal, err := svc.prepareHarnessChange(ctx, sb, change); err != nil || proposal == nil {
+		t.Fatalf("harness change with the agent resolved = %v, %v; want it proposed", proposal, err)
 	}
 }
