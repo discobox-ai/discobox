@@ -954,8 +954,12 @@ the `autostop/resumed` body (`afterThaw`, `tellResumed`). A boot sends it to
 the agent's pool-only `POST .../autostop/woken` once the agent answers,
 before the runtime-config document (`finishBoot`, `tellWoken`). The sandbox
 then sets aside the wake its own clock, if behind the control plane's, has
-not reached. A start that finds the sandbox running sends neither, and an
-agent that answers 404 has nothing to do. Neither call is the start's to
+not reached. A start that finds the sandbox running sends neither, but on a
+machine the pool powered down on the sandbox's own confirmed request
+(`machineRecord.PoweredDown`, under the machine runtime below), whose guest
+nothing has told it resumed: that start sends `autostop/resumed`, naming the
+wake if it was made for one, a departure from ADR 26-12-05-903 §3 (#2518). An agent that answers
+404 has nothing to do. Neither call is the start's to
 fail.
 
 **The control plane decides what starts a sandbox, and this agent carries it
@@ -1095,14 +1099,14 @@ read is the host's own view of the machine (`stoppedReadProves`: libkrun,
 vz, disco-vm's docker and fake). Archil's read of stopped can be a stop
 still stuck, and no other driver is trusted until shown not to be (#2476).
 A machine stop the driver reports done is stalled too when the machine then
-reads running or paused (`stopContradicted`, at both stop sites). This
-catches a stop that did nothing because the driver answered that the
-machine is not running, which makes `engine.Stop` return nil. It does not
-catch #2518's case: disco-vm's archil driver answers not running for a
-sandbox whose pause is pending (its `Attach`), and reads pending as stopped
-too. That driver is to be fixed in discobox-ai/vm (asked for on #2518). Until
-then the next start's handover covers it (`machineRecord.PoweredDown`,
-below). It answers 503 typed `operation-stalled`. A refusal, a
+reads running or paused (`stopContradicted`, at both stop sites). A stalled
+stop answers 503 typed `operation-stalled`. The check catches a stop that
+did nothing because the driver answered that the machine is not running,
+which makes `engine.Stop` return nil. It does not catch #2518's case:
+disco-vm's archil driver answers not running for a sandbox whose pause is
+pending (its `Attach`), and reads pending as stopped too. That driver is to
+be fixed in discobox-ai/vm (discobox-ai/vm#362). Until then the next start's
+handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
 a new error shape joins the stalled list on purpose. A verdict that needs a
@@ -1677,9 +1681,16 @@ flowchart LR
     wake all the same, and hands over the wakes as a thaw does, naming the
     wake the start was made for: the runtime-config document and
     `autostop/resumed` (`tellThawed`), or `autostop/resumed` once an agent
-    restarted in place answers. Neither records `AgentRunStarted`, since
-    nothing booted or thawed; a machine found paused is resumed, and gets
-    `afterThaw` whole. A use goes through that start too (`answersRunning`
+    restarted in place answers. `tellThawed` records no `AgentRunStarted`,
+    since nothing booted or thawed; the agent restarted in place records
+    one, as any start of the agent does (`beginBoot`). A start that boots
+    the machine clears the record however it ends, since its boot hands
+    over the wakes due, detached when its caller leaves (`finishBoot`). A
+    machine found paused is resumed, and gets
+    `afterThaw` whole, as a sleep's thaw (ADR 26-11-21-395 §5), though with
+    no freeze recorded 395 §4 reads it as a pause its provider made: a
+    departure from §4, which knows no `PoweredDown` (#2518). A use goes
+    through that start too (`answersRunning`
     and `startUnlessRunning` read the record), and ends the sleep, its wake
     left as ADR 26-10-16-337 §7 leaves a wake in a sandbox started early by
     use. The record says what a start owes, never how a machine reads: a

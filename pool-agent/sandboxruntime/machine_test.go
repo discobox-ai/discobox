@@ -1543,6 +1543,11 @@ type agentDriver struct {
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
+	// stopSkipped has a stop report the machine done without stopping it,
+	// as archil's of a sandbox whose pause is pending does (#2518): its
+	// Done reads closed while it runs on. With stopLeavesPaused, the machine
+	// reads paused from then on, as one whose late pause took effect.
+	stopSkipped, stopLeavesPaused, readsPaused atomic.Bool
 	// pauseRefused has every pause refused, as a provider that fails one
 	// refuses it, leaving the machine running.
 	pauseRefused atomic.Bool
@@ -1781,6 +1786,25 @@ type agentMachine struct {
 	inst   machine.Instance
 }
 
+func (m *agentMachine) Done() <-chan struct{} {
+	if m.driver.stopSkipped.Load() {
+		if m.driver.stopLeavesPaused.Load() {
+			m.driver.readsPaused.Store(true)
+		}
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	return m.Machine.Done()
+}
+
+func (m *agentMachine) Err() error {
+	if m.driver.stopSkipped.Load() {
+		return nil
+	}
+	return m.Machine.Err()
+}
+
 func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
 	if m.driver.initGone.Load() {
 		return nil, fmt.Errorf("systemd is not running in the guest: %w", machine.ErrGuestNotRunning)
@@ -1940,6 +1964,9 @@ func (d *agentDriver) State(ctx context.Context, inst machine.Instance) (machine
 	if d.stateHangs.Load() {
 		<-ctx.Done()
 		return "", ctx.Err()
+	}
+	if d.readsPaused.Load() {
+		return machine.StatePaused, nil
 	}
 	if d.pending.Load() {
 		if d.pendingReadsRunning.Load() {
