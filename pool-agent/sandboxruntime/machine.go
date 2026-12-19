@@ -1509,6 +1509,8 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	}); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
+	// This pool writes no saveBack (ADR 26-12-18-506 §6).
+	version.NoSaveBack = true
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
 		return false, nil, err
 	}

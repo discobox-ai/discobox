@@ -581,7 +581,8 @@ flowchart LR
   `assetcache.Cache.AgentReads`; an unlabeled agent, or none placed, gets
   `discobox.dev/sandbox/v1`), recorded beside the tree in
   `sandbox-config.json` with an agent layer known to read it and the newest
-  that layer reads, so the bundle's config is fetched only for a layer new to
+  that layer reads, and whether this pool wrote it (`noSaveBack`, ADR
+  26-12-18-506 §6), so the bundle's config is fetched only for a layer new to
   the sandbox; where that fetch fails for a box from before the record, the
   layer last placed in it booted on the legacy value, which is written again
   (ADR 26-11-24-519). A version no agent reads is
@@ -2602,7 +2603,14 @@ flowchart LR
   start. Either way, a create whose agent does not read the `apiVersion`
   the container's `sandbox.json` was written with (`agentReadsWritten`)
   rebuilds the container, running or stopped, so the new file is one it
-  reads (ADR 26-11-24-519 §3).
+  reads (ADR 26-11-24-519 §3). So does a create whose harness declares
+  credential files over a file an older pool wrote
+  (`declaresCredentialsUnread`): that file declares them only in `saveBack`,
+  which this release's agent does not read, so it would install the
+  harness's credential documents as literal files. The record says which
+  pool wrote the file (`noSaveBack`, set by each runtime that writes one),
+  since the sandbox can write the file itself
+  ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §6).
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the
   sandbox reaches the pool's copy.
