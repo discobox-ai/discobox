@@ -87,26 +87,17 @@ env -u DISCOBOX_SERVER HOME=$H XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$S/s
   the plan, so `{ sleep 1; <edit>; echo y; } | ... admin uninstall` acts
   between the plan and the answer.
 
-# Verifying harness save-back (`admin harness changes`, the console's `H` card)
+# Verifying the move of what harness save-back saved (ADR 26-12-18-506)
 
-The dev server's `claude-code` harness usually has a login saved already
-(`go tool task dev:nested-claude-auth` gives it this box's own). `d run -d -H claude-code --no-source` makes a box
-(no `--name`); run commands in it with `d exec <sbx> -- sh -c '...'`. Edit `~/.claude/settings.json` there, wait
-~10s for the watcher, then `d admin harness changes <sbx>` (`-o json` shows
-the preview's `previous` and `file`). In the console the list starts on the
-prompt: `Down` to the boxes, then `H`; `r` in the card re-reads it. Deleting
-the file gives a removal (`reset` when the bundle ships one). A file the
-exporter cannot read (very deep nesting) comes back `capture-incomplete`
-rather than as a change. Put the file back as delivered and the preview
-returns to `clean`; `d admin box purge <sbx> </dev/null` when done.
-
-To get a login offered without a real one, stop the box's Claude Code first
-(`pkill -x claude` there): left running, it tries a made-up token, is refused,
-and clears the file. Then write a made-up `claudeAiOauth` (access and refresh
-token, `expiresAt` far ahead, `scopes`) to `~/.claude/.credentials.json`.
-Saving it replaces whatever login the dev harness had, and `d admin harness
-reset claude-code` deletes it without bringing the old one back: run `go tool
-task dev:nested-claude-auth` again if you had used it.
+No dev server holds save-back's data any more, so the move is driven from a
+database an older release wrote. `go tool task
+release:validate-harness-migration CANDIDATE=<tag>` does that end to end: it
+saves files and logins on v0.19.5, upgrades, and checks that each config
+keeps them as file overrides and bindings and that a plain reset keeps them
+(`test/harness-migration/README.md`). It needs a published tag. For a change
+before one is cut, `go test ./server/internal/resources/harnessconfigs -run
+TestTheMove` drives the move against a store, and an older server beside a
+new one.
 
 # Verifying a harness launcher with its real CLI (`harness/<id>/launch.sh`)
 

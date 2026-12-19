@@ -48,7 +48,9 @@ flowchart LR
   level, which is how a rule that every running server must apply asks
   whether it may start: people sign in only once no older server is live. A
   harness sign-in is stored only once every live server is at
-  `model.ServerLevelSignInsWin`.
+  `model.ServerLevelSignInsWin`. The move of what harness save-back saved
+  repeats while a live member is below `model.ServerLevelNoSaveBack`, since
+  such a server still saves into the old columns.
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
   hold one, so they are an earlier run's. For the same reason a hold there
   never lapses: renewals that fail (SQLite's one writer busy) are tried

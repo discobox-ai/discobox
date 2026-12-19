@@ -1258,9 +1258,8 @@ it leaves running), and the tick starts and prunes them as a backstop — except
 for a sandbox whose state changed after the tick listed, which its list is
 older than. The
 first call names no version and is answered at once; each after names the
-last one seen and is held by the agent until its ports, its harness
-configuration capture or a feature's provisioning state change, or an
-out-of-memory kill is recorded in it, or its 25s
+last one seen and is held by the agent until its ports or a feature's
+provisioning state change, or an out-of-memory kill is recorded in it, or its 25s
 hold is up; the version is opaque and
 the pool never learns which moved it. A changed version — the first answer
 included, since a port may have been bound before the waiter connected — wakes the loop, which polls and
