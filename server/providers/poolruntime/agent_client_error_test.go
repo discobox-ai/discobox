@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -343,5 +344,38 @@ func TestAWakeStartNamesTheWakeOnlyToAnAgentThatTakesIt(t *testing.T) {
 		case !takes && decoded.WakeAt != nil:
 			t.Fatalf("sent %s to an agent that does not take the wake's time, want no wakeAt", sent)
 		}
+	}
+}
+
+// A call whose budget ran out after the pool accepted its operation is the
+// pool answering that it goes on with it: its own sentinel, read before any
+// other 503, and never the pool unreachable. A stop that waited behind such an
+// operation is the pool not answering for every caller but the one that tells
+// a person (ADR 26-12-12-825 §3).
+func TestMapPoolClientErrorKeepsAnOperationTheAgentGoesOnWithApartFromAnUnreachablePool(t *testing.T) {
+	running := mapPoolClientError(poolStatusError(http.StatusServiceUnavailable, poolapimodel.ErrorTypeOperationRunning))
+	if !errors.Is(running, sandbox.ErrPoolOperationRunning) || errors.Is(running, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("mapped = %v, want the operation running, not the pool unreachable", running)
+	}
+	behind := mapPoolClientError(poolStatusError(http.StatusServiceUnavailable, poolapimodel.ErrorTypeBehindOperation))
+	if !errors.Is(behind, sandbox.ErrPoolBehindOperation) || !errors.Is(behind, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("mapped = %v, want a stop behind an operation, read as not answered", behind)
+	}
+	if got := mapPoolClientError(poolStatusError(http.StatusServiceUnavailable, poolapimodel.ErrorTypeCallBudgetSpent)); errors.Is(got, sandbox.ErrPoolOperationRunning) || !errors.Is(got, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("a call that gave up before it was accepted = %v, want the pool not answering", got)
+	}
+}
+
+// The attempt that ended on an operation the pool goes on with is not its
+// deadline expiring: it is returned at once, without waiting out the caller's.
+func TestAnOperationTheAgentGoesOnWithIsNotACallDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	callCtx, cancelCall := withCallDeadline(ctx, time.Nanosecond)
+	defer cancelCall()
+	<-callCtx.Done()
+	running := fmt.Errorf("%w: a start is running", sandbox.ErrPoolOperationRunning)
+	if got := expiredCallError(ctx, callCtx, running, "start", "pool-1", "sb-1", time.Minute); got != nil {
+		t.Fatalf("expiredCallError = %v, want nil so the operation running is returned as it is", got)
 	}
 }

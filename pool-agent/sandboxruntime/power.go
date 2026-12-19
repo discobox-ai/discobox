@@ -36,25 +36,42 @@ import (
 // sandboxes down while it works (see clearcache.go). startLocked must only be
 // reached from inside the gate.
 
+// StartSandbox runs a start as an operation the agent owns once it accepts it
+// (ADR 26-12-12-825): it goes on to its end whether or not the caller still
+// waits, and a retry of the same admission joins it or reads its failure.
 func (r *DockerSandboxRuntime) StartSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
+	_, err := runOp(ctx, &r.sandboxCore, opRun[struct{}]{
+		id: sandboxID, kind: opStart, admission: startAdmission(req),
+		lock:      func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "start") },
+		fence:     func(ctx context.Context) error { return r.authorizeExplicitStart(ctx, sandboxID, req) },
+		joinFence: r.joinFence(sandboxID, req),
+		body: func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, r.startLocked(ctx, sandboxID, startWake(req))
+		},
+	})
+	return err
+}
+
+// lockGated enters the pool's start gate and takes sandboxID's power lock, in
+// that order, and returns what lets go of both.
+func (r *DockerSandboxRuntime) lockGated(ctx context.Context, sandboxID, op string) (func(), error) {
 	leave, err := r.starts.enter(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID, "start")
+	unlock, err := r.lockPower(ctx, sandboxID, op)
 	if err != nil {
-		return err
+		leave()
+		return nil, err
 	}
-	defer unlock()
-	if err := r.authorizeExplicitStart(ctx, sandboxID, req); err != nil {
-		return err
-	}
-	return r.startLocked(ctx, sandboxID, startWake(req))
+	return func() {
+		unlock()
+		leave()
+	}, nil
 }
 
 func (r *DockerSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "stop")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "stop")
 	if err != nil {
 		return err
 	}
@@ -66,23 +83,22 @@ func (r *DockerSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string
 }
 
 func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
-	leave, err := r.starts.enter(ctx)
-	if err != nil {
-		return err
-	}
-	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID, "restart")
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := r.finishSuspend(ctx, sandboxID); err != nil {
-		return err
-	}
-	if err := r.stopLocked(ctx, sandboxID); err != nil {
-		return err
-	}
-	return r.startLocked(ctx, sandboxID, time.Time{})
+	_, err := runOp(ctx, &r.sandboxCore, opRun[struct{}]{
+		id: sandboxID, kind: opRestart,
+		lock: func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "restart") },
+		body: func(ctx context.Context) (struct{}, error) {
+			stepCtx, endStep := requestBound(ctx)
+			defer endStep()
+			if err := r.finishSuspend(stepCtx, sandboxID); err != nil {
+				return struct{}{}, err
+			}
+			if err := r.stopLocked(stepCtx, sandboxID); err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, r.startLocked(ctx, sandboxID, time.Time{})
+		},
+	})
+	return err
 }
 
 // SuspendSandbox freezes a running sandbox whole with `docker pause`, under its
@@ -92,7 +108,7 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 // A sandbox still booting is refused like a stopped one: its boot waits for an
 // agent the freeze would keep from ever answering.
 func (r *DockerSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "suspend")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "suspend")
 	if err != nil {
 		return err
 	}
@@ -194,7 +210,7 @@ func (r *sandboxCore) tellThawed(ctx context.Context, sandboxID string, wake tim
 // A sleep whose stop then fails leaves the sandbox up with its request
 // consumed; its idle stop puts it down in time.
 func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
-	unlock, err := r.lockPower(ctx, sandboxID, "power-down")
+	unlock, err := r.lockPowerOp(ctx, sandboxID, "power-down")
 	if err != nil {
 		return Wake{}, err
 	}
@@ -511,24 +527,22 @@ func (r *DockerSandboxRuntime) EnsureSandboxRunning(ctx context.Context, sandbox
 // found the sandbox running on a boot still under way, which its caller waits
 // out once both are released.
 func (r *DockerSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID string) (bool, error) {
-	leave, err := r.starts.enter(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID, "start")
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
-	sb, err := r.powerTarget(ctx, sandboxID)
-	if err != nil {
-		return false, err
-	}
-	if sb.Status == StatusRunning {
-		return r.SandboxBooting(sandboxID), nil
-	}
-	return false, r.startLocked(ctx, sandboxID, time.Time{})
+	return runOp(ctx, &r.sandboxCore, opRun[bool]{
+		id: sandboxID, kind: opEnsure,
+		lock: func(ctx context.Context) (func(), error) { return r.lockGated(ctx, sandboxID, "start") },
+		body: func(ctx context.Context) (bool, error) {
+			stepCtx, endStep := requestBound(ctx)
+			defer endStep()
+			sb, err := r.powerTarget(stepCtx, sandboxID)
+			if err != nil {
+				return false, err
+			}
+			if sb.Status == StatusRunning {
+				return r.SandboxBooting(sandboxID), nil
+			}
+			return false, r.startLocked(ctx, sandboxID, time.Time{})
+		},
+	})
 }
 
 // powerTarget returns the container a power operation acts on, and says why
@@ -563,7 +577,13 @@ func (r *DockerSandboxRuntime) powerTarget(ctx context.Context, sandboxID string
 // for, zero for any other, which a thaw or a boot tells the sandbox (ADR
 // 26-12-05-903 §§2–3).
 func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
-	if err := r.finishSuspend(ctx, sandboxID); err != nil {
+	// Inside an accepted operation, a Docker call before the boot is bound by
+	// the request that began it, as it was on that request's own context, so
+	// a wedged daemon call holds the power lock no longer than it did (ADR
+	// 26-12-12-825 §4). The boot runs on ctx.
+	stepCtx, endStep := requestBound(ctx)
+	defer endStep()
+	if err := r.finishSuspend(stepCtx, sandboxID); err != nil {
 		return err
 	}
 	if err := r.harnessStartAllowed(sandboxID); err != nil {
@@ -575,7 +595,7 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 	if r.isArchived(sandboxID) {
 		return ErrArchived
 	}
-	sb, err := r.powerTarget(ctx, sandboxID)
+	sb, err := r.powerTarget(stepCtx, sandboxID)
 	if err != nil {
 		return err
 	}
@@ -583,9 +603,9 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 	case StatusRunning:
 		return nil
 	case StatusSuspended:
-		return r.resumeLocked(ctx, sb, wake)
+		return r.resumeLocked(stepCtx, sb, wake)
 	}
-	if err := r.retireContainerWithoutRuntimeConfig(ctx, sb); err != nil {
+	if err := r.retireContainerWithoutRuntimeConfig(stepCtx, sb); err != nil {
 		return err
 	}
 	// Announce the transition before making it. The Docker event only arrives
@@ -595,12 +615,12 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 	// Every start of a delivered sandbox begins with its agent, units and
 	// pins in place (ADR 26-10-16-423 §7): a pin moved while it was down is
 	// what it boots on.
-	if err := r.placeAgent(ctx, sandboxID, sb.ID); err != nil {
+	if err := r.placeAgent(stepCtx, sandboxID, sb.ID); err != nil {
 		r.publishSandboxState(ctx, sandboxID, StateStopped)
 		return err
 	}
 	boot := r.beginBoot(sandboxID)
-	if _, err := r.client.ContainerStart(ctx, sb.ID, client.ContainerStartOptions{}); err != nil {
+	if _, err := r.client.ContainerStart(stepCtx, sb.ID, client.ContainerStartOptions{}); err != nil {
 		r.publishSandboxState(ctx, sandboxID, StateStopped)
 		r.endBoot(sandboxID, boot, err)
 		return err
@@ -881,7 +901,7 @@ func (r *sandboxCore) restateWaitingForAgent(ctx context.Context, sandboxID stri
 // not.
 func (r *sandboxCore) finishBoot(ctx context.Context, sandboxID string, boot *sandboxBoot, wake time.Time) error {
 	go func() {
-		detached := context.WithoutCancel(ctx)
+		detached := detach(ctx)
 		stopRestating := r.restateWaitingForAgent(detached, sandboxID)
 		err := r.boxes.waitForSandboxAgent(detached, sandboxID)
 		refused := false

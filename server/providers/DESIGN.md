@@ -1640,6 +1640,23 @@ shorter caller deadline, the caller's own end, waited for, instead), so a call c
 queued on the lock to land after its retry
 ([ADR 26-12-05-248](../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md) §3).
 
+A 503 typed `operation-running` is the agent answering that it accepted a
+start, restart or ensure-running and goes on with it, though the call's
+budget ran out; `behind-operation` is a stop, archive or removal that waited
+behind such an operation until its budget ran out, and did nothing.
+`mapPoolClientError` reads each before any other 503, as
+`sandbox.ErrPoolOperationRunning` (which does not wrap `ErrPoolNotReachable`:
+the pool answered, so no wait for a pool to come online runs on it) and
+`sandbox.ErrPoolBehindOperation` (which does, so a teardown reads it as not
+answered and retries). `expiredCallError` returns the first as it is, never as
+the call's deadline expiring. Its sites: a wake keeps its wake and a retry
+joins the start or reads its outcome; an explicit start and an action's
+ensure-running are retried by the attach wait, which reports "starting on the
+pool" and starts no pool-host ceiling; an explicit restart is not sent again,
+since a restart never joins; an explicit stop is one attempt and tells the
+person a start is still running
+([ADR 26-12-12-825](../../docs/adr/26-12-12-825-a-pool-agent-owns-the-power-operations-it-accepts-and-a-retry-joins-the-one-in-flight.md) §3).
+
 A 503 typed `operation-stalled` is the agent answering that it lost sight of
 a power operation and does not know how it ended. `mapPoolClientError` reads
 it before any other 503, as `sandbox.ErrPoolOperationStalled` with the

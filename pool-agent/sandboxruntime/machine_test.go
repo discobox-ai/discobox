@@ -705,6 +705,8 @@ func TestMachineCreateRetriedOverACutShortRemakeMakesItAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.observed.Delete("sbx_4")
+	// The pool agent that died kept nothing of the first create.
+	r.dropKept("sbx_4")
 
 	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"))
 	if err != nil {

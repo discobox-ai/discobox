@@ -1022,6 +1022,29 @@ is #2285 again.
   50 under a create, with nothing logged of what it waited on (#2319). A guest call ends with its context
   (`machine.Run` kills the process), so its own deadline is enough; a
   driver's stop is not, and goes through `driveDown` (below).
+- **No step of an accepted power operation runs on its request's context.**
+  A start, restart, ensure-running or create runs on the context `runOp`
+  makes (`context.WithoutCancel`), and a step that only its request bounded
+  takes `requestBound` (`awaitAbandoned`, `driveDown`, Docker's calls before
+  the boot). Why: a server restart ends the request, and an operation cut
+  there leaves the box half done for the retry to find (#2446, #2443). A new
+  step, or a new operation, that takes the request's `ctx` inside the body
+  brings that back.
+- **A cleanup that runs because the request's deadline passed is `detach`ed.**
+  A stop after a failed start, a boot's wait for its agent: `context.WithoutCancel`
+  alone keeps the request's bound, and `driveDown` then abandons the stop at once
+  and leaves the machine running. Why: the first version did, and only a deadline
+  reaching a cleanup shows it (#2446).
+- **A digest of a generated request type goes through `optJSON` and
+  `canonicalJSON`.** An unset optional marshals to nothing, which is not JSON,
+  and a map marshals in random order. Why: either keys no create, or a different
+  one each time, so no create ever joined or read a kept outcome.
+- **A request registers before it waits for the power lock, and every way
+  out removes the registration.** A power operation takes `lockPowerOp` (or
+  goes through `runOp`), which registers; housekeeping takes `lockPower`, which
+  does not. Why:
+  a registration that outlives its request keeps every later retry from joining
+  the start in flight, and the retry runs the start again.
 - **A fixed bound the pool sets inside a start is well under the server's
   start budget** (`defaultPoolAgentStartDeadline`, thirty minutes, served
   less a margin by `callbudget`). Why: a longer one never fires on a start,
@@ -1581,8 +1604,8 @@ the reclaim's, so a slow reclaim list cannot starve it (#1699).
   never be rebuilt. The bundle record (`assetcache.WriteRecord`) and the
   archive marker are writes too: every start reads its pins from the record, so
   a waiting create that moved it places the new bundles on the old root. Work
-  beside the create (the handler's source pulls) asks `Runtime.AwaitSnapshot`
-  first. A new write at the top of `CreateSandbox` goes after the wait decision
+  beside the create (the handler's source pulls, `WithSourcePull`) starts only
+  once the create is accepted, after its early wait question. A new write at the top of `CreateSandbox` goes after the wait decision
   or is undone by it.
 - **A deadline shared by a loop over sorted sandboxes rotates where it
   starts.** The resource report's model usage reads share one deadline

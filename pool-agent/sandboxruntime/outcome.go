@@ -80,7 +80,8 @@ func definiteOutcome(err error) bool {
 		}
 	}
 	var lost *guestInitLostError
-	return errors.As(err, &lost)
+	var pulled *pullError
+	return errors.As(err, &lost) || errors.As(err, &pulled)
 }
 
 // unknownOutcome is an error that says the pool stopped seeing the operation:
