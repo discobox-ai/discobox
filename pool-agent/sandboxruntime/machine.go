@@ -283,7 +283,10 @@ type machineRecord struct {
 	// both leave the guest in the boot it slept in, which its next start then
 	// finds running (#2518). That start is the sandbox's wake whatever it
 	// finds, so one that finds the machine running tells its agent it
-	// resumed, as a thaw does.
+	// resumed, as a thaw does. The one start that leaves it is the state
+	// poll's resume of the machine paused, with no freeze recorded and no
+	// restart, which nobody asked for: it tells the agent nothing, and the
+	// wake's start hands the wake over (pausedSleep).
 	PoweredDown bool `json:"poweredDown,omitempty"`
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
@@ -754,12 +757,12 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if err := r.stopLocked(ctx, sandboxID); err != nil {
 			return nil, false, err
 		}
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 	case createStarts(req) && existing.Status == StatusCreated:
 		// A create whose request was lost after its machine was made.
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 		sb, err := r.GetSandbox(ctx, sandboxID)
@@ -947,11 +950,11 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			sb, err := r.observedSandbox(ctx, sandboxID)
 			return sb, false, err
 		}
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 	} else {
-		if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
+		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
 		if madeBoot != nil {
@@ -981,7 +984,7 @@ func (r *MachineSandboxRuntime) rebuildInPlace(ctx context.Context, sandboxID st
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID, time.Time{})
+	return r.startLocked(ctx, sandboxID, time.Time{}, false)
 }
 
 // remakeMachine destroys the sandbox's machine and makes a new one, fresh
@@ -2557,7 +2560,7 @@ func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID stri
 		return err
 	}
 	slog.InfoContext(ctx, "resuming a sandbox machine its provider paused", "sandboxId", sandboxID)
-	return r.startLocked(ctx, sandboxID, time.Time{})
+	return r.startLocked(ctx, sandboxID, time.Time{}, true)
 }
 
 // machineStatePollInterval paces the state channel's look at the pool's

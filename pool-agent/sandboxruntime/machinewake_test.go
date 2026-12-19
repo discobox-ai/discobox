@@ -3,6 +3,7 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -294,5 +295,97 @@ func TestAWakeStartAfterAFreezeClearedByAStoppedReadHandsOverTheWake(t *testing.
 			t.Fatalf("placed=%v: the wake's start told the agent resumed %v and woken %v, want resumed %v", placed, resumed, woken, want)
 		}
 		requirePoweredDownRecord(t, r, id, false, "woken")
+	}
+}
+
+// A sleep whose freeze is cleared while its machine stays paused reads as a
+// provider's pause, and the state poll resumes it long before its wake
+// (#2585). That resume gets the sandbox's document alone and tells its guest
+// nothing, so the start made for the wake still finds the power-down
+// recorded and hands the wake over, once: #2518's fourth and fifth
+// occurrences (sbx_ja1v5edzb6nf71sy, sbx_qyaqmse8pjnq8mxc). It holds when
+// the resume places the sandbox in place too; a resume that restarts the
+// machine boots it, and a use ends the sleep (ADR 26-10-16-337 §7), and
+// either hands over the wakes due then and clears the record.
+func TestAPausedSleepTheStatePollResumesIsHeldForItsWake(t *testing.T) {
+	poll := func(r *MachineSandboxRuntime, id string) error { return r.resumePaused(context.Background(), id) }
+	use := func(r *MachineSandboxRuntime, id string) error {
+		return r.StartSandbox(context.Background(), id, nil)
+	}
+	for i, c := range []struct {
+		name string
+		// unplaced removes the placement before the resume; restart makes
+		// placing it restart the machine.
+		unplaced, restart bool
+		then              func(r *MachineSandboxRuntime, id string) error
+		resume            func(r *MachineSandboxRuntime, id string) error
+		// held is the resume (and then) leaving the record for the wake.
+		held bool
+	}{
+		{name: "the poll's resume", resume: poll, held: true},
+		{name: "the poll's resume, placed in place", unplaced: true, resume: poll, held: true},
+		{name: "the poll's resume, restarted onto its placement", unplaced: true, restart: true, resume: poll},
+		{name: "a use's resume", resume: use},
+		{name: "the poll's resume, then a use", resume: poll, then: use},
+	} {
+		id := fmt.Sprintf("sbx_w2%d", i)
+		f, _ := freezeFixture(t, nil, id)
+		ctx := context.Background()
+		r := f.runtime
+		f.driver.pauseLate.Store(true)
+		if _, err := r.PowerDownSandbox(ctx, id, PowerDownSleep); err != nil {
+			t.Fatalf("%s: sleep: %v", c.name, err)
+		}
+		// The freeze is cleared on a stopped read; the pause holds.
+		f.driver.pending.Store(true)
+		if err := r.settleFrozen(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		f.driver.pending.Store(false)
+		requireStatus(t, r, id, StatusPaused, c.name)
+		if c.unplaced {
+			if err := os.Remove(r.placedRecordPath(id)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.driver.cannotMountInPlace = c.restart
+		slept := f.agents.get(t, id)
+		before := len(slept.told())
+		if err := c.resume(r, id); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if c.then != nil {
+			if err := c.then(r, id); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+		}
+		told := slept.told()[before:]
+		if now := f.agents.get(t, id); now != slept {
+			if !c.unplaced {
+				t.Fatalf("%s replaced the agent", c.name)
+			}
+			told = append(told, now.told()...)
+		}
+		resumed, _ := resumedAndWoken(told)
+		requirePoweredDownRecord(t, r, id, c.held, c.name)
+		if !c.held {
+			continue
+		}
+		if len(resumed) != 0 {
+			t.Fatalf("%s told the agent resumed %v, want nothing", c.name, resumed)
+		}
+		agent := f.agents.get(t, id)
+		before = len(agent.told())
+		if err := r.StartSandbox(ctx, id, wakeStart(wakeTime)); err != nil {
+			t.Fatalf("%s: wake: %v", c.name, err)
+		}
+		if now := f.agents.get(t, id); now != agent {
+			t.Fatalf("%s: the wake's start replaced the agent", c.name)
+		}
+		resumed, woken := resumedAndWoken(agent.told()[before:])
+		if want := []string{"resumed 2026-12-05T12:00:00Z"}; !slices.Equal(resumed, want) || len(woken) != 0 {
+			t.Fatalf("%s: the wake's start told the agent resumed %v and woken %v, want resumed %v", c.name, resumed, woken, want)
+		}
+		requirePoweredDownRecord(t, r, id, false, c.name+", then woken")
 	}
 }

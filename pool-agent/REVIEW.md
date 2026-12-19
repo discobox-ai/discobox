@@ -869,6 +869,18 @@ whose sleep the wake was set for; after a provider's pause it would drop a
 wake that fell due across it, and the box would sleep with nothing to bring
 it back.
 
+That holds when `machineRecord.PoweredDown` is set too, for the state poll's
+resume (`resumePaused` passes `pollResume`): a paused machine with no freeze
+recorded gets its document alone and keeps `PoweredDown` (`pausedSleep`),
+unless the resume restarts it. Decide it by what made the start, never by
+what the start finds: a use's start, resuming the machine or finding it
+running, ends the sleep (ADR 26-10-16-337 §7) and clears the record. Why:
+#2586's first version ran `afterThaw` on the poll's resume; told it resumed
+with no wake, the guest set aside only the wakes due by then, the record was
+cleared, and the wake's start found nothing owed (#2518's fourth and fifth
+occurrences). Holding every start for no wake instead would withhold a use's
+after-thaw steps, which ADR 26-11-21-395 §5 gives every start.
+
 Begin what the state poll itself starts for a sandbox (its resume of a
 provider's pause, `resumeInBackground`; its settling of a frozen machine,
 `settleFrozenInBackground`) only after the poll's batch is published; a use's

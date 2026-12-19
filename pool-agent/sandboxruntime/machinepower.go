@@ -51,7 +51,7 @@ func (r *MachineSandboxRuntime) StartSandbox(ctx context.Context, sandboxID stri
 	if err := r.authorizeExplicitStart(ctx, sandboxID, req); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID, startWake(req))
+	return r.startLocked(ctx, sandboxID, startWake(req), false)
 }
 
 func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
@@ -79,7 +79,7 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID, time.Time{})
+	return r.startLocked(ctx, sandboxID, time.Time{}, false)
 }
 
 // SuspendSandbox freezes a running sandbox's machine whole, under its power
@@ -424,7 +424,7 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 			}
 		}
 	}
-	return false, r.startLocked(ctx, sandboxID, time.Time{})
+	return false, r.startLocked(ctx, sandboxID, time.Time{}, false)
 }
 
 // powerTarget is the machine a power operation acts on, and says why there is
@@ -453,8 +453,10 @@ func (r *MachineSandboxRuntime) powerTarget(ctx context.Context, sandboxID strin
 // 26-11-21-395 §5), and is then a running machine like any other: started
 // already once what it boots on is placed. The caller holds the sandbox's
 // power lock.
-// wake is the scheduled wake's time, or zero for other starts.
-func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) (err error) {
+// wake is the scheduled wake's time, or zero for other starts. pollResume is
+// the state poll's resume of a provider's pause (resumePaused), the one start
+// nobody asked for: it is no use of the sandbox (pausedSleep).
+func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time, pollResume bool) (err error) {
 	// Every way a start fails is logged here, its one exit, so a start never
 	// fails unseen (#2276).
 	defer func() {
@@ -464,9 +466,12 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	}()
 	// Every start that finishes has handed the sandbox its wakes: its boot,
 	// a thaw's after-thaw steps, or the resumed call to an agent restarted
-	// in place. One that fails leaves the record for the next start.
+	// in place. One that fails leaves the record for the next start, and so
+	// does the state poll's resume of it, paused with no freeze recorded,
+	// that did not restart it (pausedSleep, keepPoweredDown).
+	keepPoweredDown := false
 	defer func() {
-		if err == nil {
+		if err == nil && !keepPoweredDown {
 			if clearErr := r.clearPoweredDown(sandboxID); clearErr != nil {
 				slog.WarnContext(ctx, "clear a started sandbox machine's record of its power-down", "sandboxId", sandboxID, "error", clearErr)
 			}
@@ -566,6 +571,18 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			running, resumed = true, true
 		}
 	}
+	// A paused machine the pool powered down with no freeze recorded reads
+	// as its provider's pause (StatusPaused): its freeze timed out, or the
+	// state poll cleared it on a stopped read, and the pause took effect
+	// after. The state poll resumes it (resumePaused, #2585), and that
+	// resume, which nobody asked for, gets its document alone, as a
+	// provider's pause does (ADR 26-11-21-395 §4): nothing tells its guest
+	// it resumed, the record stays, and the start made for its wake hands
+	// the wake over (#2518's fourth and fifth occurrences). Told then, with
+	// no wake, the guest would set aside only the wakes due by then, and the
+	// wake's start would find nothing owed. A use is a start like any other,
+	// which ends the sleep (ADR 26-10-16-337 §7).
+	pausedSleep := pollResume && resumed && record.PoweredDown && !record.Frozen
 	if running {
 		current, err := r.placementCurrent(context.WithoutCancel(ctx), sandboxID, sb.ID)
 		if err != nil || current {
@@ -581,13 +598,17 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			}
 			// The pool's own freeze is thawed with the after-thaw steps
 			// (afterThaw), and so is a paused machine the pool powered
-			// down, whose freeze the pool did not record. One it powered
+			// down, whose freeze the pool did not record, unless the state
+			// poll resumed it, which holds it for its wake (pausedSleep). One it powered
 			// down that this start finds running was left in the boot it
 			// slept in by its freeze or its stop, and this start is its
 			// wake (PoweredDown): it is told it resumed, but no run of this
 			// pool's begins, so it is not recorded as one (tellThawed). A
 			// provider's pause gets its document alone.
 			switch {
+			case pausedSleep:
+				keepPoweredDown = true
+				r.deliverAfterResume(ctx, sandboxID)
 			case resumed && (record.Frozen || record.PoweredDown):
 				return r.thawedLocked(ctx, sandboxID, &record, wake)
 			case record.PoweredDown:
@@ -610,7 +631,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			}
 			thawed = true
 		}
-		if record.PoweredDown {
+		if record.PoweredDown && !pausedSleep {
 			thawed = true
 		}
 		if record.Started {
@@ -713,6 +734,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			return fail(err)
 		}
 	}
+	// Restarted, it boots, and its boot hands over the wakes due.
+	keepPoweredDown = pausedSleep && !moved
 	r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
 	// A machine that was running and placed in place, not restarted, was not
 	// booted: its agent restarted under a harness that kept running, which
@@ -885,7 +908,7 @@ func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key 
 	if err := r.remakeMachine(ctx, sandboxID); err != nil {
 		return errors.Join(cause, err)
 	}
-	return r.startLocked(ctx, sandboxID, wake)
+	return r.startLocked(ctx, sandboxID, wake, false)
 }
 
 // stopLocked shuts the sandbox's machine down, a frozen one too, which the
