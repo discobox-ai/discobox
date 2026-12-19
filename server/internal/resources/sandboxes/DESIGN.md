@@ -926,7 +926,11 @@ this package owns where a client stands in them (`events.go`):
 - Retention is the `sandboxEventPrune` reconcile resource: it removes what is
   more than 24 hours old and not a sandbox's latest, and arms itself for the
   next event to come due. Nothing else marks it, so once nothing is due its
-  scan is what finds the next event that is.
+  scan is what finds the next event that is. A prune that took 200ms or more
+  with the vacuum after it (`slowSandboxEventPrune`) is logged at Info, so a
+  database stall can be lined up with it. The time includes any wait for the
+  write connection. A quicker one that removed events logs at Debug, because a
+  prune runs each time an event ages out.
 
 Each event carries the sandbox's listing projection
 ([ADR 26-12-07-186](../../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).

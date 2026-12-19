@@ -61,10 +61,9 @@ func newPlannerStats(pools *gormdb.Pools) *plannerStats {
 	return stats
 }
 
-// keep analyzes the database every interval until ctx ends, then closes
-// done.
-func (s *plannerStats) keep(ctx context.Context, interval time.Duration, done chan<- struct{}) {
-	defer close(done)
+// keep analyzes the database every interval until ctx ends. It logs how
+// long each analysis took, so a stall in the log can be told apart from one.
+func (s *plannerStats) keep(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -72,8 +71,13 @@ func (s *plannerStats) keep(ctx context.Context, interval time.Duration, done ch
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := s.analyze(ctx); err != nil && ctx.Err() == nil {
+			began := time.Now()
+			err := s.analyze(ctx)
+			switch {
+			case err != nil && ctx.Err() == nil:
 				log.Printf("database: refresh planner statistics: %v", err)
+			case err == nil:
+				log.Printf("database: refreshed planner statistics in %s", time.Since(began).Round(time.Millisecond))
 			}
 		}
 	}
