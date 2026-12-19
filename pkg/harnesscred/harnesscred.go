@@ -102,6 +102,11 @@ func (d Declaration) Validate() error {
 	return nil
 }
 
+// Typed reports whether the schema names any field of the credential
+// document at p. A document it doesn't type can hold no reference, so
+// nothing in it tells a delivered sentinel from a login made in the box.
+func (d Declaration) Typed(p string) bool { return len(d.fields(p)) > 0 }
+
 // fields is the schema of the credential document at p.
 func (d Declaration) fields(p string) map[string]string {
 	for _, s := range d.CredentialSettings {
