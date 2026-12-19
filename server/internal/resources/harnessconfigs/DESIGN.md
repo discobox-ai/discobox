@@ -399,7 +399,10 @@ person-added files may still sit in `Files`. `splitFileOverrides` moves every
 `Files` path the freshly read bundle doesn't declare into it, once, at the
 first re-snapshot: `SeedBuiltIns` re-snapshots a built-in whose set is NULL
 even when its digests haven't moved, and a refresh splits a config registered
-by hand. Until then a write of the set is refused (409, naming the refresh),
+by hand. A `Files` path a saved file (`SavedFiles`) also holds is left out:
+boxes received the saved file over it, and the move gives the path to the
+saved file ([ADR 26-12-18-506](../../../../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §3).
+Until then a write of the set is refused (409, naming the refresh),
 since it would end the split. Every config created since holds a non-nil set,
 so code that writes one must never write nil.
 
@@ -552,7 +555,8 @@ flowchart LR
 - **Unsplit configs.** A config whose `FileOverrides` is NULL is split first
   (`splitForMove`), against its pinned bundle's file list read leniently
   (`harness.DeclaredFilePaths`). A config from before bundles had no file
-  list: every file goes to the overrides. A bundle the server cannot read
+  list: every file goes to the overrides. Either way, the saved file wins at
+  a path both hold, as it did at delivery. A bundle the server cannot read
   leaves the config for the next pass.
 - **While older servers run.** An older server can still save into the
   columns, so the move repeats every minute while any live server is below

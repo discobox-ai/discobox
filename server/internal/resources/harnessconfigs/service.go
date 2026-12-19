@@ -974,6 +974,12 @@ func bundleFiles(inspected imageMetadata) []model.HarnessConfigFile {
 // same as the bundle changing that file; a file an older bundle declared and
 // this one dropped is moved as though a person had added it, where it is
 // visible and can be removed.
+//
+// A file save-back saved overlays Files on an unsplit config, so a box
+// received the saved file, not the entry beneath it. The split moves no such
+// entry: a person's file would shadow the saved one, which the move would
+// then drop as though boxes never received it. The saved file takes the path
+// when it is moved (ADR 26-12-18-506 §3).
 func splitFileOverrides(config *model.HarnessConfig, declared []model.HarnessConfigFile) {
 	if config.FileOverrides != nil {
 		return
@@ -982,12 +988,20 @@ func splitFileOverrides(config *model.HarnessConfig, declared []model.HarnessCon
 	for _, file := range declared {
 		paths[file.Path] = struct{}{}
 	}
+	saved := make(map[string]struct{}, len(config.SavedFiles))
+	for _, file := range config.SavedFiles {
+		saved[file.Path] = struct{}{}
+	}
 	overrides := []model.HarnessConfigFile{}
 	files := make([]model.HarnessConfigFile, 0, len(config.Files))
 	for _, file := range config.Files {
-		if _, ok := paths[file.Path]; ok {
+		_, bundles := paths[file.Path]
+		_, shadowed := saved[file.Path]
+		switch {
+		case bundles:
 			files = append(files, file)
-		} else {
+		case shadowed:
+		default:
 			overrides = append(overrides, file)
 		}
 	}

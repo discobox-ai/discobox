@@ -13,7 +13,7 @@ import (
 )
 
 // A config the move has not reached yet still delivers what save-back saved,
-// beneath its Files, with the credential documents save-back held, and a
+// over its Files, with the credential documents save-back held, and a
 // moved one delivers its own documents and nothing saved (ADR 26-12-18-506
 // §3).
 func TestCreateOptionsCarryTheConfigsCredentialDocuments(t *testing.T) {
