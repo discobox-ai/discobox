@@ -946,6 +946,11 @@ func localServerEnv(listen string) []string {
 		"DISCOBOX_DEFAULT_DISCOBOX_IMAGE",
 		"DISCOBOX_ENCRYPTION_KEY",
 		"DISCOBOX_ENV_FILE",
+		// Where the server's log records go once OTEL_LOGS_EXPORTER, which
+		// the OTEL_* loop below forwards, turns their export on. Without it a
+		// shell that asked for the collector alone gets a server that also
+		// keeps every record on its console.
+		"DISCOBOX_LOG_OUTPUT",
 		"DISCOBOX_STATE_DIR",
 		"PATH",
 		"PORT",
