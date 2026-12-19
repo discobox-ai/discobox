@@ -371,6 +371,14 @@ func MarkTx(ctx context.Context, tx *gorm.DB, resourceType, id string) error {
 	return writeMark(ctx, tx, resourceType, id, time.Now(), true)
 }
 
+// ForgetTypeTx deletes every mark of resourceType, a type no server of the
+// cluster registers any longer, so its rows are not listed as pending work
+// that nothing will claim. Only a caller that knows no server still claims
+// the type calls it.
+func ForgetTypeTx(ctx context.Context, tx *gorm.DB, resourceType string) error {
+	return tx.WithContext(ctx).Where("resource_type = ?", resourceType).Delete(&dirtyRow{}).Error
+}
+
 // MarkAtTx is MarkDirtyAtTx for a writer below the engine: the store, which
 // arms a timer in the transaction that writes what it is for, and the
 // database upgrade. A mark for a later instant needs no wake — the engine's

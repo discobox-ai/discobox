@@ -27,7 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -1376,8 +1376,7 @@ func (a *App) writeHarness(cmd *cobra.Command, harness *apimodel.HarnessConfig) 
 		return nil
 	}
 	// Each path once, as a discobox is given it, and which set it comes from:
-	// what --remove-file can take back is what says "yours". A saved
-	// file's path is what a discobox's saved harness change wrote.
+	// what --remove-file can take back is what says "yours".
 	fmt.Fprintln(cmd.OutOrStdout())
 	tw = tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FILE\tFROM\tCREATE-ONLY")
@@ -1402,10 +1401,8 @@ func writeHarnessEnv(cmd *cobra.Command, harness *apimodel.HarnessConfig) error 
 	for _, secret := range harness.Secrets.Or(nil) {
 		declared = append(declared, secret.Name)
 	}
-	if saveBack, ok := harness.SaveBack.Get(); ok {
-		for _, provider := range saveBack.Providers {
-			declared = append(declared, provider.EnvName)
-		}
+	for _, provider := range harness.Providers {
+		declared = append(declared, provider.EnvName)
 	}
 	names := slices.Sorted(maps.Keys(bundle))
 	for name := range overrides {
@@ -1420,7 +1417,7 @@ func writeHarnessEnv(cmd *cobra.Command, harness *apimodel.HarnessConfig) error 
 	for _, name := range names {
 		bundleValue, inBundle := bundle[name]
 		override, overridden := overrides[name]
-		_, credential := harnesscapture.CredentialVariable(name, declared)
+		_, credential := harnesscred.CredentialVariable(name, declared)
 		switch {
 		case overridden && (credential || sandboxconfig.RuntimeEnvVar(name)):
 			fmt.Fprintf(tw, "%s\t%s\t%s\n", terminalSafe(name), terminalSafe(override), "yours, not delivered: the harness holds this variable for a credential or the discobox runs on it")
@@ -1445,8 +1442,6 @@ func formatHarnessFileSource(file harnessFile) string {
 		switch source {
 		case tui.HarnessFileOverride:
 			return "yours"
-		case tui.HarnessFileSaved:
-			return "saved"
 		default:
 			return "bundle"
 		}

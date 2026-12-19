@@ -104,16 +104,6 @@ func TestTheFirstReadsAreTheBaseline(t *testing.T) {
 	}
 }
 
-// A harness change is an offer: it raises the green band and rings nothing.
-func TestAHarnessChangeRingsNothing(t *testing.T) {
-	t.Parallel()
-	m := bellModel(t)
-	m.list.all[1].HarnessConfigPending, m.list.all[1].HarnessConfigCandidate = true, "cand_1"
-	if got := rawSent(t, m.ringForAttention(attentionListing)); got != "" {
-		t.Fatalf("harness change rang %q, want nothing", got)
-	}
-}
-
 // A beat where the inbox came back without a request (its server missed the
 // read) does not make that request new when the next beat has it again.
 func TestARequestMissingFromOneReadDoesNotRingAgain(t *testing.T) {

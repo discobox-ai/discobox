@@ -346,12 +346,6 @@ type Invoker interface {
 	//
 	// POST /api/projects/{projectId}/trust-requests/{requestId}/deny
 	DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
-	// DiscardSandboxHarnessConfigChanges invokes discard-sandbox-harness-config-changes operation.
-	//
-	// Discard sandbox harness config changes.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-	DiscardSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (DiscardSandboxHarnessConfigChangesRes, error)
 	// DismissSecretRefreshRequest invokes dismiss-secret-refresh-request operation.
 	//
 	// Dismiss a refresh request without writing a value.
@@ -481,12 +475,6 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/screen
 	GetSandboxExecScreen(ctx context.Context, params GetSandboxExecScreenParams) (GetSandboxExecScreenRes, error)
-	// GetSandboxHarnessConfigChanges invokes get-sandbox-harness-config-changes operation.
-	//
-	// Get sandbox harness config changes.
-	//
-	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-	GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (GetSandboxHarnessConfigChangesRes, error)
 	// GetSandboxProviderInstance invokes get-sandbox-provider-instance operation.
 	//
 	// Get a sandbox provider instance.
@@ -912,12 +900,6 @@ type Invoker interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/reconcile
 	ReconcileSandbox(ctx context.Context, params ReconcileSandboxParams) (ReconcileSandboxRes, error)
-	// ReconsiderSandboxHarnessConfigChanges invokes reconsider-sandbox-harness-config-changes operation.
-	//
-	// Reconsider sandbox harness config changes.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
-	ReconsiderSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (ReconsiderSandboxHarnessConfigChangesRes, error)
 	// RefreshHarnessConfigImage invokes refresh-harness-config-image operation.
 	//
 	// Re-inspect the harness config's bundle and re-snapshot its label
@@ -1019,11 +1001,9 @@ type Invoker interface {
 	ReprovisionSandbox(ctx context.Context, params ReprovisionSandboxParams) (ReprovisionSandboxRes, error)
 	// ResetHarnessConfig invokes reset-harness-config operation.
 	//
-	// Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-	// harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152
-	// §3).
-	// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
-	// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+	// Return the harness config to its bundle's defaults: sign out every sign-in on it.
+	// The bundle-declared baseline and every secret bound to it are left intact, and so are a person's
+	// fileOverrides and envOverrides unless includeOverrides is set.
 	//
 	// POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 	ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (ResetHarnessConfigRes, error)
@@ -1078,14 +1058,6 @@ type Invoker interface {
 	//
 	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/agent/services/{serviceId}/restart
 	RestartSandboxService(ctx context.Context, params RestartSandboxServiceParams) (RestartSandboxServiceRes, error)
-	// SaveSandboxHarnessConfigChanges invokes save-sandbox-harness-config-changes operation.
-	//
-	// Save applies the chosen candidate patch over current saved settings and credentials, even if
-	// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
-	// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-	//
-	// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
-	SaveSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (SaveSandboxHarnessConfigChangesRes, error)
 	// SendSandboxExecInput invokes send-sandbox-exec-input operation.
 	//
 	// Writes text and named keys to the terminal, in order, the way typing into an attach does, and
@@ -6795,121 +6767,6 @@ func (c *Client) sendDenyTrustRequest(ctx context.Context, request OptDenyReques
 	return result, nil
 }
 
-// DiscardSandboxHarnessConfigChanges invokes discard-sandbox-harness-config-changes operation.
-//
-// Discard sandbox harness config changes.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard
-func (c *Client) DiscardSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (DiscardSandboxHarnessConfigChangesRes, error) {
-	res, err := c.sendDiscardSandboxHarnessConfigChanges(ctx, request, params)
-	return res, err
-}
-
-func (c *Client) sendDiscardSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params DiscardSandboxHarnessConfigChangesParams) (res DiscardSandboxHarnessConfigChangesRes, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("discard-sandbox-harness-config-changes"),
-		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, DiscardSandboxHarnessConfigChangesOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [5]string
-	pathParts[0] = "/api/projects/"
-	{
-		// Encode "projectId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "projectId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.ProjectId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[1] = encoded
-	}
-	pathParts[2] = "/sandboxes/"
-	{
-		// Encode "sandboxId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "sandboxId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.SandboxId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[3] = encoded
-	}
-	pathParts[4] = "/harness-config-changes/discard"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "POST", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-	if err := encodeDiscardSandboxHarnessConfigChangesRequest(request, r); err != nil {
-		return res, errors.Wrap(err, "encode request")
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer body.Close()
-
-	stage = "DecodeResponse"
-	result, err := decodeDiscardSandboxHarnessConfigChangesResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
 // DismissSecretRefreshRequest invokes dismiss-secret-refresh-request operation.
 //
 // Dismiss a refresh request without writing a value.
@@ -9288,118 +9145,6 @@ func (c *Client) sendGetSandboxExecScreen(ctx context.Context, params GetSandbox
 
 	stage = "DecodeResponse"
 	result, err := decodeGetSandboxExecScreenResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
-// GetSandboxHarnessConfigChanges invokes get-sandbox-harness-config-changes operation.
-//
-// Get sandbox harness config changes.
-//
-// GET /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes
-func (c *Client) GetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (GetSandboxHarnessConfigChangesRes, error) {
-	res, err := c.sendGetSandboxHarnessConfigChanges(ctx, params)
-	return res, err
-}
-
-func (c *Client) sendGetSandboxHarnessConfigChanges(ctx context.Context, params GetSandboxHarnessConfigChangesParams) (res GetSandboxHarnessConfigChangesRes, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("get-sandbox-harness-config-changes"),
-		semconv.HTTPRequestMethodKey.String("GET"),
-		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, GetSandboxHarnessConfigChangesOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [5]string
-	pathParts[0] = "/api/projects/"
-	{
-		// Encode "projectId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "projectId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.ProjectId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[1] = encoded
-	}
-	pathParts[2] = "/sandboxes/"
-	{
-		// Encode "sandboxId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "sandboxId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.SandboxId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[3] = encoded
-	}
-	pathParts[4] = "/harness-config-changes"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "GET", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer body.Close()
-
-	stage = "DecodeResponse"
-	result, err := decodeGetSandboxHarnessConfigChangesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -17600,121 +17345,6 @@ func (c *Client) sendReconcileSandbox(ctx context.Context, params ReconcileSandb
 	return result, nil
 }
 
-// ReconsiderSandboxHarnessConfigChanges invokes reconsider-sandbox-harness-config-changes operation.
-//
-// Reconsider sandbox harness config changes.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider
-func (c *Client) ReconsiderSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (ReconsiderSandboxHarnessConfigChangesRes, error) {
-	res, err := c.sendReconsiderSandboxHarnessConfigChanges(ctx, request, params)
-	return res, err
-}
-
-func (c *Client) sendReconsiderSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigSelection, params ReconsiderSandboxHarnessConfigChangesParams) (res ReconsiderSandboxHarnessConfigChangesRes, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("reconsider-sandbox-harness-config-changes"),
-		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, ReconsiderSandboxHarnessConfigChangesOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [5]string
-	pathParts[0] = "/api/projects/"
-	{
-		// Encode "projectId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "projectId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.ProjectId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[1] = encoded
-	}
-	pathParts[2] = "/sandboxes/"
-	{
-		// Encode "sandboxId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "sandboxId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.SandboxId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[3] = encoded
-	}
-	pathParts[4] = "/harness-config-changes/reconsider"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "POST", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-	if err := encodeReconsiderSandboxHarnessConfigChangesRequest(request, r); err != nil {
-		return res, errors.Wrap(err, "encode request")
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer body.Close()
-
-	stage = "DecodeResponse"
-	result, err := decodeReconsiderSandboxHarnessConfigChangesResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
 // RefreshHarnessConfigImage invokes refresh-harness-config-image operation.
 //
 // Re-inspect the harness config's bundle and re-snapshot its label
@@ -19030,11 +18660,9 @@ func (c *Client) sendReprovisionSandbox(ctx context.Context, params ReprovisionS
 
 // ResetHarnessConfig invokes reset-harness-config operation.
 //
-// Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-// harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152
-// §3).
-// The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a
-// person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+// Return the harness config to its bundle's defaults: sign out every sign-in on it.
+// The bundle-declared baseline and every secret bound to it are left intact, and so are a person's
+// fileOverrides and envOverrides unless includeOverrides is set.
 //
 // POST /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset
 func (c *Client) ResetHarnessConfig(ctx context.Context, params ResetHarnessConfigParams) (ResetHarnessConfigRes, error) {
@@ -19908,123 +19536,6 @@ func (c *Client) sendRestartSandboxService(ctx context.Context, params RestartSa
 
 	stage = "DecodeResponse"
 	result, err := decodeRestartSandboxServiceResponse(resp)
-	if err != nil {
-		return res, errors.Wrap(err, "decode response")
-	}
-
-	return result, nil
-}
-
-// SaveSandboxHarnessConfigChanges invokes save-sandbox-harness-config-changes operation.
-//
-// Save applies the chosen candidate patch over current saved settings and credentials, even if
-// config or credential revisions have advanced. Unrelated fields and personal file overrides remain
-// intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-//
-// POST /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save
-func (c *Client) SaveSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (SaveSandboxHarnessConfigChangesRes, error) {
-	res, err := c.sendSaveSandboxHarnessConfigChanges(ctx, request, params)
-	return res, err
-}
-
-func (c *Client) sendSaveSandboxHarnessConfigChanges(ctx context.Context, request *HarnessConfigCandidateRequest, params SaveSandboxHarnessConfigChangesParams) (res SaveSandboxHarnessConfigChangesRes, err error) {
-	otelAttrs := []attribute.KeyValue{
-		otelogen.OperationID("save-sandbox-harness-config-changes"),
-		semconv.HTTPRequestMethodKey.String("POST"),
-		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save"),
-	}
-	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
-
-	// Run stopwatch.
-	startTime := time.Now()
-	defer func() {
-		// Use floating point division here for higher precision (instead of Millisecond method).
-		elapsedDuration := time.Since(startTime)
-		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
-	}()
-
-	// Increment request counter.
-	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-
-	// Start a span for this request.
-	ctx, span := c.cfg.Tracer.Start(ctx, SaveSandboxHarnessConfigChangesOperation,
-		trace.WithAttributes(otelAttrs...),
-		clientSpanKind,
-	)
-	// Track stage for error reporting.
-	var stage string
-	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, stage)
-			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
-		}
-		span.End()
-	}()
-
-	stage = "BuildURL"
-	u := uri.Clone(c.requestURL(ctx))
-	var pathParts [5]string
-	pathParts[0] = "/api/projects/"
-	{
-		// Encode "projectId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "projectId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.ProjectId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[1] = encoded
-	}
-	pathParts[2] = "/sandboxes/"
-	{
-		// Encode "sandboxId" parameter.
-		e := uri.NewPathEncoder(uri.PathEncoderConfig{
-			Param:   "sandboxId",
-			Style:   uri.PathStyleSimple,
-			Explode: false,
-		})
-		if err := func() error {
-			return e.EncodeValue(conv.StringToString(params.SandboxId))
-		}(); err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		encoded, err := e.Result()
-		if err != nil {
-			return res, errors.Wrap(err, "encode path")
-		}
-		pathParts[3] = encoded
-	}
-	pathParts[4] = "/harness-config-changes/save"
-	uri.AddPathParts(u, pathParts[:]...)
-
-	stage = "EncodeRequest"
-	r, err := ht.NewRequest(ctx, "POST", u)
-	if err != nil {
-		return res, errors.Wrap(err, "create request")
-	}
-	if err := encodeSaveSandboxHarnessConfigChangesRequest(request, r); err != nil {
-		return res, errors.Wrap(err, "encode request")
-	}
-
-	stage = "SendRequest"
-	resp, err := c.cfg.Client.Do(r)
-	if err != nil {
-		return res, errors.Wrap(err, "do request")
-	}
-	body := resp.Body
-	defer body.Close()
-
-	stage = "DecodeResponse"
-	result, err := decodeSaveSandboxHarnessConfigChangesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

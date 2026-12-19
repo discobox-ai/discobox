@@ -191,6 +191,7 @@ func (d *apiDataSource) rejectionsHere(ctx context.Context) ([]tui.SecretRejecti
 			SandboxID:         strings.TrimSpace(r.SandboxId.Or("")),
 			HarnessConfigID:   strings.TrimSpace(r.HarnessConfigId.Or("")),
 			HarnessConfigName: terminalSafe(strings.TrimSpace(r.HarnessConfigName.Or(""))),
+			HarnessConfigIDs:  r.HarnessConfigIds,
 			FirstSeen:         r.FirstSeenAt,
 			LastSeen:          r.LastSeenAt,
 		})

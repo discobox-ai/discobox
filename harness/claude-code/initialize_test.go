@@ -70,7 +70,7 @@ func TestInitializationWaitsForCredentialHandoffLock(t *testing.T) {
 	}
 	raw, err := os.ReadFile(state)
 	if err != nil || string(raw) != initial {
-		t.Fatal("state changed while handoff lock held")
+		t.Fatal("state changed while the credential lock was held")
 	}
 	if err := input.Close(); err != nil {
 		t.Fatal(err)

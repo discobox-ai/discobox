@@ -99,8 +99,8 @@ func TestDerive(t *testing.T) {
 		},
 		{
 			name: "an unreadable observation is left out, and the rest kept",
-			sb:   reported(t, running, map[string]string{"sources": `{"not":"a list"}`, "harnessConfigCandidate": `" cand "`}),
-			want: `{"harnessConfigCandidate":"cand"}`,
+			sb:   reported(t, running, map[string]string{"sources": `{"not":"a list"}`, "provision": `{"state":"failed","ready":false,"error":"boom"}`}),
+			want: `{"provisionFailed":true}`,
 		},
 		{
 			name: "provisioning that failed for good",
@@ -140,13 +140,13 @@ func TestDeriveLeavesADegradedBoxsProgramOut(t *testing.T) {
 
 // Of reads a summary row's served summary, and summarizes a full row.
 func TestOfPrefersTheServedSummary(t *testing.T) {
-	full := reported(t, apigen.SandboxRuntimeRuntimeStateRunning, map[string]string{"harnessConfigCandidate": `"from-report"`})
-	if summary, ok := Of(full); !ok || summary.HarnessConfigCandidate.Or("") != "from-report" {
+	full := reported(t, apigen.SandboxRuntimeRuntimeStateRunning, map[string]string{"provision": `{"state":"failed","ready":false,"error":"boom"}`, "harnessConfigCandidate": `"from an older agent"`})
+	if summary, ok := Of(full); !ok || !summary.ProvisionFailed.Or(false) {
 		t.Fatalf("Of(full) = %+v, %v", summary, ok)
 	}
 	var row apimodel.Sandbox
-	row.Runtime.AgentSummary = apigen.NewOptSandboxAgentSummary(apimodel.SandboxAgentSummary{HarnessConfigCandidate: apigen.NewOptString("served")})
-	if summary, ok := Of(row); !ok || summary.HarnessConfigCandidate.Or("") != "served" {
+	row.Runtime.AgentSummary = apigen.NewOptSandboxAgentSummary(apimodel.SandboxAgentSummary{ProvisionFailed: apigen.NewOptBool(true)})
+	if summary, ok := Of(row); !ok || !summary.ProvisionFailed.Or(false) {
 		t.Fatalf("Of(summary row) = %+v, %v", summary, ok)
 	}
 }

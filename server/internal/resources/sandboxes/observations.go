@@ -72,6 +72,17 @@ func (s *Service) ReportSandboxStates(ctx context.Context, batch store.SandboxSt
 		if !s.observationNeedsReconcile(sandbox) {
 			continue
 		}
+		if observation.RuntimeMissing {
+			// A box built before save-back was removed is rebuilt onto the
+			// current release, or left until it can be.
+			if handled, err := s.repinBuiltBeforeForRebuild(ctx, sandbox); handled {
+				if err != nil && !errors.Is(err, errAgentUnresolved) {
+					slog.WarnContext(ctx, "could not re-pin a box built before save-back was removed for its rebuild",
+						"sandboxId", sandbox.ID, "error", err)
+				}
+				continue
+			}
+		}
 		if err := s.engine.MarkDirty(ctx, SandboxResourceType, SandboxDirtyID(sandbox.ProjectID, sandbox.ID)); err != nil {
 			slog.WarnContext(ctx, "could not mark sandbox dirty after a state report",
 				"sandboxId", sandbox.ID, "runtimeState", sandbox.RuntimeState, "runtimeMissing", observation.RuntimeMissing, "error", err)

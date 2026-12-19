@@ -205,7 +205,9 @@ record() {
 	printf '%s' "$2" >"$1.tmp" && mv "$1.tmp" "$1"
 }
 
-# The agent uses this same advisory lock around export, repair and handoff.
+# The agent takes this same advisory lock to install and restore the delivered
+# document. The guard keeps a login made in the box: the sync runs only while
+# the store holds nothing but what Discobox delivered.
 sync() {
 	mkdir -p "$HOME/.config/discobox"
 	(

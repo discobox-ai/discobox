@@ -45,6 +45,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourcesready"
 	agentstore "github.com/discobox-ai/discobox/sandbox-agent/store"
+	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
 	"github.com/discobox-ai/discobox/sandbox-agent/workload"
 )
 
@@ -274,6 +275,23 @@ func run(name string, args []string) int {
 		statusPath = provisionspec.StatusPath
 	}
 	tracker := provision.NewTracker(statusPath)
+	// Save-back is gone (ADR 26-12-18-506 §1): what an older agent kept for
+	// it is removed, and nothing here reads it again. The sentinels it
+	// recorded join the history first, so a file still holding one is
+	// repaired (§5); a failed import keeps the state for the next start to
+	// try again.
+	imported := true
+	if cfg.DatabasePath != "" {
+		if err := terminal.ImportCaptureSentinels(config.SentinelHistoryPath(cfg.DatabasePath), filepath.Join(config.CaptureRecoveryDir(cfg.DatabasePath), "checkpoint.json")); err != nil {
+			slog.Warn("import an older agent's delivered sentinels; keeping its capture state", "error", err)
+			imported = false
+		}
+	}
+	if imported {
+		if err := terminal.RemoveCaptureState(terminal.CaptureStateDirectory, config.CaptureRecoveryDir(cfg.DatabasePath)); err != nil {
+			slog.Warn("remove an older agent's harness capture state", "error", err)
+		}
+	}
 	serverConfig := server.ConfigFromHarnessConfig(cfg)
 	serverConfig.RuntimeConfig = runtimeConfig
 	serverConfig.Provision = tracker

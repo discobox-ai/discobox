@@ -290,10 +290,9 @@ func rejectionStanding(rejection model.SecretRejection) bool {
 // unable to use, with what a caller needs to act on each.
 //
 // The harness is derived here rather than stored: a credential belongs to a
-// harness config when that config created it — save-back, or the configure
-// flow before it — and the same
-// answer would otherwise have to be written — and cleared — by every path that
-// touches either side.
+// harness config that binds it at a variable it declares for one, or whose
+// sign-in it is (ADR 26-12-18-506 §4), and the same answer would otherwise
+// have to be written, and cleared, by every path that touches either side.
 func (s *Service) ListSecretRejections(ctx context.Context, projectID string) ([]model.SecretRejection, error) {
 	if _, err := s.store.GetProject(ctx, projectID); err != nil {
 		return nil, apperrors.NotFound(err, "project not found")
@@ -324,28 +323,43 @@ func (s *Service) ListSecretRejections(ctx context.Context, projectID string) ([
 	}
 	type owner struct {
 		id, name, envName string
+		ids               []string
 	}
+	byID := make(map[string]*model.HarnessConfig, len(configs))
+	for i := range configs {
+		byID[configs[i].ID] = &configs[i]
+	}
+	// Every config that owns a secret is listed, and the refusal shows on
+	// the boxes of each, as in the sandbox events. The listing names the
+	// first, in ID order, with the variable its binding delivers.
 	owners := map[string]owner{}
-	for _, cfg := range configs {
-		var bindings []model.SecretBinding
-		for secretID, configID := range owned {
-			if configID != cfg.ID {
-				continue
+	bindingsOf := map[string][]model.SecretBinding{}
+	for secretID, configIDs := range owned {
+		var found owner
+		for _, configID := range slices.Sorted(slices.Values(configIDs)) {
+			if byID[configID] != nil {
+				found.ids = append(found.ids, configID)
 			}
-			if bindings == nil {
-				if bindings, err = s.store.ListSecretBindings(ctx, projectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: cfg.ID}); err != nil {
-					return nil, err
-				}
-			}
-			found := owner{id: cfg.ID, name: cfg.Name}
-			for _, binding := range bindings {
-				if binding.SecretID == secretID && binding.Use {
-					found.envName = binding.EnvName
-					break
-				}
-			}
-			owners[secretID] = found
 		}
+		if len(found.ids) == 0 {
+			continue
+		}
+		cfg := byID[found.ids[0]]
+		bindings, ok := bindingsOf[cfg.ID]
+		if !ok {
+			if bindings, err = s.store.ListSecretBindings(ctx, projectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: cfg.ID}); err != nil {
+				return nil, err
+			}
+			bindingsOf[cfg.ID] = bindings
+		}
+		found.id, found.name = cfg.ID, cfg.Name
+		for _, binding := range bindings {
+			if binding.SecretID == secretID && binding.Use {
+				found.envName = binding.EnvName
+				break
+			}
+		}
+		owners[secretID] = found
 	}
 	for i := range rejections {
 		rejection := &rejections[i]
@@ -361,6 +375,12 @@ func (s *Service) ListSecretRejections(ctx context.Context, projectID string) ([
 		if found, ok := owners[rejection.SecretID]; ok {
 			rejection.HarnessConfigID = found.id
 			rejection.HarnessConfigName = found.name
+			// Only a secret several configs own lists them: a client from
+			// before the field refuses a response that carries it, and
+			// with one owner harnessConfigId already says it all.
+			if len(found.ids) > 1 {
+				rejection.HarnessConfigIDs = found.ids
+			}
 			rejection.EnvName = found.envName
 		}
 	}

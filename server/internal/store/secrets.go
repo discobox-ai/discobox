@@ -195,6 +195,22 @@ func (s *Store) ListSignIns(ctx context.Context, projectID, configID string) ([]
 	return signIns, nil
 }
 
+// SignedInHarnessConfigs reads the IDs of a project's harness configs that
+// hold a sign-in made from a client (ADR 26-12-15-359 §2), each once.
+func (s *Store) SignedInHarnessConfigs(ctx context.Context, projectID string) ([]string, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var configIDs []string
+	if err := read.Model(&model.Secret{}).Distinct("sign_in_harness_config_id").
+		Where("project_id = ? AND sign_in_harness_config_id <> ''", projectID).
+		Order("sign_in_harness_config_id").Pluck("sign_in_harness_config_id", &configIDs).Error; err != nil {
+		return nil, err
+	}
+	return configIDs, nil
+}
+
 // LockSecret reads a project's secret FOR UPDATE, on the caller's
 // transaction: a write decided from the row it read (a route edit judged
 // against the routes it replaces) holds it until commit, so no other writer's

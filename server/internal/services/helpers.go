@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,17 +52,6 @@ func OptIntPtr(value OptInt64) *int {
 		return &i
 	}
 	return nil
-}
-
-func HarnessConfigFilesToModel(files []apimodel.HarnessConfigFile) []model.HarnessConfigFile {
-	if len(files) == 0 {
-		return nil
-	}
-	out := make([]model.HarnessConfigFile, 0, len(files))
-	for _, file := range files {
-		out = append(out, model.HarnessConfigFile{Path: file.Path, Content: file.Content, CreateOnly: file.CreateOnly.Or(false)})
-	}
-	return out
 }
 
 // EnvVarNamePattern is what an environment variable a credential or a
@@ -446,6 +436,9 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		result.Pool = serverapi.NewOptPool(pool)
 	}
 	result.Warnings = sandbox.Warnings
+	if warning := SandboxSignInWarning(sandbox, basis); warning != "" {
+		result.Warnings = append(slices.Clip(result.Warnings), warning)
+	}
 	redactSandbox(ctx, sandbox.CreatedByUserID, &result)
 	return result, nil
 }
@@ -792,10 +785,32 @@ func SandboxUpgradeTarget(sandbox *model.Sandbox, config *model.HarnessConfig, r
 // besides its own harness config: the project's reserved `shell` config,
 // which a legacy sandbox with no harness config of its own upgrades to (ADR
 // 0032 §4; nil when seeding has not created it), and the release's bundles as
-// its references were last resolved (each zero when it has not been).
+// its references were last resolved (each zero when it has not been). It also
+// carries what the read of a box built before save-back was removed warns
+// against.
 type SandboxUpgradeBasis struct {
 	Fallback *model.HarnessConfig
 	Release  ReleasePins
+	// SignedIn are the project's harness configs that hold a sign-in, which
+	// SandboxSignInWarning reads.
+	SignedIn []string
+}
+
+// SandboxSignInWarning is what a running box built before save-back was
+// removed warns while a sign-in on its config can pair the sign-in's token
+// with the account claims in the box's saved credential document (ADR
+// 26-12-18-506 §6, ADR 26-12-15-359 §5): its agent does not honor sign-ins,
+// its harness declares credential files, and its config holds a sign-in.
+// Empty when any of those does not hold. No box is restarted for it.
+func SandboxSignInWarning(sandbox *model.Sandbox, basis SandboxUpgradeBasis) string {
+	config := sandbox.HarnessConfig
+	if config == nil || sandbox.HarnessConfigID == nil || config.ID != *sandbox.HarnessConfigID ||
+		sandbox.RuntimeState != model.SandboxRuntimeStateRunning || !sandbox.BuiltBeforeSaveBackRemoval() ||
+		sandbox.AgentHonorsSignIns() || len(config.CredentialDeclaration().CredentialFiles) == 0 ||
+		!slices.Contains(basis.SignedIn, config.ID) {
+		return ""
+	}
+	return fmt.Sprintf("the sign-in on harness %q may be used with the account a login saved in this discobox, whose agent does not honor sign-ins; a restart rebuilds the discobox on the current release", config.Name)
 }
 
 // SandboxUpgrade renders the upgrade field of a sandbox API response, or nil

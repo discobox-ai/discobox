@@ -2,7 +2,6 @@ package execs
 
 import (
 	"fmt"
-	"os"
 	"syscall"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
@@ -51,13 +50,4 @@ func userCredential(user *User) (*syscall.Credential, bool, error) {
 		Gid:    uint32(gid),
 		Groups: groups,
 	}, true, nil
-}
-
-// chownToUser gives path to the user a command runs as, when it runs as one.
-func chownToUser(path string, user *User) error {
-	credential, ok, err := userCredential(user)
-	if err != nil || !ok {
-		return err
-	}
-	return os.Chown(path, int(credential.Uid), int(credential.Gid))
 }

@@ -138,8 +138,8 @@ func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
 		if m.Harness.Description == "" || m.Harness.Homepage == "" {
 			t.Errorf("%s declares no description or homepage", folder)
 		}
-		if len(m.Harness.Providers) == 0 || len(m.Harness.Providers) != len(m.Harness.SaveBack.Providers) {
-			t.Errorf("%s declares %d providers for %d save-back providers", folder, len(m.Harness.Providers), len(m.Harness.SaveBack.Providers))
+		if len(m.Harness.Providers) == 0 {
+			t.Errorf("%s declares no providers", folder)
 		}
 		got := map[string]string{}
 		for _, p := range m.Harness.Providers {
@@ -149,9 +149,6 @@ func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
 		}
 		if !maps.Equal(got, want) {
 			t.Errorf("%s sign-ins = %v, want %v", folder, got, want)
-		}
-		if strings.Contains(string(raw), `"saveBack"`) && strings.Count(string(raw), `"signIn"`) != len(want) {
-			t.Errorf("%s still declares a sign-in on save-back", folder)
 		}
 	}
 }

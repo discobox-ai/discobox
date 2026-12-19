@@ -35,8 +35,8 @@ provider's own login, and give that login to every discobox on the harness.
 
 The login is stored as a secret of the project and bound to the harness config
 at the provider's variable. In a discobox it wins over any other login of the
-provider: one saved from a discobox, one made inside it, and a secret bound to
-the discobox or the project at that variable. A discobox that has the harness
+provider: one made inside it, and a secret bound to the discobox or the
+project at that variable. A discobox that has the harness
 attached gets it too, unless its own harness, or one attached before this
 one, binds a variable of the provider's alternatives or a numbered form of
 one: then that binding applies. A running discobox uses it from its next
@@ -92,8 +92,7 @@ func (a *App) newHarnessLogoutCommand() *cobra.Command {
 		Use:   "logout HARNESS PROVIDER",
 		Short: "Sign out of a harness's provider",
 		Long: `Sign out of a harness's provider: remove the login 'discobox admin harness login'
-stored, its binding, and the entries of the harness's saved credential files
-for its variable. Each discobox on the harness takes the login out of its CLI
+stored and its binding. Each discobox on the harness takes the login out of its CLI
 at its next harness launch.
 
 The binding the sign-in replaced, and any sign-in it signed out, are not

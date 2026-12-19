@@ -817,425 +817,6 @@ func (s *GitSourceWorkspaceMode) UnmarshalText(data []byte) error {
 	}
 }
 
-// Ref: #/components/schemas/HarnessCaptureBaseline
-type HarnessCaptureBaseline struct {
-	ConfigRevision  int64                                    `json:"configRevision"`
-	Files           OptNilHarnessCaptureFileArray            `json:"files"`
-	HarnessConfigId string                                   `json:"harnessConfigId"`
-	ManifestDigest  string                                   `json:"manifestDigest"`
-	ProjectFiles    OptNilStringArray                        `json:"projectFiles"`
-	SecretRevisions OptHarnessCaptureBaselineSecretRevisions `json:"secretRevisions"`
-}
-
-// GetConfigRevision returns the value of ConfigRevision.
-func (s *HarnessCaptureBaseline) GetConfigRevision() int64 {
-	return s.ConfigRevision
-}
-
-// GetFiles returns the value of Files.
-func (s *HarnessCaptureBaseline) GetFiles() OptNilHarnessCaptureFileArray {
-	return s.Files
-}
-
-// GetHarnessConfigId returns the value of HarnessConfigId.
-func (s *HarnessCaptureBaseline) GetHarnessConfigId() string {
-	return s.HarnessConfigId
-}
-
-// GetManifestDigest returns the value of ManifestDigest.
-func (s *HarnessCaptureBaseline) GetManifestDigest() string {
-	return s.ManifestDigest
-}
-
-// GetProjectFiles returns the value of ProjectFiles.
-func (s *HarnessCaptureBaseline) GetProjectFiles() OptNilStringArray {
-	return s.ProjectFiles
-}
-
-// GetSecretRevisions returns the value of SecretRevisions.
-func (s *HarnessCaptureBaseline) GetSecretRevisions() OptHarnessCaptureBaselineSecretRevisions {
-	return s.SecretRevisions
-}
-
-// SetConfigRevision sets the value of ConfigRevision.
-func (s *HarnessCaptureBaseline) SetConfigRevision(val int64) {
-	s.ConfigRevision = val
-}
-
-// SetFiles sets the value of Files.
-func (s *HarnessCaptureBaseline) SetFiles(val OptNilHarnessCaptureFileArray) {
-	s.Files = val
-}
-
-// SetHarnessConfigId sets the value of HarnessConfigId.
-func (s *HarnessCaptureBaseline) SetHarnessConfigId(val string) {
-	s.HarnessConfigId = val
-}
-
-// SetManifestDigest sets the value of ManifestDigest.
-func (s *HarnessCaptureBaseline) SetManifestDigest(val string) {
-	s.ManifestDigest = val
-}
-
-// SetProjectFiles sets the value of ProjectFiles.
-func (s *HarnessCaptureBaseline) SetProjectFiles(val OptNilStringArray) {
-	s.ProjectFiles = val
-}
-
-// SetSecretRevisions sets the value of SecretRevisions.
-func (s *HarnessCaptureBaseline) SetSecretRevisions(val OptHarnessCaptureBaselineSecretRevisions) {
-	s.SecretRevisions = val
-}
-
-type HarnessCaptureBaselineSecretRevisions map[string]string
-
-func (s *HarnessCaptureBaselineSecretRevisions) init() HarnessCaptureBaselineSecretRevisions {
-	m := *s
-	if m == nil {
-		m = map[string]string{}
-		*s = m
-	}
-	return m
-}
-
-// Ref: #/components/schemas/HarnessCaptureFile
-type HarnessCaptureFile struct {
-	Content    string  `json:"content"`
-	CreateOnly OptBool `json:"createOnly"`
-	Path       string  `json:"path"`
-}
-
-// GetContent returns the value of Content.
-func (s *HarnessCaptureFile) GetContent() string {
-	return s.Content
-}
-
-// GetCreateOnly returns the value of CreateOnly.
-func (s *HarnessCaptureFile) GetCreateOnly() OptBool {
-	return s.CreateOnly
-}
-
-// GetPath returns the value of Path.
-func (s *HarnessCaptureFile) GetPath() string {
-	return s.Path
-}
-
-// SetContent sets the value of Content.
-func (s *HarnessCaptureFile) SetContent(val string) {
-	s.Content = val
-}
-
-// SetCreateOnly sets the value of CreateOnly.
-func (s *HarnessCaptureFile) SetCreateOnly(val OptBool) {
-	s.CreateOnly = val
-}
-
-// SetPath sets the value of Path.
-func (s *HarnessCaptureFile) SetPath(val string) {
-	s.Path = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureOAuth
-type HarnessCaptureOAuth struct {
-	ClientId string    `json:"clientId"`
-	Encoding OptString `json:"encoding"`
-	TokenUrl string    `json:"tokenUrl"`
-}
-
-// GetClientId returns the value of ClientId.
-func (s *HarnessCaptureOAuth) GetClientId() string {
-	return s.ClientId
-}
-
-// GetEncoding returns the value of Encoding.
-func (s *HarnessCaptureOAuth) GetEncoding() OptString {
-	return s.Encoding
-}
-
-// GetTokenUrl returns the value of TokenUrl.
-func (s *HarnessCaptureOAuth) GetTokenUrl() string {
-	return s.TokenUrl
-}
-
-// SetClientId sets the value of ClientId.
-func (s *HarnessCaptureOAuth) SetClientId(val string) {
-	s.ClientId = val
-}
-
-// SetEncoding sets the value of Encoding.
-func (s *HarnessCaptureOAuth) SetEncoding(val OptString) {
-	s.Encoding = val
-}
-
-// SetTokenUrl sets the value of TokenUrl.
-func (s *HarnessCaptureOAuth) SetTokenUrl(val string) {
-	s.TokenUrl = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureProvider
-type HarnessCaptureProvider struct {
-	EnvName          string                         `json:"envName"`
-	Host             OptString                      `json:"host"`
-	ID               string                         `json:"id"`
-	MultipleAccounts OptBool                        `json:"multipleAccounts"`
-	OAuth            OptHarnessCaptureOAuth         `json:"oauth"`
-	Routes           OptNilHarnessCaptureRouteArray `json:"routes"`
-	// Registered destination policy by delivered credential type; overrides common routes.
-	TypeRoutes OptHarnessCaptureProviderTypeRoutes `json:"typeRoutes"`
-	// Why capture requires a person-owned secret with explicit endpoint routes instead.
-	ManualRoutes OptString `json:"manualRoutes"`
-	Types        []string  `json:"types"`
-}
-
-// GetEnvName returns the value of EnvName.
-func (s *HarnessCaptureProvider) GetEnvName() string {
-	return s.EnvName
-}
-
-// GetHost returns the value of Host.
-func (s *HarnessCaptureProvider) GetHost() OptString {
-	return s.Host
-}
-
-// GetID returns the value of ID.
-func (s *HarnessCaptureProvider) GetID() string {
-	return s.ID
-}
-
-// GetMultipleAccounts returns the value of MultipleAccounts.
-func (s *HarnessCaptureProvider) GetMultipleAccounts() OptBool {
-	return s.MultipleAccounts
-}
-
-// GetOAuth returns the value of OAuth.
-func (s *HarnessCaptureProvider) GetOAuth() OptHarnessCaptureOAuth {
-	return s.OAuth
-}
-
-// GetRoutes returns the value of Routes.
-func (s *HarnessCaptureProvider) GetRoutes() OptNilHarnessCaptureRouteArray {
-	return s.Routes
-}
-
-// GetTypeRoutes returns the value of TypeRoutes.
-func (s *HarnessCaptureProvider) GetTypeRoutes() OptHarnessCaptureProviderTypeRoutes {
-	return s.TypeRoutes
-}
-
-// GetManualRoutes returns the value of ManualRoutes.
-func (s *HarnessCaptureProvider) GetManualRoutes() OptString {
-	return s.ManualRoutes
-}
-
-// GetTypes returns the value of Types.
-func (s *HarnessCaptureProvider) GetTypes() []string {
-	return s.Types
-}
-
-// SetEnvName sets the value of EnvName.
-func (s *HarnessCaptureProvider) SetEnvName(val string) {
-	s.EnvName = val
-}
-
-// SetHost sets the value of Host.
-func (s *HarnessCaptureProvider) SetHost(val OptString) {
-	s.Host = val
-}
-
-// SetID sets the value of ID.
-func (s *HarnessCaptureProvider) SetID(val string) {
-	s.ID = val
-}
-
-// SetMultipleAccounts sets the value of MultipleAccounts.
-func (s *HarnessCaptureProvider) SetMultipleAccounts(val OptBool) {
-	s.MultipleAccounts = val
-}
-
-// SetOAuth sets the value of OAuth.
-func (s *HarnessCaptureProvider) SetOAuth(val OptHarnessCaptureOAuth) {
-	s.OAuth = val
-}
-
-// SetRoutes sets the value of Routes.
-func (s *HarnessCaptureProvider) SetRoutes(val OptNilHarnessCaptureRouteArray) {
-	s.Routes = val
-}
-
-// SetTypeRoutes sets the value of TypeRoutes.
-func (s *HarnessCaptureProvider) SetTypeRoutes(val OptHarnessCaptureProviderTypeRoutes) {
-	s.TypeRoutes = val
-}
-
-// SetManualRoutes sets the value of ManualRoutes.
-func (s *HarnessCaptureProvider) SetManualRoutes(val OptString) {
-	s.ManualRoutes = val
-}
-
-// SetTypes sets the value of Types.
-func (s *HarnessCaptureProvider) SetTypes(val []string) {
-	s.Types = val
-}
-
-// Registered destination policy by delivered credential type; overrides common routes.
-type HarnessCaptureProviderTypeRoutes map[string][]HarnessCaptureRoute
-
-func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRoutes {
-	m := *s
-	if m == nil {
-		m = map[string][]HarnessCaptureRoute{}
-		*s = m
-	}
-	return m
-}
-
-// A route a harness's captured secret is bound with, in SentinelRoute's shape.
-// Ref: #/components/schemas/HarnessCaptureRoute
-type HarnessCaptureRoute struct {
-	Graphql OptSentinelRouteGraphQL `json:"graphql"`
-	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
-	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
-	Hosts []string            `json:"hosts"`
-	Mcp   OptSentinelRouteMCP `json:"mcp"`
-	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
-	// known and listed.
-	Methods []string `json:"methods"`
-	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
-	// one segment, `**` as the last segment is zero or more, anything else is literal, compared exactly,
-	// case and trailing dots included (so /repos/acme/** does not allow /Repos/ACME/...). A trailing /
-	// counts: /a does not allow /a/, which /a/ and /a/** do. Under any pattern but /**, a request
-	// carries no credential when its path, sent or decoded, holds a character outside ASCII, a control
-	// character, a \, ?, #, space or any other character a path carries only escaped, a ( then a letter
-	// then a ( (an ASP.NET cookieless token such as (S(x))), an empty segment, or a segment of dots,
-	// spaces and + alone (., .., ..., .+), or when its URL does not parse, since an upstream may read
-	// such a path another way. A pattern whose literal segment holds any of these, or a % escape, is
-	// refused. Empty is any path.
-	Paths []string `json:"paths"`
-}
-
-// GetGraphql returns the value of Graphql.
-func (s *HarnessCaptureRoute) GetGraphql() OptSentinelRouteGraphQL {
-	return s.Graphql
-}
-
-// GetHosts returns the value of Hosts.
-func (s *HarnessCaptureRoute) GetHosts() []string {
-	return s.Hosts
-}
-
-// GetMcp returns the value of Mcp.
-func (s *HarnessCaptureRoute) GetMcp() OptSentinelRouteMCP {
-	return s.Mcp
-}
-
-// GetMethods returns the value of Methods.
-func (s *HarnessCaptureRoute) GetMethods() []string {
-	return s.Methods
-}
-
-// GetPaths returns the value of Paths.
-func (s *HarnessCaptureRoute) GetPaths() []string {
-	return s.Paths
-}
-
-// SetGraphql sets the value of Graphql.
-func (s *HarnessCaptureRoute) SetGraphql(val OptSentinelRouteGraphQL) {
-	s.Graphql = val
-}
-
-// SetHosts sets the value of Hosts.
-func (s *HarnessCaptureRoute) SetHosts(val []string) {
-	s.Hosts = val
-}
-
-// SetMcp sets the value of Mcp.
-func (s *HarnessCaptureRoute) SetMcp(val OptSentinelRouteMCP) {
-	s.Mcp = val
-}
-
-// SetMethods sets the value of Methods.
-func (s *HarnessCaptureRoute) SetMethods(val []string) {
-	s.Methods = val
-}
-
-// SetPaths sets the value of Paths.
-func (s *HarnessCaptureRoute) SetPaths(val []string) {
-	s.Paths = val
-}
-
-// Ref: #/components/schemas/HarnessCaptureSetting
-type HarnessCaptureSetting struct {
-	CreateOnly OptBool `json:"createOnly"`
-	// Known credential and local paths omitted from ordinary settings; * matches one object path segment
-	// and ** any depth.
-	Exclude []string                       `json:"exclude"`
-	Fields  OptHarnessCaptureSettingFields `json:"fields"`
-	Format  string                         `json:"format"`
-	Path    string                         `json:"path"`
-}
-
-// GetCreateOnly returns the value of CreateOnly.
-func (s *HarnessCaptureSetting) GetCreateOnly() OptBool {
-	return s.CreateOnly
-}
-
-// GetExclude returns the value of Exclude.
-func (s *HarnessCaptureSetting) GetExclude() []string {
-	return s.Exclude
-}
-
-// GetFields returns the value of Fields.
-func (s *HarnessCaptureSetting) GetFields() OptHarnessCaptureSettingFields {
-	return s.Fields
-}
-
-// GetFormat returns the value of Format.
-func (s *HarnessCaptureSetting) GetFormat() string {
-	return s.Format
-}
-
-// GetPath returns the value of Path.
-func (s *HarnessCaptureSetting) GetPath() string {
-	return s.Path
-}
-
-// SetCreateOnly sets the value of CreateOnly.
-func (s *HarnessCaptureSetting) SetCreateOnly(val OptBool) {
-	s.CreateOnly = val
-}
-
-// SetExclude sets the value of Exclude.
-func (s *HarnessCaptureSetting) SetExclude(val []string) {
-	s.Exclude = val
-}
-
-// SetFields sets the value of Fields.
-func (s *HarnessCaptureSetting) SetFields(val OptHarnessCaptureSettingFields) {
-	s.Fields = val
-}
-
-// SetFormat sets the value of Format.
-func (s *HarnessCaptureSetting) SetFormat(val string) {
-	s.Format = val
-}
-
-// SetPath sets the value of Path.
-func (s *HarnessCaptureSetting) SetPath(val string) {
-	s.Path = val
-}
-
-type HarnessCaptureSettingFields map[string]string
-
-func (s *HarnessCaptureSettingFields) init() HarnessCaptureSettingFields {
-	m := *s
-	if m == nil {
-		m = map[string]string{}
-		*s = m
-	}
-	return m
-}
-
 // Ref: #/components/schemas/HarnessConfigFile
 type HarnessConfigFile struct {
 	Content    string  `json:"content"`
@@ -1273,96 +854,81 @@ func (s *HarnessConfigFile) SetCreateOnly(val OptBool) {
 	s.CreateOnly = val
 }
 
-// Ref: #/components/schemas/HarnessConfigSaveBack
-type HarnessConfigSaveBack struct {
-	CredentialFiles    OptNilStringArray                `json:"credentialFiles"`
-	CredentialSettings OptNilHarnessCaptureSettingArray `json:"credentialSettings"`
-	ExportCommand      []string                         `json:"exportCommand"`
-	HandoffCommand     []string                         `json:"handoffCommand"`
-	Providers          []HarnessCaptureProvider         `json:"providers"`
-	Settings           []HarnessCaptureSetting          `json:"settings"`
-	Version            int64                            `json:"version"`
-	Watch              []string                         `json:"watch"`
+// The schema of one credential document the harness declares.
+// Ref: #/components/schemas/HarnessCredentialSetting
+type HarnessCredentialSetting struct {
+	// Read from a bundle built before credential documents were declared apart, and meaningless to one.
+	CreateOnly OptBool `json:"createOnly"`
+	// Read from a bundle built before credential documents were declared apart, and meaningless to one.
+	Exclude []string `json:"exclude"`
+	// Each leaf the document may hold, a dotted path in which * is any one segment, and its type. Only a
+	// leaf typed secret, secret-or-null or secret-or-placeholder resolves a {"$secret":NAME} reference.
+	Fields OptHarnessCredentialSettingFields `json:"fields"`
+	Format string                            `json:"format"`
+	Path   string                            `json:"path"`
 }
 
-// GetCredentialFiles returns the value of CredentialFiles.
-func (s *HarnessConfigSaveBack) GetCredentialFiles() OptNilStringArray {
-	return s.CredentialFiles
+// GetCreateOnly returns the value of CreateOnly.
+func (s *HarnessCredentialSetting) GetCreateOnly() OptBool {
+	return s.CreateOnly
 }
 
-// GetCredentialSettings returns the value of CredentialSettings.
-func (s *HarnessConfigSaveBack) GetCredentialSettings() OptNilHarnessCaptureSettingArray {
-	return s.CredentialSettings
+// GetExclude returns the value of Exclude.
+func (s *HarnessCredentialSetting) GetExclude() []string {
+	return s.Exclude
 }
 
-// GetExportCommand returns the value of ExportCommand.
-func (s *HarnessConfigSaveBack) GetExportCommand() []string {
-	return s.ExportCommand
+// GetFields returns the value of Fields.
+func (s *HarnessCredentialSetting) GetFields() OptHarnessCredentialSettingFields {
+	return s.Fields
 }
 
-// GetHandoffCommand returns the value of HandoffCommand.
-func (s *HarnessConfigSaveBack) GetHandoffCommand() []string {
-	return s.HandoffCommand
+// GetFormat returns the value of Format.
+func (s *HarnessCredentialSetting) GetFormat() string {
+	return s.Format
 }
 
-// GetProviders returns the value of Providers.
-func (s *HarnessConfigSaveBack) GetProviders() []HarnessCaptureProvider {
-	return s.Providers
+// GetPath returns the value of Path.
+func (s *HarnessCredentialSetting) GetPath() string {
+	return s.Path
 }
 
-// GetSettings returns the value of Settings.
-func (s *HarnessConfigSaveBack) GetSettings() []HarnessCaptureSetting {
-	return s.Settings
+// SetCreateOnly sets the value of CreateOnly.
+func (s *HarnessCredentialSetting) SetCreateOnly(val OptBool) {
+	s.CreateOnly = val
 }
 
-// GetVersion returns the value of Version.
-func (s *HarnessConfigSaveBack) GetVersion() int64 {
-	return s.Version
+// SetExclude sets the value of Exclude.
+func (s *HarnessCredentialSetting) SetExclude(val []string) {
+	s.Exclude = val
 }
 
-// GetWatch returns the value of Watch.
-func (s *HarnessConfigSaveBack) GetWatch() []string {
-	return s.Watch
+// SetFields sets the value of Fields.
+func (s *HarnessCredentialSetting) SetFields(val OptHarnessCredentialSettingFields) {
+	s.Fields = val
 }
 
-// SetCredentialFiles sets the value of CredentialFiles.
-func (s *HarnessConfigSaveBack) SetCredentialFiles(val OptNilStringArray) {
-	s.CredentialFiles = val
+// SetFormat sets the value of Format.
+func (s *HarnessCredentialSetting) SetFormat(val string) {
+	s.Format = val
 }
 
-// SetCredentialSettings sets the value of CredentialSettings.
-func (s *HarnessConfigSaveBack) SetCredentialSettings(val OptNilHarnessCaptureSettingArray) {
-	s.CredentialSettings = val
+// SetPath sets the value of Path.
+func (s *HarnessCredentialSetting) SetPath(val string) {
+	s.Path = val
 }
 
-// SetExportCommand sets the value of ExportCommand.
-func (s *HarnessConfigSaveBack) SetExportCommand(val []string) {
-	s.ExportCommand = val
-}
+// Each leaf the document may hold, a dotted path in which * is any one segment, and its type. Only a
+// leaf typed secret, secret-or-null or secret-or-placeholder resolves a {"$secret":NAME} reference.
+type HarnessCredentialSettingFields map[string]string
 
-// SetHandoffCommand sets the value of HandoffCommand.
-func (s *HarnessConfigSaveBack) SetHandoffCommand(val []string) {
-	s.HandoffCommand = val
-}
-
-// SetProviders sets the value of Providers.
-func (s *HarnessConfigSaveBack) SetProviders(val []HarnessCaptureProvider) {
-	s.Providers = val
-}
-
-// SetSettings sets the value of Settings.
-func (s *HarnessConfigSaveBack) SetSettings(val []HarnessCaptureSetting) {
-	s.Settings = val
-}
-
-// SetVersion sets the value of Version.
-func (s *HarnessConfigSaveBack) SetVersion(val int64) {
-	s.Version = val
-}
-
-// SetWatch sets the value of Watch.
-func (s *HarnessConfigSaveBack) SetWatch(val []string) {
-	s.Watch = val
+func (s *HarnessCredentialSettingFields) init() HarnessCredentialSettingFields {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
 }
 
 // A credential the harness declares. The sandbox reads this for delivery alone -- a file-delivered
@@ -2275,38 +1841,38 @@ func (o OptGitSourceWorkspaceMode) Or(d GitSourceWorkspaceMode) GitSourceWorkspa
 	return d
 }
 
-// NewOptHarnessCaptureBaseline returns new OptHarnessCaptureBaseline with value set to v.
-func NewOptHarnessCaptureBaseline(v HarnessCaptureBaseline) OptHarnessCaptureBaseline {
-	return OptHarnessCaptureBaseline{
+// NewOptHarnessCredentialSettingFields returns new OptHarnessCredentialSettingFields with value set to v.
+func NewOptHarnessCredentialSettingFields(v HarnessCredentialSettingFields) OptHarnessCredentialSettingFields {
+	return OptHarnessCredentialSettingFields{
 		Value: v,
 		Set:   true,
 	}
 }
 
-// OptHarnessCaptureBaseline is optional HarnessCaptureBaseline.
-type OptHarnessCaptureBaseline struct {
-	Value HarnessCaptureBaseline
+// OptHarnessCredentialSettingFields is optional HarnessCredentialSettingFields.
+type OptHarnessCredentialSettingFields struct {
+	Value HarnessCredentialSettingFields
 	Set   bool
 }
 
-// IsSet returns true if OptHarnessCaptureBaseline was set.
-func (o OptHarnessCaptureBaseline) IsSet() bool { return o.Set }
+// IsSet returns true if OptHarnessCredentialSettingFields was set.
+func (o OptHarnessCredentialSettingFields) IsSet() bool { return o.Set }
 
 // Reset unsets value.
-func (o *OptHarnessCaptureBaseline) Reset() {
-	var v HarnessCaptureBaseline
+func (o *OptHarnessCredentialSettingFields) Reset() {
+	var v HarnessCredentialSettingFields
 	o.Value = v
 	o.Set = false
 }
 
 // SetTo sets value to v.
-func (o *OptHarnessCaptureBaseline) SetTo(v HarnessCaptureBaseline) {
+func (o *OptHarnessCredentialSettingFields) SetTo(v HarnessCredentialSettingFields) {
 	o.Set = true
 	o.Value = v
 }
 
 // Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureBaseline) Get() (v HarnessCaptureBaseline, ok bool) {
+func (o OptHarnessCredentialSettingFields) Get() (v HarnessCredentialSettingFields, ok bool) {
 	if !o.Set {
 		return v, false
 	}
@@ -2314,237 +1880,7 @@ func (o OptHarnessCaptureBaseline) Get() (v HarnessCaptureBaseline, ok bool) {
 }
 
 // Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureBaseline) Or(d HarnessCaptureBaseline) HarnessCaptureBaseline {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureBaselineSecretRevisions returns new OptHarnessCaptureBaselineSecretRevisions with value set to v.
-func NewOptHarnessCaptureBaselineSecretRevisions(v HarnessCaptureBaselineSecretRevisions) OptHarnessCaptureBaselineSecretRevisions {
-	return OptHarnessCaptureBaselineSecretRevisions{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureBaselineSecretRevisions is optional HarnessCaptureBaselineSecretRevisions.
-type OptHarnessCaptureBaselineSecretRevisions struct {
-	Value HarnessCaptureBaselineSecretRevisions
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureBaselineSecretRevisions was set.
-func (o OptHarnessCaptureBaselineSecretRevisions) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureBaselineSecretRevisions) Reset() {
-	var v HarnessCaptureBaselineSecretRevisions
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureBaselineSecretRevisions) SetTo(v HarnessCaptureBaselineSecretRevisions) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureBaselineSecretRevisions) Get() (v HarnessCaptureBaselineSecretRevisions, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureBaselineSecretRevisions) Or(d HarnessCaptureBaselineSecretRevisions) HarnessCaptureBaselineSecretRevisions {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureOAuth returns new OptHarnessCaptureOAuth with value set to v.
-func NewOptHarnessCaptureOAuth(v HarnessCaptureOAuth) OptHarnessCaptureOAuth {
-	return OptHarnessCaptureOAuth{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureOAuth is optional HarnessCaptureOAuth.
-type OptHarnessCaptureOAuth struct {
-	Value HarnessCaptureOAuth
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureOAuth was set.
-func (o OptHarnessCaptureOAuth) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureOAuth) Reset() {
-	var v HarnessCaptureOAuth
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureOAuth) SetTo(v HarnessCaptureOAuth) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureOAuth) Get() (v HarnessCaptureOAuth, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureOAuth) Or(d HarnessCaptureOAuth) HarnessCaptureOAuth {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureProviderTypeRoutes returns new OptHarnessCaptureProviderTypeRoutes with value set to v.
-func NewOptHarnessCaptureProviderTypeRoutes(v HarnessCaptureProviderTypeRoutes) OptHarnessCaptureProviderTypeRoutes {
-	return OptHarnessCaptureProviderTypeRoutes{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureProviderTypeRoutes is optional HarnessCaptureProviderTypeRoutes.
-type OptHarnessCaptureProviderTypeRoutes struct {
-	Value HarnessCaptureProviderTypeRoutes
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureProviderTypeRoutes was set.
-func (o OptHarnessCaptureProviderTypeRoutes) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureProviderTypeRoutes) Reset() {
-	var v HarnessCaptureProviderTypeRoutes
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureProviderTypeRoutes) SetTo(v HarnessCaptureProviderTypeRoutes) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureProviderTypeRoutes) Get() (v HarnessCaptureProviderTypeRoutes, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureProviderTypeRoutes) Or(d HarnessCaptureProviderTypeRoutes) HarnessCaptureProviderTypeRoutes {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessCaptureSettingFields returns new OptHarnessCaptureSettingFields with value set to v.
-func NewOptHarnessCaptureSettingFields(v HarnessCaptureSettingFields) OptHarnessCaptureSettingFields {
-	return OptHarnessCaptureSettingFields{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessCaptureSettingFields is optional HarnessCaptureSettingFields.
-type OptHarnessCaptureSettingFields struct {
-	Value HarnessCaptureSettingFields
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessCaptureSettingFields was set.
-func (o OptHarnessCaptureSettingFields) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessCaptureSettingFields) Reset() {
-	var v HarnessCaptureSettingFields
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessCaptureSettingFields) SetTo(v HarnessCaptureSettingFields) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessCaptureSettingFields) Get() (v HarnessCaptureSettingFields, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessCaptureSettingFields) Or(d HarnessCaptureSettingFields) HarnessCaptureSettingFields {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptHarnessConfigSaveBack returns new OptHarnessConfigSaveBack with value set to v.
-func NewOptHarnessConfigSaveBack(v HarnessConfigSaveBack) OptHarnessConfigSaveBack {
-	return OptHarnessConfigSaveBack{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptHarnessConfigSaveBack is optional HarnessConfigSaveBack.
-type OptHarnessConfigSaveBack struct {
-	Value HarnessConfigSaveBack
-	Set   bool
-}
-
-// IsSet returns true if OptHarnessConfigSaveBack was set.
-func (o OptHarnessConfigSaveBack) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptHarnessConfigSaveBack) Reset() {
-	var v HarnessConfigSaveBack
-	o.Value = v
-	o.Set = false
-}
-
-// SetTo sets value to v.
-func (o *OptHarnessConfigSaveBack) SetTo(v HarnessConfigSaveBack) {
-	o.Set = true
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptHarnessConfigSaveBack) Get() (v HarnessConfigSaveBack, ok bool) {
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptHarnessConfigSaveBack) Or(d HarnessConfigSaveBack) HarnessConfigSaveBack {
+func (o OptHarnessCredentialSettingFields) Or(d HarnessCredentialSettingFields) HarnessCredentialSettingFields {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -2878,195 +2214,6 @@ func (o OptNilGatewayArray) Or(d []Gateway) []Gateway {
 	return d
 }
 
-// NewOptNilHarnessCaptureFileArray returns new OptNilHarnessCaptureFileArray with value set to v.
-func NewOptNilHarnessCaptureFileArray(v []HarnessCaptureFile) OptNilHarnessCaptureFileArray {
-	return OptNilHarnessCaptureFileArray{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptNilHarnessCaptureFileArray is optional nullable []HarnessCaptureFile.
-type OptNilHarnessCaptureFileArray struct {
-	Value []HarnessCaptureFile
-	Set   bool
-	Null  bool
-}
-
-// IsSet returns true if OptNilHarnessCaptureFileArray was set.
-func (o OptNilHarnessCaptureFileArray) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptNilHarnessCaptureFileArray) Reset() {
-	var v []HarnessCaptureFile
-	o.Value = v
-	o.Set = false
-	o.Null = false
-}
-
-// SetTo sets value to v.
-func (o *OptNilHarnessCaptureFileArray) SetTo(v []HarnessCaptureFile) {
-	o.Set = true
-	o.Null = false
-	o.Value = v
-}
-
-// IsNull returns true if value is Null.
-func (o OptNilHarnessCaptureFileArray) IsNull() bool { return o.Null }
-
-// SetToNull sets value to null.
-func (o *OptNilHarnessCaptureFileArray) SetToNull() {
-	o.Set = true
-	o.Null = true
-	var v []HarnessCaptureFile
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptNilHarnessCaptureFileArray) Get() (v []HarnessCaptureFile, ok bool) {
-	if o.Null {
-		return v, false
-	}
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptNilHarnessCaptureFileArray) Or(d []HarnessCaptureFile) []HarnessCaptureFile {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptNilHarnessCaptureRouteArray returns new OptNilHarnessCaptureRouteArray with value set to v.
-func NewOptNilHarnessCaptureRouteArray(v []HarnessCaptureRoute) OptNilHarnessCaptureRouteArray {
-	return OptNilHarnessCaptureRouteArray{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptNilHarnessCaptureRouteArray is optional nullable []HarnessCaptureRoute.
-type OptNilHarnessCaptureRouteArray struct {
-	Value []HarnessCaptureRoute
-	Set   bool
-	Null  bool
-}
-
-// IsSet returns true if OptNilHarnessCaptureRouteArray was set.
-func (o OptNilHarnessCaptureRouteArray) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptNilHarnessCaptureRouteArray) Reset() {
-	var v []HarnessCaptureRoute
-	o.Value = v
-	o.Set = false
-	o.Null = false
-}
-
-// SetTo sets value to v.
-func (o *OptNilHarnessCaptureRouteArray) SetTo(v []HarnessCaptureRoute) {
-	o.Set = true
-	o.Null = false
-	o.Value = v
-}
-
-// IsNull returns true if value is Null.
-func (o OptNilHarnessCaptureRouteArray) IsNull() bool { return o.Null }
-
-// SetToNull sets value to null.
-func (o *OptNilHarnessCaptureRouteArray) SetToNull() {
-	o.Set = true
-	o.Null = true
-	var v []HarnessCaptureRoute
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptNilHarnessCaptureRouteArray) Get() (v []HarnessCaptureRoute, ok bool) {
-	if o.Null {
-		return v, false
-	}
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptNilHarnessCaptureRouteArray) Or(d []HarnessCaptureRoute) []HarnessCaptureRoute {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
-// NewOptNilHarnessCaptureSettingArray returns new OptNilHarnessCaptureSettingArray with value set to v.
-func NewOptNilHarnessCaptureSettingArray(v []HarnessCaptureSetting) OptNilHarnessCaptureSettingArray {
-	return OptNilHarnessCaptureSettingArray{
-		Value: v,
-		Set:   true,
-	}
-}
-
-// OptNilHarnessCaptureSettingArray is optional nullable []HarnessCaptureSetting.
-type OptNilHarnessCaptureSettingArray struct {
-	Value []HarnessCaptureSetting
-	Set   bool
-	Null  bool
-}
-
-// IsSet returns true if OptNilHarnessCaptureSettingArray was set.
-func (o OptNilHarnessCaptureSettingArray) IsSet() bool { return o.Set }
-
-// Reset unsets value.
-func (o *OptNilHarnessCaptureSettingArray) Reset() {
-	var v []HarnessCaptureSetting
-	o.Value = v
-	o.Set = false
-	o.Null = false
-}
-
-// SetTo sets value to v.
-func (o *OptNilHarnessCaptureSettingArray) SetTo(v []HarnessCaptureSetting) {
-	o.Set = true
-	o.Null = false
-	o.Value = v
-}
-
-// IsNull returns true if value is Null.
-func (o OptNilHarnessCaptureSettingArray) IsNull() bool { return o.Null }
-
-// SetToNull sets value to null.
-func (o *OptNilHarnessCaptureSettingArray) SetToNull() {
-	o.Set = true
-	o.Null = true
-	var v []HarnessCaptureSetting
-	o.Value = v
-}
-
-// Get returns value and boolean that denotes whether value was set.
-func (o OptNilHarnessCaptureSettingArray) Get() (v []HarnessCaptureSetting, ok bool) {
-	if o.Null {
-		return v, false
-	}
-	if !o.Set {
-		return v, false
-	}
-	return o.Value, true
-}
-
-// Or returns value if set, or given parameter if does not.
-func (o OptNilHarnessCaptureSettingArray) Or(d []HarnessCaptureSetting) []HarnessCaptureSetting {
-	if v, ok := o.Get(); ok {
-		return v
-	}
-	return d
-}
-
 // NewOptNilHarnessConfigFileArray returns new OptNilHarnessConfigFileArray with value set to v.
 func NewOptNilHarnessConfigFileArray(v []HarnessConfigFile) OptNilHarnessConfigFileArray {
 	return OptNilHarnessConfigFileArray{
@@ -3124,6 +2271,69 @@ func (o OptNilHarnessConfigFileArray) Get() (v []HarnessConfigFile, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilHarnessConfigFileArray) Or(d []HarnessConfigFile) []HarnessConfigFile {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilHarnessCredentialSettingArray returns new OptNilHarnessCredentialSettingArray with value set to v.
+func NewOptNilHarnessCredentialSettingArray(v []HarnessCredentialSetting) OptNilHarnessCredentialSettingArray {
+	return OptNilHarnessCredentialSettingArray{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilHarnessCredentialSettingArray is optional nullable []HarnessCredentialSetting.
+type OptNilHarnessCredentialSettingArray struct {
+	Value []HarnessCredentialSetting
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilHarnessCredentialSettingArray was set.
+func (o OptNilHarnessCredentialSettingArray) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilHarnessCredentialSettingArray) Reset() {
+	var v []HarnessCredentialSetting
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilHarnessCredentialSettingArray) SetTo(v []HarnessCredentialSetting) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilHarnessCredentialSettingArray) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilHarnessCredentialSettingArray) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v []HarnessCredentialSetting
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilHarnessCredentialSettingArray) Get() (v []HarnessCredentialSetting, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilHarnessCredentialSettingArray) Or(d []HarnessCredentialSetting) []HarnessCredentialSetting {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -8366,11 +7576,16 @@ func (s *RawSentinelDelivery) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/ResolvedHarnessConfig
 type ResolvedHarnessConfig struct {
-	SaveBack        OptHarnessConfigSaveBack     `json:"saveBack"`
-	CaptureBaseline OptHarnessCaptureBaseline    `json:"captureBaseline"`
-	Files           OptNilHarnessConfigFileArray `json:"files"`
+	// The files, of those the sandbox is given, that are the harness's credential documents. Only these
+	// resolve {"$secret":NAME} references, to the sandbox's sentinels; every other file is literal.
+	CredentialFiles OptNilStringArray `json:"credentialFiles"`
+	// The schema of each credential document.
+	CredentialSettings OptNilHarnessCredentialSettingArray `json:"credentialSettings"`
+	Files              OptNilHarnessConfigFileArray        `json:"files"`
+	// Files a harness config saved from discoboxes before they were kept with a person's own, sent until
+	// the server has moved them into fileOverrides. Each wins by path over files.
 	ConfiguredFiles OptNilHarnessConfigFileArray `json:"configuredFiles"`
-	// A person's files (ADR 26-11-04-028). Each wins by path over configuredFiles and files.
+	// A person's files. Each wins by path over configuredFiles and files.
 	FileOverrides    OptNilHarnessConfigFileArray   `json:"fileOverrides"`
 	ID               string                         `json:"id"`
 	Name             string                         `json:"name"`
@@ -8383,14 +7598,14 @@ type ResolvedHarnessConfig struct {
 	AdditionalGroups OptNilStringArray              `json:"additionalGroups"`
 }
 
-// GetSaveBack returns the value of SaveBack.
-func (s *ResolvedHarnessConfig) GetSaveBack() OptHarnessConfigSaveBack {
-	return s.SaveBack
+// GetCredentialFiles returns the value of CredentialFiles.
+func (s *ResolvedHarnessConfig) GetCredentialFiles() OptNilStringArray {
+	return s.CredentialFiles
 }
 
-// GetCaptureBaseline returns the value of CaptureBaseline.
-func (s *ResolvedHarnessConfig) GetCaptureBaseline() OptHarnessCaptureBaseline {
-	return s.CaptureBaseline
+// GetCredentialSettings returns the value of CredentialSettings.
+func (s *ResolvedHarnessConfig) GetCredentialSettings() OptNilHarnessCredentialSettingArray {
+	return s.CredentialSettings
 }
 
 // GetFiles returns the value of Files.
@@ -8453,14 +7668,14 @@ func (s *ResolvedHarnessConfig) GetAdditionalGroups() OptNilStringArray {
 	return s.AdditionalGroups
 }
 
-// SetSaveBack sets the value of SaveBack.
-func (s *ResolvedHarnessConfig) SetSaveBack(val OptHarnessConfigSaveBack) {
-	s.SaveBack = val
+// SetCredentialFiles sets the value of CredentialFiles.
+func (s *ResolvedHarnessConfig) SetCredentialFiles(val OptNilStringArray) {
+	s.CredentialFiles = val
 }
 
-// SetCaptureBaseline sets the value of CaptureBaseline.
-func (s *ResolvedHarnessConfig) SetCaptureBaseline(val OptHarnessCaptureBaseline) {
-	s.CaptureBaseline = val
+// SetCredentialSettings sets the value of CredentialSettings.
+func (s *ResolvedHarnessConfig) SetCredentialSettings(val OptNilHarnessCredentialSettingArray) {
+	s.CredentialSettings = val
 }
 
 // SetFiles sets the value of Files.

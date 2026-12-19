@@ -3,17 +3,14 @@ package harnessconfigs
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/model"
-	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"gorm.io/gorm"
 )
@@ -116,10 +113,6 @@ func (s *stubSandboxRuntime) MarkSecretHoldersDirtyTx(_ context.Context, _ *stor
 	return nil
 }
 
-func (s *stubSandboxRuntime) AcquireSandboxHTTPClientForServer(ctx context.Context, p, b string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
-	return s.AcquireSandboxHTTPClient(ctx, p, b, scopes, use)
-}
-
 // MarkBindingHoldersDirtyTx records the targets whose holders a binding
 // change reached.
 func (s *stubSandboxRuntime) MarkBindingHoldersDirtyTx(_ context.Context, _ *store.Store, _ *gorm.DB, _ string, bindings []model.SecretBinding) error {
@@ -155,13 +148,3 @@ func (s *stubSandboxRuntime) UpgradeHarnessConfigSandboxes(_ context.Context, _,
 	s.upgraded = append(s.upgraded, harnessConfigID)
 	return nil
 }
-
-func (s *stubSandboxRuntime) AcquireSandboxHTTPClient(context.Context, string, string, []string, services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
-	return nil, nil, errors.New("not used")
-}
-
-type stubDirtier struct{}
-
-func (stubDirtier) MarkDirtyTx(context.Context, *gorm.DB, string, string) error { return nil }
-
-func (stubDirtier) MarkDirtyAt(context.Context, string, string, time.Time) error { return nil }

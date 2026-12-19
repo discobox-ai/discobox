@@ -17,8 +17,8 @@ import (
 // own, one the upgrade cannot convert, does not stop the server starting (ADR
 // 26-12-08-708): that file keeps its text verbatim as literal settings, and
 // the migration logs it once, with how to rewrite it, while every file beside
-// it, and every other harness's, is upgraded in the same migration. A capture
-// receipt's copy of it is kept the same way.
+// it, and every other harness's, is upgraded in the same migration. A file a
+// box saved is kept the same way.
 func TestMigrateStartsOnACustomHarnessFileTemplate(t *testing.T) {
 	ctx := context.Background()
 	db, err := database.New(database.Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
@@ -43,7 +43,6 @@ func TestMigrateStartsOnACustomHarnessFileTemplate(t *testing.T) {
 		`INSERT INTO harness_configs (id, project_id, slug, name, files, configured_files) VALUES ('hc_custom', 'project-1', 'custom', 'Custom', '` + custom + `', '` + saved + `')`,
 		`INSERT INTO harness_configs (id, project_id, slug, name, files) VALUES ('hc_plain', 'project-1', 'plain', 'Plain', '` + converted + `')`,
 		`INSERT INTO sandboxes (id, project_id, pool_id, created_by_user_id, name, desired_state) VALUES ('sbx-1', 'project-1', 'pool-1', 'user-1', 'box', 'present')`,
-		`INSERT INTO harness_capture_receipts (project_id, sandbox_id, harness_config_id, candidate_id, baseline, created_at) VALUES ('project-1', 'sbx-1', 'hc_custom', 'cand-1', '{"harnessConfigId":"hc_custom","files":` + custom + `}', CURRENT_TIMESTAMP)`,
 	} {
 		if err := write.Exec(stmt).Error; err != nil {
 			t.Fatalf("seed: %v", err)
@@ -67,8 +66,8 @@ func TestMigrateStartsOnACustomHarnessFileTemplate(t *testing.T) {
 		if len(custom.Files) != 2 || custom.Files[0].Content != customText || !strings.Contains(custom.Files[1].Content, `"$secret": "Y"`) {
 			t.Fatalf("start %d: want the unconvertible file kept verbatim and the one beside it converted: %#v", start, custom.Files)
 		}
-		if len(custom.ConfiguredFiles) != 1 || custom.ConfiguredFiles[0].Content != `{"key":"{{ if .secrets.X }}x{{ end }}"}` {
-			t.Fatalf("start %d: want the unconvertible saved file kept verbatim: %#v", start, custom.ConfiguredFiles)
+		if len(custom.SavedFiles) != 1 || custom.SavedFiles[0].Content != `{"key":"{{ if .secrets.X }}x{{ end }}"}` {
+			t.Fatalf("start %d: want the unconvertible saved file kept verbatim: %#v", start, custom.SavedFiles)
 		}
 		var raw struct{ Files, ConfiguredFiles string }
 		if err := write.Table("harness_configs").Select("files, configured_files").Where("id = ?", "hc_custom").Scan(&raw).Error; err != nil {
@@ -76,13 +75,6 @@ func TestMigrateStartsOnACustomHarnessFileTemplate(t *testing.T) {
 		}
 		if strings.Contains(raw.Files+raw.ConfiguredFiles, `"template"`) {
 			t.Fatalf("start %d: a retired template flag is left in the row: %+v", start, raw)
-		}
-		var receipt model.HarnessCaptureReceipt
-		if err := write.First(&receipt, "candidate_id = ?", "cand-1").Error; err != nil {
-			t.Fatal(err)
-		}
-		if files := receipt.Baseline.Files; len(files) != 2 || files[0].Content != customText {
-			t.Fatalf("start %d: want the receipt's unconvertible file kept verbatim: %#v", start, files)
 		}
 		var plain model.HarnessConfig
 		if err := write.First(&plain, "id = ?", "hc_plain").Error; err != nil {
@@ -104,7 +96,6 @@ func TestMigrateStartsOnACustomHarnessFileTemplate(t *testing.T) {
 			"rebuild its bundle with it so, then discobox admin harness refresh custom",
 			`kept ".tool/saved.json" in the configured_files of harness config hc_custom (custom) of project project-1 as literal text`,
 			`discobox admin harness edit custom '.tool/saved.json'`,
-			`kept ".tool/auth.json" in the capture receipt baseline of sandbox sbx-1 on harness config hc_custom of project project-1 as literal text`,
 		} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("start 1: log = %q, want it to contain %q", got, want)

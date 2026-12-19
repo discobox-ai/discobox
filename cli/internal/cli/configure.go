@@ -8,7 +8,7 @@ import (
 
 // newConfigureCommand opens the launcher on its harnesses screen. There is no
 // setup a harness has to be put through first (ADR 26-11-02-152): this is
-// where its default, its saved files and its reset live.
+// where its default, its files, its sign-ins and its reset live.
 //
 // It is the launcher's screen rather than a small inline menu of its own —
 // same window, same list, same keys — because managing the harnesses and
@@ -18,22 +18,23 @@ func (a *App) newConfigureCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:     "configure",
 		Aliases: []string{"config"},
-		Short:   "Set the default harness and manage what is saved to each",
+		Short:   "Set the default harness and manage each harness's files and sign-ins",
 		Long: `Open the console on its harnesses screen.
 
 Move with up/down, then create a variant of the highlighted standalone harness (c),
 make the highlighted harness the project default (s),
-read its whole configuration (v), edit one of its files in your editor (f), or
-reset it to its bundle's defaults (r), which forgets the settings and logins
-saved to it from discoboxes.
+read its whole configuration (v), edit one of its files in your editor (f),
+sign in to one of its providers from here for every discobox on it (l), or
+reset it (r), which signs it out of every provider signed in to from here.
 
 A variant follows its parent's bundle updates with its own account. The create
-form asks for its name and slug; saved logins, bindings and personal files are
+form asks for its name and slug; sign-ins, bindings and personal files are
 not copied.
 
-Every harness can run without any setup here: sign in and change settings
-inside a discobox the way you would on your own machine, then save the change
-from the console, which makes it the default for every discobox on that harness.
+Every harness can run without any setup here. A login made inside a discobox
+stays in that discobox. To give one to every discobox on a harness, sign in
+here (l) or with "discobox admin harness login", or bind a secret with
+"discobox admin secret bind".
 
 It is the console's ` + tui.HarnessesKeyName + ` screen: Esc leaves it for the prompt every
 discobox starts from, and Ctrl-C quits.`,

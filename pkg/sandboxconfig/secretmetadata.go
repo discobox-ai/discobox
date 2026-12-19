@@ -4,7 +4,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 )
 
 // SecretMetadata is what a bound credential was recorded to be, without being
@@ -94,7 +94,7 @@ func HasSignIn(metadata map[string]SecretMetadata) bool {
 // credential document and every login a box would save: it is a sign-in,
 // which the harness's launcher writes, one the server said a sign-in
 // displaces, or a numbered form (NAME_2) of either (ADR 26-12-15-359 §3).
-// The numbered form is the server's own rule, harnesscapture.NumberedAccount,
+// The numbered form is the server's own rule, harnesscred.NumberedAccount,
 // so a login the box leaves out is the one the server refuses to save.
 func Withheld(metadata map[string]SecretMetadata, env string) bool {
 	for name, entry := range metadata {
@@ -102,7 +102,7 @@ func Withheld(metadata map[string]SecretMetadata, env string) bool {
 			continue
 		}
 		for _, base := range append([]string{name}, entry.SignIn.Displaces...) {
-			if env == base || harnesscapture.NumberedAccount(env, base) {
+			if env == base || harnesscred.NumberedAccount(env, base) {
 				return true
 			}
 		}

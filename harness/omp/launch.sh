@@ -136,8 +136,10 @@ if [ -r /etc/profile.d/omp-proxy.sh ]; then
 	. /etc/profile.d/omp-proxy.sh
 fi
 
-# Serialize imports with capture/repair. A local login is never replaced by
-# an older delivered document; the acknowledged handoff owns that transition.
+# Import the delivered credentials into omp's store, under the lock the agent
+# holds to install and restore them. The guard keeps a login made in the box:
+# the import runs only while the store holds nothing but what Discobox
+# delivered.
 CREDENTIALS="$HOME/.config/discobox/omp-credentials.json"
 if [ -s "$CREDENTIALS" ]; then
 	mkdir -p "$HOME/.config/discobox"

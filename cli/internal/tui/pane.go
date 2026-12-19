@@ -1591,8 +1591,8 @@ func (m *Model) viewPaneWindow() string {
 	rows := []string{
 		" " + pad + header + pad + " ",
 	}
-	// A credential request waiting on this discobox — or a refused credential
-	// to replace, or a harness change to save — gets a band of its own under
+	// A credential request waiting on this discobox, or a refused credential
+	// to replace, gets a band of its own under
 	// the header and, on a window tall enough (bannerBottom), one above the
 	// keys. Whichever it is, the one thing this screen has to do is say so —
 	// on a screen that is mostly terminal, whichever end of it you are

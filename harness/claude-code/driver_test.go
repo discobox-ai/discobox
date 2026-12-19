@@ -381,7 +381,7 @@ func TestLaunchInitializerPathsAreLiteral(t *testing.T) {
 		{"launch.sh", filepath.Join(work, "launch.sh")},
 		{"image.json", filepath.Join(work, "image.json")},
 		{"../capture/runtime.cjs", filepath.Join(capture, "runtime.cjs")},
-		{"../capture/settings.cjs", filepath.Join(capture, "settings.cjs")},
+		{"claude-code-normalize.cjs", filepath.Join(work, "claude-code-normalize.cjs")},
 		{"claude-code-signin.cjs", filepath.Join(work, "claude-code-signin.cjs")},
 		{"../capture/signin.cjs", filepath.Join(capture, "signin.cjs")},
 	} {

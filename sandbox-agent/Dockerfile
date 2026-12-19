@@ -61,7 +61,7 @@ COPY pkg/gitprogress ./pkg/gitprogress
 COPY harness ./harness
 COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
-COPY pkg/harnesscapture ./pkg/harnesscapture
+COPY pkg/harnesscred ./pkg/harnesscred
 COPY pkg/imagecache ./pkg/imagecache
 COPY pkg/modelusage ./pkg/modelusage
 COPY internal/filelock ./internal/filelock
@@ -167,7 +167,7 @@ COPY harness ./harness
 COPY pkg/health ./pkg/health
 COPY pkg/hostport ./pkg/hostport
 COPY pkg/hostscope ./pkg/hostscope
-COPY pkg/harnesscapture ./pkg/harnesscapture
+COPY pkg/harnesscred ./pkg/harnesscred
 COPY pkg/imagecache ./pkg/imagecache
 COPY pkg/modelusage ./pkg/modelusage
 COPY internal ./internal

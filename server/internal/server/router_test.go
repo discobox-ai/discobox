@@ -1171,7 +1171,7 @@ func TestNewRouterListSandboxesServesTheSummaryView(t *testing.T) {
 	if code != http.StatusOK || runtime["agentStatus"] != nil || runtime["agentStatusObservedAt"] != nil {
 		t.Fatalf("GET /sandboxes?view=summary = %d %s, want no report", code, body)
 	}
-	if got, want := string(runtime["agentSummary"]), `{"program":{"state":"working"},"harnessConfigCandidate":"cand"}`; got != want {
+	if got, want := string(runtime["agentSummary"]), `{"program":{"state":"working"}}`; got != want {
 		t.Fatalf("agentSummary = %s, want %s", got, want)
 	}
 

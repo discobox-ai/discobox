@@ -83,13 +83,10 @@ type fakeSource struct {
 	details         map[string]int
 	detailErr       error
 
-	createdVariants       []NewHarnessVariant
-	variantErr            error
-	harnessChanges        HarnessChanges
-	harnessChangesWrites  []string
-	harnessChangesSaveErr error
-	resources             Resources
-	mu                    sync.Mutex
+	createdVariants []NewHarnessVariant
+	variantErr      error
+	resources       Resources
+	mu              sync.Mutex
 	// renewals are the refresh requests answered, and renewErr what the next
 	// answer fails with.
 	renewals []Renewal
@@ -216,11 +213,6 @@ type fakeSource struct {
 	listErr   error
 	runErr    error
 	createdID string
-
-	// explained counts the times the window said saving harness changes had
-	// been explained, and explainErr fails the write.
-	explained  int
-	explainErr error
 
 	// runSteps is what Run reports as it goes, and provisionLines what the
 	// provisioning watch reports; watched records which discoboxes the window
@@ -476,7 +468,7 @@ func testHarnesses() []Harness {
 			Run:     []string{"claude"},
 			Secrets: []HarnessSecret{{Name: "ANTHROPIC_API_KEY", Required: true, Declared: true}},
 			Files: []HarnessFile{
-				{Path: ".claude.json", Content: "{}", Source: HarnessFileSaved},
+				{Path: ".claude.json", Content: "{}", Source: HarnessFileFromBundle},
 				{Path: "settings.json", Content: "{}", Source: HarnessFileFromBundle},
 			},
 			Updated: now.Add(-2 * time.Hour),
@@ -486,7 +478,7 @@ func testHarnesses() []Harness {
 			BuiltIn: true, Bundle: "ghcr.io/example/codex:latest",
 			Run:     []string{"codex"},
 			Secrets: []HarnessSecret{{Name: "OPENAI_API_KEY", Required: true, Declared: true}},
-			Files:   []HarnessFile{{Path: "config.toml", Content: "{}", Source: HarnessFileSaved}},
+			Files:   []HarnessFile{{Path: "config.toml", Content: "{}", Source: HarnessFileFromBundle}},
 			Updated: now.Add(-30 * time.Minute),
 		},
 		{
@@ -517,13 +509,6 @@ func (f *fakeSource) Session(context.Context) (Session, error) {
 		s.View = ListView{FolderKey: own.key, FolderLabel: own.label, FolderSource: own.source, FolderLocal: own.local}
 	}
 	return s, nil
-}
-
-func (f *fakeSource) MarkHarnessChangesExplained(context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.explained++
-	return f.explainErr
 }
 
 // SaveDraft records what the window handed the store, in order, so a test can
@@ -2422,28 +2407,6 @@ func waitsUnwrapped(block chan struct{}) tea.Cmd {
 		<-block
 		return nil
 	}
-}
-
-func (f *fakeSource) HarnessChanges(_ context.Context, id string) (HarnessChanges, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.onServer = append(f.onServer, "HarnessChanges@"+id)
-	return f.harnessChanges, nil
-}
-func (f *fakeSource) SaveHarnessChanges(_ context.Context, id, candidate string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.harnessChangesWrites = append(f.harnessChangesWrites, "save "+id+" "+candidate)
-	if f.harnessChangesSaveErr != nil {
-		return "", f.harnessChangesSaveErr
-	}
-	return "saved", nil
-}
-func (f *fakeSource) DiscardHarnessChanges(_ context.Context, id, candidate string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.harnessChangesWrites = append(f.harnessChangesWrites, "discard "+id+" "+candidate)
-	return "discarded", nil
 }
 
 func readySandboxes() []Sandbox {

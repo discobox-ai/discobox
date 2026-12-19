@@ -1,5 +1,5 @@
 // The sandbox's system layer owns folder trust, so a later direct `codex`
-// start sees it too. User preferences and portable capture never carry paths.
+// start sees it too. User preferences never carry paths.
 const fs = require('node:fs');
 const { parse } = require('/usr/local/libexec/discobox/harness-capture/settings.cjs');
 

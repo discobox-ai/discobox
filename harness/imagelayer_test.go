@@ -1,8 +1,11 @@
 package harness
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 )
 
 func baseLayerLabel(t *testing.T) map[string]string {
@@ -168,10 +171,43 @@ func TestResolveImageLabelsRefusesARetiredConfigureDeclaration(t *testing.T) {
 			if err == nil {
 				t.Fatal("a bundle declaring a configure command registered")
 			}
-			if !strings.Contains(err.Error(), "retired") || !strings.Contains(err.Error(), "26-11-02-152") {
-				t.Errorf("error = %v, want it to say the configure declaration is retired and cite the ADR", err)
+			if !strings.Contains(err.Error(), "retired") || !strings.Contains(err.Error(), "signing in from a client") {
+				t.Errorf("error = %v, want it to say the configure declaration is retired and what replaced it", err)
 			}
 		})
+	}
+}
+
+// A bundle still declaring save-back is refused, and told where its
+// credential declaration went, rather than registering a config that no box
+// would capture from.
+func TestResolveImageLabelsRefusesARetiredSaveBack(t *testing.T) {
+	labels := baseLayerLabel(t)
+	labels[ImageLabel] = `{
+		"apiVersion": "discobox.ai/image/v1",
+		"harness": {"id": "agent", "name": "Agent", "saveBack": {"version": 1, "credentialFiles": [".agent/auth.json"]}}
+	}`
+	_, _, err := ResolveImageLabels(labels)
+	if err == nil {
+		t.Fatal("a bundle declaring save-back registered")
+	}
+	for _, want := range []string{"retired", "credentialFiles", "credentialSettings", "harness.providers"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %v, want it to name %q", err, want)
+		}
+	}
+}
+
+// A layer declaring credential documents declares them all; one declaring
+// none keeps the image's beneath.
+func TestLayerCredentialDeclaration(t *testing.T) {
+	base := &Image{ID: "vendor", Declaration: harnesscred.Declaration{CredentialFiles: []string{".vendor/auth.json"}, CredentialSettings: []harnesscred.Setting{{Path: ".vendor/auth.json", Format: "json"}}}}
+	if merged := mergeHarness(base, &Image{Name: "Vendor"}); !reflect.DeepEqual(merged.Declaration, base.Declaration) {
+		t.Fatalf("a layer declaring none dropped the declaration: %+v", merged.Declaration)
+	}
+	over := harnesscred.Declaration{CredentialFiles: []string{".other/auth.json"}}
+	if merged := mergeHarness(base, &Image{Declaration: over}); !reflect.DeepEqual(merged.Declaration, over) {
+		t.Fatalf("declaration = %+v, want the layer's alone", merged.Declaration)
 	}
 }
 
@@ -311,5 +347,25 @@ func TestLegacyImageAPIVersionOnAContributedLayerStillReads(t *testing.T) {
 	}
 	if metadata.Env["ACME"] != "1" {
 		t.Errorf("env = %v, want the legacy layer's ACME", metadata.Env)
+	}
+}
+
+// A bundle's file paths are read from every layer it carries, even one that
+// declares a key the strict decoder refuses, such as a retired saveBack.
+func TestDeclaredFilePathsReadsEveryLayerLeniently(t *testing.T) {
+	paths, err := DeclaredFilePaths(map[string]string{
+		ImageLabel:                        `{"harness":{"files":[{"path":".b","content":"x"}],"saveBack":{"version":1}}}`,
+		ImageLayerLabelPrefix + "20-base": `{"harness":{"files":[{"path":".a"},{"path":".b"}]}}`,
+		ImageLayerLabelPrefix + "30-none": `{"env":{"A":"b"}}`,
+		"org.opencontainers.image.title":  "not a layer",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(paths, []string{".a", ".b"}) {
+		t.Fatalf("paths = %v, want .a and .b once each", paths)
+	}
+	if _, err := DeclaredFilePaths(map[string]string{ImageLabel: "{"}); err == nil {
+		t.Fatal("a label that is not JSON was read")
 	}
 }

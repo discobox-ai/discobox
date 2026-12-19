@@ -17,8 +17,8 @@ import (
 )
 
 // followServer is a server with a project of running boxes and an event
-// stream, counting what the window asks it: whole listings, reads of one
-// box, and harness-change previews.
+// stream, counting what the window asks it: whole listings and reads of one
+// box.
 type followServer struct {
 	t      *testing.T
 	stream bool
@@ -42,13 +42,12 @@ type followServer struct {
 	// failSecretLists answers every secret listing with an error.
 	failSecretLists bool
 
-	mu       sync.Mutex
-	names    map[string]string
-	order    []string
-	lists    int
-	reads    map[string]int
-	previews map[string]int
-	events   chan string
+	mu     sync.Mutex
+	names  map[string]string
+	order  []string
+	lists  int
+	reads  map[string]int
+	events chan string
 	// secretLists and secretReads count the secret listings and reads of one
 	// secret.
 	secretLists int
@@ -56,7 +55,7 @@ type followServer struct {
 }
 
 func newFollowServer(t *testing.T, stream bool, ids ...string) (*followServer, *httptest.Server) {
-	f := &followServer{t: t, stream: stream, names: map[string]string{}, reads: map[string]int{}, previews: map[string]int{}, events: make(chan string, 16), secretReads: map[string]int{}}
+	f := &followServer{t: t, stream: stream, names: map[string]string{}, reads: map[string]int{}, events: make(chan string, 16), secretReads: map[string]int{}}
 	for _, id := range ids {
 		f.names[id] = "box-" + id
 		f.order = append(f.order, id)
@@ -66,13 +65,13 @@ func newFollowServer(t *testing.T, stream bool, ids ...string) (*followServer, *
 	return f, server
 }
 
-// sandboxJSON is one running box, offering a harness change. A full row
-// carries its agent report and when it was observed; a summary row carries
-// the candidate in its agent summary instead, and no observation time.
+// sandboxJSON is one running box, its program working. A full row carries its
+// agent report and when it was observed; a summary row carries the program's
+// state in its agent summary instead, and no observation time.
 func (f *followServer) sandboxJSON(id string, summary bool) string {
-	agent := `"agentStatus":{"harnessConfigCandidate":"cand"},"agentStatusObservedAt":"2026-01-01T00:00:00Z"`
+	agent := `"agentStatus":{"sessions":[{"primary":true,"programStatus":{"state":"working"}}]},"agentStatusObservedAt":"2026-01-01T00:00:00Z"`
 	if summary {
-		agent = `"agentSummary":{"harnessConfigCandidate":"cand"}`
+		agent = `"agentSummary":{"program":{"state":"working"}}`
 	}
 	usage := ""
 	if f.login != "" {
@@ -130,13 +129,6 @@ func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {
 				w.(http.Flusher).Flush()
 			}
 		}
-	case strings.HasSuffix(path, "/harness-config-changes"):
-		id := strings.TrimSuffix(strings.TrimPrefix(path[strings.Index(path, "/sandboxes/"):], "/sandboxes/"), "/harness-config-changes")
-		f.mu.Lock()
-		f.previews[id]++
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"candidateId":"cand","harnessConfigId":"harness","configRevision":2,"state":"pending","files":[],"credentials":[{"provider":"fixture","envName":"TOKEN","type":"token"}]}`)
 	case strings.HasSuffix(path, "/secrets"):
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -200,10 +192,10 @@ func (f *followServer) connections() []string {
 }
 
 // counts is what the server has been asked so far.
-func (f *followServer) counts() (lists int, reads, previews map[string]int) {
+func (f *followServer) counts() (lists int, reads map[string]int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.lists, maps.Clone(f.reads), maps.Clone(f.previews)
+	return f.lists, maps.Clone(f.reads)
 }
 
 func followDataSource(t *testing.T, serverURL string) *apiDataSource {
@@ -260,25 +252,19 @@ func TestConsoleFollowsTheEventStream(t *testing.T) {
 	awaitWake(t, ds)
 	// What the stream replayed on its start is read as one listing.
 	list(t, ds, "")
-	lists, reads, previews := server.counts()
+	lists, reads := server.counts()
 	if lists != 2 || len(reads) != 0 {
 		t.Fatalf("after catching up: lists=%d reads=%v, want 2 listings and no reads", lists, reads)
-	}
-	if previews["sbx_b"] != 2 {
-		t.Fatalf("previews = %v, want one per box on each whole listing", previews)
 	}
 
 	// Quiet: the beat reads the box in focus and nothing else.
 	rows := list(t, ds, "sbx_a")
-	lists, reads, previews = server.counts()
+	lists, reads = server.counts()
 	if lists != 2 || reads["sbx_a"] != 1 || len(reads) != 1 {
 		t.Fatalf("a quiet beat: lists=%d reads=%v, want the focus read alone", lists, reads)
 	}
-	if previews["sbx_b"] != 2 || previews["sbx_a"] != 3 {
-		t.Fatalf("previews = %v, want only the box read asked again", previews)
-	}
-	if !rows["sbx_b"].HarnessConfigPending {
-		t.Fatal("a box not read lost the harness change it was offering")
+	if rows["sbx_b"].Agent.State != "working" {
+		t.Fatal("a box not read lost what its listing said")
 	}
 
 	// An event names a box: the window is woken, and that box is read.
@@ -288,7 +274,7 @@ func TestConsoleFollowsTheEventStream(t *testing.T) {
 	server.events <- "id: 11\nevent: sandbox.updated\ndata: {\"sandboxId\":\"sbx_b\"}\n\n"
 	awaitWake(t, ds)
 	rows = list(t, ds, "")
-	lists, reads, _ = server.counts()
+	lists, reads = server.counts()
 	if lists != 2 || reads["sbx_b"] != 1 {
 		t.Fatalf("after an event: lists=%d reads=%v, want sbx_b read and no listing", lists, reads)
 	}
@@ -309,7 +295,7 @@ func TestConsoleFollowsTheEventStream(t *testing.T) {
 		t.Fatal("a deleted box is still listed")
 	}
 	list(t, ds, "")
-	if _, reads, _ = server.counts(); reads["sbx_c"] != 1 {
+	if _, reads = server.counts(); reads["sbx_c"] != 1 {
 		t.Fatalf("reads = %v, want the deleted box read once, to its 404", reads)
 	}
 
@@ -318,7 +304,7 @@ func TestConsoleFollowsTheEventStream(t *testing.T) {
 	ds.follow.listedAt = ds.follow.listedAt.Add(-relistEvery)
 	ds.follow.mu.Unlock()
 	list(t, ds, "")
-	if lists, _, _ = server.counts(); lists != 3 {
+	if lists, _ = server.counts(); lists != 3 {
 		t.Fatalf("lists = %d after relistEvery, want a third", lists)
 	}
 }
@@ -332,7 +318,7 @@ func TestConsoleListsEveryBeatWithoutAStream(t *testing.T) {
 	for range 3 {
 		list(t, ds, "sbx_a")
 	}
-	lists, reads, _ := server.counts()
+	lists, reads := server.counts()
 	// The server ignores the summary view, as one older than it does, so
 	// the focus's row already carries its detail and is not read again.
 	if lists != 3 || len(reads) != 0 {
@@ -362,9 +348,9 @@ func TestConsoleResumesADroppedStream(t *testing.T) {
 	if got := server.connections(); len(got) < 2 || got[1] != "10" {
 		t.Fatalf("connections = %q, want a second resuming from 10", got)
 	}
-	before, _, _ := server.counts()
+	before, _ := server.counts()
 	list(t, ds, "")
-	lists, reads, _ := server.counts()
+	lists, reads := server.counts()
 	if lists != before || reads["sbx_b"] != 1 {
 		t.Fatalf("after resuming: lists %d -> %d, reads=%v, want sbx_b read and no listing", before, lists, reads)
 	}
@@ -484,7 +470,7 @@ func TestConsoleReadsTheFocusBesideASummaryListing(t *testing.T) {
 	for range 3 {
 		rows = list(t, ds, "sbx_a")
 	}
-	lists, reads, _ := server.counts()
+	lists, reads := server.counts()
 	if lists != 3 || reads["sbx_a"] != 3 || len(reads) != 1 {
 		t.Fatalf("lists=%d reads=%v, want a listing and a read of the focus every beat", lists, reads)
 	}
@@ -497,13 +483,13 @@ func TestConsoleReadsTheFocusBesideASummaryListing(t *testing.T) {
 	if rows["sbx_a"].Summary || rows["sbx_a"].AgentObservedAt.IsZero() {
 		t.Fatalf("focus row = %+v, want its detail", rows["sbx_a"])
 	}
-	if !rows["sbx_b"].Summary || !rows["sbx_b"].AgentObservedAt.IsZero() || rows["sbx_b"].HarnessConfigCandidate != "cand" {
-		t.Fatalf("unfocused row = %+v, want the summary's candidate and no observation", rows["sbx_b"])
+	if !rows["sbx_b"].Summary || !rows["sbx_b"].AgentObservedAt.IsZero() || rows["sbx_b"].Agent.State != "working" {
+		t.Fatalf("unfocused row = %+v, want the summary's program state and no observation", rows["sbx_b"])
 	}
 
 	// No focus, no read.
 	list(t, ds, "")
-	if _, reads, _ = server.counts(); reads["sbx_a"] != 3 || len(reads) != 1 {
+	if _, reads = server.counts(); reads["sbx_a"] != 3 || len(reads) != 1 {
 		t.Fatalf("reads = %v, want no read without a focus", reads)
 	}
 }
@@ -515,11 +501,11 @@ func TestConsoleKeepsTheSummaryRowWhenTheFocusReadFails(t *testing.T) {
 	server.summary, server.failReads = true, true
 	ds := followDataSource(t, httpServer.URL)
 	rows := list(t, ds, "sbx_a")
-	if len(rows) != 2 || rows["sbx_a"].HarnessConfigCandidate != "cand" {
+	if len(rows) != 2 || rows["sbx_a"].Agent.State != "working" {
 		t.Fatalf("rows = %v, want both rows, the focus's from its summary", rows)
 	}
 	list(t, ds, "sbx_a")
-	if _, reads, _ := server.counts(); reads["sbx_a"] != 2 {
+	if _, reads := server.counts(); reads["sbx_a"] != 2 {
 		t.Fatalf("reads = %v, want the focus asked again", reads)
 	}
 }
@@ -531,7 +517,7 @@ func TestConsoleSeedsAFollowedListingWithTheFocusAlone(t *testing.T) {
 	server.summary = true
 	ds := followDataSource(t, httpServer.URL)
 	rows := list(t, ds, "sbx_b")
-	lists, reads, _ := server.counts()
+	lists, reads := server.counts()
 	if lists != 1 || reads["sbx_b"] != 1 || len(reads) != 1 {
 		t.Fatalf("lists=%d reads=%v, want one summary listing and the focus read", lists, reads)
 	}
