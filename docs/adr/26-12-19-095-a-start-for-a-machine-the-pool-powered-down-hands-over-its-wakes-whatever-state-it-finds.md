@@ -1,8 +1,8 @@
 # 26-12-19-095 — A start for a machine the pool powered down hands over its wakes, whatever state it finds
 
-- **Status**: Proposed. On #2518 (2026-12-19) the co-owner chose to settle
-  #2586's departure from 903 §3 and 395 §4 by an ADR, landed before #2586
-  merges. The design below is this ADR's.
+- **Status**: Accepted by merging #2645, 2026-12-19. On #2518 the co-owner
+  chose to settle #2586's departure from 903 §3 and 395 §4 by an ADR, landed
+  before #2586 merges. The design below is this ADR's.
 - **Date**: 2026-12-19
 - **Issue**: [#2518](https://github.com/discobox-ai/discobox/issues/2518)
 - **Amends**:
