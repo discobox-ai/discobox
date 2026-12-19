@@ -13,39 +13,9 @@
         "content": "{\"model\":\"bundle\"}\n"
       }
     ],
-    "saveBack": {
-      "version": 1,
-      "watch": [
-        ".ux-smoke.json",
-        ".ux-smoke-token"
-      ],
-      "exportCommand": [
-        "/usr/local/libexec/discobox/ux-smoke-export"
-      ],
-      "handoffCommand": [
-        "/usr/local/libexec/discobox/ux-smoke-export",
-        "handoff"
-      ],
-      "providers": [
-        {
-          "id": "synthetic",
-          "envName": "UX_SMOKE_TOKEN",
-          "types": [
-            "token"
-          ],
-          "host": "ux-smoke.invalid"
-        }
-      ],
-      "settings": [
-        {
-          "path": ".ux-smoke.json",
-          "format": "json"
-        }
-      ],
-      "credentialFiles": [
-        ".ux-smoke-token"
-      ]
-    },
+    "credentialFiles": [
+      ".ux-smoke-token"
+    ],
     "secrets": [
       {
         "name": "UX_SMOKE_TOKEN",
