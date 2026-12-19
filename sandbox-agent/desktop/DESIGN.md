@@ -70,7 +70,10 @@ address autolaunches one through `dbus-launch`, which connects to `:0` and so
 starts X and this whole stack. Socket activation is what lets the address be
 handed out unconditionally: it always answers, and nothing runs until a client
 connects. The bus is not part of the desktop: reaching it starts only the
-daemon, never X.
+daemon, not X. A service activated on the bus can still start X. On an image
+with gnome-keyring (boxd's Ubuntu), a client that asks the Secret Service for a
+key when there is no keyring starts `gcr-prompter`, which connects to `:0`.
+Chromium is kept from asking (`--password-store=basic`, below).
 
 The bus does not activate the Secret Service (`org.freedesktop.secrets`).
 Ubuntu's gnome-keyring provides it, and with no keyring yet it answers a
@@ -517,7 +520,7 @@ Chromium is Debian's on Debian. Ubuntu packages it only as a snap, so on
 Ubuntu (and what derives from it) the browser feature installs the Chrome for
 Testing build Playwright publishes, pinned, with a launcher,
 `/usr/local/bin/chromium`, that sources `/etc/chromium.d` as Debian's
-`/usr/bin/chromium` does. Three things Chromium needs beyond the defaults are
+`/usr/bin/chromium` does. Four things Chromium needs beyond the defaults are
 there:
 
 - **`--no-first-run --no-default-browser-check`.** A first run opens on a
@@ -525,6 +528,17 @@ there:
   Service, a dialog over the whole window, before the page a link asked for.
   What Chrome for Testing cannot be told is its own "only for automated
   testing" infobar, which every window shows.
+- **`--password-store=basic`.** Every shell has the session bus, and on an image
+  with gnome-keyring (boxd's Ubuntu) Chromium's default store activates the
+  keyring there. With no keyring yet, it starts `gcr-prompter` on `:0` to ask
+  for a password, and Chromium waits for the answer. A headless browser hangs,
+  and a headed one opens on the dialog. The flag is on every launch.
+  Chromium then encrypts cookies and passwords with a key built into it, the
+  same everywhere, so anything that can read the profile can read them. A
+  profile whose cookies a keyring already encrypted loses them on its first
+  launch with the flag, since Chromium drops what it cannot decrypt. That is
+  the price of one rule for every box: it hits only a boxd box where someone
+  answered the dialog before.
 - **`--force-device-scale-factor`.** Chromium derives a scale from `Xft/DPI`
   *and* from `GDK_SCALE` and multiplies them, so a 2× desktop would launch a
   4× browser. `GDK_DPI_SCALE` corrects the same double-count for GTK's text, but
