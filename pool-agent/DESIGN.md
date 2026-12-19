@@ -958,7 +958,8 @@ not reached. A start that finds the sandbox running sends neither, but on a
 machine the pool powered down on the sandbox's own confirmed request
 (`machineRecord.PoweredDown`, under the machine runtime below), whose guest
 nothing has told it resumed: that start sends `autostop/resumed`, naming the
-wake if it was made for one, a departure from ADR 26-12-05-903 §3 (#2518). An agent that answers
+wake if it was made for one
+([ADR 26-12-19-095](../docs/adr/26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md) §2, amending 903 §3). An agent that answers
 404 has nothing to do. Neither call is the start's to
 fail.
 
@@ -1671,7 +1672,7 @@ flowchart LR
     pool (Archil, for a request with its port token): the state poll runs its
     after-thaw steps (`settleFrozen`). Stopped clears the record.
   - **The pool records a power-down on the sandbox's own request**
-    (`machineRecord.PoweredDown`), a confirmed one only, before the freeze
+    (`machineRecord.PoweredDown`, [ADR 26-12-19-095](../docs/adr/26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md) §1), a confirmed one only, before the freeze
     or the stop. The after-thaw steps clear it wherever they run, the
     settle's of a thaw outside the pool included, which names no wake
     (#2618); so does a start that finishes, and one that boots the machine
@@ -1693,9 +1694,9 @@ flowchart LR
     froze as far as the pool can tell, and gets no wake start. A record an
     earlier power-down left stays, owed its wake start. A
     machine found paused is resumed, and gets
-    `afterThaw` whole, as a sleep's thaw (ADR 26-11-21-395 §5), though with
-    no freeze recorded 395 §4 reads it as a pause its provider made: a
-    departure from §4, which knows no `PoweredDown` (#2518). A use goes
+    `afterThaw` whole, as a sleep's thaw (ADR 26-11-21-395 §5): with no
+    freeze recorded it is the pool's power-down all the same, not its
+    provider's pause (ADR 26-12-19-095 §3, amending 395 §4). A use goes
     through that start too (`answersRunning`
     and `startUnlessRunning` read the record), and ends the sleep, its wake
     left as ADR 26-10-16-337 §7 leaves a wake in a sandbox started early by
