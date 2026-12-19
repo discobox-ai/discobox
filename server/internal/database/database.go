@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -31,10 +32,10 @@ type DB struct {
 	pools   *gormdb.Pools
 	replica bool
 
-	// stopStats ends the hourly planner statistics refresh, and statsDone
-	// closes once it has; both are nil until KeepPlannerStats starts it.
-	stopStats context.CancelFunc
-	statsDone chan struct{}
+	// stopUpkeep ends the upkeep Maintain started, and upkeep waits for it
+	// to stop; stopUpkeep is nil until Maintain starts any.
+	stopUpkeep context.CancelFunc
+	upkeep     sync.WaitGroup
 }
 
 // Config controls New.
@@ -42,10 +43,17 @@ type Config struct {
 	Driver  gormdb.Driver
 	DSN     string
 	ReadDSN string
+	// StallDumpDir is where a goroutine dump is written when a statement
+	// has run for a second (stallDumps). Empty writes none: a tool that
+	// only reads the database leaves no files behind.
+	StallDumpDir string
 }
 
 // New opens database pools using the shared GORM database opener. Both pools
 // log through newSQLLogger, which never writes a statement's bound values.
+// The write pool also logs a transaction that holds its connection for
+// slowWriteTx (writePool), and, with a StallDumpDir, both pools dump the
+// process's goroutines when a statement runs for stallAfter (stallDumps).
 func New(cfg Config) (*DB, error) {
 	pools, err := gormdb.Open(gormdb.Config{
 		Driver:  cfg.Driver,
@@ -54,6 +62,10 @@ func New(cfg Config) (*DB, error) {
 		Logger:  newSQLLogger(os.Stdout, slowSQL),
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := watchPools(pools, cfg.StallDumpDir); err != nil {
+		_ = pools.Close()
 		return nil, err
 	}
 	return &DB{
@@ -67,26 +79,58 @@ func New(cfg Config) (*DB, error) {
 	}, nil
 }
 
-// KeepPlannerStats gives a SQLite database's query planner its statistics
-// and keeps them current until Close: it analyzes the database now, then
-// hourly (plannerStats). The server calls it once, after Migrate, so the
-// first analysis sees the tables and indexes the migrations made. Opening
-// the database does not, since a tool that only reads it (discobox-secret-dump)
-// must not write to it. On any other database it does nothing.
+// watchPools makes the write pool log its long transactions and, with a
+// dump directory, has both pools dump the goroutines on a stalled statement.
+func watchPools(pools *gormdb.Pools, stallDumpDir string) error {
+	if err := timeWriteTransactions(pools.Write, slowWriteTx, slowCommit, log.Printf); err != nil {
+		return err
+	}
+	if stallDumpDir == "" {
+		return nil
+	}
+	dumps := &stallDumps{dir: stallDumpDir, after: stallAfter, every: stallDumpEvery, keep: stallDumpsKept, logf: log.Printf}
+	if err := dumps.watch(pools.Write); err != nil {
+		return err
+	}
+	// GORM keeps callbacks in its Config, and gormdb opens both pools with
+	// one: registered on the write pool, they run on the read pool too.
+	if pools.Read.Callback() != pools.Write.Callback() {
+		return dumps.watch(pools.Read)
+	}
+	return nil
+}
+
+// Maintain keeps a SQLite database in shape until Close. It checkpoints the
+// WAL now and every walCheckpointInterval (walCheckpoints), and gives the
+// query planner its statistics now and hourly (plannerStats). The server
+// calls it once, after Migrate, so the first analysis sees the tables and
+// indexes the migrations made. Opening the database does not, since a tool
+// that only reads it (discobox-secret-dump) must not write to it. On any
+// other database it does nothing.
 //
-// A failed analysis is logged and does not fail the start: statistics make
-// queries faster, never correct.
-func (db *DB) KeepPlannerStats(ctx context.Context) {
+// A failed checkpoint or analysis is logged and does not fail the start:
+// the next tick checkpoints again, and statistics make queries faster,
+// never correct.
+func (db *DB) Maintain(ctx context.Context) {
+	wal := newWALCheckpoints(db.pools)
 	stats := newPlannerStats(db.pools)
-	if stats == nil || db.stopStats != nil {
+	if (wal == nil && stats == nil) || db.stopUpkeep != nil {
 		return
 	}
-	if err := stats.analyze(ctx); err != nil {
-		log.Printf("database: collect planner statistics: %v", err)
-	}
 	keepCtx, stop := context.WithCancel(context.Background())
-	db.stopStats, db.statsDone = stop, make(chan struct{})
-	go stats.keep(keepCtx, plannerStatsInterval, db.statsDone)
+	db.stopUpkeep = stop
+	if wal != nil {
+		if err := wal.checkpoint(ctx); err != nil {
+			log.Printf("database: checkpoint the WAL: %v", err)
+		}
+		db.upkeep.Go(func() { wal.keep(keepCtx, walCheckpointInterval) })
+	}
+	if stats != nil {
+		if err := stats.analyze(ctx); err != nil {
+			log.Printf("database: collect planner statistics: %v", err)
+		}
+		db.upkeep.Go(func() { stats.keep(keepCtx, plannerStatsInterval) })
+	}
 }
 
 // CurrentRead is a read handle that sees every committed write: the read
@@ -1245,9 +1289,9 @@ func (db *DB) Close() error {
 	if db == nil || db.pools == nil {
 		return nil
 	}
-	if db.stopStats != nil {
-		db.stopStats()
-		<-db.statsDone
+	if db.stopUpkeep != nil {
+		db.stopUpkeep()
+		db.upkeep.Wait()
 	}
 	return db.pools.Close()
 }

@@ -9,7 +9,7 @@ not contain resource persistence logic; keep CRUD and resource transactions in
 ```mermaid
 flowchart LR
     server[internal/server] --> config[internal/config]
-    server -- driver, DSN, read DSN --> database[internal/database]
+    server -- driver, DSN, read DSN, stall dump dir --> database[internal/database]
     server -. passes GORM handles .-> store[internal/store]
     secretdump[cmd/discobox-secret-dump] --> database
     database --> gormdb[discobox-ai/x gormdb]
@@ -52,17 +52,62 @@ On SQLite, `DB` keeps the planner's statistics (`sqlite_stat1`), as SQLite
 recommends: without them the planner treats every equality index as equally
 selective, and on a single-project server picks the project index, which
 matches every row. This is upkeep over the server's lifetime, not connection
-setup, so it is here rather than in `gormdb`. The server calls
-`KeepPlannerStats` once, after `Migrate`: it runs `ANALYZE` then and hourly
-until `Close`, on the write connection under `analysis_limit`, so it stays
-cheap. A failure is logged, never fatal. `New` itself writes nothing: a tool
-that only reads the database opens it the same way. A connection reads
-statistics only when it loads the schema, so each analysis closes the read
-pool's idle connections (not an in-memory database's, whose one connection
-is the database); `gormdb` opens SQLite read connections read-only from
-their DSN, so a replacement is read-only too. Postgres analyzes itself.
-Turso is left out: its read pool is made query-only on its one connection
-after opening, so a replacement connection would not be.
+setup, so it is here rather than in `gormdb`. The server calls `Maintain`
+once, after `Migrate`: it runs `ANALYZE` then and hourly until `Close`, on
+the write connection under `analysis_limit`, so it stays cheap, and logs how
+long each hourly run took. A failure is logged, never fatal. `New` itself
+writes nothing: a tool that only reads the database opens it the same way. A
+connection reads statistics only when it loads the schema, so each analysis
+closes the read pool's idle connections (not an in-memory database's, whose
+one connection is the database); `gormdb` opens SQLite read connections
+read-only from their DSN, so a replacement is read-only too. Postgres
+analyzes itself. Turso is left out: its read pool is made query-only on its
+one connection after opening, so a replacement connection would not be.
+
+`Maintain` also checkpoints a SQLite file's WAL every 10 seconds
+(`walCheckpoints`). Left to SQLite, the checkpoint runs inside whichever
+commit takes the WAL past 1000 pages, on the one write connection, and the
+log never shows it. Each timed checkpoint runs `wal_checkpoint(PASSIVE)` on
+the write connection, so under ordinary load the WAL is copied before it
+reaches 1000 pages and no request's commit does it. A checkpoint that takes
+200ms or more is logged, with the frames it copied and how long it waited for
+the connection. The read pool cannot checkpoint: it opens read-only. Writers
+still wait behind a checkpoint.
+
+SQLite's automatic checkpoint stays on, as the bound on a burst that writes
+more than 1000 pages between two ticks. With it off, 240 project creations
+from six clients grew the WAL file to 75 MB, against under 5 MB with it on,
+and a WAL file keeps its largest size. A commit that runs the automatic
+checkpoint that takes 200ms or more shows in the write transaction log below
+as a slow commit.
+
+### Stall diagnostics
+
+When every query slows together, the slow-statement log shows only that they
+were slow (#2640). Three things say more:
+
+- The write pool's transactions are timed (`writePool`). `New` puts a
+  `gorm.ConnPool` over the write handle's `*sql.DB` whose `BeginTx` returns a
+  transaction that notes when it began and the stack that began it. One that
+  held its connection for 500ms or more, from `BEGIN` to `COMMIT` or
+  `ROLLBACK`, or whose `COMMIT` alone took 200ms or more, is logged with how
+  it ended, how long its `COMMIT` took, and the first three frames of this
+  repository's code that began it. A transaction whose time went to its
+  `COMMIT` points at the disk or an automatic checkpoint, which run there,
+  rather than at its own statements. The clock starts after the connection is
+  taken, so a transaction's wait for the connection does not count. This
+  covers every write transaction, whether the store, a migration or a sweep
+  began it.
+- With `Config.StallDumpDir` set, a statement on either pool that has run for
+  a second writes a goroutine dump there (`stallDumps`), while it is still
+  running, at most once a minute. The directory keeps the newest 20 dumps.
+  GORM callbacks time each statement from before its first callback to after
+  its last, so the time includes a wait for a connection. The server sets the
+  directory to `database-stalls` under its state directory;
+  `discobox-secret-dump` sets none.
+- The checkpoint and `ANALYZE` lines above put the server's own upkeep on the
+  same timeline, and so does the event prune's log line
+  ([`resources/sandboxes`](../resources/sandboxes/DESIGN.md)).
 
 `CurrentRead` is the read handle for a read that decides a write but must not
 queue on SQLite's one write connection (the store's encryption keys): the read

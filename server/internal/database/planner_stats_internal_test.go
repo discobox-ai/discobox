@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -61,7 +62,7 @@ func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 		t.Fatalf("migrate database: %v", err)
 	}
 	createPlannerFixture(t, db.Write)
-	db.KeepPlannerStats(ctx)
+	db.Maintain(ctx)
 	seedPlannerFixture(t, db.Write)
 	// A read connection open before the analysis, as a running server has.
 	if got := plannerFixturePlan(t, db.Read); strings.Contains(got, "ANY(group_id)") {
@@ -91,7 +92,7 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 	}
 	createPlannerFixture(t, db.Write)
 	seedPlannerFixture(t, db.Write)
-	db.KeepPlannerStats(ctx)
+	db.Maintain(ctx)
 	var count int64
 	if err := db.Read.Raw("SELECT COUNT(*) FROM planner_fixture").Scan(&count).Error; err != nil || count != 1200 {
 		t.Fatalf("fixture rows after the analysis = %d (%v), want the 1200 written", count, err)
@@ -102,7 +103,7 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 }
 
 // TestSQLitePlannerPicksSelectiveIndexAfterRestart opens a populated SQLite
-// database the way a restarted server does (New, Migrate, KeepPlannerStats)
+// database the way a restarted server does (New, Migrate, Maintain)
 // and checks the planner has the statistics to prefer the selective index:
 // the fixture query can skip-scan its composite index.
 func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
@@ -133,7 +134,7 @@ func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate reopened database: %v", err)
 	}
-	db.KeepPlannerStats(ctx)
+	db.Maintain(ctx)
 
 	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, "ANY(group_id)") {
 		t.Fatalf("query plan after restart = %q, want a skip-scan", got)
@@ -166,29 +167,33 @@ func TestOpenWritesNoPlannerStats(t *testing.T) {
 	if err := db.Read.Raw("SELECT COUNT(*) FROM sqlite_master").Scan(&tables).Error; err != nil || tables != 0 {
 		t.Fatalf("schema objects after opening = %d (%v), want none", tables, err)
 	}
-	if db.statsDone != nil {
-		t.Fatal("New started the statistics refresh; only KeepPlannerStats may")
+	if db.stopUpkeep != nil {
+		t.Fatal("New started the upkeep; only Maintain may")
 	}
 }
 
-// TestCloseStopsPlannerStats checks Close ends the hourly analysis before it
-// closes the pools it runs on.
-func TestCloseStopsPlannerStats(t *testing.T) {
+// TestCloseStopsUpkeep checks Close ends the timed checkpoints and the hourly
+// analysis before it closes the pools they run on.
+func TestCloseStopsUpkeep(t *testing.T) {
 	db, err := New(Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
 	if err != nil {
 		t.Fatalf("open database: %v", err)
 	}
-	db.KeepPlannerStats(context.Background())
-	done := db.statsDone
-	if done == nil {
-		t.Fatal("KeepPlannerStats started no statistics refresh for a SQLite database")
+	db.Maintain(context.Background())
+	if db.stopUpkeep == nil {
+		t.Fatal("Maintain started no upkeep for a SQLite database")
 	}
 	if err := db.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
+	stopped := make(chan struct{})
+	go func() {
+		db.upkeep.Wait()
+		close(stopped)
+	}()
 	select {
-	case <-done:
-	default:
-		t.Fatal("Close returned with the statistics refresh still running")
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("Close returned with the upkeep still running")
 	}
 }
