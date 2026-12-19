@@ -3,6 +3,7 @@ package database
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -52,8 +53,16 @@ func TestStallDumpWrittenWhileStatementRuns(t *testing.T) {
 	if !strings.Contains(string(dump), "database.TestStallDumpWrittenWhileStatementRuns") {
 		t.Fatal("the dump does not show the stalled statement's goroutine")
 	}
-	if info, err := os.Stat(paths[0]); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("dump mode = %v (%v), want 0600", info.Mode().Perm(), err)
+	// Windows keeps no POSIX permission bits: a file there reads back as
+	// 0666 whatever it was created with.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(paths[0])
+		if err != nil {
+			t.Fatalf("stat dump: %v", err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("dump mode = %v, want 0600", info.Mode().Perm())
+		}
 	}
 	if lines := logged.all(); len(lines) != 1 || !strings.Contains(lines[0], paths[0]) {
 		t.Fatalf("logged %q, want one line naming the dump", lines)
