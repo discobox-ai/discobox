@@ -39,7 +39,8 @@ unpause. The state poll settles a frozen machine that something else resumed or
 stopped (`settleFrozen`). The record's `PoweredDown` field, written before a
 power-down on the sandbox's own request and left by a stop, makes the next
 start hand over the wakes even when it finds the machine running in the boot it
-slept in. See `pool-agent/DESIGN.md`, machine runtime, and ADR 26-11-21-395.
+slept in; the state poll's resume of such a machine, paused with no freeze
+recorded, leaves it for the wake's start. See `pool-agent/DESIGN.md`, machine runtime, and ADR 26-11-21-395.
 
 ## Managed skills
 
