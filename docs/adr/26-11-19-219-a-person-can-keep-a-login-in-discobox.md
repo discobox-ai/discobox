@@ -1,6 +1,6 @@
 # 26-11-19-219 — A person can keep a login in Discobox
 
-- **Status**: Accepted
+- **Status**: Accepted; §2 (the `logins` route, never built) superseded by [26-12-18-506](26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md)
 - **Date**: 2026-11-19
 - Accepted by the owner by merging #1501, 2026-11-20
 - **Issue**: [#1475](https://github.com/discobox-ai/discobox/issues/1475)
