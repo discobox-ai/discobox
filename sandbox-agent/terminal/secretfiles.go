@@ -224,11 +224,18 @@ func (i FileInstaller) restore(declaration harnesscred.Declaration, path string,
 }
 
 // boxOwns reports whether the credential document on disk at path is the
-// box's own: one that no longer reads as JSON, or any of whose secret leaves
+// box's own: one whose schema types no field, one that no longer reads as
+// JSON, or one any of whose secret leaves
 // holds a value that is neither empty nor a sentinel this box was delivered
 // for that leaf's variable, a login made in the box. entries are the
 // delivered document's, which name each leaf's variable.
 func (i FileInstaller) boxOwns(declaration harnesscred.Declaration, path string, entries []harnesscred.CredentialEntry, onDisk []byte, sentinels map[string]string) bool {
+	if !declaration.Typed(path) {
+		// Nothing in an untyped document, such as Copilot's config.json,
+		// can be told apart, so the one there is the box's: a /login
+		// writes into it.
+		return true
+	}
 	values, err := declaration.SecretValues(harnesscred.File{Path: path, Content: string(onDisk)})
 	if err != nil {
 		return true

@@ -1339,6 +1339,10 @@ flowchart LR
   all hold the current sentinel, and keeps the rest of the file. A missing
   file is every entry absent. An entry a sign-in holds or displaces is not
   delivered, so not considered (ADR 26-12-15-359 §3).
+- **An untyped document is the box's once there.** The install of a
+  credential document whose `credentialSettings` types no field, like
+  Copilot's `config.json`, writes it only where none is: nothing in it tells
+  a delivered file from a `/login` written into it (`boxOwns`).
 
 ## Runtime Rules
 
