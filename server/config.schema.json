@@ -577,6 +577,16 @@
         "null"
       ]
     },
+    "logOutput": {
+      "default": "both",
+      "description": "Where the server's log records go when otelLogsEnabled is on: console (standard error, and the server.log a launched server writes), otlp (the collector only), or both. With otelLogsEnabled off, records go to the console whatever this says, and otlp is refused. Slow and failed SQL statements stay on the console in every case. Collect one of the two: a log agent that also reads the console or server.log of a server sending both gets every record twice. Environment: DISCOBOX_LOG_OUTPUT (takes precedence over this file).",
+      "enum": [
+        "console",
+        "otlp",
+        "both"
+      ],
+      "type": "string"
+    },
     "name": {
       "description": "What this server calls itself: the name a client registering it is offered. Defaults to this machine's hostname. Environment: DISCOBOX_SERVER_NAME (takes precedence over this file).",
       "examples": [
@@ -586,6 +596,10 @@
         "string",
         "null"
       ]
+    },
+    "otelLogsEnabled": {
+      "description": "Export the server's log records over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. A record logged while serving a traced request carries that request's trace and span IDs. logOutput says whether the console keeps them too. The OTEL_LOGS_EXPORTER=otlp environment variable sets this too.",
+      "type": "boolean"
     },
     "otelMetricExportInterval": {
       "default": "60s",

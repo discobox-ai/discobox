@@ -527,6 +527,24 @@
 # kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too.
 #otelTracesEnabled: false
 
+# Export the server's log records over OTLP/HTTP, to the collector the
+# standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such
+# as http://otel-collector:4318. A record logged while serving a traced
+# request carries that request's trace and span IDs. logOutput says
+# whether the console keeps them too. The OTEL_LOGS_EXPORTER=otlp
+# environment variable sets this too.
+#otelLogsEnabled: false
+
+# Where the server's log records go when otelLogsEnabled is on: console
+# (standard error, and the server.log a launched server writes), otlp
+# (the collector only), or both. With otelLogsEnabled off, records go to
+# the console whatever this says, and otlp is refused. Slow and failed
+# SQL statements stay on the console in every case. Collect one of the
+# two: a log agent that also reads the console or server.log of a server
+# sending both gets every record twice.
+# Environment: DISCOBOX_LOG_OUTPUT
+#logOutput: "both"
+
 # What the server keeps on its projects, keyed by default (the default
 # user's default project) or a project ID. A project that does not exist
 # is skipped with a warning. When default is a project also named by its

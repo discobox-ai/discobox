@@ -193,13 +193,13 @@ devImageSync: false
 // setting here is spelled.
 func TestOpenTelemetrySettingsKeepTheirSpecifiedSpelling(t *testing.T) {
 	clearConfigEnv(t)
-	writeConfigFile(t, "otelMetricsEnabled: true\notelMetricExportInterval: 30s\notelTracesEnabled: true\n")
+	writeConfigFile(t, "otelMetricsEnabled: true\notelMetricExportInterval: 30s\notelTracesEnabled: true\notelLogsEnabled: true\n")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 30*time.Second || !cfg.OTelTracesEnabled {
-		t.Fatalf("from the file: metrics=%v interval=%s traces=%v", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval, cfg.OTelTracesEnabled)
+	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 30*time.Second || !cfg.OTelTracesEnabled || !cfg.OTelLogsEnabled {
+		t.Fatalf("from the file: metrics=%v interval=%s traces=%v logs=%v", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval, cfg.OTelTracesEnabled, cfg.OTelLogsEnabled)
 	}
 
 	t.Setenv("OTEL_METRICS_EXPORTER", "otlp")
@@ -207,12 +207,36 @@ func TestOpenTelemetrySettingsKeepTheirSpecifiedSpelling(t *testing.T) {
 	// The environment wins over the file: an exporter other than otlp turns
 	// export off.
 	t.Setenv("OTEL_TRACES_EXPORTER", "none")
+	t.Setenv("OTEL_LOGS_EXPORTER", "none")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 5*time.Second || cfg.OTelTracesEnabled {
-		t.Fatalf("from the environment: metrics=%v interval=%s traces=%v", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval, cfg.OTelTracesEnabled)
+	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 5*time.Second || cfg.OTelTracesEnabled || cfg.OTelLogsEnabled {
+		t.Fatalf("from the environment: metrics=%v interval=%s traces=%v logs=%v", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval, cfg.OTelTracesEnabled, cfg.OTelLogsEnabled)
+	}
+}
+
+// logOutput otlp with log export off would leave the server logging nowhere,
+// so it is refused; both, the default, is the console alone then.
+func TestLogOutputOTLPNeedsLogExport(t *testing.T) {
+	clearConfigEnv(t)
+	writeConfigFile(t, "logOutput: otlp\n")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "otelLogsEnabled") {
+		t.Fatalf("logOutput otlp with export off: Load() error = %v, want one naming otelLogsEnabled", err)
+	}
+	t.Setenv("OTEL_LOGS_EXPORTER", "otlp")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("logOutput otlp with OTEL_LOGS_EXPORTER=otlp: Load() error = %v", err)
+	}
+	if !cfg.OTelLogsEnabled || cfg.LogOutput != LogOutputOTLP {
+		t.Fatalf("logs=%v output=%q, want true otlp", cfg.OTelLogsEnabled, cfg.LogOutput)
+	}
+
+	writeConfigFile(t, "logOutput: file\n")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "logOutput") {
+		t.Fatalf("logOutput file: Load() error = %v, want one naming logOutput", err)
 	}
 }
 

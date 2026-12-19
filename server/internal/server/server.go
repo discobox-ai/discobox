@@ -98,6 +98,8 @@ func Run(ctx context.Context) error {
 		MetricsEnabled:       cfg.OTelMetricsEnabled,
 		MetricExportInterval: cfg.OTelMetricExportInterval,
 		TracesEnabled:        cfg.OTelTracesEnabled,
+		LogsEnabled:          cfg.OTelLogsEnabled,
+		LogOutput:            cfg.LogOutput,
 	})
 	if err != nil {
 		return err
