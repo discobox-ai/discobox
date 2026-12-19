@@ -119,7 +119,7 @@ type Config struct {
 
 	// Reconcile engine settings.
 	DispatcherPollInterval              time.Duration `yaml:"dispatcherPollInterval" env:"DISPATCHER_POLL_INTERVAL" default:"1s" doc:"How often the job dispatcher polls for work."`
-	SandboxReconcileJobConcurrency      int           `yaml:"sandboxReconcileJobConcurrency" env:"SANDBOX_RECONCILE_JOB_CONCURRENCY" default:"32" doc:"How many sandbox reconcile jobs (a create, start, stop, delete or repair) run at once."`
+	SandboxReconcileJobConcurrency      int           `yaml:"sandboxReconcileJobConcurrency" env:"SANDBOX_RECONCILE_JOB_CONCURRENCY" default:"32" doc:"How many sandbox reconcile jobs (a create, start, stop, delete or repair) run at once. One pool's jobs take at most half of them."`
 	SandboxPowerReconcileJobConcurrency int           `yaml:"sandboxPowerReconcileJobConcurrency" env:"SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY" default:"32" doc:"How many sandbox power jobs (an idle power-down or a scheduled wake) run at once."`
 
 	// Sandbox settings.

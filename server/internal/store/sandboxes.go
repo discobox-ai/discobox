@@ -384,9 +384,11 @@ func isSandboxNameViolation(err error) bool {
 		strings.Contains(text, `unique constraint "idx_sandbox_project_name"`)
 }
 
-// SandboxDeliveryPoolKey reads the immutable assignment for a delivery's
-// project/sandbox dirty ID. Use the sandbox primary key for the lookup.
-func SandboxDeliveryPoolKey(db *gorm.DB) clause.Expression {
+// SandboxPoolKey reads, at claim time, the pool a sandbox is assigned to from
+// its project/sandbox dirty ID: the reconcile partition of every per-sandbox
+// type that calls the sandbox's pool. Use the sandbox primary key for the
+// lookup.
+func SandboxPoolKey(db *gorm.DB) clause.Expression {
 	slash := "instr(reconcile_dirty.resource_id, '/')"
 	if db.Name() == "postgres" {
 		slash = "strpos(reconcile_dirty.resource_id, '/')"

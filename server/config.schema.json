@@ -998,7 +998,7 @@
     },
     "sandboxReconcileJobConcurrency": {
       "default": 32,
-      "description": "How many sandbox reconcile jobs (a create, start, stop, delete or repair) run at once. Environment: SANDBOX_RECONCILE_JOB_CONCURRENCY (takes precedence over this file).",
+      "description": "How many sandbox reconcile jobs (a create, start, stop, delete or repair) run at once. One pool's jobs take at most half of them. Environment: SANDBOX_RECONCILE_JOB_CONCURRENCY (takes precedence over this file).",
       "type": "integer"
     },
     "stateDir": {
