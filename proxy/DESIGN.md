@@ -1163,7 +1163,9 @@ Key properties:
   cached value keeps serving while one deduplicated background refresh runs: a
   new value replaces it, a denial replaces it with a cached denial, and a
   transient failure keeps it until its hard expiry, so a control-plane outage
-  does not stop a running sandbox's credentials early.
+  does not stop a running sandbox's credentials early. A request that read the
+  entry before a refresh answered starts no second one: whether the entry is
+  still due is checked again as the refresh is claimed.
 - **A rejected credential is retried once, with a different one.** A swapped
   request that comes back `401` is not the sandbox's error — it holds a
   sentinel, and everything behind it belongs to the control plane — so the proxy
