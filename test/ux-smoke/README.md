@@ -42,7 +42,12 @@ its process group and prints the log tails along with any apt mirror list
 captured earlier in the build.
 
 Every command and readiness wait is bounded; Taskfile bounds the whole run to
-25 minutes. Before teardown it records screens, container logs and system journals. The runner
+25 minutes and passes that bound to the runner (`UX_SMOKE_LIMIT`, in seconds).
+The sandbox base image's build gets what is left of it less five minutes, the
+time the boot, flows and teardown after it need, rather than a fixed limit: a
+slow mirror has the time to be retried on another one, and a build that still
+runs out times out in the runner, with its log tails and mirror list, before
+the run's bound stops it. Before teardown it records screens, container logs and system journals. The runner
 purges its boxes, unsets its default pool, deletes its pools and removes its
 builder and base image tag. If purge returns the specific 409 promising a
 background retry, cleanup observes the sandbox for up to 60 seconds until GET
