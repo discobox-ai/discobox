@@ -6,7 +6,10 @@
   without it; amends [26-10-16-420](26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)
   §4, as amended by [26-11-17-583](26-11-17-583-a-sleep-may-leave-a-note-for-the-next-start.md),
   and with it [26-11-21-395](26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)
-  §5: a thaw also sets aside the wakes due by the time its start was made for)
+  §5: a thaw also sets aside the wakes due by the time its start was made for;
+  §3 amended by [26-12-19-095](26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md) §2: a start that finds
+  running a machine the pool powered down on the sandbox's own request sends
+  `autostop/resumed`, naming the wake if it was made for one)
 - **Date**: 2026-12-05
 - **Issue**: [#2094](https://github.com/discobox-ai/discobox/issues/2094)
 - **Preserves**: 26-10-16-337 §§1–6 and 8; 26-11-15-829 whole (the wake is

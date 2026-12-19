@@ -13,6 +13,10 @@
   running and §4 had the next reconcile resume it. Since #1523 such a
   machine reads `suspended` too, so the refusal answered "not running" for a
   box shown paused, and the resume then undid what was asked.
+- §4 amended by [26-12-19-095](26-12-19-095-a-start-for-a-machine-the-pool-powered-down-hands-over-its-wakes-whatever-state-it-finds.md) §3, 2026-12-19: a paused
+  machine with no freeze recorded, which the pool recorded powering down on
+  the sandbox's own request, is the pool's power-down to every start but the
+  state poll's resume, and gets §5's after-thaw steps.
 - **Issue**: #1274
 - **Extends** [26-10-16-420](26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)
   §§1–5 (as amended by
