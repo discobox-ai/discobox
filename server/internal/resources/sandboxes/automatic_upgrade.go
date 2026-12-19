@@ -39,18 +39,20 @@ func (trigger automaticRepinTrigger) eligible(sb *model.Sandbox) bool {
 // 26-12-07-505 for these boxes). Its older agent needs a save-back config to
 // start, and the server keeps none, so any re-pin of it must move the agent
 // too, in every project: one that leaves the agent waits for a release
-// whose agent resolves.
+// whose agent resolves. In a project that upgrades by hand only a start is
+// admitted here; the reconcile that follows any other trigger re-pins such a
+// box in ensure before it builds it, a stop's included.
 func (trigger automaticRepinTrigger) admits(sb *model.Sandbox, repin sandboxRepin) bool {
 	if !repin.Available {
 		return false
 	}
-	if sb.BuiltBeforeSaveBackRemoval() && repin.Agent.Digest == "" {
+	if refuseOlderAgentRebuild(sb, repin) != nil {
 		return false
 	}
 	if model.SandboxUpgradesAutomatically(sb.Project) {
 		return true
 	}
-	return trigger == automaticRepinStart && sb.BuiltBeforeSaveBackRemoval() && repin.Agent.Digest != ""
+	return trigger == automaticRepinStart && sb.BuiltBeforeSaveBackRemoval()
 }
 
 func (s *Service) maybeRepinStoppedSandbox(ctx context.Context, sb *model.Sandbox, trigger automaticRepinTrigger) (*model.Sandbox, error) {
