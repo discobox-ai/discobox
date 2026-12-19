@@ -1307,7 +1307,7 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			return moved, pending, err
 		}
 		if attempt == guestInitPlacements {
-			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, inst, err)
 		}
 		slog.WarnContext(ctx, "a sandbox machine's guest init was not running as it was placed; waiting for it to run again", "sandboxId", sandboxID, "attempt", attempt, "error", err)
 		if waitErr := r.awaitGuestInit(ctx, inst); waitErr != nil {
@@ -1322,7 +1322,7 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			if !errors.Is(waitErr, machine.ErrGuestNotRunning) {
 				return false, nil, outcomeUnknown(errors.Join(err, waitErr))
 			}
-			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, errors.Join(err, waitErr))
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, inst, errors.Join(err, waitErr))
 		}
 		slog.InfoContext(ctx, "a sandbox machine's guest init runs again; placing it again", "sandboxId", sandboxID)
 	}
@@ -1531,7 +1531,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		// A bus refused after apply's own wait for it is an init that runs
 		// and does not answer: lost, not a gap to wait out.
 		if !errors.Is(err, machine.ErrGuestNotRunning) && strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
-			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, inst, err)
 		}
 		return false, nil, fmt.Errorf("provision sandbox %s's machine: %w", sandboxID, err)
 	}
@@ -1785,15 +1785,60 @@ func (o *stepActivity) ceilingReason(step string) string {
 
 // recordGuestInitFailure records that the sandbox's guest init is gone, so
 // every start refuses it until a repair, and logs why: the flag alone says
-// nothing of the cause. It is called under the sandbox's power lock.
-func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sandboxID string, cause error) error {
+// nothing of the cause. It also logs what the machine's driver reports of
+// it (logGuestReport), before anything changes the guest: on archil the
+// supervisor's state, events and logs of the service that runs systemd,
+// which a repair wipes (#2283). It is called under the sandbox's power
+// lock.
+func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sandboxID string, inst machine.Instance, cause error) error {
 	slog.ErrorContext(ctx, "a sandbox machine's guest init is unavailable; it needs a repair", "sandboxId", sandboxID, "error", cause)
+	r.logGuestReport(ctx, sandboxID, inst)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err == nil && ok {
 		record.GuestRepairNeeded = true
 		err = r.writeMachineRecord(sandboxID, record)
 	}
 	return &guestInitLostError{err: fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))}
+}
+
+// guestReportWait bounds the read of a lost guest's report, which holds
+// the sandbox's power lock: archil reads each of its details within 30s
+// (supervisorWait), all at once. A variable so tests can shorten it.
+var guestReportWait = 45 * time.Second
+
+// guestReportDetailLimit bounds each detail's text a lost guest's report
+// logs (boundText), and guestReportFieldLimit its other text the driver
+// read (a summary, an error). The driver's own bound on what it reads
+// (machine.ReportDetailLimit) is not the pool's on a log line: journald
+// splits a line past its LineMax (48K by default), and an entry after the
+// first carries no sandbox, and starts with text the guest wrote, which
+// can read as a record of its own. The text handler writes a control byte
+// as four (\xNN), the most any byte grows, so a record stays within 48K
+// written: 4 × (8K + 2 × 1K) and the names around them.
+const (
+	guestReportDetailLimit = 8 << 10
+	guestReportFieldLimit  = 1 << 10
+)
+
+// logGuestReport logs what the machine's driver reports of it
+// (machine.Driver.Report): a record per component, with its health, and
+// one per detail, its text within guestReportDetailLimit, each with the
+// sandbox. A driver with nothing to say logs nothing, and a report that
+// cannot be read is a warning: the start fails as it would without it.
+func (r *MachineSandboxRuntime) logGuestReport(ctx context.Context, sandboxID string, inst machine.Instance) {
+	ctx, cancel := context.WithTimeout(ctx, guestReportWait)
+	defer cancel()
+	report, err := r.engine.Report(ctx, inst)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read a lost guest's report from its driver", "sandboxId", sandboxID, "error", err)
+		return
+	}
+	for _, c := range report.Components {
+		slog.InfoContext(ctx, "a lost guest's component, as its driver reports it", "sandboxId", sandboxID, "kind", c.Kind, "name", c.Name, "health", c.Health, "summary", boundText(c.Summary, guestReportFieldLimit))
+		for _, d := range c.Details {
+			slog.InfoContext(ctx, "a lost guest's component detail, as its driver reports it", "sandboxId", sandboxID, "kind", c.Kind, "name", c.Name, "detail", d.Name, "source", d.Source, "error", boundText(d.Error, guestReportFieldLimit), "text", boundText(d.Text, guestReportDetailLimit))
+		}
+	}
 }
 
 // guestInitLostError is a guest's init recorded lost (recordGuestInitFailure),

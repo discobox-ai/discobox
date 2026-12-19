@@ -746,6 +746,15 @@ rule set per restart.
 - Log a path a caller sent escaped (`URL.EscapedPath()`), never decoded: a
   `%0A` in it otherwise starts a forged line of its own in the pool's log.
 
+- A driver's bound on what it returns is not the pool's on a log line: bound
+  text a driver hands back (a `machine.Report` detail, up to
+  `machine.ReportDetailLimit`) again before logging it, so that the line as
+  written, escaped, stays under journald's `LineMax` (48K by default): the
+  text handler writes a control byte as four. Give each large field a
+  record of its own that carries the sandbox. Why: journald splits a longer
+  line, and an entry after the first has no sandbox ID and starts with text
+  the guest chose, which can read as a record of its own (#2283).
+
 - When classifying Git HTTP authentication from a trace, keep the trace on a
   bounded, drained pipe with data disabled and redaction enabled. Never send
   it to stderr or a file: a lent request may carry real credentials.

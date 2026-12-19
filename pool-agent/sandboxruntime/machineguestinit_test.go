@@ -3,11 +3,15 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/vm/pkg/machine"
 )
 
 // A start whose placement reaches the guest while its init is down for a
@@ -94,6 +98,145 @@ func TestAGuestThatStopsAnsweringWhileItsInitIsAwaitedIsStalled(t *testing.T) {
 		t.Fatalf("start of a guest that stopped answering = %v, want it stalled", err)
 	}
 	requireGuestRepair(t, r, "sbx_45", false)
+}
+
+// A guest whose init is recorded lost has what its driver reports of it
+// logged with the sandbox, before a repair wipes it (#2283): on archil the
+// supervisor's state, events and logs of the service that runs systemd.
+func TestALostGuestInitLogsItsDriversReport(t *testing.T) {
+	shortenGuestInitWait(t, 50*time.Millisecond)
+	logged := captureLog(t)
+	f, lost := freezeFixture(t, nil, "sbx_46")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_46", nil); err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	report := func(inst machine.Instance) (machine.Report, error) {
+		asked.Add(1)
+		if inst.Name != lost.Name {
+			return machine.Report{}, fmt.Errorf("reported %s, want %s", inst.Name, lost.Name)
+		}
+		return machine.Report{Components: []machine.Component{{
+			Kind:    machine.ComponentGuestInit,
+			Name:    "disco-vm-systemd",
+			Health:  machine.HealthDown,
+			Summary: "failed: exit-code",
+			Details: []machine.Detail{
+				{Name: "state", Source: "archil-client services get disco-vm-systemd", MediaType: "application/json", Text: `{"enabled":true,"restarts":1}`},
+				{Name: "events", MediaType: "application/x-ndjson", Text: `{"service":"disco-vm-systemd","event":"failed","message":"exit-code"}`},
+				{Name: "logs", Error: "exit status 1", Text: "no logs"},
+			},
+		}}}, nil
+	}
+	f.driver.report.Store(&report)
+	f.driver.initGone.Store(true)
+	err := r.StartSandbox(ctx, "sbx_46", nil)
+	if err == nil || !strings.Contains(err.Error(), "admin box repair sbx_46") {
+		t.Fatalf("start of a guest whose init stays gone = %v, want the repair it needs", err)
+	}
+	requireGuestRepair(t, r, "sbx_46", true)
+	if asked.Load() != 1 {
+		t.Fatalf("the driver's report was read %d times, want once", asked.Load())
+	}
+	lines := logLines(logged, "as its driver reports it")
+	if len(lines) != 4 {
+		t.Fatalf("want the component and its three details logged, a record each: %q", lines)
+	}
+	for _, want := range [][]string{
+		{"sandboxId=sbx_46", "kind=guest-init", "name=disco-vm-systemd", "health=down", `summary="failed: exit-code"`},
+		{"sandboxId=sbx_46", "name=disco-vm-systemd", "detail=state", `text="{\"enabled\":true,\"restarts\":1}"`},
+		{"sandboxId=sbx_46", "name=disco-vm-systemd", "detail=events", `\"event\":\"failed\"`},
+		{"sandboxId=sbx_46", "name=disco-vm-systemd", "detail=logs", `error="exit status 1"`, `text="no logs"`},
+	} {
+		if !slices.ContainsFunc(lines, func(l string) bool {
+			return !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(l, w) })
+		}) {
+			t.Fatalf("no record of the lost guest's report holds all of %q: %q", want, lines)
+		}
+	}
+}
+
+// A detail as long as a driver keeps (machine.ReportDetailLimit), of the
+// bytes the text handler writes longest (a control byte as \xNN), with
+// an error and a summary as long, is logged in records journald keeps
+// whole (within its default LineMax, 48K), each with the sandbox and the
+// detail's end: a line it split would start an entry with the guest's own
+// text, and no sandbox.
+func TestALostGuestInitLogsALongDetailBounded(t *testing.T) {
+	shortenGuestInitWait(t, 50*time.Millisecond)
+	logged := captureLog(t)
+	f, _ := freezeFixture(t, nil, "sbx_48")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_48", nil); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("\x1b", machine.ReportDetailLimit-len("the last line")) + "the last line"
+	report := func(machine.Instance) (machine.Report, error) {
+		return machine.Report{Components: []machine.Component{{
+			Kind: machine.ComponentGuestInit, Name: "disco-vm-systemd", Health: machine.HealthDown, Summary: long,
+			Details: []machine.Detail{{Name: "logs", Text: long, Error: long}},
+		}}}, nil
+	}
+	f.driver.report.Store(&report)
+	f.driver.initGone.Store(true)
+	if err := r.StartSandbox(ctx, "sbx_48", nil); err == nil {
+		t.Fatal("start of a guest whose init stays gone succeeded")
+	}
+	const journalLineMax = 48 << 10
+	lines := logLines(logged, "as its driver reports it")
+	if len(lines) != 2 {
+		t.Fatalf("want the component and its detail logged, a record each: %d records", len(lines))
+	}
+	for _, l := range lines {
+		if len(l) >= journalLineMax || !strings.Contains(l, "sandboxId=sbx_48") || !strings.Contains(l, "the last line") {
+			t.Fatalf("a record is logged in %d bytes, want under %d, with the sandbox and the text's end: %.200q", len(l), journalLineMax, l)
+		}
+	}
+}
+
+// logLines is the records logged that hold want.
+func logLines(logged *lockedBuffer, want string) []string {
+	var lines []string
+	for l := range strings.SplitSeq(logged.String(), "\n") {
+		if strings.Contains(l, want) {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// A report that cannot be read is a warning, and changes nothing of the
+// start: it fails with the repair it needs, the guest recorded lost, as it
+// would with no report to read.
+func TestALostGuestInitWhoseReportFailsFailsAsBefore(t *testing.T) {
+	shortenGuestInitWait(t, 50*time.Millisecond)
+	logged := captureLog(t)
+	f, _ := freezeFixture(t, nil, "sbx_47")
+	ctx := context.Background()
+	r := f.runtime
+	if err := r.StopSandbox(ctx, "sbx_47", nil); err != nil {
+		t.Fatal(err)
+	}
+	report := func(machine.Instance) (machine.Report, error) {
+		return machine.Report{}, errors.New("archil is not answering")
+	}
+	f.driver.report.Store(&report)
+	f.driver.initGone.Store(true)
+	err := r.StartSandbox(ctx, "sbx_47", nil)
+	if err == nil || !strings.Contains(err.Error(), "admin box repair sbx_47") || strings.Contains(err.Error(), "archil is not answering") {
+		t.Fatalf("start of a guest whose init stays gone, its report failing = %v, want the repair it needs alone", err)
+	}
+	requireGuestRepair(t, r, "sbx_47", true)
+	warned := logLines(logged, "could not read a lost guest's report")
+	if len(warned) != 1 || !strings.Contains(warned[0], "level=WARN") || !strings.Contains(warned[0], "sandboxId=sbx_47") || !strings.Contains(warned[0], "archil is not answering") {
+		t.Fatalf("the failed report is not logged as a warning with the sandbox and why: %q", warned)
+	}
+	if lines := logLines(logged, "as its driver reports it"); len(lines) != 0 {
+		t.Fatalf("a failed report logged components: %q", lines)
+	}
 }
 
 // A start whose caller goes away while it waits for the guest's init records
