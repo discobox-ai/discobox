@@ -83,7 +83,7 @@ func (s *Service) moveSavedHarnessData(ctx context.Context, config *model.Harnes
 	}
 	if config.FileOverrides == nil && len(config.SavedFiles) > 0 {
 		if err := s.splitForMove(ctx, config); err != nil {
-			// Its saved files are still delivered beneath its Files until a
+			// Its saved files are still delivered over its Files until a
 			// pass can split it; the rest waits with them, so the config
 			// is moved in one write.
 			return fmt.Errorf("split its files from its bundle's: %w", err)

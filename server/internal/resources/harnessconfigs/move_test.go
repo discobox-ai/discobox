@@ -341,7 +341,7 @@ func TestTheMoveSplitsAConfigNeverSplit(t *testing.T) {
 }
 
 // A config never split whose pinned bundle can't be read waits, as it was:
-// its saved files are still delivered beneath its Files until a pass can
+// its saved files are still delivered over its Files until a pass can
 // split it. One registered before bundles has no bundle files, so every file
 // is a person's.
 func TestTheMoveWaitsOnABundleItCannotRead(t *testing.T) {
@@ -371,7 +371,57 @@ func TestTheMoveWaitsOnABundleItCannotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(moved.Files) != 0 || !containsPath(moved.FileOverrides, ".codex/config.toml") || len(moved.FileOverrides) != 2 || moved.SavedFiles != nil {
-		t.Fatalf("files %+v, overrides %+v, saved %+v; want every file a person's", moved.Files, moved.FileOverrides, moved.SavedFiles)
+	// The saved config.toml overlaid the person's at delivery, so it is the
+	// one the person keeps.
+	wantFiles(t, "files", moved.Files, nil)
+	wantFiles(t, "overrides", moved.FileOverrides, []model.HarnessConfigFile{
+		{Path: ".codex/config.toml", Content: "saved"},
+		{Path: ".codex/auth.json", Content: `{"OPENAI_API_KEY":{"$secret":"OPENAI_API_KEY"}}`},
+	})
+	if moved.SavedFiles != nil {
+		t.Fatalf("saved %+v; want none left", moved.SavedFiles)
 	}
+}
+
+// The reseed of a built-in also splits a config never split, before the move
+// reaches it. A saved file overlaid the person's file at the same path, so the
+// split leaves that path to it, and the move keeps the saved content.
+func TestASplitBeforeTheMoveKeepsASavedFileOverThePersonsBeneathIt(t *testing.T) {
+	ctx := context.Background()
+	svc, inspector, config := seededClaude(t)
+	svc.servers = aloneServers{}
+	unsplit(t, svc, config.ID)
+	config, err := svc.store.GetHarnessConfig(ctx, "project-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.Files = append(config.Files,
+		model.HarnessConfigFile{Path: ".config/x.txt", Content: "mine"},
+		model.HarnessConfigFile{Path: ".config/y.txt", Content: "mine too"})
+	if err := svc.store.UpdateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	saveBackEra(t, svc.store, config.ID, `[{"path":".config/x.txt","content":"saved"}]`, "", "")
+
+	inspector.byImage[overridesBundle] = claudeBundle("sha256:two", `{"v":2}`)
+	if err := svc.SeedBuiltIns(ctx, "project-1"); err != nil {
+		t.Fatalf("reseed: %v", err)
+	}
+	split, err := svc.store.GetHarnessConfig(ctx, "project-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, "overrides after the split", split.FileOverrides, []model.HarnessConfigFile{{Path: ".config/y.txt", Content: "mine too"}})
+
+	if err := svc.MoveSavedHarnessData(ctx); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := svc.store.GetHarnessConfig(ctx, "project-1", config.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFiles(t, "overrides after the move", moved.FileOverrides, []model.HarnessConfigFile{
+		{Path: ".config/y.txt", Content: "mine too"},
+		{Path: ".config/x.txt", Content: "saved"},
+	})
 }

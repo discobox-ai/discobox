@@ -525,7 +525,7 @@ type HarnessConfig struct {
 	// what they held into FileOverrides and the config's own bindings (ADR
 	// 26-12-18-506 §3), and for a project copy of a config the move can't take
 	// yet. Until a config is moved its SavedFiles
-	// are still delivered beneath its Files, and its SavedSaveBack's
+	// are still delivered over its Files, and its SavedSaveBack's
 	// credential documents stand in for Credentials. The next release drops
 	// the columns (§7); an older server in a rolling upgrade still writes
 	// them.
