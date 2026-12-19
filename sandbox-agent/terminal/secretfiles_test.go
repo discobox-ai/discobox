@@ -618,3 +618,41 @@ func TestASignOutReachesALauncherWithNothingInstalled(t *testing.T) {
 		t.Fatalf("context after sign-out = %v, want no sign-in", got)
 	}
 }
+
+// A credential document whose schema names no fields, as Copilot's
+// config.json, can hold no reference the box could tell its own sentinels
+// by. So one already in the home is the box's own: a /login made there is
+// never rewritten by a new terminal's install, and the delivered file is
+// written only where there is none (ADR 26-12-18-506 §8).
+func TestInstallKeepsADocumentWhoseSchemaNamesNoFields(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".copilot", "config.json")
+	declaration := harnesscred.Declaration{CredentialFiles: []string{".copilot/config.json"}}
+	harness := config.Harness{ID: "copilot", Declaration: declaration, Files: []config.HarnessFile{{Path: ".copilot/config.json", Content: `{"banner":"never"}`}}}
+	installer := FileInstaller{HomeDirectory: home}
+
+	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := readJSON(t, path); len(got) != 1 || got["banner"] != "never" {
+		t.Fatalf("file = %v; want the delivered one where there was none", got)
+	}
+	login := `{"banner":"never","copilot_tokens":{"https://github.com:me":"gho_made_in_the_box"},"logged_in_users":[{"host":"https://github.com","login":"me"}]}`
+	if err := os.WriteFile(path, []byte(login), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != login {
+		t.Fatalf("file = %s, %v; want the box's login", raw, err)
+	}
+	// A changed delivery, such as an edited override, is not written over it.
+	harness.Files[0].Content = `{"banner":"always"}`
+	if err := installer.EnsureInstalled(t.Context(), harness, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != login {
+		t.Fatalf("file = %s, %v; want the box's login after a changed delivery", raw, err)
+	}
+}
