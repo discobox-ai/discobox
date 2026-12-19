@@ -98,7 +98,11 @@ Today, at `bd11b3c8`:
   documents in `ConfiguredFiles` (`model.go`, `WithoutCredentialEntries`;
   `signin.go`; `projects/copy.go`).
 - `FileOverrides` is NULL on a config that hasn't been split yet (ADR
-  26-11-04-028 §6). Only a re-snapshot splits one, and a config with no
+  26-11-04-028 §6). Splitting is a one-time sort of a config's `Files`: each
+  entry whose path its bundle doesn't declare was a person's, and moves to
+  `FileOverrides`. A write to `FileOverrides` before the split is refused,
+  because it would end the split and lose those files at the next bundle
+  refresh. Only a re-snapshot splits a config, and a config with no
   readable bundle can't be re-snapshotted (`harnessconfigs/service.go`,
   `unsplitConflict`).
 - `UpdateHarnessConfig` checks the revision and writes every column
