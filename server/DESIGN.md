@@ -608,10 +608,14 @@ gateway the API would refuse stops the server, and hands the `default` entry
 over apart from the ones named by ID. Applying them is the gateways service's
 (see [resources](internal/resources/DESIGN.md)).
 
-Three OpenTelemetry variables are read by hand rather than bound:
-`OTEL_METRICS_EXPORTER` and `OTEL_TRACES_EXPORTER` name an exporter, and
-`OTEL_METRIC_EXPORT_INTERVAL` counts milliseconds, all fixed by that
-specification. The file spells them as booleans and a duration.
+Four OpenTelemetry variables are read by hand rather than bound:
+`OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_LOGS_EXPORTER` name
+an exporter, and `OTEL_METRIC_EXPORT_INTERVAL` counts milliseconds, all fixed
+by that specification. The file spells them as booleans and a duration.
+`logOutput` (`DISCOBOX_LOG_OUTPUT`) is bound like any other setting: `console`,
+`otlp` or `both`, default `both`. It only narrows what `otelLogsEnabled` turns
+on. With log export off the console is the one output there is, and `otlp` is
+refused at load, since the server would log nowhere.
 
 Settings the server holds on a provider's behalf travel as
 `dockerworker.ServerDefaults` and `FactoryOptions`, not as environment reads
@@ -1121,8 +1125,8 @@ before anything stops:
 
 ## Runtime Observability
 
-`internal/server` owns optional process-level OpenTelemetry metrics and trace
-startup as part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
+`internal/server` owns optional process-level OpenTelemetry metrics, trace and
+log startup as part of HTTP server composition. When metrics are enabled (`otelMetricsEnabled`,
 or `OTEL_METRICS_EXPORTER=otlp`), startup initializes the global meter provider
 and exports metrics through OTLP/HTTP every `otelMetricExportInterval`, using
 the standard OpenTelemetry exporter environment variables for the destination.
@@ -1146,6 +1150,39 @@ not the query string. Of the request headers it records only `User-Agent`, and
 server flushes metrics and spans for at most `telemetryShutdownTimeout` (5s),
 so an unreachable collector, which the exporters would retry for a minute,
 does not hold the exit.
+When logs are enabled (`otelLogsEnabled`, or `OTEL_LOGS_EXPORTER=otlp`),
+startup installs a global logger provider that batches records to OTLP/HTTP
+under the same resource, and makes the default `slog` logger write where
+`logOutput` says (`telemetry_logs.go`). `log.Printf` gets a writer of its own
+that sends each line to the same outputs, rather than the bridge
+`slog.SetDefault` installs, which drops the log package's time flags. The log
+package keeps its prefix and flags, and the writer passes each line to the
+console as written, so console lines read as they do with export off: a
+`log.Printf` line as before, an `slog` record as slog's default handler writes
+it, and a logger of its own built on `log.Writer()`, such as iroh's, with its
+own time and no second one. The exported copy of a `log.Printf` line has the
+log package's header taken off; another logger's line is exported whole.
+Records below Info are dropped on both outputs, as slog's default handler
+drops them. A record logged with a context carries the trace and span IDs of
+the span in it, so one logged inside a traced request is correlated with that
+request. A `log.Printf` record has no context and carries neither.
+OpenTelemetry's own errors, a failed export among them, go to the console
+whatever `logOutput` says, never to the collector that may be what is
+failing. Stopping puts the console back before the final flush, so a server
+that logs to OTLP alone still prints what it logs after that. With log export
+off, nothing is installed and logging is untouched.
+Two writers stay on the console whatever `logOutput` says, and are never
+exported: the database's SQL logger (`internal/database/sqllog.go`), which
+writes slow and failed statements to standard output in gorm's coloured,
+multi-line format, and anything printed straight to standard error. They are
+local diagnostics, not records a collector can parse.
+`both` writes every record twice, once to the console and once to the
+collector. A log agent that also collects the console, a container's standard
+error or `server.log`, then stores each record twice. Collect one of them:
+`logOutput: otlp`, or leave the console out of the agent. `otlp` leaves
+`server.log`, and `discobox admin server logs` with it, with what is printed
+before telemetry starts and after it stops, OpenTelemetry's own errors, and
+the two writers above.
 All HTTP traffic is wrapped with OpenTelemetry HTTP instrumentation, which
 records into whatever meter and tracer providers are installed. Local Discobot development
 services may provide an OTLP receiver/dashboard, but telemetry must remain

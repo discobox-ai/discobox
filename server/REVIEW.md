@@ -222,3 +222,15 @@
   the conversion decodes through the generated type, which refuses a field
   the schema does not name, so the snapshot `imageUsageRoutes` made every
   harness listing answer 500 until the schema named it.
+- A server log line never carries a credential, a token, a request header, a
+  DSN's password or a URL's query string. Log a URL's path, a DSN through
+  `redactDSN`, and an ID rather than a secret's value. Why: with
+  `OTEL_LOGS_EXPORTER=otlp` and `logOutput` `otlp` or `both`, the default,
+  every `log` and `slog` record, `log.Printf` included, leaves the host for a
+  collector whose readers are not the server's operators. A sweep of the log
+  lines when log export landed found none that broke this.
+- A logger of its own is built on `log.Writer()`, as iroh's is, unless it is
+  meant to stay off the collector. Why: one built on `os.Stdout` or
+  `os.Stderr` gets past both log export and `logOutput`. The SQL logger does
+  that on purpose, and `server/DESIGN.md` says so; a new one should not do it
+  by accident.

@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -22,16 +24,24 @@ type TelemetryOptions struct {
 	MetricsEnabled       bool
 	MetricExportInterval time.Duration
 	TracesEnabled        bool
+	LogsEnabled          bool
+	// LogOutput is config.LogOutput: where log records go while LogsEnabled.
+	LogOutput string
 }
 
-// telemetryShutdownTimeout bounds the final flush of metrics and spans when the
+// telemetryShutdownTimeout bounds the final flush of metrics, spans and log
+// records when the
 // server stops. The OTLP exporters retry an unreachable collector for up to a
 // minute, and a collector that is down must not hold the server's exit that
 // long.
 const telemetryShutdownTimeout = 5 * time.Second
 
-// initTelemetry installs the global meter and tracer providers that are
-// enabled, and returns what flushes and stops them. It runs before the
+// initTelemetry installs the global meter, tracer and logger providers that
+// are enabled, and returns what flushes and stops them. With logs enabled it
+// also makes the default slog logger, and the log package's with it, write
+// where opts.LogOutput says (installLogOutput); stopping puts the console back
+// before the last records are flushed, so a line logged after that is not lost
+// on a server that logs to OTLP alone. It runs before the
 // router is built: otelhttp and the generated ogen server take the global
 // providers when they are constructed, and with the tracer provider and the
 // propagator set first, an incoming traceparent continues its trace and the
@@ -45,7 +55,7 @@ func initTelemetry(ctx context.Context, opts TelemetryOptions) (func(context.Con
 		}
 		return errors.Join(errs...)
 	}
-	if !opts.MetricsEnabled && !opts.TracesEnabled {
+	if !opts.MetricsEnabled && !opts.TracesEnabled && !opts.LogsEnabled {
 		return shutdown, nil
 	}
 
@@ -86,6 +96,26 @@ func initTelemetry(ctx context.Context, opts TelemetryOptions) (func(context.Con
 		// caller chose to send, and nothing here reads it.
 		otel.SetTextMapPropagator(propagation.TraceContext{})
 		shutdowns = append(shutdowns, provider.Shutdown)
+	}
+	if opts.LogsEnabled {
+		exporter, err := otlploghttp.New(ctx)
+		if err != nil {
+			_ = shutdown(ctx)
+			return nil, fmt.Errorf("initialize OTLP log exporter: %w", err)
+		}
+		// The SDK reads the batcher's OTEL_BLRP_* settings itself. A record
+		// takes the trace and span IDs of the span in the context it was
+		// logged with.
+		provider := sdklog.NewLoggerProvider(
+			sdklog.WithResource(res),
+			sdklog.WithProcessor(sdklog.NewBatchProcessor(exporter)),
+		)
+		otel.SetLoggerProvider(provider)
+		restore := installLogOutput(provider, opts.LogOutput)
+		shutdowns = append(shutdowns, func(ctx context.Context) error {
+			restore()
+			return provider.Shutdown(ctx)
+		})
 	}
 	return shutdown, nil
 }
