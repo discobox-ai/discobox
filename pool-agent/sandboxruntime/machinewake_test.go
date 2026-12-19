@@ -424,9 +424,12 @@ func TestAStartCutShortAfterItBootsLeavesNoPowerDownRecorded(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the start whose caller left = %v, want canceled", err)
 	}
-	requirePoweredDownRecord(t, r, id, false, "booted, its caller gone")
+	// The start is the agent's own once accepted (ADR 26-12-12-825): it goes on
+	// past its caller, and the record is cleared when it ends.
 	close(f.agents.healthzHeld)
 	f.agents.healthzHeld, f.agents.healthzAsked = nil, nil
+	f.awaitOperationEnd(t, id)
+	requirePoweredDownRecord(t, r, id, false, "booted, its caller gone")
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer waitCancel()
 	if err := r.AwaitSandboxBoot(waitCtx, id); err != nil {
