@@ -153,8 +153,9 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 	// stop leaves, the next start hands over the wakes (PoweredDown). Not
 	// for a power-down carried out unconfirmed: its agent did not answer,
 	// and has nothing to be handed.
+	marked := false
 	if !wake.Unconfirmed {
-		if err := r.markPoweredDown(sandboxID); err != nil {
+		if marked, err = r.markPoweredDown(sandboxID); err != nil {
 			return Wake{}, err
 		}
 	}
@@ -167,6 +168,20 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		slog.Default().Warn("a sandbox's power-down on its own request ended in neither a freeze nor a stop", "sandboxId", sandboxID, "reason", reason, "error", err)
+		// One that reads running after both never froze as far as the pool
+		// can tell, and the control plane, told the power-down failed, makes
+		// no wake start for it: a start that told its guest it resumed would
+		// set aside wakes its running harness never sees, where left pending
+		// they cost one sleep at most. One that reads anything else keeps the
+		// record, owed the after-thaw steps if it froze. Only a record this
+		// power-down wrote is cleared: one an earlier power-down left (its
+		// sleep resumed early by the state poll, pausedSleep) still owes the
+		// wake start the control plane holds for it.
+		if marked && r.readsRunning(ctx, sandboxID) {
+			if clearErr := r.clearPoweredDown(sandboxID); clearErr != nil {
+				slog.Default().Warn("clear the record of a power-down that left the machine running", "sandboxId", sandboxID, "error", clearErr)
+			}
+		}
 		return Wake{}, err
 	}
 	slog.Default().Info("stopped sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
@@ -174,26 +189,42 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 }
 
 // markPoweredDown records that the pool is powering the sandbox's machine down
-// on its own request (machineRecord.PoweredDown). The caller holds the
-// sandbox's power lock.
-func (r *MachineSandboxRuntime) markPoweredDown(sandboxID string) error {
+// on its own request (machineRecord.PoweredDown), and reports whether it
+// wrote the record: false when an earlier power-down's record still stands.
+// The caller holds the sandbox's power lock.
+func (r *MachineSandboxRuntime) markPoweredDown(sandboxID string) (bool, error) {
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return ErrNoContainer
+		return false, ErrNoContainer
 	}
 	if record.PoweredDown {
-		return nil
+		return false, nil
 	}
 	record.PoweredDown = true
-	return r.writeMachineRecord(sandboxID, record)
+	return true, r.writeMachineRecord(sandboxID, record)
+}
+
+// readsRunning reports whether the sandbox's machine reads running now, by a
+// read bounded on its own and outliving the caller's context.
+func (r *MachineSandboxRuntime) readsRunning(ctx context.Context, sandboxID string) bool {
+	ctx = context.WithoutCancel(ctx)
+	inst, err := r.instance(ctx, sandboxID)
+	if err != nil {
+		return false
+	}
+	stateCtx, cancel := context.WithTimeout(ctx, machineStateReadTimeout)
+	defer cancel()
+	return r.engine.State(stateCtx, inst) == engine.Running
 }
 
 // clearPoweredDown clears the record that the pool powered the sandbox's
-// machine down on its own request, once a start has handed over its wakes.
-// The caller holds the sandbox's power lock.
+// machine down on its own request: once a start has handed over its wakes or
+// booted the machine, or once the power-down that wrote it failed with the
+// machine running (PowerDownSandbox). The caller holds the sandbox's power
+// lock.
 func (r *MachineSandboxRuntime) clearPoweredDown(sandboxID string) error {
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil || !ok || !record.PoweredDown {
