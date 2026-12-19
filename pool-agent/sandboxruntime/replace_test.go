@@ -442,3 +442,116 @@ func TestAnUndeliveredSpecChangeKeepsTheContainer(t *testing.T) {
 		t.Fatalf("an undelivered create went on to %v", touched)
 	}
 }
+
+// A sandbox.json an older pool wrote declares a harness's credential files
+// only in saveBack, which this release's agent does not read: it would
+// install the harness's credential documents as literal files. So pins that
+// move in place, the agent's alone included, rebuild such a container, which
+// writes the declaration under harness (ADR 26-12-18-506 §6). A file this
+// pool wrote, and one for a harness that declares no credential files, keep
+// the container.
+func TestPinsMovedOverAFileThatDeclaresCredentialsInSaveBackRebuildTheContainer(t *testing.T) {
+	declared := workerclient.ResolvedHarnessConfig{CredentialFiles: workerclient.NewOptNilStringArray([]string{".tool/auth.json"})}
+	for _, tc := range []struct {
+		name        string
+		record      *sandboxConfigRecord // nil is a container from before the record
+		harness     workerclient.ResolvedHarnessConfig
+		wantRebuild bool
+		// agentAlone is a container the pool recorded placing on the
+		// create's bundles. The placed record holds the bundles' pins and
+		// not the agent's (applied), so deliveredMoved finds nothing moved
+		// and inspects no base: that is how a move of the agent's pin alone
+		// reaches the create.
+		agentAlone bool
+	}{
+		{"an older pool's file, credential files declared", &sandboxConfigRecord{APIVersion: sandboxconfig.APIVersion, Writes: sandboxconfig.APIVersion}, declared, true, false},
+		{"an older pool's file, the agent's pin alone moved", &sandboxConfigRecord{APIVersion: sandboxconfig.APIVersion, Writes: sandboxconfig.APIVersion}, declared, true, true},
+		{"a file from before the record, credential files declared", nil, declared, true, false},
+		{"this pool's file, credential files declared", &sandboxConfigRecord{APIVersion: sandboxconfig.APIVersion, Writes: sandboxconfig.APIVersion, NoSaveBack: true}, declared, false, false},
+		{"an older pool's file, no credential files", &sandboxConfigRecord{APIVersion: sandboxconfig.APIVersion, Writes: sandboxconfig.APIVersion}, workerclient.ResolvedHarnessConfig{}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := withTestRoot(t)
+			var mu sync.Mutex
+			var pulled bool
+			var inspected int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Api-Version", "1.45")
+				path := r.URL.Path
+				switch {
+				case strings.HasSuffix(path, "/_ping"):
+					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodGet && strings.HasSuffix(path, "/containers/json"):
+					_, _ = w.Write([]byte(`[{"Id":"ctr_built","Labels":{}}]`))
+				case r.Method == http.MethodGet && strings.HasSuffix(path, "/containers/ctr_built/json"):
+					_, _ = w.Write([]byte(`{"Id":"ctr_built","Image":"sha256:same","State":{"Status":"exited"},"Config":{"Labels":{"` + sandboxLabelSpec + `":"spec-1","` + sandboxLabelSandbox + `":"sbx_1"}}}`))
+				case strings.Contains(path, "/images/") && strings.HasSuffix(path, "/json"):
+					// deliveredMoved finds the base the container runs, so
+					// only the pins moved; a rebuild then has to pull. The
+					// agent's move alone inspects no base there.
+					mu.Lock()
+					inspected++
+					first := inspected == 1 && !tc.agentAlone
+					mu.Unlock()
+					if first {
+						_, _ = w.Write([]byte(`{"Id":"sha256:same"}`))
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"message":"not found"}`))
+				case strings.HasSuffix(path, "/images/create"):
+					mu.Lock()
+					pulled = true
+					mu.Unlock()
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`{"message":"not found"}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			cli, err := client.New(client.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), client.WithHTTPClient(server.Client()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The agent reads every version, so only the credential
+			// declaration can call for a rebuild.
+			layers := &fakeAgentLayers{digest: "sha256:" + strings.Repeat("d", 64), reads: sandboxconfig.ReadAPIVersions}
+			r := testDockerRuntime(&DockerSandboxRuntime{root: state, client: cli, projectID: "proj_1", poolID: "pool_1", sandboxBaseImage: "discobox-sandbox-base:test", agentLayers: layers})
+			if tc.record != nil {
+				record := *tc.record
+				record.Layer = "sha256:" + strings.Repeat("e", 64)
+				if err := r.recordSandboxConfig("sbx_1", record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.agentAlone {
+				// Placed on another agent: the record cannot say so.
+				pins, _, err := applied(assetcache.Delivery{Agent: assetcache.Pin{Name: testAgentPin.Name, Digest: "sha256:" + strings.Repeat("b", 64)}, Bundles: []assetcache.Pin{{Name: "discobox-platform", Digest: replacePlatformPins()[0].Digest}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := r.writePlaced("sbx_1", placedRecord{Container: "ctr_built", Layer: "sha256:layer", Pins: pins}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			sb, err := r.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{
+				SandboxId:             "sbx_1",
+				Config:                workerapimodel.SandboxConfig{SpecFingerprint: workerclient.NewOptString("spec-1")},
+				Agent:                 workerclient.NewOptBundlePin(testAgentPin),
+				Bundles:               workerclient.NewOptNilBundlePinArray(replacePlatformPins()),
+				ResolvedHarnessConfig: workerclient.NewOptResolvedHarnessConfig(tc.harness),
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			if pulled != tc.wantRebuild {
+				t.Fatalf("rebuilt = %v, want %v (CreateSandbox = %v, %v)", pulled, tc.wantRebuild, sb, err)
+			}
+			if !tc.wantRebuild && (err != nil || sb == nil || sb.ID != "ctr_built") {
+				t.Fatalf("CreateSandbox = %#v, %v; want the container it found", sb, err)
+			}
+		})
+	}
+}
