@@ -108,12 +108,15 @@ What clears it:
 - **A start or a resume that boots the machine**, however it then ends. A
   boot hands over the wakes due itself (903 §3), and its handover carries on,
   detached, after its caller leaves.
-- **A power-down that returns an error**, when the machine reads running
-  after it. A machine running after a failed freeze and a failed stop never
-  froze as far as the pool can tell, and the control plane, told the
-  power-down failed, makes no wake start for it. A machine that reads
-  anything else after the error keeps the record. If it froze, the next
-  start owes it the after-thaw steps.
+- **A power-down that returns an error**, when it wrote the record itself
+  and the machine reads running after it. A machine running after a failed
+  freeze and a failed stop never froze as far as the pool can tell, and the
+  control plane, told the power-down failed, makes no wake start for it. A
+  machine that reads anything else after the error keeps the record. If it
+  froze, the next start owes it the after-thaw steps. A record an earlier
+  power-down left stays as well, for example one whose sleep the state poll
+  resumed early (§3). The control plane still holds that power-down's wake,
+  and its start still owes the handover.
 
 ### 2. A start that finds the machine running hands over the wakes
 
