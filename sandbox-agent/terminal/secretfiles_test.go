@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -421,8 +422,11 @@ func TestSentinelHistoryIsKeptAndPublished(t *testing.T) {
 	if again.Delivered("A", "sentinel-0") || !again.Delivered("A", "sentinel-1") || !again.Delivered("A", fmt.Sprint("sentinel-", maxSentinelsPerVariable)) {
 		t.Fatal("the history did not keep the newest sentinels across a restart")
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("history file = %v, %v; want the agent's alone", info, err)
+	// Windows files have no Unix mode to check.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("history file = %v, %v; want the agent's alone", info, err)
+		}
 	}
 	home := t.TempDir()
 	installer := FileInstaller{HomeDirectory: home, History: again, Secrets: func() map[string]string { return map[string]string{"A": "sentinel-new"} }}
