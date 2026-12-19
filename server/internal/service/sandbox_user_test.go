@@ -236,17 +236,14 @@ func TestCreateSandboxGivesUpWhenEveryDrawnHandleIsTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Every handle the draw gives: draw until a long run brings no new one.
-	taken := map[string]struct{}{}
-	for quiet := 0; quiet < 200000; quiet++ {
+	// Every handle the draw gives: draw until each has come up.
+	taken := make(map[string]struct{}, randomname.Count())
+	for len(taken) < randomname.Count() {
 		name, err := randomname.Generate()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, seen := taken[name]; !seen {
-			taken[name] = struct{}{}
-			quiet = 0
-		}
+		taken[name] = struct{}{}
 	}
 	rows := make([]model.Sandbox, 0, len(taken))
 	for name := range taken {
