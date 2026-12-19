@@ -519,6 +519,14 @@
 # OpenTelemetry specification defines it.
 #otelMetricExportInterval: 60s
 
+# Export OpenTelemetry traces over OTLP/HTTP, to the collector the
+# standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such
+# as http://otel-collector:4318. An incoming W3C traceparent header
+# continues its trace, and the standard OTEL_TRACES_SAMPLER and
+# OTEL_TRACES_SAMPLER_ARG environment variables choose which traces are
+# kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too.
+#otelTracesEnabled: false
+
 # What the server keeps on its projects, keyed by default (the default
 # user's default project) or a project ID. A project that does not exist
 # is skipped with a warning. When default is a project also named by its

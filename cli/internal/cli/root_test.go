@@ -2054,6 +2054,30 @@ func TestLocalServerEnvForwardsConfigFileAndXDGDirs(t *testing.T) {
 	}
 }
 
+// An autolaunched server exports telemetry where, and as, the shell's
+// OpenTelemetry variables say: the exporter switch alone would send to the
+// SDK's default collector with its default sampler.
+func TestLocalServerEnvForwardsOpenTelemetryVariables(t *testing.T) {
+	want := map[string]string{
+		"OTEL_TRACES_EXPORTER":        "otlp",
+		"OTEL_METRICS_EXPORTER":       "otlp",
+		"OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector:4318",
+		"OTEL_TRACES_SAMPLER":         "parentbased_traceidratio",
+		"OTEL_TRACES_SAMPLER_ARG":     "0.1",
+		"OTEL_RESOURCE_ATTRIBUTES":    "deployment.environment=staging",
+	}
+	for key, value := range want {
+		t.Setenv(key, value)
+	}
+
+	env := localServerEnv("unix:///tmp/discobox/server.sock")
+	for key, value := range want {
+		if !slices.Contains(env, key+"="+value) {
+			t.Errorf("localServerEnv() missing %s=%s in %q", key, value, env)
+		}
+	}
+}
+
 // Set empty, DISCOBOX_CONFIG_FILE means read no file, which is not the same as
 // unset, so an empty value is forwarded as it is.
 func TestLocalServerEnvForwardsEmptyConfigFile(t *testing.T) {

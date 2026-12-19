@@ -28,12 +28,13 @@ import (
 
 const appName = "discobox"
 
-// The OpenTelemetry specification's own variables. One names an exporter and
-// the other counts milliseconds, so neither binds to its field the way every
-// other setting does; Load reads them by hand.
+// The OpenTelemetry specification's own variables. Two name an exporter and
+// one counts milliseconds, so none binds to its field the way every other
+// setting does; Load reads them by hand.
 const (
 	otelExporterEnv       = "OTEL_METRICS_EXPORTER"
 	otelExportIntervalEnv = "OTEL_METRIC_EXPORT_INTERVAL"
+	otelTracesExporterEnv = "OTEL_TRACES_EXPORTER"
 )
 
 // Config holds all configuration for discobox-server.
@@ -227,7 +228,7 @@ type Config struct {
 	// Iroh groups the settings of the iroh transport (ADR 0052).
 	Iroh IrohSettings `yaml:"iroh" doc:"Settings for the iroh transport, which is how a server is reached from another network without a port, a certificate, or a name."`
 
-	// OpenTelemetry metrics settings.
+	// OpenTelemetry metrics and trace settings.
 	// OTelMetricsEnabled has no env tag because OTEL_METRICS_EXPORTER names an
 	// exporter rather than carrying a boolean, and that name is fixed by the
 	// OpenTelemetry environment specification rather than by us. Load applies
@@ -239,6 +240,9 @@ type Config struct {
 	// duration, and that spelling is not ours to change. The file spells it as
 	// a duration like every other interval here.
 	OTelMetricExportInterval time.Duration `yaml:"otelMetricExportInterval" default:"60s" doc:"How often metrics are exported. The OTEL_METRIC_EXPORT_INTERVAL environment variable sets this too, in milliseconds, as the OpenTelemetry specification defines it."`
+	// OTelTracesEnabled has no env tag for the reason OTelMetricsEnabled has
+	// none: OTEL_TRACES_EXPORTER names an exporter.
+	OTelTracesEnabled bool `yaml:"otelTracesEnabled" doc:"Export OpenTelemetry traces over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. An incoming W3C traceparent header continues its trace, and the standard OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG environment variables choose which traces are kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too."`
 
 	// Projects is what the server keeps on its projects, by handle: default
 	// or a project ID (ADR 26-10-17-271). No environment variable can spell
@@ -373,6 +377,10 @@ func Load() (*Config, error) {
 	if exporter, ok := os.LookupEnv(otelExporterEnv); ok && strings.TrimSpace(exporter) != "" {
 		cfg.OTelMetricsEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
 		fromEnv["otelMetricsEnabled"] = true
+	}
+	if exporter, ok := os.LookupEnv(otelTracesExporterEnv); ok && strings.TrimSpace(exporter) != "" {
+		cfg.OTelTracesEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
+		fromEnv["otelTracesEnabled"] = true
 	}
 	if raw, ok := os.LookupEnv(otelExportIntervalEnv); ok && strings.TrimSpace(raw) != "" {
 		milliseconds, err := strconv.Atoi(strings.TrimSpace(raw))

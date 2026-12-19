@@ -947,7 +947,6 @@ func localServerEnv(listen string) []string {
 		"DISCOBOX_ENCRYPTION_KEY",
 		"DISCOBOX_ENV_FILE",
 		"DISCOBOX_STATE_DIR",
-		"OTEL_METRICS_EXPORTER",
 		"PATH",
 		"PORT",
 		"XDG_CACHE_HOME",
@@ -984,6 +983,15 @@ func localServerEnv(listen string) []string {
 	// from, and their keys (ADR 26-11-02-902 §3).
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "DISCOBOX_ENCRYPTION_") && !strings.HasPrefix(kv, "DISCOBOX_ENCRYPTION_KEY=") {
+			env = append(env, kv)
+		}
+	}
+	// Every OpenTelemetry variable, for the same reason: the exporter
+	// switches alone would turn export on toward the SDK's default collector,
+	// with the default sampler and resource, rather than the ones this shell
+	// names.
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "OTEL_") {
 			env = append(env, kv)
 		}
 	}

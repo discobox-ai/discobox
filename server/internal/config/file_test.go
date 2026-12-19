@@ -188,28 +188,31 @@ devImageSync: false
 	}
 }
 
-// The OpenTelemetry variables keep their specified spellings — an exporter
-// name and a count of milliseconds — while the file spells both the way every
-// other setting here is spelled.
+// The OpenTelemetry variables keep their specified spellings — exporter names
+// and a count of milliseconds — while the file spells them the way every other
+// setting here is spelled.
 func TestOpenTelemetrySettingsKeepTheirSpecifiedSpelling(t *testing.T) {
 	clearConfigEnv(t)
-	writeConfigFile(t, "otelMetricsEnabled: true\notelMetricExportInterval: 30s\n")
+	writeConfigFile(t, "otelMetricsEnabled: true\notelMetricExportInterval: 30s\notelTracesEnabled: true\n")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 30*time.Second {
-		t.Fatalf("from the file: enabled=%v interval=%s", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval)
+	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 30*time.Second || !cfg.OTelTracesEnabled {
+		t.Fatalf("from the file: metrics=%v interval=%s traces=%v", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval, cfg.OTelTracesEnabled)
 	}
 
 	t.Setenv("OTEL_METRICS_EXPORTER", "otlp")
 	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "5000")
+	// The environment wins over the file: an exporter other than otlp turns
+	// export off.
+	t.Setenv("OTEL_TRACES_EXPORTER", "none")
 	cfg, err = Load()
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 5*time.Second {
-		t.Fatalf("from the environment: enabled=%v interval=%s", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval)
+	if !cfg.OTelMetricsEnabled || cfg.OTelMetricExportInterval != 5*time.Second || cfg.OTelTracesEnabled {
+		t.Fatalf("from the environment: metrics=%v interval=%s traces=%v", cfg.OTelMetricsEnabled, cfg.OTelMetricExportInterval, cfg.OTelTracesEnabled)
 	}
 }
 
