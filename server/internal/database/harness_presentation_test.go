@@ -2,9 +2,7 @@ package database_test
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
@@ -15,7 +13,7 @@ import (
 
 // A harness config stored before its presentation and providers were kept
 // gains the columns on migration and reads with none, until a snapshot
-// writes them. A sign-in its save-back still holds is not read.
+// writes them. Its save-back is still there for the move to read.
 func TestMigrateAddsHarnessPresentationToExistingConfigs(t *testing.T) {
 	ctx := context.Background()
 	db, err := database.New(database.Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
@@ -49,12 +47,8 @@ func TestMigrateAddsHarnessPresentationToExistingConfigs(t *testing.T) {
 	if err := write.First(&cfg, "id = ?", "hc-1").Error; err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if cfg.Presentation != (harness.Presentation{}) || cfg.SaveBack == nil || cfg.SaveBack.Providers[0].OAuth == nil || cfg.Providers != nil {
-		t.Fatalf("config = %+v %+v %+v", cfg.Presentation, cfg.SaveBack, cfg.Providers)
-	}
-	saved, err := json.Marshal(cfg.SaveBack)
-	if err != nil || strings.Contains(string(saved), "signIn") {
-		t.Fatalf("save-back = %s, %v", saved, err)
+	if cfg.Presentation != (harness.Presentation{}) || cfg.SavedSaveBack == nil || cfg.Credentials != nil || cfg.Providers != nil {
+		t.Fatalf("config = %+v %+v %+v", cfg.Presentation, cfg.SavedSaveBack, cfg.Providers)
 	}
 	cfg.Presentation = harness.Presentation{Description: "Acme's agent.", Vendor: "Acme"}
 	cfg.Providers = []harness.Provider{{ID: "a", EnvName: "A", Types: []string{"oauth"}, ManualRoutes: "Acme's own."}}

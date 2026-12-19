@@ -317,11 +317,14 @@ func mergeHarness(base, over *Image) *Image {
 	if len(over.RelaunchCommand) > 0 {
 		merged.RelaunchCommand = append([]string{}, over.RelaunchCommand...)
 	}
-	if over.SaveBack != nil {
-		merged.SaveBack = over.SaveBack
+	// A layer declaring credential documents declares them all: a file's
+	// schema goes with the list that names it.
+	if !over.Empty() {
+		merged.Declaration = over.Declaration
 	}
-	// A layer declaring providers declares them all, as save-back: the two
-	// lists must agree, and a merge of one would not agree with the other.
+	// A layer declaring providers declares them all: a provider's routes and
+	// sign-in go together, and a merge of two lists could pair one's with the
+	// other's.
 	if over.Providers != nil {
 		merged.Providers = over.Providers
 	}
@@ -425,4 +428,40 @@ func mergeUsage(base, over []modelusage.Route) []modelusage.Route {
 		}
 	}
 	return base
+}
+
+// DeclaredFilePaths are the paths of the harness files a bundle's labels
+// declare, in every layer they carry, read leniently: each layer is decoded
+// only as far as its files' paths, so a bundle built before a key was retired
+// (saveBack, say) still answers. It is for telling a bundle's files from a
+// person's on a config registered before the two were kept apart (ADR
+// 26-12-18-506 §3), never for running the bundle, which ResolveImageLabels
+// judges whole.
+func DeclaredFilePaths(labels map[string]string) ([]string, error) {
+	var paths []string
+	for key, raw := range labels {
+		if _, ok := layerName(key); !ok && key != ImageLabel {
+			continue
+		}
+		var layer struct {
+			Harness *struct {
+				Files []struct {
+					Path string `json:"path"`
+				} `json:"files"`
+			} `json:"harness"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &layer); err != nil {
+			return nil, fmt.Errorf("parse image layer %q: %w", key, err)
+		}
+		if layer.Harness == nil {
+			continue
+		}
+		for _, file := range layer.Harness.Files {
+			if !slices.Contains(paths, file.Path) {
+				paths = append(paths, file.Path)
+			}
+		}
+	}
+	slices.Sort(paths)
+	return paths, nil
 }

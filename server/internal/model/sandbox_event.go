@@ -102,9 +102,6 @@ type SandboxEventData struct {
 	// by secret, then host. A sandbox principal's stream leaves them out
 	// (§3).
 	Rejections []SandboxEventRejection `json:"rejections,omitempty"`
-	// HarnessChanges is the harness change the sandbox offers to save, from
-	// its posted agent status, present only while it is running (§1).
-	HarnessChanges *SandboxEventHarnessChanges `json:"harnessChanges,omitempty"`
 }
 
 // SandboxEventApproval names one pending approval request: the inbox holds
@@ -137,20 +134,6 @@ type SandboxEventRejection struct {
 	Host            string    `json:"host"`
 	FirstSeen       time.Time `json:"firstSeen"`
 	HarnessConfigID string    `json:"harnessConfigId,omitempty"`
-}
-
-// SandboxEventHarnessChanges is a harness change candidate the sandbox
-// offers. Whether it differs from the stored config is a read of the
-// sandbox's harness changes: only the sandbox holds its files.
-type SandboxEventHarnessChanges struct {
-	CandidateID string `json:"candidateId"`
-	State       string `json:"state" enum:"pending,saved-handoff-pending"`
-}
-
-// HarnessChangeOffered reports whether a posted harness config state is one
-// that offers a save.
-func HarnessChangeOffered(state string) bool {
-	return state == "pending" || state == "saved-handoff-pending"
 }
 
 type SandboxEventHarness struct {

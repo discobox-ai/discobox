@@ -4,7 +4,7 @@ import (
 	"maps"
 
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 )
 
 // Config is the flat, fully-merged shape sandbox-agent decodes. It is
@@ -60,13 +60,13 @@ type Config struct {
 // harness per sandbox, already selected — there is nothing left to resolve
 // at boot.
 type Harness struct {
-	SaveBack        *harnesscapture.Definition `json:"saveBack,omitempty"`
-	CaptureBaseline *harnesscapture.Baseline   `json:"captureBaseline,omitempty"`
-	ID              string                     `json:"id"`
-	Name            string                     `json:"name"`
-	Description     string                     `json:"description,omitempty"`
-	RunCommand      []string                   `json:"runCommand"`
-	RelaunchCommand []string                   `json:"relaunchCommand,omitempty"`
+	// Declaration is which of the box's files are credential documents.
+	harnesscred.Declaration
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description,omitempty"`
+	RunCommand      []string `json:"runCommand"`
+	RelaunchCommand []string `json:"relaunchCommand,omitempty"`
 }
 
 // Provenance is diagnostic only: the raw per-layer inputs Effective merged,
@@ -116,8 +116,7 @@ func Effective(doc Document, apiVersion string) (Config, Provenance) {
 	}
 
 	cfg.Harness = Harness{
-		SaveBack:        doc.Image.SaveBack,
-		CaptureBaseline: doc.Runtime.CaptureBaseline,
+		Declaration:     doc.Image.Declaration,
 		ID:              doc.Image.HarnessID,
 		Name:            doc.Image.HarnessName,
 		Description:     doc.Image.HarnessDescription,
@@ -128,16 +127,6 @@ func Effective(doc Document, apiVersion string) (Config, Provenance) {
 	cfg.Env = mergeEnv(doc.Image.Env, doc.Runtime.Env)
 	cfg.ProxyEnvs = cloneStrings(doc.Runtime.ProxyEnvs)
 	cfg.Files = mergeFiles(doc.Image.Files, doc.Runtime.Files, doc.Project)
-	if cfg.Harness.CaptureBaseline != nil {
-		baseline := *cfg.Harness.CaptureBaseline
-		baseline.ProjectFiles = nil
-		if doc.Project != nil {
-			for _, f := range doc.Project.FilesAdd {
-				baseline.ProjectFiles = append(baseline.ProjectFiles, f.Path)
-			}
-		}
-		cfg.Harness.CaptureBaseline = &baseline
-	}
 
 	if doc.Project != nil {
 		cfg.WorkingDirectorySubpath = doc.Project.WorkingDirectorySubpath

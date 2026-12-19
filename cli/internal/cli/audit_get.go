@@ -494,3 +494,45 @@ func auditJSONField(raw []byte) string {
 	}
 	return text
 }
+
+// indentedSize is an upper bound on the size of valid JSON re-indented two
+// spaces a level, found in one pass without writing it: the text itself less
+// the whitespace between its tokens, which indenting drops, plus, for each
+// line break indenting adds, the break and its indent, and the space after
+// each colon. A document already indented so counts as what it is, not twice.
+// Whitespace after the last token is counted as it is: indenting keeps it.
+// It stops counting once past limit: all a caller needs to know then is that
+// the layout would not fit.
+func indentedSize(content string, limit int) int {
+	size, depth, inString, escaped := len(content), 0, false, false
+	tokens := strings.TrimRight(content, " \t\n\r")
+	for i := 0; i < len(tokens) && size <= limit; i++ {
+		c := tokens[i]
+		switch {
+		case inString:
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+		case c == '"':
+			inString = true
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			size--
+		case c == '{' || c == '[':
+			depth++
+			size += 1 + 2*depth
+		case c == '}' || c == ']':
+			depth--
+			size += 1 + 2*depth
+		case c == ',':
+			size += 1 + 2*depth
+		case c == ':':
+			size++
+		}
+	}
+	return size
+}

@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -28,8 +27,8 @@ type Provider struct {
 	MultipleAccounts bool     `json:"multipleAccounts,omitempty"`
 	// Routes are where the credential may be sent; TypeRoutes overrides
 	// them for one delivered type.
-	Routes     []harnesscapture.Route            `json:"routes,omitempty"`
-	TypeRoutes map[string][]harnesscapture.Route `json:"typeRoutes,omitempty"`
+	Routes     []Route            `json:"routes,omitempty"`
+	TypeRoutes map[string][]Route `json:"typeRoutes,omitempty"`
 	// ManualRoutes says why the provider has no fixed destination.
 	ManualRoutes string  `json:"manualRoutes,omitempty"`
 	SignIn       *SignIn `json:"signIn,omitempty"`
@@ -79,49 +78,6 @@ func (i Image) ValidateProviders() error {
 			}
 		}
 	}
-	return i.providersAgreeWithSaveBack()
-}
-
-// providersAgreeWithSaveBack refuses a bundle whose two provider lists
-// disagree on an entry, until save-back's is removed: a server renews a
-// saved login with save-back's OAuth and a sign-in with the declaration's,
-// and a different encoding or endpoint for one grant can spend a rotating
-// refresh token. A bundle declaring only one of the lists has nothing to
-// agree with.
-func (i Image) providersAgreeWithSaveBack() error {
-	if i.SaveBack == nil || len(i.Providers) == 0 {
-		return nil
-	}
-	if len(i.SaveBack.Providers) != len(i.Providers) {
-		return errors.New("providers and saveBack.providers must declare the same providers")
-	}
-	for _, saved := range i.SaveBack.Providers {
-		p, ok := i.Provider(saved.ID)
-		if !ok {
-			return fmt.Errorf("saveBack provider %q is not in providers", saved.ID)
-		}
-		if saved.EnvName != p.EnvName || !slices.Equal(saved.Types, p.Types) || saved.MultipleAccounts != p.MultipleAccounts {
-			return fmt.Errorf("provider %q: providers and saveBack.providers disagree on its variable, types or accounts", p.ID)
-		}
-		if !sameRoutes(saved.Routes, p.Routes) || saved.ManualRoutes != p.ManualRoutes || len(saved.TypeRoutes) != len(p.TypeRoutes) {
-			return fmt.Errorf("provider %q: providers and saveBack.providers disagree on its routes", p.ID)
-		}
-		for kind, routes := range saved.TypeRoutes {
-			if !sameRoutes(routes, p.TypeRoutes[kind]) {
-				return fmt.Errorf("provider %q: providers and saveBack.providers disagree on its %s routes", p.ID, kind)
-			}
-		}
-		if saved.OAuth == nil {
-			continue
-		}
-		encoding := saved.OAuth.Encoding
-		if encoding == "" {
-			encoding = SignInEncodingJSON
-		}
-		if p.SignIn == nil || p.SignIn.ClientID != saved.OAuth.ClientID || p.SignIn.TokenURL != saved.OAuth.TokenURL || p.SignIn.Encoding != encoding {
-			return fmt.Errorf("provider %q: its signIn must name saveBack's OAuth clientId, tokenUrl and encoding", p.ID)
-		}
-	}
 	return nil
 }
 
@@ -138,7 +94,7 @@ func (i Image) Provider(id string) (Provider, bool) {
 // CredentialRoutes are where a credential of the provider delivered as kind
 // may be sent: its TypeRoutes for kind, else its Routes. A ManualRoutes
 // provider has none.
-func (p Provider) CredentialRoutes(kind string) []harnesscapture.Route {
+func (p Provider) CredentialRoutes(kind string) []Route {
 	if p.ManualRoutes != "" {
 		return nil
 	}
@@ -181,7 +137,7 @@ func (p Provider) validate() error {
 	if len(p.Routes) == 0 {
 		return errors.New("requires routes or manualRoutes")
 	}
-	policies := [][]harnesscapture.Route{p.Routes}
+	policies := [][]Route{p.Routes}
 	for kind, routes := range p.TypeRoutes {
 		if !slices.Contains(p.Types, kind) {
 			return fmt.Errorf("typeRoutes names type %q, which it does not declare", kind)
@@ -208,8 +164,8 @@ func (p Provider) validate() error {
 
 // sameRoutes reports whether two route lists say the same, in the same
 // order.
-func sameRoutes(a, b []harnesscapture.Route) bool {
-	return slices.EqualFunc(a, b, func(x, y harnesscapture.Route) bool {
+func sameRoutes(a, b []Route) bool {
+	return slices.EqualFunc(a, b, func(x, y Route) bool {
 		return secretroute.Format(secretroute.Route(x)) == secretroute.Format(secretroute.Route(y))
 	})
 }

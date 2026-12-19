@@ -1774,27 +1774,6 @@ Aliases: harnesses.
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
-## discobox admin harness changes
-
-~~~~text
-Preview portable settings and logins changed in a discobox
-~~~~
-
-```text
-discobox admin harness changes DISCOBOX [flags]
-```
-
-| Flag | Type | Default | Description |
-| --- | --- | --- | --- |
-| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
-| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
-| --help, -h | bool | false | help for changes Value when passed without an argument: true. |
-| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
-| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
-| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
-
 ## discobox admin harness create
 
 ~~~~text
@@ -1822,27 +1801,6 @@ discobox admin harness create [flags]
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
-## discobox admin harness discard
-
-~~~~text
-Discard a pending candidate without changing local files or shared defaults
-~~~~
-
-```text
-discobox admin harness discard DISCOBOX CANDIDATE [flags]
-```
-
-| Flag | Type | Default | Description |
-| --- | --- | --- | --- |
-| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
-| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
-| --help, -h | bool | false | help for discard Value when passed without an argument: true. |
-| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
-| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
-| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
-
 ## discobox admin harness edit
 
 ~~~~text
@@ -1850,10 +1808,9 @@ Open one of a harness config's files in $VISUAL/$EDITOR and save the result back
 
 PATH is the file's path as shown by "harnesses get" or the console's harnesses
 screen, which is what "discobox configure" opens. The file edited is the one a
-discobox is given at PATH. A file saved from a discobox's harness change is
-edited in place, and stays a saved file. A file from the harness's bundle is saved as
-your override of it, so the edit survives the bundle being updated; remove it
-with "harnesses update HARNESS --remove-file PATH".
+discobox is given at PATH. Every edit is saved as your file: a file from the
+harness's bundle becomes your override of it, so the edit survives the bundle
+being updated; remove it with "harnesses update HARNESS --remove-file PATH".
 ~~~~
 
 ```text
@@ -1900,8 +1857,8 @@ provider's own login, and give that login to every discobox on the harness.
 
 The login is stored as a secret of the project and bound to the harness config
 at the provider's variable. In a discobox it wins over any other login of the
-provider: one saved from a discobox, one made inside it, and a secret bound to
-the discobox or the project at that variable. A discobox that has the harness
+provider: one made inside it, and a secret bound to the discobox or the
+project at that variable. A discobox that has the harness
 attached gets it too, unless its own harness, or one attached before this
 one, binds a variable of the provider's alternatives or a numbered form of
 one: then that binding applies. A running discobox uses it from its next
@@ -1940,8 +1897,7 @@ discobox admin harness login HARNESS [PROVIDER] [flags]
 
 ~~~~text
 Sign out of a harness's provider: remove the login 'discobox admin harness login'
-stored, its binding, and the entries of the harness's saved credential files
-for its variable. Each discobox on the harness takes the login out of its CLI
+stored and its binding. Each discobox on the harness takes the login out of its CLI
 at its next harness launch.
 
 The binding the sign-in replaced, and any sign-in it signed out, are not
@@ -1988,29 +1944,6 @@ Aliases: list.
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
-## discobox admin harness reconsider
-
-~~~~text
-Create a new candidate against current defaults, retaining only selected local changes
-~~~~
-
-```text
-discobox admin harness reconsider DISCOBOX CANDIDATE [flags]
-```
-
-| Flag | Type | Default | Description |
-| --- | --- | --- | --- |
-| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
-| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
-| --help, -h | bool | false | help for reconsider Value when passed without an argument: true. |
-| --keep-file | stringArray | [] | Portable file path whose local change should be retained (repeatable) |
-| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
-| --replace-credential | stringArray | [] | Credential environment variable whose captured value should be retained (repeatable) |
-| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
-| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
-
 ## discobox admin harness refresh
 
 ~~~~text
@@ -2021,8 +1954,8 @@ Registration reads the bundle's labels once, so a harness pointing at a rebuilt
 tag keeps describing a bundle that no longer exists under it — and its discoboxes
 never report an available upgrade. Built-in harnesses refresh themselves on
 server start; harnesses registered from your own bundle need this. A harness
-registered before bundles needs one first: `update --bundle`. Saved settings
-and logins are kept.
+registered before bundles needs one first: `update --bundle`. Your files,
+environment variables and logins are kept.
 ~~~~
 
 ```text
@@ -2045,13 +1978,11 @@ Aliases: refresh-image.
 ## discobox admin harness reset
 
 ~~~~text
-Return the harness to its bundle's defaults: remove the settings files saved
-from discoboxes' harness changes, and the logins those saves created along with
-their bindings. Secrets you bound to the harness by hand are kept, and so are
-the files you added or overrode and the environment variables you set yourself,
-unless --include-overrides is given.
-New discoboxes on the harness start from the bundle's defaults, signed out; a
-login made in one of them can be saved again.
+Sign the harness out of every provider 'discobox admin harness login' signed it
+in to, removing those logins and their bindings. Secrets you bound to the
+harness with 'discobox admin secret bind' are kept. So are the files you added
+or overrode and the environment variables you set, unless --include-overrides
+is given: then they go too, and the harness is left with only its bundle's.
 ~~~~
 
 ```text
@@ -2091,27 +2022,6 @@ Aliases: delete, remove.
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
-| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
-| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
-| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
-
-## discobox admin harness save
-
-~~~~text
-Save a reviewed candidate as the harness defaults and shared credentials
-~~~~
-
-```text
-discobox admin harness save DISCOBOX CANDIDATE [flags]
-```
-
-| Flag | Type | Default | Description |
-| --- | --- | --- | --- |
-| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
-| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
-| --help, -h | bool | false | help for save Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -3453,11 +3363,11 @@ Create a project.
 
 A project is the ownership boundary every discobox, pool, provider instance,
 harness config, and secret lives inside. Every new project is seeded with the
-built-in harnesses, with nothing saved to them.
+built-in harnesses, with nothing set on them.
 
 --from seeds the rest of it from an existing project: its provider instances
 are duplicated, its pools are recreated against those copies as new hosts, and
-its harnesses come across with the files, secrets, and bindings saved to them. Pools imply providers, since a pool binds to a
+its harnesses come across with the files, secrets, and bindings set on them. Pools imply providers, since a pool binds to a
 provider instance in its own project.
 ~~~~
 
@@ -3695,10 +3605,6 @@ bundle changes. Use "manual" to opt out of automatic upgrades. A rebuild keeps
 volumes, sources and history, and discards changes to the container filesystem
 outside the volumes.
 
---harness-changes-explained=false shows the console's explanation of saving a
-discobox's harness changes again: it is otherwise shown once, the first time the
-console sees a discobox on the project with settings or a login to save.
-
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the project's
 egress level, which every discobox in the project converges onto, running
 ones included.
@@ -3736,7 +3642,6 @@ discobox admin project update PROJECT [flags]
 | --egress-allow | stringSlice | [] | Destinations the project adds to a restricted discobox's allow list (repeatable or comma-separated) |
 | --egress-deny-by-default | bool | false | Restrict the project's discoboxes to the allow lists of their levels; --egress-deny-by-default=false lifts this level's restriction Value when passed without an argument: true. |
 | --egress-passthrough | stringSlice | [] | Hosts whose HTTPS CONNECT the project passes through unread instead of intercepting (repeatable or comma-separated) |
-| --harness-changes-explained | bool | false | Whether this project has explained saving a discobox's harness changes; pass --harness-changes-explained=false to have the console explain it again Value when passed without an argument: true. |
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --name | string |  | Project display name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
@@ -5514,17 +5419,18 @@ Open the console on its harnesses screen.
 
 Move with up/down, then create a variant of the highlighted standalone harness (c),
 make the highlighted harness the project default (s),
-read its whole configuration (v), edit one of its files in your editor (f), or
-reset it to its bundle's defaults (r), which forgets the settings and logins
-saved to it from discoboxes.
+read its whole configuration (v), edit one of its files in your editor (f),
+sign in to one of its providers from here for every discobox on it (l), or
+reset it (r), which signs it out of every provider signed in to from here.
 
 A variant follows its parent's bundle updates with its own account. The create
-form asks for its name and slug; saved logins, bindings and personal files are
+form asks for its name and slug; sign-ins, bindings and personal files are
 not copied.
 
-Every harness can run without any setup here: sign in and change settings
-inside a discobox the way you would on your own machine, then save the change
-from the console, which makes it the default for every discobox on that harness.
+Every harness can run without any setup here. A login made inside a discobox
+stays in that discobox. To give one to every discobox on a harness, sign in
+here (l) or with "discobox admin harness login", or bind a secret with
+"discobox admin secret bind".
 
 It is the console's F3 screen: Esc leaves it for the prompt every
 discobox starts from, and Ctrl-C quits.
@@ -5583,10 +5489,9 @@ that sends Alt as Meta (an Escape before the key): on a Mac, set Terminal's
 "Use Option as Meta key", or iTerm2's Option key to "Esc+".
 
 F3 opens the harnesses — the same screen "discobox configure" opens — where a
-harness is made the project default, has its files edited, or is reset to its
-bundle's defaults. A discobox whose harness changed its settings or signed in
-shows a green band; saving that change shares it with every discobox on the
-harness.
+harness is made the project default, has its files edited, is signed in to a
+provider for every discobox on it, or is reset. A login made inside a discobox
+stays in that discobox.
 
 In a terminal that resumes programs (OSC 7577), the console tells it the
 command that opens it again, with the server, project and leader chosen for
@@ -5708,9 +5613,8 @@ A line is also printed when what the console would show a band for changes:
 approvals=N is how many requests the discobox filed wait on a person
 (credentials, host trust and the rest, with their kinds after the count when
 they are not all credential requests), rejected=N how many credentials an
-upstream refused are shown on it, and harness-changes that it offers a
-harness change to save. Each is left out when there is none. A script that
-remembers the request IDs, refusals and candidate it has seen (-o json) can
+upstream refused are shown on it. Each is left out when there is none. A
+script that remembers the request IDs and refusals it has seen (-o json) can
 tell a new one from one it was told about before.
 
 A discobox in which the kernel has killed a process for want of memory says

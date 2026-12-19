@@ -971,33 +971,25 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		if err != nil {
 			return CreateOptions{}, fmt.Errorf("resolve harness config %s for sandbox %s: %w", *sb.HarnessConfigID, sb.ID, err)
 		}
-		{
-			baseline, err := r.store.CaptureBaseline(ctx, sb.ProjectID, cfg.ID)
-			if err != nil {
-				return opts, err
-			}
-			if cfg.Revision != baseline.ConfigRevision {
-				return opts, store.ErrGenerationConflict
-			}
-			// Its harness's usage routes go to the pool proxy with its
-			// egress, so its first model response is counted (ADR
-			// 26-12-01-953 §3).
-			opts.UsageRoutes = cfg.ImageUsageRoutes
-			opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
-				SaveBack:         cfg.SaveBack,
-				CaptureBaseline:  &baseline,
-				ID:               cfg.ID,
-				Name:             cfg.Name,
-				RunCommand:       cfg.RunCommand,
-				RelaunchCommand:  cfg.RelaunchCommand,
-				Files:            cfg.Files,
-				ConfiguredFiles:  cfg.ConfiguredFiles,
-				FileOverrides:    cfg.FileOverrides,
-				Secrets:          cfg.Secrets,
-				Env:              cfg.EffectiveEnv(),
-				Volumes:          cfg.Volumes,
-				AdditionalGroups: cfg.AdditionalGroups,
-			}
+		// Its harness's usage routes go to the pool proxy with its egress,
+		// so its first model response is counted (ADR 26-12-01-953 §3).
+		opts.UsageRoutes = cfg.ImageUsageRoutes
+		// A config the move has not reached yet still delivers what
+		// save-back saved, beneath its Files, with the credential documents
+		// it saved them under (ADR 26-12-18-506 §3); a moved one has none.
+		opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
+			Credentials:      cfg.CredentialDeclaration(),
+			ID:               cfg.ID,
+			Name:             cfg.Name,
+			RunCommand:       cfg.RunCommand,
+			RelaunchCommand:  cfg.RelaunchCommand,
+			Files:            cfg.Files,
+			ConfiguredFiles:  cfg.SavedFiles,
+			FileOverrides:    cfg.FileOverrides,
+			Secrets:          cfg.Secrets,
+			Env:              cfg.EffectiveEnv(),
+			Volumes:          cfg.Volumes,
+			AdditionalGroups: cfg.AdditionalGroups,
 		}
 	}
 	opts.SpecFingerprint = sourceDataFingerprint(specFingerprint(sb), opts.SourceDataKey, opts.SourceCodeReferenceDataKeys)

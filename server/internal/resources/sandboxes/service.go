@@ -1858,11 +1858,16 @@ func (s *Service) latestRelease() services.ReleasePins {
 // which report a sandbox's available upgrade and must give the same answer this
 // service applies. The release's bundles are the ones last resolved, never
 // asked for afresh: a read is not held up by a registry.
+//
+// It reads the configs that hold a sign-in too, which a running box built
+// before save-back was removed is warned against (ADR 26-12-18-506 §6).
 func (s *Service) UpgradeBasis(ctx context.Context, projectID string) (services.SandboxUpgradeBasis, error) {
 	basis := services.SandboxUpgradeBasis{Release: s.latestRelease()}
 	fallback, err := s.fallbackHarnessConfig(ctx, projectID)
 	basis.Fallback = fallback
-	return basis, err
+	signedIn, signedInErr := s.store.SignedInHarnessConfigs(ctx, projectID)
+	basis.SignedIn = signedIn
+	return basis, errors.Join(err, signedInErr)
 }
 
 // CompleteSandboxSourcePush reports that a client finished delivering a

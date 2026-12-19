@@ -12,8 +12,8 @@ import (
 )
 
 // Built-ins track their bundle: a dev rebuild changes the tag, and seeding
-// clobbers it and re-snapshots the label without disturbing the saved overlay.
-func TestSeedBuiltInsClobbersBundleAndKeepsTheSavedOverlay(t *testing.T) {
+// clobbers it and re-snapshots the label without disturbing a person's files.
+func TestSeedBuiltInsClobbersBundleAndKeepsAPersonsFiles(t *testing.T) {
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -21,8 +21,8 @@ func TestSeedBuiltInsClobbersBundleAndKeepsTheSavedOverlay(t *testing.T) {
 	existing := &model.HarnessConfig{
 		ProjectID: "project-1", Slug: "codex", Name: "Codex", BuiltIn: true,
 		Bundle: "discobox-harness-codex:dev-old", BundleDigest: "sha256:old",
-		RunCommand:      []string{"old"},
-		ConfiguredFiles: []model.HarnessConfigFile{{Path: "auth.json", Content: "secret"}},
+		RunCommand:    []string{"old"},
+		FileOverrides: []model.HarnessConfigFile{{Path: "auth.json", Content: "secret"}},
 	}
 	if err := st.CreateHarnessConfig(ctx, existing); err != nil {
 		t.Fatalf("create config: %v", err)
@@ -48,9 +48,9 @@ func TestSeedBuiltInsClobbersBundleAndKeepsTheSavedOverlay(t *testing.T) {
 	if len(got.RunCommand) != 2 || got.RunCommand[1] != "--new" {
 		t.Fatalf("runCommand = %v, want re-snapshotted from the new label", got.RunCommand)
 	}
-	// Rebuilding must not drop what discoboxes saved to the harness.
-	if len(got.ConfiguredFiles) != 1 {
-		t.Fatalf("saved files = %v, want preserved", got.ConfiguredFiles)
+	// Rebuilding must not drop a person's files.
+	if len(got.FileOverrides) != 1 {
+		t.Fatalf("files = %v, want preserved", got.FileOverrides)
 	}
 }
 
@@ -248,10 +248,10 @@ func TestSeedBuiltInsSeedsShellLikeAnyOtherHarness(t *testing.T) {
 	}
 }
 
-// Reset removes exactly what saved harness changes created — their files and
-// the secrets they minted, with those secrets' bindings — and leaves the
-// bundle's baseline and a secret a person bound by hand (ADR 26-11-02-152 §3).
-func TestResetRemovesOnlyWhatSavesCreated(t *testing.T) {
+// Reset signs out the config's sign-ins and leaves every other secret bound
+// to it, one a box once saved there included, the bundle's baseline and a
+// person's files (ADR 26-12-18-506 §4).
+func TestResetSignsOutAndKeepsEverythingElse(t *testing.T) {
 	ctx := context.Background()
 	st := newTestStore(t)
 
@@ -259,68 +259,57 @@ func TestResetRemovesOnlyWhatSavesCreated(t *testing.T) {
 	if err := st.CreateSecret(ctx, saved); err != nil {
 		t.Fatalf("create saved secret: %v", err)
 	}
-	byHand := &model.Secret{ProjectID: "project-1", Name: "user-owned", Type: model.SecretTypeToken, Routes: []model.SecretRoute{{Hosts: []string{"user.example.com"}}}, EncryptedValue: []byte(`{"token":"t"}`)}
-	if err := st.CreateSecret(ctx, byHand); err != nil {
-		t.Fatalf("create hand-bound secret: %v", err)
-	}
 	config := &model.HarnessConfig{
 		ProjectID: "project-1", Slug: "codex", Name: "Codex", BuiltIn: true,
 		Bundle: "discobox-harness-codex:local", RunCommand: []string{"codex"},
-		Files:               []model.HarnessConfigFile{{Path: "baseline.json", Content: "{}"}},
-		ConfiguredFiles:     []model.HarnessConfigFile{{Path: ".codex/config.toml", Content: "model = \"saved\"\n"}},
-		ConfiguredSecretIDs: []string{saved.ID},
+		Files:         []model.HarnessConfigFile{{Path: "baseline.json", Content: "{}"}},
+		FileOverrides: []model.HarnessConfigFile{{Path: ".codex/config.toml", Content: "model = \"saved\"\n"}},
+		Providers:     []harness.Provider{{ID: "openai", EnvName: "CODEX_TOKEN", Types: []string{"token"}, Routes: []harness.Route{{Hosts: []string{"api.openai.com"}}}}},
 	}
 	if err := st.CreateHarnessConfig(ctx, config); err != nil {
 		t.Fatalf("create config: %v", err)
 	}
-	for env, secretID := range map[string]string{"OPENAI_API_KEY": saved.ID, "EXTRA_TOKEN": byHand.ID} {
-		if err := putHarnessBinding(ctx, st, harnessBinding{ProjectID: "project-1", HarnessConfigID: config.ID, EnvName: env, SecretID: secretID}); err != nil {
-			t.Fatalf("bind %s: %v", env, err)
-		}
+	if err := putHarnessBinding(ctx, st, harnessBinding{ProjectID: "project-1", HarnessConfigID: config.ID, EnvName: "OPENAI_API_KEY", SecretID: saved.ID}); err != nil {
+		t.Fatalf("bind: %v", err)
 	}
-
 	runtime := &stubSandboxRuntime{}
-	svc := &Service{store: st, inspector: &stubInspector{}, sandboxes: runtime}
+	svc := &Service{store: st, inspector: &stubInspector{}, sandboxes: runtime, servers: olderServers{}}
+	if _, err := svc.SignInHarnessConfig(asOperator(), "project-1", config.ID, keySignIn(config.Revision, "openai", "k")); err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+	signIn := signInOf(t, st, config, "openai")
+
 	got, err := svc.ResetHarnessConfig(ctx, "project-1", config.ID, false)
 	if err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if len(got.ConfiguredFiles) != 0 || len(got.ConfiguredSecretIDs) != 0 {
-		t.Fatalf("saved overlay not cleared: files=%v secrets=%v", got.ConfiguredFiles, got.ConfiguredSecretIDs)
-	}
 	if len(got.Files) != 1 || got.Files[0].Path != "baseline.json" || !slices.Equal(got.RunCommand, []string{"codex"}) {
 		t.Fatalf("baseline = files %v, run %v; want it preserved", got.Files, got.RunCommand)
 	}
-	if _, err := st.GetSecret(ctx, "project-1", saved.ID); err == nil {
-		t.Fatal("the secret a save created still exists, want it deleted")
+	if len(got.FileOverrides) != 1 {
+		t.Fatalf("files = %v, want the person's kept", got.FileOverrides)
 	}
-	if _, err := st.GetSecret(ctx, "project-1", byHand.ID); err != nil {
-		t.Fatalf("the hand-bound secret was removed: %v", err)
+	if _, err := st.GetSecret(ctx, "project-1", signIn.ID); err == nil {
+		t.Fatal("the sign-in still exists, want it signed out")
+	}
+	if _, err := st.GetSecret(ctx, "project-1", saved.ID); err != nil {
+		t.Fatalf("the saved secret was removed: %v", err)
 	}
 	bindings, err := st.ListTargetUseBindings(ctx, "project-1", model.SecretBindingTargetHarnessConfig, config.ID)
 	if err != nil {
 		t.Fatalf("list bindings: %v", err)
 	}
-	if len(bindings) != 1 || bindings[0].SecretID != byHand.ID {
-		t.Fatalf("bindings = %+v, want only the hand-bound one", bindings)
+	if len(bindings) != 1 || bindings[0].SecretID != saved.ID {
+		t.Fatalf("bindings = %+v, want only the saved secret's", bindings)
 	}
-	if !slices.Contains(runtime.marked, saved.ID) {
-		t.Fatalf("marked = %v, want the holders of the deleted secret marked", runtime.marked)
-	}
-
-	// A harness with nothing saved resets to what it already is.
-	again, err := svc.ResetHarnessConfig(ctx, "project-1", config.ID, false)
-	if err != nil {
-		t.Fatalf("reset again: %v", err)
-	}
-	if len(again.ConfiguredFiles) != 0 {
-		t.Fatalf("second reset left files %v", again.ConfiguredFiles)
+	if !slices.Contains(runtime.marked, signIn.ID) {
+		t.Fatalf("marked = %v, want the holders of the signed-out secret marked", runtime.marked)
 	}
 }
 
 // The refusal to delete a built-in points at reset only where reset would do
 // something: sending someone to a command that changes nothing is worse than
-// saying nothing.
+// saying nothing. A sign-in is signed out from its own command.
 func TestBuiltInDeleteHintOnlySuggestsWhatWouldWork(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -328,17 +317,17 @@ func TestBuiltInDeleteHintOnlySuggestsWhatWouldWork(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "saved changes, so it can be reset",
-			config: &model.HarnessConfig{Slug: "codex", ConfiguredFiles: []model.HarnessConfigFile{{Path: "a", Content: "b"}}},
-			want:   "; run `discobox admin harness reset codex` to return it to its bundle's defaults",
+			name:   "a person's files, so it can be reset",
+			config: &model.HarnessConfig{Slug: "codex", FileOverrides: []model.HarnessConfigFile{{Path: "a", Content: "b"}}},
+			want:   "; run `discobox admin harness reset --include-overrides codex` to return it to its bundle's defaults",
 		},
 		{
-			name:   "a saved credential alone",
-			config: &model.HarnessConfig{Slug: "codex", ConfiguredSecretIDs: []string{"sec_1"}},
-			want:   "; run `discobox admin harness reset codex` to return it to its bundle's defaults",
+			name:   "a person's environment alone",
+			config: &model.HarnessConfig{Slug: "codex", EnvOverrides: map[string]string{"A": "b"}},
+			want:   "; run `discobox admin harness reset --include-overrides codex` to return it to its bundle's defaults",
 		},
 		{
-			name:   "nothing saved, so it is already at its defaults",
+			name:   "nothing of a person's, so it is already at its defaults",
 			config: &model.HarnessConfig{Slug: "shell"},
 			want:   "",
 		},

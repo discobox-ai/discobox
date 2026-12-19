@@ -103,7 +103,7 @@ func toTUIHarness(cfg apimodel.HarnessConfig, defaultID string, signedIn []strin
 		})
 	}
 	// Each path once, as a discobox is given it: a person's files lead, then
-	// the saved ones, then the bundle's.
+	// the bundle's.
 	for _, file := range harnessEffectiveFiles(&cfg) {
 		harness.Files = append(harness.Files, tui.HarnessFile{
 			Path:       file.Path,

@@ -16,14 +16,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
@@ -80,11 +79,12 @@ type ServiceConfig struct {
 	// merged from the image and project layers by pool-agent's Effective() call.
 	// A zero-value Harness (empty ID) means the sandbox has no harness at all,
 	// which resolves to the shell fallback.
-	Harness               config.Harness
-	WorkingRoot           string
-	RuntimeDir            string
-	CaptureStateDir       string
-	CaptureRecoveryDir    string
+	Harness     config.Harness
+	WorkingRoot string
+	RuntimeDir  string
+	// SentinelHistoryPath is where the agent keeps the sentinels the box was
+	// delivered (SentinelHistory); empty keeps them in memory only.
+	SentinelHistoryPath   string
 	ManagedSkillsStateDir string
 	ManagedSkillsOwner    string
 	// SecretEnv returns the sandbox's current secret-bound
@@ -92,8 +92,8 @@ type ServiceConfig struct {
 	// for rendering harness files. Execution environments are owned by Execs.
 	SecretEnv func() map[string]string
 	// SecretMetadata returns the per-variable secret metadata beside the
-	// secrets file (ADR 26-12-03-730), which the capture manager publishes to
-	// the harness's launcher with the sentinels. Nil is none.
+	// secrets file (ADR 26-12-03-730), which the file installer publishes to
+	// the harness's launchers with the sentinels. Nil is none.
 	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
 	ExecDefaults   config.ExecDefaults
 	Units          execs.UnitManager
@@ -128,7 +128,6 @@ type ServiceConfig struct {
 // Service is the harness-terminal layer over execs.Manager.
 
 type Service struct {
-	capture        *captureManager
 	execs          *execs.Manager
 	harness        config.Harness
 	defaultUser    *execs.User
@@ -224,37 +223,17 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		installing:            map[string]struct{}{},
 		launches:              map[string]*terminalLaunch{},
 	}
-	if cfg.Harness.SaveBack == nil {
-		for _, dir := range []string{cfg.CaptureStateDir, cfg.CaptureRecoveryDir} {
-			if dir == "" {
-				continue
-			}
-			if err := invalidateCaptureState(dir); err != nil {
-				return nil, err
-			}
-			if err := os.Remove(filepath.Join(dir, "checkpoint.json")); err != nil && !os.IsNotExist(err) {
-				return nil, err
-			}
-		}
-	}
-	if cfg.Harness.SaveBack != nil {
-		s.capture, err = newCaptureManager(s, cfg)
-		if err != nil {
-			return nil, err
-		}
-	}
 	if s.installer == nil {
 		s.installer = CompositeInstaller{Installers: []Installer{
 			FileInstaller{
 				// The run user as the exec layer resolved it, not the manifest
 				// fields it was resolved from: a sandbox whose manifest names
 				// nobody still runs as somebody, and the files belong to them.
-				Capture:       s.capture,
 				User:          defaultUser,
 				HomeDirectory: cfg.ExecDefaults.HomeDirectory,
-				Definition:    cfg.Harness.SaveBack,
 				Secrets:       cfg.SecretEnv,
 				Metadata:      cfg.SecretMetadata,
+				History:       LoadSentinelHistory(cfg.SentinelHistoryPath),
 			},
 		}}
 	}
@@ -1126,48 +1105,60 @@ func (i CompositeInstaller) RestoreSecretFiles(ctx context.Context, harness conf
 
 // FileInstaller writes a harness's configured files into its home directory.
 type FileInstaller struct {
-	Capture *captureManager
 	// User is the run user, already resolved through every layer the exec
 	// path uses. Nil means the manifest named nobody and the harness inherits
 	// this process's identity, which is still an identity with a home.
 	User *execs.User
 	// HomeDirectory is the manifest's explicit home, when it carries one.
 	HomeDirectory string
-	// Definition declares the credential files and their exact binding schema.
-	Definition *harnesscapture.Definition
 	// Secrets is the fresh sentinel map, including file-only credentials.
 	Secrets func() map[string]string
 	// Metadata is the fresh secret metadata: which variables are sign-ins
 	// and which they displace.
 	Metadata func() map[string]sandboxconfig.SecretMetadata
+	// History is every sentinel the box was delivered. Nil keeps none, so
+	// only the current sentinels count as delivered.
+	History *SentinelHistory
 }
 
-func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harness, _ string, env map[string]string) error {
-	if len(harness.Files) == 0 && i.Capture == nil {
-		return i.publishSignIns(harness, env)
+// EnsureInstalled writes the harness's files into the run user's home, each
+// credential document as InstallableCredential leaves it, and publishes the
+// launchers' sentinel context. It holds the credential lock throughout, so a
+// launcher's credential writer never interleaves with it.
+func (i FileInstaller) EnsureInstalled(_ context.Context, harness config.Harness, _ string, env map[string]string) error {
+	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
+	if err != nil {
+		if len(harness.Files) == 0 && !i.publishes() {
+			return nil
+		}
+		return fmt.Errorf("harness %q has files to install but %w", harness.ID, err)
 	}
-	release, err := i.Capture.guard(ctx)
+	home = filepath.Clean(home)
+	release, err := lockCredentials(home, i.User)
 	if err != nil {
 		return err
 	}
 	defer release()
-	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
-	if err != nil {
-		return fmt.Errorf("harness %q has files to install but %w", harness.ID, err)
+	if err := i.publish(home); err != nil {
+		return err
 	}
-	home = filepath.Clean(home)
-	for _, file := range i.Capture.files(harness.Files) {
-		if i.Capture.protect(file.Path, true) {
-			continue
-		}
+	for _, file := range harness.Files {
 		path, err := homeRelativePath(home, file.Path)
 		if err != nil {
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
 		content := file.Content
-		if i.Definition != nil && slices.Contains(i.Definition.CredentialFiles, file.Path) {
+		if harness.Credential(file.Path) {
+			// A login made in the box is the box's own, at a revive too
+			// (ADR 26-12-18-506 §8).
+			if owned, err := i.boxOwnsFile(harness.Declaration, path, file); err != nil || owned {
+				if err != nil {
+					return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
+				}
+				continue
+			}
 			var install bool
-			content, install, err = i.credential(path, file)
+			content, install, err = i.credential(harness.Declaration, path, file)
 			if err != nil {
 				return fmt.Errorf("resolve harness credential file %q: %w", file.Path, err)
 			}
@@ -1179,37 +1170,56 @@ func (i FileInstaller) EnsureInstalled(ctx context.Context, harness config.Harne
 			return fmt.Errorf("harness %q file %q: %w", harness.ID, file.Path, err)
 		}
 	}
-	if i.Capture != nil {
-		i.Capture.state.Installed = true
-		return i.Capture.persist()
-	}
-	return i.publishSignIns(harness, env)
+	return nil
 }
 
-// publishSignIns writes the launcher's context for a harness that captures
-// nothing: its launcher still reads which variables are sign-ins (ADR
-// 26-12-15-359 §3), and capture publishes it only as it observes. It writes
-// while a sign-in applies, and while a context is there, so a sign-out
-// reaches the launcher, which then removes what it wrote.
-func (i FileInstaller) publishSignIns(harness config.Harness, env map[string]string) error {
-	metadata := i.metadata()
-	signedIn := sandboxconfig.HasSignIn(metadata)
-	home, err := resolveHomeDir(i.HomeDirectory, i.User, env)
-	if err != nil {
-		if !signedIn {
-			return nil
-		}
-		return fmt.Errorf("harness %q has a sign-in to publish but %w", harness.ID, err)
+// boxOwnsFile reports whether the credential document at path holds a login
+// made in the box (boxOwns). A file not there holds none.
+func (i FileInstaller) boxOwnsFile(declaration harnesscred.Declaration, path string, file config.HarnessFile) (bool, error) {
+	onDisk, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	home = filepath.Clean(home)
-	if !signedIn {
+	if err != nil {
+		return false, err
+	}
+	sentinels := i.sentinels()
+	_, entries, err := deliveredEntries(declaration, file, sentinels, i.metadata())
+	if err != nil {
+		return false, err
+	}
+	return i.boxOwns(declaration, file.Path, entries, onDisk, sentinels), nil
+}
+
+// publishes reports whether there is a context for the launchers to read:
+// a sentinel delivered, or a sign-in.
+func (i FileInstaller) publishes() bool {
+	return len(i.sentinels()) > 0 || sandboxconfig.HasSignIn(i.metadata())
+}
+
+// publish records the sentinels the box is delivered now in the history and
+// writes the launchers' context from it, for every harness: a launcher reads
+// it for the sentinels it writes and for which variables are sign-ins (ADR
+// 26-12-18-506 §5). It writes while there is something to say, and while a
+// context is there, so a sign-out reaches the launcher, which then removes
+// what it wrote.
+func (i FileInstaller) publish(home string) error {
+	sentinels := i.sentinels()
+	var known map[string][]string
+	if i.History != nil {
+		var err error
+		if known, err = i.History.Record(sentinels); err != nil {
+			return fmt.Errorf("record the delivered sentinels: %w", err)
+		}
+	}
+	if !i.publishes() {
 		// With no context there is no sign-out to deliver. Any other
 		// failure to look is the write's to report.
 		if _, err := os.Lstat(filepath.Join(home, sentinelContextPath)); errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 	}
-	return publishSentinelContext(home, i.User, i.sentinels(), nil, metadata)
+	return publishSentinelContext(home, i.User, sentinels, known, i.metadata())
 }
 
 // credential is what to install of a credential document at path, and
@@ -1220,9 +1230,9 @@ func (i FileInstaller) publishSignIns(harness config.Harness, env map[string]str
 // into the file already there, keeping its other fields: the launcher's entry
 // for the sign-in is one of them, whether or not the document has an entry
 // for that provider.
-func (i FileInstaller) credential(path string, file config.HarnessFile) (string, bool, error) {
+func (i FileInstaller) credential(declaration harnesscred.Declaration, path string, file config.HarnessFile) (string, bool, error) {
 	metadata := i.metadata()
-	content, partial, err := i.Definition.InstallableCredential(harnesscapture.File{Path: file.Path, Content: file.Content}, i.sentinels(),
+	content, partial, err := declaration.InstallableCredential(harnesscred.File{Path: file.Path, Content: file.Content}, i.sentinels(),
 		func(env string) bool { return sandboxconfig.Withheld(metadata, env) })
 	if err != nil || (!partial && !sandboxconfig.HasSignIn(metadata)) {
 		return content, err == nil, err
@@ -1237,7 +1247,7 @@ func (i FileInstaller) credential(path string, file config.HarnessFile) (string,
 	if err != nil {
 		return "", false, err
 	}
-	content, err = harnesscapture.MergeCredential(string(existing), content)
+	content, err = harnesscred.MergeCredential(string(existing), content)
 	return content, err == nil, err
 }
 
@@ -1249,9 +1259,6 @@ func (i FileInstaller) metadata() map[string]sandboxconfig.SecretMetadata {
 }
 
 func (i FileInstaller) sentinels() map[string]string {
-	if i.Capture != nil {
-		return i.Capture.sentinels()
-	}
 	if i.Secrets != nil {
 		return i.Secrets()
 	}

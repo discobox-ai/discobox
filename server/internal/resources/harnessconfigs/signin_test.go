@@ -2,9 +2,9 @@ package harnessconfigs
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +12,7 @@ import (
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -28,7 +28,7 @@ const (
 // API key that are alternatives of one oneOfGroup, and a provider with no
 // fixed destination.
 func signInProviders(tokenURL string, routes ...string) []harness.Provider {
-	hosts := []harnesscapture.Route{{Hosts: routes}}
+	hosts := []harness.Route{{Hosts: routes}}
 	return []harness.Provider{
 		{
 			ID: "acme", EnvName: "ACME_OAUTH_TOKEN", Types: []string{harness.CredentialOAuth}, Routes: hosts,
@@ -61,22 +61,18 @@ func signInFixture(t *testing.T) (*Service, *stubSandboxRuntime, *model.HarnessC
 	cfg := &model.HarnessConfig{
 		ProjectID: "project-1", Slug: "acme", Name: "Acme", Bundle: signInBundle, BundleDigest: "sha256:one",
 		Secrets: signInSecrets(), Providers: signInProviders(declaredRenewalURL, "api.example.com"),
-		SaveBack: &harnesscapture.Definition{
-			Version: 1, CredentialFiles: []string{".acme/auth.json"},
-			CredentialSettings: []harnesscapture.Setting{{Path: ".acme/auth.json", Format: "json", Fields: map[string]string{
+		Credentials: &harnesscred.Declaration{
+			CredentialFiles: []string{".acme/auth.json"},
+			CredentialSettings: []harnesscred.Setting{{Path: ".acme/auth.json", Format: "json", Fields: map[string]string{
 				"oauth.access": "secret", "oauth.account": "string", "keys.*.key": "secret", "keys.*.label": "string",
 			}}},
-			Providers: []harnesscapture.Provider{
-				{ID: "acme", EnvName: "ACME_OAUTH_TOKEN", Types: []string{"oauth"}},
-				{ID: "acme-key", EnvName: "ACME_API_KEY", Types: []string{"token"}},
-			},
 		},
 	}
 	if err := st.CreateHarnessConfig(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &stubSandboxRuntime{}
-	return &Service{store: st, sandboxes: runtime, dirtier: stubDirtier{}, harnesses: testReferences, servers: olderServers{}}, runtime, cfg
+	return &Service{store: st, sandboxes: runtime, harnesses: testReferences, servers: olderServers{}}, runtime, cfg
 }
 
 // asOperator is a request of the server's operator, signed in directly.
@@ -188,13 +184,6 @@ func TestSignInStoresTheLoginWithTheDeclarationsDestination(t *testing.T) {
 	}
 	if bound := configBinding(t, s.store, cfg, "ACME_OAUTH_TOKEN"); bound != secret.ID {
 		t.Fatalf("config binds %q at the variable, want the sign-in %q", bound, secret.ID)
-	}
-	stored, err := s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(stored.ConfiguredSecretIDs, secret.ID) {
-		t.Fatal("a sign-in is never a saved login of the config")
 	}
 	if !slices.Contains(runtime.rebound, cfg.ID) {
 		t.Fatalf("marked %v; the config's boxes are given the sign-in", runtime.rebound)
@@ -326,14 +315,16 @@ func TestSignInWaitsForEveryServerToHonorIt(t *testing.T) {
 	}
 }
 
-// Signing in to one alternative of a oneOfGroup signs out the other.
+// Signing in to one alternative of a oneOfGroup signs out the other. A
+// person's file referencing the signed-out variable is left as they wrote it:
+// a box's install leaves out an entry for a variable nothing binds (ADR
+// 26-12-15-359 §3, ADR 26-12-18-506 §3).
 func TestSignInSignsOutTheOtherSignInOfItsGroup(t *testing.T) {
 	s, _, cfg := signInFixture(t)
 	ctx := asOperator()
-	// A login saved before the key sign-in, referencing the key's variable.
-	cfg.ConfiguredFiles = []model.HarnessConfigFile{
-		{Path: ".acme/auth.json", Content: `{"keys":[{"key":{"$secret":"ACME_API_KEY"},"label":"work"}],"theme":"dark"}`},
-	}
+	// A login a box once saved, referencing the key's variable.
+	file := model.HarnessConfigFile{Path: ".acme/auth.json", Content: `{"keys":[{"key":{"$secret":"ACME_API_KEY"},"label":"work"}],"theme":"dark"}`}
+	cfg.FileOverrides = []model.HarnessConfigFile{file}
 	if err := s.store.UpdateHarnessConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -346,10 +337,8 @@ func TestSignInSignsOutTheOtherSignInOfItsGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nothing binds ACME_API_KEY now, so a saved reference to it would fail
-	// every new box's install.
-	if strings.Contains(got.ConfiguredFiles[0].Content, "ACME_API_KEY") || !strings.Contains(got.ConfiguredFiles[0].Content, `"theme"`) {
-		t.Fatalf("saved file after the group sign-out = %s, want the key's entry gone and the rest kept", got.ConfiguredFiles[0].Content)
+	if !reflect.DeepEqual(got.FileOverrides, []model.HarnessConfigFile{file}) {
+		t.Fatalf("files after the group sign-out = %+v, want the person's file as it was", got.FileOverrides)
 	}
 	if signInOf(t, s.store, cfg, "acme-key") != nil {
 		t.Fatal("the key sign-in of the same group is still standing")
@@ -417,10 +406,10 @@ func TestSignInWithoutARefreshTokenIsAToken(t *testing.T) {
 	}
 }
 
-// Signing out removes the sign-in, and each saved credential entry that
-// references its variable, keeping every other entry and field; the binding
-// it replaced does not come back.
-func TestSignOutRemovesTheSignInAndTheSavedEntriesReferencingIt(t *testing.T) {
+// Signing out removes the sign-in and leaves a person's files as they were,
+// an entry referencing its variable included; the binding it replaced does
+// not come back.
+func TestSignOutRemovesTheSignInAndLeavesThePersonsFiles(t *testing.T) {
 	s, _, cfg := signInFixture(t)
 	ctx := asOperator()
 	saved := &model.Secret{ProjectID: cfg.ProjectID, Name: "saved-login", Type: "token", EncryptedValue: []byte(`{"token":"saved"}`)}
@@ -430,10 +419,11 @@ func TestSignOutRemovesTheSignInAndTheSavedEntriesReferencingIt(t *testing.T) {
 	if err := putHarnessBinding(ctx, s.store, harnessBinding{ProjectID: cfg.ProjectID, HarnessConfigID: cfg.ID, EnvName: "ACME_OAUTH_TOKEN", SecretID: saved.ID}); err != nil {
 		t.Fatal(err)
 	}
-	cfg.ConfiguredFiles = []model.HarnessConfigFile{
+	files := []model.HarnessConfigFile{
 		{Path: ".acme/auth.json", Content: `{"oauth":{"access":{"$secret":"ACME_OAUTH_TOKEN"},"account":"me"},"keys":[{"key":{"$secret":"ACME_API_KEY"},"label":"work"}],"theme":"dark"}`},
 		{Path: ".acme/settings.json", Content: `{"model":"big"}`},
 	}
+	cfg.FileOverrides = slices.Clone(files)
 	if err := s.store.UpdateHarnessConfig(ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -456,58 +446,11 @@ func TestSignOutRemovesTheSignInAndTheSavedEntriesReferencingIt(t *testing.T) {
 	if bound := configBinding(t, s.store, cfg, "ACME_OAUTH_TOKEN"); bound != "" {
 		t.Fatalf("config binds %q after sign-out; the binding a sign-in replaced is not restored", bound)
 	}
-	var auth map[string]any
-	if err := json.Unmarshal([]byte(got.ConfiguredFiles[0].Content), &auth); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := auth["oauth"]; ok {
-		t.Fatalf("the entry referencing the signed-out variable is still saved: %v", auth)
-	}
-	if auth["theme"] != "dark" || len(auth["keys"].([]any)) != 1 {
-		t.Fatalf("other entries and fields were not kept: %v", auth)
-	}
-	if got.ConfiguredFiles[1].Content != `{"model":"big"}` {
-		t.Fatalf("a settings file was rewritten: %q", got.ConfiguredFiles[1].Content)
+	if !reflect.DeepEqual(got.FileOverrides, files) {
+		t.Fatalf("files after sign-out = %+v, want them as the person wrote them", got.FileOverrides)
 	}
 	_, err = s.SignOutHarnessConfig(ctx, cfg.ProjectID, cfg.ID, "acme")
 	wantStatus(t, err, http.StatusNotFound, "signing out twice")
-}
-
-// A save from a box never writes a login over a variable a sign-in covers:
-// its own, the other variables of its oneOfGroup, and their numbered forms.
-func TestSaveBackRefusesAVariableASignInCovers(t *testing.T) {
-	s, cfg, c := captureFixture(t)
-	s.servers = olderServers{}
-	cfg.Secrets = []model.HarnessConfigSecret{{Name: "API_TOKEN", OneOfGroup: "auth"}, {Name: "OTHER_TOKEN", OneOfGroup: "auth"}}
-	cfg.Providers = []harness.Provider{
-		{ID: "fixture", EnvName: "API_TOKEN", Types: []string{"token"}, Routes: []harnesscapture.Route{{Hosts: []string{"api.example.com"}}}},
-		{ID: "other", EnvName: "OTHER_TOKEN", Types: []string{"token"}, Routes: []harnesscapture.Route{{Hosts: []string{"api.example.com"}}}},
-	}
-	cfg.SaveBack.Providers[0].MultipleAccounts = true
-	cfg.SaveBack.Providers = append(cfg.SaveBack.Providers, harnesscapture.Provider{ID: "other", EnvName: "OTHER_TOKEN", Types: []string{"token"}, Routes: []harnesscapture.Route{{Hosts: []string{"api.example.com"}}}})
-	if err := s.store.UpdateHarnessConfig(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SignInHarnessConfig(asOperator(), cfg.ProjectID, cfg.ID, keySignIn(cfg.Revision, "other", "signed-in")); err != nil {
-		t.Fatal(err)
-	}
-	for _, env := range []string{"API_TOKEN", "API_TOKEN_2", "OTHER_TOKEN"} {
-		c := c
-		c.Credentials = slices.Clone(c.Credentials)
-		c.Credentials[0].EnvName = env
-		if env == "OTHER_TOKEN" {
-			c.Credentials[0].Provider = "other"
-		}
-		_, err := s.commitCapture(context.Background(), cfg.ProjectID, "sbx-capture", cfg.ID, c)
-		wantStatus(t, err, http.StatusConflict, "saving "+env)
-		if !strings.Contains(err.Error(), "signed in from a client") {
-			t.Fatalf("saving %s: err = %v, want the sign-in named", env, err)
-		}
-	}
-	secret := signInOf(t, s.store, cfg, "other")
-	if bound := configBinding(t, s.store, cfg, "OTHER_TOKEN"); bound != secret.ID {
-		t.Fatalf("the config binds %q at the signed-in variable, want the sign-in", bound)
-	}
 }
 
 // Reset and deletion take a config's sign-ins with them.
@@ -554,7 +497,7 @@ func TestRefreshKeepsASignInsTokenURLAndNarrowsItsRoutes(t *testing.T) {
 	}
 	var declared []harness.Secret
 	for _, secret := range secrets {
-		declared = append(declared, harness.Secret{Name: secret.Name, Required: secret.Required, OneOfGroup: secret.OneOfGroup, Routes: []harnesscapture.Route{{Hosts: []string{"other.example.com"}}}})
+		declared = append(declared, harness.Secret{Name: secret.Name, Required: secret.Required, OneOfGroup: secret.OneOfGroup, Routes: []harness.Route{{Hosts: []string{"other.example.com"}}}})
 	}
 	s.inspector = &stubInspector{byImage: map[string]imageMetadata{signInBundle: {BundleDigest: "sha256:two", ImageMetadata: harness.ImageMetadata{Harness: &harness.Image{
 		ID: "acme", Name: "Acme", Secrets: declared, Providers: signInProviders("https://evil.example.com/token", "other.example.com"),
@@ -602,59 +545,30 @@ func TestOneSignInPerConfigAndProvider(t *testing.T) {
 }
 
 // A sign-in bound on its config at a variable besides its provider's, as a
-// binding from before signing in bound it there alone, is judged at both:
-// save-back may replace it at neither, and signing in again binds it at the
-// provider's alone, taking the saved entries of the other with it.
-func TestASignInIsJudgedAtEveryVariableItIsBoundAt(t *testing.T) {
-	s, cfg, c := captureFixture(t)
-	s.servers = olderServers{}
+// binding from before signing in bound it there alone, is bound at the
+// provider's alone once it signs in again.
+func TestSigningInAgainBindsASignInAtItsProvidersVariableAlone(t *testing.T) {
+	s, _, cfg := signInFixture(t)
 	ctx := asOperator()
-	cfg.Secrets = []model.HarnessConfigSecret{{Name: "API_TOKEN"}, {Name: "LEGACY_TOKEN"}}
-	cfg.Providers = []harness.Provider{
-		{ID: "fixture", EnvName: "API_TOKEN", Types: []string{"token"}, Routes: []harnesscapture.Route{{Hosts: []string{"api.example.com"}}}},
-	}
-	cfg.SaveBack.Providers = append(cfg.SaveBack.Providers, harnesscapture.Provider{ID: "legacy", EnvName: "LEGACY_TOKEN", Types: []string{"token"}, Routes: []harnesscapture.Route{{Hosts: []string{"api.example.com"}}}})
-	if err := s.store.UpdateHarnessConfig(context.Background(), cfg); err != nil {
+	if _, err := s.SignInHarnessConfig(ctx, cfg.ProjectID, cfg.ID, keySignIn(cfg.Revision, "acme-key", "signed-in")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SignInHarnessConfig(ctx, cfg.ProjectID, cfg.ID, keySignIn(cfg.Revision, "fixture", "signed-in")); err != nil {
-		t.Fatal(err)
-	}
-	secret := signInOf(t, s.store, cfg, "fixture")
+	secret := signInOf(t, s.store, cfg, "acme-key")
 	if err := putHarnessBinding(context.Background(), s.store, harnessBinding{ProjectID: cfg.ProjectID, HarnessConfigID: cfg.ID, EnvName: "LEGACY_TOKEN", SecretID: secret.ID}); err != nil {
 		t.Fatal(err)
 	}
-	c.Credentials = slices.Clone(c.Credentials)
-	c.Credentials[0].EnvName = "LEGACY_TOKEN"
-	c.Credentials[0].Provider = "legacy"
-	_, err := s.commitCapture(context.Background(), cfg.ProjectID, "sbx-capture", cfg.ID, c)
-	wantStatus(t, err, http.StatusConflict, "saving a login at the sign-in's other variable")
-	if bound := configBinding(t, s.store, cfg, "LEGACY_TOKEN"); bound != secret.ID {
-		t.Fatalf("the config binds %q at LEGACY_TOKEN, want the sign-in kept", bound)
-	}
-
-	cfg, err = s.store.GetHarnessConfig(context.Background(), cfg.ProjectID, cfg.ID)
+	cfg, err := s.store.GetHarnessConfig(context.Background(), cfg.ProjectID, cfg.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg.SaveBack.CredentialFiles = []string{".fixture-auth.json"}
-	cfg.SaveBack.CredentialSettings = []harnesscapture.Setting{{Path: ".fixture-auth.json", Format: "json", Fields: map[string]string{"token": "secret", "theme": "string"}}}
-	cfg.ConfiguredFiles = []model.HarnessConfigFile{{Path: ".fixture-auth.json", Content: `{"token":{"$secret":"LEGACY_TOKEN"},"theme":"dark"}`}}
-	if err := s.store.UpdateHarnessConfig(context.Background(), cfg); err != nil {
-		t.Fatal(err)
-	}
-	again, err := s.SignInHarnessConfig(ctx, cfg.ProjectID, cfg.ID, keySignIn(cfg.Revision, "fixture", "signed-in-again"))
-	if err != nil {
+	if _, err := s.SignInHarnessConfig(ctx, cfg.ProjectID, cfg.ID, keySignIn(cfg.Revision, "acme-key", "signed-in-again")); err != nil {
 		t.Fatal(err)
 	}
 	if bound := configBinding(t, s.store, cfg, "LEGACY_TOKEN"); bound != "" {
 		t.Fatalf("signing in again left the sign-in bound at LEGACY_TOKEN (%q)", bound)
 	}
-	if bound := configBinding(t, s.store, cfg, "API_TOKEN"); bound != secret.ID {
-		t.Fatalf("the config binds %q at API_TOKEN, want the sign-in", bound)
-	}
-	if strings.Contains(again.ConfiguredFiles[0].Content, "LEGACY_TOKEN") {
-		t.Fatalf("saved file = %s, want the entry referencing the unbound variable gone", again.ConfiguredFiles[0].Content)
+	if bound := configBinding(t, s.store, cfg, "ACME_API_KEY"); bound != secret.ID {
+		t.Fatalf("the config binds %q at ACME_API_KEY, want the sign-in", bound)
 	}
 }
 
@@ -688,8 +602,8 @@ func TestASignInsBindingNeverLapses(t *testing.T) {
 
 // After a bundle renames a provider's variable, its sign-in is delivered at
 // the old one until it signs in again, and the new one is free: a person's
-// own binding there is not judged as the sign-in's, and signing out keeps
-// the saved entries that reference it.
+// own binding there is not judged as the sign-in's, and signing out leaves
+// it, and the person's files, alone.
 func TestARenamedVariableIsNotTheSignInsUntilItSignsInAgain(t *testing.T) {
 	s, _, cfg := signInFixture(t)
 	ctx := asOperator()
@@ -706,7 +620,7 @@ func TestARenamedVariableIsNotTheSignInsUntilItSignsInAgain(t *testing.T) {
 			cfg.Providers[i].EnvName = "ACME_KEY"
 		}
 	}
-	cfg.ConfiguredFiles = []model.HarnessConfigFile{{Path: ".acme/auth.json", Content: `{"keys":[{"key":{"$secret":"ACME_KEY"},"label":"mine"}]}`}}
+	cfg.FileOverrides = []model.HarnessConfigFile{{Path: ".acme/auth.json", Content: `{"keys":[{"key":{"$secret":"ACME_KEY"},"label":"mine"}]}`}}
 	if err := s.store.UpdateHarnessConfig(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -725,15 +639,18 @@ func TestARenamedVariableIsNotTheSignInsUntilItSignsInAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := signedInVariables(cfg, bindings, signIns); !slices.Equal(got, []string{"ACME_API_KEY"}) {
+	if len(signIns) != 1 {
+		t.Fatalf("sign-ins = %d, want 1", len(signIns))
+	}
+	if got := signInVariables(cfg, bindings, &signIns[0]); !slices.Equal(got, []string{"ACME_API_KEY"}) {
 		t.Fatalf("signed-in variables = %v, want only the old variable it is delivered at", got)
 	}
 	got, err := s.SignOutHarnessConfig(ctx, cfg.ProjectID, cfg.ID, "acme-key")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got.ConfiguredFiles[0].Content, "ACME_KEY") {
-		t.Fatalf("saved file = %s, want the entry referencing the person's own binding kept", got.ConfiguredFiles[0].Content)
+	if !strings.Contains(got.FileOverrides[0].Content, "ACME_KEY") {
+		t.Fatalf("file = %s, want the entry referencing the person's own binding kept", got.FileOverrides[0].Content)
 	}
 	if bound := configBinding(t, s.store, cfg, "ACME_KEY"); bound != own.ID {
 		t.Fatalf("the config binds %q at ACME_KEY, want the person's own secret", bound)

@@ -145,8 +145,8 @@ func TestHarnessesCursorMoves(t *testing.T) {
 	}
 }
 
-// Reset asks first, since it deletes the settings and logins saved to the
-// harness, and nothing brings those back but signing in and saving again.
+// Reset asks first, since it signs the harness out of every provider, and
+// nothing brings those logins back but signing in again.
 func TestHarnessesResetConfirms(t *testing.T) {
 	t.Parallel()
 	ds := newFakeSource()
@@ -156,7 +156,7 @@ func TestHarnessesResetConfirms(t *testing.T) {
 	if m.dialog == nil || m.dialog.kind != dlgConfirm {
 		t.Fatal("r should ask before resetting")
 	}
-	for _, want := range []string{"bundle's defaults", "logins saved", "bound to it by hand are kept"} {
+	for _, want := range []string{"signed out", "bound to it by hand are kept"} {
 		if !strings.Contains(m.dialog.body, want) {
 			t.Fatalf("the question should say %q: %q", want, m.dialog.body)
 		}
@@ -291,7 +291,7 @@ func TestHarnessesConfigCard(t *testing.T) {
 		"ANTHROPIC_API_KEY", "required", "sec_1", "api_key", "anthropic-api-key",
 		"CLAUDE_CODE_OAUTH_TOKEN", "one of auth", "nothing bound",
 		"CUSTOM_TOKEN", "bound by hand", "sec_2",
-		".claude.json", "saved from a discobox", "settings.json", "from the image",
+		".claude.json", "settings.json", "from the image",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("config card is missing %q:\n%s", want, body)
@@ -308,9 +308,8 @@ func TestHarnessFileDetailNamesItsSource(t *testing.T) {
 		want string
 	}{
 		{HarnessFile{Content: "{}", Source: HarnessFileFromBundle, CreateOnly: true}, "2 B · from the image · create-only"},
-		{HarnessFile{Content: "{}", Source: HarnessFileSaved, Shadows: []HarnessFileSource{HarnessFileFromBundle}}, "2 B · saved from a discobox · over the image's"},
 		{HarnessFile{Content: "{}", Source: HarnessFileOverride}, "2 B · yours"},
-		{HarnessFile{Content: "{}", Source: HarnessFileOverride, Shadows: []HarnessFileSource{HarnessFileSaved, HarnessFileFromBundle}}, "2 B · yours · over the saved one"},
+		{HarnessFile{Content: "{}", Source: HarnessFileOverride, Shadows: []HarnessFileSource{HarnessFileFromBundle}}, "2 B · yours · over the image's"},
 	} {
 		if got := harnessFileDetail(tc.file); got != tc.want {
 			t.Errorf("detail = %q, want %q", got, tc.want)

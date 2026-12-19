@@ -350,125 +350,6 @@ components:
             required:
                 - deleted
             type: object
-        HarnessCaptureCredentialPreview:
-            additionalProperties: false
-            properties:
-                account:
-                    type: string
-                bindingTtlSeconds:
-                    description: How long a save keeps this login bound to the harness for future boxes, in seconds; 0 is forever. Set only on a pending change.
-                    format: int64
-                    type: integer
-                envName:
-                    type: string
-                provider:
-                    type: string
-                type:
-                    type: string
-            required:
-                - provider
-                - envName
-                - type
-            type: object
-        HarnessCaptureDiagnostic:
-            additionalProperties: false
-            properties:
-                code:
-                    type: string
-                message:
-                    type: string
-                path:
-                    type: string
-            required:
-                - code
-                - message
-            type: object
-        HarnessCaptureFile:
-            additionalProperties: false
-            properties:
-                content:
-                    type: string
-                createOnly:
-                    type: boolean
-                path:
-                    type: string
-            required:
-                - path
-                - content
-            type: object
-        HarnessCaptureFileChange:
-            additionalProperties: false
-            description: 'One file a candidate writes (file) or removes (remove). A sandbox never sends previous, shadowed, nor file on a removal. On a preview the server serves, previous is the file a box is given at the path now (a person''s override over the saved file over the bundle''s, at the current revision), a removal''s file is what it falls back to, and shadowed says a person''s override holds the path: a save keeps the change beneath it, and boxes go on being given the override. All are for display and never applied.'
-            properties:
-                file:
-                    $ref: '#/components/schemas/HarnessCaptureFile'
-                path:
-                    type: string
-                previous:
-                    $ref: '#/components/schemas/HarnessCaptureFile'
-                remove:
-                    type: boolean
-                shadowed:
-                    type: boolean
-            required:
-                - path
-            type: object
-        HarnessCaptureOAuth:
-            additionalProperties: false
-            properties:
-                clientId:
-                    type: string
-                encoding:
-                    type: string
-                tokenUrl:
-                    type: string
-            required:
-                - tokenUrl
-                - clientId
-            type: object
-        HarnessCaptureProvider:
-            additionalProperties: false
-            properties:
-                envName:
-                    type: string
-                host:
-                    type: string
-                id:
-                    type: string
-                multipleAccounts:
-                    type: boolean
-                oauth:
-                    $ref: '#/components/schemas/HarnessCaptureOAuth'
-                signIn:
-                    additionalProperties: true
-                    deprecated: true
-                    description: Never sent. A server before providers sent a provider's sign-in here; a client reads providers[].signIn on the harness config instead, and ignores this.
-                    type: object
-                routes:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureRoute'
-                    nullable: true
-                    type: array
-                typeRoutes:
-                    description: Registered destination policy by delivered credential type; overrides common routes.
-                    type: object
-                    additionalProperties:
-                        type: array
-                        items:
-                            $ref: '#/components/schemas/HarnessCaptureRoute'
-                manualRoutes:
-                    description: Why capture requires a person-owned secret with explicit endpoint routes instead.
-                    type: string
-                types:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - id
-                - envName
-                - types
-            type: object
         HarnessProvider:
             additionalProperties: false
             description: A credential provider the harness bundle declares, as registration snapshotted it. A manualRoutes provider has no fixed destination and is bound with routes of a person's own; any other whose types include token takes an API key; one with signIn offers an OAuth login a client outside any discobox can run.
@@ -489,7 +370,7 @@ components:
                 routes:
                     description: Where the credential may be sent.
                     items:
-                        $ref: '#/components/schemas/HarnessCaptureRoute'
+                        $ref: '#/components/schemas/HarnessRoute'
                     type: array
                 typeRoutes:
                     description: Routes for one delivered credential type, in place of routes.
@@ -497,7 +378,7 @@ components:
                     additionalProperties:
                         type: array
                         items:
-                            $ref: '#/components/schemas/HarnessCaptureRoute'
+                            $ref: '#/components/schemas/HarnessRoute'
                 manualRoutes:
                     description: Why the provider has no fixed destination, so a person binds it with routes of their own.
                     type: string
@@ -609,7 +490,7 @@ components:
             required:
                 - kind
             type: object
-        HarnessCaptureRoute:
+        HarnessRoute:
             additionalProperties: false
             description: A credential route grants requests that match its hosts and every constraint.
             properties:
@@ -635,157 +516,6 @@ components:
             required:
                 - hosts
             type: object
-        HarnessCaptureSetting:
-            additionalProperties: false
-            properties:
-                createOnly:
-                    type: boolean
-                exclude:
-                    type: array
-                    items:
-                        type: string
-                    description: Known credential and local paths omitted from ordinary settings; * matches one object path segment and ** any depth.
-                fields:
-                    additionalProperties:
-                        type: string
-                    type: object
-                format:
-                    type: string
-                path:
-                    type: string
-            required:
-                - path
-                - format
-            type: object
-        HarnessConfigCandidateRequest:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-            required:
-                - candidateId
-            type: object
-        HarnessConfigChanges:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                configRevision:
-                    format: int64
-                    type: integer
-                credentials:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureCredentialPreview'
-                    nullable: true
-                    type: array
-                diagnostics:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureDiagnostic'
-                    nullable: true
-                    type: array
-                files:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureFileChange'
-                    nullable: true
-                    type: array
-                harnessConfigId:
-                    type: string
-                state:
-                    type: string
-            required:
-                - harnessConfigId
-                - configRevision
-                - state
-                - files
-                - credentials
-            type: object
-        HarnessConfigSaveBack:
-            additionalProperties: false
-            properties:
-                credentialFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                credentialSettings:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureSetting'
-                    nullable: true
-                    type: array
-                exportCommand:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                handoffCommand:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                providers:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureProvider'
-                    nullable: true
-                    type: array
-                settings:
-                    items:
-                        $ref: '#/components/schemas/HarnessCaptureSetting'
-                    nullable: true
-                    type: array
-                version:
-                    format: int64
-                    type: integer
-                watch:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - version
-                - watch
-                - exportCommand
-                - handoffCommand
-                - providers
-                - settings
-            type: object
-        HarnessConfigSaveResult:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                configRevision:
-                    format: int64
-                    type: integer
-                harnessConfigId:
-                    type: string
-                state:
-                    type: string
-            required:
-                - candidateId
-                - harnessConfigId
-                - configRevision
-                - state
-            type: object
-        HarnessConfigSelection:
-            additionalProperties: false
-            properties:
-                candidateId:
-                    type: string
-                keepFiles:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-                replaceCredentials:
-                    items:
-                        type: string
-                    nullable: true
-                    type: array
-            required:
-                - candidateId
-                - keepFiles
-                - replaceCredentials
-            type: object
         HarnessConfig:
             additionalProperties: false
             properties:
@@ -793,8 +523,11 @@ components:
                     type: string
                     description: ID of the standalone harness config in this project supplying the bundle and its metadata. Account files, personal overrides and secrets remain independent. Supply either bundle or extends when creating or changing the bundle source.
                 saveBack:
-                    $ref: '#/components/schemas/HarnessConfigSaveBack'
+                    additionalProperties: true
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent its bundle's save-back declaration here; a client ignores it.
                     readOnly: true
+                    type: object
                 providers:
                     description: The credential providers the registered bundle declares, and how a client signs in to each. Absent when the bundle declares none.
                     items:
@@ -865,7 +598,7 @@ components:
                     nullable: true
                     type: array
                 boundSecrets:
-                    description: How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out, until a sign-in made in one is saved. Absent from servers that predate it.
+                    description: How many of the harness's environment variables have a project secret bound. Zero means every discobox on it starts its harness signed out. Absent from servers that predate it.
                     format: int64
                     readOnly: true
                     type: integer
@@ -873,9 +606,11 @@ components:
                     description: True for the included harnesses seeded by the server. Built-in configs track their image and cannot be deleted.
                     type: boolean
                 configuredFiles:
-                    description: Files saved from a discobox's harness changes. These overlay the bundle-declared files by path when resolving a sandbox, beneath fileOverrides.
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent the files they saved here; this server keeps them in fileOverrides. A client ignores it.
                     items:
-                        $ref: '#/components/schemas/HarnessConfigFile'
+                        additionalProperties: true
+                        type: object
                     nullable: true
                     type: array
                 createdAt:
@@ -895,7 +630,7 @@ components:
                     nullable: true
                     type: object
                 fileOverrides:
-                    description: Files a person added or overrode. Each wins by path over a saved file and the bundle's, and survives a bundle refresh, a saved harness change and a plain reset.
+                    description: Files a person added or overrode. Each wins by path over the bundle's, and survives a bundle refresh and a plain reset.
                     items:
                         $ref: '#/components/schemas/HarnessConfigFile'
                     nullable: true
@@ -1080,7 +815,7 @@ components:
                         $ref: '#/components/schemas/SecretReportRule'
                     type: array
                 routes:
-                    description: Where the harness itself sends this credential, declared by its image (ADR 26-10-02-924). Saving a harness change writes them onto the secret it creates for it.
+                    description: Where the harness itself sends this credential, declared by its image. A sign-in writes them onto the secret it creates for it.
                     items:
                         $ref: '#/components/schemas/SecretRouteInput'
                     type: array
@@ -3079,8 +2814,10 @@ components:
                         $ref: '#/components/schemas/SandboxEventRejection'
                     type: array
                 harnessChanges:
-                    $ref: '#/components/schemas/SandboxEventHarnessChanges'
-                    description: The harness change the sandbox offers to save. Present only while runtimeState is running. It says a candidate is offered, not that it differs from the stored harness config; reading the sandbox's harness changes says that.
+                    additionalProperties: true
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent the change a sandbox offered here; a client ignores it.
+                    type: object
                 poolRestart:
                     $ref: '#/components/schemas/SandboxPoolRestart'
                 powerOperation:
@@ -3203,23 +2940,6 @@ components:
             required:
                 - id
                 - kind
-            type: object
-        SandboxEventHarnessChanges:
-            additionalProperties: false
-            description: A harness change a sandbox offers to save, from the status its agent posts.
-            properties:
-                candidateId:
-                    description: The candidate's ID. A new one is a new change to offer.
-                    type: string
-                state:
-                    description: pending is a change not yet saved; saved-handoff-pending is one saved and not yet handed over to the sandbox.
-                    enum:
-                        - pending
-                        - saved-handoff-pending
-                    type: string
-            required:
-                - candidateId
-                - state
             type: object
         SandboxEventRejection:
             additionalProperties: false
@@ -4969,7 +4689,8 @@ components:
                         - manual
                     type: string
                 harnessChangesExplained:
-                    description: Whether this project has already explained saving a discobox's harness changes. The console sets it once, the first time it sees a discobox with harness changes to save; clearing it explains again.
+                    deprecated: true
+                    description: Accepted and ignored. A client that still saved harness changes from discoboxes set it once it had explained them.
                     type: boolean
             type: object
         Project:
@@ -5060,14 +4781,14 @@ components:
                     format: date-time
                     type: string
                 harnessChangesExplained:
-                    description: Whether this project has already explained saving a discobox's harness changes
+                    deprecated: true
+                    description: Always true. A client that still saved harness changes from discoboxes read it to decide whether to explain them, and nothing is left to explain.
                     type: boolean
             required:
                 - id
                 - ownerUserId
                 - name
                 - default
-                - harnessChangesExplained
                 - createdAt
                 - updatedAt
             type: object
@@ -6635,7 +6356,8 @@ components:
                     description: Whether a running sandbox's provisioning has failed with no retry to come
                     type: boolean
                 harnessConfigCandidate:
-                    description: The harness config change candidate the sandbox's agent last recorded
+                    deprecated: true
+                    description: Never sent. A server that still saved harness changes from discoboxes sent the change candidate the sandbox's agent last recorded here.
                     type: string
             type: object
         SandboxAgentSummaryProgram:
@@ -6923,7 +6645,7 @@ components:
                     $ref: '#/components/schemas/SandboxModelUsage'
                     description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
                 warnings:
-                    description: What a create left out and why. Only on the answer to the create.
+                    description: What a create left out and why, on the answer to the create; and, on any read of a running discobox, a warning about it that still holds, such as a sign-in its agent may not honor.
                     items:
                         type: string
                     type: array
@@ -7668,11 +7390,16 @@ components:
                     description: Environment variable the credential is delivered in, when one names it
                     type: string
                 harnessConfigId:
-                    description: Harness config whose saved harness changes own this credential, when one does
+                    description: A harness config that binds this credential at a variable it declares for one, or whose sign-in holds it, when one does
                     type: string
                 harnessConfigName:
                     description: Display name of that harness config
                     type: string
+                harnessConfigIds:
+                    description: Every harness config that binds this credential at a variable it declares for one, or whose sign-in holds it, when more than one does. The refusal applies to the discoboxes of each. Absent when harnessConfigId is the only one.
+                    items:
+                        type: string
+                    type: array
                 count:
                     description: How many times the rejection has been reported
                     format: int64
@@ -8549,12 +8276,6 @@ components:
                     format: uri
                     readOnly: true
                     type: string
-                configuredFiles:
-                    description: Saved files to write into the harness's home directory over the bundle's, replacing the current set
-                    items:
-                        $ref: '#/components/schemas/HarnessConfigFile'
-                    nullable: true
-                    type: array
                 envOverrides:
                     additionalProperties:
                         type: string
@@ -10541,143 +10262,6 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/ErrorModel'
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes:
-        get:
-            operationId: get-sandbox-harness-config-changes
-            summary: Get sandbox harness config changes.
-            tags: [Harness Config Save Back]
-            x-sandbox-agent: true
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/save:
-        post:
-            operationId: save-sandbox-harness-config-changes
-            summary: Save sandbox harness config changes.
-            description: Save applies the chosen candidate patch over current saved settings and credentials, even if config or credential revisions have advanced. Unrelated fields and personal file overrides remain intact. Candidate identity, harness assignment, manifest and validation checks still apply.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigCandidateRequest'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigSaveResult'
-                default:
-                    description: Error response.
-                    content:
-                        application/problem+json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorModel'
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/reconsider:
-        post:
-            operationId: reconsider-sandbox-harness-config-changes
-            summary: Reconsider sandbox harness config changes.
-            tags: [Harness Config Save Back]
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigSelection'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/problem+json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorModel'
-    /api/projects/{projectId}/sandboxes/{sandboxId}/harness-config-changes/discard:
-        post:
-            operationId: discard-sandbox-harness-config-changes
-            summary: Discard sandbox harness config changes.
-            tags: [Harness Config Save Back]
-            x-sandbox-agent: true
-            parameters:
-                - in: path
-                  name: projectId
-                  required: true
-                  schema:
-                    type: string
-                - in: path
-                  name: sandboxId
-                  required: true
-                  schema:
-                    type: string
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: '#/components/schemas/HarnessConfigCandidateRequest'
-            responses:
-                200:
-                    description: Result.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/HarnessConfigChanges'
-                default:
-                    description: Error response.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/ErrorResponse'
     /api/projects/{projectId}/bound-secrets:
         get:
             operationId: list-bound-secrets
@@ -12026,9 +11610,8 @@ paths:
     /api/projects/{projectId}/harness-configs/{harnessConfigId}/reset:
         post:
             description: |-
-                Return the harness config to its bundle's defaults: remove the files saved from discoboxes'
-                harness changes, and the secrets those saves created along with their bindings (ADR 26-11-02-152 §3).
-                The bundle-declared baseline, and secrets a person bound by hand, are left intact, and so are a person's fileOverrides and envOverrides unless includeOverrides is set (ADR 26-11-04-028).
+                Return the harness config to its bundle's defaults: sign out every sign-in on it.
+                The bundle-declared baseline and every secret bound to it are left intact, and so are a person's fileOverrides and envOverrides unless includeOverrides is set.
             operationId: reset-harness-config
             parameters:
                 - description: Project ID

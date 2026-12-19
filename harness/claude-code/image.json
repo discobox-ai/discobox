@@ -139,99 +139,31 @@
         }
       }
     ],
-    "saveBack": {
-      "version": 1,
-      "watch": [
-        ".claude/settings.json",
-        ".claude/.credentials.json",
-        ".claude.json"
-      ],
-      "exportCommand": [
-        "/usr/local/libexec/discobox/claude-code-capture",
-        "export"
-      ],
-      "handoffCommand": [
-        "/usr/local/libexec/discobox/claude-code-capture",
-        "handoff"
-      ],
-      "providers": [
-        {
-          "id": "anthropic-key",
-          "envName": "ANTHROPIC_API_KEY",
-          "types": [
-            "token"
-          ],
-          "host": "api.anthropic.com",
-          "routes": [
-            {
-              "hosts": [
-                "api.anthropic.com"
-              ]
-            }
-          ]
-        },
-        {
-          "id": "anthropic",
-          "envName": "CLAUDE_CODE_OAUTH_TOKEN",
-          "types": [
-            "oauth"
-          ],
-          "oauth": {
-            "tokenUrl": "https://console.anthropic.com/v1/oauth/token",
-            "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
-          },
-          "host": "api.anthropic.com",
-          "routes": [
-            {
-              "hosts": [
-                "api.anthropic.com",
-                "claude.ai",
-                "mcp-proxy.anthropic.com"
-              ]
-            }
-          ]
+    "credentialFiles": [
+      ".claude/.credentials.json",
+      ".claude.json"
+    ],
+    "credentialSettings": [
+      {
+        "path": ".claude/.credentials.json",
+        "format": "json",
+        "fields": {
+          "claudeAiOauth.accessToken": "secret",
+          "claudeAiOauth.refreshToken": "placeholder",
+          "claudeAiOauth.expiresAt": "number",
+          "claudeAiOauth.scopes": "string-array",
+          "claudeAiOauth.subscriptionType": "string"
         }
-      ],
-      "settings": [
-        {
-          "path": ".claude/settings.json",
-          "format": "json",
-          "exclude": [
-            "apiKey",
-            "api_key",
-            "primaryApiKey",
-            "claudeAiOauth",
-            "env",
-            "apiKeyHelper"
-          ]
+      },
+      {
+        "path": ".claude.json",
+        "format": "json",
+        "fields": {
+          "primaryApiKey": "secret",
+          "hasCompletedOnboarding": "boolean"
         }
-      ],
-      "credentialFiles": [
-        ".claude/.credentials.json",
-        ".claude.json"
-      ],
-      "credentialSettings": [
-        {
-          "path": ".claude/.credentials.json",
-          "format": "json",
-          "fields": {
-            "claudeAiOauth.accessToken": "secret",
-            "claudeAiOauth.refreshToken": "placeholder",
-            "claudeAiOauth.expiresAt": "number",
-            "claudeAiOauth.scopes": "string-array",
-            "claudeAiOauth.subscriptionType": "string"
-          }
-        },
-        {
-          "path": ".claude.json",
-          "format": "json",
-          "fields": {
-            "primaryApiKey": "secret",
-            "hasCompletedOnboarding": "boolean"
-          }
-        }
-      ]
-    },
+      }
+    ],
     "hooks": {
       "provider": "claude-code",
       "events": [

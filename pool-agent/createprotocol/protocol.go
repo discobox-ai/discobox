@@ -20,7 +20,7 @@ import (
 )
 
 // Revision advances whenever the required create contract changes.
-const Revision = 3
+const Revision = 4
 const Subprotocol = "discobox-create.v1"
 
 type Discovery struct {

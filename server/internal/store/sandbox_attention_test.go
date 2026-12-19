@@ -109,8 +109,9 @@ func TestSandboxEventsCarryPendingApprovals(t *testing.T) {
 	}
 	expect("every kind", "apiAccess:aa-1", "trust:ht-1", "refresh:rf-1", "credential:sr-1")
 
-	// The pool reports the box running, and its agent offers a harness
-	// change: the heartbeat that says so keeps the approvals it did not read.
+	// The pool reports the box running, and an older agent still names a
+	// harness change it captured: the heartbeat keeps the approvals it did not
+	// read, and offers nothing, since nothing saves a harness change now.
 	if err := db.Write.Model(&model.Sandbox{}).Where("id = ?", "sandbox-1").UpdateColumn("runtime_state", model.SandboxRuntimeStateRunning).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -121,23 +122,7 @@ func TestSandboxEventsCarryPendingApprovals(t *testing.T) {
 	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
-	data := latestEventData(t, s)["sandbox-1"]
-	if data.HarnessChanges == nil || *data.HarnessChanges != (model.SandboxEventHarnessChanges{CandidateID: "cand-1", State: "pending"}) {
-		t.Fatalf("harness changes = %+v, want the offered candidate", data.HarnessChanges)
-	}
 	expect("after a heartbeat", "apiAccess:aa-1", "trust:ht-1", "refresh:rf-1", "credential:sr-1")
-	// One whose state offers nothing to save is no harness change.
-	status, err = json.Marshal(map[string]string{"harnessConfigCandidate": "cand-1", "harnessConfigState": "saved"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil, "", time.Time{}, ""); err != nil {
-		t.Fatalf("agent status: %v", err)
-	}
-	if data := latestEventData(t, s)["sandbox-1"]; data.HarnessChanges != nil {
-		t.Fatalf("harness changes = %+v after it was saved", data.HarnessChanges)
-	}
-
 	credential.Status = model.SecretRequestStatusDenied
 	if err := s.UpdateSecretRequestIfPending(ctx, credential); err != nil {
 		t.Fatalf("deny: %v", err)
@@ -211,19 +196,36 @@ func TestSandboxEventsCloseAnAdoptionWithItsChild(t *testing.T) {
 }
 
 // A refusal shows on the sandbox that last hit it, or on every sandbox of
-// the harness config that owns the credential; seen again where it was, it
-// is no event (ADR 26-12-02-358 §§1–2).
+// each harness config that owns the credential; seen again where it was, it
+// is no event (ADR 26-12-02-358 §§1–2). A config owns a credential it binds at
+// a variable it declares for one, so a key a harness and its variant share
+// shows on the boxes of each (ADR 26-12-18-506 §4).
 func TestSandboxEventsCarryRefusals(t *testing.T) {
 	ctx := context.Background()
 	s, db := newTestStoreWithDB(t, false)
 	createTestPool(t, s, "project-1", "pool-1")
-	harness := &model.HarnessConfig{ProjectID: "project-1", Slug: "claude", Name: "Claude", RunCommand: []string{"claude"}, ConfiguredSecretIDs: []string{"secret-login"}}
-	if err := s.CreateHarnessConfig(ctx, harness); err != nil {
-		t.Fatalf("harness config: %v", err)
+	declared := []model.HarnessConfigSecret{{Name: "CLAUDE_CODE_OAUTH_TOKEN"}}
+	harness := &model.HarnessConfig{ProjectID: "project-1", Slug: "claude", Name: "Claude", RunCommand: []string{"claude"}, Secrets: declared}
+	variant := &model.HarnessConfig{ProjectID: "project-1", Slug: "claude-work", Name: "Claude (work)", RunCommand: []string{"claude"}, Secrets: declared}
+	for _, cfg := range []*model.HarnessConfig{harness, variant} {
+		if err := s.CreateHarnessConfig(ctx, cfg); err != nil {
+			t.Fatalf("harness config: %v", err)
+		}
+		if err := db.Write.Create(&model.SecretBinding{ProjectID: "project-1", SecretID: "secret-login", TargetKind: model.SecretBindingTargetHarnessConfig,
+			TargetID: cfg.ID, Use: true, EnvName: "CLAUDE_CODE_OAUTH_TOKEN"}).Error; err != nil {
+			t.Fatalf("bind: %v", err)
+		}
+	}
+	// Bound at a variable the harness declares nothing at, a credential is
+	// not the harness's.
+	if err := db.Write.Create(&model.SecretBinding{ProjectID: "project-1", SecretID: "secret-own", TargetKind: model.SecretBindingTargetHarnessConfig,
+		TargetID: harness.ID, Use: true, EnvName: "NPM_TOKEN"}).Error; err != nil {
+		t.Fatalf("bind: %v", err)
 	}
 	attentionSandbox(t, s, "sandbox-a", harness.ID, false)
 	attentionSandbox(t, s, "sandbox-b", harness.ID, false)
 	attentionSandbox(t, s, "sandbox-c", "", false)
+	attentionSandbox(t, s, "sandbox-d", variant.ID, false)
 	// An archived sandbox on the harness has no band to raise.
 	archived := &model.Sandbox{ID: "sandbox-archived", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "sandbox-archived", SandboxManifest: model.SandboxManifest{HarnessConfigID: &harness.ID}}
 	archived.DesiredState = model.DesiredStateArchived
@@ -248,12 +250,15 @@ func TestSandboxEventsCarryRefusals(t *testing.T) {
 
 	cursor := head(t, s)
 	refused("secret-login", "sandbox-a")
-	if got := eventedSandboxes(t, s, cursor); !reflect.DeepEqual(got, map[string]int{"sandbox-a": 1, "sandbox-b": 1}) {
-		t.Fatalf("a harness's refusal recorded %v, want an event of each sandbox on it", got)
+	if got := eventedSandboxes(t, s, cursor); !reflect.DeepEqual(got, map[string]int{"sandbox-a": 1, "sandbox-b": 1, "sandbox-d": 1}) {
+		t.Fatalf("a harness's refusal recorded %v, want an event of each sandbox on each config holding it", got)
 	}
 	want := []string{"secret-login@api.example.com/" + harness.ID}
 	if !reflect.DeepEqual(shown("sandbox-a"), want) || !reflect.DeepEqual(shown("sandbox-b"), want) || shown("sandbox-c") != nil || shown("sandbox-archived") != nil {
 		t.Fatalf("a %v, b %v, c %v, archived %v", shown("sandbox-a"), shown("sandbox-b"), shown("sandbox-c"), shown("sandbox-archived"))
+	}
+	if got := shown("sandbox-d"); !reflect.DeepEqual(got, []string{"secret-login@api.example.com/" + variant.ID}) {
+		t.Fatalf("d shows %v, want the login under its own config", got)
 	}
 
 	refused("secret-own", "sandbox-c")
@@ -275,8 +280,8 @@ func TestSandboxEventsCarryRefusals(t *testing.T) {
 	if err := s.ClearSecretRejections(ctx, "project-1", "secret-login"); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	if shown("sandbox-a") != nil || !reflect.DeepEqual(shown("sandbox-b"), []string{"secret-own@api.example.com/"}) {
-		t.Fatalf("after clearing the login: a %v, b %v", shown("sandbox-a"), shown("sandbox-b"))
+	if shown("sandbox-a") != nil || shown("sandbox-d") != nil || !reflect.DeepEqual(shown("sandbox-b"), []string{"secret-own@api.example.com/"}) {
+		t.Fatalf("after clearing the login: a %v, b %v, d %v", shown("sandbox-a"), shown("sandbox-b"), shown("sandbox-d"))
 	}
 	if err := s.ClearSecretRejection(ctx, "project-1", "secret-own", "api.example.com"); err != nil {
 		t.Fatalf("clear one: %v", err)
@@ -299,7 +304,7 @@ func TestSandboxEventsCarryRefusals(t *testing.T) {
 	if err := s.ClearSecretRejectionsSeenBefore(ctx, cutoff); err != nil {
 		t.Fatalf("expire: %v", err)
 	}
-	if shown("sandbox-c") != nil || len(shown("sandbox-a")) != 1 {
+	if shown("sandbox-c") != nil || len(shown("sandbox-a")) != 1 || len(shown("sandbox-d")) != 1 {
 		t.Fatalf("after the expiry: a %v, c %v; want the login on a alone", shown("sandbox-a"), shown("sandbox-c"))
 	}
 	oldest, err := s.OldestSecretRejectionSighting(ctx)

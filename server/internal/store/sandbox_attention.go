@@ -90,9 +90,13 @@ func loadSandboxAttention(db *gorm.DB, sandboxes []*model.Sandbox) (map[string]s
 	for _, sandbox := range sandboxes {
 		var shown []model.SandboxEventRejection
 		for _, rejection := range rejections[sandbox.ProjectID] {
-			owner := owners[sandbox.ProjectID][rejection.SecretID]
-			if !rejectionShownOn(rejection, owner, sandbox) {
+			owned := owners[sandbox.ProjectID][rejection.SecretID]
+			if !rejectionShownOn(rejection, owned, sandbox) {
 				continue
+			}
+			var owner string
+			if len(owned) > 0 {
+				owner = *sandbox.HarnessConfigID
 			}
 			shown = append(shown, model.SandboxEventRejection{
 				SecretID: rejection.SecretID, Host: rejection.Host,
@@ -113,23 +117,23 @@ func loadSandboxAttention(db *gorm.DB, sandboxes []*model.Sandbox) (map[string]s
 }
 
 // rejectionShownOn is the console's rule (rejectionsFor): a refusal of a
-// credential a harness config owns shows on every sandbox running that
-// config, and any other on the sandbox that last hit it. Only on a live
-// sandbox: one archived or being deleted has no band to raise, and its
-// archive and unarchive are writes that note it.
-func rejectionShownOn(rejection model.SecretRejection, owner string, sandbox *model.Sandbox) bool {
+// credential harness configs own shows on every sandbox running one of them,
+// and any other on the sandbox that last hit it. Only on a live sandbox: one
+// archived or being deleted has no band to raise, and its archive and
+// unarchive are writes that note it.
+func rejectionShownOn(rejection model.SecretRejection, owners []string, sandbox *model.Sandbox) bool {
 	if sandbox.DesiredState != model.DesiredStatePresent {
 		return false
 	}
-	if owner != "" {
-		return sandbox.HarnessConfigID != nil && *sandbox.HarnessConfigID == owner
+	if len(owners) > 0 {
+		return sandbox.HarnessConfigID != nil && slices.Contains(owners, *sandbox.HarnessConfigID)
 	}
 	return rejection.SandboxID != "" && rejection.SandboxID == sandbox.ID
 }
 
 // projectRejections reads the refusals standing in each project, and which
-// harness config owns each refused secret (harnessSecretOwners).
-func projectRejections(db *gorm.DB, projects []string) (map[string][]model.SecretRejection, map[string]map[string]string, error) {
+// harness configs own each refused secret (harnessSecretOwners).
+func projectRejections(db *gorm.DB, projects []string) (map[string][]model.SecretRejection, map[string]map[string][]string, error) {
 	var rejections []model.SecretRejection
 	if err := db.Select("project_id", "secret_id", "host", "sandbox_id", "first_seen_at").
 		Where("project_id IN ?", projects).Find(&rejections).Error; err != nil {
@@ -146,12 +150,15 @@ func projectRejections(db *gorm.DB, projects []string) (map[string][]model.Secre
 	return byProject, owners, err
 }
 
-// SecretHarnessOwners is the harness config that owns each secret of a
-// project that a config created (its configured secret IDs), the later config
-// winning a secret two name. It is the one derivation of a refusal's owner:
-// the rejection listing names the owner from it, and an event shows the
-// refusal on the sandboxes running that config.
-func (s *Store) SecretHarnessOwners(ctx context.Context, projectID string) (map[string]string, error) {
+// SecretHarnessOwners is the harness configs that own each secret of a
+// project, oldest config first: every config with a use binding of the
+// secret at a variable that config declares for a credential, and the
+// config a sign-in names (ADR 26-12-18-506 §4). A key shared by a harness and
+// its variants is owned by each, a hand-bound one as much as a sign-in. It
+// is the one derivation of a refusal's owners: the rejection listing names
+// an owner from it, and an event shows the refusal on the sandboxes running
+// any of them.
+func (s *Store) SecretHarnessOwners(ctx context.Context, projectID string) (map[string][]string, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {
 		return nil, err
@@ -163,23 +170,55 @@ func (s *Store) SecretHarnessOwners(ctx context.Context, projectID string) (map[
 	if owned := owners[projectID]; owned != nil {
 		return owned, nil
 	}
-	return map[string]string{}, nil
+	return map[string][]string{}, nil
 }
 
 // harnessSecretOwners is SecretHarnessOwners for each project given.
-func harnessSecretOwners(db *gorm.DB, projects []string) (map[string]map[string]string, error) {
+func harnessSecretOwners(db *gorm.DB, projects []string) (map[string]map[string][]string, error) {
 	var configs []model.HarnessConfig
-	if err := db.Select("id", "project_id", "configured_secret_ids").
+	if err := db.Select("id", "project_id", "secrets", "providers").
 		Where("project_id IN ?", projects).Order("created_at ASC").Order("id ASC").Find(&configs).Error; err != nil {
 		return nil, err
 	}
-	owners := map[string]map[string]string{}
-	for _, config := range configs {
-		for _, secretID := range config.ConfiguredSecretIDs {
-			if owners[config.ProjectID] == nil {
-				owners[config.ProjectID] = map[string]string{}
+	var bindings []model.SecretBinding
+	if err := db.Select("secret_id", "target_id", "env_name").
+		Where("project_id IN ? AND target_kind = ? AND use", projects, model.SecretBindingTargetHarnessConfig).
+		Find(&bindings).Error; err != nil {
+		return nil, err
+	}
+	var signIns []model.Secret
+	if err := db.Select("id", "sign_in_harness_config_id").
+		Where("project_id IN ? AND sign_in_harness_config_id <> ''", projects).Find(&signIns).Error; err != nil {
+		return nil, err
+	}
+	signedIn := map[string]string{}
+	for _, secret := range signIns {
+		signedIn[secret.ID] = secret.SignInHarnessConfigID
+	}
+	bound := map[string][]model.SecretBinding{}
+	for _, binding := range bindings {
+		bound[binding.TargetID] = append(bound[binding.TargetID], binding)
+	}
+	owners := map[string]map[string][]string{}
+	own := func(config *model.HarnessConfig, secretID string) {
+		if owners[config.ProjectID] == nil {
+			owners[config.ProjectID] = map[string][]string{}
+		}
+		if !slices.Contains(owners[config.ProjectID][secretID], config.ID) {
+			owners[config.ProjectID][secretID] = append(owners[config.ProjectID][secretID], config.ID)
+		}
+	}
+	for i := range configs {
+		config := &configs[i]
+		for _, binding := range bound[config.ID] {
+			if _, declared := config.CredentialVariable(binding.EnvName); declared || signedIn[binding.SecretID] == config.ID {
+				own(config, binding.SecretID)
 			}
-			owners[config.ProjectID][secretID] = config.ID
+		}
+		for secretID, configID := range signedIn {
+			if configID == config.ID {
+				own(config, secretID)
+			}
 		}
 	}
 	return owners, nil
@@ -197,7 +236,7 @@ func (s *Store) attentionChanged(sandboxIDs ...string) {
 }
 
 // noteRejectionsTx notes the sandboxes that show any of the refusals given:
-// every live sandbox on the harness config that owns the secret, or the
+// every live sandbox on a harness config that owns the secret, or the
 // sandbox that last hit it. A writer calls it with the rows it is about to add or
 // remove, read before the write.
 func (s *Store) noteRejectionsTx(tx *gorm.DB, rejections []model.SecretRejection) error {
@@ -216,9 +255,11 @@ func (s *Store) noteRejectionsTx(tx *gorm.DB, rejections []model.SecretRejection
 	}
 	var harnesses []string
 	for _, rejection := range rejections {
-		if owner := owners[rejection.ProjectID][rejection.SecretID]; owner != "" {
-			if !slices.Contains(harnesses, owner) {
-				harnesses = append(harnesses, owner)
+		if owned := owners[rejection.ProjectID][rejection.SecretID]; len(owned) > 0 {
+			for _, owner := range owned {
+				if !slices.Contains(harnesses, owner) {
+					harnesses = append(harnesses, owner)
+				}
 			}
 			continue
 		}

@@ -156,7 +156,7 @@ func TestEveryStatePathIsTheDroppedAgents(t *testing.T) {
 		autostop.DefaultLeaseDir, autostop.DefaultSleepDir, autostop.DefaultControlPlaneMarker, autostop.DefaultHandoverMarker,
 		provisionspec.StatusPath, provision.ConfigurationPlanPath, terminal.CaptureStateDirectory,
 		secretswatch.DefaultPath, sandboxconfig.RawSecretsDir, layout.StatePath, layout.SecretsPath, layout.SecretMetadataPath,
-		defaults.DatabasePath, defaults.RuntimeDir,
+		defaults.DatabasePath, config.SentinelHistoryPath(defaults.DatabasePath), defaults.RuntimeDir,
 	}
 	writable := append(handedOver(config.Config{}), sandboxconfig.SandboxConfigDir)
 	for _, path := range paths {

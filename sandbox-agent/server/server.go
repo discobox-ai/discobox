@@ -74,12 +74,9 @@ type Config struct {
 	WorkingRoot           string
 	ExecDefaults          config.ExecDefaults
 	RuntimeDir            string
-	// CaptureStateDir overrides the ephemeral capture directory; empty uses
-	// terminal.CaptureStateDirectory.
-	CaptureStateDir string
-	DatabasePath    string
-	Env             map[string]string
-	Prompt          []string
+	DatabasePath          string
+	Env                   map[string]string
+	Prompt                []string
 	// Description, Tags and MetaName seed the meta file when the sandbox has
 	// none (ADR 0136, ADR 26-11-16-207 §4).
 	Description string
@@ -231,9 +228,6 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	if cfg.RuntimeDir == "" {
 		cfg.RuntimeDir = "/run/discobox/harness-terminals"
 	}
-	if cfg.CaptureStateDir == "" {
-		cfg.CaptureStateDir = terminal.CaptureStateDirectory
-	}
 	if cfg.Resources.SampleInterval <= 0 {
 		cfg.Resources.SampleInterval = time.Second
 	}
@@ -322,9 +316,14 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 			return rex.AwaitFeature(ctx)
 		}
 	}
+	// A runtime with no database of its own (a test's) keeps the sentinel
+	// history in memory.
+	var sentinelHistory string
+	if cfg.DatabasePath != "" {
+		sentinelHistory = config.SentinelHistoryPath(cfg.DatabasePath)
+	}
 	manager, err := terminal.NewService(terminal.ServiceConfig{
-		CaptureStateDir:       cfg.CaptureStateDir,
-		CaptureRecoveryDir:    config.CaptureRecoveryDir(cfg.DatabasePath),
+		SentinelHistoryPath:   sentinelHistory,
 		ManagedSkillsStateDir: filepath.Dir(cfg.DatabasePath),
 		ManagedSkillsOwner:    cfg.Identity.ProjectID + "/" + cfg.Identity.SandboxID,
 		Execs:                 execManager,
@@ -908,7 +907,6 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// token it holds is a placeholder. This restores the sentinel so the next
 	// launch is signed in. See terminal/secretfiles.go.
 	go manager.WatchSecretFiles(ctx, logger)
-	go manager.WatchHarnessConfig(ctx)
 	// The listening-port watcher is the one status component with a standing
 	// loop behind it, because classifying a port means connecting to whatever
 	// is behind it (ADR 0046).

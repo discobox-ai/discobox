@@ -429,8 +429,6 @@ type Sandbox struct {
 	// was written by the box and made displayable already.
 	Provisioning    string
 	ProvisionFailed bool
-	// HarnessConfigPending reports a captured local settings or credential change.
-	HarnessConfigPending bool
 
 	// Down says why a stopped or paused discobox is down, when the server
 	// says: it powered itself down ("stopped while idle"), or a restart of its
@@ -438,14 +436,10 @@ type Sandbox struct {
 	// of its name, and changes nothing else on the row. Empty for one a
 	// person stopped, or that went down any other way.
 	Down string
-	// HarnessConfigCandidate is that change's candidate ID, as the box reports
-	// it: what names the occurrence the harness-changes band is about, so
-	// dismissing it holds only until the box captures a different change.
-	HarnessConfigCandidate string
 
 	// Summary is a row a summary listing served without the box's agent
-	// report: it carries the program's state and kind, Git, a final
-	// provisioning failure and the candidate, but no title, ports, program
+	// report: it carries the program's state and kind, Git and a final
+	// provisioning failure, but no title, ports, program
 	// text or provisioning text, which a read of the box (DataSource.Detail)
 	// supplies (ADR 26-12-07-683 §2). Any other row is all there is to read.
 	Summary bool
@@ -622,9 +616,8 @@ func (v ListView) IsZero() bool { return v.Equal(ListView{}) }
 // discobox a refused credential looks exactly like Discobox failing to deliver
 // one, and saying which credential was refused, and where, is what separates
 // "this is broken" from "this token is dead". The second job is the remedy,
-// which is why the harness is carried: a credential a harness change saved is
-// replaced by signing in again in the box and saving, and anything else by
-// replacing the value.
+// which is why the harness is carried: a harness's login is replaced by
+// signing in again from a client, and anything else by replacing the value.
 type SecretRejection struct {
 	// Server is the server the credential belongs to, by the name the window
 	// lists it under, and where the remedy goes (ADR 0131 §1): a secret is
@@ -644,12 +637,16 @@ type SecretRejection struct {
 	// names one. It is often what a person recognizes the credential by.
 	EnvName string
 	// SandboxID is the discobox that most recently ran into it, and
-	// HarnessConfigID the harness whose saved changes own the credential,
-	// when one does. Between them they decide which workspace raises the band
+	// HarnessConfigID the harness whose sign-in or binding holds the
+	// credential, when one does. Between them they decide which workspace raises the band
 	// and what pressing it opens.
 	SandboxID         string
 	HarnessConfigID   string
 	HarnessConfigName string
+	// HarnessConfigIDs is every harness holding the credential, the band's
+	// one among them: the refusal is every one of their discoboxes'. Empty
+	// from a server that names only HarnessConfigID.
+	HarnessConfigIDs []string
 
 	FirstSeen time.Time
 	LastSeen  time.Time
@@ -664,8 +661,8 @@ func (r SecretRejection) occurrence() string {
 }
 
 // harnessOwned reports whether the refused credential is a harness's shared
-// login, replaced by signing in again in a box and saving the change rather
-// than from the band (ADR 26-12-01-379 §5).
+// login, replaced by signing in again from a client rather than from the band
+// (ADR 26-12-01-379 §5, ADR 26-12-18-506).
 func (r SecretRejection) harnessOwned() bool { return r.HarnessConfigID != "" }
 
 // name is what to call the refused credential on one line: the variable it
@@ -796,8 +793,8 @@ type HarnessFile struct {
 	Content string
 
 	// Source is the file set this file comes from. A harness lists each path
-	// once, as a discobox is given it: a person's override over the
-	// saved file over the bundle's.
+	// once, as a discobox is given it: a person's override over the bundle's
+	// file.
 	Source HarnessFileSource
 	// Shadows are the sets beneath it that have a file at this path too, which
 	// it hides, topmost first.
@@ -811,8 +808,6 @@ type HarnessFileSource string
 const (
 	// HarnessFileFromBundle is a file the harness's bundle declares.
 	HarnessFileFromBundle HarnessFileSource = "bundle"
-	// HarnessFileSaved is a file saved from a discobox's harness change.
-	HarnessFileSaved HarnessFileSource = "saved"
 	// HarnessFileOverride is a file a person added or overrode.
 	HarnessFileOverride HarnessFileSource = "override"
 )
@@ -846,9 +841,8 @@ func (v ServiceVerb) done(name string) string {
 type HarnessVerb string
 
 const (
-	// HarnessReset forgets what was saved from discoboxes' harness changes —
-	// settings files and the logins those saves created — returning the
-	// harness to its bundle's defaults (ADR 26-11-02-152 §3).
+	// HarnessReset signs the harness out of every provider signed in to from
+	// a client (ADR 26-12-18-506 §4).
 	HarnessReset HarnessVerb = "reset"
 	// HarnessResetOverrides is a reset that also removes the files a person
 	// added or overrode and the environment they set, leaving nothing but the
@@ -1301,8 +1295,8 @@ const ExecPrimary = "primary"
 
 // mergeDetail takes onto s what only the box's whole agent report carries,
 // from detail, a read of the same box. The rest of the row stays the
-// listing's: what the window has stamped on it (a pending harness change,
-// an archive in progress) is not the read's to undo.
+// listing's: what the window has stamped on it (an archive in progress) is
+// not the read's to undo.
 func (s *Sandbox) mergeDetail(detail Sandbox) {
 	s.Agent = detail.Agent
 	s.AgentObservedAt = detail.AgentObservedAt
@@ -2301,11 +2295,6 @@ type DataSource interface {
 	// hands it back as Session.LastSource.
 	SaveLastSource(ctx context.Context, source string) error
 
-	// MarkHarnessChangesExplained records that the project has explained
-	// saving a discobox's harness changes, so no window on it explains again.
-	// The project remembers: see harness_changes.go.
-	MarkHarnessChangesExplained(ctx context.Context) error
-
 	// List is the project's sandboxes, newest-created first, across every
 	// server the window lists, with the servers that did not answer
 	// (ADR 0116 §4). It is polled, so it answers with what the servers have
@@ -2461,11 +2450,6 @@ type DataSource interface {
 	// be pushed reports on its own SourcePush instead, because the others
 	// still can be.
 	PushSources(ctx context.Context, sandboxID string, held map[string]string) ([]SourcePush, error)
-
-	// Harness changes are safe previews; writes always name the reviewed candidate.
-	HarnessChanges(ctx context.Context, sandboxID string) (HarnessChanges, error)
-	SaveHarnessChanges(ctx context.Context, sandboxID, candidateID string) (string, error)
-	DiscardHarnessChanges(ctx context.Context, sandboxID, candidateID string) (string, error)
 
 	// Harnesses is one server's harnesses, oldest first, which is the order
 	// they were registered in. It is read at startup as well as by the harnesses
