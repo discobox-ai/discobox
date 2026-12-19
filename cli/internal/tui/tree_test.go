@@ -912,25 +912,26 @@ func TestThePagesOpenRightOfTheTreeAndNameTheirKeysWhereTheyWork(t *testing.T) {
 		ds := newFakeSource(testSandboxes()...)
 		d, m, _ := openWorkspace(t, ds, "enter")
 
-		for _, label := range []string{"+ new discobox", "harnesses", "secrets"} {
+		for _, label := range []string{"+ new discobox", "harnesses", "secrets", "pools"} {
 			if key := treeKeyOf(t, m, label); key != "" {
 				t.Fatalf("with the panes focused %q names %q, want no key", label, key)
 			}
 		}
 
 		// Skills are managed through admin skills; neither the tree nor help
-		// offers a page, and its former key leaves the list in place.
+		// offers a page. F5 is the Pools page's now (ADR 26-12-15-029 §3), and
+		// the key after it stays unbound: it leaves the list in place.
 		for _, text := range []string{plainWindow(m), m.helpText()} {
-			if strings.Contains(text, "F5") || strings.Contains(text, "skills") {
+			if strings.Contains(text, "F6") || strings.Contains(text, "skills") {
 				t.Fatalf("console still offers skills:\n%s", text)
 			}
 		}
 		d.leader("h")
-		d.key("f5")
+		d.key("f6")
 		if m.pageOpen() || !m.listHasKeys() {
-			t.Fatal("F5 should leave the list focused without opening a page")
+			t.Fatal("F6 should leave the list focused without opening a page")
 		}
-		for label, want := range map[string]string{"+ new discobox": "n", "harnesses": "F3", "secrets": "F4"} {
+		for label, want := range map[string]string{"+ new discobox": "n", "harnesses": "F3", "secrets": "F4", "pools": "F5"} {
 			if key := treeKeyOf(t, m, label); key != want {
 				t.Fatalf("with the list focused %q names %q, want %q", label, key, want)
 			}
@@ -951,7 +952,7 @@ func TestThePagesOpenRightOfTheTreeAndNameTheirKeysWhereTheyWork(t *testing.T) {
 		if strings.Contains(window, "sbx_one  main@") {
 			t.Fatalf("the page has no workspace header over it:\n%s", window)
 		}
-		for label, want := range map[string]string{"+ new discobox": "", "harnesses": "F3", "secrets": "F4"} {
+		for label, want := range map[string]string{"+ new discobox": "", "harnesses": "F3", "secrets": "F4", "pools": "F5"} {
 			if key := treeKeyOf(t, m, label); key != want {
 				t.Fatalf("with a page up %q names %q, want %q", label, key, want)
 			}

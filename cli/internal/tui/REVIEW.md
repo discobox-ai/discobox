@@ -80,12 +80,13 @@
 
 - **What draws in front takes the keys.** `View`'s precedence is the contract:
   a modal (`modalUp` — a dialog, the run options), then a
-  pane (`inPanes`), then the harnesses/secrets screens, then the console.
+  pane (`inPanes`), then the harnesses/secrets/pools pages, then the console.
   `updateKey`, `updatePaste` and `hints()` must follow the same order.
-  The harnesses and secrets screens are the trap: they stay open behind a
-  workspace drawn over them, so a check on `harnessesOpen`/`secretsOpen` that
-  is not guarded by `!m.inPanes()` steals every key from the terminal drawn
-  over it — and on those screens the stolen keys are commands.
+  The harnesses, secrets and pools pages are the trap: they stay open behind
+  a workspace drawn over them, so a check on
+  `harnessesOpen`/`secretsOpen`/`poolsOpen` that is not guarded by
+  `!m.inPanes()` steals every key from the terminal drawn over it — and on
+  those pages the stolen keys are commands.
   The list in the workspace tree is the same trap from the other side: while
   it has the keys beside a page (`listHasKeys`), the page's keys, hints and
   paste are not the page's, and every one of the three asks it — a page
@@ -136,7 +137,11 @@
   whether or not the last had answered is how a window open for hours ends up
   holding hundreds of them. It happened twice — the listing (the `poll` type's
   own comment), then the workspace's exec and service listings, which a hung
-  transport grew to some 400 requests in flight (#1275).
+  transport grew to some 400 requests in flight (#1275). The rule has no
+  exceptions. The harnesses page's beat reload (`loadHarnesses` from the
+  `tickMsg` case) still breaks it, and the Pools page's first draft copied
+  it. Don't copy it again: a page that re-reads on the beat copies the Pools
+  page's `loadPools` (`poolPoll`, `poolsTimeout`).
 
 - **Bubble Tea's own messages arrive in no order.** The size it opened with,
   the color profile, the environment and every answer to `RequestWindowSize`

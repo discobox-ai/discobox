@@ -106,6 +106,9 @@ type Model struct {
 	// readout is: a listing that fails or hangs must not cost the inbox its
 	// beat, and the two answer different questions.
 	alertPoll poll
+	// poolPoll is the pools listing, which the Pools page re-reads on the beat
+	// while it is up: one at a time, each on poolsTimeout (loadPools).
+	poolPoll poll
 
 	// renewSession is the tokens this window may renew without asking, each
 	// with the exact command it was allowed to run (sessionKey), for as long
@@ -226,6 +229,9 @@ type Model struct {
 	// the screen that manages them, and the operator's side of the credential
 	// inbox. See secrets.go.
 	secrets *secretList
+
+	// poolRows is the Pools page's list (ADR 26-12-15-029 §3). See pools.go.
+	poolRows *poolList
 
 	// requestRows is the credential requests waiting on a person, drawn under
 	// the secrets on that screen: what the project holds, and what is waiting
@@ -419,6 +425,9 @@ type Model struct {
 	// secretsOpen is whether the secrets screen has the window, on the same
 	// terms the harnesses screen has it.
 	secretsOpen bool
+	// poolsOpen is whether the Pools page has the window, on the same terms
+	// again.
+	poolsOpen bool
 
 	// audit is the audit screen, drawn over the workspace while it is up, and
 	// auditGen counts its openings. See audit.go.
@@ -616,6 +625,7 @@ func New(ctx context.Context, ds DataSource, options ...Option) *Model {
 		list:           newSandboxList(session),
 		harnesses:      newHarnessList(),
 		secrets:        newSecretList(),
+		poolRows:       newPoolList(),
 		requestRows:    newRequestList(),
 		prompt:         ta,
 		composerStyles: composer,
@@ -1430,6 +1440,12 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		if m.harnessesOpen {
 			cmds = append(cmds, m.loadHarnesses())
 		}
+		// A pool's readiness is its agent's to change, not anybody's action,
+		// so the Pools page re-reads on the beat. Unlike the harnesses', the
+		// read is a poll (loadPools): one at a time, on a deadline.
+		if m.poolsOpen {
+			cmds = append(cmds, m.loadPools())
+		}
 		// The draft is written on the same clock the listing is read on, so a
 		// window killed outright — a closed terminal, a lost ssh session —
 		// loses at most the last few seconds of what was typed. The keys that
@@ -1718,8 +1734,16 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		return m.harnessesLoaded(msg)
 
 	case poolsLoadedMsg:
-		m.poolsLoaded(msg)
-		return nil
+		return m.poolsLoaded(msg)
+
+	case poolActionMsg:
+		return m.poolActed(msg)
+
+	case poolProvidersMsg:
+		return m.poolProvidersRead(msg)
+
+	case poolCreatedMsg:
+		return m.poolCreated(msg)
 
 	case harnessDefaultMsg:
 		return m.chooseDefaultHarness(msg)
@@ -1912,7 +1936,7 @@ func (m *Model) updatePaste(msg tea.PasteMsg) tea.Cmd {
 		return m.updatePane(msg)
 	// Nor does the list in the tree, or the screen it has the keys from: the
 	// composer behind them is not drawn (updateKey, listHasKeys).
-	case m.harnessesOpen, m.secretsOpen, m.submitting, m.listHasKeys():
+	case m.harnessesOpen, m.secretsOpen, m.poolsOpen, m.submitting, m.listHasKeys():
 		return nil
 	}
 	before := m.promptState()
@@ -2266,7 +2290,7 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 	//
 	// These are answered before every screen's own keys and before the run
 	// options panel, because they are the way *between* the screens as much as
-	// the way in: the header offers F3 and F4 from everywhere and the panel's
+	// the way in: the header offers F3, F4 and F5 from everywhere and the panel's
 	// harness row names F3 in its hint, and a surface that swallowed the key
 	// to its neighbor would make those offers a lie for as long as it was up —
 	// which is exactly where somebody reads them. The screens are peers, so
@@ -2287,6 +2311,14 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return m.openSecrets()
 	}
+	// The Pools page, on the function key after that (ADR 26-12-15-029 §3).
+	if keyName(msg) == poolsKey && !m.inPanes() {
+		if m.poolsOpen {
+			m.closePools()
+			return nil
+		}
+		return m.openPools()
+	}
 	// The run options on the same terms again: one key that opens the panel and
 	// closes it, from every screen the window has of its own.
 	//
@@ -2301,7 +2333,7 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.recordConsoleUse("options")
 		m.optionsOpen = !m.optionsOpen
 		if m.optionsOpen {
-			m.harnessesOpen, m.secretsOpen = false, false
+			m.harnessesOpen, m.secretsOpen, m.poolsOpen = false, false, false
 			m.layout()
 			return tea.Batch(m.loadPools(), m.refreshGitCredentialPreview())
 		}
@@ -2321,6 +2353,9 @@ func (m *Model) updateKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		if m.secretsOpen {
 			return m.updateSecrets(msg)
+		}
+		if m.poolsOpen {
+			return m.updatePools(msg)
 		}
 	}
 
@@ -2371,7 +2406,7 @@ func (m *Model) typingIntoPrompt(msg tea.KeyPressMsg) bool {
 // composerHasKeys is whether the composer is what a key reaches, cards and
 // the run options aside: it has the focus and no screen is drawn over it.
 func (m *Model) composerHasKeys() bool {
-	return m.focus == focusPrompt && !m.inPanes() && !m.harnessesOpen && !m.secretsOpen
+	return m.focus == focusPrompt && !m.inPanes() && !m.harnessesOpen && !m.secretsOpen && !m.poolsOpen
 }
 
 // editsText is whether a key is an edit of the text it is typed into: a
@@ -4150,6 +4185,10 @@ func (m *Model) layout() {
 	secretsLeft := max(secretsRoom-waiting-requestsChrome, 1)
 	m.secrets.width, m.secrets.height = m.bodyWidth(), min(max(len(m.secrets.all), 1), secretsLeft)
 	m.secrets.clamp()
+	// The Pools page is measured the way the harnesses page is, for the same
+	// reason.
+	m.poolRows.width, m.poolRows.height = m.bodyWidth(), max(m.pageHeight()-poolsChrome, 0)
+	m.poolRows.clamp()
 	// The workspace takes the whole window: a terminal wants every row it can
 	// get, and the list underneath is not what you are looking at. Every pane
 	// is sized for the box it is drawn in, the hidden tabs included — flipping
@@ -4281,6 +4320,8 @@ func (m *Model) view() tea.View {
 		content = m.viewHarnesses()
 	case m.secretsOpen:
 		content = m.viewSecrets()
+	case m.poolsOpen:
+		content = m.viewPools()
 	default:
 		// The header spans the window; under it the mark stands beside the
 		// list, and the composer spans both again. Each block is drawn with
@@ -4570,6 +4611,7 @@ func (m *Model) headerHints() []hint {
 		keyed("F1", "f1", "help"),
 		keyed(HarnessesKeyName, harnessesKey, "harnesses"),
 		keyed(SecretsKeyName, secretsKey, "secrets"),
+		keyed(PoolsKeyName, poolsKey, "pools"),
 		quit,
 	}
 }
@@ -4729,7 +4771,7 @@ func (m *Model) viewStatus() string {
 // a row: naming a discobox nothing on screen is pointing at would be an answer
 // to a question nobody asked.
 func (m *Model) statusIdentity() string {
-	if m.harnessesOpen || m.focus != focusList {
+	if m.harnessesOpen || m.poolsOpen || m.focus != focusList {
 		return ""
 	}
 	box := m.list.current()
@@ -4918,6 +4960,9 @@ func (m *Model) hints() []hint {
 		}
 		if m.secretsOpen {
 			return m.secretHints()
+		}
+		if m.poolsOpen {
+			return m.poolHints()
 		}
 	}
 	if m.audit != nil && m.inPanes() {
@@ -5200,6 +5245,7 @@ func (m *Model) helpText() string {
 		"",
 		"    " + HarnessesKeyName + "             the harnesses",
 		"    " + SecretsKeyName + "             the project's secrets",
+		"    " + PoolsKeyName + "             the project's pools",
 		"    Ctrl-O         run options",
 		"",
 		"───────────────────────────────────────────────────────────────",
@@ -5579,6 +5625,28 @@ func (m *Model) helpText() string {
 		"                   secret. On a request, Enter answers it",
 		"    r              refresh",
 		"    Esc or " + SecretsKeyName + "      leave this screen",
+		"",
+		"───────────────────────────────────────────────────────────────",
+		"The pools (" + PoolsKeyName + ")",
+		"",
+		"  The project's pools: where its discoboxes run. Each is on one",
+		"  of the project's provider instances, which never changes.",
+		"",
+		"    ↑ ↓ / k j      move            g / G   first / last",
+		"    n              a new pool: a name, a provider instance and",
+		"                   the OS; blank sizes are the provider's",
+		"    e              edit its name and sizes; a new size asks",
+		"                   first, as the machine may be replaced",
+		"    s              make it the project default, used by any",
+		"                   discobox that names no pool",
+		"    c              stop it being the default",
+		"    d              remove it. It asks first; the default pool",
+		"                   cannot be removed until the default is cleared",
+		"    . or Enter     every action, as a menu",
+		"    r              refresh",
+		"    Esc or " + PoolsKeyName + "      leave this screen",
+		"",
+		"      ★ the project default",
 		"",
 		"───────────────────────────────────────────────────────────────",
 		"Run options (Ctrl-O)",

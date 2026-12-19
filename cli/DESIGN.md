@@ -21,6 +21,7 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/signin` | The provider logins a harness bundle declares, run in this process for `admin harness login` and the console (ADR 26-12-15-359 §2): `pkce-paste`, `device-code` and `codex-device-code`, with every URL, client and scope from the declaration and nothing per provider. `Run` shows the account and every host it reaches, and asks before it opens a page or sends a request; a verification page on a new host is asked about again. Its HTTP client follows no redirect, takes no proxy from the environment and refuses at dial time an address that is not public (`pkg/publicaddr`). The CLI keeps no list of approved hosts: the person's confirmation is the approval. |
 | `internal/portforward` | Frontend-independent dynamic port forwarding: local TCP listeners and UDP sockets kept in sync with a remote's announced ports, over a caller-supplied dialer. |
 | `internal/lifetime` | How long a binding lasts, said the way people say it: the presets an approval offers, the words every length-of-time flag parses (`Flag`: `--for`, `--ttl`, `--max-binding-ttl`, `--expires-in`, and `--since` counting back), and how one is read back, with the time a live one has left (`Left`: to the second in its last minute, so it never rounds to the zero that reads as forever). Owned here because the window's picker and the flags have to mean the same thing by "1 week", and `secret bind`, `secret bound` and the window the same thing by "20 seconds left". Zero is forever. |
+| `internal/bytesize` | A size in bytes, said the way `docker run --memory` takes one (`512m`, `8g`, `8GiB`): `Parse`, behind the CLI's size flags (`byteSizeFlag`) and the console's pool size fields alike. Owned here, outside `internal/cli`, because the window cannot import that package and has to mean the same thing by `8g` as the flags do. |
 | `internal/apiroute` | A secret route between the API's shape and `secretroute.Route`, the one reading of a route (ADR 26-10-27-880 §4). The CLI and the console parse, print and edit routes as `secretroute.Route`; this is the one place the two shapes meet, so a field added to a route is carried in one place. |
 | `internal/requestrole` | How a credential request's policy files are shown to the person answering it (ADR 26-11-02-022 §3), shared by `secret request get` and the console's request card: grouped by document digest, never by the name the asking discobox gave them, each beside a summary worked out from the routes the server resolved — hosts, methods, path patterns with wildcards marked, GraphQL operations, MCP tools — and marked when two documents share a name or an argument narrows nothing. Plain text: the caller escapes it. |
 | `internal/secretenv` | The variable a binding that names none is delivered in: the secret's name upper-snaked (`github` is `GITHUB`, `npm-token` is `NPM_TOKEN`). Shared by `--bind`, `secret bind` and the console's binding form, so the three agree on which variable a secret lands in. |
@@ -1194,9 +1195,13 @@ migrates what the old directories held.
 
 Advanced configuration and low-level resource commands are grouped beneath the
 visible `discobox admin` command (`internal/cli/admin.go`): `project`, `box`,
-`terminal`, `exec`, `service`, `provider`, `pool`, `job`, `harness`, `skills`,
+`terminal`, `exec`, `service`, `provider`, `job`, `harness`, `skills`,
 `hooks`, `server`, `remote`, `peer`, `gateway`, `ssh-key`, `ssh-config`,
-`ssh-proxy` and `uninstall` are not root commands.
+`ssh-proxy` and `uninstall` are not root commands. `pool` is both
+([ADR 26-12-15-029](../docs/adr/26-12-15-029-pools-get-a-console-page-and-the-top-level-lists-them.md)):
+the root's `pool` (`pools`) only lists, bare or as `ls`, so somebody can find
+the pool to pass to `run --pool`; making and changing a pool is
+`admin pool`'s.
 
 `admin gateway` manages the project's gateways (ADR 26-10-16-470 §6): `set`
 is the API's `PUT`, so it replaces a gateway whole from its flags, which take
@@ -1608,6 +1613,11 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   prints one line per entry, and the line is what the group's other verbs take:
   an ID, a remote's name, a harness secret's env name, a skills entry as `rm`
   takes it, a record ID `admin audit get` takes.
+- **A bare group prints its help**, except where the group exists only to
+  list: the root's `pool` runs its listing bare, the same as `pool ls`, with
+  the same flags ([ADR 26-12-15-029](../docs/adr/26-12-15-029-pools-get-a-console-page-and-the-top-level-lists-them.md) §1). It takes no
+  argument, so a stray word, `pool create` included, is refused as an unknown
+  command rather than read as a filter (`TestRootPoolOnlyListsThePools`).
 - **Aliases are shown.** Help lists every spelling a command answers to, as
   `run`'s does (`new`, `create`, `r`, `n`). A spelling kept working but not
   taught is a hidden second registration instead (`hiddenSpelling`): `tui`
@@ -1635,7 +1645,8 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
 - **One kind of value, one type** (ADR 26-10-24-254 §2). A length of time is
   `lifetime.Flag` (`forever` only where it is allowed, `NewLapsingFlag`
   otherwise) and `--since` its words back from now; a size is
-  `byteSizeFlag` (`8g`); switching off is `--disabled[=false]`; `--harness` is
+  `byteSizeFlag` (`8g`), which the console's size fields share through
+  `bytesize.Parse`; switching off is `--disabled[=false]`; `--harness` is
   a slug, a name or an ID; a `--secret` is a name or an ID, except
   `admin provider`'s `--secret KEY=@path` (or `KEY=-`), which gives a
   provider's own credential field from a file or stdin and names no project

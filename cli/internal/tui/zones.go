@@ -50,6 +50,7 @@ const (
 	hitPaletteInput
 	hitHarnessRow
 	hitSecretRow
+	hitPoolRow
 	hitRequestRow
 	hitAuditRow
 
