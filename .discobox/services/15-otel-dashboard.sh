@@ -2,7 +2,7 @@
 #---
 # features: [docker]
 # name: OTEL Dashboard
-# description: Runs the Aspire Dashboard OTLP receiver and metrics and traces UI on port 18888
+# description: Runs the Aspire Dashboard OTLP receiver and metrics, traces and logs UI on port 18888
 # ports: 18888
 #---
 

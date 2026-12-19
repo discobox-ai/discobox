@@ -71,6 +71,12 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.OTelTracesEnabled {
 		t.Fatalf("OTelTracesEnabled = true, want false")
 	}
+	if cfg.OTelLogsEnabled {
+		t.Fatalf("OTelLogsEnabled = true, want false")
+	}
+	if cfg.LogOutput != LogOutputBoth {
+		t.Fatalf("LogOutput = %q, want both", cfg.LogOutput)
+	}
 }
 
 func TestLoadEnvironmentOverrides(t *testing.T) {
@@ -90,6 +96,8 @@ func TestLoadEnvironmentOverrides(t *testing.T) {
 	t.Setenv("OTEL_METRICS_EXPORTER", "otlp")
 	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "5000")
 	t.Setenv("OTEL_TRACES_EXPORTER", "otlp")
+	t.Setenv("OTEL_LOGS_EXPORTER", "otlp")
+	t.Setenv("DISCOBOX_LOG_OUTPUT", "otlp")
 
 	cfg, err := Load()
 	if err != nil {
@@ -145,6 +153,12 @@ func TestLoadEnvironmentOverrides(t *testing.T) {
 	}
 	if !cfg.OTelTracesEnabled {
 		t.Fatalf("OTelTracesEnabled = false, want true")
+	}
+	if !cfg.OTelLogsEnabled {
+		t.Fatalf("OTelLogsEnabled = false, want true")
+	}
+	if cfg.LogOutput != LogOutputOTLP {
+		t.Fatalf("LogOutput = %q, want otlp", cfg.LogOutput)
 	}
 }
 
@@ -379,6 +393,8 @@ func clearConfigEnv(t *testing.T) {
 		"OTEL_METRICS_EXPORTER",
 		"OTEL_METRIC_EXPORT_INTERVAL",
 		"OTEL_TRACES_EXPORTER",
+		"OTEL_LOGS_EXPORTER",
+		"DISCOBOX_LOG_OUTPUT",
 		"DISCOBOX_ARCHIVE_RETENTION",
 		"DISCOBOX_IMAGE_RETENTION",
 		"DISCOBOX_DOCKER_SANDBOX_BASE_IMAGE",

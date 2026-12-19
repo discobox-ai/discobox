@@ -1193,7 +1193,8 @@ not have therefore moves an autolaunched server's defaults to it, and nothing
 migrates what the old directories held. The list also carries every
 `DISCOBOX_ENCRYPTION_*` setting and every `OTEL_*`
 variable, so the shell's collector, sampler and resource reach the server
-with its exporter switches. `systemd-run` is given each variable's name and
+with its exporter switches, and `DISCOBOX_LOG_OUTPUT`, which says whether the
+log records `OTEL_LOGS_EXPORTER` exports stay on the console too. `systemd-run` is given each variable's name and
 reads its value from its own environment, so no value, some of them secrets,
 appears on a command line another local user can read.
 

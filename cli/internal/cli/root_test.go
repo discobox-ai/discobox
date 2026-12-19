@@ -2065,6 +2065,10 @@ func TestLocalServerEnvForwardsOpenTelemetryVariables(t *testing.T) {
 		"OTEL_TRACES_SAMPLER":         "parentbased_traceidratio",
 		"OTEL_TRACES_SAMPLER_ARG":     "0.1",
 		"OTEL_RESOURCE_ATTRIBUTES":    "deployment.environment=staging",
+		"OTEL_LOGS_EXPORTER":          "otlp",
+		// Not an OTEL_ variable, but it says where the logs that
+		// OTEL_LOGS_EXPORTER exports go, so it travels with them.
+		"DISCOBOX_LOG_OUTPUT": "otlp",
 	}
 	for key, value := range want {
 		t.Setenv(key, value)

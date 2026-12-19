@@ -28,13 +28,21 @@ import (
 
 const appName = "discobox"
 
-// The OpenTelemetry specification's own variables. Two name an exporter and
+// The OpenTelemetry specification's own variables. Three name an exporter and
 // one counts milliseconds, so none binds to its field the way every other
 // setting does; Load reads them by hand.
 const (
 	otelExporterEnv       = "OTEL_METRICS_EXPORTER"
 	otelExportIntervalEnv = "OTEL_METRIC_EXPORT_INTERVAL"
 	otelTracesExporterEnv = "OTEL_TRACES_EXPORTER"
+	otelLogsExporterEnv   = "OTEL_LOGS_EXPORTER"
+)
+
+// Where the server's log records go, the values of logOutput.
+const (
+	LogOutputConsole = "console"
+	LogOutputOTLP    = "otlp"
+	LogOutputBoth    = "both"
 )
 
 // Config holds all configuration for discobox-server.
@@ -228,7 +236,7 @@ type Config struct {
 	// Iroh groups the settings of the iroh transport (ADR 0052).
 	Iroh IrohSettings `yaml:"iroh" doc:"Settings for the iroh transport, which is how a server is reached from another network without a port, a certificate, or a name."`
 
-	// OpenTelemetry metrics and trace settings.
+	// OpenTelemetry metrics, trace and log settings.
 	// OTelMetricsEnabled has no env tag because OTEL_METRICS_EXPORTER names an
 	// exporter rather than carrying a boolean, and that name is fixed by the
 	// OpenTelemetry environment specification rather than by us. Load applies
@@ -243,6 +251,13 @@ type Config struct {
 	// OTelTracesEnabled has no env tag for the reason OTelMetricsEnabled has
 	// none: OTEL_TRACES_EXPORTER names an exporter.
 	OTelTracesEnabled bool `yaml:"otelTracesEnabled" doc:"Export OpenTelemetry traces over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. An incoming W3C traceparent header continues its trace, and the standard OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG environment variables choose which traces are kept. The OTEL_TRACES_EXPORTER=otlp environment variable sets this too."`
+	// OTelLogsEnabled has no env tag for the reason OTelMetricsEnabled has
+	// none: OTEL_LOGS_EXPORTER names an exporter.
+	OTelLogsEnabled bool `yaml:"otelLogsEnabled" doc:"Export the server's log records over OTLP/HTTP, to the collector the standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such as http://otel-collector:4318. A record logged while serving a traced request carries that request's trace and span IDs. logOutput says whether the console keeps them too. The OTEL_LOGS_EXPORTER=otlp environment variable sets this too."`
+	// LogOutput only narrows what otelLogsEnabled turns on: with export off
+	// the console is the one output there is, so otlp is refused then rather
+	// than read as a server that logs nowhere.
+	LogOutput string `yaml:"logOutput" env:"DISCOBOX_LOG_OUTPUT" enum:"console,otlp,both" default:"both" doc:"Where the server's log records go when otelLogsEnabled is on: console (standard error, and the server.log a launched server writes), otlp (the collector only), or both. With otelLogsEnabled off, records go to the console whatever this says, and otlp is refused. Slow and failed SQL statements stay on the console in every case. Collect one of the two: a log agent that also reads the console or server.log of a server sending both gets every record twice."`
 
 	// Projects is what the server keeps on its projects, by handle: default
 	// or a project ID (ADR 26-10-17-271). No environment variable can spell
@@ -381,6 +396,10 @@ func Load() (*Config, error) {
 	if exporter, ok := os.LookupEnv(otelTracesExporterEnv); ok && strings.TrimSpace(exporter) != "" {
 		cfg.OTelTracesEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
 		fromEnv["otelTracesEnabled"] = true
+	}
+	if exporter, ok := os.LookupEnv(otelLogsExporterEnv); ok && strings.TrimSpace(exporter) != "" {
+		cfg.OTelLogsEnabled = strings.EqualFold(strings.TrimSpace(exporter), "otlp")
+		fromEnv["otelLogsEnabled"] = true
 	}
 	if raw, ok := os.LookupEnv(otelExportIntervalEnv); ok && strings.TrimSpace(raw) != "" {
 		milliseconds, err := strconv.Atoi(strings.TrimSpace(raw))
@@ -612,6 +631,14 @@ func (c *Config) validate(configured func(string) bool) error {
 	}
 	if c.OTelMetricsEnabled && c.OTelMetricExportInterval <= 0 {
 		return fmt.Errorf("otelMetricExportInterval must be greater than 0")
+	}
+	switch c.LogOutput {
+	case LogOutputConsole, LogOutputOTLP, LogOutputBoth:
+	default:
+		return fmt.Errorf("logOutput %q is not console, otlp or both", c.LogOutput)
+	}
+	if !c.OTelLogsEnabled && c.LogOutput == LogOutputOTLP {
+		return fmt.Errorf("logOutput otlp sends log records only to an OpenTelemetry collector, and otelLogsEnabled is off, so the server would log nowhere; set otelLogsEnabled (or OTEL_LOGS_EXPORTER=otlp), or logOutput to console or both")
 	}
 	if _, err := c.Iroh.BindAddrPorts(); err != nil {
 		return err
