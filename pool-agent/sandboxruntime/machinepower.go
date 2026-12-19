@@ -468,10 +468,14 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// a thaw's after-thaw steps, or the resumed call to an agent restarted
 	// in place. One that fails leaves the record for the next start, and so
 	// does the state poll's resume of it, paused with no freeze recorded,
-	// that did not restart it (pausedSleep, keepPoweredDown).
-	keepPoweredDown := false
+	// that did not restart it (pausedSleep, keepPoweredDown). A start that
+	// booted the machine clears it however it ends: the boot hands over the
+	// wakes due itself, its handover going on detached when the start's
+	// caller leaves (finishBoot), and the next start would otherwise tell
+	// that boot it resumed.
+	keepPoweredDown, booted := false, false
 	defer func() {
-		if err == nil && !keepPoweredDown {
+		if booted || err == nil && !keepPoweredDown {
 			if clearErr := r.clearPoweredDown(sandboxID); clearErr != nil {
 				slog.WarnContext(ctx, "clear a started sandbox machine's record of its power-down", "sandboxId", sandboxID, "error", clearErr)
 			}
@@ -685,11 +689,13 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	r.publishSandboxPhase(ctx, sandboxID, PhaseStartingContainer)
 	if !running {
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
-			// A start that fails part way may leave the machine up.
+			// A start that fails part way may leave the machine up, in a
+			// boot of its own.
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
+			booted = started
 			return fail(fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err))
 		}
-		started = true
+		started, booted = true, true
 	}
 	if !record.Started {
 		record.Started = true
@@ -727,8 +733,10 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		}
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
+			booted = started
 			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
 		}
+		booted = true
 		r.endpoints.Delete(sandboxID)
 		if _, pending, err = r.place(ctx, sandboxID, inst, record, after); err != nil {
 			return fail(err)

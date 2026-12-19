@@ -881,6 +881,13 @@ cleared, and the wake's start found nothing owed (#2518's fourth and fifth
 occurrences). Holding every start for no wake instead would withhold a use's
 after-thaw steps, which ADR 26-11-21-395 §5 gives every start.
 
+Clear `machineRecord.PoweredDown` once a start has booted the machine
+(`booted` in `startLocked`), whatever the start then returns. Why: a boot
+hands over the wakes due itself, and its handover goes on detached when the
+start's caller leaves (`finishBoot` returns `ctx.Err()`); a record left set
+by that failed start made the next start tell the new boot it resumed
+(#2586's merge review).
+
 Begin what the state poll itself starts for a sandbox (its resume of a
 provider's pause, `resumeInBackground`; its settling of a frozen machine,
 `settleFrozenInBackground`) only after the poll's batch is published; a use's
