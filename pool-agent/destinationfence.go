@@ -14,7 +14,8 @@ import (
 const DestinationFenceCommand = "destination-fence"
 
 // RunDestinationFence loads the destination rules of the pool its bootstrap
-// describes. A pool that restricts nothing has none to load.
+// describes. A pool that is not held to public addresses loads only the
+// refusal of link-local and metadata addresses.
 func RunDestinationFence(ctx context.Context) error {
 	bootstrap, err := Load()
 	if err != nil {

@@ -2,9 +2,10 @@
 // destination rule (ADR 26-12-14-049 §6). The pool's builder resolves and
 // pulls images itself, its build steps route out of their own network
 // namespaces, and the agent fetches Git remotes itself, so a rule the proxy
-// alone applied would not bind any of them. An nftables table on the pool
-// refuses each of them every address that is not public, but the ones the
-// operator allows.
+// alone applied would not bind any of them. An nftables table on every pool
+// refuses each of them a link-local or cloud metadata address, as the proxy
+// does, and on a pool held to public addresses every address that is not
+// public, but the ones the operator allows.
 package destfence
 
 import (
@@ -50,9 +51,12 @@ const (
 	cgroupLevels = 8
 )
 
-// host is what the rule set is rendered from besides the rule: what this pool
-// is now.
+// host is what the rule set is rendered from: the rule, and what this pool is
+// now.
 type host struct {
+	// publicOnly is whether the pool is held to public addresses. Without it
+	// the rule set refuses only link-local and metadata addresses.
+	publicOnly bool
 	// resolvers are the name servers a refused caller may still ask.
 	resolvers []netip.Addr
 	// allowed are the addresses the operator allows, a zero port for every one.
@@ -63,8 +67,10 @@ type host struct {
 
 var mu sync.Mutex
 
-// Apply loads the rule set for the rule read returns, or removes it when that
-// restricts nothing. It looks again after loading and loads again if the rule
+// Apply loads the rule set for the rule read returns. A pool that is not held
+// to public addresses gets the rules that refuse link-local and metadata
+// addresses alone, and carries on, with a warning, where they cannot be
+// loaded. It looks again after loading and loads again if the rule
 // moved, or the builder's cgroup came or went, so that of two loads, in this
 // process or another, the later state is what stays. A pool that restricts
 // destinations and cannot load the rules is an error: nothing of it may carry
@@ -88,6 +94,13 @@ func Apply(ctx context.Context, read func() (egress.Destinations, error), inBuil
 			// pulling from private registries and fetching private build
 			// contexts. Nothing of this pool may carry on unfenced.
 			return fmt.Errorf("the builder is running and its cgroup %s is not there to match: this pool needs cgroup v2 to restrict destinations", builderCgroup)
+		}
+		if !rule.PublicOnly && !builder && (inBuilder || builderActive(ctx)) {
+			// The builder fetches a build's ADD URLs and contexts itself,
+			// from the pool, past the buildkit0 rule. A pool that is not
+			// held to public addresses carries on as it did before it
+			// refused link-local addresses, as it does without nft.
+			slog.Warn("the builder's cgroup is not there to match, so its own fetches are not kept from link-local and metadata addresses: this pool needs cgroup v2", "cgroup", builderCgroup)
 		}
 		if err := load(ctx, rule, builder); err != nil {
 			return err
@@ -122,24 +135,23 @@ func builderExists() bool {
 func load(ctx context.Context, rule egress.Destinations, builder bool) error {
 	if _, err := exec.LookPath("nft"); err != nil {
 		if !rule.PublicOnly {
-			// Nothing without nft ever loaded a table.
+			// A pool that is not held to public addresses carries on as it
+			// did before it refused link-local addresses.
+			slog.Warn("this pool has no nft, so its builder and Git fetches are not kept from link-local and metadata addresses")
 			return nil
 		}
 		return errors.New("this pool has no nft, which keeps its builder and Git fetches from addresses that are not public: give the provider a base that has nftables")
 	}
-	ruleset := fmt.Sprintf("table inet %s\ndelete table inet %s\n", table, table)
-	if rule.PublicOnly {
-		ruleset = render(current(ctx, rule, builder))
-	}
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(ruleset)
+	cmd.Stdin = strings.NewReader(render(current(ctx, rule, builder)))
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := childproc.Run(cmd); err != nil {
 		if !rule.PublicOnly {
-			// A pool that never restricted destinations, on a kernel or
-			// an agent without the right to load rules.
-			slog.Debug("remove the pool's destination rules", "error", err, "output", out.String())
+			// A pool that is not held to public addresses, on a kernel or
+			// an agent without the right to load rules, carries on as it
+			// did before it refused link-local addresses.
+			slog.Warn("load the rule set that keeps the pool's builder and Git fetches from link-local and metadata addresses", "error", err, "output", strings.TrimSpace(out.String()))
 			return nil
 		}
 		return fmt.Errorf("load the rule set that keeps the pool's builder and Git fetches to public addresses: %w: %s", err, strings.TrimSpace(out.String()))
@@ -147,17 +159,38 @@ func load(ctx context.Context, rule egress.Destinations, builder bool) error {
 	return nil
 }
 
+// resolvConfs are the files the pool's name servers are read from. Where
+// /etc/resolv.conf names systemd-resolved's stub, BuildKit gives build steps
+// the upstream servers resolved writes to its own file instead, and on Google
+// Cloud that is the metadata address.
+var resolvConfs = []string{"/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"}
+
 // current is what the rule set is rendered from on this pool now.
 func current(ctx context.Context, rule egress.Destinations, builder bool) host {
-	resolvConf, err := os.ReadFile("/etc/resolv.conf")
-	if err != nil {
-		slog.Warn("read the pool's name servers", "error", err)
+	var servers []netip.Addr
+	for _, path := range resolvConfs {
+		resolvConf, err := os.ReadFile(path)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) || path == resolvConfs[0] {
+				slog.Warn("read the pool's name servers", "path", path, "error", err)
+			}
+			continue
+		}
+		for _, addr := range resolvers(string(resolvConf)) {
+			if !slices.Contains(servers, addr) {
+				servers = append(servers, addr)
+			}
+		}
 	}
-	return host{
-		resolvers: resolvers(string(resolvConf)),
-		allowed:   resolve(ctx, rule.Allowed, net.DefaultResolver),
-		builder:   builder,
+	h := host{
+		publicOnly: rule.PublicOnly,
+		resolvers:  servers,
+		builder:    builder,
 	}
+	if rule.PublicOnly {
+		h.allowed = resolve(ctx, rule.Allowed, net.DefaultResolver)
+	}
+	return h
 }
 
 // resolvers are the name servers a resolv.conf names.
@@ -212,10 +245,13 @@ func resolve(ctx context.Context, allowed []string, resolver *net.Resolver) []ne
 // render is the rule set. A build step's traffic is routed, so it is refused
 // on forward. The builder's own and the Git fetches' leave from the pool, so
 // they are refused on output; what stays on the pool is not a destination.
-// A proxy on a private address gets no exemption of its own, since whoever
-// reaches it asks it for any address it reaches: the operator allows it, or it
-// is refused like any other. A connection is reset rather than dropped, so a
-// refused caller fails at once.
+// The pool's name servers on port 53 come first: a cloud's may be on a
+// link-local address, as Google Cloud's is at 169.254.169.254. Link-local and
+// metadata addresses are refused next, so nothing the operator allows admits
+// one. A proxy on a private address gets no exemption of its own, since
+// whoever reaches it asks it for any address it reaches: the operator allows
+// it, or it is refused like any other. A connection is reset rather than
+// dropped, so a refused caller fails at once.
 func render(h host) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "table inet %s\ndelete table inet %s\ntable inet %s {\n", table, table, table)
@@ -223,26 +259,9 @@ func render(h host) string {
 	for _, addr := range h.resolvers {
 		fmt.Fprintf(&b, "\t\t%s daddr %s meta l4proto { tcp, udp } th dport 53 return\n", family(addr), addr)
 	}
-	for _, item := range h.allowed {
-		if item.Port() == 0 {
-			fmt.Fprintf(&b, "\t\t%s daddr %s return\n", family(item.Addr()), item.Addr())
-		} else {
-			fmt.Fprintf(&b, "\t\t%s daddr %s tcp dport %d return\n", family(item.Addr()), item.Addr(), item.Port())
-		}
-	}
-	for _, set := range []struct {
-		family string
-		is6    bool
-	}{{"ip", false}, {"ip6", true}} {
-		var ranges []string
-		for _, prefix := range publicaddr.NotPublic() {
-			if prefix.Addr().Is6() == set.is6 {
-				ranges = append(ranges, prefix.String())
-			}
-		}
-		match := fmt.Sprintf("%s daddr { %s }", set.family, strings.Join(ranges, ", "))
-		fmt.Fprintf(&b, "\t\t%s meta l4proto tcp reject with tcp reset\n", match)
-		fmt.Fprintf(&b, "\t\t%s reject\n", match)
+	refuseRanges(&b, publicaddr.LinkLocalOrMetadataRanges())
+	if h.publicOnly {
+		refusePublicOnly(&b, h)
 	}
 	b.WriteString("\t}\n")
 	fmt.Fprintf(&b, "\tchain forward {\n\t\ttype filter hook forward priority filter; policy accept;\n\t\tiifname %q jump refuse\n\t}\n", buildBridge)
@@ -255,6 +274,41 @@ func render(h host) string {
 	}
 	b.WriteString("\t}\n}\n")
 	return b.String()
+}
+
+// refusePublicOnly is the refuse chain's rules for a pool held to public
+// addresses: the operator's allowed ones, then every one that is not public.
+func refusePublicOnly(b *strings.Builder, h host) {
+	for _, item := range h.allowed {
+		if item.Port() == 0 {
+			fmt.Fprintf(b, "\t\t%s daddr %s return\n", family(item.Addr()), item.Addr())
+		} else {
+			fmt.Fprintf(b, "\t\t%s daddr %s tcp dport %d return\n", family(item.Addr()), item.Addr(), item.Port())
+		}
+	}
+	refuseRanges(b, publicaddr.NotPublic())
+}
+
+// refuseRanges is the rules that refuse every address in ranges, a set for
+// each family.
+func refuseRanges(b *strings.Builder, ranges []netip.Prefix) {
+	for _, set := range []struct {
+		family string
+		is6    bool
+	}{{"ip", false}, {"ip6", true}} {
+		var members []string
+		for _, prefix := range ranges {
+			if prefix.Addr().Is6() == set.is6 {
+				members = append(members, prefix.String())
+			}
+		}
+		if len(members) == 0 {
+			continue
+		}
+		match := fmt.Sprintf("%s daddr { %s }", set.family, strings.Join(members, ", "))
+		fmt.Fprintf(b, "\t\t%s meta l4proto tcp reject with tcp reset\n", match)
+		fmt.Fprintf(b, "\t\t%s reject\n", match)
+	}
 }
 
 func family(addr netip.Addr) string {

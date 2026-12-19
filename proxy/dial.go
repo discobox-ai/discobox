@@ -31,17 +31,28 @@ import (
 // reach are its pool hosts, which the proxy forwards to itself.
 var errOwnLoopback = errors.New("the destination is the pool's own loopback, which no sandbox reaches through its proxy")
 
+// errLinkLocalOrMetadata is a destination at a link-local address or a
+// cloud's metadata address (publicaddr.LinkLocalOrMetadata). A cloud
+// instance's metadata service answers at 169.254.169.254, or at another
+// address the list names, and gives the pool's credentials to whoever asks, so no
+// pool's sandbox reaches one. Private ranges stay reachable: a pool's own
+// networks are on them.
+var errLinkLocalOrMetadata = errors.New("the destination is a link-local address or a cloud's metadata address, which no sandbox reaches through its proxy")
+
 // destinationDialer dials every upstream a client's request goes to, and
-// refuses a connection whose resolved address is this host's own: loopback
-// or unspecified, in either family or IPv4-mapped. It decides on the address
-// the dialer actually connects to, after resolution, so a name that resolves
-// to 127.0.0.1 is refused as surely as the literal.
+// refuses a connection whose resolved address is this host's own, loopback or
+// unspecified, or link-local or a cloud's metadata address, in either family,
+// IPv4-mapped or NAT64. It
+// decides on the address the dialer actually connects to, after resolution,
+// so a name that resolves to 127.0.0.1 or 169.254.169.254 is refused as surely
+// as the literal.
 //
 // The upstream proxy (via) is the exception: it is this proxy's own next hop,
 // not a client's destination, and in a pool nested in a sandbox it is that
 // sandbox's forwarder on loopback. What goes through it is resolved there.
 type destinationDialer struct {
-	// allowLoopback turns the refusal off. Only tests set it, through
+	// allowLoopback turns the loopback refusal off; link-local and metadata
+	// addresses are still refused. Only tests set it, through
 	// Config.AllowLoopbackDestinations, for upstreams they serve on loopback.
 	allowLoopback bool
 	// via is the upstream proxy's address as the transport dials it, or "".
@@ -132,14 +143,25 @@ var errPrivateDestination = errors.New("the destination is not a public address,
 // again, so this cannot decide which address it reaches, and a name that does
 // not resolve here is the upstream's to decide: behind a proxy, a pool may
 // resolve no public name at all.
+//
+// On every pool it refuses an address that is link-local or a cloud's
+// metadata address, in any spelling the upstream may read as one. A name is not resolved for that: the upstream
+// resolves it on its own network, which this proxy cannot see.
 func (d *destinationDialer) refuseNamed(ctx context.Context, addr string) error {
 	rule := d.rule.Load()
-	if rule == nil || !rule.PublicOnly {
-		return nil
-	}
+	publicOnly := rule != nil && rule.PublicOnly
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
+		if !publicOnly {
+			return nil
+		}
 		return fmt.Errorf("dial %s: %w", addr, err)
+	}
+	if literal, err := netip.ParseAddr(hostscope.Normalize(host)); err == nil && publicaddr.LinkLocalOrMetadata(literal) {
+		return fmt.Errorf("%s: %w", addr, errLinkLocalOrMetadata)
+	}
+	if !publicOnly {
+		return nil
 	}
 	if publicaddr.Listed(rule.Allowed, host, port) {
 		return nil
@@ -194,7 +216,8 @@ func hostName(name string) bool {
 var errUpstreamDestination = fmt.Errorf("the destination is the pool's upstream proxy itself: %w", errPrivateDestination)
 
 // refuseHop refuses a destination a client named that is the upstream proxy's
-// address, on a pool held to public addresses or for an upstream on loopback.
+// address, on a pool held to public addresses or for an upstream on loopback,
+// a link-local address or a cloud's metadata address.
 // The dialer exempts that address for this proxy's own next hop, which a
 // client's request must not be able to borrow.
 func (d *destinationDialer) refuseHop(addr string) error {
@@ -204,14 +227,18 @@ func (d *destinationDialer) refuseHop(addr string) error {
 	if rule := d.rule.Load(); rule != nil && rule.PublicOnly {
 		return fmt.Errorf("%s: %w", addr, errUpstreamDestination)
 	}
-	if d.allowLoopback {
-		return nil
-	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("%s: %w", addr, err)
 	}
-	if ip, err := netip.ParseAddr(host); (err == nil && ownAddress(ip)) || strings.EqualFold(host, "localhost") {
+	ip, err := netip.ParseAddr(host)
+	if err == nil && publicaddr.LinkLocalOrMetadata(ip) {
+		return fmt.Errorf("%s: %w", addr, errLinkLocalOrMetadata)
+	}
+	if d.allowLoopback {
+		return nil
+	}
+	if (err == nil && ownAddress(ip)) || strings.EqualFold(host, "localhost") {
 		return fmt.Errorf("%s: %w", addr, errOwnLoopback)
 	}
 	return nil
@@ -252,8 +279,11 @@ func (d *destinationDialer) DialContext(ctx context.Context, network, addr strin
 func (d *destinationDialer) dial(ctx context.Context, network, addr string, isVia bool) (net.Conn, error) {
 	var dialer net.Dialer
 	var controls []func(string, string, syscall.RawConn) error
-	if !d.allowLoopback && !isVia {
-		controls = append(controls, refuseOwnAddress)
+	if !isVia {
+		controls = append(controls, refuseLinkLocalAddress)
+		if !d.allowLoopback {
+			controls = append(controls, refuseOwnAddress)
+		}
 	}
 	rule := d.rule.Load()
 	if rule != nil && rule.PublicOnly && (!isVia || rule.CheckUpstream) {
@@ -375,6 +405,19 @@ func refuseOwnAddress(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+// refuseLinkLocalAddress is a net.Dialer Control: it sees the address each
+// attempt connects to, and refuses a link-local or metadata one.
+func refuseLinkLocalAddress(_, address string, _ syscall.RawConn) error {
+	addrPort, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("dial %s: %w", address, err)
+	}
+	if publicaddr.LinkLocalOrMetadata(addrPort.Addr()) {
+		return fmt.Errorf("%s: %w", address, errLinkLocalOrMetadata)
+	}
+	return nil
+}
+
 // ownAddress reports whether addr is this host's own: loopback, or the
 // unspecified address, which a connect reaches the local host by.
 func ownAddress(addr netip.Addr) bool {
@@ -402,15 +445,19 @@ func proxyDialAddress(upstream *url.URL) string {
 	return net.JoinHostPort(upstream.Hostname(), port)
 }
 
-// refuseOwnLoopback answers a request whose destination resolved to the
-// pool's own loopback with a 403, audited once as blocked. Nothing was sent:
-// the connection is what was refused.
+// refuseDestination answers a request whose destination the destination
+// dialer refused, the pool's own loopback, a link-local or metadata address, or one that
+// is not public on a pool held to public ones, with a 403, audited once as
+// blocked. Nothing was sent: the connection is what was refused.
 //
 // req is the request as the sandbox sent it, which is what is recorded;
 // outbound is what was sent on, whose host is the one refused.
-func (h *httpProxy) refuseOwnLoopback(req, outbound *http.Request, meta *requestMeta, cause error) *http.Response {
+func (h *httpProxy) refuseDestination(req, outbound *http.Request, meta *requestMeta, cause error) *http.Response {
 	why, reason := "resolves to the pool's own loopback, which no sandbox reaches through its proxy", "destination is the pool's own loopback: "
-	if errors.Is(cause, errPrivateDestination) {
+	switch {
+	case errors.Is(cause, errLinkLocalOrMetadata):
+		why, reason = "is a link-local address or a cloud's metadata address, which no sandbox reaches through its proxy", "destination is a link-local or metadata address: "
+	case errors.Is(cause, errPrivateDestination):
 		why, reason = "is not a public address, and this pool's sandboxes reach only public ones unless the server's operator allows the host", "destination is not a public address: "
 	}
 	resp := refusalResponse(req, http.StatusForbidden, fmt.Sprintf("blocked by proxy: %s %s", outbound.Host, why))

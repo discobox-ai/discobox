@@ -347,8 +347,8 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 	switch {
 	case err == nil || meta == nil:
 		return resp, err
-	case errors.Is(err, errOwnLoopback), errors.Is(err, errPrivateDestination):
-		return h.refuseOwnLoopback(req, outbound, meta, err), nil
+	case errors.Is(err, errOwnLoopback), errors.Is(err, errLinkLocalOrMetadata), errors.Is(err, errPrivateDestination):
+		return h.refuseDestination(req, outbound, meta, err), nil
 	case errors.Is(err, errRawRefused):
 		// The body watch recorded this refusal as it failed the read. The
 		// sandbox gets the 403 the row says, not an upstream failure.
