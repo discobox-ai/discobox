@@ -49,8 +49,20 @@ func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
 	if err != nil {
 		return err
 	}
-	return write.Create(pool).Error
+	if err := write.Create(pool).Error; err != nil {
+		if isUniqueIndexViolation(err, "idx_pool_project_name", "pools", "project_id", "name") {
+			return ErrPoolNameTaken
+		}
+		return err
+	}
+	return nil
 }
+
+// ErrPoolNameTaken is CreatePool's and UpdatePool's refusal of a name another
+// pool in the project holds, by idx_pool_project_name. The index is the
+// authority on a pool name's uniqueness, two concurrent creates included, so
+// the service checks no name first.
+var ErrPoolNameTaken = errors.New("a pool in this project already holds that name")
 
 func (s *Store) GetPool(ctx context.Context, projectID, poolID string) (*model.Pool, error) {
 	read, err := s.getRead(ctx)
@@ -90,6 +102,9 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 		}
 		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "person_set_proxy", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
 		if result.Error != nil {
+			if isUniqueIndexViolation(result.Error, "idx_pool_project_name", "pools", "project_id", "name") {
+				return ErrPoolNameTaken
+			}
 			return result.Error
 		}
 		if result.RowsAffected != 0 && referenceChanged {

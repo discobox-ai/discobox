@@ -98,3 +98,10 @@
   (`secret_plan_observations`) were first deleted only by `DeleteSecret`, so a
   project's delete or a sandbox's inline credentials left them behind under
   secret IDs nothing named.
+
+- A new store-owned error is added to the Error Contract section of
+  `DESIGN.md` in the same change, and a unique index's refusal is recognised
+  with `isUniqueIndexViolation`, never with a new copy of its wording. Why:
+  `ErrSandboxNameTaken` was left out of that section, and `ErrPoolNameTaken`
+  nearly was too, with a second copy of the SQLite and Postgres wording (#2593
+  review).

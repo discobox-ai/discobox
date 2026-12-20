@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -337,7 +336,7 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 		// The insert checks the project and reference foreign keys. On
 		// Postgres those checks already hold key-share locks until commit.
 		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
-			if isSandboxNameViolation(err) {
+			if isUniqueIndexViolation(err, "idx_sandbox_project_name", "sandboxes", "project_id", "name") {
 				return ErrSandboxNameTaken
 			}
 			return err
@@ -374,15 +373,6 @@ func loadSandboxSkills(db *gorm.DB, sandbox *model.Sandbox) (*model.Sandbox, err
 // The transaction it was refused in is spent, on Postgres for good, so a
 // caller that tries another handle does so in a new one.
 var ErrSandboxNameTaken = errors.New("a sandbox in this project already holds that name")
-
-// isSandboxNameViolation reports whether err is idx_sandbox_project_name
-// refusing an insert, as each database the server runs on words it: SQLite by
-// the index's columns, Postgres by the index's name.
-func isSandboxNameViolation(err error) bool {
-	text := err.Error()
-	return strings.Contains(text, "UNIQUE constraint failed: sandboxes.project_id, sandboxes.name") ||
-		strings.Contains(text, `unique constraint "idx_sandbox_project_name"`)
-}
 
 // SandboxDeliveryPoolKey reads the immutable assignment for a delivery's
 // project/sandbox dirty ID. Use the sandbox primary key for the lookup.

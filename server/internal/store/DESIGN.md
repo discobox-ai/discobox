@@ -424,6 +424,15 @@ sentinels so store callers can compare errors through this package without
 depending on implementation details. `ErrInUse` is store-owned: a delete
 refused because a live resource still references the target
 (`DeleteHarnessConfig` with sandboxes on it).
+`ErrSandboxNameTaken` is store-owned: `CreateSandbox` refused by
+`idx_sandbox_project_name` because another sandbox in the project holds the
+handle. The sandbox service checks a name first, so the index decides only a
+race between two creates, or a drawn handle that is taken. `ErrPoolNameTaken` is
+store-owned: `CreatePool` or `UpdatePool` refused by `idx_pool_project_name`.
+The pool service checks no name first, so this error is every answer to a
+taken pool name, two concurrent creates included. `isUniqueIndexViolation`
+recognises an index's refusal as SQLite and Postgres each word it, and is the
+one place that wording lives.
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or

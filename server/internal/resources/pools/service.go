@@ -166,7 +166,7 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 			pool.PersonSetProxy = model.PersonWrite(ctx)
 		}
 		if err := txStore.CreatePool(ctx, pool); err != nil {
-			return err
+			return poolNameTaken(err, pool.Name)
 		}
 		if s.pools != nil && s.pools.engine != nil {
 			return s.pools.engine.MarkDirtyTx(ctx, txDB, PoolResourceType, PoolDirtyID(projectID, pool.ID))
@@ -176,6 +176,17 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 		return nil, err
 	}
 	return s.GetPool(ctx, projectID, pool.ID)
+}
+
+// poolNameTaken answers the store's refusal of a name another pool in the
+// project holds as a conflict naming it, and leaves any other error as it is.
+// The refusal comes from the unique index alone, so two creates that race for
+// one name get the same answer as a create after the first.
+func poolNameTaken(err error, name string) error {
+	if errors.Is(err, store.ErrPoolNameTaken) {
+		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("a pool named %q already exists in this project", name))
+	}
+	return err
 }
 
 // checkSandboxOS is the OS a new pool's sandboxes run: the one the body
@@ -355,7 +366,7 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 			pool.PersonSetProxy = current.PersonSetProxy
 		}
 		if err := txStore.UpdatePool(ctx, pool); err != nil {
-			return err
+			return poolNameTaken(err, pool.Name)
 		}
 		// An edit is intent, so its mark preempts a failure backoff: a pool
 		// failing on a setting this fixes is retried now, not when its backoff
