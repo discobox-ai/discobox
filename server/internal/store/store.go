@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -18,6 +19,20 @@ var (
 	// resource still references it.
 	ErrInUse = errors.New("resource is in use")
 )
+
+// isUniqueIndexViolation reports whether err is the unique index refusing a
+// write, as each database the server runs on words it: SQLite by the index's
+// columns ("UNIQUE constraint failed: <table>.<column>, ..."), Postgres by the
+// index's name. columns are the index's, in its order.
+func isUniqueIndexViolation(err error, index, table string, columns ...string) bool {
+	qualified := make([]string, len(columns))
+	for i, column := range columns {
+		qualified[i] = table + "." + column
+	}
+	text := err.Error()
+	return strings.Contains(text, "UNIQUE constraint failed: "+strings.Join(qualified, ", ")) ||
+		strings.Contains(text, `unique constraint "`+index+`"`)
+}
 
 // Store owns GORM handles for application persistence.
 type Store struct {

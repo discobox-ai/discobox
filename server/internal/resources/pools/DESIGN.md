@@ -29,6 +29,12 @@ flowchart LR
 - `service.go` — pool CRUD, the project default pool, and intent submission; a create on a
   disabled provider instance is refused (409), the one place disabled is
   checked.
+  A pool name is unique within its project (`idx_pool_project_name`). The
+  index is the only check: a create or a rename to a taken name is refused by
+  it, the store answers `store.ErrPoolNameTaken` on SQLite and Postgres alike,
+  and the service turns that into a 409 naming the name. Two concurrent
+  creates of one name get the same answer, and no constraint text reaches
+  the client.
   Create validates the backing provider instance and schedules the first
   reconcile; update never touches `ProviderInstanceID` (immutable) and
   re-schedules the reconcile so size changes converge. Both refuse a non-zero
