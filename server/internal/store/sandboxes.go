@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/x/gormdb"
+
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -336,7 +338,7 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 		// The insert checks the project and reference foreign keys. On
 		// Postgres those checks already hold key-share locks until commit.
 		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
-			if isUniqueIndexViolation(err, "idx_sandbox_project_name", "sandboxes", "project_id", "name") {
+			if gormdb.IsUniqueViolation(err, "idx_sandbox_project_name", "sandboxes", "project_id", "name") {
 				return ErrSandboxNameTaken
 			}
 			return err

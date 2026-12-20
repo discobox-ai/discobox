@@ -101,7 +101,13 @@
 
 - A new store-owned error is added to the Error Contract section of
   `DESIGN.md` in the same change, and a unique index's refusal is recognised
-  with `isUniqueIndexViolation`, never with a new copy of its wording. Why:
-  `ErrSandboxNameTaken` was left out of that section, and `ErrPoolNameTaken`
-  nearly was too, with a second copy of the SQLite and Postgres wording (#2593
-  review).
+  with `gormdb.IsUniqueViolation`, never by matching an error's text of its
+  own.
+  Why: `ErrSandboxNameTaken` was left out of that section, and
+  `ErrPoolNameTaken` nearly was too, with a second copy of the SQLite and
+  Postgres wording (#2593 review).
+- A test of a unique index's refusal runs on every driver the store supports:
+  SQLite, Postgres and Turso. Why: the text match the store first used
+  missed Turso's insert refusal, which writes the columns as
+  `pools.(project_id, name)`, so a taken pool name or sandbox handle answered
+  500 on Turso, and no test ran there (#2649 review).

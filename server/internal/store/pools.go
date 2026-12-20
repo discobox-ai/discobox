@@ -10,6 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/x/gormdb"
+
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
@@ -50,7 +52,7 @@ func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
 		return err
 	}
 	if err := write.Create(pool).Error; err != nil {
-		if isUniqueIndexViolation(err, "idx_pool_project_name", "pools", "project_id", "name") {
+		if gormdb.IsUniqueViolation(err, "idx_pool_project_name", "pools", "project_id", "name") {
 			return ErrPoolNameTaken
 		}
 		return err
@@ -102,7 +104,7 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 		}
 		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "person_set_proxy", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
 		if result.Error != nil {
-			if isUniqueIndexViolation(result.Error, "idx_pool_project_name", "pools", "project_id", "name") {
+			if gormdb.IsUniqueViolation(result.Error, "idx_pool_project_name", "pools", "project_id", "name") {
 				return ErrPoolNameTaken
 			}
 			return result.Error
