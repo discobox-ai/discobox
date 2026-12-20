@@ -628,6 +628,16 @@ until curl -s 127.0.0.1:18471/api/projects | grep -q '"id"'; do sleep 1; done
   `DISCOBOX_HARNESS_*` and `DISCOBOX_DEV_DOCKER_IMAGE_*` lines of the
   checkout's `.env`.
 
+- No `task dev` loop in the box, so no exported bundle at all: give it a
+  published release's instead. Put `DISCOBOX_PLATFORM_BUNDLE=ghcr.io/discobox-ai/discobox-platform:<tag>`
+  and `DISCOBOX_HARNESS_SHELL_BUNDLE`, `DISCOBOX_HARNESS_CLAUDE_CODE_BUNDLE` and
+  `DISCOBOX_HARNESS_CODEX_BUNDLE` (`ghcr.io/discobox-ai/discobox-harness-<slug>:<tag>`)
+  in its `DISCOBOX_ENV_FILE`, with `<tag>` the newest release tag
+  (`git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main`;
+  a bare describe can return a `vm/vN` guest tag). Pass `HTTPS_PROXY`,
+  `HTTP_PROXY` and `NO_PROXY` through the `env -i`. A `DISCOBOX_CONFIG_FILE`
+  must exist, even empty. It is up in under a minute and enough to drive any
+  pool or project route.
 - To exercise a stored-row migration, write the old value with `sqlite3
   $S/data/discobox.db` while the server is stopped and read it back right after
   start: built-in harnesses are re-seeded and pools re-reported within seconds,
