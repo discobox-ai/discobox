@@ -430,13 +430,17 @@ handle. The sandbox service checks a name first, so the index decides only a
 race between two creates, or a drawn handle that is taken. `ErrPoolNameTaken` is
 store-owned: `CreatePool` or `UpdatePool` refused by `idx_pool_project_name`.
 The pool service checks no name first, so this error is every answer to a
-taken pool name, two concurrent creates included. `isUniqueIndexViolation`
-recognises an index's refusal as SQLite and Postgres each word it, and is the
-one place that wording lives.
+taken pool name, two concurrent creates included.
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or
 otherwise conditional read or write proves the request is stale.
+
+`gormdb.IsUniqueViolation` (in `discobox-ai/x`) is the one place a unique
+index's refusal is recognised, by each driver's error code: Postgres's
+SQLSTATE and constraint name, SQLite's result code, and Turso's constraint
+error, then the columns their message names. The store passes it the index,
+its table and its columns, and maps a refusal to its own error.
 
 ## File Organization
 

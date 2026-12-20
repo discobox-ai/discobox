@@ -31,7 +31,7 @@ flowchart LR
   checked.
   A pool name is unique within its project (`idx_pool_project_name`). The
   index is the only check: a create or a rename to a taken name is refused by
-  it, the store answers `store.ErrPoolNameTaken` on SQLite and Postgres alike,
+  it, the store answers `store.ErrPoolNameTaken` on SQLite, Postgres and Turso,
   and the service turns that into a 409 naming the name. Two concurrent
   creates of one name get the same answer, and no constraint text reaches
   the client.

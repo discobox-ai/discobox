@@ -115,10 +115,10 @@ func TestSandboxNameTaken(t *testing.T) {
 
 // CreateSandbox names the index's refusal of a taken handle, so a create that
 // drew its handle can draw another (ADR 26-11-19-859); any other refusal is
-// left as the database gave it. Each database words the refusal its own way,
-// so it runs on each (wakeStores).
+// left as the database gave it. Each driver reports the refusal its own way,
+// so it runs on each (nameStores).
 func TestCreateSandboxNamesATakenHandle(t *testing.T) {
-	for engine, open := range wakeStores() {
+	for engine, open := range nameStores() {
 		t.Run(engine, func(t *testing.T) {
 			st := open(t)
 			ctx := context.Background()
