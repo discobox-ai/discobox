@@ -336,7 +336,7 @@ proxy (ADR 26-11-26-536 §3; [Draining](#draining)): SQLite's write lock and
 writer of its own queue. A proxy's schema only adds at open. The columns it
 retires it drops before it serves when it writes the database alone, and
 otherwise once no draining proxy writes with an older schema
-(`DropRetiredColumns`, behind `RecordingConfig.SweepGate`, which the pool
+(`DropRetiredColumns`, behind `Config.SweepGate`, which the pool
 proxy sets only when another proxy is active or draining as it starts), since that
 one's inserts would fail on a column gone. The drop then rewrites the table
 while this proxy serves, once per release that retires a column, and writes
@@ -613,7 +613,7 @@ flowchart LR
   (`proxy.audit.usage.read`) and the row stays pending for the next pass; a
   response that cannot be parsed is marked read, `none`, with the reason.
 - **Start and stop.** The extractor passes over the records and trees every
-  proxy on the database shares, so it starts behind `RecordingConfig.SweepGate`
+  proxy on the database shares, so it starts behind `Config.SweepGate`
   with the sweeper (`StartUsage`), and stops at `Drain` (`StopUsage`).
   It starts once the handover's purges have been run again
   (`finishHandover`), so its first pass, which reads every row still
@@ -636,10 +636,11 @@ an upgraded stream, runs until it ends. The retention sweeper and the usage
 extractor stop at once, a sweep pass under way included (it stops between
 batches, or interrupts one), since the new proxy sweeps and reads the same
 database, trees and records; the new proxy's first pass of each waits on
-`RecordingConfig.SweepGate` until the draining one has exited, since a budget
+`Config.SweepGate` until the draining one has exited, since a budget
 pass would cut a stream spool it is still writing, and two extractors would
 read the same records. What the draining one's writer still writes pending,
-the new extractor's first pass reads. `Close` afterwards cuts what is
+the new extractor's first pass reads. The new proxy's response cache waits on the
+same gate to read its directory again ([Response Cache](#response-cache)). `Close` afterwards cuts what is
 left and flushes the audit, for a bounded time (above).
 
 ## Upgraded Streams
@@ -1436,11 +1437,8 @@ the cache key that only the sidecar holds, and the entry's filename is a hash of
 that key, so such an entry can never be found, counted against the ceiling, or
 evicted. `Commit` therefore writes the sidecar *before* renaming the entry into
 place, which turns that leak into a stray sidecar of a few dozen bytes, and
-`loadIndex` reclaims all three at startup, when this process has nothing in
-flight. An incomplete entry is then abandoned, or belongs to a proxy that is
-still draining. Deleting a draining proxy's incomplete entry keeps that response
-out of the cache and leaves its audit row without a body, because a response
-being cached is not spooled. Its client still receives it. Startup
+`loadIndex` reclaims all three at startup. A proxy that starts alone has nothing
+in flight, so every incomplete entry is abandoned. Startup
 also evicts down to the ceiling, so a ceiling lowered between runs is honored
 without waiting for a store that may never come.
 
@@ -1449,13 +1447,25 @@ its own. The entry that commits last replaces the earlier one on disk, and the
 index counts its size in place of the earlier one's. `Commit` renames the file
 and records its size under one lock, so within one proxy process the recorded
 size is that of the file whose rename came last. The stores of one key also
-share its sidecar, so a store whose rename fails deletes the sidecar only when
-no entry is on disk.
+share its sidecar, so a store whose rename fails leaves the sidecar in place.
+The next start deletes the sidecar if it has no entry.
 
 While a pool hands over from one proxy to the next ([Draining](#draining)), both
 proxies use the same cache directory, and each has its own lock and index. The
-new proxy does not count an entry that the draining proxy commits after the new
-proxy has read the directory. It counts that entry the next time it starts.
+new proxy reads the directory twice:
+
+- **At startup.** The new proxy indexes the complete entries. It deletes no
+  incomplete entry, because the draining proxy may still be writing it.
+- **After the draining proxy has exited.** `Config.SweepGate` opens, and
+  `FinishHandover` reads the directory again. It counts the entries the draining
+  proxy stored, forgets the ones the draining proxy evicted, and deletes the
+  incomplete ones the draining proxy left. The new proxy recognizes its own
+  temporary files by a random string in their names, and keeps them.
+
+Until the second read, the new proxy can't serve an entry the draining proxy
+stored after the first read, or return that entry as an audit body. The
+directory can also exceed the ceiling until then. The draining proxy exits
+within `handover.DrainBound` (30 minutes).
 
 The directory can also be emptied underneath a running proxy: the pool agent
 does it when it clears a pool's caches. An indexed entry whose file is gone is

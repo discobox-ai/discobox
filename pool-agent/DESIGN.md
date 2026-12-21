@@ -2718,7 +2718,8 @@ restarts its units as it did then (`poolruntime.unitsCommand`).
   over starts its sweeps only once the mark is free (`sweepsAfterDrain`: the
   image, snapshot-build and agent sweep, the tree and orphan reapers, the
   proxy-material reaper, the asset sweep; the proxy's retention and spool
-  budget through `RecordingConfig.SweepGate`). A sweep judges what to remove
+  budget, and its response cache's removal of incomplete entries, through
+  `Config.SweepGate`). A sweep judges what to remove
   by what its own process holds, and would otherwise remove a snapshot build,
   a fetch or a stream spool the draining one still writes.
 - **`units apply`** is idempotent. It fingerprints what the slot starts

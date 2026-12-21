@@ -3,6 +3,7 @@ package cache
 import (
 	"bufio"
 	"container/list"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,11 +11,13 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +47,10 @@ type Config struct {
 	MaxSizeBytes int64
 	Patterns     []string
 	ContentAware bool
+	// Handover says that another proxy may still store entries in Dir. New
+	// then deletes no incomplete entry, because the other proxy may be
+	// writing it. The caller calls FinishHandover once that proxy has exited.
+	Handover bool
 }
 
 // Cache is a filesystem-backed response cache with in-memory LRU metadata.
@@ -55,6 +62,10 @@ type Cache struct {
 	mu      sync.Mutex
 	index   *lruIndex
 	stats   Stats
+	// tempInfix is in the name of every temporary file this cache creates. It
+	// is random, so FinishHandover can tell this cache's stores in progress
+	// from the ones another proxy left behind.
+	tempInfix string
 }
 
 // Stats contains cache counters.
@@ -116,7 +127,7 @@ func New(cfg Config) (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Cache{enabled: cfg.Enabled, dir: cfg.Dir, maxSize: cfg.MaxSizeBytes, matcher: matcher, index: newLRUIndex()}
+	c := &Cache{enabled: cfg.Enabled, dir: cfg.Dir, maxSize: cfg.MaxSizeBytes, matcher: matcher, index: newLRUIndex(), tempInfix: tempMarker + rand.Text() + "-"}
 	if !cfg.Enabled {
 		return c, nil
 	}
@@ -129,7 +140,7 @@ func New(cfg Config) (*Cache, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
 		return nil, err
 	}
-	_ = c.loadIndex()
+	_ = c.loadIndex(!cfg.Handover)
 	return c, nil
 }
 
@@ -232,7 +243,7 @@ func (c *Cache) BeginStreamingPut(key string, resp *http.Response) (*StreamingPu
 		return nil, err
 	}
 	hash := cacheKey(key)
-	file, err := os.CreateTemp(c.dir, hash+tempMarker+"*")
+	file, err := os.CreateTemp(c.dir, hash+c.tempInfix+"*")
 	if err != nil {
 		return nil, err
 	}
@@ -299,16 +310,14 @@ func (s *StreamingPut) Commit() error {
 	// against the size ceiling, or evicted: a crash in that window used to leak
 	// the whole body permanently. In this order the same crash leaks a sidecar
 	// of a few dozen bytes, which loadIndex reclaims on the next start.
+	//
+	// A failed rename leaves the sidecar too. Every store of the key shares it,
+	// and during a handover the other proxy can publish an entry at any moment.
+	// Deleting the sidecar then would make that entry unreachable.
 	if err := os.WriteFile(s.metaPath, []byte(s.key), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(s.tempPath, s.path); err != nil {
-		// The sidecar belongs to every store of the key, not to this one. An
-		// entry another store published still needs it: the next start
-		// deletes an entry that has no sidecar.
-		if info, statErr := os.Lstat(s.path); statErr != nil || !info.Mode().IsRegular() {
-			_ = os.Remove(s.metaPath)
-		}
 		return err
 	}
 	s.cache.recordStore(s.key, s.storedSize)
@@ -428,22 +437,35 @@ func (c *Cache) removeEntryFiles(hash string) {
 	_ = os.Remove(filepath.Join(c.dir, hash+metaSuffix))
 }
 
-// loadIndex rebuilds the in-memory index from disk and reclaims everything on
+// FinishHandover reads the directory again, once the proxy that shared it has
+// exited, and makes the index describe what is there. It adds the entries that
+// proxy stored, drops the ones it evicted, and deletes the incomplete ones it
+// left. This cache's own stores in progress are kept.
+func (c *Cache) FinishHandover() error {
+	if c == nil || !c.enabled {
+		return nil
+	}
+	return c.loadIndex(true)
+}
+
+// loadIndex makes the in-memory index describe the entries on disk. When this
+// cache is the directory's only writer (sole), it also reclaims everything on
 // disk the index cannot describe.
 //
 // Three kinds of file outlive a crash or a kill, and none of them is reachable
 // afterwards: a `.tmp-*` entry whose writer is gone, an entry whose sidecar was
 // never written, and a sidecar whose entry was never renamed into place. An
-// unreachable entry is worse than wasted space — the index is keyed by the
+// unreachable entry is worse than wasted space: the index is keyed by the
 // cache key that only the sidecar holds, so such an entry can never be found,
 // counted against the size ceiling, or evicted, and the LRU bound silently
 // stops describing the directory.
 //
-// Startup is where these can be judged. This process has nothing in flight, so
-// an incomplete entry is abandoned, or is a store of the proxy this one is
-// taking over from. Deleting that store's file only makes its Commit fail: its
-// client still gets the response, and the next request fetches it again.
-func (c *Cache) loadIndex() error {
+// While another proxy writes the directory, each of those files may be one of
+// its stores in progress, so none is deleted until that proxy has exited. This
+// cache's own commits hold c.mu, so none is halfway through here.
+func (c *Cache) loadIndex(sole bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
 		return err
@@ -458,7 +480,9 @@ func (c *Cache) loadIndex() error {
 		name := entry.Name()
 		switch {
 		case strings.Contains(name, tempMarker):
-			abandoned = append(abandoned, name)
+			if !strings.Contains(name, c.tempInfix) {
+				abandoned = append(abandoned, name)
+			}
 		case strings.HasSuffix(name, metaSuffix):
 			sidecars[strings.TrimSuffix(name, metaSuffix)] = struct{}{}
 		default:
@@ -469,26 +493,41 @@ func (c *Cache) loadIndex() error {
 			sizes[name] = info.Size()
 		}
 	}
-	for name := range sizes {
-		if _, ok := sidecars[name]; !ok {
-			abandoned = append(abandoned, name)
-			delete(sizes, name)
+
+	// The entries already indexed come first. The other proxy may have
+	// replaced one, evicted it, or deleted the sidecar that a restart needs.
+	for _, key := range c.index.keys() {
+		name := cacheKey(key)
+		size, ok := sizes[name]
+		if !ok {
+			c.stats.CurrentSize -= c.index.remove(key)
+			continue
 		}
-	}
-	for name := range sidecars {
-		if _, ok := sizes[name]; !ok {
-			abandoned = append(abandoned, name+metaSuffix)
+		c.stats.CurrentSize += size - c.index.resize(key, size)
+		if _, ok := sidecars[name]; !ok && sole {
+			_ = os.WriteFile(filepath.Join(c.dir, name+metaSuffix), []byte(key), 0o600)
 		}
-	}
-	for _, name := range abandoned {
-		_ = os.Remove(filepath.Join(c.dir, name))
+		delete(sizes, name)
+		delete(sidecars, name)
 	}
 	for name, size := range sizes {
+		// A sidecar that does not hold the key its name is the hash of is
+		// half written, and does not make the entry reachable.
 		meta, err := os.ReadFile(filepath.Join(c.dir, name+metaSuffix))
-		if err != nil {
+		if err != nil || cacheKey(string(meta)) != name {
+			abandoned = append(abandoned, name)
 			continue
 		}
 		c.stats.CurrentSize += size - c.index.add(string(meta), size)
+		delete(sidecars, name)
+	}
+	for name := range sidecars {
+		abandoned = append(abandoned, name+metaSuffix)
+	}
+	if sole {
+		for _, name := range abandoned {
+			_ = os.Remove(filepath.Join(c.dir, name))
+		}
 	}
 	// A ceiling that was lowered, or a directory that grew while nothing was
 	// evicting it, is brought back into bounds now rather than at the next
@@ -530,6 +569,20 @@ func (i *lruIndex) add(key string, size int64) int64 {
 	item.element = i.list.PushBack(item)
 	i.items[key] = item
 	return 0
+}
+
+// resize records a new size for key, which must be indexed, without marking it
+// used. It returns the size it replaced.
+func (i *lruIndex) resize(key string, size int64) int64 {
+	item := i.items[key]
+	replaced := item.size
+	item.size = size
+	return replaced
+}
+
+// keys returns every indexed key.
+func (i *lruIndex) keys() []string {
+	return slices.Collect(maps.Keys(i.items))
 }
 
 func (i *lruIndex) access(key string) {

@@ -47,8 +47,9 @@ type Server struct {
 	// draining is closed once Drain begins: the listener closing then is
 	// not a failure to serve.
 	draining chan struct{}
-	// sweepStop ends the retention sweeper, which a drain stops before it
-	// waits on the connections wg also counts.
+	// sweepStop ends the retention sweeper and the cache's wait for the end
+	// of a handover. A drain stops both before it waits on the connections wg
+	// also counts.
 	sweepStop chan struct{}
 	sweepOnce sync.Once
 }
@@ -78,7 +79,7 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	// A proxy that writes the database alone drops what its schema retired
 	// before it serves; one with a SweepGate waits for the other to exit
 	// (startRetentionSweeper).
-	if cfg.Recording.SweepGate == nil {
+	if cfg.SweepGate == nil {
 		if err := recorder.DropRetiredColumns(ctx); err != nil {
 			_ = recorder.Close()
 			return nil, fmt.Errorf("audit: %w", err)
@@ -105,6 +106,9 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 		MaxSizeBytes: cfg.Cache.MaxSizeBytes,
 		Patterns:     cfg.Cache.Patterns,
 		ContentAware: cfg.Cache.ContentAware,
+		// The other proxy stores entries until it exits, so the directory is
+		// read again then (startCacheHandover).
+		Handover: cfg.SweepGate != nil,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("cache: %w", err)
@@ -335,6 +339,7 @@ func (s *Server) Serve(tcp net.Listener) error {
 	}
 	s.listener = listener
 	s.startRetentionSweeper()
+	s.startCacheHandover()
 	// The accept loop counts in wg until it returns, so a connection it
 	// accepted just before a drain closed the listener is admitted while Drain
 	// and Close still wait on wg, never after their Wait began at zero.
@@ -416,17 +421,9 @@ func (s *Server) startRetentionSweeper() {
 		// one: a draining proxy's pass would hold the write lock against the
 		// proxy taking over, and keep this one from exiting (#2314). The
 		// proxy taking over sweeps the same database and trees.
-		ctx, stop := context.WithCancel(contextOrBackground(s.ctx))
+		ctx, stop := s.untilDrained()
 		defer stop()
-		go func() {
-			select {
-			case <-s.closed:
-			case <-s.sweepStop:
-			case <-ctx.Done():
-			}
-			stop()
-		}()
-		if gate := s.cfg.Recording.SweepGate; gate != nil {
+		if gate := s.cfg.SweepGate; gate != nil {
 			if err := gate(ctx); err != nil {
 				// A gate ended by a close or a drain is not an error.
 				if ctx.Err() == nil {
@@ -487,6 +484,51 @@ func (s *Server) startRetentionSweeper() {
 			case <-ticker.C:
 			}
 		}
+	}()
+}
+
+// untilDrained returns a context that ends when the proxy closes or drains.
+func (s *Server) untilDrained() (context.Context, context.CancelFunc) {
+	ctx, stop := context.WithCancel(contextOrBackground(s.ctx))
+	go func() {
+		select {
+		case <-s.closed:
+		case <-s.sweepStop:
+		case <-ctx.Done():
+		}
+		stop()
+	}()
+	return ctx, stop
+}
+
+// startCacheHandover has the response cache read its directory again once the
+// SweepGate opens. The proxy draining beside this one has then exited, and the
+// cache counts what that proxy stored. It is separate from the retention
+// sweeper because the sweeper does not run when recording is off.
+//
+// The caller holds connMu, as for startRetentionSweeper.
+func (s *Server) startCacheHandover() {
+	gate := s.cfg.SweepGate
+	if gate == nil || !s.cfg.Cache.Enabled {
+		return
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		ctx, stop := s.untilDrained()
+		defer stop()
+		err := gate(ctx)
+		if ctx.Err() != nil {
+			// The proxy that takes over from this one reads the directory.
+			return
+		}
+		_, span := proxyTracer().Start(ctx, "proxy.cache.handover")
+		defer span.End()
+		if err == nil {
+			err = s.cache.FinishHandover()
+		}
+		span.SetAttributes(attribute.Int64("proxy.cache.size", s.cache.Stats().CurrentSize))
+		recordSpanError(span, err)
 	}()
 }
 
@@ -621,7 +663,8 @@ func (s *Server) StopAccepting() {
 // closes once its current response is sent, while a CONNECT tunnel, a MITM'd
 // one included, and an upgraded stream run until they end. The retention
 // sweeper stops at once, a pass under way included: the proxy taking over
-// sweeps the same database and trees. The caller closes the proxy afterwards (Close),
+// sweeps the same database and trees. The cache's wait for the end of an
+// earlier handover stops too. The caller closes the proxy afterwards (Close),
 // which cuts what is left and flushes the audit.
 func (s *Server) Drain(ctx context.Context) error {
 	s.StopAccepting()
