@@ -53,3 +53,27 @@ func TestConstrainedMITMCAVouchesForItsHostsAlone(t *testing.T) {
 		}
 	}
 }
+
+// A leaf for an address names it only in an IP SAN. GnuTLS checks the common
+// name of a leaf with no DNS SAN against the CA's DNS name constraints, so a
+// common name holding the address makes Git on Debian or Ubuntu refuse a leaf
+// that a ConstrainedMITMCA for the address vouches for.
+func TestALeafForAnAddressHasNoCommonName(t *testing.T) {
+	prepared, err := PrepareCertificates(PrepareOptions{Dir: filepath.Join(t.TempDir(), "certs"), ProxyURL: "https://127.0.0.1:0", ServerHosts: []string{"127.0.0.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, wantCN := range map[string]string{"172.17.0.1": "", "fe80::1": "", "git.example.com": "git.example.com"} {
+		leaf, err := prepared.Bundle.SignHost(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(leaf.Certificate[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cert.Subject.CommonName != wantCN {
+			t.Errorf("a leaf for %s has common name %q, want %q", host, cert.Subject.CommonName, wantCN)
+		}
+	}
+}
