@@ -303,7 +303,8 @@ conditions that say why. A create on a ready pool in service that isn't
 schedulable fails at once with the messages of its conditions that aren't
 ok. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
 the sandbox's pool must be unrevoked, desired `present`, currently healthy,
-and schedulable. `Pool.Health` derives health from `StatusReportedAt` and the
+and schedulable (`Pool.TakesSandboxes`, which the pool capacity metrics also
+use). `Pool.Health` derives health from `StatusReportedAt` and the
 startup epoch `HealthCheckStartedAt`; `IsReady` is the shared runtime gate.
 The nullable timestamps are additive schema changes and preserve old observations.
 `ReconciledAt` separately dates the last settled runtime attempt, so a startup

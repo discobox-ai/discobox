@@ -588,6 +588,24 @@ func recordPoolPlatform(pool *model.Pool, hosts platform.Platform) bool {
 	return true
 }
 
+// ListPoolCapacityReports returns every project's pools whose agent has
+// reported their capacity, with only the columns that say what it was and
+// whether it still counts (model.Pool.Health, TakesSandboxes). A revoked
+// pool's host is gone, and its last report with it.
+func (s *Store) ListPoolCapacityReports(ctx context.Context) ([]model.Pool, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var pools []model.Pool
+	err = read.
+		Select("id", "desired_state", "state", "ready", "schedulable", "created_at", "health_check_started_at", "status_reported_at", "health_conditions",
+			"available_cpu_vcpus", "available_memory_bytes", "available_storage_bytes").
+		Where("status_reported_at IS NOT NULL AND revoked_at IS NULL").
+		Find(&pools).Error
+	return pools, err
+}
+
 // recordPoolImageKind records the kind of image a pool's agent declared it runs,
 // inside the registration or heartbeat that carried it (ADR 26-10-09-106 §4).
 //
@@ -633,7 +651,7 @@ func (s *Store) SchedulablePoolForSandbox(ctx context.Context, sandbox *model.Sa
 	if err != nil {
 		return nil, err
 	}
-	if !pool.InService() || !pool.IsReady() || !pool.Schedulable {
+	if !pool.TakesSandboxes(time.Now()) {
 		return nil, ErrNotFound
 	}
 	// A pool whose agent has declared nothing — one from before platforms —

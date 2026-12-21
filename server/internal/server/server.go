@@ -341,6 +341,17 @@ func Run(ctx context.Context) error {
 			log.Printf("shut down services: %v", err)
 		}
 	}()
+	stopGauges, err := registerDatabaseGauges(appStore, time.Now)
+	if err != nil {
+		return err
+	}
+	// Before the database closes: telemetry's own shutdown, after it, exports
+	// once more, and would read a closed database.
+	defer func() {
+		if err := stopGauges(); err != nil {
+			log.Printf("stop the database gauges: %v", err)
+		}
+	}()
 	startupLocked = false
 	unlockStartup()
 	// The iroh gate has been answering from authorized_ids alone since the
