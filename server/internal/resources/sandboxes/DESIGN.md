@@ -1581,8 +1581,8 @@ materializes the same way, its row carrying the delivery (`SandboxSecret.Raw`).
 Its sentinel is only the pool's handle for the value: every send of the set
 (`sentinelDelivery`) puts it in `RawSecrets`, with its grants in
 `SentinelGrants`, never among the sentinels or in the secret environment, and
-neither a harness run in the sandbox (`AssignSandboxHarnessSecrets`) nor a
-harness capture is handed it. `RawSecrets` is sent only when there are any, so
+a harness run in the sandbox (`AssignSandboxHarnessSecrets`) is never handed
+it. `RawSecrets` is sent only when there are any, so
 a pool that predates them is not sent a field it would refuse.
 
 A change to a binding, to a secret's routes (ADR 26-10-02-924), or to the
