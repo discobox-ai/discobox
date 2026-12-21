@@ -395,6 +395,12 @@ type StatusRequest struct {
 	// one from before sends none, and is sent no route with one, which its
 	// decoder would refuse.
 	SentinelWebSocket bool `json:"sentinelWebSocket"`
+	// SentinelGit declares that this agent takes a sentinel route's Git
+	// block, and its proxy matches it against Git's smart-HTTP requests (ADR
+	// 26-12-21-520 §1). Always true from an agent that has them; one from
+	// before sends none, and is sent no route with one, which its decoder
+	// would refuse.
+	SentinelGit bool `json:"sentinelGit"`
 	// SentinelFormPlaces declares that this agent takes a body block's form
 	// places (form:NAME, #1577), and its proxy swaps a sentinel at the form
 	// fields they name. Always true from an agent that has them; one from

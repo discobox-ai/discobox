@@ -574,6 +574,9 @@ func (a *App) deliverParkedSource(ctx context.Context, client *apiclientgen.Clie
 	if err != nil {
 		return nil, nil, err
 	}
+	// This delivery follows the create's: a bound source that failed then
+	// is asked for again, since its binding may have been fixed since.
+	options.AskAgain = true
 	if err := sandboxcreate.DeliverSource(ctx, client, projectID, sandbox, local, gitServerURL, token, step, options); err != nil {
 		return nil, nil, err
 	}

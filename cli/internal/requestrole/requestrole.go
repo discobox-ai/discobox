@@ -112,11 +112,12 @@ func (r Role) Notes() []string {
 // Summary is what routes grant, worked out from them alone: the hosts, the
 // methods (or any method), the path patterns with every wildcard marked (or
 // any path), the GraphQL operations and MCP tools, the body places, and the
-// WebSocket message places in plain words. On a REST API the path
-// is the scope, so it is never left out.
+// WebSocket message places in plain words, and the Git fetches and pushes of
+// the repositories a Git route names. On a REST API the path is the scope,
+// so it is never left out.
 func Summary(routes []secretroute.Route) string {
-	var hosts, methods, paths, graphql, mcp, places, messages []string
-	anyMethod, anyPath := false, false
+	var hosts, methods, paths, graphql, mcp, places, messages, git []string
+	anyMethod, anyPath, http := false, false, false
 	add := func(list *[]string, values ...string) {
 		for _, value := range values {
 			if !slices.Contains(*list, value) {
@@ -129,6 +130,19 @@ func Summary(routes []secretroute.Route) string {
 			continue
 		}
 		add(&hosts, route.Hosts...)
+		if route.Git != nil {
+			repositories := "any repository"
+			if len(route.Paths) > 0 {
+				var marked []string
+				for _, path := range route.Paths {
+					marked = append(marked, MarkWildcards(path))
+				}
+				repositories = strings.Join(marked, ", ")
+			}
+			add(&git, "Git "+strings.Join(route.Git.Operations, ",")+" of "+repositories)
+			continue
+		}
+		http = true
 		if len(route.Methods) == 0 {
 			anyMethod = true
 		}
@@ -181,7 +195,13 @@ func Summary(routes []secretroute.Route) string {
 			pathText += " (and " + strings.Join(paths, ", ") + ")"
 		}
 	}
-	parts := []string{strings.Join(hosts, ","), methodText, pathText}
+	parts := []string{strings.Join(hosts, ",")}
+	if http {
+		parts = append(parts, methodText, pathText)
+	}
+	if len(git) > 0 {
+		parts = append(parts, strings.Join(git, "; "))
+	}
 	if len(graphql) > 0 {
 		parts = append(parts, "graphql "+strings.Join(graphql, "; "))
 	}

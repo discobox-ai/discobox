@@ -49,6 +49,13 @@ func Input(route secretroute.Route) apimodel.SecretRouteInput {
 		}
 		in.Websocket = apiclientgen.NewOptSecretRouteWebSocket(ws)
 	}
+	if route.Git != nil {
+		git := apimodel.SecretRouteGit{Operations: make([]apiclientgen.SecretRouteGitOperationsItem, 0, len(route.Git.Operations))}
+		for _, operation := range route.Git.Operations {
+			git.Operations = append(git.Operations, apiclientgen.SecretRouteGitOperationsItem(operation))
+		}
+		in.Git = apiclientgen.NewOptSecretRouteGit(git)
+	}
 
 	return in
 }
@@ -94,6 +101,12 @@ func Route(route apimodel.SecretRoute) secretroute.Route {
 				}
 			}
 			out.WebSocket.Places = append(out.WebSocket.Places, next)
+		}
+	}
+	if git, ok := route.Git.Get(); ok {
+		out.Git = &secretroute.Git{Operations: make([]string, 0, len(git.Operations))}
+		for _, operation := range git.Operations {
+			out.Git.Operations = append(out.Git.Operations, string(operation))
 		}
 	}
 	return out

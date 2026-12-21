@@ -29,7 +29,11 @@ import (
 //
 // Every pull is logged as it starts and ends, with its lock waits and the
 // time each step took (pullTrace).
-func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, report func(gitprogress.Progress)) (result sourcecache.Delivery, err error) {
+//
+// via is a bound pull's way through the pool's proxy (ADR 26-12-21-520 §2),
+// nil for any other pull. It goes with the request's credential, which is then
+// the box's sentinel.
+func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, via *ProxyRoute, report func(gitprogress.Progress)) (result sourcecache.Delivery, err error) {
 	key, remote, sandboxID, slug, commit, branch, snapshot, credential := request.Key, request.Remote, request.SandboxID, request.Slug, request.Commit, request.Branch, request.Snapshot, request.Credential
 	trace := startPullTrace(ctx, "pull", key, sandboxID, slug)
 	defer func() { trace.finish(ctx, result.Status, err) }()
@@ -60,7 +64,7 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 	trace.step("cacheWait")
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	flight, joined, err := s.fetchRemote(ctx, path, u, credential, true, trace, report)
+	flight, joined, err := s.fetchRemote(ctx, path, u, credential, via, true, trace, report)
 	if err != nil {
 		left = flight
 		return result, err
@@ -72,7 +76,7 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 		// pull in its place, which brings only what moved; a commit still
 		// missing after that is fetched alone below.
 		flight.leave()
-		if flight, _, err = s.fetchRemote(ctx, path, u, credential, true, trace, report); err != nil {
+		if flight, _, err = s.fetchRemote(ctx, path, u, credential, via, true, trace, report); err != nil {
 			left = flight
 			return result, err
 		}
@@ -110,7 +114,7 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 			return result, err
 		}
 		scratch = append(scratch, done)
-		env, args, err := pullArgs(tmp, u, credential)
+		env, args, err := pullArgs(tmp, u, credential, via)
 		if err != nil {
 			return result, err
 		}
@@ -221,24 +225,35 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 // deliver it itself.
 func remoteURL(key, remote string) (*url.URL, sourcecache.Delivery, bool) {
 	result := sourcecache.Delivery{Status: sourcecache.Unreachable}
+	u, ok := PullURL(key, remote)
+	if !ok {
+		return nil, result, false
+	}
+	result.Protocol, result.Host, result.Path = "https", u.Host, strings.TrimPrefix(u.Path, "/")
+	return u, result, true
+}
+
+// PullURL is the HTTPS URL a pull or refresh of the cache keyed by key
+// fetches from, or false for a key or remote that is not one. A bound pull
+// is decided against this URL, the one the fetch requests.
+func PullURL(key, remote string) (*url.URL, bool) {
 	// A creator's own cache of a remote pulls from the same remote.
 	key = sourcecache.SharedKey(key)
 	normalized, ok := strings.CutPrefix(key, "remote/")
 	if !ok {
-		return nil, result, false
+		return nil, false
 	}
 	u, err := url.Parse(remote)
 	if err != nil || u.Scheme != "https" {
 		u, err = url.Parse("https://" + normalized)
 	}
 	if err != nil || u.Host == "" || u.User != nil || sourcecache.RemoteKey(u.String()) != key {
-		return nil, result, false
+		return nil, false
 	}
 	if strings.IndexFunc(u.Host+u.Path, unicode.IsControl) >= 0 {
-		return nil, result, false
+		return nil, false
 	}
-	result.Protocol, result.Host, result.Path = "https", u.Host, strings.TrimPrefix(u.Path, "/")
-	return u, result, true
+	return u, true
 }
 
 // pullScratch makes a pull's private directory inside the cache and the
@@ -279,15 +294,26 @@ func (s *Store) pullScratch(ctx context.Context, path string, trace *pullTrace) 
 	}, nil
 }
 
+// ProxyRoute is how Git reaches a remote through the pool's proxy for a bound
+// pull: the HTTP proxy that carries its connections to the pool proxy under
+// the box's client certificate, with its token in the URL, and the CA file it
+// trusts for the remote's host, the pool proxy's own MITM CA vouching for
+// that host alone.
+type ProxyRoute struct {
+	URL    string
+	CAFile string
+}
+
 // pullRefPrefix is where a pull or refresh fetches to, each under a prefix of
 // its own (pullScratch), before anything is written where a box reads it.
 const pullRefPrefix = "refs/discobox-pulls/"
 
 // pullArgs are the environment and leading arguments of a fetch from u: no
 // prompt, no helper, HTTPS only, and a low-speed bound on silence that lets a
-// large history move. A lent credential reaches Git through an askpass
-// program in tmp, from this process's environment only.
-func pullArgs(tmp string, u *url.URL, credential *sourcecache.Credential) (env, args []string, err error) {
+// large history move. A lent credential, or a bound pull's sentinel, reaches
+// Git through an askpass program in tmp, from this process's environment
+// only.
+func pullArgs(tmp string, u *url.URL, credential *sourcecache.Credential, via *ProxyRoute) (env, args []string, err error) {
 	env = []string{"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=" + os.DevNull}
 	if credential != nil {
 		helper := filepath.Join(tmp, "askpass")
@@ -307,6 +333,14 @@ func pullArgs(tmp string, u *url.URL, credential *sourcecache.Credential) (env, 
 		"fetch", "--progress", "--no-tags", "--no-write-fetch-head", u.String()}
 	if credential != nil {
 		args = append([]string{"-c", "http.proactiveAuth=basic"}, args...)
+	}
+	if credential != nil && via != nil {
+		// A bound pull (ADR 26-12-21-520 §2): through the pool's proxy, as
+		// the box, trusting the proxy's CA for the remote's host alone. Set
+		// as command-line configuration, it wins over the cache's own CA
+		// setting. The proxy's URL holds its token, so it goes in the
+		// environment, which only this user reads, and not in the arguments.
+		env = append(env, "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=http.proxy", "GIT_CONFIG_VALUE_0="+via.URL, "GIT_CONFIG_KEY_1=http.sslCAInfo", "GIT_CONFIG_VALUE_1="+via.CAFile)
 	}
 	return env, args, nil
 }

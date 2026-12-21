@@ -31,7 +31,7 @@ var ErrNotDelivered = errors.New("the source has not been delivered into this po
 // `git fetch --prune` drops them. With one, it is that branch and the tags.
 //
 // Every refresh is logged as a pull is (pullTrace).
-func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest, report func(gitprogress.Progress)) (result sourcecache.Refresh, err error) {
+func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest, via *ProxyRoute, report func(gitprogress.Progress)) (result sourcecache.Refresh, err error) {
 	trace := startPullTrace(ctx, "refresh", request.Key, request.SandboxID, request.Slug)
 	defer func() { trace.finish(ctx, result.Status, err) }()
 	u, delivery, ok := remoteURL(request.Key, request.Remote)
@@ -75,7 +75,7 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		return result, err
 	}
 	defer done()
-	env, args, err := pullArgs(tmp, u, request.Credential)
+	env, args, err := pullArgs(tmp, u, request.Credential, via)
 	if err != nil {
 		return result, err
 	}

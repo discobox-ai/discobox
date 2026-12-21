@@ -495,6 +495,12 @@ sandbox's SSH identities and a route's `ssh` block (`sentinelSSH`,
 `Pool.SentinelSSH`, ADR 26-12-12-398 §§4-5), without which its sandboxes are
 sent neither and no route with one. A git source's `ssh` block is its own
 declaration (`sourceSSH`, `Pool.SourceSSH`), read when a sandbox is created.
+It declares whether it takes a route's Git block (`sentinelGit`,
+`Pool.SentinelGit`, ADR 26-12-21-520 §1). An agent that does not is sent no route with a Git block:
+its decoder refuses a field it does not know, so every create and sentinel
+update sent to it would fail. Leaving such a route out only narrows what the
+lists allow. A pool whose agent first declares it has its sentinels sent
+again.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
@@ -539,7 +545,7 @@ field its owner saves by more than one path names each:
 | `HealthCheckStartedAt` | the start of a server with no other live | `Store.BeginPoolHealthChecks`, before workers/listeners |
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
-| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SentinelStrictMethods`, `SentinelSSH`, `SourceDefaultBranch`, `SourceSSH`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
+| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SentinelStrictMethods`, `SentinelSSH`, `SentinelGit`, `SourceDefaultBranch`, `SourceSSH`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
 | `Ready`, `Schedulable`, `HealthConditions`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |

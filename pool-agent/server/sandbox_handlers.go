@@ -93,7 +93,7 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	if out != nil {
 		results := workerapi.PoolSandboxInstanceSourceDeliveries{}
 		for slug, d := range deliveries {
-			results[slug] = workerapi.SourceDelivery{Status: d.Status, Protocol: workerapi.NewOptString(d.Protocol), Host: workerapi.NewOptString(d.Host), Path: workerapi.NewOptString(d.Path)}
+			results[slug] = sourceDeliveryOutput(d)
 		}
 		out.SourceDeliveries = workerapi.NewOptPoolSandboxInstanceSourceDeliveries(results)
 	}

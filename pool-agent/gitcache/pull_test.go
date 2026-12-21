@@ -4,6 +4,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -66,7 +68,7 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	// may not pin it unless the remote actually serves it.
 	w.git("push", path, secret+":refs/namespaces/sbx-other-primary/refs/heads/main")
 	release()
-	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil)
+	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("public pull: %+v, %v", result, err)
 	}
@@ -79,14 +81,14 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	if _, err := git(t.Context(), path, nil, nil, "update-ref", "-d", RemoteRefPrefix+"heads/main"); err != nil {
 		t.Fatal(err)
 	}
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-missing", Slug: "primary", Commit: secret, Branch: "main", Snapshot: false, Credential: nil}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-missing", Slug: "primary", Commit: secret, Branch: "main", Snapshot: false, Credential: nil}, nil, nil)
 	if err != nil || result.Status != sourcecache.MissingCommit {
 		t.Fatalf("private cached object leaked to anonymous source: %+v, %v", result, err)
 	}
 	if got := resolve(t.Context(), path, RemoteRefPrefix+"heads/main"); got != commit {
 		t.Fatal("failed pin discarded fetched remote history")
 	}
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-dirty", Slug: "primary", Commit: commit, Branch: "main", Snapshot: true, Credential: nil}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-dirty", Slug: "primary", Commit: commit, Branch: "main", Snapshot: true, Credential: nil}, nil, nil)
 	if err != nil || result.Status != sourcecache.MissingCommit {
 		t.Fatalf("dirty workspace delivered without client snapshot: %+v, %v", result, err)
 	}
@@ -94,31 +96,31 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 		t.Fatal("dirty namespace was pinned")
 	}
 	dirtyPath := sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-dirty-path", Slug: "primary", Commit: commit, Branch: "main", WorkingPath: "snapshot-only-dir", Snapshot: true}
-	if result, err := store.Pull(t.Context(), dirtyPath, nil); err != nil || result.Status != sourcecache.MissingCommit {
+	if result, err := store.Pull(t.Context(), dirtyPath, nil, nil); err != nil || result.Status != sourcecache.MissingCommit {
 		t.Fatalf("snapshot path incorrectly checked against base: %+v %v", result, err)
 	}
 	invalid := sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-bad-path", Slug: "primary", Commit: commit, Branch: "main", WorkingPath: "missing-dir"}
-	if _, err := store.Pull(t.Context(), invalid, nil); err == nil {
+	if _, err := store.Pull(t.Context(), invalid, nil, nil); err == nil {
 		t.Fatal("pool delivered a source with no requested working path")
 	}
 	// Stop the remote from serving arbitrary object IDs.
 	w.git("--git-dir="+remote, "config", "uploadpack.hideRefs", "refs/namespaces")
 	requireCredential.Store(true)
 	authStatus.Store(http.StatusForbidden)
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-forbidden", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-forbidden", Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 	if err != nil || result.Status != sourcecache.NeedsCredential {
 		t.Fatalf("403 challenge: %+v, %v", result, err)
 	}
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-forbidden", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-forbidden", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("lent credential after403: %+v, %v", result, err)
 	}
 	authStatus.Store(http.StatusUnauthorized)
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil, nil)
 	if err != nil || result.Status != sourcecache.NeedsCredential {
 		t.Fatalf("private pull: %+v, %v", result, err)
 	}
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("lent pull: %+v, %v", result, err)
 	}
@@ -129,7 +131,7 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	if strings.Contains(string(data), "password") || strings.Contains(string(data), "reader") {
 		t.Fatal("credential persisted in git config")
 	}
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-three", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-three", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil, nil)
 	if err != nil || result.Status != sourcecache.NeedsCredential {
 		t.Fatalf("later anonymous pull retained credential: %+v, %v", result, err)
 	}
@@ -169,7 +171,7 @@ func TestConcurrentPullsOfOneDeliveryAllSucceed(t *testing.T) {
 	}
 	release()
 	pull := func(sandboxID, commit string) (sourcecache.Delivery, error) {
-		return store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: sandboxID, Slug: "primary", Commit: commit, Branch: "main"}, nil)
+		return store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: sandboxID, Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 	}
 	const deliveries = 6
 	for round := range 4 {
@@ -280,5 +282,70 @@ func TestNeedsCredentialReadsGitsWordsNotAPort(t *testing.T) {
 		if got := needsCredential(false, errors.New(message)); got != want {
 			t.Errorf("needsCredential(%q) = %v, want %v", message, got, want)
 		}
+	}
+}
+
+// A bound pull reaches the remote through the proxy its credential names,
+// trusting the CA it names, and sends its credential to the remote, not to
+// the proxy (ADR 26-12-21-520 §2).
+func TestBoundPullGoesThroughItsProxy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("pool Git credential helper requires POSIX shell")
+	}
+	w := newWork(t)
+	commit := w.commit("private")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "x-access-token" || p != "sentinel" {
+			out.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			out.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, suffix, _ := strings.Cut(r.URL.Path, ".git")
+		githttp.ServeBackend(out, r, githttp.Repository{Path: remote, UID: -1, GID: -1}, suffix)
+	}))
+	defer server.Close()
+	var connects atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Proxy-Authorization") == "" {
+			out.Header().Set("Proxy-Authenticate", `Basic realm="pull"`)
+			out.WriteHeader(http.StatusProxyAuthRequired)
+			return
+		}
+		if r.Method != http.MethodConnect || r.Host != strings.TrimPrefix(server.URL, "https://") {
+			out.WriteHeader(http.StatusForbidden)
+			return
+		}
+		connects.Add(1)
+		upstream, err := (&net.Dialer{}).DialContext(r.Context(), "tcp", r.Host)
+		if err != nil {
+			out.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer upstream.Close()
+		out.WriteHeader(http.StatusOK)
+		conn, buffered, err := http.NewResponseController(out).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		go func() { _, _ = io.Copy(upstream, buffered) }()
+		_, _ = io.Copy(conn, upstream)
+	}))
+	defer proxy.Close()
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	url := server.URL + "/repo.git"
+	store := New(t.TempDir())
+	via := &ProxyRoute{URL: "http://pull:token@" + strings.TrimPrefix(proxy.URL, "http://"), CAFile: ca}
+	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: sourcecache.RemoteKey(url), Remote: url, SandboxID: "sbx-bound", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "x-access-token", Password: "sentinel"}}, via, nil)
+	if err != nil || result.Status != sourcecache.Delivered {
+		t.Fatalf("bound pull: %+v, %v", result, err)
+	}
+	if connects.Load() == 0 {
+		t.Fatal("the bound pull did not go through its proxy")
 	}
 }

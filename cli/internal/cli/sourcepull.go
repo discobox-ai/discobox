@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -64,6 +65,15 @@ func resolveGitCredentials(ctx context.Context) (context.Context, error) {
 	return sandboxcreate.WithGitCredentials(ctx, policy, cfg.Path), nil
 }
 
-func (a *App) sourceRetryCommand(projectID, sandboxID string) string {
-	return fmt.Sprintf("%s --server %s --project %s attach --git-credentials=local %s", commandName(), shellQuote(a.serverURL, runtime.GOOS == "windows"), shellQuote(projectID, runtime.GOOS == "windows"), shellQuote(sandboxID, runtime.GOOS == "windows"))
+// sourceRetryCommand is the command that delivers a box's source again after
+// err. It names the local credential strategy, except after a source that a
+// git route binding covers failed: this machine's credential is never used
+// for that source, and the retry only asks the pool again.
+func (a *App) sourceRetryCommand(projectID, sandboxID string, err error) string {
+	strategy := " --git-credentials=local"
+	var bound *sandboxcreate.BoundSourceError
+	if errors.As(err, &bound) {
+		strategy = ""
+	}
+	return fmt.Sprintf("%s --server %s --project %s attach%s %s", commandName(), shellQuote(a.serverURL, runtime.GOOS == "windows"), shellQuote(projectID, runtime.GOOS == "windows"), strategy, shellQuote(sandboxID, runtime.GOOS == "windows"))
 }

@@ -79,6 +79,11 @@ func RefreshSource(ctx context.Context, client sourceDeliveryClient, serverURL, 
 	if err != nil {
 		return RefreshResult{}, err
 	}
+	// A refresh with the box's git route binding that failed is reported as
+	// failed: no lend and no fetch on this machine (ADR 26-12-21-520 §5).
+	if failure := refreshBoundFailure(answer); failure != "" {
+		return RefreshResult{}, fmt.Errorf("refresh %s: %s", displaySafe(remote), displaySafe(failure))
+	}
 	switch answer.Status {
 	case apiclientgen.SourceRefreshStatusRefreshed:
 		return RefreshResult{By: RefreshedByPool, Updates: refUpdates(answer)}, nil
@@ -151,6 +156,12 @@ func (r refresher) lend(ctx context.Context, target credentialTarget) (result Re
 		answer, err := r.pull(ctx, credential)
 		if err != nil {
 			return RefreshResult{}, false, err
+		}
+		if failure := refreshBoundFailure(answer); failure != "" {
+			// A binding came to cover the remote since the anonymous ask:
+			// the pool used it rather than the credential, so the
+			// credential was never judged.
+			return RefreshResult{}, false, fmt.Errorf("refresh %s: %s", displaySafe(r.remote), displaySafe(failure))
 		}
 		switch answer.Status {
 		case apiclientgen.SourceRefreshStatusRefreshed:
@@ -271,6 +282,21 @@ func refUpdates(answer *apiclientgen.SourceRefresh) []sourcecache.RefUpdate {
 	var out []sourcecache.RefUpdate
 	for _, update := range answer.Updates {
 		out = append(out, sourcecache.RefUpdate{Ref: update.Ref, Old: update.Old.Or(""), New: update.New.Or("")})
+	}
+	return out
+}
+
+// refreshBoundFailure is why a refresh the pool made with a git route
+// binding failed, or empty when it did not use one or refreshed.
+func refreshBoundFailure(answer *apiclientgen.SourceRefresh) string {
+	return sourcecache.Delivery{Status: string(answer.Status), Host: answer.Host.Or(""), Path: answer.Path.Or(""), Bindings: sourceBindings(answer.Bindings)}.BoundFailure()
+}
+
+// sourceBindings is the API's account of the bindings a pool pulled with.
+func sourceBindings(in []apiclientgen.SourceBinding) []sourcecache.Binding {
+	var out []sourcecache.Binding
+	for _, b := range in {
+		out = append(out, sourcecache.Binding{ID: b.ID, Env: b.Env})
 	}
 	return out
 }

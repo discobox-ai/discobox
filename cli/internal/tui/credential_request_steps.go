@@ -509,7 +509,7 @@ func singleHTTPRoute(routes []secretroute.Route) string {
 		return ""
 	}
 	r := routes[0]
-	if r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil ||
+	if r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil || r.Git != nil ||
 		len(r.Hosts) != 1 || len(r.Methods) != 1 || len(r.Paths) != 1 {
 		return ""
 	}

@@ -310,6 +310,9 @@ func terminalSafeRoute(route secretroute.Route) secretroute.Route {
 		}
 		route.WebSocket = ws
 	}
+	if route.Git != nil {
+		route.Git = &secretroute.Git{Operations: safe(route.Git.Operations)}
+	}
 	return route
 }
 

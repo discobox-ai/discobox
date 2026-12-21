@@ -53,7 +53,7 @@ func TestPullLogsItsStartAndItsTimedSteps(t *testing.T) {
 	release()
 
 	logs := captureLogs(t)
-	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-one", Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 	if err != nil || result.Status != sourcecache.Delivered {
 		t.Fatalf("pull: %+v, %v", result, err)
 	}
@@ -90,7 +90,7 @@ func TestPullLogsItsStartAndItsTimedSteps(t *testing.T) {
 
 	server.Close()
 	logs = captureLogs(t)
-	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-two", Slug: "primary", Commit: commit, Branch: "main"}, nil, nil)
 	if err != nil || result.Status != sourcecache.Unreachable {
 		t.Fatalf("pull from a remote that is gone: %+v, %v", result, err)
 	}

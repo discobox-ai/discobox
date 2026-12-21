@@ -37,6 +37,12 @@ func SecretRoutesToModel(in []serverapi.SecretRouteInput) []model.SecretRoute {
 		if block, ok := route.Websocket.Get(); ok {
 			next.WebSocket = webSocketToModel(block)
 		}
+		if block, ok := route.Git.Get(); ok {
+			next.Git = &secretroute.Git{Operations: make([]string, 0, len(block.Operations))}
+			for _, operation := range block.Operations {
+				next.Git.Operations = append(next.Git.Operations, string(operation))
+			}
+		}
 		out = append(out, next)
 	}
 	return out
@@ -68,6 +74,13 @@ func SecretRoutesFromModel(in []model.SecretRoute) []serverapi.SecretRoute {
 		}
 		if route.WebSocket != nil {
 			api.Websocket = serverapi.NewOptSecretRouteWebSocket(webSocketFromModel(route.WebSocket))
+		}
+		if route.Git != nil {
+			block := serverapi.SecretRouteGit{Operations: make([]serverapi.SecretRouteGitOperationsItem, 0, len(route.Git.Operations))}
+			for _, operation := range route.Git.Operations {
+				block.Operations = append(block.Operations, serverapi.SecretRouteGitOperationsItem(operation))
+			}
+			api.Git = serverapi.NewOptSecretRouteGit(block)
 		}
 
 		out = append(out, api)
