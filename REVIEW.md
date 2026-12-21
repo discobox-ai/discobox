@@ -502,6 +502,15 @@ Global review expectations:
   that function runs has the trap read the local. The on-demand step's
   timers were named `started` and turned the report's start date into a
   count of seconds.
+- A script that CI runs in `nix develop` stops exporting the variables it
+  inherits and assigns, as `scripts/live-run.sh` does at its top. `nix
+  develop` exports `out` and `name`, and Bash keeps an inherited variable
+  exported after an assignment. The live run read a long pool journal into
+  `out`, and every later command, the cleanup's included, failed with
+  "Argument list too long" (#2719).
+- A script that CI runs in `nix develop` never calls `compgen`. The Bash there
+  is built without it. List the environment with awk's `ENVIRON` instead, and
+  do not hide a failed listing behind `|| true`.
 
 - A watcher build deadline stops the whole process tree before cleanup and
   retry. Docker starts buildx as a child, and builder setup is go → task →
