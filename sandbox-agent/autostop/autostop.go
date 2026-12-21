@@ -131,15 +131,15 @@ type Config struct {
 	// Execs lists every exec the sandbox has. Its shim-reported fields — when
 	// what it shows last changed, who is attached, when a client last acted —
 	// are the activity the policy reads.
-	Execs func() []execs.Exec
+	Execs func(context.Context) []execs.Exec
 	// PrimaryStatus reads the current primary terminal's effective OSC 7501
 	// state from its shim. Nil status with no error means no primary/report;
 	// an error (or missing reader) defers sleep until SleepCeiling.
-	PrimaryStatus func() (*programstatus.Status, error)
+	PrimaryStatus func(context.Context) (*programstatus.Status, error)
 	// Primary reads the current primary terminal's exec without relaunching
 	// it: a live one when there is one, else the latest. Nil, or false, is no
 	// primary, which never powers anything down.
-	Primary func() (execs.Exec, bool)
+	Primary func(context.Context) (execs.Exec, bool)
 	// Waits are the waits for a person's answer in flight through the
 	// sandbox's credentials relay. Nil is none.
 	Waits *approvalwait.Tracker
@@ -180,9 +180,9 @@ type Config struct {
 // would stop at the next tick. Leases are the exception, and are never
 // remembered: removing one has to release it.
 type Policy struct {
-	execs         func() []execs.Exec
-	primaryStatus func() (*programstatus.Status, error)
-	primary       func() (execs.Exec, bool)
+	execs         func(context.Context) []execs.Exec
+	primaryStatus func(context.Context) (*programstatus.Status, error)
+	primary       func(context.Context) (execs.Exec, bool)
 	waits         *approvalwait.Tracker
 	leaseDir      string
 	sleepDir      string
@@ -295,7 +295,7 @@ func New(cfg Config) *Policy {
 		cfg.Logger = slog.Default()
 	}
 	if cfg.Execs == nil {
-		cfg.Execs = func() []execs.Exec { return nil }
+		cfg.Execs = func(context.Context) []execs.Exec { return nil }
 	}
 	start := cfg.Now().UTC()
 	return &Policy{
@@ -403,19 +403,19 @@ func (p *Policy) Hold(what string) (release func()) {
 // Status reports the policy's view while it is running, and nothing when it is
 // not — a configure-mode sandbox, which never runs it, does not claim a stop
 // time it will never reach.
-func (p *Policy) Status() (State, bool) {
+func (p *Policy) Status(ctx context.Context) (State, bool) {
 	if p == nil || !p.running.Load() {
 		return State{}, false
 	}
-	return p.Evaluate(p.now().UTC()), true
+	return p.Evaluate(ctx, p.now().UTC()), true
 }
 
 // Evaluate computes the policy's view at now from the execs, the open
 // connections, and the leases as they are at this moment, and from the latest
 // activity it has seen before.
-func (p *Policy) Evaluate(now time.Time) State {
+func (p *Policy) Evaluate(ctx context.Context, now time.Time) State {
 	var observed activity
-	for _, e := range p.execs() {
+	for _, e := range p.execs(ctx) {
 		if e.AttacherCount > 0 {
 			observed.consider(now, "client attached to exec "+e.ID)
 		}
@@ -469,7 +469,7 @@ func (p *Policy) Evaluate(now time.Time) State {
 	pending := ReadRequests(p.sleepDir)
 	if len(pending) > 0 {
 		state.Idle = false
-		if p.sleepEligible(pending, now) {
+		if p.sleepEligible(ctx, pending, now) {
 			state.Sleep = latestRequest(pending)
 		}
 	}
@@ -478,9 +478,9 @@ func (p *Policy) Evaluate(now time.Time) State {
 			state.NextWake = wake
 		}
 	}
-	state.PrimaryExitedAt, _ = p.primaryExited()
+	state.PrimaryExitedAt, _ = p.primaryExited(ctx)
 	if state.Idle {
-		state.Blocked = p.waitingOnPerson(now).waiting()
+		state.Blocked = p.waitingOnPerson(ctx, now).waiting()
 	}
 	return state
 }
@@ -498,10 +498,10 @@ func (w personWait) waiting() bool { return w.primaryReport || len(w.waits) > 0 
 // waitingOnPerson reads, now, whether the sandbox waits on a person's answer
 // (ADR 26-12-02-054 §1). A primary status that cannot be read says nothing
 // either way, and the relay's waits still count.
-func (p *Policy) waitingOnPerson(now time.Time) personWait {
+func (p *Policy) waitingOnPerson(ctx context.Context, now time.Time) personWait {
 	out := personWait{waits: p.waits.InFlight(now)}
 	if p.primaryStatus != nil {
-		if status, err := p.primaryStatus(); err == nil && status != nil {
+		if status, err := p.primaryStatus(ctx); err == nil && status != nil {
 			out.primaryReport = status.State == programstatus.Blocked
 		}
 	}
@@ -519,11 +519,11 @@ func (p *Policy) waitingOnPerson(now time.Time) personWait {
 // on then, and this boot's revive has yet to start the next run. A revive in
 // place clears the run's times, so a primary relaunched since is not exited
 // again until its new run ends.
-func (p *Policy) primaryExited() (time.Time, bool) {
+func (p *Policy) primaryExited(ctx context.Context) (time.Time, bool) {
 	if p.primary == nil {
 		return time.Time{}, false
 	}
-	e, ok := p.primary()
+	e, ok := p.primary(ctx)
 	if !ok || (e.Status != execs.StatusExited && e.Status != execs.StatusFailed) {
 		return time.Time{}, false
 	}
@@ -535,7 +535,7 @@ func (p *Policy) primaryExited() (time.Time, bool) {
 
 // sleepEligible is shared by reports and fresh confirmation. Reads of primary
 // status are deliberately not cached: working can resume between the two.
-func (p *Policy) sleepEligible(pending []Request, now time.Time) bool {
+func (p *Policy) sleepEligible(ctx context.Context, pending []Request, now time.Time) bool {
 	if len(pending) == 0 {
 		return false
 	}
@@ -549,7 +549,7 @@ func (p *Policy) sleepEligible(pending []Request, now time.Time) bool {
 	if p.primaryStatus == nil {
 		return false
 	}
-	status, err := p.primaryStatus()
+	status, err := p.primaryStatus(ctx)
 	return err == nil && (status == nil || status.State != programstatus.Working)
 }
 
@@ -591,7 +591,7 @@ func latestRequest(requests []Request) Request {
 // agent of whatever release the pool runs, which truncates on its own hop,
 // and the control plane's store, which keeps microseconds at best on
 // PostgreSQL. Whole seconds is what every hop keeps.
-func (p *Policy) Confirm(reason Reason) (Request, error) {
+func (p *Policy) Confirm(ctx context.Context, reason Reason) (Request, error) {
 	if p == nil {
 		return Request{}, ErrNotConfirmed
 	}
@@ -600,29 +600,29 @@ func (p *Policy) Confirm(reason Reason) (Request, error) {
 	case ReasonExit:
 		// The primary's run has to have ended now: an attach that revived it
 		// since the report started a new one (ADR 26-11-16-372 §3).
-		if _, exited := p.primaryExited(); !exited {
+		if _, exited := p.primaryExited(ctx); !exited {
 			return Request{}, ErrNotConfirmed
 		}
 	case ReasonIdle:
 		// Waiting on a person is blocked's to power down, which the pool
 		// freezes: an idle stop asked for on a status from before the wait
 		// began would lose it (ADR 26-12-02-054 §2).
-		if state := p.Evaluate(now); !state.Idle || state.Blocked {
+		if state := p.Evaluate(ctx, now); !state.Idle || state.Blocked {
 			return Request{}, ErrNotConfirmed
 		}
 	case ReasonBlocked:
-		state := p.Evaluate(now)
+		state := p.Evaluate(ctx, now)
 		if !state.Blocked {
 			return Request{}, ErrNotConfirmed
 		}
 		// Best effort: a note that cannot be written loses the account of
 		// the wait, not the wait, which the answer still wakes.
-		if err := p.writeBlockedNote(p.waitingOnPerson(now)); err != nil {
+		if err := p.writeBlockedNote(p.waitingOnPerson(ctx, now)); err != nil {
 			p.logger.Warn("autostop blocked note", "error", err)
 		}
 	case ReasonSleep:
 		pending := ReadRequests(p.sleepDir)
-		if !p.sleepEligible(pending, now) {
+		if !p.sleepEligible(ctx, pending, now) {
 			return Request{}, ErrNotConfirmed
 		}
 		for _, request := range pending {
@@ -1021,7 +1021,7 @@ func (p *Policy) Run(ctx context.Context) {
 			continue
 		}
 		now := p.now().UTC()
-		state := p.Evaluate(now)
+		state := p.Evaluate(ctx, now)
 		if !state.PrimaryExitedAt.IsZero() {
 			// Ahead of a pending sleep, which would only be a power-off too:
 			// the person has left the box (ADR 26-11-16-372 §4).
@@ -1030,7 +1030,7 @@ func (p *Policy) Run(ctx context.Context) {
 			// Without the control plane a sleep can only be what it always
 			// could: a power-off after eligibility. It is consumed first, as a confirmed
 			// one is.
-			if _, err := p.Confirm(ReasonSleep); err != nil {
+			if _, err := p.Confirm(ctx, ReasonSleep); err != nil {
 				p.logger.Error("autostop consume sleep request", "error", err)
 				continue
 			}

@@ -62,7 +62,7 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 			t.Fatal("value on the shim's command line")
 		}
 	}
-	got, ok := manager.Get(exec.ID)
+	got, ok := manager.Get(context.Background(), exec.ID)
 	if !ok {
 		t.Fatal("exec not found")
 	}

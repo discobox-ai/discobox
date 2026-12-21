@@ -607,7 +607,7 @@ func TestRexAttachEndsWhileItsInputIsWritten(t *testing.T) {
 				attacher.Close()
 			}
 			<-left
-			if current, _ := manager.Get(exec.ID); current.AttacherCount != 0 {
+			if current, _ := manager.Get(context.Background(), exec.ID); current.AttacherCount != 0 {
 				t.Errorf("%d attachers counted after the client left", current.AttacherCount)
 			}
 			if sent {

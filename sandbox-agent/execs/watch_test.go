@@ -94,7 +94,7 @@ func TestListQueriesEveryUnitInOneCall(t *testing.T) {
 	}
 	beforeStatus, beforeList := units.counts()
 
-	if got := len(manager.List()); got != 3 {
+	if got := len(manager.List(context.Background())); got != 3 {
 		t.Fatalf("listed %d execs, want 3", got)
 	}
 
@@ -559,6 +559,13 @@ func (a *observingAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 		out = append(out, cloneExec(exec))
 	}
 	return out, nil
+}
+
+func (a *observingAudit) LoadExecRecord(_ context.Context, id string) (Exec, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exec, ok := a.records[id]
+	return cloneExec(exec), ok, nil
 }
 
 // await waits for the exec to be observed in the given status. The watcher runs

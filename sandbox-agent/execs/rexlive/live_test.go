@@ -231,7 +231,7 @@ func TestTerminalUnderRex(t *testing.T) {
 		t.Fatalf("size %dx%d", screen.Rows, screen.Cols)
 	}
 	for i := 0; ; i++ {
-		got, _ := b.manager.Get(run.ID)
+		got, _ := b.manager.Get(context.Background(), run.ID)
 		if got.Title == "rex title" {
 			break
 		}
@@ -348,7 +348,7 @@ func TestRunOutlivesTheAgent(t *testing.T) {
 	// The restarted agent provisions again: its runs are read and typed into
 	// while the rex feature is still being provisioned.
 	next := reopenBox(t, dir, provisionspec.StatePending)
-	got, ok := next.manager.Get(run.ID)
+	got, ok := next.manager.Get(context.Background(), run.ID)
 	if !ok || got.Status != execs.StatusRunning || got.BlockID != run.BlockID {
 		t.Fatalf("after the restart: %+v, %v", got, ok)
 	}
@@ -460,7 +460,7 @@ func TestRexRestartLosesTheRun(t *testing.T) {
 			}
 			deadline := time.Now().Add(20 * time.Second)
 			for {
-				got, _ := b.manager.Get(run.ID)
+				got, _ := b.manager.Get(context.Background(), run.ID)
 				if got.Status.Ended() {
 					if got.Status != execs.StatusLost {
 						t.Fatalf("ended as %s (%v, %q), not lost", got.Status, got.ExitCode, got.Error)

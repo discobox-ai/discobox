@@ -107,7 +107,7 @@ func newReviveService(t *testing.T, harness config.Harness) reviveFixture {
 // terminal is in after its harness exits (or its unit is lost to a reboot).
 func markExited(t *testing.T, svc *Service, id string) {
 	t.Helper()
-	exec, ok := svc.Get(id)
+	exec, ok := svc.Get(context.Background(), id)
 	if !ok {
 		t.Fatalf("terminal %s not found", id)
 	}
@@ -178,7 +178,7 @@ func TestReviveResumesDeadTerminalInPlace(t *testing.T) {
 	if len(installer.calls) != 2 {
 		t.Fatalf("installer calls = %d, want one per run", len(installer.calls))
 	}
-	if list := svc.List(); len(list) != 1 {
+	if list := svc.List(context.Background()); len(list) != 1 {
 		t.Fatalf("list = %d execs, want exactly one identity", len(list))
 	}
 	// Reviving a live terminal is a no-op.
@@ -216,7 +216,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if err := svc.EnsurePrimary(context.Background(), []string{"build the thing"}); err != nil {
 		t.Fatalf("first ensure: %v", err)
 	}
-	first, ok := svc.CurrentPrimary()
+	first, ok := svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary after first ensure")
 	}
@@ -237,7 +237,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if err := svc.EnsurePrimary(context.Background(), []string{"build the thing"}); err != nil {
 		t.Fatalf("ensure after death: %v", err)
 	}
-	second, ok := svc.CurrentPrimary()
+	second, ok := svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary after revive")
 	}
@@ -250,7 +250,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if got := harnessArgv(units.starts[1].StartupCommand); len(got) != 3 || got[1] != "resume" {
 		t.Fatalf("revive startupCommand = %v, want the relaunch command, never the prompt", got)
 	}
-	if list := svc.List(); len(list) != 1 {
+	if list := svc.List(context.Background()); len(list) != 1 {
 		t.Fatalf("list = %d execs, want exactly one primary identity", len(list))
 	}
 }
@@ -270,7 +270,7 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 	if err := fx.svc.EnsurePrimary(ctx, []string{"build the thing"}); err != nil {
 		t.Fatalf("ensure primary: %v", err)
 	}
-	primary, ok := fx.svc.CurrentPrimary()
+	primary, ok := fx.svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary after ensure")
 	}
@@ -317,7 +317,7 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 		}
 	}
 	for _, id := range []string{primary.ID, other.ID} {
-		exec, ok := dest.Get(id)
+		exec, ok := dest.Get(context.Background(), id)
 		if !ok {
 			t.Fatalf("terminal %s not found after revive", id)
 		}

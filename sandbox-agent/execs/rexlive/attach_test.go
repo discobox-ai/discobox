@@ -199,7 +199,7 @@ func TestAttach(t *testing.T) {
 		v.viewer.await(t, v.from, "both-5")
 		v.viewer.await(t, v.from, "20 70")
 	}
-	if got, ok := b.manager.Get(run.ID); !ok || got.AttacherCount != 2 || got.LastAccessedAt == nil {
+	if got, ok := b.manager.Get(context.Background(), run.ID); !ok || got.AttacherCount != 2 || got.LastAccessedAt == nil {
 		t.Errorf("attached: %d attachers, accessed %v", got.AttacherCount, got.LastAccessedAt)
 	}
 

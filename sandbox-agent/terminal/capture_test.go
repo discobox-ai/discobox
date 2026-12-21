@@ -961,7 +961,7 @@ func TestCaptureCommandUsesLiveSecretEnvironment(t *testing.T) {
 			t.Fatalf("capture environment token=%q file=%q home=%q", got.Token, got.File, got.Home)
 		}
 	}
-	if len(manager.List()) != 0 {
+	if len(manager.List(context.Background())) != 0 {
 		t.Fatal("capture helper created an execution record")
 	}
 }

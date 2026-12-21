@@ -1,6 +1,7 @@
 package autostop
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,24 +36,24 @@ func TestIdleWhileWaitingOnAPersonIsBlocked(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &clock{now: epoch}
 			p := newPolicy(t, c, nil)
-			p.primaryStatus = func() (*programstatus.Status, error) { return tc.status, tc.readErr }
+			p.primaryStatus = func(context.Context) (*programstatus.Status, error) { return tc.status, tc.readErr }
 			p.waits = &approvalwait.Tracker{}
 			now := epoch.Add(time.Hour)
 			c.Set(now)
 			if tc.waiting {
 				p.waits.Pending(approvalwait.KindRequest, "sr_1", now.Add(-2*time.Second))
 			}
-			state := p.Evaluate(now)
+			state := p.Evaluate(context.Background(), now)
 			if !state.Idle || state.Blocked != tc.blocked {
 				t.Fatalf("idle %v blocked %v, want idle and blocked %v", state.Idle, state.Blocked, tc.blocked)
 			}
-			_, idleErr := p.Confirm(ReasonIdle)
-			_, blockedErr := p.Confirm(ReasonBlocked)
+			_, idleErr := p.Confirm(context.Background(), ReasonIdle)
+			_, blockedErr := p.Confirm(context.Background(), ReasonBlocked)
 			if (idleErr == nil) == tc.blocked || (blockedErr == nil) != tc.blocked {
 				t.Fatalf("confirm idle %v, blocked %v; want only %v confirmed", idleErr, blockedErr, map[bool]Reason{true: ReasonBlocked, false: ReasonIdle}[tc.blocked])
 			}
 			// Not idle: blocked is not reported, however the sandbox waits.
-			if state := p.Evaluate(epoch.Add(time.Minute)); state.Idle || state.Blocked {
+			if state := p.Evaluate(context.Background(), epoch.Add(time.Minute)); state.Idle || state.Blocked {
 				t.Fatalf("before the idle timeout: idle %v blocked %v", state.Idle, state.Blocked)
 			}
 		})
@@ -69,7 +70,7 @@ func TestConfirmingBlockedLeavesANoteForTheNextStart(t *testing.T) {
 	p.waits = &approvalwait.Tracker{}
 	p.waits.Pending(approvalwait.KindTrust, "tr_1", c.Now())
 	p.waits.Pending(approvalwait.KindRequest, "sr_1", c.Now())
-	if _, err := p.Confirm(ReasonBlocked); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonBlocked); err != nil {
 		t.Fatal(err)
 	}
 	note := filepath.Join(p.wakeDir, WakeNextDir, BlockedNote)
@@ -92,10 +93,10 @@ func TestConfirmingBlockedLeavesANoteForTheNextStart(t *testing.T) {
 	}
 
 	p.waits = nil
-	p.primaryStatus = func() (*programstatus.Status, error) {
+	p.primaryStatus = func(context.Context) (*programstatus.Status, error) {
 		return &programstatus.Status{State: programstatus.Blocked}, nil
 	}
-	if _, err := p.Confirm(ReasonBlocked); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonBlocked); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(note); err != nil || !strings.Contains(string(data), "reported blocked") {
@@ -109,7 +110,7 @@ func TestTheBlockedNoteDoesNotFollowALinkOutOfTheWakeDirectory(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	c.Set(epoch.Add(time.Hour))
-	p.primaryStatus = func() (*programstatus.Status, error) {
+	p.primaryStatus = func(context.Context) (*programstatus.Status, error) {
 		return &programstatus.Status{State: programstatus.Blocked}, nil
 	}
 	outside := t.TempDir()
@@ -120,7 +121,7 @@ func TestTheBlockedNoteDoesNotFollowALinkOutOfTheWakeDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The power-down is still confirmed: the note is best effort.
-	if _, err := p.Confirm(ReasonBlocked); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonBlocked); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(outside, BlockedNote)); !os.IsNotExist(err) {
@@ -136,7 +137,7 @@ func TestTheBlockedNoteMakesTheWakeDirectoryTheRunUsers(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	c.Set(epoch.Add(time.Hour))
-	p.primaryStatus = func() (*programstatus.Status, error) {
+	p.primaryStatus = func(context.Context) (*programstatus.Status, error) {
 		return &programstatus.Status{State: programstatus.Blocked}, nil
 	}
 	p.wakeDir = filepath.Join(t.TempDir(), "home", ".discobox", "wake")
@@ -145,7 +146,7 @@ func TestTheBlockedNoteMakesTheWakeDirectoryTheRunUsers(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		p.wakeOwner = &Owner{UID: os.Getuid(), GID: os.Getgid()}
 	}
-	if _, err := p.Confirm(ReasonBlocked); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonBlocked); err != nil {
 		t.Fatal(err)
 	}
 	// Owned by the test's own user here; a root agent hands them over by the

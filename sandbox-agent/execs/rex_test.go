@@ -269,7 +269,7 @@ func TestPlaceRun(t *testing.T) {
 	if rex.release != 1 {
 		t.Fatalf("the launch was released %d times", rex.release)
 	}
-	got, _ := manager.Get(terminal.ID)
+	got, _ := manager.Get(context.Background(), terminal.ID)
 	if got.Title != "live title" || got.Runtime != RuntimeRex || got.BlockID != started.BlockID {
 		t.Fatalf("got %+v", got)
 	}
@@ -420,7 +420,7 @@ func TestStopDuringARexLaunchStands(t *testing.T) {
 	if got.err != nil || got.exec.Status != StatusExited || !got.exec.Stopped {
 		t.Fatalf("start after a stop: %+v, %v", got.exec, got.err)
 	}
-	current, _ := manager.Get(created.ID)
+	current, _ := manager.Get(context.Background(), created.ID)
 	if current.Status != StatusExited || !current.Stopped || current.BlockID != "" {
 		t.Fatalf("record: %s stopped=%v block %q", current.Status, current.Stopped, current.BlockID)
 	}
@@ -523,7 +523,7 @@ func TestStopThatFailsARexLaunchStands(t *testing.T) {
 	if got.err != nil || got.exec.Status != StatusExited || !got.exec.Stopped {
 		t.Fatalf("start after a stop: %+v, %v", got.exec, got.err)
 	}
-	if current, _ := manager.Get(created.ID); current.Status != StatusExited || !current.Stopped || current.Error != "" {
+	if current, _ := manager.Get(context.Background(), created.ID); current.Status != StatusExited || !current.Stopped || current.Error != "" {
 		t.Fatalf("record: %s stopped=%v %q", current.Status, current.Stopped, current.Error)
 	}
 }
@@ -552,7 +552,7 @@ func TestRexStartupCommandFailureLeavesTheRun(t *testing.T) {
 			if err != nil || started.Status != StatusRunning {
 				t.Fatalf("started: %s, %v", started.Status, err)
 			}
-			if current, _ := manager.Get(created.ID); current.Status != StatusRunning || current.ExitedAt != nil {
+			if current, _ := manager.Get(context.Background(), created.ID); current.Status != StatusRunning || current.ExitedAt != nil {
 				t.Fatalf("record: %s, ended %v", current.Status, current.ExitedAt)
 			}
 			if got := len(rex.typed) == 1; got != tc.typed {
@@ -718,13 +718,13 @@ func TestStartSurvivesAnInFlightUnitObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the watcher read before the start was recorded.
-	observed, _ := manager.Get(created.ID)
+	observed, _ := manager.Get(context.Background(), created.ID)
 	if _, err := manager.Start(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
 	manager.refreshExec(ctx, observed, true)
 
-	current, _ := manager.Get(created.ID)
+	current, _ := manager.Get(context.Background(), created.ID)
 	if current.Status != StatusRunning || current.BlockID == "" || current.StartedAt == nil {
 		t.Fatalf("after the observation: %s, block %q, started %v", current.Status, current.BlockID, current.StartedAt)
 	}
@@ -752,7 +752,7 @@ func TestALostRecordIsNotRevivedByItsLiveScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager.refreshExec(ctx, lost, true)
-	if current, _ := manager.Get(created.ID); current.Status != StatusLost {
+	if current, _ := manager.Get(context.Background(), created.ID); current.Status != StatusLost {
 		t.Fatalf("after its live scope was observed: %s", current.Status)
 	}
 }
@@ -900,7 +900,7 @@ func TestStopDuringAShimRelaunchStands(t *testing.T) {
 	if !relaunched.Stopped || relaunched.Status != StatusExited {
 		t.Fatalf("relaunch returned %s stopped=%v", relaunched.Status, relaunched.Stopped)
 	}
-	current, _ := manager.Get(created.ID)
+	current, _ := manager.Get(context.Background(), created.ID)
 	if !current.Stopped || current.Status != StatusExited || current.Unit != created.Unit+"-g2" {
 		t.Fatalf("record: %s stopped=%v unit %q", current.Status, current.Stopped, current.Unit)
 	}

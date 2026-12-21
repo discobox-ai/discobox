@@ -213,7 +213,7 @@ func TestServiceCreateMarksInstallingDuringInstall(t *testing.T) {
 	svc, _ := newTestService(t, nil)
 	// Rewire the service installer to one that can inspect svc mid-install.
 	installer.during = func(context.Context) {
-		execsDuring := svc.List()
+		execsDuring := svc.List(context.Background())
 		if len(execsDuring) == 1 {
 			idDuringInstall = execsDuring[0].ID
 			installingDuringInstall = svc.IsInstalling(idDuringInstall)
@@ -242,7 +242,7 @@ func TestServiceCreateInstallFailureRemovesRecord(t *testing.T) {
 	if _, err := svc.Create(context.Background(), CreateRequest{primary: true}); err == nil {
 		t.Fatalf("expected install failure error")
 	}
-	if execsAfter := svc.List(); len(execsAfter) != 0 {
+	if execsAfter := svc.List(context.Background()); len(execsAfter) != 0 {
 		t.Fatalf("failed install must remove the terminal record, got %d execs", len(execsAfter))
 	}
 }

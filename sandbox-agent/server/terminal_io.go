@@ -23,13 +23,13 @@ import (
 const maxTerminalWait = 60 * time.Second
 
 func (h *handler) GetSandboxExecScreen(ctx context.Context, params sandboxapi.GetSandboxExecScreenParams) (*sandboxapi.SandboxExecScreen, error) {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
 	// The record precedes installation and the shim. A starting terminal has
 	// no screen yet; that is preparation, not an ended session.
-	if exec, ok := h.execs.Get(execID); ok && exec.Status == execs.StatusStarting {
+	if exec, ok := h.execs.Get(ctx, execID); ok && exec.Status == execs.StatusStarting {
 		return nil, statusError{status: http.StatusConflict, message: "discobox terminal is still preparing; retry when preparation finishes"}
 	}
 	screen, err := h.execs.Screen(ctx, execID, int(params.Scrollback.Or(0)))
@@ -57,7 +57,7 @@ func (h *handler) GetSandboxExecScreen(ctx context.Context, params sandboxapi.Ge
 }
 
 func (h *handler) SendSandboxExecInput(ctx context.Context, req *sandboxapi.SandboxExecInputBody, params sandboxapi.SendSandboxExecInputParams) (*sandboxapi.SandboxExecInputResult, error) {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
@@ -75,7 +75,7 @@ func (h *handler) SendSandboxExecInput(ctx context.Context, req *sandboxapi.Sand
 }
 
 func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxExecWaitBody, params sandboxapi.WaitSandboxExecParams) (*sandboxapi.SandboxExecWaitResult, error) {
-	execID, err := h.resolveExecIDReadOnly(params.ExecId)
+	execID, err := h.resolveExecIDReadOnly(ctx, params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
@@ -126,7 +126,7 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 		}
 		if screen.SentAt != nil {
 			since = *screen.SentAt
-		} else if exec, ok := h.execs.Get(execID); ok && exec.StartedAt != nil {
+		} else if exec, ok := h.execs.Get(ctx, execID); ok && exec.StartedAt != nil {
 			since = *exec.StartedAt
 		}
 	}
@@ -157,7 +157,7 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 	var waitingTick <-chan time.Time
 	joinWaiting := h.meta != nil && waitsOnWaitingTag(program)
 	if joinWaiting {
-		if exec, ok := h.execs.Get(execID); ok && terminal.IsPrimary(exec) {
+		if exec, ok := h.execs.Get(ctx, execID); ok && terminal.IsPrimary(exec) {
 			ticker := time.NewTicker(waitingTagPoll)
 			defer ticker.Stop()
 			waitingTick = ticker.C

@@ -965,3 +965,45 @@ func TestExecSignalOnlyOnChange(t *testing.T) {
 		t.Fatal("deleting an exec's record did not signal")
 	}
 }
+
+// An exec observed as it already is commits nothing. Every listing observes
+// every exec in the box's history, settled ones included, so a write per
+// unchanged observation is a write per exec per listing.
+func TestObserveUnchangedExecDoesNotWrite(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
+	created := time.Date(2026, 12, 15, 9, 0, 0, 123456789, time.UTC)
+	exited, code := created.Add(time.Minute), int64(0)
+	exec := execs.Exec{ID: "exec_1", Status: execs.StatusExited, Unit: "discobox-exec-exec_1", CreatedAt: created, ExitedAt: &exited, ExitCode: &code}
+	if err := st.ObserveExec(ctx, exec); err != nil {
+		t.Fatalf("first observation: %v", err)
+	}
+	// data_version, read on one pinned connection, moves when any other
+	// connection commits to the database.
+	sqlDB, err := st.read.DB()
+	if err != nil {
+		t.Fatalf("read pool: %v", err)
+	}
+	conn, err := sqlDB.Conn(ctx)
+	if err != nil {
+		t.Fatalf("pin connection: %v", err)
+	}
+	defer conn.Close()
+	dataVersion := func() int64 {
+		t.Helper()
+		var v int64
+		if err := conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v); err != nil {
+			t.Fatalf("data_version: %v", err)
+		}
+		return v
+	}
+	before := dataVersion()
+	for range 3 {
+		if err := st.ObserveExec(ctx, exec); err != nil {
+			t.Fatalf("observe again: %v", err)
+		}
+	}
+	if after := dataVersion(); after != before {
+		t.Fatalf("observing an unchanged exec committed a write: data_version %d -> %d", before, after)
+	}
+}
