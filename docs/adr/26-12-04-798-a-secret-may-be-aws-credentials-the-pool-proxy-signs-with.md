@@ -448,13 +448,27 @@ same. The rule then reads the host from the right, so the labels to the left
 4. **Service after the region**: the last label is in a short table (`es`,
    `aoss`). That label is the service, and the label before it is the region.
 5. **Legacy dash**: the last label is `s3-<region>`. The service is `s3`.
-6. **Global host**: anything else under the suffix. Its last label is the
-   service, and its region is the partition's: `us-east-1`, or `cn-north-1`
-   for `.com.cn`. A table names the global hosts AWS signs elsewhere:
-   `globalaccelerator.amazonaws.com` at `us-west-2`, and
-   `iam.us-gov.amazonaws.com` at `us-gov-west-1`. A bucket under
-   `s3.amazonaws.com` is `us-east-1`. A bucket in another region there is
-   refused by AWS, which names the bucket's region.
+6. **Global host**: a host with no region label is taken only from a closed
+   table in `pkg/sigv4`, each with the one region AWS signs it for. These are
+   the services that have no regional endpoint, and the legacy global hosts
+   that clients still send to by default:
+
+   | Host | Service | Region |
+   |---|---|---|
+   | `iam.amazonaws.com` | `iam` | `us-east-1` |
+   | `iam.us-gov.amazonaws.com` | `iam` | `us-gov-west-1` |
+   | `route53.amazonaws.com` | `route53` | `us-east-1` |
+   | `route53.amazonaws.com.cn` | `route53` | `cn-northwest-1` |
+   | `cloudfront.amazonaws.com` | `cloudfront` | `us-east-1` |
+   | `globalaccelerator.amazonaws.com` | `globalaccelerator` | `us-west-2` |
+   | `waf.amazonaws.com` | `waf` | `us-east-1` |
+   | `sts.amazonaws.com` | `sts` | `us-east-1` |
+   | `s3.amazonaws.com`, `<bucket>.s3.amazonaws.com` | `s3` | `us-east-1` |
+
+   Any other host under an AWS suffix with no region label is refused
+   (`sigv4: host has no region`), naming the host, until it is added to the
+   table. The rule never guesses a region. A bucket in another region, sent
+   to `s3.amazonaws.com`, is refused by AWS, which names the bucket's region.
 
 So `iam.us-east-1.s3.us-east-1.amazonaws.com`, on the route
 `*.s3.us-east-1.amazonaws.com`, is `s3` in `us-east-1`. A bucket named
@@ -578,8 +592,8 @@ IAM decides whether a box may have one.
 - The proxy now verifies a signature. When it canonicalizes differently from
   an SDK, it fails closed, with a reason. AWS's published SigV4 test suite
   becomes a required test.
-- A service whose signing name is missing from §7's table is refused until
-  it is added.
+- A service whose signing name is missing from §7's table, or a global host
+  missing from its global table, is refused until it is added.
 - Raw bindings (26-10-27-840) stay for what this cannot serve: signed
   streaming, SigV4a, S3 Express, and protocols that are not HTTP. One example
   is an RDS IAM auth token, which is sent as a database password. These are a
