@@ -15,6 +15,7 @@ import (
 	"time"
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -25,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/files"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 	"github.com/discobox-ai/discobox/sandbox-agent/meta"
+	"github.com/discobox-ai/discobox/sandbox-agent/monitors"
 	"github.com/discobox-ai/discobox/sandbox-agent/oomwatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
@@ -145,7 +147,9 @@ const terminalReadyTimeout = 90 * time.Second
 // terminal resumes it in place rather than addressing a dead record
 // (terminal.Relaunches). Plain (non-terminal) exec ids pass through unchanged. Use it for attach/start,
 // where resuming is the goal.
-func (h *handler) resolveExecID(ctx context.Context, execID string) (string, error) {
+//
+// A launch it begins is caller's.
+func (h *handler) resolveExecID(ctx context.Context, caller execcaller.Caller, execID string) (string, error) {
 	// Provisioning waits for its outcome on the request context, before the startup
 	// budget. A live terminal remains usable while a new run provisions.
 	needsLaunch := execID == terminal.PrimaryExecID
@@ -167,14 +171,14 @@ func (h *handler) resolveExecID(ctx context.Context, execID string) (string, err
 	ctx, cancel := context.WithTimeout(ctx, terminalReadyTimeout)
 	defer cancel()
 	if execID == terminal.PrimaryExecID {
-		exec, err := h.terminals.ResolvePrimary(ctx)
+		exec, err := h.terminals.ResolvePrimary(ctx, caller)
 		if err != nil {
 			return "", err
 		}
 		return exec.ID, nil
 	}
 	if exec, ok := h.execs.Get(ctx, execID); ok && terminal.HarnessID(exec) != "" && exec.Status.Ended() {
-		if _, err := h.terminals.Revive(ctx, execID); err != nil {
+		if _, err := h.terminals.Revive(ctx, caller, execID); err != nil {
 			return "", err
 		}
 	}
@@ -203,7 +207,7 @@ func (h *handler) resolveExecIDReadOnly(ctx context.Context, execID string) (str
 // by terminal clients) replays the shim's buffered output on connect.
 func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID string) {
 	replay, _ := strconv.ParseBool(r.URL.Query().Get("replay"))
-	execID, err := h.resolveExecID(r.Context(), execID)
+	execID, err := h.resolveExecID(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		writeExecResolveError(w, err)
 		return
@@ -212,7 +216,7 @@ func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID 
 	// held here rather than left to the shim's count, which ends with the
 	// exec (ADR 0108 §2).
 	release := h.autostop.Hold("attach to exec " + execID)
-	if err := h.execs.Attach(r.Context(), w, r, execID, replay, release); err != nil {
+	if err := h.execs.Attach(r.Context(), requestCaller(r.Context()), w, r, execID, replay, release); err != nil {
 		h.writeAttachError(r.Context(), w, execID, err)
 	}
 }
@@ -263,7 +267,7 @@ func (h *handler) sessionGoneMessage(ctx context.Context, execID string) string 
 // the exec record afterward rather than encoded here — the body is the output as
 // the exec produced it, nothing more.
 func (h *handler) oneShotExecHTTP(w http.ResponseWriter, r *http.Request, execID string) {
-	execID, err := h.resolveExecID(r.Context(), execID)
+	execID, err := h.resolveExecID(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		writeExecResolveError(w, err)
 		return
@@ -279,13 +283,13 @@ func (h *handler) oneShotExecHTTP(w http.ResponseWriter, r *http.Request, execID
 	// broadcast as it happens, and a fast command finishes (and broadcasts its
 	// exit) before a late attacher would register, losing it. Connect first,
 	// start second, then run the attach to completion.
-	oneShot, err := h.execs.ConnectOneShot(r.Context(), execID)
+	oneShot, err := h.execs.ConnectOneShot(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		h.writeAttachError(r.Context(), w, execID, err)
 		return
 	}
 	defer oneShot.Close()
-	if _, err := h.startExec(r.Context(), execID); err != nil {
+	if _, err := h.startExec(r.Context(), requestCaller(r.Context()), execID); err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
 			return
@@ -331,12 +335,12 @@ func execResolveStatusError(err error) error {
 }
 
 func (h *handler) startExecHTTP(w http.ResponseWriter, r *http.Request, execID string) {
-	execID, err := h.resolveExecID(r.Context(), execID)
+	execID, err := h.resolveExecID(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		writeExecResolveError(w, err)
 		return
 	}
-	exec, err := h.startExec(r.Context(), execID)
+	exec, err := h.startExec(r.Context(), requestCaller(r.Context()), execID)
 	if err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			writeJSON(w, http.StatusNotFound, sandboxapi.ErrorResponse{Error: "sandbox exec not found"})
@@ -349,11 +353,26 @@ func (h *handler) startExecHTTP(w http.ResponseWriter, r *http.Request, execID s
 	writeJSON(w, http.StatusOK, &out)
 }
 
+// agentMetadata are the metadata keys the agent tags its own execs with and
+// knows them by afterwards. What it then does to such an exec it records as its
+// own, for a reason read from them, so a client that could set one would have
+// the agent recorded for what the client did (ADR 26-12-21-903 §1).
+var agentMetadata = []string{
+	terminal.MetadataHarnessID, terminal.MetadataPrimary,
+	services.MetadataServiceID, services.MetadataServiceName,
+	monitors.MetadataMonitorID, monitors.MetadataMonitorName, monitors.MetadataMonitorInstance,
+}
+
 // CreateSandboxExec creates a plain exec (command) or, when harnessId is set, an
 // harness terminal (an exec created in harness mode via the terminal layer).
 func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateSandboxExecRequest, _ sandboxapi.CreateSandboxExecParams) (*sandboxapi.CreateSandboxExecResponse, error) {
 	if req == nil {
 		req = &sandboxapi.CreateSandboxExecRequest{}
+	}
+	for _, key := range agentMetadata {
+		if _, ok := req.Metadata.Or(nil)[key]; ok {
+			return nil, statusError{status: http.StatusBadRequest, message: fmt.Sprintf("metadata key %q is the sandbox agent's own; no request may set it", key)}
+		}
 	}
 	harnessID := strings.TrimSpace(req.HarnessId.Or(""))
 	shell := req.Shell.Or(false)
@@ -376,7 +395,7 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 		}
 		waiting, cancel := context.WithTimeout(ctx, terminalReadyTimeout)
 		defer cancel()
-		created, err := h.terminals.Create(waiting, terminal.CreateRequest{
+		created, err := h.terminals.Create(waiting, requestCaller(ctx), terminal.CreateRequest{
 			HarnessID: harnessID,
 			Prompt:    req.Prompt.Or(""),
 			Workdir:   req.Workdir.Or(""),
@@ -404,7 +423,7 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 			return nil, statusError{status: http.StatusConflict, message: message}
 		}
 	}
-	created, err := h.execs.Create(ctx, execs.CreateRequest{
+	created, err := h.execs.Create(ctx, requestCaller(ctx), execs.CreateRequest{
 		Command:          append([]string{}, req.Command...),
 		Shell:            shell,
 		ShellCommandLine: req.ShellCommandLine.Or(""),
@@ -436,7 +455,7 @@ func (h *handler) DeleteSandboxExec(ctx context.Context, params sandboxapi.Delet
 	if h.terminals != nil {
 		remove = h.terminals.Delete
 	}
-	if err := remove(ctx, execID); err != nil {
+	if err := remove(ctx, requestCaller(ctx), execID); err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			return statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 		}
@@ -458,19 +477,19 @@ func (h *handler) GetSandboxExec(ctx context.Context, params sandboxapi.GetSandb
 	return &out, nil
 }
 
-func (h *handler) startExec(ctx context.Context, id string) (execs.Exec, error) {
+func (h *handler) startExec(ctx context.Context, caller execcaller.Caller, id string) (execs.Exec, error) {
 	if existing, ok := h.execs.Get(ctx, id); ok && terminal.HarnessID(existing) != "" {
-		return h.terminals.Start(ctx, id)
+		return h.terminals.Start(ctx, caller, existing)
 	}
-	return h.execs.Start(ctx, id)
+	return h.execs.Start(ctx, caller, id)
 }
 
 func (h *handler) StartSandboxExec(ctx context.Context, params sandboxapi.StartSandboxExecParams) (*sandboxapi.SandboxExec, error) {
-	execID, err := h.resolveExecID(ctx, params.ExecId)
+	execID, err := h.resolveExecID(ctx, requestCaller(ctx), params.ExecId)
 	if err != nil {
 		return nil, execResolveStatusError(err)
 	}
-	exec, err := h.startExec(ctx, execID)
+	exec, err := h.startExec(ctx, requestCaller(ctx), execID)
 	if err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
@@ -481,13 +500,27 @@ func (h *handler) StartSandboxExec(ctx context.Context, params sandboxapi.StartS
 	return &out, nil
 }
 
-func (h *handler) ListSandboxExecs(ctx context.Context, _ sandboxapi.ListSandboxExecsParams) (*sandboxapi.SandboxExecsResponse, error) {
+func (h *handler) ListSandboxExecs(ctx context.Context, params sandboxapi.ListSandboxExecsParams) (*sandboxapi.SandboxExecsResponse, error) {
 	items := h.execs.List(ctx)
 	response := sandboxapi.SandboxExecsResponse{
-		Execs: make([]sandboxapi.SandboxExec, 0, len(items)),
+		Execs:        make([]sandboxapi.SandboxExec, 0, len(items)),
+		CallerFilter: params.Caller,
 	}
+	filter, filtered := params.Caller.Get()
+	unknown := 0
 	for _, item := range items {
+		if !item.Caller.Known() {
+			unknown++
+		}
+		if filtered && !item.Caller.Matches(filter) {
+			continue
+		}
 		response.Execs = append(response.Execs, h.sandboxExec(item))
+	}
+	if filtered {
+		// So a reader looking for somebody knows how much of the listing
+		// cannot say whether it was them.
+		response.UnknownCallers = sandboxapi.NewOptInt(unknown)
 	}
 	return &response, nil
 }
@@ -519,11 +552,11 @@ func (h *handler) ListSandboxExecEvents(ctx context.Context, params sandboxapi.L
 	if _, ok := h.execs.Get(ctx, execID); !ok {
 		return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	}
-	events, err := h.listEvents(ctx, execID, params.Limit.Or(100))
+	events, err := h.listEvents(ctx, store.ExecEventFilter{ExecID: execID, Caller: params.Caller.Or(""), Limit: params.Limit.Or(100)})
 	if err != nil {
 		return nil, statusError{status: http.StatusInternalServerError, message: err.Error()}
 	}
-	response := sandboxapi.SandboxExecEventsResponse{Events: make([]sandboxapi.SandboxExecEvent, 0, len(events))}
+	response := sandboxapi.SandboxExecEventsResponse{Events: make([]sandboxapi.SandboxExecEvent, 0, len(events)), CallerFilter: params.Caller}
 	for _, event := range events {
 		response.Events = append(response.Events, sandboxExecEvent(event))
 	}
@@ -535,7 +568,7 @@ func (h *handler) ListSandboxExecEvents(ctx context.Context, params sandboxapi.L
 // audit read asks about execs that may have ended and been removed, and their
 // events outlive them in the store.
 func (h *handler) ListExecEvents(ctx context.Context, params sandboxapi.ListExecEventsParams) (*sandboxapi.SandboxExecEventsResponse, error) {
-	response := sandboxapi.SandboxExecEventsResponse{Events: []sandboxapi.SandboxExecEvent{}}
+	response := sandboxapi.SandboxExecEventsResponse{Events: []sandboxapi.SandboxExecEvent{}, CallerFilter: params.Caller}
 	if h.store == nil {
 		return &response, nil
 	}
@@ -543,6 +576,7 @@ func (h *handler) ListExecEvents(ctx context.Context, params sandboxapi.ListExec
 		ID:        params.ID.Or(""),
 		ExecID:    params.ExecId.Or(""),
 		Type:      params.Type.Or(""),
+		Caller:    params.Caller.Or(""),
 		Since:     params.Since.Or(time.Time{}),
 		Until:     params.Until.Or(time.Time{}),
 		Ascending: params.Order.Or(sandboxapi.ListExecEventsOrderDesc) == sandboxapi.ListExecEventsOrderAsc,
@@ -1179,6 +1213,7 @@ func (h *handler) sandboxExec(in execs.Exec) sandboxapi.SandboxExec {
 		Tty:       in.TTY,
 		CreatedAt: in.CreatedAt,
 	}
+	out.Caller = sandboxExecCaller(in.Caller)
 	if len(in.StartupCommand) > 0 {
 		out.StartupCommand = append([]string{}, in.StartupCommand...)
 	}
@@ -1219,6 +1254,27 @@ func (h *handler) sandboxExec(in execs.Exec) sandboxapi.SandboxExec {
 		out.Primary = sandboxapi.NewOptBool(true)
 	}
 	return out
+}
+
+// sandboxExecCaller is a recorded caller, absent when nobody was recorded: a
+// reader shows that as unknown, and never as the agent.
+func sandboxExecCaller(in execcaller.Caller) sandboxapi.OptSandboxExecCaller {
+	if !in.Known() {
+		return sandboxapi.OptSandboxExecCaller{}
+	}
+	optional := func(value string) sandboxapi.OptString {
+		if value == "" {
+			return sandboxapi.OptString{}
+		}
+		return sandboxapi.NewOptString(value)
+	}
+	return sandboxapi.NewOptSandboxExecCaller(sandboxapi.SandboxExecCaller{
+		Kind:       in.Kind,
+		ID:         optional(in.ID),
+		User:       optional(in.User),
+		Credential: optional(in.Credential),
+		Reason:     optional(in.Reason),
+	})
 }
 
 func execUserFromAPI(opt sandboxapi.OptSandboxUser) *execs.User {
@@ -1287,6 +1343,7 @@ func sandboxExecEvent(in store.Event) sandboxapi.SandboxExecEvent {
 		Type:      in.Type,
 		CreatedAt: in.CreatedAt,
 	}
+	out.Caller = sandboxExecCaller(in.Caller)
 	if in.TerminalID != "" {
 		out.ExecId = sandboxapi.NewOptString(in.TerminalID)
 	}
@@ -1354,11 +1411,11 @@ func (h *handler) collectResourceSample(ctx context.Context, execID string) (sto
 	return h.store.RecordResourceSample(ctx, sample, h.resourceRetention)
 }
 
-func (h *handler) listEvents(ctx context.Context, execID string, limit int) ([]store.Event, error) {
+func (h *handler) listEvents(ctx context.Context, filter store.ExecEventFilter) ([]store.Event, error) {
 	if h.store == nil {
 		return nil, nil
 	}
-	return h.store.ListEvents(ctx, store.ExecEventFilter{ExecID: execID, Limit: limit})
+	return h.store.ListEvents(ctx, filter)
 }
 
 func (h *handler) listResourceSamples(ctx context.Context, execID string, limit int) ([]store.ResourceSample, error) {

@@ -59,6 +59,8 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 	attach := action("exec attach")
 	attach.Attach = true
 	createExec := action("exec create")
+	reprovision := inspect
+	reprovision.Trigger = "reprovision"
 	for _, route := range []struct {
 		method, path string
 		use          services.SandboxUse
@@ -90,7 +92,7 @@ func registerSandboxAgentTerminalRoutes(router chi.Router, service services.Sand
 		{http.MethodPost, "/services/{serviceId}/start", action("service start")},
 		{http.MethodPost, "/services/{serviceId}/stop", action("service stop")},
 		{http.MethodPost, "/services/{serviceId}/restart", action("service restart")},
-		{http.MethodPost, "/reprovision", inspect},
+		{http.MethodPost, "/reprovision", reprovision},
 		{http.MethodGet, "/provision/logs", inspect},
 		{http.MethodGet, "/files/archive", read},
 		{http.MethodPut, "/files/archive", action("file import")},
@@ -225,7 +227,7 @@ func sandboxInventoryRead(r *http.Request) (services.InventoryRead, bool) {
 	pattern := strings.TrimPrefix(chi.RouteContext(r.Context()).RoutePattern(), sandboxAgentRoutePrefix)
 	switch {
 	case pattern == "/execs":
-		return services.InventoryRead{Part: services.InventoryExecs}, true
+		return services.InventoryRead{Part: services.InventoryExecs, Caller: r.URL.Query().Get("caller")}, true
 	case pattern == "/services":
 		return services.InventoryRead{Part: services.InventoryServices}, true
 	case pattern == "/tools":
@@ -242,6 +244,12 @@ func sandboxInventoryRead(r *http.Request) (services.InventoryRead, bool) {
 
 // serveSandboxInventoryRead answers a read from the sandbox's last inventory.
 func serveSandboxInventoryRead(w http.ResponseWriter, r *http.Request, service services.SandboxService, projectID, sandboxID string, scopes []string, read services.InventoryRead) {
+	// The sandbox agent refuses an empty caller filter. Read as none, it would
+	// answer with every caller's execs.
+	if read.Part == services.InventoryExecs && read.Caller == "" && r.URL.Query().Has("caller") {
+		writeSandboxAgentProxyError(w, http.StatusBadRequest, "the caller filter is empty")
+		return
+	}
 	body, err := service.ReadSandboxInventory(r.Context(), projectID, sandboxID, scopes, read)
 	if err != nil {
 		writeSandboxAgentProxyError(w, statusCodeForProxyError(err), err.Error())

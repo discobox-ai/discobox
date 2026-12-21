@@ -196,12 +196,15 @@ func (a *App) printSandboxTrailRecord(ctx context.Context, out io.Writer, asJSON
 			return writeTerminalSafeJSON(out, &events[0])
 		}
 		event := events[0]
+		names := newCallerNames(client, projectID)
+		names.resolve(ctx, eventCallers(events))
 		return writeAuditFields(out, []auditField{
 			{"record", terminalSafe(event.ID)},
 			{"discobox", terminalSafe(sandboxID)},
 			{"recorded", event.CreatedAt.Format(time.RFC3339)},
 			{"exec", terminalSafe(event.ExecId.Or(""))},
 			{"type", terminalSafe(event.Type)},
+			{"caller", names.detail(event.Caller)},
 			{"message", terminalSafe(event.Message.Or(""))},
 			{"details", auditJSONField(event.Details)},
 		})

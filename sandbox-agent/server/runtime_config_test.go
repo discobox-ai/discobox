@@ -17,6 +17,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 )
 
@@ -164,8 +165,8 @@ func TestRestartedAgentRequestsRedeliveryBeforeTerminalStart(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	_, want := runtime.execs.Start(ctx, "missing")
-	_, got := runtime.terminals.Start(ctx, "missing")
+	_, want := runtime.execs.Start(ctx, testCaller, "missing")
+	_, got := runtime.terminals.Start(ctx, testCaller, execs.Exec{ID: "missing"})
 	if want == nil || got == nil || got.Error() != want.Error() {
 		t.Fatalf("terminal start = %v, want exec manager's %v after redelivery", got, want)
 	}

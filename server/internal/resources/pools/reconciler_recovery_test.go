@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
@@ -512,7 +513,7 @@ func (stubPoolProvider) EnsureRunning(context.Context, sandbox.SandboxRef, []byt
 	return nil
 }
 
-func (stubPoolProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use) (*transport.HTTPClientLease, error) {
+func (stubPoolProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
 	return nil, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -88,10 +89,10 @@ var sandboxStallRetryInterval = 10 * time.Second
 // still mid-provisioning or mid-source-delivery, and its container is there.
 // What the sandbox agent is doing is not observable from here, and is waited
 // on by the tiers that can see it.
-func (s *Service) acquireForAction(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
+func (s *Service) acquireForAction(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse, caller execcaller.Caller) (*services.HTTPClientLease, *model.Sandbox, error) {
 	var lease *services.HTTPClientLease
 	sandboxModel, err := s.awaitUsable(ctx, projectID, sandboxID, use, waitFromTheStart, func(ctx context.Context, _ *useWaitBudget) (*model.Sandbox, error) {
-		acquired, sandboxModel, err := s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind)
+		acquired, sandboxModel, err := s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind, caller)
 		if err != nil {
 			return sandboxModel, err
 		}

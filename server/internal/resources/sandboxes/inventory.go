@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -123,6 +124,15 @@ func (s *Service) ReadSandboxInventory(ctx context.Context, projectID, sandboxID
 		if err != nil {
 			return nil, err
 		}
+		if read.Part == services.InventoryExecs && read.Caller != "" {
+			execs, unknown, err := execsByCaller(raw, read.Caller)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(map[string]any{
+				"execs": execs, "observedAt": observedAt, "callerFilter": read.Caller, "unknownCallers": unknown,
+			})
+		}
 		return json.Marshal(map[string]any{string(read.Part): raw, "observedAt": observedAt})
 	case services.InventoryExec:
 		raw, err := part("execs")
@@ -173,6 +183,33 @@ func (s *Service) ReadSandboxInventory(ctx context.Context, projectID, sandboxID
 	default:
 		return nil, fmt.Errorf("sandbox inventory answers no %q read", read.Part)
 	}
+}
+
+// execsByCaller is the posted execs that filter selects, as posted, and how
+// many of all of them have no recorded caller (ADR 26-12-21-903 §5). A
+// sandbox agent from before callers were recorded posted none, so its execs
+// all count as unknown.
+func execsByCaller(list json.RawMessage, filter string) ([]json.RawMessage, int, error) {
+	var records []json.RawMessage
+	if err := json.Unmarshal(list, &records); err != nil {
+		return nil, 0, fmt.Errorf("decode sandbox inventory: %w", err)
+	}
+	selected, unknown := []json.RawMessage{}, 0
+	for _, record := range records {
+		var exec struct {
+			Caller execcaller.Caller `json:"caller"`
+		}
+		if err := json.Unmarshal(record, &exec); err != nil {
+			return nil, 0, fmt.Errorf("decode sandbox inventory: %w", err)
+		}
+		if !exec.Caller.Known() {
+			unknown++
+		}
+		if exec.Caller.Matches(filter) {
+			selected = append(selected, record)
+		}
+	}
+	return selected, unknown, nil
 }
 
 // inventoryRecordKey is what a stored read finds a record by. Nothing else of

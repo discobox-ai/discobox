@@ -3517,6 +3517,23 @@ func (c *Client) sendListExecEvents(ctx context.Context, params ListExecEventsPa
 		}
 	}
 	{
+		// Encode "caller" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Caller.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
 		// Encode "since" parameter.
 		cfg := uri.QueryParameterEncodingConfig{
 			Name:    "since",
@@ -3972,6 +3989,23 @@ func (c *Client) sendListSandboxExecEvents(ctx context.Context, params ListSandb
 	stage = "EncodeQueryParams"
 	q := uri.NewQueryEncoder()
 	{
+		// Encode "caller" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Caller.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
 		// Encode "limit" parameter.
 		cfg := uri.QueryParameterEncodingConfig{
 			Name:    "limit",
@@ -4384,6 +4418,27 @@ func (c *Client) sendListSandboxExecs(ctx context.Context, params ListSandboxExe
 	}
 	pathParts[4] = "/execs"
 	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "caller" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Caller.Get(); ok {
+				return e.EncodeValue(conv.StringToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
 
 	stage = "EncodeRequest"
 	r, err := ht.NewRequest(ctx, "GET", u)

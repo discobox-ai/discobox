@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/nestedbridge"
 	"github.com/discobox-ai/discobox/sandbox-agent/runuser"
@@ -33,7 +34,7 @@ func TestManagerMergesConfigEnvWithRequestOverrides(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	if _, err := manager.Create(context.Background(), CreateRequest{
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"echo", "ok"},
 		Env:     map[string]string{"OVERRIDE": "exec", "LOCAL": "exec"},
 	}); err != nil {
@@ -67,7 +68,7 @@ func TestManagerResolvesLocalSubnetsTokenPerExec(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"echo", "ok"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"echo", "ok"}}); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 
@@ -97,7 +98,7 @@ func TestManagerPreservesExecTermOverrides(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	if _, err := manager.Create(context.Background(), CreateRequest{
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"echo", "ok"},
 		Env:     map[string]string{"TERM": "vt100"},
 	}); err != nil {
@@ -147,7 +148,7 @@ func TestManagerStartsInTheSourcesStartDirectory(t *testing.T) {
 	if got, err := manager.SourceRoot(); err != nil || got != root {
 		t.Fatalf("source root = %q, %v; want the source's directory", got, err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"pwd"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"pwd"}})
 	if err != nil || created.Workdir != start {
 		t.Fatalf("exec workdir = %q, %v; want the start directory", created.Workdir, err)
 	}
@@ -185,7 +186,7 @@ func TestManagerDefaultsExecFromSandboxConfig(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"pwd"},
 	})
 	if err != nil {
@@ -250,7 +251,7 @@ func TestManagerPreservesExecNPMAndPathOverrides(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	if _, err := manager.Create(context.Background(), CreateRequest{
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"echo", "ok"},
 	}); err != nil {
 		t.Fatalf("create exec: %v", err)
@@ -294,7 +295,7 @@ func TestManagerExecRequestOverridesDefaultUserAndWorkdir(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"pwd"},
 		Workdir: "/tmp",
 		User: &User{
@@ -327,7 +328,7 @@ func TestManagerAllowsAbsoluteWorkdirOutsideWorkingRoot(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"pwd"},
 		Workdir: "/tmp/../etc",
 	})
@@ -354,7 +355,7 @@ func TestManagerResolvesRelativeWorkdirFromWorkingRoot(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"pwd"},
 		Workdir: "project",
 	})
@@ -379,7 +380,7 @@ func TestManagerRelativeWorkdirCanCleanOutsideWorkingRoot(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"pwd"},
 		Workdir: "../etc",
 	})
@@ -428,7 +429,7 @@ func newRecordingAudit() *recordingAudit {
 	return &recordingAudit{records: map[string]Exec{}, observed: map[string]int{}}
 }
 
-func (a *recordingAudit) RecordExecEvent(context.Context, string, string, string, map[string]any) error {
+func (a *recordingAudit) RecordExecEvent(context.Context, string, execcaller.Caller, string, string, map[string]any) error {
 	return nil
 }
 func (a *recordingAudit) ObserveExec(_ context.Context, exec Exec) error {
@@ -475,7 +476,7 @@ func TestManagerHydratesMetadataAfterRuntimeClobber(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command:  []string{"codex"},
 		Metadata: map[string]string{"harnessId": "codex", "primary": "true"},
 	})
@@ -523,7 +524,7 @@ func TestManagerReconcilesDurableRecordWithoutRuntimeFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command:  []string{"claude"},
 		Metadata: map[string]string{"harnessId": "claude-code", "primary": "true"},
 	})
@@ -588,7 +589,7 @@ func TestManagerAttachEndedExecWithoutShim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"codex"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"codex"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -600,11 +601,11 @@ func TestManagerAttachEndedExecWithoutShim(t *testing.T) {
 		t.Fatalf("write runtime: %v", err)
 	}
 
-	err = manager.Attach(context.Background(), nil, nil, created.ID, true, func() {})
+	err = manager.Attach(context.Background(), testCaller, nil, nil, created.ID, true, func() {})
 	if !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("attach ended exec err = %v, want ErrSessionGone", err)
 	}
-	if _, err := manager.ConnectOneShot(context.Background(), created.ID); !errors.Is(err, ErrSessionGone) {
+	if _, err := manager.ConnectOneShot(context.Background(), testCaller, created.ID); !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("one-shot attach ended exec err = %v, want ErrSessionGone", err)
 	}
 
@@ -645,7 +646,7 @@ func TestManagerReconcilesNeverStartedExecWithVanishedUnit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command:  []string{"claude", "--continue"},
 		TTY:      true,
 		Metadata: map[string]string{"primary": "true"},
@@ -676,7 +677,7 @@ func TestManagerReconcilesNeverStartedExecWithVanishedUnit(t *testing.T) {
 	}
 	// Lost is terminal, so an attach says the session is gone instead of dialing
 	// a socket that will never appear.
-	if err := manager.Attach(context.Background(), nil, nil, created.ID, true, func() {}); !errors.Is(err, ErrSessionGone) {
+	if err := manager.Attach(context.Background(), testCaller, nil, nil, created.ID, true, func() {}); !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("attach err = %v, want ErrSessionGone", err)
 	}
 }
@@ -693,7 +694,7 @@ func TestManagerKeepsUnlaunchedExecStartingWhileRuntimePresent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"codex"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"codex"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -758,7 +759,7 @@ func TestManagerKeepsManifestGroupsForAnExplicitlyNamedUser(t *testing.T) {
 		"no groups, no identity": {Command: []string{"pwd"}, User: &User{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			created, err := manager.Create(context.Background(), req)
+			created, err := manager.Create(context.Background(), testCaller, req)
 			if err != nil {
 				t.Fatalf("create exec: %v", err)
 			}
@@ -803,7 +804,7 @@ func TestManagerRequestGroupsReplaceTheManifests(t *testing.T) {
 		"groups only": {Command: []string{"pwd"}, User: &User{AdditionalGroups: []string{"audio", "997"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			created, err := manager.Create(context.Background(), req)
+			created, err := manager.Create(context.Background(), testCaller, req)
 			if err != nil {
 				t.Fatalf("create exec: %v", err)
 			}
@@ -841,7 +842,7 @@ func TestManagerRequestGroupsSurviveAManifestWithNoUser(t *testing.T) {
 	}
 
 	t.Run("a request naming groups keeps them", func(t *testing.T) {
-		created, err := manager.Create(context.Background(), CreateRequest{
+		created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 			Command: []string{"pwd"},
 			User:    &User{AdditionalGroups: []string{"docker"}},
 		})
@@ -868,7 +869,7 @@ func TestManagerRequestGroupsSurviveAManifestWithNoUser(t *testing.T) {
 	})
 
 	t.Run("a request naming nothing still inherits", func(t *testing.T) {
-		created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"pwd"}})
+		created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"pwd"}})
 		if err != nil {
 			t.Fatalf("create exec: %v", err)
 		}
@@ -915,7 +916,7 @@ func TestManagerRequestPrimaryGroupSurvivesTheIdentityFallback(t *testing.T) {
 
 	t.Run("group only keeps the manifest identity", func(t *testing.T) {
 		manager := newManager(t, &User{Name: "dev", UID: &uid, GID: &gid})
-		created, err := manager.Create(context.Background(), CreateRequest{
+		created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 			Command: []string{"pwd"},
 			User:    &User{GroupName: "docker"},
 		})
@@ -941,7 +942,7 @@ func TestManagerRequestPrimaryGroupSurvivesTheIdentityFallback(t *testing.T) {
 	// the primary would satisfy half the request and report success.
 	t.Run("primary and supplementary groups arrive together", func(t *testing.T) {
 		manager := newManager(t, &User{Name: "dev", UID: &uid, GID: &gid})
-		created, err := manager.Create(context.Background(), CreateRequest{
+		created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 			Command: []string{"pwd"},
 			User:    &User{GroupName: "docker", AdditionalGroups: []string{"video"}},
 		})
@@ -958,7 +959,7 @@ func TestManagerRequestPrimaryGroupSurvivesTheIdentityFallback(t *testing.T) {
 
 	t.Run("group only survives a manifest with no user", func(t *testing.T) {
 		manager := newManager(t, nil)
-		created, err := manager.Create(context.Background(), CreateRequest{
+		created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 			Command: []string{"pwd"},
 			User:    &User{GroupName: "docker"},
 		})
@@ -985,7 +986,7 @@ func TestManagerRequestPrimaryGroupSurvivesTheIdentityFallback(t *testing.T) {
 		// A request that names its own identity is not a fallback case, so the
 		// hoisted group must not quietly overwrite the gid it also named. Two
 		// answers to one question is a malformed request, and stays an error.
-		if _, err := manager.Create(context.Background(), CreateRequest{
+		if _, err := manager.Create(context.Background(), testCaller, CreateRequest{
 			Command: []string{"pwd"},
 			User:    &User{UID: &uid, GID: &root, GroupName: "docker"},
 		}); err == nil {
@@ -1033,7 +1034,7 @@ func TestManagerExpandsTildeWorkdirAgainstUserHome(t *testing.T) {
 				t.Fatalf("new manager: %v", err)
 			}
 
-			created, err := manager.Create(context.Background(), CreateRequest{
+			created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 				Command: []string{"pwd"},
 				Workdir: tc.workdir,
 			})
@@ -1078,7 +1079,7 @@ func TestManagerTildeWorkdirResolvesToTheRunningIdentitysHome(t *testing.T) {
 		t.Fatalf("new manager: %v", err)
 	}
 
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"pwd"},
 		Workdir: "~",
 	})
@@ -1122,7 +1123,7 @@ func TestManagerLeavesNonTildeWorkdirsAlone(t *testing.T) {
 		{workdir: "/etc", want: "/etc"},
 		{workdir: "already~tilde", want: "/workspace/already~tilde"},
 	} {
-		created, err := manager.Create(context.Background(), CreateRequest{
+		created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 			Command: []string{"pwd"},
 			Workdir: tc.workdir,
 		})
@@ -1185,7 +1186,7 @@ func TestManagerExpandsDeferredHomeTokenInEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"pwd"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"pwd"}}); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 	if got := runner.envs[0]["CLAUDE_CONFIG_DIR"]; got != "/home/dev/.claude" {
@@ -1209,7 +1210,7 @@ func TestManagerLeavesTheHomeTokenWhenNoHomeIsKnown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"pwd"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"pwd"}}); err != nil {
 		t.Fatalf("create exec: %v", err)
 	}
 	if got := runner.envs[0]["CLAUDE_CONFIG_DIR"]; got != harness.HomeToken+"/.claude" {
@@ -1251,7 +1252,7 @@ func TestManagerTerminalCallsTellNotUpFromEnded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"codex"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"codex"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -1273,7 +1274,7 @@ func TestManagerTerminalCallsTellNotUpFromEnded(t *testing.T) {
 	if _, err := manager.Screen(context.Background(), created.ID, 0); !errors.Is(err, ErrSessionGone) {
 		t.Fatalf("screen of an ended exec err = %v, want ErrSessionGone", err)
 	}
-	if err := manager.Input(context.Background(), created.ID, []shimruntime.InputPart{{Text: "hi"}}); !errors.Is(err, ErrSessionGone) || errors.Is(err, ErrExecLost) {
+	if err := manager.Input(context.Background(), testCaller, created.ID, []shimruntime.InputPart{{Text: "hi"}}); !errors.Is(err, ErrSessionGone) || errors.Is(err, ErrExecLost) {
 		t.Fatalf("input to an exited exec err = %v, want ErrSessionGone and not ErrExecLost", err)
 	}
 
@@ -1330,12 +1331,15 @@ type eventAudit struct {
 	*recordingAudit
 	mu     sync.Mutex
 	events []string
+	// callers is who each event names, in the events' order.
+	callers []execcaller.Caller
 }
 
-func (a *eventAudit) RecordExecEvent(_ context.Context, _, typ, message string, _ map[string]any) error {
+func (a *eventAudit) RecordExecEvent(_ context.Context, _ string, caller execcaller.Caller, typ, message string, _ map[string]any) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.events = append(a.events, typ+": "+message)
+	a.callers = append(a.callers, caller)
 	return nil
 }
 
@@ -1356,13 +1360,13 @@ func TestManagerStartRecordsACommandThatCouldNotRunAsAFailedStart(t *testing.T) 
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"nonexistent-cmd-xyz"}, Workdir: dir})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"nonexistent-cmd-xyz"}, Workdir: dir})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	var started Exec
 	for {
-		started, err = manager.Start(ctx, created.ID)
+		started, err = manager.Start(ctx, testCaller, created.ID)
 		if err == nil || ctx.Err() != nil {
 			break
 		}

@@ -220,6 +220,7 @@ type SandboxCredentialRequestDelegate = apigen.SandboxCredentialRequestDelegate
 type SandboxCredentialRequestPartStatus = apigen.SandboxCredentialRequestPartStatus
 type SandboxCredentialRequestStatus = apigen.SandboxCredentialRequestStatus
 type SandboxExec = apigen.SandboxExec
+type SandboxExecCaller = apigen.SandboxExecCaller
 type SandboxExecEvent = apigen.SandboxExecEvent
 type SandboxExecEventsResponse = apigen.SandboxExecEventsResponse
 type SandboxExecInputBody = apigen.SandboxExecInputBody

@@ -52,7 +52,7 @@ func TestRexAttachInput(t *testing.T) {
 	rex := &fakeRex{ready: true}
 	manager, _ := newRexManager(t, rex)
 	exec := startRex(t, manager)
-	attach := manager.newRexAttach(t.Context(), exec)
+	attach := manager.newRexAttach(t.Context(), testCaller, exec)
 	defer attach.close()
 	attach.awaitRun()
 
@@ -131,7 +131,7 @@ func TestRexAttachOpensData(t *testing.T) {
 				return open(ctx, ref)
 			}
 			manager, _ := newRexManager(t, rex)
-			created, err := manager.Create(t.Context(), CreateRequest{Command: []string{"bash"}, TTY: true})
+			created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"bash"}, TTY: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -145,7 +145,7 @@ func TestRexAttachOpensData(t *testing.T) {
 				}
 				rex.launched <- rexexec.DataBlock{Block: "block", Stream: stream}
 			}
-			if _, err := manager.Start(t.Context(), created.ID); err != nil {
+			if _, err := manager.Start(t.Context(), testCaller, created.ID); err != nil {
 				t.Fatal(err)
 			}
 			client.await(t, fakeDataOutput)
@@ -162,7 +162,7 @@ func TestRexAttachFailures(t *testing.T) {
 	t.Run("a signal that fails", func(t *testing.T) {
 		rex := &fakeRex{ready: true, signalErr: errors.New("the launcher is gone")}
 		manager, _ := newRexManager(t, rex)
-		attach := manager.newRexAttach(t.Context(), startRex(t, manager))
+		attach := manager.newRexAttach(t.Context(), testCaller, startRex(t, manager))
 		defer attach.close()
 		attach.awaitRun()
 		if err := attach.signal("INT"); err != nil {
@@ -171,11 +171,11 @@ func TestRexAttachFailures(t *testing.T) {
 	})
 	t.Run("before the run has started", func(t *testing.T) {
 		manager, _ := newRexManager(t, &fakeRex{ready: true})
-		created, err := manager.Create(t.Context(), CreateRequest{Command: []string{"bash"}, TTY: true})
+		created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"bash"}, TTY: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		attach := manager.newRexAttach(t.Context(), created)
+		attach := manager.newRexAttach(t.Context(), testCaller, created)
 		defer attach.close()
 		// The wait for the start ends with the attach, as it does on time.
 		attach.cancel()
@@ -189,7 +189,7 @@ func TestRexAttachFailures(t *testing.T) {
 	t.Run("part of the input", func(t *testing.T) {
 		rex := &fakeRex{ready: true, writeErrs: []error{nil, rexexec.ErrNotUp}}
 		manager, _ := newRexManager(t, rex)
-		attach := manager.newRexAttach(t.Context(), startRex(t, manager))
+		attach := manager.newRexAttach(t.Context(), testCaller, startRex(t, manager))
 		defer attach.close()
 		attach.awaitRun()
 		// The frame sent again does not type its first chunk twice.
@@ -225,13 +225,13 @@ func TestRexAttachRunGoesAway(t *testing.T) {
 		"exited": {end: func(t *testing.T, m *Manager, id string) { record(t, m, id, StatusExited) }, exit: true},
 		"lost":   {end: func(t *testing.T, m *Manager, id string) { record(t, m, id, StatusLost) }},
 		"deleted": {end: func(t *testing.T, m *Manager, id string) {
-			if err := m.Delete(t.Context(), id); err != nil {
+			if err := m.Delete(t.Context(), testCaller, id); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		"relaunched": {end: func(t *testing.T, m *Manager, id string) {
 			record(t, m, id, StatusExited)
-			if _, err := m.Relaunch(t.Context(), RelaunchRequest{ID: id}); err != nil {
+			if _, err := m.Relaunch(t.Context(), testCaller, RelaunchRequest{ID: id}); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -261,11 +261,11 @@ func TestRexAttachRunGoesAway(t *testing.T) {
 
 func startRex(t *testing.T, manager *Manager) Exec {
 	t.Helper()
-	created, err := manager.Create(t.Context(), CreateRequest{Command: []string{"bash"}, TTY: true})
+	created, err := manager.Create(t.Context(), testCaller, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := manager.Start(t.Context(), created.ID)
+	started, err := manager.Start(t.Context(), testCaller, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func dialRexAttach(t *testing.T, manager *Manager, exec Exec, replay bool) *rexC
 	conn, server := net.Pipe()
 	t.Cleanup(func() { _ = conn.Close() })
 	// Made before the client goes on, as one served over HTTP is.
-	attach := manager.newRexAttach(t.Context(), exec)
+	attach := manager.newRexAttach(t.Context(), testCaller, exec)
 	attaches.Go(func() {
 		defer attach.close()
 		_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), replay)
@@ -412,7 +412,7 @@ func TestRexAttachResendsAFailedWrite(t *testing.T) {
 	dial := func(context.Context) (execstream.Conn, error) {
 		client, server := net.Pipe()
 		t.Cleanup(func() { _ = client.Close() })
-		attach := manager.newRexAttach(t.Context(), exec)
+		attach := manager.newRexAttach(t.Context(), testCaller, exec)
 		attaches.Go(func() {
 			defer attach.close()
 			_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
@@ -482,7 +482,7 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 		}
 		client, server := net.Pipe()
 		t.Cleanup(func() { _ = client.Close() })
-		attach := manager.newRexAttach(t.Context(), exec)
+		attach := manager.newRexAttach(t.Context(), testCaller, exec)
 		attaches.Go(func() {
 			defer attach.close()
 			_ = attach.serve(shimruntime.FrameConn(server, bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server))), false)
@@ -558,7 +558,7 @@ func TestRexAttachResumesAcrossAnAgentRestart(t *testing.T) {
 	if err != nil || len(fresh.Resume.Instance) == 0 || len(fresh.Resume.Applied) != 0 {
 		t.Errorf("state kept over a corrupt file: %s, %v", data, err)
 	}
-	if err := after.Delete(t.Context(), exec.ID); err != nil {
+	if err := after.Delete(t.Context(), testCaller, exec.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(after.rexRunPath(exec.ID)); !errors.Is(err, os.ErrNotExist) {
@@ -587,7 +587,7 @@ func TestRexAttachEndsWhileItsInputIsWritten(t *testing.T) {
 			}}
 			manager, _ := newRexManager(t, rex)
 			exec := startRex(t, manager)
-			attach := manager.newRexAttach(t.Context(), exec)
+			attach := manager.newRexAttach(t.Context(), testCaller, exec)
 			left := make(chan struct{})
 			attach.left = func() { close(left) }
 			client, server := net.Pipe()
@@ -645,7 +645,7 @@ func TestRexAttachWithKeepaliveHoldsAPausedClient(t *testing.T) {
 
 	served := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		served <- manager.Attach(r.Context(), w, r, exec.ID, false, func() {})
+		served <- manager.Attach(r.Context(), testCaller, w, r, exec.ID, false, func() {})
 	}))
 	t.Cleanup(server.Close)
 	ws, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{

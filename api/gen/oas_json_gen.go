@@ -27395,6 +27395,39 @@ func (s *OptSandboxCredentialRequestPartStatusRaw) UnmarshalJSON(data []byte) er
 	return s.Decode(d)
 }
 
+// Encode encodes SandboxExecCaller as json.
+func (o OptSandboxExecCaller) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SandboxExecCaller from json.
+func (o *OptSandboxExecCaller) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSandboxExecCaller to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSandboxExecCaller) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSandboxExecCaller) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SandboxExecEnv as json.
 func (o OptSandboxExecEnv) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -51364,6 +51397,12 @@ func (s *SandboxExec) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Caller.Set {
+			e.FieldStart("caller")
+			s.Caller.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("createdAt")
 		json.EncodeDateTime(e, s.CreatedAt)
 	}
@@ -51405,7 +51444,7 @@ func (s *SandboxExec) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxExec = [21]string{
+var jsonFieldsNameOfSandboxExec = [22]string{
 	0:  "observedAt",
 	1:  "id",
 	2:  "status",
@@ -51420,13 +51459,14 @@ var jsonFieldsNameOfSandboxExec = [21]string{
 	11: "exitCode",
 	12: "error",
 	13: "stopped",
-	14: "createdAt",
-	15: "startedAt",
-	16: "exitedAt",
-	17: "metadata",
-	18: "currentHarnessId",
-	19: "harnessId",
-	20: "primary",
+	14: "caller",
+	15: "createdAt",
+	16: "startedAt",
+	17: "exitedAt",
+	18: "metadata",
+	19: "currentHarnessId",
+	20: "harnessId",
+	21: "primary",
 }
 
 // Decode decodes SandboxExec from json.
@@ -51603,8 +51643,18 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"stopped\"")
 			}
+		case "caller":
+			if err := func() error {
+				s.Caller.Reset()
+				if err := s.Caller.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"caller\"")
+			}
 		case "createdAt":
-			requiredBitSet[1] |= 1 << 6
+			requiredBitSet[1] |= 1 << 7
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -51686,7 +51736,7 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
 		0b00101110,
-		0b01000001,
+		0b10000001,
 		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
@@ -51729,6 +51779,170 @@ func (s *SandboxExec) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SandboxExec) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *SandboxExecCaller) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SandboxExecCaller) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("kind")
+		e.Str(s.Kind)
+	}
+	{
+		if s.ID.Set {
+			e.FieldStart("id")
+			s.ID.Encode(e)
+		}
+	}
+	{
+		if s.User.Set {
+			e.FieldStart("user")
+			s.User.Encode(e)
+		}
+	}
+	{
+		if s.Credential.Set {
+			e.FieldStart("credential")
+			s.Credential.Encode(e)
+		}
+	}
+	{
+		if s.Reason.Set {
+			e.FieldStart("reason")
+			s.Reason.Encode(e)
+		}
+	}
+}
+
+var jsonFieldsNameOfSandboxExecCaller = [5]string{
+	0: "kind",
+	1: "id",
+	2: "user",
+	3: "credential",
+	4: "reason",
+}
+
+// Decode decodes SandboxExecCaller from json.
+func (s *SandboxExecCaller) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxExecCaller to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "kind":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Str()
+				s.Kind = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"kind\"")
+			}
+		case "id":
+			if err := func() error {
+				s.ID.Reset()
+				if err := s.ID.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"id\"")
+			}
+		case "user":
+			if err := func() error {
+				s.User.Reset()
+				if err := s.User.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"user\"")
+			}
+		case "credential":
+			if err := func() error {
+				s.Credential.Reset()
+				if err := s.Credential.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"credential\"")
+			}
+		case "reason":
+			if err := func() error {
+				s.Reason.Reset()
+				if err := s.Reason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"reason\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxExecCaller")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000001,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfSandboxExecCaller) {
+					name = jsonFieldsNameOfSandboxExecCaller[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SandboxExecCaller) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxExecCaller) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -51825,18 +52039,25 @@ func (s *SandboxExecEvent) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Caller.Set {
+			e.FieldStart("caller")
+			s.Caller.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("createdAt")
 		json.EncodeDateTime(e, s.CreatedAt)
 	}
 }
 
-var jsonFieldsNameOfSandboxExecEvent = [6]string{
+var jsonFieldsNameOfSandboxExecEvent = [7]string{
 	0: "id",
 	1: "execId",
 	2: "type",
 	3: "message",
 	4: "details",
-	5: "createdAt",
+	5: "caller",
+	6: "createdAt",
 }
 
 // Decode decodes SandboxExecEvent from json.
@@ -51903,8 +52124,18 @@ func (s *SandboxExecEvent) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"details\"")
 			}
+		case "caller":
+			if err := func() error {
+				s.Caller.Reset()
+				if err := s.Caller.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"caller\"")
+			}
 		case "createdAt":
-			requiredBitSet[0] |= 1 << 5
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -51925,7 +52156,7 @@ func (s *SandboxExecEvent) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00100101,
+		0b01000101,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -51988,10 +52219,17 @@ func (s *SandboxExecEventsResponse) encodeFields(e *jx.Encoder) {
 		}
 		e.ArrEnd()
 	}
+	{
+		if s.CallerFilter.Set {
+			e.FieldStart("callerFilter")
+			s.CallerFilter.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxExecEventsResponse = [1]string{
+var jsonFieldsNameOfSandboxExecEventsResponse = [2]string{
 	0: "events",
+	1: "callerFilter",
 }
 
 // Decode decodes SandboxExecEventsResponse from json.
@@ -52020,6 +52258,16 @@ func (s *SandboxExecEventsResponse) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"events\"")
+			}
+		case "callerFilter":
+			if err := func() error {
+				s.CallerFilter.Reset()
+				if err := s.CallerFilter.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"callerFilter\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -53765,11 +54013,25 @@ func (s *SandboxExecsResponse) encodeFields(e *jx.Encoder) {
 		}
 		e.ArrEnd()
 	}
+	{
+		if s.CallerFilter.Set {
+			e.FieldStart("callerFilter")
+			s.CallerFilter.Encode(e)
+		}
+	}
+	{
+		if s.UnknownCallers.Set {
+			e.FieldStart("unknownCallers")
+			s.UnknownCallers.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxExecsResponse = [2]string{
+var jsonFieldsNameOfSandboxExecsResponse = [4]string{
 	0: "observedAt",
 	1: "execs",
+	2: "callerFilter",
+	3: "unknownCallers",
 }
 
 // Decode decodes SandboxExecsResponse from json.
@@ -53808,6 +54070,26 @@ func (s *SandboxExecsResponse) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"execs\"")
+			}
+		case "callerFilter":
+			if err := func() error {
+				s.CallerFilter.Reset()
+				if err := s.CallerFilter.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"callerFilter\"")
+			}
+		case "unknownCallers":
+			if err := func() error {
+				s.UnknownCallers.Reset()
+				if err := s.UnknownCallers.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"unknownCallers\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

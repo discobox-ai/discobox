@@ -388,6 +388,21 @@ missing — so it survives review easily. Rules, and why each exists:
 Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-resolved-inside-the-sandbox.md),
 [ADR 0033](../docs/adr/0033-user-resolution-is-one-layered-resolver-with-declared-gaps.md).
 
+## Who started an exec
+
+- **An operation on an exec names its caller.** Pass the request's caller, or
+  `execcaller.Agent` with a reason for what the agent does on its own account.
+  Never record the agent for a request that named nobody: that is unknown
+  (ADR 26-12-21-903 §7).
+- **A Rex method that ends a run is recorded before it is forwarded**
+  (`routeControl.recordClose`). Adding a method to `rexrelay`'s forwarded list
+  means reading whether it closes a block.
+- **A metadata key the agent reads back is refused from a request.** The agent
+  knows its primary terminal, its services and its monitors by exec metadata,
+  and records itself and its reason from them. A client that could write such a
+  key would have the agent recorded for its own exec. A new key goes in
+  `agentMetadata` (`server/handler.go`).
+
 ## What travels with a discobox
 
 - **Never resolve a harness, secret or config by an ID the agent stored in

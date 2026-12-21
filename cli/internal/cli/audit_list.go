@@ -146,7 +146,12 @@ are missing from the timeline.`,
 					unavailable = append(unavailable, entry)
 				}
 			}
-			trails := auditTimelineTrails(client, projectID, resolvedSandboxID, wantSource, missing)
+			// A person reads names; IDs and what is piped as JSON have none.
+			var names *callerNames
+			if a.output != "json" && !a.quiet {
+				names = newCallerNames(client, projectID)
+			}
+			trails := auditTimelineTrails(client, projectID, resolvedSandboxID, wantSource, names, missing)
 
 			// Every trail is read on its own position and its own clock; the
 			// timeline is only how the records that arrive are ordered for
@@ -226,8 +231,9 @@ are missing from the timeline.`,
 // auditTimelineTrails is the trails `audit ls` merges for one discobox, those
 // wantSource names, each labeled for the timeline. missing is told about a pool
 // a pool-recorded trail could not read; a whole trail that cannot be read is
-// the reader's to report (auditReadOptions.unavailable).
-func auditTimelineTrails(client *apiclientgen.Client, projectID, sandboxID string, wantSource map[string]bool, missing func(auditUnavailable)) []auditSource[auditRecord] {
+// the reader's to report (auditReadOptions.unavailable). names finds the names
+// of the callers the records' summaries show, nil leaving their IDs alone.
+func auditTimelineTrails(client *apiclientgen.Client, projectID, sandboxID string, wantSource map[string]bool, names *callerNames, missing func(auditUnavailable)) []auditSource[auditRecord] {
 	var trails []auditSource[auditRecord]
 	if wantSource[auditSourceHTTP] {
 		query := httpAuditQuery{projectID: projectID}
@@ -259,8 +265,8 @@ func auditTimelineTrails(client *apiclientgen.Client, projectID, sandboxID strin
 			auditSourceHooks, harnessHookRecord(sandboxID)))
 	}
 	if wantSource[auditSourceExecs] {
-		trails = append(trails, auditRecords(execEventSource(client, apiclientgen.ListExecEventsParams{ProjectId: projectID, SandboxId: sandboxID}),
-			auditSourceExecs, execEventRecord(sandboxID)))
+		trails = append(trails, auditRecords(execEventSource(client, apiclientgen.ListExecEventsParams{ProjectId: projectID, SandboxId: sandboxID}, names),
+			auditSourceExecs, execEventRecord(sandboxID, names)))
 	}
 	return trails
 }
@@ -491,7 +497,7 @@ func patchFiles(patch string) string {
 	return strings.Join(files, " ")
 }
 
-func execEventRecord(sandboxID string) func(apimodel.SandboxExecEvent) auditRecord {
+func execEventRecord(sandboxID string, names *callerNames) func(apimodel.SandboxExecEvent) auditRecord {
 	return func(e apimodel.SandboxExecEvent) auditRecord {
 		// The message says what happened and to which exec, in the discobox's
 		// words; the type is only the same thing as a key, so it is the
@@ -503,6 +509,12 @@ func execEventRecord(sandboxID string) func(apimodel.SandboxExecEvent) auditReco
 		summary := terminalSafe(what)
 		if exec := e.ExecId.Or(""); exec != "" {
 			summary = terminalSafe(exec) + " " + summary
+		}
+		// Ahead of the message, which can be as long as a command and is what
+		// a narrow row cuts. An event that names nobody says nothing of it
+		// here: most only report what happened.
+		if e.Caller.IsSet() {
+			summary = names.label(e.Caller) + ": " + summary
 		}
 		return auditRecord{ID: e.ID, Attestor: auditAttestorSandbox, DiscoboxID: sandboxID, Record: &e, summary: summary}
 	}

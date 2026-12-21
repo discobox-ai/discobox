@@ -110,7 +110,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 		RelaunchCommand: []string{"discobox-harness-run", "--resume"},
 	})
 	fx.svc.bootPrompt = []string{"the sandbox's prompt"}
-	created, err := fx.svc.Create(context.Background(), CreateRequest{Prompt: "-n review this"})
+	created, err := fx.svc.Create(context.Background(), testCaller, CreateRequest{Prompt: "-n review this"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 	assertPromptFile(t, path, "-n review this")
 
 	markExited(t, fx.svc, created.ID)
-	if _, err := fx.svc.Revive(context.Background(), created.ID); err != nil {
+	if _, err := fx.svc.Revive(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("revive: %v", err)
 	}
 	if got := fx.units.envs[1][PromptFileEnv]; got != path {
@@ -132,7 +132,7 @@ func TestATerminalsPromptIsAFileOfItsOwn(t *testing.T) {
 	}
 	assertPromptFile(t, path, "-n review this")
 
-	if err := fx.svc.Delete(context.Background(), created.ID); err != nil {
+	if err := fx.svc.Delete(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

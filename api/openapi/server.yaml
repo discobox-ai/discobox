@@ -3589,6 +3589,9 @@ components:
                 stopped:
                     description: Whether this run ended because it was asked to stop rather than on its own. It cannot be inferred after the fact - a stopped process and one killed by a signal it did not choose leave the same record - so it is recorded when the stop is requested and cleared by the next run.
                     type: boolean
+                caller:
+                    $ref: '#/components/schemas/SandboxExecCaller'
+                    description: Who created the exec. It never changes; who started a later run is on that run's events. Absent when nobody was recorded.
                 createdAt:
                     format: date-time
                     type: string
@@ -3620,6 +3623,28 @@ components:
                 - tty
                 - createdAt
             type: object
+        SandboxExecCaller:
+            additionalProperties: false
+            description: Who caused an exec, or something that happened to one. It holds IDs and never a name, a login or an email; look the names up by the IDs. The record is kept inside the sandbox, so it is as trustworthy as the sandbox is. It is absent where nobody was recorded, which is not the same as the sandbox agent having done it - a request from before callers were recorded, for one.
+            properties:
+                kind:
+                    description: What kind of caller it is. user is the operator, or a person a bot speaks for; person is someone a sign-in service named; workload is an OIDC workload; sandbox is another sandbox; server is the server on its own account; agent is the sandbox's own agent. A newer server may name another.
+                    type: string
+                id:
+                    description: The caller's ID, of its kind. Absent for the server and the agent.
+                    type: string
+                user:
+                    description: For a sandbox, the ID of the user it acts for.
+                    type: string
+                credential:
+                    description: What the caller was authenticated by, when the ID does not say - peer:<ID> for an enrolled peer, or ssh-key:<ID or fingerprint> for an SSH key.
+                    type: string
+                reason:
+                    description: What the operation was for, in the server's or the agent's words and never the caller's - "exec create" for a request somebody made, or "primary terminal" for one of the agent's own.
+                    type: string
+            required:
+                - kind
+            type: object
         SandboxExecEvent:
             additionalProperties: false
             properties:
@@ -3633,6 +3658,9 @@ components:
                     type: string
                 details:
                     description: Structured event detail payload.
+                caller:
+                    $ref: '#/components/schemas/SandboxExecCaller'
+                    description: Who caused the event. Absent when nobody was recorded, and on an event that only reports what happened, such as an exit.
                 createdAt:
                     format: date-time
                     type: string
@@ -3648,6 +3676,9 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxExecEvent'
                     type: array
+                callerFilter:
+                    description: The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for, and when whoever answered is too old to know the filter, whose answer then holds everything.
+                    type: string
             required:
                 - events
             type: object
@@ -3695,6 +3726,12 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxExec'
                     type: array
+                callerFilter:
+                    description: The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for, and when whoever answered is too old to know the filter, whose answer then holds everything.
+                    type: string
+                unknownCallers:
+                    description: How many of the sandbox's execs have no recorded caller, which no caller filter but unknown shows. Set only with callerFilter.
+                    type: integer
             required:
                 - execs
             type: object
@@ -3781,6 +3818,9 @@ components:
                 stopped:
                     description: Whether this run ended because it was asked to stop rather than on its own. It cannot be inferred after the fact - a stopped process and one killed by a signal it did not choose leave the same record - so it is recorded when the stop is requested and cleared by the next run.
                     type: boolean
+                caller:
+                    $ref: '#/components/schemas/SandboxExecCaller'
+                    description: Who created the exec. It never changes; who started a later run is on that run's events. Absent when nobody was recorded.
                 createdAt:
                     format: date-time
                     type: string
@@ -4086,7 +4126,7 @@ components:
                 metadata:
                     additionalProperties:
                         type: string
-                    description: Caller-supplied metadata to associate with the exec.
+                    description: Caller-supplied metadata to associate with the exec. The keys the sandbox agent marks its own execs with are refused - primary, harnessId, serviceId, serviceName, monitorId, monitorName and monitorInstanceId.
                     type: object
             type: object
         CreateSandboxExecResponse:
@@ -13636,6 +13676,13 @@ paths:
                   required: false
                   schema:
                     type: string
+                - description: Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID, or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not matched. The answer names the filter in callerFilter.
+                  in: query
+                  name: caller
+                  required: false
+                  schema:
+                    minLength: 1
+                    type: string
                 - description: Only events recorded at or after this time.
                   in: query
                   name: since
@@ -14119,6 +14166,13 @@ paths:
                   required: true
                   schema:
                     type: string
+                - description: Only execs this caller created - a kind (user, person, workload, sandbox, server or agent), an ID, or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not matched. The answer names the filter in callerFilter.
+                  in: query
+                  name: caller
+                  required: false
+                  schema:
+                    minLength: 1
+                    type: string
             responses:
                 200:
                     content:
@@ -14600,6 +14654,13 @@ paths:
                   name: execId
                   required: true
                   schema:
+                    type: string
+                - description: Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID, or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not matched. The answer names the filter in callerFilter.
+                  in: query
+                  name: caller
+                  required: false
+                  schema:
+                    minLength: 1
                     type: string
                 - description: Maximum number of history items to return.
                   in: query

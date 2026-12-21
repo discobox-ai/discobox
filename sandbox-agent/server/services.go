@@ -72,15 +72,15 @@ func (h *handler) ListSandboxServiceLogs(ctx context.Context, params sandboxapi.
 // The three lifecycle verbs differ only in which method they call, so the
 // shared shape — availability, translation, error mapping — is written once.
 func (h *handler) startService(ctx context.Context, id string) (services.Service, error) {
-	return h.services.Start(ctx, id)
+	return h.services.Start(ctx, requestCaller(ctx), id)
 }
 
 func (h *handler) stopService(ctx context.Context, id string) (services.Service, error) {
-	return h.services.Stop(ctx, id)
+	return h.services.Stop(ctx, requestCaller(ctx), id)
 }
 
 func (h *handler) restartService(ctx context.Context, id string) (services.Service, error) {
-	return h.services.Restart(ctx, id)
+	return h.services.Restart(ctx, requestCaller(ctx), id)
 }
 
 func (h *handler) actOnService(ctx context.Context, id string, act func(context.Context, string) (services.Service, error)) (*sandboxapi.SandboxService, error) {

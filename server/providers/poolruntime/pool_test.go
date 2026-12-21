@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 
@@ -430,14 +431,14 @@ func TestPoolProviderReachesANewSandboxAtThePoolItWasPlacedIn(t *testing.T) {
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1")}, nil, nil)
 
 	lease, err := provider.AcquireHTTPClient(context.Background(),
-		sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1", PoolID: "pool-1"}, nil, []string{poolagentauth.ScopeSandboxWrite}, sandbox.UseRead)
+		sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1", PoolID: "pool-1"}, nil, []string{poolagentauth.ScopeSandboxWrite}, sandbox.UseRead, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"})
 	if err != nil {
 		t.Fatalf("acquire a client for a sandbox with no provider state: %v", err)
 	}
 	lease.Release()
 
 	_, err = provider.AcquireHTTPClient(context.Background(),
-		sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, []string{poolagentauth.ScopeSandboxWrite}, sandbox.UseRead)
+		sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, []string{poolagentauth.ScopeSandboxWrite}, sandbox.UseRead, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"})
 	if !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("a sandbox with no state and no pool = %v, want ErrNotFound", err)
 	}
@@ -460,7 +461,7 @@ func TestPoolProviderAcquireHTTPClientReconcilesPoolAndRetries(t *testing.T) {
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
-	lease, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead)
+	lease, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"})
 	if err != nil {
 		t.Fatalf("acquire HTTP client: %v", err)
 	}
@@ -630,7 +631,7 @@ func TestPoolProviderOnlyCreateWaitsForAPoolHost(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, err := provider.AcquireHTTPClient(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead)
+	_, err := provider.AcquireHTTPClient(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"})
 	if !errors.Is(err, notRunning) {
 		t.Fatalf("AcquireHTTPClient error = %v, want %v without waiting", err, notRunning)
 	}
@@ -662,7 +663,7 @@ func TestPoolProviderKeepsTheDriverRefusalWhenTheReconcileWaitRunsOut(t *testing
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
-	_, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead)
+	_, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"})
 	if !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Fatalf("AcquireHTTPClient error = %v, want the driver refusal (%v)", err, sandbox.ErrPoolNotReachable)
 	}
@@ -687,7 +688,7 @@ func TestPoolProviderMarksAPoolForReconcileOnceWhileItsHostIsDown(t *testing.T) 
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
 	for pass := range 3 {
-		if _, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead); err == nil {
+		if _, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{poolagentauth.ScopeSandboxRead}, sandbox.UseRead, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"}); err == nil {
 			t.Fatalf("pass %d: AcquireHTTPClient succeeded against an unreachable host", pass)
 		}
 	}
@@ -867,7 +868,7 @@ func TestCaptureLeaseForwardsSandboxAgentAuthority(t *testing.T) {
 			manager := &fakePoolManager{pool: activePool("pool-1")}
 			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 			state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
-			lease, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{scope}, sandbox.UseAction)
+			lease, err := provider.AcquireHTTPClient(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, state, []string{scope}, sandbox.UseAction, execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -882,6 +883,9 @@ func TestCaptureLeaseForwardsSandboxAgentAuthority(t *testing.T) {
 			claims := manager.sandboxAgentTokenClaims[0]
 			if claims.ProjectID != "project-1" || claims.PoolID != "pool-1" || claims.SandboxID != "sandbox-1" || !reflect.DeepEqual(claims.Scopes, []string{scope}) {
 				t.Fatalf("incorrect downstream claims: %#v", claims)
+			}
+			if want := (execcaller.Caller{Kind: execcaller.KindUser, ID: "user-1", Reason: "exec create"}); claims.Caller != want {
+				t.Fatalf("sandbox token names caller %#v, want %#v", claims.Caller, want)
 			}
 		})
 	}

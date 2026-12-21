@@ -47,7 +47,7 @@ func newHarnesslessService(t *testing.T) *Service {
 // terminal to attach to.
 func TestTerminalFallsBackToShellWhenNoHarnessConfigured(t *testing.T) {
 	svc := newHarnesslessService(t)
-	terminal, err := svc.Create(context.Background(), CreateRequest{})
+	terminal, err := svc.Create(context.Background(), testCaller, CreateRequest{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestServiceCreateResolvesAgentAndTagsMetadata(t *testing.T) {
 	installer := &noopInstaller{}
 	svc, units := newTestService(t, installer)
 
-	ex, err := svc.Create(context.Background(), CreateRequest{Prompt: "hello"})
+	ex, err := svc.Create(context.Background(), testCaller, CreateRequest{Prompt: "hello"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestServiceCreateMarksInstallingDuringInstall(t *testing.T) {
 	}
 	svc.installer = installer
 
-	ex, err := svc.Create(context.Background(), CreateRequest{primary: true})
+	ex, err := svc.Create(context.Background(), testCaller, CreateRequest{primary: true})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -239,7 +239,7 @@ func TestServiceCreateMarksInstallingDuringInstall(t *testing.T) {
 // A failing install command leaves no half-installed terminal behind.
 func TestServiceCreateInstallFailureRemovesRecord(t *testing.T) {
 	svc, _ := newTestService(t, hookInstaller{err: errors.New("install boom")})
-	if _, err := svc.Create(context.Background(), CreateRequest{primary: true}); err == nil {
+	if _, err := svc.Create(context.Background(), testCaller, CreateRequest{primary: true}); err == nil {
 		t.Fatalf("expected install failure error")
 	}
 	if execsAfter := svc.List(context.Background()); len(execsAfter) != 0 {
@@ -250,10 +250,10 @@ func TestServiceCreateInstallFailureRemovesRecord(t *testing.T) {
 // An explicit unknown harness is rejected; a known one is honored.
 func TestServiceCreateExplicitAgent(t *testing.T) {
 	svc, _ := newTestService(t, &noopInstaller{})
-	if _, err := svc.Create(context.Background(), CreateRequest{HarnessID: "missing"}); err == nil {
+	if _, err := svc.Create(context.Background(), testCaller, CreateRequest{HarnessID: "missing"}); err == nil {
 		t.Fatalf("expected error for unknown harness")
 	}
-	if _, err := svc.Create(context.Background(), CreateRequest{HarnessID: "codex"}); err != nil {
+	if _, err := svc.Create(context.Background(), testCaller, CreateRequest{HarnessID: "codex"}); err != nil {
 		t.Fatalf("known harness create: %v", err)
 	}
 }
@@ -310,7 +310,7 @@ func TestReviveStartupCommandTypesNoPrompt(t *testing.T) {
 func TestAHarnessRunsInsideALoginShell(t *testing.T) {
 	svc, _ := newTestService(t, &noopInstaller{})
 
-	created, err := svc.Create(context.Background(), CreateRequest{})
+	created, err := svc.Create(context.Background(), testCaller, CreateRequest{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -325,10 +325,10 @@ func TestAHarnessRunsInsideALoginShell(t *testing.T) {
 func TestRegisteredShellHasNoStartupCommand(t *testing.T) {
 	svc, _ := newTestService(t, &noopInstaller{})
 	svc.harness = config.Harness{ID: "registered-shell"}
-	if _, err := svc.Create(context.Background(), CreateRequest{Prompt: "not a shell command"}); err == nil {
+	if _, err := svc.Create(context.Background(), testCaller, CreateRequest{Prompt: "not a shell command"}); err == nil {
 		t.Fatal("a shell terminal took a prompt")
 	}
-	ex, err := svc.Create(context.Background(), CreateRequest{primary: true})
+	ex, err := svc.Create(context.Background(), testCaller, CreateRequest{primary: true})
 	if err != nil {
 		t.Fatal(err)
 	}

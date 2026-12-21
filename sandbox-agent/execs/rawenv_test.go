@@ -29,7 +29,7 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}})
+	exec, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestRawSecretsReachTheProcessAndNoRecord(t *testing.T) {
 	}
 
 	// A variable the caller names outright is the caller's.
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}, Env: map[string]string{"API_KEY": "mine"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}, Env: map[string]string{"API_KEY": "mine"}}); err != nil {
 		t.Fatal(err)
 	}
 	if raw := runner.starts[len(runner.starts)-1].RawEnv; len(raw) != 0 {
@@ -117,7 +117,7 @@ func TestARawSecretASignInDisplacesReachesNoProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}}); err != nil {
 		t.Fatal(err)
 	}
 	env, start := runner.envs[len(runner.envs)-1], runner.starts[len(runner.starts)-1]
@@ -157,7 +157,7 @@ func TestAStartWaitsForTheRawSecretsTheSandboxWasTold(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := manager.Create(context.Background(), CreateRequest{Command: []string{"env"}})
+		_, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"env"}})
 		done <- err
 	}()
 	select {

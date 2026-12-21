@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"runtime"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
@@ -48,8 +49,8 @@ func newRexRuntime(cfg Config, manager func() *execs.Manager) *rexexec.Runtime {
 			return manager().AdoptRun(ctx, unit, pid)
 		},
 		Claimed: func(unit string) bool { return manager().RexClaims(unit) },
-		RecordInput: func(ctx context.Context, unit string, data []byte) {
-			manager().RecordRexInput(ctx, unit, data)
+		Record: func(caller execcaller.Caller) rexexec.ClientRecorder {
+			return manager().RexClient(caller)
 		},
 	})
 }

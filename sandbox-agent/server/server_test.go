@@ -19,6 +19,7 @@ import (
 	"aidanwoods.dev/go-paseto"
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/autostop"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
@@ -493,7 +494,7 @@ func TestAgentTerminalResourceStreamReplaysHistory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	term, err := created.Create(context.Background(), terminal.CreateRequest{})
+	term, err := created.Create(context.Background(), testCaller, terminal.CreateRequest{})
 	if err != nil {
 		t.Fatalf("create terminal directly: %v", err)
 	}
@@ -650,7 +651,7 @@ func (sandboxAgentNoopInstaller) RestoreSecretFiles(context.Context, config.Harn
 	return nil, nil
 }
 
-func (sandboxAgentNoopAudit) RecordExecEvent(context.Context, string, string, string, map[string]any) error {
+func (sandboxAgentNoopAudit) RecordExecEvent(context.Context, string, execcaller.Caller, string, string, map[string]any) error {
 	return nil
 }
 

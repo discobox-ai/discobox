@@ -99,7 +99,8 @@ func TestListingsSayWhenTheyAreNotLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	execs, execsAt, err := app.listSandboxExecs(t.Context(), "project-1", sandboxID)
+	listing, err := app.listSandboxExecs(t.Context(), "project-1", sandboxID, "")
+	execs, execsAt := listing.execs, listing.observedAt
 	if err != nil || len(execs) != 1 || execsAt.IsZero() {
 		t.Fatalf("execs = %v, observedAt = %v, err = %v", execs, execsAt, err)
 	}
@@ -116,7 +117,9 @@ func TestListingsSayWhenTheyAreNotLive(t *testing.T) {
 		list  string
 		write func(*App, *cobra.Command, time.Time) error
 	}{
-		{"execs", func(a *App, cmd *cobra.Command, at time.Time) error { return a.writeSandboxExecs(cmd, execs, at) }},
+		{"execs", func(a *App, cmd *cobra.Command, at time.Time) error {
+			return a.writeSandboxExecs(cmd, sandboxExecListing{execs: execs, observedAt: at}, nil)
+		}},
 		{"terminals", func(a *App, cmd *cobra.Command, at time.Time) error {
 			return a.writeSandboxTerminals(cmd, terminals, at)
 		}},

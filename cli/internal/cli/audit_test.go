@@ -261,11 +261,11 @@ func TestHookSummaryNamesThePromptOrTheToolAndWhatItRanOn(t *testing.T) {
 
 func TestExecEventRecordLeadsWithTheMessage(t *testing.T) {
 	event := apimodel.SandboxExecEvent{ID: "e1", ExecId: apiclientgen.NewOptString("ex_1"), Type: "exec.attach.opened", Message: apiclientgen.NewOptString("attach opened: claude \"fix it\"")}
-	if got := execEventRecord("sbx_1")(event).summary; got != `ex_1 attach opened: claude "fix it"` {
+	if got := execEventRecord("sbx_1", nil)(event).summary; got != `ex_1 attach opened: claude "fix it"` {
 		t.Fatalf("summary = %q", got)
 	}
 	event.Message = apiclientgen.OptString{}
-	if got := execEventRecord("sbx_1")(event).summary; got != "ex_1 exec.attach.opened" {
+	if got := execEventRecord("sbx_1", nil)(event).summary; got != "ex_1 exec.attach.opened" {
 		t.Fatalf("summary without a message = %q", got)
 	}
 }

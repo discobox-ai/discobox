@@ -34,6 +34,12 @@ session-channel attach and every forwarded stream dial. This is what makes ADR
 the scope check inside `AcquireSandboxHTTPClient` cannot tell an SSH-derived
 principal from an HTTP one.
 
+The principal also carries the key that admitted the connection
+(`Principal.SSHKey`): a project key's ID, or the fingerprint of an
+`authorized_keys` line. It authorizes nothing. An exec started over the
+connection records it as its caller's credential
+([ADR 26-12-21-903](../../../docs/adr/26-12-21-903-an-exec-records-its-caller-from-a-claim-the-server-signs.md) §2).
+
 ## Two authorized-key layers
 
 - `<data dir>/authorized_keys` — a plain `authorized_keys(5)` file

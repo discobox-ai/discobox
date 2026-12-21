@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"golang.org/x/sync/semaphore"
@@ -685,7 +686,10 @@ func (s *Service) AcquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 	if err := s.refuseAnothers(ctx, projectID, sandboxID); err != nil {
 		return nil, nil, err
 	}
-	lease, sb, err := s.acquireForUse(ctx, projectID, sandboxID, scopes, use)
+	// The caller is the principal authorized above, fixed for the lease (ADR
+	// 26-12-21-903 §1).
+	principal, _ := auth.PrincipalFromContext(ctx)
+	lease, sb, err := s.acquireForUse(ctx, projectID, sandboxID, scopes, use, principal.ExecCaller(use.Trigger))
 	if err != nil {
 		return lease, sb, err
 	}
@@ -718,19 +722,19 @@ func (s *Service) AcquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 // since it started is the ordinary state for the first heartbeat after a
 // restart. The caller bounds the wait with its context.
 func (s *Service) AcquireSandboxHTTPClientForServer(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
-	return s.acquireForUse(ctx, projectID, sandboxID, scopes, use)
+	return s.acquireForUse(ctx, projectID, sandboxID, scopes, use, execcaller.Server(use.Trigger))
 }
 
-func (s *Service) acquireForUse(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error) {
+func (s *Service) acquireForUse(ctx context.Context, projectID, sandboxID string, scopes []string, use services.SandboxUse, caller execcaller.Caller) (*services.HTTPClientLease, *model.Sandbox, error) {
 	if use.Kind == sandbox.UseAction {
-		return s.acquireForAction(ctx, projectID, sandboxID, scopes, use)
+		return s.acquireForAction(ctx, projectID, sandboxID, scopes, use, caller)
 	}
-	return s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind)
+	return s.acquireSandboxHTTPClient(ctx, projectID, sandboxID, scopes, use.Kind, caller)
 }
 
 // acquireSandboxHTTPClient is one look: the row, its pool, and a lease marked
-// with use. It waits for nothing and starts nothing.
-func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandboxID string, scopes []string, use sandbox.Use) (*services.HTTPClientLease, *model.Sandbox, error) {
+// with use, for caller. It waits for nothing and starts nothing.
+func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandboxID string, scopes []string, use sandbox.Use, caller execcaller.Caller) (*services.HTTPClientLease, *model.Sandbox, error) {
 	sandboxModel, err := s.store.GetSandbox(ctx, projectID, sandboxID)
 	if err != nil {
 		return nil, nil, apperrors.NotFound(err, "sandbox not found")
@@ -780,7 +784,7 @@ func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 	if err != nil {
 		return nil, nil, err
 	}
-	lease, err := provider.AcquireHTTPClient(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, scopes, use)
+	lease, err := provider.AcquireHTTPClient(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, scopes, use, caller)
 	if err != nil {
 		// The row outlives the host: a pool whose container is being replaced,
 		// or whose agent has not passed its healthcheck yet, still reads ready

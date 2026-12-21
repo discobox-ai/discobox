@@ -198,7 +198,7 @@ func TestConcurrentPrimaryLaunchesCollapseToOne(t *testing.T) {
 	resolved := make(chan execs.Exec, 1)
 	resolveErr := make(chan error, 1)
 	go func() {
-		exec, err := svc.ResolvePrimary(context.Background())
+		exec, err := svc.ResolvePrimary(context.Background(), testCaller)
 		resolved <- exec
 		resolveErr <- err
 	}()
@@ -257,7 +257,7 @@ func TestConcurrentPrimaryLaunchesRunThePromptOnce(t *testing.T) {
 	done := make(chan error, 4)
 	for range 4 {
 		go func() {
-			_, err := svc.ResolvePrimary(context.Background())
+			_, err := svc.ResolvePrimary(context.Background(), testCaller)
 			done <- err
 		}()
 	}
@@ -300,7 +300,7 @@ func TestPrimaryLaunchOutlivesTheCallerThatStartedIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	first := make(chan error, 1)
 	go func() {
-		_, err := svc.ResolvePrimary(ctx)
+		_, err := svc.ResolvePrimary(ctx, testCaller)
 		first <- err
 	}()
 	installer.waitEntered(t)
@@ -315,7 +315,7 @@ func TestPrimaryLaunchOutlivesTheCallerThatStartedIt(t *testing.T) {
 	second := make(chan execs.Exec, 1)
 	secondErr := make(chan error, 1)
 	go func() {
-		exec, err := svc.ResolvePrimary(context.Background())
+		exec, err := svc.ResolvePrimary(context.Background(), testCaller)
 		second <- exec
 		secondErr <- err
 	}()
@@ -341,7 +341,7 @@ func TestFailedPrimaryLaunchIsRetriedByTheNextCaller(t *testing.T) {
 	svc := newLaunchTestService(t, installer, &countingPrimaryState{}, nil)
 
 	installer.runInstall(nil)
-	if _, err := svc.ResolvePrimary(context.Background()); err == nil {
+	if _, err := svc.ResolvePrimary(context.Background(), testCaller); err == nil {
 		t.Fatal("expected the failed install to surface")
 	}
 
@@ -349,7 +349,7 @@ func TestFailedPrimaryLaunchIsRetriedByTheNextCaller(t *testing.T) {
 	installer.failWith(nil)
 	installer.hold()
 	installer.runInstall(nil)
-	exec, err := svc.ResolvePrimary(context.Background())
+	exec, err := svc.ResolvePrimary(context.Background(), testCaller)
 	if err != nil {
 		t.Fatalf("retry ResolvePrimary: %v", err)
 	}
@@ -375,11 +375,11 @@ func TestConcurrentRevivesOfOneTerminalCollapseToOne(t *testing.T) {
 	// blocks inside install, so the release has to come from another goroutine.
 	firstInstall := make(chan struct{})
 	installer.runInstall(func() { close(firstInstall) })
-	created, err := svc.Create(context.Background(), CreateRequest{})
+	created, err := svc.Create(context.Background(), testCaller, CreateRequest{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := svc.Start(context.Background(), created.ID); err != nil {
+	if _, err := svc.Start(context.Background(), testCaller, created); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	markExited(t, svc, created.ID)
@@ -395,7 +395,7 @@ func TestConcurrentRevivesOfOneTerminalCollapseToOne(t *testing.T) {
 	errs := make(chan error, 2)
 	for range 2 {
 		go func() {
-			exec, err := svc.Revive(context.Background(), created.ID)
+			exec, err := svc.Revive(context.Background(), testCaller, created.ID)
 			results <- exec
 			errs <- err
 		}()

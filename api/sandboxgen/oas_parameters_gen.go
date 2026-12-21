@@ -3487,6 +3487,10 @@ type ListExecEventsParams struct {
 	ExecId OptString `json:",omitempty,omitzero"`
 	// Only events of this type (e.g. exec.started).
 	Type OptString `json:",omitempty,omitzero"`
+	// Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID,
+	// or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not
+	// matched. The answer names the filter in callerFilter.
+	Caller OptString `json:",omitempty,omitzero"`
 	// Only events recorded at or after this time.
 	Since OptDateTime `json:",omitempty,omitzero"`
 	// Only events recorded at or before this time, for paging back newest first.
@@ -3538,6 +3542,15 @@ func unpackListExecEventsParams(packed middleware.Parameters) (params ListExecEv
 		}
 		if v, ok := packed[key]; ok {
 			params.Type = v.(OptString)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "caller",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Caller = v.(OptString)
 		}
 	}
 	{
@@ -3790,6 +3803,74 @@ func decodeListExecEventsParams(args [2]string, argsEscaped bool, r *http.Reques
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "type",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: caller.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCallerVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCallerVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Caller.SetTo(paramsDotCallerVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Caller.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "caller",
 			In:   "query",
 			Err:  err,
 		}
@@ -4597,6 +4678,10 @@ type ListSandboxExecEventsParams struct {
 	SandboxId string
 	// Sandbox exec runtime ID.
 	ExecId string
+	// Only events this caller caused - a kind (user, person, workload, sandbox, server or agent), an ID,
+	// or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not
+	// matched. The answer names the filter in callerFilter.
+	Caller OptString `json:",omitempty,omitzero"`
 	// Maximum number of history items to return.
 	Limit OptInt `json:",omitempty,omitzero"`
 }
@@ -4622,6 +4707,15 @@ func unpackListSandboxExecEventsParams(packed middleware.Parameters) (params Lis
 			In:   "path",
 		}
 		params.ExecId = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "caller",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Caller = v.(OptString)
+		}
 	}
 	{
 		key := middleware.ParameterKey{
@@ -4769,6 +4863,74 @@ func decodeListSandboxExecEventsParams(args [3]string, argsEscaped bool, r *http
 		return params, &ogenerrors.DecodeParamError{
 			Name: "execId",
 			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode query: caller.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCallerVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCallerVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Caller.SetTo(paramsDotCallerVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Caller.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "caller",
+			In:   "query",
 			Err:  err,
 		}
 	}
@@ -5273,6 +5435,10 @@ type ListSandboxExecsParams struct {
 	ProjectId string
 	// Sandbox resource ID.
 	SandboxId string
+	// Only execs this caller created - a kind (user, person, workload, sandbox, server or agent), an ID,
+	// or a credential. unknown selects those with no recorded caller. The user a sandbox acts for is not
+	// matched. The answer names the filter in callerFilter.
+	Caller OptString `json:",omitempty,omitzero"`
 }
 
 func unpackListSandboxExecsParams(packed middleware.Parameters) (params ListSandboxExecsParams) {
@@ -5290,10 +5456,20 @@ func unpackListSandboxExecsParams(packed middleware.Parameters) (params ListSand
 		}
 		params.SandboxId = packed[key].(string)
 	}
+	{
+		key := middleware.ParameterKey{
+			Name: "caller",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Caller = v.(OptString)
+		}
+	}
 	return params
 }
 
 func decodeListSandboxExecsParams(args [2]string, argsEscaped bool, r *http.Request) (params ListSandboxExecsParams, _ error) {
+	q := uri.NewQueryDecoder(r.URL.Query())
 	// Decode path: projectId.
 	if err := func() error {
 		param := args[0]
@@ -5381,6 +5557,74 @@ func decodeListSandboxExecsParams(args [2]string, argsEscaped bool, r *http.Requ
 		return params, &ogenerrors.DecodeParamError{
 			Name: "sandboxId",
 			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode query: caller.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "caller",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotCallerVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotCallerVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Caller.SetTo(paramsDotCallerVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.Caller.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "caller",
+			In:   "query",
 			Err:  err,
 		}
 	}

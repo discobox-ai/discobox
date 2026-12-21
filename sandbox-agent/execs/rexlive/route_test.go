@@ -17,6 +17,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/rexrelay"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/store"
 )
 
 // routeClient is a Rex client's control connection through the box's Rex
@@ -30,7 +31,7 @@ type routeClient struct {
 func (b box) routeServer(t *testing.T) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/control", b.rex.ServeControl)
+	mux.HandleFunc("/control", func(w http.ResponseWriter, r *http.Request) { b.rex.ServeControl(w, r, testCaller) })
 	mux.HandleFunc("/data", b.rex.ServeData)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -209,4 +210,80 @@ func TestRexRoute(t *testing.T) {
 			t.Errorf("the exec's input has no %q: %q", want, input.String())
 		}
 	}
+	// However often it typed, the connection is on the exec's trail as input
+	// once, and so is what it closes (ADR 26-12-21-903 §4).
+	if closed := c.call("block.close", map[string]any{"session_id": session, "block_id": run.BlockID}); closed["error"] != nil {
+		t.Fatalf("close: %v", closed)
+	}
+	for _, typ := range []string{"exec.input", "exec.stop.requested"} {
+		events, err := b.store.ListEvents(t.Context(), store.ExecEventFilter{ExecID: run.ID, Type: typ})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 1 || events[0].Caller != testCaller {
+			t.Errorf("%s: %+v, want one naming the client", typ, events)
+		}
+	}
+
+	// A window or a floating layer names no block, so the route asks rex which
+	// ones a close of it ends.
+	inWindow, inLayer := b.start(t), b.start(t)
+	if closed := c.call("session.close_window", map[string]any{"session_id": session, "window_id": c.window(session, inWindow.BlockID)["window_id"]}); closed["error"] != nil {
+		t.Fatalf("close the window: %v", closed)
+	}
+	// Only a window with another block in it can float one of them.
+	if moved := c.call("session.move_block", map[string]any{"session_id": session, "block_id": inLayer.BlockID, "anchor_block_id": b.start(t).BlockID}); moved["error"] != nil {
+		t.Fatalf("move: %v", moved)
+	}
+	if floated := c.call("session.float_block", map[string]any{"session_id": session, "block_id": inLayer.BlockID, "bounds": []float64{0.1, 0.1, 0.5, 0.5}}); floated["error"] != nil {
+		t.Fatalf("float: %v", floated)
+	}
+	if closed := c.call("session.close_layer", map[string]any{"session_id": session, "layer_id": c.layer(session, inLayer.BlockID)["layer_id"]}); closed["error"] != nil {
+		t.Fatalf("close the layer: %v", closed)
+	}
+	for what, closed := range map[string]execs.Exec{"window": inWindow, "layer": inLayer} {
+		b.awaitEnd(t, closed.ID)
+		events, err := b.store.ListEvents(t.Context(), store.ExecEventFilter{ExecID: closed.ID, Type: "exec.stop.requested"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 1 || events[0].Caller != testCaller {
+			t.Errorf("closing its %s left %+v, want one stop naming the client", what, events)
+		}
+	}
+}
+
+// window and layer are what session.view shows a block in.
+func (c *routeClient) window(session, block string) map[string]any {
+	c.t.Helper()
+	window, _ := c.holding(session, block)
+	return window
+}
+
+func (c *routeClient) layer(session, block string) map[string]any {
+	c.t.Helper()
+	_, layer := c.holding(session, block)
+	return layer
+}
+
+func (c *routeClient) holding(session, block string) (map[string]any, map[string]any) {
+	c.t.Helper()
+	view := c.call("session.view", map[string]any{"session_id": session})
+	payload, _ := view["payload"].(map[string]any)
+	windows, _ := payload["windows"].([]any)
+	for _, w := range windows {
+		window := w.(map[string]any)
+		layers, _ := window["layers"].([]any)
+		for _, l := range layers {
+			layer := l.(map[string]any)
+			blocks, _ := layer["blocks"].([]any)
+			for _, b := range blocks {
+				if b.(map[string]any)["block_id"] == block {
+					return window, layer
+				}
+			}
+		}
+	}
+	c.t.Fatalf("no window of %v holds block %s", view, block)
+	return nil, nil
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/fsnotify/fsnotify"
 )
@@ -189,20 +190,21 @@ func (r *Reconciler) runnerCommand(name string) string {
 }
 
 func (r *Reconciler) start(ctx context.Context, inst Instance, existing execs.Exec, exists bool) error {
+	caller := execcaller.Agent("monitor " + inst.Name)
 	if exists {
 		// The same exec id across restarts, as a service keeps (ADR 0038).
-		relaunched, err := r.Execs.Relaunch(ctx, execs.RelaunchRequest{ID: existing.ID})
+		relaunched, err := r.Execs.Relaunch(ctx, caller, execs.RelaunchRequest{ID: existing.ID})
 		if err != nil {
 			return err
 		}
-		_, err = r.Execs.Start(ctx, relaunched.ID)
+		_, err = r.Execs.Start(ctx, caller, relaunched.ID)
 		return err
 	}
 	workdir := inst.Workdir
 	if workdir == "" || !isDir(workdir) {
 		workdir = r.Home
 	}
-	created, err := r.Execs.Create(ctx, execs.CreateRequest{
+	created, err := r.Execs.Create(ctx, caller, execs.CreateRequest{
 		// Through the run user's login shell, as a service is, so the
 		// monitor has the PATH and profile a person's command would.
 		Shell:            true,
@@ -220,14 +222,14 @@ func (r *Reconciler) start(ctx context.Context, inst Instance, existing execs.Ex
 	if err != nil {
 		return err
 	}
-	_, err = r.Execs.Start(ctx, created.ID)
+	_, err = r.Execs.Start(ctx, caller, created.ID)
 	return err
 }
 
 // remove deletes an exec, which stops its unit first: an instance that is
 // gone leaves nothing running and nothing in the exec listing.
 func (r *Reconciler) remove(ctx context.Context, logger *slog.Logger, ex execs.Exec) {
-	if err := r.Execs.Delete(ctx, ex.ID); err != nil {
+	if err := r.Execs.Delete(ctx, execcaller.Agent("monitor "+ex.Metadata[MetadataMonitorName]), ex.ID); err != nil {
 		logger.Warn("monitors: remove runner", "exec", ex.ID, "error", err)
 	}
 }

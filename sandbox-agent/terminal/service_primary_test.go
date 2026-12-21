@@ -12,7 +12,7 @@ import (
 )
 
 func primaryExec(id string, status execs.Status, created time.Time) execs.Exec {
-	return execs.Exec{ID: id, Status: status, CreatedAt: created, Metadata: map[string]string{metadataPrimary: "true"}}
+	return execs.Exec{ID: id, Status: status, CreatedAt: created, Metadata: map[string]string{MetadataPrimary: "true"}}
 }
 
 func TestSelectLivePrimary(t *testing.T) {
@@ -111,7 +111,7 @@ func TestPrimaryTerminalRunsWithTheExecDefaultUsersGroups(t *testing.T) {
 		t.Fatalf("new service: %v", err)
 	}
 
-	ex, err := svc.Create(context.Background(), CreateRequest{primary: true})
+	ex, err := svc.Create(context.Background(), testCaller, CreateRequest{primary: true})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}

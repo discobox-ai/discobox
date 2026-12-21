@@ -23,15 +23,15 @@ import (
 // Execs is the sandbox's exec sessions as the workspace's tab strip needs
 // them.
 func (d *apiDataSource) Execs(ctx context.Context, sandboxID string) ([]tui.Exec, error) {
-	execs, observedAt, err := d.app.listSandboxExecs(ctx, d.projectID, sandboxID)
+	listing, err := d.app.listSandboxExecs(ctx, d.projectID, sandboxID, "")
 	if err != nil {
 		return nil, err
 	}
-	if !observedAt.IsZero() {
+	if !listing.observedAt.IsZero() {
 		return nil, tui.ErrNotRunning
 	}
-	out := make([]tui.Exec, 0, len(execs))
-	for _, exec := range execs {
+	out := make([]tui.Exec, 0, len(listing.execs))
+	for _, exec := range listing.execs {
 		out = append(out, tuiExec(exec))
 	}
 	return out, nil
