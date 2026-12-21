@@ -263,6 +263,11 @@ var sandboxRole = []sandboxRoleRoute{
 	{method: http.MethodPost, path: "sandboxes/*/agent/reprovision", names: withinCaller},
 	// Reading a discobox's provisioning log, as its terminals' output is read.
 	{method: http.MethodGet, path: "sandboxes/*/agent/provision/logs", names: childDiscobox},
+	// Reading what a discobox's pool recorded when a power operation on it
+	// failed or stalled, the end of its journal included, as its other logs
+	// are read (ADR 26-12-12-243 §5).
+	{method: http.MethodGet, path: "sandboxes/*/diagnostics", names: childDiscobox},
+	{method: http.MethodGet, path: "sandboxes/*/diagnostics/*", names: childDiscobox},
 	// Archiving a discobox, which keeps its data for the project's retention
 	// (ADR 26-11-03-724 §1). Purge, which destroys the data at once, and
 	// unarchive, how a person takes an archive back, stay a person's and are

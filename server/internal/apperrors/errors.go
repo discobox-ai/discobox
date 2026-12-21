@@ -21,8 +21,10 @@ var (
 // message it serves. It is optional: a status error that has nothing more
 // specific to say leaves it nil.
 //
-// Type is the problem type (api/model's ErrorType constants) the API serves with the error, for
-// a client that has to tell it from the others with its status. It is served
+// Type is the problem type the API serves with the error (an ErrorType
+// constant of api/model, or of the package that owns the answer, such as
+// pkg/sandboxdiagnostic), for a client that has to tell it from the others
+// with its status. It is served
 // from the outermost status error alone: an error that wraps this one is a
 // different answer.
 type StatusError struct {

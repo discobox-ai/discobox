@@ -298,6 +298,9 @@ var poolRuntimeActions = map[string]int{
 	// (ADR 26-10-11-657 §2). One call reports a batch, so it takes no
 	// trailing ID.
 	"sandbox-inventories": 0,
+	// What the pool recorded when a sandbox's power operation failed or
+	// stalled (ADR 26-12-12-243 §4). One call carries one snapshot.
+	"sandbox-diagnostics": 0,
 	// The pool's resource report (ADR 0071, resource accounting). It addresses the pool itself, so
 	// it takes no trailing ID.
 	"resources": 0,

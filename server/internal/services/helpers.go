@@ -607,6 +607,14 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 			Reason: restart.Reason,
 		})
 	}
+	if diagnostic := sandbox.LastDiagnostic; diagnostic != nil {
+		runtime.LastDiagnostic = serverapi.NewOptSandboxDiagnosticReference(serverapi.SandboxDiagnosticReference{
+			ID:        diagnostic.ID,
+			At:        diagnostic.At,
+			Operation: diagnostic.Operation,
+			Outcome:   serverapi.SandboxDiagnosticReferenceOutcome(diagnostic.Outcome),
+		})
+	}
 	if kill := sandbox.LastOOMKill(); kill != nil {
 		converted, err := Convert[serverapi.OptSandboxOOMKill](kill)
 		if err != nil {

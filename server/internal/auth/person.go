@@ -176,6 +176,9 @@ var PersonRoutes = []PersonRoute{
 	{Method: "GET", Path: "sandboxes/*/agent/watch", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/agent/reprovision", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/agent/provision/logs", Need: member, own: ownSandbox},
+	// The end of its journal is in a diagnostic snapshot.
+	{Method: "GET", Path: "sandboxes/*/diagnostics", Need: member, own: ownSandbox},
+	{Method: "GET", Path: "sandboxes/*/diagnostics/*", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/agent/execs", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/agent/execs", Need: member, own: ownSandbox},
 	{Method: "GET", Path: "sandboxes/*/agent/execs/*", Need: member, own: ownSandbox},

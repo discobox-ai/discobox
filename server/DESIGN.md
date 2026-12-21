@@ -1116,6 +1116,10 @@ not read an `ssh` route, though, so an `ssh-key` secret is made only once
 every server runs the release that brought them, and deleted before a
 rollback past it.
 
+A diagnostic snapshot has no such order: its route is its own, and a pool
+agent whose server answers `404` for it keeps the snapshot and sends it again
+for a day.
+
 ## Why the Server Stopped
 
 A server that stops on purpose exits 0, and its teardown logs only `context

@@ -967,6 +967,15 @@ A request that runs a reconcile itself goes through `reconcileInline`, which
 counts its failure in `discobox.reconcile.failures`. The metrics are described
 in [server/DESIGN.md](../../../DESIGN.md#server-metrics).
 
+## Diagnostic snapshots are read, not acted on
+
+`ListSandboxDiagnostics` and `GetSandboxDiagnostic` serve what the pool
+recorded when a power operation on the box failed or stalled
+([ADR 26-12-12-243](../../../../docs/adr/26-12-12-243-a-power-operation-that-fails-or-stalls-leaves-a-diagnostic-snapshot-kept-beside-its-box.md)
+§5), and `runtime.lastDiagnostic` refers to the latest. Nothing in the
+reconciler reads them: the outcome of an operation is the answer the pool
+gave, whose message ends `(diagnostic <id>)`.
+
 ## Two state fields, one writer each
 
 A sandbox's existence and its power are decided by different components, so

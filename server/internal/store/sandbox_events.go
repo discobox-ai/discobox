@@ -163,7 +163,7 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 // Sandbox.LastOOMKill reads the memory size for a box limit.
 var sandboxEventColumns = []string{
 	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id", sandboxProtectedColumn,
-	"generation", "observed_generation", "repair_generation", "error_message", "agent_unreachable", "teardown_error", "teardown_error_generation", "stall_generation", "stalled_since", "stall_error", "power_operation", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, "size_memory_bytes",
+	"generation", "observed_generation", "repair_generation", "error_message", "agent_unreachable", "teardown_error", "teardown_error_generation", "stall_generation", "stalled_since", "stall_error", "power_operation", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, sandboxLastDiagnosticColumn, "size_memory_bytes",
 	"created_at", "pool_id", "source", "description", "origin_key", "origin",
 }
 
@@ -494,6 +494,7 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 		data.PowerDownReason = powerDown.Reason
 	}
 	data.PoolRestart = sandbox.CurrentPoolRestart()
+	data.LastDiagnostic = sandbox.LastDiagnostic
 	if operation := sandbox.CurrentPowerOperation(); operation != nil {
 		data.PowerOperation = &model.SandboxEventPowerOperation{Kind: operation.Kind, Outcome: operation.Outcome, Message: operation.Message}
 	}

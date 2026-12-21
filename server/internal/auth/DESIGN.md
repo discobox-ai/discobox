@@ -231,6 +231,12 @@ Current authorizers:
   §7). No role path matches a segment that is empty, `.`, or `..`, so a path
   under `http/{port}` names where it goes.
 
+  Its diagnostic snapshots, list and get, are `childDiscobox` routes
+  ([ADR 26-12-12-243](../../../docs/adr/26-12-12-243-a-power-operation-that-fails-or-stalls-leaves-a-diagnostic-snapshot-kept-beside-its-box.md)
+  §5): one holds the end of a discobox's journal, unredacted, so only the
+  discobox that leads it reads it, and a discobox does not read its own.
+  A person reads them as a member of the project.
+
   A route that writes to a discobox or sends into it (`withinCaller`) — source
   delivery, terminal `input`, power, archive, protect, meta, a service's `start`,
   `stop` or `restart`, and HTTP to a port — is also held to egress: the target's
