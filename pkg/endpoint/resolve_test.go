@@ -390,6 +390,22 @@ func TestResolveReportsACanceledContextRatherThanFallingBackToHTTPS(t *testing.T
 	}
 }
 
+// A caller that canceled the lookup for a reason of its own reads that reason
+// beside the name that was being looked up.
+func TestResolveReportsWhyALookupWasCanceled(t *testing.T) {
+	previous := lookupTXT
+	lookupTXT = func(ctx context.Context, _ string) ([]string, error) { return nil, ctx.Err() }
+	t.Cleanup(func() { lookupTXT = previous })
+
+	reason := errors.New("waited long enough")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(reason)
+	_, err := Resolve(ctx, "discobox://box.example")
+	if !errors.Is(err, reason) || !strings.Contains(err.Error(), "look up _discobox.box.example") {
+		t.Fatalf("Resolve() error = %v, want the lookup named with why it was canceled", err)
+	}
+}
+
 // An uncanceled lookup still reads not-found as "no peer record", which is the
 // https answer the record's absence means.
 func TestResolveStillReadsNotFoundAsAnHTTPSName(t *testing.T) {
