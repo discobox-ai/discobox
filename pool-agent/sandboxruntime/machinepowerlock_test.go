@@ -270,3 +270,35 @@ func TestADeleteWaitsForAnAbandonedStop(t *testing.T) {
 		t.Fatalf("the deleted sandbox's machine is still there: %v", err)
 	}
 }
+
+// The fixture's cleanup waits for a driver call its test abandoned. Once
+// released, the call still removes its mark under the fixture's temp
+// directories, and doing so while they are removed fails the test.
+func TestAnAbandonedDriverCallReturnsBeforeItsFixtureIsRemoved(t *testing.T) {
+	var r *MachineSandboxRuntime
+	t.Run("abandoned call", func(t *testing.T) {
+		// No machine is made, so the cleanup has none to stop, which would
+		// take long enough to hide a missing wait.
+		r = newMachineFixture(t, nil).runtime
+		hang := make(chan struct{})
+		t.Cleanup(func() { time.AfterFunc(100*time.Millisecond, func() { close(hang) }) })
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		err := r.driveDown(ctx, "sbx-9", "stop", func(context.Context) error {
+			cancel()
+			<-hang
+			return nil
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a hung driver call = %v, want it abandoned with its context", err)
+		}
+	})
+	if r == nil {
+		// The fixture skips the subtest alone where the fake driver does not
+		// run, which is Windows.
+		t.Skip("the subtest made no machine fixture")
+	}
+	if _, running := r.abandoned.Load("sbx-9"); running {
+		t.Fatal("the abandoned driver call was still running when the fixture's temp directories were removed")
+	}
+}

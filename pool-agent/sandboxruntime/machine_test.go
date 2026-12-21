@@ -99,6 +99,18 @@ func newMachineFixture(t *testing.T, config json.RawMessage) *machineFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		// A driver call the test abandoned writes under root until it returns.
+		// The test's own cleanup, which runs before this one, releases it.
+		timeout := time.After(30 * time.Second)
+		r.abandoned.Range(func(name, value any) bool {
+			select {
+			case <-value.(*abandonedCall).done:
+				return true
+			case <-timeout:
+				t.Errorf("the abandoned driver call of machine %v has not returned", name)
+				return false
+			}
+		})
 		instances, _ := owner.Instances(context.Background())
 		for _, inst := range instances {
 			_ = (&engine.Engine{Driver: owner, Pool: machineTestPool}).Remove(context.Background(), inst, true)

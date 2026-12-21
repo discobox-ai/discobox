@@ -1153,6 +1153,16 @@ is #2285 again.
   error that wraps it**, never as a refusal. Why: the server settles a
   teardown the agent refuses as `failed`, and retries one it gets no answer
   to (ADR 26-11-24-783 §2).
+- **A test that hangs a driver call registers the cleanup that releases it
+  after it makes its machine fixture.** Cleanups run last first, and the
+  fixture's cleanup waits for every abandoned call to return. Why: a released
+  call still removes its mark under the fixture's temp directory, and one that
+  did so while `testing` removed that directory failed the test (#2731).
+- **A test that uses a machine fixture after the `t.Run` that made it checks
+  first that the fixture is not nil, and skips if it is.** Why: on Windows
+  the fake driver skips the subtest, `t.Run` still returns true, and the
+  parent test goes on with a nil runtime. A fixture used only inside its own
+  subtest needs no check.
 
 ## The API on an ingress URL
 
