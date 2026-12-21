@@ -300,7 +300,7 @@ func (r *MachineSandboxRuntime) freezeLocked(ctx context.Context, sandboxID stri
 	slog.InfoContext(ctx, "froze sandbox machine", "sandboxId", sandboxID)
 	r.endpoints.Delete(sandboxID)
 	r.observe(sandboxID, StatusSuspended)
-	r.publishSandboxState(ctx, sandboxID, StateSuspended)
+	r.publishSandboxState(ctx, sandboxID, StateSuspended, record.startedFrom())
 	return nil
 }
 
@@ -312,7 +312,7 @@ func (r *MachineSandboxRuntime) freezeLocked(ctx context.Context, sandboxID stri
 // holds the sandbox's power lock.
 func (r *MachineSandboxRuntime) thawedLocked(ctx context.Context, sandboxID string, record *machineRecord, wake time.Time) error {
 	r.observe(sandboxID, StatusRunning)
-	r.publishSandboxState(ctx, sandboxID, StateRunning)
+	r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())
 	r.afterThaw(ctx, sandboxID, wake)
 	record.Frozen = false
 	record.PoweredDown = false
@@ -695,7 +695,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if err != nil {
 		return err
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStarting)
+	r.publishSandboxState(ctx, sandboxID, StateStarting, record.startedFrom())
 	r.endpoints.Delete(sandboxID)
 	boot := r.beginBoot(sandboxID)
 	started := running
@@ -720,7 +720,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		if r.engine.State(context.WithoutCancel(ctx), inst) == engine.Paused {
 			state = stateFromStatus(StatusPaused)
 		}
-		r.publishSandboxState(ctx, sandboxID, state)
+		r.publishSandboxState(ctx, sandboxID, state, record.startedFrom())
 		r.endBoot(sandboxID, boot, err)
 		return err
 	}
@@ -851,7 +851,7 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 	if err != nil {
 		return err
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStarting)
+	r.publishSandboxState(ctx, sandboxID, StateStarting, record.startedFrom())
 	r.endpoints.Delete(sandboxID)
 	// Detached, bounded by the start's own timeout: a resume cut short by its
 	// caller leaving (a request's context on use) is stopped by the engine,
@@ -862,16 +862,16 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 		cancel()
 		if statusErr == nil && status == StatusRunning {
 			slog.InfoContext(ctx, "a paused sandbox machine was resumed by something else as the pool resumed it", "sandboxId", sandboxID, "error", err)
-			r.publishSandboxState(ctx, sandboxID, StateRunning)
+			r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())
 			return nil
 		}
 		if statusErr == nil {
-			r.publishSandboxState(ctx, sandboxID, stateFromStatus(status))
+			r.publishSandboxState(ctx, sandboxID, stateFromStatus(status), record.startedFrom())
 		}
 		return fmt.Errorf("resume sandbox %s's machine: %w", sandboxID, err)
 	}
 	r.observe(sandboxID, StatusRunning)
-	r.publishSandboxState(ctx, sandboxID, StateRunning)
+	r.publishSandboxState(ctx, sandboxID, StateRunning, record.startedFrom())
 	return nil
 }
 
@@ -972,10 +972,11 @@ func (r *MachineSandboxRuntime) stopLocked(ctx context.Context, sandboxID string
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
-	if _, err := r.powerTarget(ctx, sandboxID); err != nil {
+	sb, err := r.powerTarget(ctx, sandboxID)
+	if err != nil {
 		return err
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStopping)
+	r.publishSandboxState(ctx, sandboxID, StateStopping, sb.StartedFrom)
 	return r.stopMachine(ctx, sandboxID)
 }
 
@@ -1072,7 +1073,11 @@ func (r *MachineSandboxRuntime) stopMachine(ctx context.Context, sandboxID strin
 	if !record.Started {
 		status = StatusCreated
 	}
+	var from *StartedFrom
+	if ok {
+		from = record.startedFrom()
+	}
 	r.observe(sandboxID, status)
-	r.publishSandboxState(ctx, sandboxID, StateStopped)
+	r.publishSandboxState(ctx, sandboxID, StateStopped, from)
 	return nil
 }

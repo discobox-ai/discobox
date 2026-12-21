@@ -934,7 +934,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		if replacedRunning {
 			// Stop it the way a stop would, so the sandbox-agent tears its execs
 			// down and flushes their logs instead of being killed outright.
-			r.publishSandboxState(ctx, sandboxID, StateStopping)
+			r.publishSandboxState(ctx, sandboxID, StateStopping, replaced.StartedFrom)
 			if err := r.stopContainer(ctx, sandboxID, replaced.ID); err != nil && !cerrdefs.IsNotFound(err) {
 				return nil, false, fmt.Errorf("stop sandbox container for a spec change: %w", err)
 			}
@@ -1037,7 +1037,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		sb, err := r.observedSandbox(ctx, sandboxID)
 		return sb, false, err
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStarting)
+	r.publishSandboxState(ctx, sandboxID, StateStarting, startedFromLabels(cfg.Labels))
 	r.publishSandboxPhase(ctx, sandboxID, PhaseStartingContainer)
 	if err := r.placeAgent(ctx, sandboxID, created.ID); err != nil {
 		return nil, false, err
@@ -1197,7 +1197,7 @@ func (r *DockerSandboxRuntime) observedSandbox(ctx context.Context, sandboxID st
 	if err != nil {
 		return nil, err
 	}
-	r.publishSandboxState(ctx, sandboxID, stateFromStatus(sb.Status))
+	r.publishSandboxState(ctx, sandboxID, stateFromStatus(sb.Status), sb.StartedFrom)
 	return sb, nil
 }
 

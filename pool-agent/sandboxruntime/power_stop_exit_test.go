@@ -55,7 +55,7 @@ func slowExitDocker(t *testing.T, stopDelay, exitAfter time.Duration) (*DockerSa
 			if exited() {
 				state = `{"Status":"exited","Running":false}`
 			}
-			_, _ = w.Write([]byte(`{"Id":"ctr-1","Config":{"Labels":{"` + sandboxLabelSandbox + `":"sbx_1"}},"State":` + state + `}`))
+			_, _ = w.Write([]byte(`{"Id":"ctr-1","Config":{"Labels":{"` + sandboxLabelSandbox + `":"sbx_1","` + sandboxLabelStartedFrom + `":"snapshot:k1"}},"State":` + state + `}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -107,6 +107,37 @@ func TestStopWaitsOutAContainerSlowToExitAfterItsKill(t *testing.T) {
 	}
 	if got := states(); len(got) != 1 || got[0] != StateStopping {
 		t.Fatalf("published states = %v, want only %q", got, StateStopping)
+	}
+}
+
+// A stop's report, and the one every create ends on, say what the container
+// was made from. No Docker event covers a create that starts nothing.
+func TestAContainersOwnReportsSayWhatItStartedFrom(t *testing.T) {
+	runtime, _ := slowExitDocker(t, 0, 0)
+	ctx := context.Background()
+	var mu sync.Mutex
+	var reports []SandboxStateObservation
+	runtime.statePublisher.Store(func(_ context.Context, batch SandboxStateBatch) error {
+		mu.Lock()
+		defer mu.Unlock()
+		reports = append(reports, batch.States...)
+		return nil
+	})
+	if _, err := runtime.observedSandbox(ctx, "sbx_1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reports) != 2 || reports[0].State != StateRunning || reports[1].State != StateStopping {
+		t.Fatalf("reports = %+v, want running and then stopping", reports)
+	}
+	for _, report := range reports {
+		if from := report.StartedFrom; from == nil || from.Snapshot != "k1" {
+			t.Errorf("the %s report says the container started from %+v, want snapshot k1", report.State, from)
+		}
 	}
 }
 

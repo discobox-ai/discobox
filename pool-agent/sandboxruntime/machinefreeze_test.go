@@ -193,7 +193,7 @@ func TestMachinePowerDownWithoutItsAgentNeedsCurrentEvidence(t *testing.T) {
 	}
 	runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentUnreachable)
 	time.Sleep(time.Millisecond)
-	runtime.publishSandboxState(t.Context(), sandboxID, StateStarting)
+	runtime.publishSandboxState(t.Context(), sandboxID, StateStarting, nil)
 	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("evidence from before a power transition: %v", err)
 	}

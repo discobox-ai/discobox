@@ -416,6 +416,13 @@ func (r *MachineSandboxRuntime) machineRecordPath(sandboxID string) string {
 	return filepath.Join(r.sandboxRoot(sandboxID), machineRecordName)
 }
 
+// startedFrom is what the recorded machine was made from. A record always says:
+// one with no snapshot is of a machine made fresh, as is one written before
+// snapshots were.
+func (m machineRecord) startedFrom() *StartedFrom {
+	return &StartedFrom{Snapshot: m.Snapshot, Reason: m.StartedReason}
+}
+
 func (r *MachineSandboxRuntime) readMachineRecord(sandboxID string) (machineRecord, bool, error) {
 	data, err := os.ReadFile(r.machineRecordPath(sandboxID))
 	if errors.Is(err, os.ErrNotExist) {
@@ -515,16 +522,14 @@ func (r *MachineSandboxRuntime) sandbox(ctx context.Context, sandboxID string, i
 	}
 	metadata := map[string]string{"driver": r.engine.Driver.Name(), "instance": inst.ID}
 	return &Sandbox{
-		ID:        inst.ID,
-		SandboxID: sandboxID,
-		Status:    status,
-		Image:     r.snapshotBase(),
-		CreatedAt: inst.Created,
-		Metadata:  metadata,
-		Env:       copyMap(record.Env),
-		// A machine record always says: a machine made before snapshots
-		// were is one made fresh.
-		StartedFrom: &StartedFrom{Snapshot: record.Snapshot, Reason: record.StartedReason},
+		ID:          inst.ID,
+		SandboxID:   sandboxID,
+		Status:      status,
+		Image:       r.snapshotBase(),
+		CreatedAt:   inst.Created,
+		Metadata:    metadata,
+		Env:         copyMap(record.Env),
+		StartedFrom: record.startedFrom(),
 	}, nil
 }
 
@@ -2231,7 +2236,7 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 	if err != nil {
 		return nil, err
 	}
-	r.publishSandboxState(ctx, sandboxID, stateFromStatus(sb.Status))
+	r.publishSandboxState(ctx, sandboxID, stateFromStatus(sb.Status), sb.StartedFrom)
 	return sb, nil
 }
 
@@ -2268,7 +2273,7 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 	if err := os.Remove(r.harnessFencePath(sandboxID)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStopping)
+	r.publishSandboxState(ctx, sandboxID, StateStopping, nil)
 	if err := r.stopMachine(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
