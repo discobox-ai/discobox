@@ -557,7 +557,9 @@ func (a *App) httpClientWithAutoStart(autoStart bool) (string, *http.Client, err
 	if err != nil {
 		return "", nil, err
 	}
-	transport := client.Transport
+	// Innermost, so it sees the server's bytes as they arrive, whatever the
+	// layers above do with the body.
+	var transport http.RoundTripper = silenceTransport{base: client.Transport}
 	if a.debug {
 		transport = debugTransport{
 			out:  a.errOut,

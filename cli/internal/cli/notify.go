@@ -31,6 +31,11 @@ const notifyLockName = "notify.lock"
 // notification lists before it says how many more there are.
 const notifyMaxLines = 3
 
+// notifyReadTimeout bounds each read a notification makes for its words. It
+// limits the whole read, not a server's silence as registeredServerTimeout
+// does: a plainer notification in time is worth more than a full one late.
+const notifyReadTimeout = 10 * time.Second
+
 func (a *App) newNotifyCommand() *cobra.Command {
 	var bell bool
 	cmd := &cobra.Command{
@@ -247,7 +252,7 @@ func (n *notifier) handle(ctx context.Context, serverKey, serverName string, sou
 	// leaves a plainer line: a notification late for a read is worse.
 	var lines []string
 	if len(newApprovals) > 0 {
-		readCtx, cancel := context.WithTimeout(ctx, registeredServerTimeout)
+		readCtx, cancel := context.WithTimeout(ctx, notifyReadTimeout)
 		pending, _ := source.requestsHere(readCtx)
 		cancel()
 		for _, id := range newApprovals {
@@ -262,7 +267,7 @@ func (n *notifier) handle(ctx context.Context, serverKey, serverName string, sou
 		}
 	}
 	if len(newRefusals) > 0 {
-		readCtx, cancel := context.WithTimeout(ctx, registeredServerTimeout)
+		readCtx, cancel := context.WithTimeout(ctx, notifyReadTimeout)
 		refused, _ := source.rejectionsHere(readCtx)
 		cancel()
 		for _, rejection := range data.Rejections {
@@ -288,7 +293,7 @@ func (n *notifier) handle(ctx context.Context, serverKey, serverName string, sou
 // notification, without what its program is doing (ADR 26-11-19-075 §2). The
 // event's name is the answer when the read fails.
 func (d *apiDataSource) listedName(ctx context.Context, data sandboxEventData) string {
-	ctx, cancel := context.WithTimeout(ctx, registeredServerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, notifyReadTimeout)
 	defer cancel()
 	res, err := d.client.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: d.projectID, SandboxId: data.SandboxID})
 	if err == nil {
