@@ -570,6 +570,10 @@ func TestRunShimSuspendAndResume(t *testing.T) {
 		!strings.Contains(fmt.Sprint(got.details["reason"]), "orphaned") {
 		t.Fatalf("event = %+v, want TSTP recorded as delivered by SIGSTOP, and why", got)
 	}
+	// The shim does not know who is attached (ADR 26-12-21-903 §4).
+	if got.caller.Known() {
+		t.Errorf("the shim's signal event names %+v, want nobody", got.caller)
+	}
 
 	_ = reader
 	cancel()

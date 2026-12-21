@@ -65,11 +65,21 @@ type ExecState struct {
 
 func (ExecState) TableName() string { return "exec_states" }
 
-// ExecCaller is who caused an exec or one of its events, as columns so a
-// listing can be filtered by one in SQL, before its limit (ADR 26-12-21-903
-// §5). Every column is empty, or NULL on a row that predates them, where no
-// caller was recorded.
+// ExecCaller is who created an exec, as columns of its record. Every column is
+// empty, or NULL on a row that predates them, where no caller was recorded.
+// None is indexed: the exec listing reads every record and filters in memory.
 type ExecCaller struct {
+	Kind       string `json:"kind,omitempty"`
+	ID         string `json:"id,omitempty"`
+	User       string `json:"user,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+// ExecEventCaller is who caused an event, in ExecCaller's columns. The three a
+// filter matches are indexed, because the events listing filters by them in
+// SQL, before its limit (ADR 26-12-21-903 §5, whereCaller).
+type ExecEventCaller struct {
 	Kind       string `gorm:"index" json:"kind,omitempty"`
 	ID         string `gorm:"index" json:"id,omitempty"`
 	User       string `json:"user,omitempty"`
@@ -104,8 +114,8 @@ type ExecEvent struct {
 	Message string `json:"message,omitempty"`
 	Details []byte `gorm:"type:json" json:"-"`
 	// Caller is who caused the event, empty on one that reports what happened.
-	Caller    ExecCaller `gorm:"embedded;embeddedPrefix:caller_" json:"caller,omitzero"`
-	CreatedAt time.Time  `gorm:"index" json:"createdAt"`
+	Caller    ExecEventCaller `gorm:"embedded;embeddedPrefix:caller_" json:"caller,omitzero"`
+	CreatedAt time.Time       `gorm:"index" json:"createdAt"`
 }
 
 func (ExecEvent) TableName() string { return "exec_events" }

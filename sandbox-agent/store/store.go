@@ -333,7 +333,7 @@ func (s *Store) RecordExecEvent(ctx context.Context, execID string, caller execc
 		Type:      typ,
 		Message:   strings.TrimSpace(message),
 		Details:   detailsJSON,
-		Caller:    ExecCaller(caller),
+		Caller:    ExecEventCaller(caller),
 		CreatedAt: time.Now().UTC(),
 	}).Error; err != nil {
 		return err
