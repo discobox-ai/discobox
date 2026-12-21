@@ -10,6 +10,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/health"
@@ -580,7 +581,9 @@ type SecretService interface {
 	// The agent credentials broker (ADR 0031). Every call is made by a pool
 	// agent on behalf of one of its own sandboxes, so each takes the calling
 	// pool's ID and verifies the sandbox belongs to it.
-	ListSandboxCredentials(ctx context.Context, poolID, sandboxID string) ([]SandboxCredential, error)
+	// ListSandboxCredentials lists what a sandbox holds, with the route lists
+	// each grant is held to when routes.
+	ListSandboxCredentials(ctx context.Context, poolID, sandboxID string, routes bool) ([]SandboxCredential, error)
 	CreateSandboxCredentialRequest(ctx context.Context, poolID string, input CreateSandboxCredentialRequestBody) (*model.SecretRequest, error)
 	// GetSandboxCredentialRequest reads one of a sandbox's asks and, for
 	// each part approved, the binding that answered it while it stands.
@@ -632,6 +635,9 @@ type SandboxCredential struct {
 	// be answered by renewing it (ADR 0132), while they stand: what tells
 	// the sandbox that holding the credential is not the same as it working.
 	Rejections []SandboxCredentialRejection
+	// RouteLists are, for a delegation, the lists it is held to, as
+	// SandboxCredentialGrant.RouteLists.
+	RouteLists []agentcreds.RouteList
 }
 
 // SandboxCredentialRejection is one standing rejection of a credential's
@@ -655,6 +661,9 @@ type SandboxCredentialGrant struct {
 	Adds            bool
 	Hosts           []string
 	ExpiresAt       *time.Time
+	// RouteLists are the lists a request under the grant is held to
+	// (store.SourcedRouteLists), when asked for. None is "not reported".
+	RouteLists []agentcreds.RouteList
 }
 
 // SecretBindingQuery narrows a binding listing. Secret and Target name their

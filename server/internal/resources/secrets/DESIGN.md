@@ -442,6 +442,17 @@ value.
   credential as delivered (ADR 26-12-04-514 §2) — the revision only to a pool
   that takes grant marks (`Pool.SentinelGrantMarks`), since any other holds
   its grants unmarked and would never find it.
+  Asked for `routes`, it adds to each grant, and to each delegation, every
+  list `store.SourcedRouteLists` builds, with its source and each route in
+  typed form. `routeReport` spends at most half of
+  `agentcreds.MaxResponseBytes` on them, because the pool agent and the
+  sandbox read no more than that limit. A grant whose lists do not fit
+  reports none of them: part of them would claim more than the egress allows.
+  The sources are the names an approval's `SecretRequestGrant` stores
+  (`agentcreds.RouteSourceSecret` and its siblings). The two differ on an
+  empty list. The approval keeps an empty `binding` or `parent` list, which
+  restricts nothing. A listing leaves that list out, and an empty list in it
+  allows nothing.
 - **`CreateSandboxCredentialRequest`** — records the ask and returns at once.
 - **`GetSandboxCredentialRequest`** — a sandbox's own request and, for each
   part approved, the binding it made while it stands. The handler reports each

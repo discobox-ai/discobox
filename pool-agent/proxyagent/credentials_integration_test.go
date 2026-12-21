@@ -276,7 +276,7 @@ func TestCredentialsEndpointIdentifiesTheSandboxByItsCertificate(t *testing.T) {
 	}()
 
 	client := agentcreds.NewClient("https://"+listener.Addr().String(), agentcreds.WithHTTPClient(mtlsClient(t, bundle, material)))
-	credentials, err := client.List(ctx)
+	credentials, err := client.List(ctx, agentcreds.ListQuery{})
 	if err != nil {
 		t.Fatalf("list over mTLS: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestCredentialsEndpointRefusesAnUnknownCertificate(t *testing.T) {
 	}}, Timeout: 5 * time.Second}
 
 	client := agentcreds.NewClient("https://"+listener.Addr().String(), agentcreds.WithHTTPClient(anonymous))
-	if _, err := client.List(ctx); err == nil {
+	if _, err := client.List(ctx, agentcreds.ListQuery{}); err == nil {
 		t.Fatal("an unauthenticated caller listed credentials")
 	}
 }

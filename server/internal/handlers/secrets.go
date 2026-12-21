@@ -7,6 +7,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -270,7 +271,7 @@ func (h *Handler) ListSandboxCredentials(ctx context.Context, params serverapi.L
 	if err != nil {
 		return apiError(err), nil
 	}
-	credentials, err := h.services.Secrets.ListSandboxCredentials(ctx, principal.PoolID, params.SandboxId)
+	credentials, err := h.services.Secrets.ListSandboxCredentials(ctx, principal.PoolID, params.SandboxId, params.Routes.Or(false))
 	if err != nil {
 		return apiError(err), nil
 	}
@@ -283,6 +284,8 @@ func (h *Handler) ListSandboxCredentials(ctx context.Context, params serverapi.L
 			SecretId:  credential.SecretID,
 			BindingId: credential.BindingID,
 			Purpose:   serverapi.NewOptSandboxCredentialPurpose(serverapi.SandboxCredentialPurpose(purposeOf(credential.Purpose))),
+
+			RouteLists: routeListsOf(credential.RouteLists),
 		}
 		if credential.Raw != "" {
 			item.SetRaw(serverapi.NewOptSandboxCredentialRaw(serverapi.SandboxCredentialRaw(credential.Raw)))
@@ -294,7 +297,7 @@ func (h *Handler) ListSandboxCredentials(ctx context.Context, params serverapi.L
 			item.SetExpiresAt(serverapi.NewOptDateTime(*credential.ExpiresAt))
 		}
 		for _, grant := range credential.Grants {
-			held := apimodel.SandboxCredentialGrant{BindingId: grant.BindingID, Hosts: grant.Hosts}
+			held := apimodel.SandboxCredentialGrant{BindingId: grant.BindingID, Hosts: grant.Hosts, RouteLists: routeListsOf(grant.RouteLists)}
 			if grant.BindingRevision != "" {
 				held.BindingRevision = serverapi.NewOptString(grant.BindingRevision)
 			}
@@ -320,6 +323,16 @@ func (h *Handler) ListSandboxCredentials(ctx context.Context, params serverapi.L
 		resp.Credentials = append(resp.Credentials, item)
 	}
 	return &resp, nil
+}
+
+// routeListsOf are route lists as the API answers them, absent when none are
+// reported.
+func routeListsOf(lists []agentcreds.RouteList) []apimodel.SandboxCredentialRouteList {
+	var out []apimodel.SandboxCredentialRouteList
+	for _, list := range lists {
+		out = append(out, apimodel.SandboxCredentialRouteList{Source: list.Source, Routes: list.Routes})
+	}
+	return out
 }
 
 func (h *Handler) CreateSandboxCredentialRequest(ctx context.Context, req *apimodel.CreateSandboxCredentialRequestBody, _ serverapi.CreateSandboxCredentialRequestParams) (serverapi.CreateSandboxCredentialRequestRes, error) {

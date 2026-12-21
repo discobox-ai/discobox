@@ -55,9 +55,13 @@ func NewClient(baseURL string, opts ...ClientOption) *Client {
 }
 
 // List returns the credentials the caller may use.
-func (c *Client) List(ctx context.Context) ([]Credential, error) {
+func (c *Client) List(ctx context.Context, query ListQuery) ([]Credential, error) {
+	path := PathCredentials
+	if values := query.values(); len(values) > 0 {
+		path += "?" + values.Encode()
+	}
 	var out ListResponse
-	if err := c.do(ctx, callTimeout, http.MethodGet, PathCredentials, nil, &out); err != nil {
+	if err := c.do(ctx, callTimeout, http.MethodGet, path, nil, &out); err != nil {
 		return nil, err
 	}
 	return out.Credentials, nil

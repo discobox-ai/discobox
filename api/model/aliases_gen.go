@@ -219,6 +219,7 @@ type SandboxCredentialRejection = apigen.SandboxCredentialRejection
 type SandboxCredentialRequestDelegate = apigen.SandboxCredentialRequestDelegate
 type SandboxCredentialRequestPartStatus = apigen.SandboxCredentialRequestPartStatus
 type SandboxCredentialRequestStatus = apigen.SandboxCredentialRequestStatus
+type SandboxCredentialRouteList = apigen.SandboxCredentialRouteList
 type SandboxExec = apigen.SandboxExec
 type SandboxExecEvent = apigen.SandboxExecEvent
 type SandboxExecEventsResponse = apigen.SandboxExecEventsResponse

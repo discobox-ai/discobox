@@ -510,6 +510,8 @@ The secret request owner filter reads `parent_sandbox_id`.
 `RouteLists` includes the secret's persisted `RouteConstraints` between its
 original routes and binding/parent restrictions. These lists are enforced
 together on resolve and in pool publication; no flattening or union is safe.
+`SourcedRouteLists` is the same lists with whose each is, for telling a
+sandbox what it is held to. `RouteLists` is built from it, so the two agree.
 `StrandedPlaceBindings` reads, in a secret write's transaction, the live
 bindings whose body or message places that write left no list allowing, for the writer to
 refuse or remove.

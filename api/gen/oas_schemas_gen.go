@@ -31195,6 +31195,9 @@ type SandboxCredential struct {
 	// stacking on it, with the hosts it may be sent to and when it lapses. A request passes when some
 	// grant allows it. hosts and expiresAt are their union and the latest of them.
 	Grants []SandboxCredentialGrant `json:"grants"`
+	// For a delegation, the route lists what is handed on under it is held to, when the listing asked
+	// for routes. Absent when they were not asked for or are not reported.
+	RouteLists []SandboxCredentialRouteList `json:"routeLists"`
 	// Each host one of the credential's grants may send it to that is refusing the secret's value, where
 	// renewing it did not help, while something in the project has seen it refused lately. Empty when no
 	// such host is known.
@@ -31244,6 +31247,11 @@ func (s *SandboxCredential) GetSecretId() string {
 // GetGrants returns the value of Grants.
 func (s *SandboxCredential) GetGrants() []SandboxCredentialGrant {
 	return s.Grants
+}
+
+// GetRouteLists returns the value of RouteLists.
+func (s *SandboxCredential) GetRouteLists() []SandboxCredentialRouteList {
+	return s.RouteLists
 }
 
 // GetRejections returns the value of Rejections.
@@ -31296,6 +31304,11 @@ func (s *SandboxCredential) SetGrants(val []SandboxCredentialGrant) {
 	s.Grants = val
 }
 
+// SetRouteLists sets the value of RouteLists.
+func (s *SandboxCredential) SetRouteLists(val []SandboxCredentialRouteList) {
+	s.RouteLists = val
+}
+
 // SetRejections sets the value of Rejections.
 func (s *SandboxCredential) SetRejections(val []SandboxCredentialRejection) {
 	s.Rejections = val
@@ -31315,6 +31328,10 @@ type SandboxCredentialGrant struct {
 	ExpiresAt OptDateTime `json:"expiresAt"`
 	// Host patterns of the routes it may be sent on.
 	Hosts []string `json:"hosts"`
+	// The route lists a request under the grant is held to, when the listing asked for routes. A request
+	// must match a route in every one. Absent when they were not asked for, or are not reported because
+	// they are too large for one answer.
+	RouteLists []SandboxCredentialRouteList `json:"routeLists"`
 }
 
 // GetBindingId returns the value of BindingId.
@@ -31342,6 +31359,11 @@ func (s *SandboxCredentialGrant) GetHosts() []string {
 	return s.Hosts
 }
 
+// GetRouteLists returns the value of RouteLists.
+func (s *SandboxCredentialGrant) GetRouteLists() []SandboxCredentialRouteList {
+	return s.RouteLists
+}
+
 // SetBindingId sets the value of BindingId.
 func (s *SandboxCredentialGrant) SetBindingId(val string) {
 	s.BindingId = val
@@ -31365,6 +31387,11 @@ func (s *SandboxCredentialGrant) SetExpiresAt(val OptDateTime) {
 // SetHosts sets the value of Hosts.
 func (s *SandboxCredentialGrant) SetHosts(val []string) {
 	s.Hosts = val
+}
+
+// SetRouteLists sets the value of RouteLists.
+func (s *SandboxCredentialGrant) SetRouteLists(val []SandboxCredentialRouteList) {
+	s.RouteLists = val
 }
 
 // One credential policy file a request names (ADR 26-11-02-022 §2), carried as the agent read it.
@@ -32024,6 +32051,37 @@ func (s *SandboxCredentialRequestStatusStatus) UnmarshalText(data []byte) error 
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// One of the route lists a credential is held to.
+// Ref: #/components/schemas/SandboxCredentialRouteList
+type SandboxCredentialRouteList struct {
+	// Whose list it is: secret (the credential's own), secret-constraint (a further limit the credential
+	// keeps), binding (what the sandbox was granted), or parent (the delegation the grant was handed on
+	// under).
+	Source string `json:"source"`
+	// The routes, each in its typed form. A list with none allows nothing.
+	Routes []string `json:"routes"`
+}
+
+// GetSource returns the value of Source.
+func (s *SandboxCredentialRouteList) GetSource() string {
+	return s.Source
+}
+
+// GetRoutes returns the value of Routes.
+func (s *SandboxCredentialRouteList) GetRoutes() []string {
+	return s.Routes
+}
+
+// SetSource sets the value of Source.
+func (s *SandboxCredentialRouteList) SetSource(val string) {
+	s.Source = val
+}
+
+// SetRoutes sets the value of Routes.
+func (s *SandboxCredentialRouteList) SetRoutes(val []string) {
+	s.Routes = val
 }
 
 // Ref: #/components/schemas/SandboxExec

@@ -13575,6 +13575,23 @@ func (c *Client) sendListSandboxCredentials(ctx context.Context, params ListSand
 			return res, errors.Wrap(err, "encode query")
 		}
 	}
+	{
+		// Encode "routes" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "routes",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Routes.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
 	u.RawQuery = q.Values().Encode()
 
 	stage = "EncodeRequest"

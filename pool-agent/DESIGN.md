@@ -3636,7 +3636,9 @@ The one exception is a raw binding's, on a route outside the protocol (below).
 
 - `list`, `request`, and a request's status are relayed to the control plane
   for the certificate's sandbox (`/api/pool-agent/{poolId}/sandbox-credentials`,
-  `/sandbox-credential-requests`). A request has a use part, a delegate part,
+  `/sandbox-credential-requests`). A list asks the control plane for route
+  lists only when the sandbox did, and passes them on as they came; none came
+  from a control plane that predates them. A request has a use part, a delegate part,
   or both, and the broker passes on what was sent: each policy document as
   the bytes the sandbox sent, since the server parses it once and a copy
   re-encoded here would be a second reading

@@ -5527,6 +5527,11 @@ components:
                     items:
                         $ref: '#/components/schemas/SandboxCredentialGrant'
                     type: array
+                routeLists:
+                    description: For a delegation, the route lists what is handed on under it is held to, when the listing asked for routes. Absent when they were not asked for or are not reported.
+                    items:
+                        $ref: '#/components/schemas/SandboxCredentialRouteList'
+                    type: array
                 rejections:
                     description: Each host one of the credential's grants may send it to that is refusing the secret's value, where renewing it did not help, while something in the project has seen it refused lately. Empty when no such host is known.
                     items:
@@ -5589,9 +5594,30 @@ components:
                     items:
                         type: string
                     type: array
+                routeLists:
+                    description: The route lists a request under the grant is held to, when the listing asked for routes. A request must match a route in every one. Absent when they were not asked for, or are not reported because they are too large for one answer.
+                    items:
+                        $ref: '#/components/schemas/SandboxCredentialRouteList'
+                    type: array
             required:
                 - bindingId
                 - hosts
+            type: object
+        SandboxCredentialRouteList:
+            additionalProperties: false
+            description: One of the route lists a credential is held to.
+            properties:
+                source:
+                    description: "Whose list it is: secret (the credential's own), secret-constraint (a further limit the credential keeps), binding (what the sandbox was granted), or parent (the delegation the grant was handed on under)"
+                    type: string
+                routes:
+                    description: The routes, each in its typed form. A list with none allows nothing.
+                    items:
+                        type: string
+                    type: array
+            required:
+                - source
+                - routes
             type: object
         ListSandboxCredentialsResponse:
             additionalProperties: false
@@ -11322,6 +11348,12 @@ paths:
                   schema:
                     description: Sandbox whose credentials to list (its effective use bindings, each in its variable, and its delegate bindings)
                     type: string
+                - description: Report the route lists each grant and delegation is held to
+                  in: query
+                  name: routes
+                  schema:
+                    description: Report the route lists each grant and delegation is held to
+                    type: boolean
                 - description: Bearer pool assertion with the credential:broker scope
                   in: header
                   name: Authorization

@@ -943,7 +943,7 @@ func TestASandboxsListSaysWhichCredentialsAreRefused(t *testing.T) {
 		t.Fatalf("age the rejection: %v", err)
 	}
 
-	credentials, err := svc.ListSandboxCredentials(ctx, "pool-1", "sb-1")
+	credentials, err := svc.ListSandboxCredentials(ctx, "pool-1", "sb-1", false)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
