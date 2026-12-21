@@ -460,13 +460,15 @@ func (d *apiDataSource) Secrets(ctx context.Context, server string) ([]tui.Secre
 		}
 		if oauth, ok := s.OAuth.Get(); ok {
 			row.OAuth = &tui.SecretOAuth{
-				TokenURL:         strings.TrimSpace(oauth.TokenUrl.Or("")),
-				ClientID:         strings.TrimSpace(oauth.ClientId.Or("")),
-				SubscriptionType: strings.TrimSpace(oauth.SubscriptionType.Or("")),
+				TokenURL:         terminalSafe(strings.TrimSpace(oauth.TokenUrl.Or(""))),
+				ClientID:         terminalSafe(strings.TrimSpace(oauth.ClientId.Or(""))),
+				SubscriptionType: terminalSafe(strings.TrimSpace(oauth.SubscriptionType.Or(""))),
 				Refreshable:      oauth.Refreshable.Or(false),
 			}
 			if scopes, ok := oauth.Scopes.Get(); ok {
-				row.OAuth.Scopes = scopes
+				for _, scope := range scopes {
+					row.OAuth.Scopes = append(row.OAuth.Scopes, terminalSafe(scope))
+				}
 			}
 			if expires := oauth.AccessTokenExpiresAt.Or(0); expires > 0 {
 				row.OAuth.AccessTokenExpiresAt = time.UnixMilli(expires).UTC()

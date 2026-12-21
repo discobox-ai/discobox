@@ -39,10 +39,13 @@
   reason, a request's justification, an argv, a hook payload, a prompt, and every ID or name that arrived beside
   them: anything composed inside a discobox goes through `terminalSafe`
   (`audit.go`) on its way to a terminal, and JSON carrying it through
-  `writeTerminalSafeJSON`. It is display data, and printed raw a control
-  sequence in it is an instruction to the reader's terminal. That includes a
-  sandbox command's stderr folded into an error: the console puts the error on
-  its status line, outside any pane's emulator. A repository's `.discobox`
+  `writeTerminalSafeJSON`. A name or comment a person gave a resource is
+  escaped the same way: other people list it, and one stored before the server
+  checked names can hold an escape sequence. A saved credential's scopes and
+  plan are the box's own words, stored as it gave them. It is display data, and
+  printed raw a control sequence in it is an instruction to the reader's
+  terminal. That includes a sandbox command's stderr folded into an error: the console puts the
+  error on its status line, outside any pane's emulator. A repository's `.discobox`
   files count too, local or remote: a box can push the commit a create reads,
   and a JSON key or value decodes `\u001b` to a raw escape. Quote what they
   name (`sandboxcreate.quoteKeys`, `%q`) and escape the line it lands in.
@@ -61,6 +64,12 @@
   lines in its stderr, and a box may have chosen that remote, so `discobox
   push`'s report escapes every line it writes (`printPushSource`) and its
   JSON (#1730).
+
+- **A refusal `ImportSandbox` makes that the CLI can foresee is also made in
+  `transferSandbox`, before the stop.** Why: the transfer stops the source
+  before it streams, so a move the import refuses leaves a running discobox
+  stopped where it was.
+
 - **A line built from several box values is escaped as it is written.**
   Escaping each field of a struct misses the error later built from another
   one: `discobox proxy` escaped a port's service name and ID, while a failed

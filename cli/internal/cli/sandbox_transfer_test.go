@@ -335,6 +335,42 @@ func TestTransferStreamsBetweenServersAndArchivesTheSource(t *testing.T) {
 	}
 }
 
+// A name the import refuses is refused before the source is stopped: a move
+// that cannot land leaves a running discobox running.
+func TestTransferRefusesAnUnprintableNameBeforeTheStop(t *testing.T) {
+	for what, names := range map[string]struct{ stored, given string }{
+		"stored": {stored: "Bad\\u001b[31mName"},
+		"given":  {stored: "my-box", given: "Bad\x1b[31mName"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			source := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					t.Errorf("%s %s reached the source, want it left as it was", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				sandbox := transferSandboxJSON("sbx_1", names.stored, "running")
+				if strings.HasSuffix(r.URL.Path, "/sandboxes") {
+					sandbox = `{"sandboxes":[` + sandbox + `]}`
+				}
+				_, _ = w.Write([]byte(sandbox))
+			}))
+			defer source.Close()
+			destination := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"projects":[]}`))
+			}))
+			defer destination.Close()
+
+			app := &App{serverURL: source.URL, autoStart: autoStartServerFalse, projectID: "project-1", output: "table"}
+			target := &server{name: "lab", address: destination.URL, app: app.forServer(destination.URL)}
+			err := app.transferSandbox(newTestCommand(t), "sbx_1", target, sandboxImportOptions{name: names.given}, false)
+			if err == nil || !strings.Contains(err.Error(), "--name") || strings.ContainsRune(err.Error(), '\x1b') {
+				t.Fatalf("transfer = %v, want a printable refusal naming --name", err)
+			}
+		})
+	}
+}
+
 // --keep makes the same command a copy.
 func TestTransferKeepLeavesTheSourceInPlace(t *testing.T) {
 	var sourceDeleted bool

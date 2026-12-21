@@ -379,7 +379,7 @@ func (a *App) newHarnessSetDefaultCommand() *cobra.Command {
 			return err
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = cmd.OutOrStdout().Write([]byte("default harness config set to " + harnessID + "\n"))
 		return err
@@ -414,7 +414,7 @@ disabling that harness. With no default set, it changes nothing.`, Args: cobra.N
 			}
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = cmd.OutOrStdout().Write([]byte("default harness config cleared\n"))
 		return err

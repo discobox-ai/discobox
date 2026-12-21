@@ -197,7 +197,7 @@ func (a *App) writeGateways(cmd *cobra.Command, gateways []apimodel.ProjectGatew
 		return writeResourceIDs(cmd.OutOrStdout(), gateways, func(gw apimodel.ProjectGateway) string { return gw.Name })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), map[string]any{"gateways": gateways})
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"gateways": gateways})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tMATCH\tTARGET\tMANAGED BY")
@@ -212,7 +212,7 @@ func (a *App) writeGateway(cmd *cobra.Command, gw *apimodel.ProjectGateway) erro
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), gw)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), gw)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FIELD\tVALUE")

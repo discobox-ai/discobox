@@ -228,7 +228,7 @@ over all of them.
 					return err
 				}
 				if app.output == "json" {
-					return writeJSON(cmd.OutOrStdout(), receipt)
+					return writeTerminalSafeJSON(cmd.OutOrStdout(), receipt)
 				}
 				return writeGrantReceipt(cmd.OutOrStdout(), *receipt)
 			}
@@ -241,7 +241,7 @@ over all of them.
 				return err
 			}
 			if app.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), binding)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), binding)
 			}
 			secret, err := app.getSecret(cmd.Context(), client, projectID, binding.SecretId)
 			if err != nil {
@@ -475,7 +475,7 @@ give on are listed too.`,
 			}
 			bound := body.GetBoundSecrets()
 			if app.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"boundSecrets": bound})
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"boundSecrets": bound})
 			}
 			if len(bound) == 0 {
 				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Nothing is bound to %s.\n", t.said)

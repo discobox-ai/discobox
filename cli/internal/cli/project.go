@@ -243,7 +243,7 @@ default moves the flag off whichever project holds it.`, Args: cobra.ExactArgs(1
 			return err
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "default project set to %s\n", project.ID)
 		return err

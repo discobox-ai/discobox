@@ -585,7 +585,7 @@ func (a *App) enrollSSHIdentity(ctx context.Context, client *apiclientgen.Client
 	}
 
 	createBody := &apimodel.CreateSSHKeyBody{PublicKey: publicKeyLine}
-	createBody.SetName(apiclientgen.NewOptString(sshIdentityComment()))
+	createBody.SetName(apiclientgen.NewOptString(terminalSafe(sshIdentityComment())))
 	createRes, err := client.CreateSSHKey(ctx, createBody, apiclientgen.CreateSSHKeyParams{ProjectId: projectID})
 	if err != nil {
 		return err
