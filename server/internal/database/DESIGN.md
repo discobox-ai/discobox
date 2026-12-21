@@ -48,6 +48,20 @@ values too. `gormdb`'s default logger and its own `init` do the same, but
 the server still owns both: its rows are why the property matters, so it does
 not rest on a library default.
 
+A statement whose context ended before it finished is not logged as failed.
+Its caller canceled it, or let its deadline pass, so nothing went wrong in the
+database. A client hanging up on a sandbox listing is the common case. SQLite
+reports a statement interrupted while it runs as `interrupted (9)`, an error
+that does not wrap the context's, so the logger checks the context instead of
+the error. A canceled statement that had already run past the slow threshold
+is still logged as slow. GORM names the source line of a logged statement as
+the first stack frame outside `gorm.io`. The logger wraps GORM's, so its
+writer replaces that line with the first frame outside both GORM and the
+wrapper, which is the code that ran the statement. The wrapper is this
+package's because the logger is. `gormdb`'s default logger still logs
+canceled statements as errors, and a change there would be a change to the
+`x` module.
+
 On SQLite, `DB` keeps the planner's statistics (`sqlite_stat1`), as SQLite
 recommends: without them the planner treats every equality index as equally
 selective, and on a single-project server picks the project index, which
