@@ -738,8 +738,14 @@ A box pinned to no agent does not count as built before the removal.
   blocked and the engine retries it. A box whose failure has settled is not
   built, as for any box, and a use repairs it. A converged box that is live
   (`model.SandboxIsLive`: starting, running, stopping, suspended, or awaiting
-  its source) is not built either. A forced reconcile can reach a live box,
-  and the server does not restart the box for the re-pin. If a repair, asked
+  its source) is not built either. `ensure` returns before its create for
+  such a box. A forced reconcile can reach a live box. So can the retry of a
+  build that `ensure` refused while the box was stopped, if a start has run
+  the box since. Neither rebuilds it, so the person's session keeps running.
+  The box's next stop marks it again, and that reconcile re-pins it. A box
+  parked for its client's source push keeps its give-up timer. At the push's
+  deadline, `ensure` fails the box with the timeout, as the create would
+  have, without building it. If a repair, asked
   for or automatic, or an upgrade is pending, the re-pin's new generation
   carries it along. A repair or upgrade that has already landed stays where
   it was. As a result, a box built before the removal is rebuilt at its first
