@@ -13,7 +13,13 @@
   - [26-11-04-253](26-11-04-253-git-credential-delivery-is-an-explicit-client-policy.md),
     the client's credential policy this extends.
   - [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md),
-    bindings, which a person makes and a discobox never does.
+    bindings, which a person makes, and §3's delegation, by which a discobox
+    passes them to the discoboxes it creates.
+  - [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)
+    §2: only a `project_admin` gives a sandbox secrets or bindings, and the
+    pool's Git caches need `project_admin`.
+  - [26-12-02-549](26-12-02-549-an-external-workload-presents-an-oidc-id-token-and-acts-in-one-project-with-a-fixed-role.md),
+    a workload, which holds no secret authority.
   - [0031](0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md),
     the resolver and the renewal it runs before handing a token out.
   - [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
@@ -43,6 +49,13 @@ terminal, and wrong for a client that starts boxes for someone else:
   say "fill this box's cache with that one".
 - **`ask` cannot finish without a terminal** (253 §2), so a detached create
   from such a client fails before any credential is involved.
+
+A dispatcher that is itself a discobox already has a way: a person gives it
+`DiscoboxAPI` and a `Use` binding on a read credential, and it fetches its
+children's sources through its own proxy and pushes them (948 §5). With
+`Delegate` bindings it passes each child the credentials that child works with
+(880 §3). What has no way is a dispatcher outside discobox, run by a person or
+with the operator's token.
 
 ## Decision
 
@@ -74,15 +87,22 @@ The request is the existing synchronous pull (`PullSandboxSource`) with
 `secret` in place of `username` and `password`. The control plane:
 
 1. Refuses it from a discobox, as it refuses a discobox lending (948 §5,
-   253 §2). A
-   discobox never chooses which of its project's credentials fills a cache.
-2. Requires the caller to be able to write the sandbox, as the lent pull does.
-3. Looks the secret up in the sandbox's project, by name or ID. An anonymous
+   253 §2). A discobox never chooses which of its project's credentials fills
+   a cache. It reads a private source with a binding of its own, through its
+   proxy.
+2. Refuses it from a workload. A workload holds no secret authority (549),
+   and naming a secret here would give it some.
+3. Requires the caller to be a `project_admin` of the sandbox's project, or
+   the operator. That is who may bind a project's secrets to a sandbox (049
+   §2), and who may reach the pool's Git caches. A `project_member` is refused,
+   even for a sandbox they created: they may not bind the secret, so they may
+   not read a remote with it either.
+4. Looks the secret up in the sandbox's project, by name or ID. An anonymous
    secret (an inline value a create made for one box) is never named this way.
-4. Resolves it as it would for a box's proxy (0031): an OAuth or GitHub App
+5. Resolves it as it would for a box's proxy (0031): an OAuth or GitHub App
    token due for renewal is renewed first. A secret that yields no token cannot
    be used to fetch, and the request is refused saying so.
-5. Hands the token to the pool in `PullRequest.Credential` exactly as a lent
+6. Hands the token to the pool in `PullRequest.Credential` exactly as a lent
    credential travels today, with the username `x-access-token`. GitHub accepts
    any username with a token, and Forgejo and Gitea accept this one.
 
@@ -92,11 +112,11 @@ a lent credential.
 
 ### 3. The secret need not be bound to the box
 
-Anyone who may create a box in a project may bind any of its secrets to it
-(880 §1). Requiring the named secret to be one of the box's bindings would add
-nothing that person could not do in the same command, and it would rule out
-the case a dispatcher needs: filling the cache with a read credential while
-the box itself holds another credential, or none.
+Only a caller who may bind the secret to the box may name it (§2). Requiring
+it to be one of the box's bindings as well would add nothing that caller could
+not do in the same command. It would also rule out the case a dispatcher
+needs: filling the cache with a read credential while the box itself holds
+another credential, or none.
 
 What the pull can reach is still only what the create named (948 §6): one
 remote, the source's cache key, into that cache. Naming a secret does not let a
@@ -125,9 +145,13 @@ the actor. The secret's own renewals are recorded as they already are.
   credential, which is wrong when the box should be able to read its source but
   not fetch it again, and impossible when the box has no git binding at all.
   Naming the secret says which identity reads, every time.
-- **Require the secret to be bound to the box.** See §3: the creator could bind
+- **Require the secret to be bound to the box.** See §3: the caller could bind
   it anyway, and requiring it forces the box to hold a credential it may not
   need.
+- **Let anyone who may write the sandbox name a secret**, as the lent pull
+  allows. A `project_member` would then read a remote with a credential they
+  may not bind (049 §2), and a workload would gain the secret authority 549
+  withholds.
 - **A separate flag, `--git-secret NAME`.** The policy is a choice between ways
   of answering one request; a second flag would need rules for when it
   overrides `--git-credentials`, and `client.yaml` would need a second key.
@@ -135,13 +159,18 @@ the actor. The secret's own renewals are recorded as they already are.
 
 ## Consequences
 
-- A dispatcher can create boxes from private HTTPS remotes without a terminal
-  and without its user's credential, by naming the secret each role reads
-  with.
+- A dispatcher outside discobox can create boxes from private HTTPS remotes
+  without a terminal and without its user's credential, by naming the secret
+  each role reads with. It must run as a `project_admin` or with the
+  operator's token. A workload or a `project_member` cannot, and uses `lend`
+  or `local` as today.
 - The identity that reads a box's source is chosen by whoever creates it, and
   can differ from the identity the box works with.
 - A private repository pulled with a named secret sits in a cache the project
-  shares, as 948 already accepts for a lent credential.
+  shares, as 948 already accepts for a lent credential. Whether a shared cache
+  key lets one person's pull change what another person's sandbox receives is
+  open (#2338, 049 §2). A pull with a project secret makes that question
+  sharper, and its answer applies here too.
 
 ## Deferred
 
@@ -157,3 +186,7 @@ the actor. The secret's own renewals are recorded as they already are.
   configuration. A source pinned to a full commit skips the first, and an
   unreadable settings file is a warning, not a failure. Revisit when a client
   without the launcher's Git credential needs a branch resolved.
+- **A discobox naming a secret it may delegate**, for a pull into a child's
+  cache. It would fit 880 §3, but a discobox already reads a child's source
+  with a binding of its own and pushes it. Revisit when a discobox needs to
+  fill a child's cache with a credential it may pass on but not use.
