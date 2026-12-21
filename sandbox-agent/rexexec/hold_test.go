@@ -3,10 +3,13 @@
 package rexexec
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
 // claimRuns is Runs as the block close reads it.
@@ -55,5 +58,31 @@ func TestALingeringBlockIsClosedOnlyWhenNothingHoldsIt(t *testing.T) {
 				t.Fatalf("closed = %v, want %v", closed, tc.closedByTheTime)
 			}
 		})
+	}
+}
+
+// A box that did not ask for rex never holds a terminal and never places a
+// run on rex: the feature is off by default, and a box with it off behaves as
+// it did before restore existed.
+func TestABoxWithRexOffHoldsNothing(t *testing.T) {
+	r := New(Config{
+		Unit:    &deadUnit{},
+		Feature: func() (provisionspec.State, bool) { return provisionspec.StateOff, true },
+	})
+	if r.holding() {
+		t.Fatal("a box with rex off holds its terminals")
+	}
+	if r.Accepts(context.Background(), 1000, 1000, nil) {
+		t.Fatal("a box with rex off places a run on rex")
+	}
+	done := make(chan struct{})
+	go func() { r.Run(context.Background()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return for a box with rex off")
+	}
+	if err := r.AwaitRelease(context.Background()); err != nil {
+		t.Fatalf("a terminal waits on a box with rex off: %v", err)
 	}
 }
