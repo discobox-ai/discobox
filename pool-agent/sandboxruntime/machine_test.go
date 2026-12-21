@@ -1368,6 +1368,40 @@ func TestMachineCreateRetriedAfterItsFirstStartStalledStartsTheMachine(t *testin
 	}
 }
 
+// A person stops a sandbox whose first start stalled, before the server's
+// retry of the create. The pool sees only the stop, and the retry still asks
+// for a start, so the retry starts the machine. This records the pool's side
+// as it is: #2734 moves the decision to the server, which knows about the
+// stop and would retry without asking for a start.
+func TestMachineCreateRetriedAfterAStopStartsTheMachine(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	f.driver.systemdCheckLost.Store(true)
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
+	}
+	f.driver.systemdCheckLost.Store(false)
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatalf("stop of a machine its stalled start left stopped = %v, want it to succeed", err)
+	}
+	if placed, ok, err := r.readPlaced("sbx_1"); err != nil || ok {
+		t.Fatalf("placement after the stop = %+v, %v, %v; want none recorded", placed, ok, err)
+	}
+	f.driver.takeEvents("sbx-1")
+
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("create retried after a stop = %s, want running", sb.Status)
+	}
+	if got, want := f.driver.takeEvents("sbx-1"), []string{"boot", "stop agent", "apply in place"}; !slices.Equal(got, want) {
+		t.Fatalf("create retried after a stop = %v, want %v", got, want)
+	}
+}
+
 // The server asks for a start on every create of a sandbox still waiting for
 // its source, so a create that asks for one leaves a machine alone when it
 // ran before and was stopped since.

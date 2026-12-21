@@ -1567,9 +1567,11 @@ flowchart LR
   placed an agent in it, and the create leaves the machine stopped. If it does
   not, no placement is recorded, and a create that asks for a start starts the
   machine. A placement can go unrecorded after a forced stop ("Every start
-  places", below), and such a machine is started too. If the driver gave the
-  machine another instance ID, the file names the old one and proves nothing,
-  so the create leaves a stopped machine stopped.
+  places", below), and such a machine is started too. So is a machine that a
+  person stopped after its first start failed and before the retry, because
+  the pool sees only the stop (#2734). If the driver gave the machine another
+  instance ID, the file names the old one and proves nothing, so the create
+  leaves a stopped machine stopped.
 - **A machine first placed on is refused when its base carries no
   systemd** (`provisioner.RequireSystemd`), before anything is placed: every
   unit below runs under it ([ADR 26-11-16-619](../docs/adr/26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md)
