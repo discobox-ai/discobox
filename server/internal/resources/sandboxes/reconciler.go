@@ -346,9 +346,13 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 				return reconcile.Result{}, nil
 			}
 			if err := parkForSourcePush(sandbox); err != nil {
+				// Settled as the create path settles a failed create, so the
+				// box's provisioning ends here too. Whether it had never run
+				// is read before the failure changes its state.
+				firstCreate := sandboxHasNeverRun(sandbox.State)
 				sandbox.ObservedGeneration = generation
 				sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
-				if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
+				if updateErr := r.settleCreate(ctx, sandbox, generation, firstCreate, provisionFailed); updateErr != nil {
 					return reconcile.Result{}, updateErr
 				}
 				return reconcile.Result{}, err

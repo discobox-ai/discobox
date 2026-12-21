@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	api "github.com/discobox-ai/discobox/api/gen"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscred"
+	"github.com/discobox-ai/discobox/server/internal/metrictest"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -495,6 +497,9 @@ func TestABoxBuiltBeforeSaveBackRemovalAwaitingItsSourceGivesUpAtItsDeadline(t *
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
+			// Installed before the reconciler is built, which takes its
+			// histogram from the meter provider then.
+			metrics := metrictest.Install(t)
 			svc, st := newUpgradeEngineFixture(t)
 			svc.SetReleaseBundles(release(platformNew))
 			config := bundledConfig(t, st, codexBundle, codexBundleV2)
@@ -537,6 +542,14 @@ func TestABoxBuiltBeforeSaveBackRemovalAwaitingItsSourceGivesUpAtItsDeadline(t *
 			if err != nil || got.State != model.SandboxStateFailed || !strings.Contains(message, "waiting for the client to push the source") || !got.Converged() {
 				t.Fatalf("reconcile error %v, state %q, error message %q, converged %v; want the box failed with the push timeout",
 					err, got.State, message, got.Converged())
+			}
+			if !got.ProvisioningEnded {
+				t.Fatal("provisioning not ended; want the timeout settled as a failed create settles")
+			}
+			// The box was still at its first create, so its provisioning is
+			// measured, as a failed first create is.
+			if got, want := metrics.Collect(t, "discobox.sandbox.provision.duration"), map[string]float64{"outcome=failed": 1}; !maps.Equal(got, want) {
+				t.Fatalf("recorded %v, want %v", got, want)
 			}
 		})
 	}
