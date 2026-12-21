@@ -2,6 +2,7 @@ package database_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -23,7 +24,7 @@ import (
 // fails no start. A second start changes nothing.
 func TestMigrateMovesSandboxSkillsToTheirOwnTable(t *testing.T) {
 	ctx := context.Background()
-	db := openFileDatabase(t)
+	db := openFileDatabase(t, filepath.Join(t.TempDir(), "discobox.db"))
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("initial migrate: %v", err)
 	}
@@ -108,13 +109,12 @@ func TestMigrateMovesSandboxSkillsToTheirOwnTable(t *testing.T) {
 	}
 }
 
-// A new SQLite database runs auto_vacuum = INCREMENTAL from its first table,
-// and one from before is switched by its upgrade, with its free pages given
-// back (ADR 26-12-02-624 §3). Every later start gives back what was freed
-// since.
+// A new SQLite database runs auto_vacuum = INCREMENTAL from its first page,
+// and one from before is converted by its upgrade, with its free pages given
+// back (ADR 26-12-21-349). Every later start gives back what was freed since.
 func TestMigrateRunsSQLiteWithIncrementalAutoVacuum(t *testing.T) {
 	ctx := context.Background()
-	fresh := openFileDatabase(t)
+	fresh := openFileDatabase(t, filepath.Join(t.TempDir(), "discobox.db"))
 	if err := fresh.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -122,9 +122,9 @@ func TestMigrateRunsSQLiteWithIncrementalAutoVacuum(t *testing.T) {
 		t.Fatalf("a new database's auto_vacuum = %d, want 2 (INCREMENTAL)", mode)
 	}
 
-	old := openFileDatabase(t)
 	// A database from before: no auto_vacuum, and pages freed by a delete
 	// still in the file.
+	old := openFileDatabase(t, fileWithoutAutoVacuum(t))
 	fillAndEmpty(t, old)
 	if mode := pragmaInt(t, old, "auto_vacuum"); mode != 0 {
 		t.Fatalf("the old database's auto_vacuum = %d before the upgrade, want 0", mode)
@@ -166,11 +166,79 @@ func fillAndEmpty(t *testing.T, db *database.DB) {
 	}
 }
 
-func openFileDatabase(t *testing.T) *database.DB {
+// A VACUUM that fails does not fail the start, and the next start tries again
+// (ADR 26-12-21-349 §5). A table whose stored definition calls a function
+// SQLite does not have loads, but cannot be created again in the copy a VACUUM
+// makes.
+func TestMigrateStartsWhenTheConversionFails(t *testing.T) {
+	path := fileWithoutAutoVacuum(t)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	raw.SetMaxOpenConns(1) // writable_schema is the connection's
+	for _, stmt := range []string{
+		"CREATE TABLE broken (body text)",
+		"PRAGMA writable_schema = ON",
+		"UPDATE sqlite_master SET sql = 'CREATE TABLE broken (body text CHECK (no_such_function(body)))' WHERE name = 'broken'",
+	} {
+		if _, err := raw.ExecContext(t.Context(), stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db := openFileDatabase(t, path)
+	if err := db.Migrate(t.Context()); err != nil {
+		t.Fatalf("a start whose VACUUM fails: %v", err)
+	}
+	if mode := pragmaInt(t, db, "auto_vacuum"); mode != 0 {
+		t.Fatalf("auto_vacuum = %d after a failed VACUUM, want 0", mode)
+	}
+
+	if err := db.Write.Exec("DROP TABLE broken").Error; err != nil {
+		t.Fatal(err)
+	}
+	// An event prune while the server runs does not try again.
+	if err := db.ReclaimFreePages(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if mode := pragmaInt(t, db, "auto_vacuum"); mode != 0 {
+		t.Fatalf("auto_vacuum = %d after a prune, want 0 until the next start", mode)
+	}
+	next := openFileDatabase(t, path)
+	if err := next.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if mode := pragmaInt(t, next, "auto_vacuum"); mode != 2 {
+		t.Fatalf("auto_vacuum = %d after the next start, want 2 (INCREMENTAL)", mode)
+	}
+}
+
+// fileWithoutAutoVacuum is a SQLite file from before gormdb created files in
+// INCREMENTAL mode.
+func fileWithoutAutoVacuum(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "discobox.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.ExecContext(t.Context(), "PRAGMA journal_mode = WAL"); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func openFileDatabase(t *testing.T, path string) *database.DB {
 	t.Helper()
 	db, err := database.New(database.Config{
 		Driver: gormdb.DriverSQLite,
-		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
+		DSN:    "sqlite3://" + path,
 	})
 	if err != nil {
 		t.Fatalf("open database: %v", err)

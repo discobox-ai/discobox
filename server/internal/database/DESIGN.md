@@ -29,9 +29,10 @@ handles are backed by pools it owns; `Close` releases them and is nil-safe.
 Driver-specific connection setup belongs to `gormdb`, not here: for SQLite that means
 WAL/foreign-key pragmas, a single-connection write pool, and a read-only read
 pool (in-memory databases share the write pool); Postgres gets a separate read
-pool only when a read DSN is set. SQLite's `auto_vacuum` mode is the
-exception: an existing file changes it only by a `VACUUM`, which makes it an
-upgrade step, `Migrate`'s (below). So are stored times: `gormdb` binds every
+pool only when a read DSN is set. Two things about an existing SQLite file wait
+for its owner's upgrade, `Migrate` (below), though `gormdb` holds their code.
+One is the file's `auto_vacuum` mode, which only a `VACUUM` changes. The other
+is its stored times: `gormdb` binds every
 SQLite time as UTC text, and SQLite compares times as text, so a time a
 server stored in its own zone before that would compare by wall clock.
 `Migrate` rewrites them with `gormdb`'s `Pools.RewriteTimesUTC` (below). The server passes the opened handles to
@@ -308,19 +309,19 @@ file template this server does not recognize fails the start
    event stream's current state covers sandboxes from before it, and fields
    added to the event since. The projection is the
    store's, so the step calls it rather than writing rows of its own.
-5. Last, on a database the `sqlite` driver opened (`store.VacuumsSQLite`,
-   which the event prune asks too), freed pages are given back
-   (`reclaimSQLiteFreePages`, ADR 26-12-02-624 §3). The first start switches
-   the file to `auto_vacuum = INCREMENTAL` with one `VACUUM`, the only way a
-   file whose first page is written changes mode: a new database's too, since
-   the WAL journal mode `gormdb` sets at open writes it. On a database from
-   before, that rewrites the live data and copies it back through the WAL,
-   needs free disk of up to twice the database's size, and is logged; the WAL
-   is truncated after. A `VACUUM` that fails is logged and the start goes on,
-   and the next start tries again. Every later start runs `PRAGMA
-   incremental_vacuum` to its end (`store.IncrementalVacuum`); the event prune
-   runs it too, after removing anything. A Turso database, local or synced,
-   opens through a driver of its own and is left alone.
+5. Last, a SQLite file gets back the pages the steps above freed
+   (`DB.ReclaimFreePages`, which is `gormdb`'s `Pools.Reclaim`, ADR
+   26-12-21-349). `gormdb` creates a new file in `auto_vacuum = INCREMENTAL`
+   mode. The first start on a file from before runs one `VACUUM` to convert
+   it, which `gormdb` logs and which needs free disk of up to twice the file's
+   size. Every later start frees pages in short passes. A failure is logged and
+   the start goes on, and the next start tries again: `gormdb` tries a conversion
+   once for each open, so no event prune runs one while the server serves. The event prune's
+   reconciler calls `ReclaimFreePages` too, after a prune that removed events,
+   through the store (`store.WithReclaim`). Nothing else calls it: the server
+   owns the file, and `discobox-secret-dump` only reads it. The move to
+   PostgreSQL runs `Migrate` on its snapshot, so the reclaim runs there and
+   never on the server's file. Turso and Postgres are left alone.
 
 A sandbox's create-time skills were a column of `sandboxes` until ADR
 26-12-02-624 moved them into `sandbox_skills`, one row a sandbox with skills:

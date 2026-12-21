@@ -29,6 +29,10 @@ type Store struct {
 	// keyring seals what the store keeps encrypted. Nil stores it unsealed.
 	keyring *encryption.Keyring
 
+	// reclaim gives the database file back the pages a bulk delete freed. Nil
+	// leaves them in the file.
+	reclaim func(context.Context) error
+
 	// sandboxEvents is set on a store bound to a transaction: the sandboxes
 	// it changed, whose events it records before it commits.
 	sandboxEvents *sandboxEventBatch
@@ -41,6 +45,14 @@ type Option func(*Store)
 func WithKeyring(keyring *encryption.Keyring) Option {
 	return func(s *Store) {
 		s.keyring = keyring
+	}
+}
+
+// WithReclaim has the store give the database file back its free pages through
+// reclaim, database.DB's ReclaimFreePages, when ReclaimFreePages is called.
+func WithReclaim(reclaim func(context.Context) error) Option {
+	return func(s *Store) {
+		s.reclaim = reclaim
 	}
 }
 

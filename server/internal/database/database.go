@@ -165,17 +165,6 @@ func (db *DB) CurrentRead() *gorm.DB {
 // recreated into the current single-database schema before running this server.
 func (db *DB) Migrate(ctx context.Context) error {
 	write := db.Write.WithContext(ctx)
-	// Asked before anything creates a table: whether the database is one from
-	// before this start, whose switch to incremental auto-vacuum is logged
-	// (reclaimSQLiteFreePages).
-	vacuums := store.VacuumsSQLite(write)
-	existed := false
-	if vacuums {
-		var err error
-		if existed, err = sqliteHasTables(write); err != nil {
-			return err
-		}
-	}
 	// Runs before AutoMigrate, unlike every other step here: it clears the way
 	// for a unique index AutoMigrate is about to create, and creating that
 	// index is what fails on duplicate data.
@@ -398,11 +387,23 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := store.BackfillSandboxEvents(write); err != nil {
 		return err
 	}
-	// Last, so it gives back what every step above freed.
-	if vacuums {
-		return reclaimSQLiteFreePages(write, existed)
+	// Last, so it gives back what every step above freed. A failure does not
+	// fail the start: the database works without its pages given back, and
+	// every start would fail the same way, with nothing served to fix it
+	// from (ADR 26-12-21-349 §5).
+	if err := db.ReclaimFreePages(ctx); err != nil {
+		log.Printf("database: could not give the SQLite file back its free pages; the next start tries again: %v", err)
 	}
 	return nil
+}
+
+// ReclaimFreePages gives a SQLite database's file back the pages it has freed
+// (gormdb's Pools.Reclaim, ADR 26-12-21-349). Only the server calls it, which
+// owns the file: at the end of Migrate, and after an event prune that removed
+// rows. A tool that opens the database to read it (discobox-secret-dump) never
+// does. On any other database it does nothing.
+func (db *DB) ReclaimFreePages(ctx context.Context) error {
+	return db.pools.Reclaim(ctx)
 }
 
 // dropHarnessImageColumns drops the harness_configs columns a harness kept

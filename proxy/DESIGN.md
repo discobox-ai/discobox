@@ -11,7 +11,9 @@ persistence.
 The component lives in the root module so pool-agent and sandbox-agent share its
 configuration and certificate material contracts without depending on server
 internals. It has no logger of its own: the datapath, cache, audit writer, and
-retention sweep report through OpenTelemetry spans (`proxy.*`).
+retention sweep report through OpenTelemetry spans (`proxy.*`). The one
+exception is reclaiming the audit database's free pages, whose conversion and
+failures are also written to the standard logger.
 
 The process that runs it, the pool's proxy unit, can also be profiled: on a
 pool with profiling on it serves Go's pprof profiles on its own loopback
@@ -453,6 +455,22 @@ still inside the window excepted. No index on the HTTP and SOCKS tables leads
 with `created_at` (HTTP's `(client_id, created_at)` serves a client's reads),
 so a filter on it alone scans the whole table, under the lock in
 a delete, even when nothing has expired.
+
+After each age sweep, and once where none is configured, the sweeper gives the
+database file back the pages that deletes freed (`Recorder.Reclaim`, `gormdb`'s
+`Pools.Reclaim`, ADR 26-12-21-349 §4). It frees them in passes of at most
+4 MiB, and the writer writes between passes. The first call on a file from
+before that release runs one `VACUUM`, which holds the write connection until
+it ends. The proxy serves meanwhile. Audit reads and purges wait, and events
+past the queue are dropped and counted. That call comes after the gate opens,
+the retired columns are dropped, the handover's purges are run again, and the
+first sweep and budget pass end. No other proxy then writes the database, and
+the copy holds the fewest rows. A drain or a close stops a reclaim between
+passes, or a `VACUUM` early in its run. Later in its run, a `VACUUM` goes on
+until its copy ends. A failure is recorded on a span
+(`proxy.audit.reclaim`) and logged. A failed conversion waits for the next
+proxy: tried again after each sweep on a full disk, it would hold the writer
+off, and drop every sandbox's rows, each time.
 
 Two writers break that order: during a handover the draining proxy writes rows
 stamped as long ago as its queue lags (85 minutes in #2314) among the new
@@ -1710,8 +1728,9 @@ waiting neither its turn nor for room in the queue, which is what lets that
 retry confirm it. It is offered to the queue without waiting, to take any spool
 whose row was dropped from a full queue; on a full queue that spool is the age
 sweep's, as every dropped event's is.
-The response cache is not touched. The database is not vacuumed: SQLite reuses
-the pages freed, and the age sweep does not vacuum either.
+The response cache is not touched. A purge leaves the pages it freed in the
+database file, and the next age sweep gives them back
+([Retention](#retention)).
 
 Closing a spool does not end its exchange, and an exchange's row is written
 when it ends: after a purge a sandbox's network is gone, so an upgraded stream

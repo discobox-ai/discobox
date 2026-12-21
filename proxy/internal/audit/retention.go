@@ -27,6 +27,19 @@ func (r SweepResult) Empty() bool {
 	return r.HTTPRows == 0 && r.SOCKSRows == 0 && r.DNSRows == 0 && r.Files == 0
 }
 
+// Reclaim gives the audit database's file back the pages its deletes freed,
+// and converts a file from before gormdb created files in incremental
+// auto-vacuum mode, with one VACUUM (ADR 26-12-21-349 §4). The writer waits
+// out that VACUUM, and events past its queue meanwhile are dropped and
+// counted. Only a proxy whose sweeps may run calls it: it writes the database
+// beside no other proxy, and it is stopped by a drain, through ctx.
+func (r *Recorder) Reclaim(ctx context.Context) error {
+	if r == nil || !r.enabled {
+		return nil
+	}
+	return r.pools.Reclaim(ctx)
+}
+
 // Sweep deletes audit rows written before cutoff and reclaims the spool files
 // holding the request/response bodies and upgraded-stream captures they name.
 //

@@ -244,6 +244,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		if err != nil {
 			return agentRuntime{}, err
 		}
+		st.KeepReclaimed(context.Background())
 		localStore = st
 		execAudit = st
 	}
