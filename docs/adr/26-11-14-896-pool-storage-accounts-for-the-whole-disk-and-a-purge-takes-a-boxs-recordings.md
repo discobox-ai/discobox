@@ -5,7 +5,9 @@
   list of what a per-sandbox report carries, and
   [0130](0130-an-audit-record-is-read-where-it-was-written-and-names-its-attestor.md)'s
   "Retention is 48h and deliberately survives sandbox deletion" and its
-  consequence that the proxy's control API is read-only)
+  consequence that the proxy's control API is read-only); its open item on
+  whether `audit.db` is vacuumed settled by
+  [26-12-21-349](26-12-21-349-gormdb-reclaims-sqlite-free-pages-and-a-files-owner-says-when.md)
 - **Date**: 2026-11-14
 - Accepted by the owner by merging #1169, 2026-11-14
 - **Issue**: [#1096](https://github.com/discobox-ai/discobox/issues/1096)
