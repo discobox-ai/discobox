@@ -493,8 +493,15 @@ func (b *CertificateBundle) SignHost(host string) (tls.Certificate, error) {
 	}
 	// An IP SAN carries no zone: fe80::1%eth0 is fe80::1 to the client's
 	// verifier, which compares addresses.
+	//
+	// A leaf for an address has no common name. GnuTLS, which Git uses on
+	// Debian and Ubuntu, checks the common name of a leaf with no DNS SAN
+	// against a CA's DNS name constraints. A ConstrainedMITMCA for an
+	// address permits only the DNS name "invalid", so a common name holding
+	// the address fails that check, and GnuTLS refuses the leaf.
 	if addr, err := netip.ParseAddr(host); err == nil {
 		tmpl.IPAddresses = []net.IP{addr.WithZone("").AsSlice()}
+		tmpl.Subject.CommonName = ""
 	} else {
 		tmpl.DNSNames = []string{host}
 	}

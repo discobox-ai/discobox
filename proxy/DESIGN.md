@@ -217,7 +217,16 @@ Certificate preparation is independent of running the proxy:
   name and key, with name constraints for given hosts, so a client trusting
   it believes the proxy's certificate for those hosts and no other. A pool's
   engine trusts it for the hosts its driver sends its key to (ADR
-  26-11-11-080 §9). Made in memory, never written.
+  26-11-11-080 §9). A pool agent's fetch of a source with a git route
+  binding trusts it for the remote's host (ADR 26-12-21-520 §2). The agent
+  writes only the certificate to a temporary file for Git, and removes the
+  file when the fetch ends. The CA's key is never written.
+- A MITM leaf for an IP address (`SignHost`) names the address in an IP SAN
+  and has no common name. GnuTLS, which Git uses on Debian and Ubuntu,
+  checks the common name of a leaf with no DNS SAN against the CA's DNS name
+  constraints. A constrained CA for an address permits only the DNS name
+  `invalid`, so a common name holding the address would make Git refuse the
+  leaf.
 
 `PrepareCertificates` creates or reuses this material — reissuing anything within
 `RenewBefore` of expiry, and the server certificate when it no longer covers
