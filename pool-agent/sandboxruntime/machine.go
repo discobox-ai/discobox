@@ -338,11 +338,13 @@ func (r *MachineSandboxRuntime) snapshotProven(sandboxID string) bool {
 }
 
 // agentUnseenName marks, in a sandbox's tree, that the last wait for its
-// machine's agent ended without asking it, because the provider did not
-// answer for the machine or refused to. The machine may read as running with no agent in it, so a create
-// that finds it running waits for its agent before it answers (resumeCreate).
-// waitForSandboxAgent writes the mark, and removes it when the agent answers.
-// It is a file, so a pool agent that takes over still sees it.
+// machine's agent ended without asking it, because the provider did not answer
+// for the machine or refused to. The machine may read as running with no agent
+// in it, so a create or a start that finds it running waits for its agent
+// before it answers (awaitUnseenAgent). waitForSandboxAgent writes the mark,
+// and removes it when a wait ends knowing whether the agent came up, so a box
+// whose agent is dead is waited for once and not on every request. It is a
+// file, so a pool agent that takes over still sees it.
 const agentUnseenName = "agent-unseen"
 
 func (r *MachineSandboxRuntime) agentUnseenPath(sandboxID string) string {
@@ -356,6 +358,21 @@ func (r *MachineSandboxRuntime) agentUnseen(sandboxID string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// awaitUnseenAgent waits for the agent of a running machine that an earlier
+// wait ended without asking (agentUnseenName), and delivers it the sandbox's
+// runtime-config document. It does nothing for any other machine. The machine
+// is not booted here, so no run is recorded as started (markBooting) and the
+// agent is told of no wake (ADR 26-12-05-903 §3). The caller holds the
+// sandbox's power lock.
+func (r *MachineSandboxRuntime) awaitUnseenAgent(ctx context.Context, sandboxID string) error {
+	unseen, err := r.agentUnseen(sandboxID)
+	if err != nil || !unseen {
+		return err
+	}
+	r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
+	return r.finishBoot(ctx, sandboxID, r.markBooting(sandboxID), time.Time{})
 }
 
 // createBegunName marks, in a sandbox's tree, that a create of its machine
@@ -885,18 +902,46 @@ func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID st
 // resumeCreate is a create that finds the sandbox's machine made from its
 // spec: it settles the sources a client delivered since, restarts a running
 // machine whose pins moved, and starts one with no start recorded as having
-// placed its agent. It also waits for the agent of a running machine whose
-// last start ended without knowing whether it came up (agentUnseenName). It
-// reports done unless the machine has to be made again for the project layer
-// settling read.
+// placed its agent. It reports done unless the machine has to be made again
+// for the project layer settling read.
+//
+// A running machine whose last wait for its agent ended without asking it
+// (agentUnseenName) may hold no agent, and only an agent can settle sources.
+// So its agent is waited for first, by the restart when its pins moved. A
+// create that succeeds says the box came up (ADR 26-12-12-853 §4).
 func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, record machineRecord, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
 	sandboxID := existing.SandboxID
-	rebuild, err := r.settleSources(ctx, existing, req)
-	if err != nil || rebuild {
+	// A lost root, or a guest whose init is recorded lost, runs no agent to
+	// wait for or to settle sources with: refused as every start refuses it
+	// (startRefusal), whether or not this create asks for a start. An
+	// archive clears both, and an unarchive's create does not come here.
+	if err := startRefusal(sandboxID, record); err != nil {
 		return nil, false, err
 	}
 	moved, err := r.pinsMoved(sandboxID, existing.ID)
 	if err != nil {
+		return nil, false, err
+	}
+	unseen, err := r.agentUnseen(sandboxID)
+	if err != nil {
+		return nil, false, err
+	}
+	if unseen && existing.Status == StatusRunning {
+		if moved {
+			err = r.restartMoved(ctx, sandboxID)
+		} else {
+			err = r.awaitUnseenAgent(ctx, sandboxID)
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		moved = false
+		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil {
+			return nil, false, err
+		}
+	}
+	rebuild, err := r.settleSources(ctx, existing, req)
+	if err != nil || rebuild {
 		return nil, false, err
 	}
 	placed, ok, err := r.readPlaced(sandboxID)
@@ -908,20 +953,9 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 	// placement record names the old one. The machine record names the old one
 	// too, so only a machine it names under its current ID is judged here.
 	unplaced := record.Instance == existing.ID && (!ok || placed.Container != existing.ID)
-	unseen, err := r.agentUnseen(sandboxID)
-	if err != nil {
-		return nil, false, err
-	}
 	switch {
 	case moved && (existing.Status == StatusRunning || existing.Status == StatusSuspended):
-		// Restarted into them, as a container is (ADR 26-10-24-953 §1), a
-		// frozen one too, as a frozen container is replaced. A stopped
-		// machine boots on them at its next start.
-		slog.InfoContext(ctx, "restarting sandbox into its moved bundles", "sandboxId", sandboxID)
-		if err := r.stopLocked(ctx, sandboxID); err != nil {
-			return nil, false, err
-		}
-		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
+		if err := r.restartMoved(ctx, sandboxID); err != nil {
 			return nil, false, err
 		}
 	case createStarts(req) && (existing.Status == StatusCreated || unplaced):
@@ -943,18 +977,20 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if rebuild, err := r.settleSources(ctx, sb, req); err != nil || rebuild {
 			return nil, false, err
 		}
-	case unseen && existing.Status == StatusRunning:
-		// The retry of a create that ended stalled in its wait for the agent.
-		// Running does not say the agent came up, and a create that succeeds
-		// says the box did (ADR 26-12-12-853 §4), so it is waited for again and
-		// delivered its runtime-config document.
-		r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
-		if err := r.finishBoot(ctx, sandboxID, r.beginBoot(sandboxID), time.Time{}); err != nil {
-			return nil, false, err
-		}
 	}
 	sb, err := r.observedSandbox(ctx, sandboxID)
 	return sb, true, err
+}
+
+// restartMoved restarts a machine into the bundles its pins moved to, as a
+// container is (ADR 26-10-24-953 §1), a frozen one too, as a frozen container
+// is replaced. A stopped machine boots on them at its next start.
+func (r *MachineSandboxRuntime) restartMoved(ctx context.Context, sandboxID string) error {
+	slog.InfoContext(ctx, "restarting sandbox into its moved bundles", "sandboxId", sandboxID)
+	if err := r.stopLocked(ctx, sandboxID); err != nil {
+		return err
+	}
+	return r.startLocked(ctx, sandboxID, time.Time{}, false)
 }
 
 // pinsMoved reports whether what the sandbox is delivered differs from what
@@ -2391,6 +2427,12 @@ func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 // network to the machine's URL.
 const machineAgentPollInterval = 250 * time.Millisecond
 
+// machineAgentHealthTimeout bounds one health check of that wait. A network
+// that went silent would otherwise hold the check to the end of the wait, and
+// the provider would not be read again. It is longer than the 56 s a starved
+// agent was seen to take to answer (restateWaitingForAgent).
+var machineAgentHealthTimeout = 90 * time.Second
+
 // errAgentNeverUp is a machine's agent that never answered: its machine
 // stopped first, or the wait ran out while the provider still answered for the
 // machine. Until a machine made from a snapshot
@@ -2425,6 +2467,13 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 			lastErr = err
 		}
 	}
+	// neverUp ends the wait knowing that the agent did not come up.
+	neverUp := func(err error) error {
+		if removeErr := fsdurable.Remove(r.agentUnseenPath(sandboxID)); removeErr != nil {
+			slog.WarnContext(ctx, "remove the mark that a sandbox's agent was not asked", "sandboxId", sandboxID, "error", removeErr)
+		}
+		return errors.Join(errAgentNeverUp, err)
+	}
 	for {
 		sb, err := r.readForAgentWait(ctx, sandboxID)
 		if errors.Is(err, ErrNotFound) {
@@ -2435,11 +2484,15 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 		if err != nil {
 			notAsked(err)
 		} else if err := sandboxAgentTerminalStateError(sb); err != nil {
-			return errors.Join(errAgentNeverUp, err)
+			return neverUp(err)
 		} else if dial, err := r.SandboxDialer(ctx, sandboxID, SandboxAgentPort); err != nil {
 			notAsked(err)
-		} else if _, err := sandboxAgentHealth(ctx, dial); err == nil {
+		} else if err := agentHealthForWait(ctx, dial); err == nil {
 			return r.markAgentAnswered(sandboxID)
+		} else if ctx.Err() != nil {
+			// The end of the wait cut the check, so the agent was not heard,
+			// and the provider may have gone while it ran.
+			notAsked(outcomeUnknown(fmt.Errorf("the wait ended during a health check of the sandbox agent: %w", err)))
 		} else if sb.stateHeld {
 			// The agent did not answer, and nor did the provider when asked
 			// for the machine's state: the machine may not be running.
@@ -2450,7 +2503,7 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 		select {
 		case <-ctx.Done():
 			if asked {
-				return fmt.Errorf("wait for sandbox-agent: %w", errors.Join(errAgentNeverUp, lastErr))
+				return fmt.Errorf("wait for sandbox-agent: %w", neverUp(lastErr))
 			}
 			if err := fsdurable.WriteFile(r.agentUnseenPath(sandboxID), nil, 0o600); err != nil {
 				lastErr = errors.Join(lastErr, fmt.Errorf("mark that the agent was not asked: %w", err))
@@ -2459,6 +2512,15 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 		case <-time.After(machineAgentPollInterval):
 		}
 	}
+}
+
+// agentHealthForWait is one pass's health check in waitForSandboxAgent, under
+// its own bound.
+func agentHealthForWait(ctx context.Context, dial *Dialer) error {
+	ctx, cancel := context.WithTimeout(ctx, machineAgentHealthTimeout)
+	defer cancel()
+	_, err := sandboxAgentHealth(ctx, dial)
+	return err
 }
 
 // readForAgentWait is one pass's read of the machine in waitForSandboxAgent.

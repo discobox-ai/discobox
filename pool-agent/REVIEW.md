@@ -402,8 +402,8 @@ Why: a machine answered as started on its state alone has no agent, and every
 request to it is a 502. The machine runtime's `EnsureSandboxRunning` answers
 without the power lock or a call to the driver, as the paragraph above asks,
 only for a sandbox it last saw running, on no boot under way, with no
-machine create mark standing, whose placement record is current
-(`answersRunning`): being seen running is a power
+machine create mark or `agent-unseen` mark standing, whose placement record is
+current (`answersRunning`): being seen running is a power
 state, which any poll sets, and never enough alone.
 
 Resume a paused machine detached from the caller, bounded by the start's own
@@ -433,7 +433,9 @@ sandbox again at once (ADR 26-10-16-420 §4).
   start, or a start refused for repair are exactly the ones such a box gets
   (#2254). Made once, in review, and again in #2518's review: a start that
   finds running a machine the pool powered down hands over the wakes with
-  `tellThawed`, never `afterThaw`.
+  `tellThawed`, never `afterThaw`. Made a third time in #2686's review: a
+  start that waits for the agent of a machine it finds running holds the boot
+  mark with `markBooting`, never `beginBoot`.
 - Every other transition this pool publishes or observes records
   `AgentStateObserved`, never `AgentRunStarted`. Why: a pool agent's first
   state poll sees every box as a change, and a box whose agent died before

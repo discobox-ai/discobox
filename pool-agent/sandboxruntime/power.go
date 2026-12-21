@@ -670,6 +670,13 @@ func (r *sandboxCore) beginBoot(sandboxID string) *sandboxBoot {
 	// included: the run it starts is this pool's, and must answer before
 	// anything is put down unconfirmed (ADR 26-12-09-943 §2).
 	r.ObserveAgentReachability(sandboxID, time.Now(), AgentRunStarted)
+	return r.markBooting(sandboxID)
+}
+
+// markBooting is beginBoot for a wait on a box that already runs: requests
+// wait for its agent as they do in a boot, and no run is recorded as started,
+// because none is.
+func (r *sandboxCore) markBooting(sandboxID string) *sandboxBoot {
 	boot := &sandboxBoot{done: make(chan struct{}), ended: r.background.Begin()}
 	r.bootMu.Lock()
 	if value, ok := r.booting.Load(sandboxID); ok {

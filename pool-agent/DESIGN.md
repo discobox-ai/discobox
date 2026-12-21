@@ -1122,12 +1122,20 @@ runs out is marked `errAgentNeverUp` only if its last pass asked the agent
 while the provider answered for the machine. Otherwise the error is what
 stopped the pool from asking: stalled if the provider did not answer, and
 failed if it refused. The last state seen, which `status` returns when the
-driver cannot be asked, does not count as an answer. A pass that the end of
-the wait cut does not count either. A wait that ends without asking the agent
-leaves a mark in the sandbox's tree (`agent-unseen`). A create that finds the
-mark on a running machine waits for the agent again (`resumeCreate`), because
-a create that succeeds says the box came up. The agent's answer removes the
-mark.
+driver cannot be asked, does not count as an answer. A read or a health check
+that the end of the wait cut does not count as a pass, so the pass before it
+decides. Each health check has its own bound
+(`machineAgentHealthTimeout`), so a silent network does not stop the wait
+from reading the provider again. A wait that ends without asking the agent
+leaves a mark in the sandbox's tree (`agent-unseen`). While the mark stands, a
+create, a start, or a request that finds the machine running waits for the
+agent before it succeeds (`awaitUnseenAgent`). A create does so before it
+settles its sources, which only an agent can do. A create of a machine whose root
+is lost (`RootLost`), or whose guest needs a repair (`GuestRepairNeeded`), is
+refused before either, as every start refuses it (`startRefusal`). A wait that ends knowing
+whether the agent came up removes the mark, so a dead agent is waited for
+once. The machine is not booted by the new wait, so the agent is told of no
+wake.
 A verdict that needs a person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
 on a refused bus (#2443 decides which exits count), or a start the driver
