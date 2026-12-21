@@ -612,6 +612,60 @@ func TestListEventsOrdersSharedTimestampsAsRecorded(t *testing.T) {
 	}
 }
 
+// Events that share a timestamp list by rowid, and SQLite does not promise that
+// a VACUUM keeps rowids. The SQLite driver in use keeps the rows in order,
+// whether or not deleted rows left gaps, and numbers a later event after them.
+// This test fails if a new version of the driver stops doing so.
+func TestListEventsKeepsItsOrderAcrossAVacuum(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "events.db"))
+	record := func(message string) {
+		t.Helper()
+		if err := st.RecordExecEvent(ctx, "ex_1", testCaller, "exec.started", message, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed := func() []string {
+		t.Helper()
+		// One timestamp for every event, so that rowid alone orders them.
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := st.write.Model(&ExecEvent{}).Where("exec_id = ?", "ex_1").Update("created_at", at).Error; err != nil {
+			t.Fatal(err)
+		}
+		events, err := st.ListEvents(ctx, ExecEventFilter{Ascending: true, Limit: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var messages []string
+		for _, event := range events {
+			messages = append(messages, event.Message)
+		}
+		return messages
+	}
+	var want []string
+	for i := range 500 {
+		message := fmt.Sprintf("event %d", i)
+		record(message)
+		if i%3 != 0 {
+			want = append(want, message)
+		}
+	}
+	if err := st.write.Exec("DELETE FROM exec_events WHERE (rowid - 1) % 3 = 0").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(); !slices.Equal(got, want) {
+		t.Fatalf("before the VACUUM = %v, want %v", got, want)
+	}
+	if err := st.write.Exec("VACUUM").Error; err != nil {
+		t.Fatal(err)
+	}
+	record("after")
+	want = append(want, "after")
+	if got := listed(); !slices.Equal(got, want) {
+		t.Fatalf("after the VACUUM = %v, want %v", got, want)
+	}
+}
+
 // Exec events across every exec, the way an audit read asks for them.
 func TestListEventsAcrossExecsFiltersAndReadsForward(t *testing.T) {
 	ctx := context.Background()
