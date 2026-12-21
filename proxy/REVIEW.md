@@ -194,10 +194,39 @@
   because another store may have published an entry, and the next start deletes
   an entry that has no sidecar. The cache lock covers one process only, so it
   orders nothing between the two proxies of a handover.
-- Do not delete an incomplete entry from the response cache while another proxy
-  may write the directory. Delete it at a start with no `Config.SweepGate`, or in
-  `FinishHandover`, which runs after the gate opens and skips this process's own
-  temporary files.
+- Do not delete a staged file, a sidecar whose entry this proxy has not indexed,
+  an entry with no usable sidecar, or an entry that cannot be opened from the
+  response cache at a start while another proxy may write the directory. Each
+  may be part of that proxy's store in progress. Delete them at a start with no
+  `Config.SweepGate`, or in `FinishHandover`, which runs after the gate opens and
+  skips the files this process is writing (`Cache.staged`). Eviction down to the
+  ceiling still runs at every start, and deletes an indexed entry with its
+  sidecar. That costs one fetch again, as a hit on an entry that is not whole
+  does below.
+- Do delete a response cache entry whose body is not the recorded length at a
+  start, even while another proxy writes the directory, and leave its sidecar.
+  The entry is under its final name, so no store is writing it. Keeping such
+  entries until the draining proxy exits would hold two full caches on disk
+  during an upgrade.
+- A hit on an entry that is not whole deletes the entry and its sidecar, during
+  a handover too. If the draining proxy is about to publish an entry of the same
+  key, that entry is left without a sidecar. `FinishHandover` deletes it, and
+  the next request fetches it again. That costs one fetch, so the hit does not
+  need to know whether a handover is under way.
+- Do not serve a response cache entry without comparing its body to the length
+  its header line records (`openEntry`). A hit sends the digest of the full body
+  and does not hash the file, so a file that a hard stop cut short would reach
+  the client as a complete `200`.
+- Apply any limit on reading a response cache entry when the entry is stored
+  too. A stored response is not spooled, so an entry that no read can open
+  leaves its audit row with no body, and a sandbox's own origin picks the
+  `Content-Type` in the header line.
+- Handle a failure of `fsdurable.File.Commit` in a response cache store as one
+  that can come after the rename. The directory sync is the last step, so the
+  entry can be in place while `Commit` returns an error. Count that entry, or its
+  file is on disk with nothing counting it.
+- Sync a response cache entry's data before taking the cache lock. Every lookup
+  takes that lock, so syncing a large layer under it holds up every hit.
 - Every dial to a client's destination goes through `destinationDialer`
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
   a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). It also blocks

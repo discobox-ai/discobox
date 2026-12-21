@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
 )
 
 // entryBytesOnDisk is the size of every published entry in dir, without the
@@ -18,7 +20,7 @@ func entryBytesOnDisk(t *testing.T, dir string) int64 {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || strings.HasSuffix(path, metaSuffix) || strings.Contains(path, tempMarker) {
+		if d.IsDir() || strings.HasSuffix(path, metaSuffix) || fsdurable.IsStaged(d.Name()) {
 			return nil
 		}
 		info, err := d.Info()
@@ -169,7 +171,7 @@ func TestFinishHandoverDeletesOnlyTheDrainingCachesIncompleteEntries(t *testing.
 	if err := successor.FinishHandover(); err != nil {
 		t.Fatalf("FinishHandover() error = %v", err)
 	}
-	for _, path := range []string{left.tempPath, stray, halfWritten, halfWritten + metaSuffix} {
+	for _, path := range []string{left.file.Name(), stray, halfWritten, halfWritten + metaSuffix} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s survived the end of the handover", filepath.Base(path))
 		}
@@ -221,9 +223,16 @@ func TestFailedCommitLeavesTheSidecarForTheOtherCache(t *testing.T) {
 	draining, successor, cfg := handoverCaches(t)
 	key := draining.Matcher().GenerateKey(cacheableRequest(t, "a"))
 	failing := beginEntry(t, draining, key, "layer")
-	failing.tempPath += "-removed"
+	// A directory in the entry's place fails the rename on every platform.
+	occupied := filepath.Join(cfg.Dir, cacheKey(key))
+	if err := os.Mkdir(occupied, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := failing.Commit(); err == nil {
-		t.Fatal("Commit() of a store whose file is gone succeeded")
+		t.Fatal("Commit() succeeded over a directory in the entry's place")
+	}
+	if err := os.Remove(occupied); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(cfg.Dir, cacheKey(key)+metaSuffix)); err != nil {
 		t.Errorf("a failed Commit() deleted the sidecar every store of the key shares: %v", err)

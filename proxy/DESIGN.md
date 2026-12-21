@@ -535,7 +535,7 @@ flowchart TD
 A reader is told what it is reading. A cut file is served with
 `X-Discobox-Audit-Truncated: <original size>`, which the pool agent and the
 server relay. A file a row names that is gone, or a cache entry the cache has
-evicted, answers `410 Gone` rather than 404, because the artifact was recorded
+evicted or deleted, answers `410 Gone` rather than 404, because the artifact was recorded
 and has since been reclaimed.
 
 ## Model Usage
@@ -1422,15 +1422,43 @@ in the request's path, and the stored `Content-Type` only when it is a Docker or
 OCI media type or `application/octet-stream`, without its parameters. That
 media type is the one header the filling origin still picks, and only among a
 registry's. Nothing else is written to disk, so an honest origin's `Set-Cookie`
-is not replayed to the next sandbox either. An entry on disk from before this
-rule holds the origin's status and headers. One that admission would refuse now,
-because it is not a `200` or it is encoded, is dropped on read, files and all.
-The rest are read as the fixed shape, so no migration runs at startup.
+is not replayed to the next sandbox either.
+
+**An entry cut short on disk is never served.** A hit does not hash the body
+again, so the cache relies on the file holding every byte that was verified when
+it was stored. Two rules protect that:
+
+- `Commit` syncs the entry and its sidecar through `pkg/fsdurable`. A hard stop
+  of the pool's host after `Commit` cannot lose their data. The sync runs before
+  the client that filled the entry receives the end of its response, so that
+  client waits for it. `Commit` syncs the entry's data before it takes the cache
+  lock, because a large layer synced under the lock would hold up every lookup.
+- The header line at the start of an entry records the length of the body.
+  Startup, a hit, and an audit read each compare that length with the file. If
+  they differ, startup and a hit delete the entry, and the next request fetches
+  the content from the origin.
+
+The proxy writes the header line before it knows the length of the body, then
+overwrites the line at commit. The line is padded so that its length does not
+change. The length is not in the sidecar because all stores of one key share one
+sidecar.
+
+An entry written by a release that did not record the length is deleted at
+startup. The first start after an upgrade from such a release therefore empties
+the cache. Hashing each old entry against its digest could save the whole ones,
+but it would read up to the full size of the cache at startup, or hold back the
+first byte of a hit until the whole layer was read. The proxy fetches the content
+again instead.
+
+If the proxy cannot open or read an entry's file during a hit, for example
+because it has no file descriptors left, the entry stays in the cache and the
+request goes to the origin. A proxy that starts alone deletes an entry that it
+cannot open or read.
 
 The cache is bounded by an LRU byte ceiling (`Cache.MaxSizeBytes`, 20 GiB by
 default) rather than by time, which only holds while every file on disk is
 described by the index. Three kinds of file
-outlive a crash and are not: a `.tmp-*` entry whose writer is gone, an entry
+outlive a crash and are not: a staged file whose writer is gone, an entry
 whose `.meta` sidecar was never written, and a sidecar whose entry was never
 renamed into place. The middle one is the dangerous one — the index is keyed by
 the cache key that only the sidecar holds, and the entry's filename is a hash of
@@ -1438,29 +1466,42 @@ that key, so such an entry can never be found, counted against the ceiling, or
 evicted. `Commit` therefore writes the sidecar *before* renaming the entry into
 place, which turns that leak into a stray sidecar of a few dozen bytes, and
 `loadIndex` reclaims all three at startup. A proxy that starts alone has nothing
-in flight, so every incomplete entry is abandoned. Startup
-also evicts down to the ceiling, so a ceiling lowered between runs is honored
-without waiting for a store that may never come.
+in flight, so it deletes every incomplete entry. It also deletes an entry when
+the key in its sidecar does not hash to the entry's filename, because no lookup
+can find that entry. Startup also evicts down to the ceiling, so a
+ceiling lowered between runs is honored without waiting for a store that may
+never come.
 
 Several requests can miss on one key at once, and each then stores an entry of
 its own. The entry that commits last replaces the earlier one on disk, and the
 index counts its size in place of the earlier one's. `Commit` renames the file
 and records its size under one lock, so within one proxy process the recorded
 size is that of the file whose rename came last. The stores of one key also
-share its sidecar, so a store whose rename fails leaves the sidecar in place.
-The next start deletes the sidecar if it has no entry.
+share its sidecar, so a store that fails leaves the sidecar in place. The next
+start deletes the sidecar if it has no entry. `Commit` can also fail after the
+rename, when the directory cannot be synced. The entry is then in place and
+whole, so the cache counts it.
 
 While a pool hands over from one proxy to the next ([Draining](#draining)), both
 proxies use the same cache directory, and each has its own lock and index. The
 new proxy reads the directory twice:
 
-- **At startup.** The new proxy indexes the complete entries. It deletes no
-  incomplete entry, because the draining proxy may still be writing it.
+- **At startup.** The new proxy indexes the complete entries. It deletes an
+  entry whose body is not the recorded length, or that records no length, but
+  keeps that entry's sidecar. An entry under its final name is no longer being
+  written, and deleting it at once keeps an upgrade from holding two full caches
+  on disk. The new proxy also evicts down to the ceiling, as any start does.
+  It deletes nothing else yet. A staged file, a sidecar, an entry whose sidecar
+  is missing or holds another key, and an entry it cannot open may each belong
+  to a store the draining proxy has not finished.
 - **After the draining proxy has exited.** `Config.SweepGate` opens, and
   `FinishHandover` reads the directory again. It counts the entries the draining
   proxy stored, forgets the ones the draining proxy evicted, and deletes the
-  incomplete ones the draining proxy left. The new proxy recognizes its own
-  temporary files by a random string in their names, and keeps them.
+  incomplete ones the draining proxy left. A draining proxy of a release that
+  records no length leaves entries that the second read deletes, sidecars
+  included. The next request for one of them goes to the origin, and an audit
+  read of one answers `410 Gone`. The new proxy keeps a list of the
+  files it is writing itself, and does not delete them.
 
 Until the second read, the new proxy can't serve an entry the draining proxy
 stored after the first read, or return that entry as an audit body. The

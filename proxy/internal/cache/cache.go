@@ -3,7 +3,6 @@ package cache
 import (
 	"bufio"
 	"container/list"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"maps"
+	"math"
 	"mime"
 	"net/http"
 	"os"
@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
 )
 
 var (
@@ -36,8 +38,14 @@ const (
 	// be recovered from the entry's filename, which is a hash of it, so the
 	// sidecar is the only thing that makes an entry addressable.
 	metaSuffix = ".meta"
-	// tempMarker appears in the name of every in-progress entry.
+	// tempMarker appears in the name of an in-progress entry written by a
+	// release that did not stage its files through fsdurable.
 	tempMarker = ".tmp-"
+	// maxHeaderLine bounds an entry's header line. A read looks no further for
+	// the end of the line, because a file that lost its data can hold no newline
+	// at all. A store whose line would be longer is refused, because the origin
+	// picks part of the line and no read could open the entry.
+	maxHeaderLine = 64 << 10
 )
 
 // Config controls disk response caching.
@@ -62,10 +70,10 @@ type Cache struct {
 	mu      sync.Mutex
 	index   *lruIndex
 	stats   Stats
-	// tempInfix is in the name of every temporary file this cache creates. It
-	// is random, so FinishHandover can tell this cache's stores in progress
-	// from the ones another proxy left behind.
-	tempInfix string
+	// staged holds the name of every file this cache is still writing an entry
+	// to, so FinishHandover can tell this cache's stores in progress from the
+	// ones another proxy left behind. mu guards it.
+	staged map[string]struct{}
 }
 
 // Stats contains cache counters.
@@ -93,28 +101,41 @@ type Entry struct {
 	CachedAt    time.Time
 }
 
-// entryHeader is the first line of an entry file. Entries written before the
-// cache stored a fixed shape hold the origin's status and every header it sent;
-// readEntry refuses the ones admission would refuse now and keeps only the
-// Content-Type of the rest.
+// entryHeader is the first line of an entry file.
 type entryHeader struct {
-	StatusCode int
-	Headers    http.Header
-	CachedAt   time.Time
+	Headers  http.Header
+	CachedAt time.Time
+	// BodySize is the number of body bytes that were stored. It is nil in an
+	// entry written by a release that did not record it.
+	BodySize *int64
 }
 
-// errUnservable is an entry on disk that admission would refuse today, written
-// before the cache stored a fixed shape. Get deletes it.
-var errUnservable = errors.New("cache entry predates the stored response shape")
+// line encodes the header line of an entry whose body is bodySize bytes long.
+// The line is written before the body, when the size is not known yet, and
+// written again over itself at commit. It is therefore padded to a length that
+// does not depend on bodySize.
+func (h entryHeader) line(bodySize int64) ([]byte, error) {
+	h.BodySize = &bodySize
+	data, err := json.Marshal(h)
+	if err != nil {
+		return nil, err
+	}
+	pad := len(strconv.FormatInt(math.MaxInt64, 10)) - len(strconv.FormatInt(bodySize, 10))
+	return append(data, strings.Repeat(" ", pad)+"\n"...), nil
+}
+
+// errNotWhole is an entry on disk whose body is not the length that was stored,
+// or whose header line does not say what that length was. Its digest was checked
+// when it was stored, so a hit would present the wrong bytes as verified.
+var errNotWhole = errors.New("cache entry is not whole")
 
 // StreamingPut writes a cache entry while the response streams to the client.
 type StreamingPut struct {
 	cache      *Cache
 	key        string
-	path       string
-	tempPath   string
 	metaPath   string
-	file       *os.File
+	header     entryHeader
+	file       *fsdurable.File
 	bodySize   int64
 	storedSize int64
 	digest     hash.Hash
@@ -127,7 +148,7 @@ func New(cfg Config) (*Cache, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Cache{enabled: cfg.Enabled, dir: cfg.Dir, maxSize: cfg.MaxSizeBytes, matcher: matcher, index: newLRUIndex(), tempInfix: tempMarker + rand.Text() + "-"}
+	c := &Cache{enabled: cfg.Enabled, dir: cfg.Dir, maxSize: cfg.MaxSizeBytes, matcher: matcher, index: newLRUIndex(), staged: map[string]struct{}{}}
 	if !cfg.Enabled {
 		return c, nil
 	}
@@ -171,26 +192,27 @@ func (c *Cache) Get(key string) (*Entry, error) {
 		return nil, ErrMiss
 	}
 	entry, err := c.readEntry(key)
+	if err != nil && !errors.Is(err, ErrMiss) && !errors.Is(err, errNotWhole) {
+		// The file could not be read, which says nothing about what it holds:
+		// the process can be out of file descriptors, for example. The entry
+		// stays on disk and in the index, and this request goes to the origin.
+		c.stats.Errors++
+		return nil, err
+	}
 	if err != nil {
 		// The index forgets the entry along with the bytes it was counting for
 		// it. An entry whose file is gone takes nothing on disk, and the pool
 		// agent empties this directory underneath a running proxy when it
 		// clears the pool's caches, so leaving its size behind would have the
 		// ceiling evicting live entries to make room for ones already deleted.
-		switch {
-		case errors.Is(err, ErrMiss):
-			c.stats.Misses++
-		case errors.Is(err, errUnservable):
-			// Not an error: the request goes to the origin, and the entry's
-			// files go with its index slot so a fresh store can replace it.
-			c.stats.Misses++
+		// An entry that is not whole is deleted, because nothing would count
+		// its file once the index has forgotten it.
+		if errors.Is(err, errNotWhole) {
 			c.removeEntryFiles(cacheKey(key))
-			err = ErrMiss
-		default:
-			c.stats.Errors++
 		}
+		c.stats.Misses++
 		c.stats.CurrentSize -= c.index.remove(key)
-		return nil, err
+		return nil, ErrMiss
 	}
 	c.index.access(key)
 	c.stats.Hits++
@@ -200,7 +222,8 @@ func (c *Cache) Get(key string) (*Entry, error) {
 // OpenBody opens the body of the entry stored under key for an audit read
 // (ADR 26-10-08-698 §1). Unlike Get it neither moves the entry in the LRU nor
 // counts as a hit or a miss: reading what a sandbox was sent says nothing about
-// what the cache should keep. An entry that is not there is ErrMiss.
+// what the cache should keep. An entry that is not there, or is not whole, is
+// ErrMiss.
 func (c *Cache) OpenBody(key string) (io.ReadSeekCloser, error) {
 	if c == nil || !c.enabled {
 		return nil, ErrDisabled
@@ -211,6 +234,9 @@ func (c *Cache) OpenBody(key string) (io.ReadSeekCloser, error) {
 		return nil, ErrMiss
 	}
 	file, _, offset, size, err := c.openEntry(key)
+	if errors.Is(err, errNotWhole) {
+		return nil, ErrMiss
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -238,30 +264,40 @@ func (c *Cache) BeginStreamingPut(key string, resp *http.Response) (*StreamingPu
 	if ct := registryContentType(resp.Header.Get("Content-Type")); ct != "" {
 		stored.Set("Content-Type", ct)
 	}
-	headerData, err := json.Marshal(entryHeader{StatusCode: http.StatusOK, Headers: stored, CachedAt: time.Now().UTC()})
+	header := entryHeader{Headers: stored, CachedAt: time.Now().UTC()}
+	line, err := header.line(0)
 	if err != nil {
 		return nil, err
+	}
+	if len(line) > maxHeaderLine {
+		return nil, fmt.Errorf("cache entry header is %d bytes, over the limit of %d", len(line), maxHeaderLine)
 	}
 	hash := cacheKey(key)
-	file, err := os.CreateTemp(c.dir, hash+c.tempInfix+"*")
+	// The file is made and listed under one lock, so a FinishHandover never
+	// finds it unlisted.
+	c.mu.Lock()
+	file, err := fsdurable.Create(filepath.Join(c.dir, hash), 0o600)
+	if err == nil {
+		c.staged[filepath.Base(file.Name())] = struct{}{}
+	}
+	c.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := file.Write(append(headerData, '\n')); err != nil {
-		_ = file.Close()
-		_ = os.Remove(file.Name())
-		return nil, err
-	}
-	return &StreamingPut{
+	put := &StreamingPut{
 		cache:      c,
 		key:        key,
-		path:       filepath.Join(c.dir, hash),
-		tempPath:   file.Name(),
 		metaPath:   filepath.Join(c.dir, hash+metaSuffix),
+		header:     header,
 		file:       file,
-		storedSize: int64(len(headerData) + 1),
+		storedSize: int64(len(line)),
 		digest:     sha256.New(),
-	}, nil
+	}
+	if _, err := file.Write(line); err != nil {
+		_ = put.release()
+		return nil, err
+	}
+	return put, nil
 }
 
 func (s *StreamingPut) Write(p []byte) (int, error) {
@@ -291,12 +327,30 @@ func (s *StreamingPut) Size() int64 {
 	return s.bodySize
 }
 
+// Commit publishes the entry. The entry and its sidecar are synced to disk
+// before Commit returns, so a hard stop of the pool's host afterwards cannot
+// leave the entry's name on a file that lost its data.
 func (s *StreamingPut) Commit() error {
 	if s == nil || s.finalized {
 		return nil
 	}
 	s.finalized = true
-	if err := s.file.Close(); err != nil {
+	defer func() { _ = s.release() }()
+	line, err := s.header.line(s.bodySize)
+	if err != nil {
+		return err
+	}
+	if _, err := s.file.WriteAt(line, 0); err != nil {
+		return err
+	}
+	staged, err := s.file.Stat()
+	if err != nil {
+		return err
+	}
+	// The body can be large, so it is synced before the lock is taken: every
+	// lookup waits for that lock. The sync that file.Commit makes under the lock
+	// then has nothing left to write.
+	if err := s.file.Sync(); err != nil {
 		return err
 	}
 	// Two stores of one key can commit at once. Publishing the entry and
@@ -311,17 +365,37 @@ func (s *StreamingPut) Commit() error {
 	// the whole body permanently. In this order the same crash leaks a sidecar
 	// of a few dozen bytes, which loadIndex reclaims on the next start.
 	//
-	// A failed rename leaves the sidecar too. Every store of the key shares it,
+	// A failed store leaves the sidecar too. Every store of the key shares it,
 	// and during a handover the other proxy can publish an entry at any moment.
 	// Deleting the sidecar then would make that entry unreachable.
-	if err := os.WriteFile(s.metaPath, []byte(s.key), 0o600); err != nil {
+	if err := fsdurable.WriteFile(s.metaPath, []byte(s.key), 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(s.tempPath, s.path); err != nil {
+	// Commit can fail after the rename, when the directory cannot be synced. The
+	// entry is then in place and whole, so it is counted like any other. A hard
+	// stop can still lose its name, which costs only a new fetch.
+	if err := s.file.Commit(); err != nil && !s.published(staged) {
 		return err
 	}
 	s.cache.recordStore(s.key, s.storedSize)
 	return nil
+}
+
+// published reports whether the file at the entry's path is staged, the one this
+// store wrote.
+func (s *StreamingPut) published(staged os.FileInfo) bool {
+	entry, err := os.Lstat(filepath.Join(s.cache.dir, cacheKey(s.key)))
+	return err == nil && os.SameFile(entry, staged)
+}
+
+// release deletes the staged file unless it was committed, and takes it off the
+// cache's list. The caller does not hold cache.mu.
+func (s *StreamingPut) release() error {
+	err := s.file.Discard()
+	s.cache.mu.Lock()
+	defer s.cache.mu.Unlock()
+	delete(s.cache.staged, filepath.Base(s.file.Name()))
+	return err
 }
 
 func (s *StreamingPut) Abort() error {
@@ -329,10 +403,7 @@ func (s *StreamingPut) Abort() error {
 		return nil
 	}
 	s.finalized = true
-	if s.file != nil {
-		_ = s.file.Close()
-	}
-	return os.Remove(s.tempPath)
+	return s.release()
 }
 
 // RestoreResponse builds the response for a hit. Its shape is fixed: status
@@ -367,10 +438,6 @@ func (c *Cache) readEntry(key string) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if header.StatusCode != http.StatusOK || header.Headers.Get("Content-Encoding") != "" {
-		_ = file.Close()
-		return nil, errUnservable
-	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		_ = file.Close()
 		return nil, err
@@ -384,21 +451,30 @@ func (c *Cache) readEntry(key string) (*Entry, error) {
 }
 
 // openEntry opens the file stored under key and reads its header line,
-// returning where the body starts and how long it is.
+// returning where the body starts and how long it is. An entry whose header line
+// cannot be parsed, or whose body is not the length the line records, is
+// errNotWhole. An entry with no file is ErrMiss.
 func (c *Cache) openEntry(key string) (*os.File, entryHeader, int64, int64, error) {
 	var header entryHeader
 	file, err := os.Open(filepath.Join(c.dir, cacheKey(key)))
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, header, 0, 0, ErrMiss
 	}
-	headerLine, err := bufio.NewReader(file).ReadBytes('\n')
+	if err != nil {
+		return nil, header, 0, 0, err
+	}
+	headerLine, err := bufio.NewReader(io.LimitReader(file, maxHeaderLine)).ReadBytes('\n')
+	if errors.Is(err, io.EOF) {
+		_ = file.Close()
+		return nil, header, 0, 0, errNotWhole
+	}
 	if err != nil {
 		_ = file.Close()
 		return nil, header, 0, 0, err
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(headerLine))), &header); err != nil {
+	if err := json.Unmarshal(headerLine, &header); err != nil {
 		_ = file.Close()
-		return nil, header, 0, 0, err
+		return nil, header, 0, 0, errNotWhole
 	}
 	info, err := file.Stat()
 	if err != nil {
@@ -406,7 +482,12 @@ func (c *Cache) openEntry(key string) (*os.File, entryHeader, int64, int64, erro
 		return nil, header, 0, 0, err
 	}
 	offset := int64(len(headerLine))
-	return file, header, offset, info.Size() - offset, nil
+	size := info.Size() - offset
+	if header.BodySize == nil || *header.BodySize != size {
+		_ = file.Close()
+		return nil, header, 0, 0, errNotWhole
+	}
+	return file, header, offset, size, nil
 }
 
 // recordStore counts an entry just renamed into place, in place of the one it
@@ -453,7 +534,7 @@ func (c *Cache) FinishHandover() error {
 // disk the index cannot describe.
 //
 // Three kinds of file outlive a crash or a kill, and none of them is reachable
-// afterwards: a `.tmp-*` entry whose writer is gone, an entry whose sidecar was
+// afterwards: a staged file whose writer is gone, an entry whose sidecar was
 // never written, and a sidecar whose entry was never renamed into place. An
 // unreachable entry is worse than wasted space: the index is keyed by the
 // cache key that only the sidecar holds, so such an entry can never be found,
@@ -463,6 +544,13 @@ func (c *Cache) FinishHandover() error {
 // While another proxy writes the directory, each of those files may be one of
 // its stores in progress, so none is deleted until that proxy has exited. This
 // cache's own commits hold c.mu, so none is halfway through here.
+//
+// An entry that is not whole is deleted at once, even beside another proxy. It
+// was published under its final name, so no store is still writing it. Its
+// sidecar stays until this cache is the only writer, because a store of the same
+// key may have just written it. Entries written before the header recorded a
+// length are among those deleted: fetching them again costs less than hashing
+// all of them here.
 func (c *Cache) loadIndex(sole bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -479,8 +567,8 @@ func (c *Cache) loadIndex(sole bool) error {
 		}
 		name := entry.Name()
 		switch {
-		case strings.Contains(name, tempMarker):
-			if !strings.Contains(name, c.tempInfix) {
+		case fsdurable.IsStaged(name), strings.Contains(name, tempMarker):
+			if _, own := c.staged[name]; !own {
 				abandoned = append(abandoned, name)
 			}
 		case strings.HasSuffix(name, metaSuffix):
@@ -505,7 +593,7 @@ func (c *Cache) loadIndex(sole bool) error {
 		}
 		c.stats.CurrentSize += size - c.index.resize(key, size)
 		if _, ok := sidecars[name]; !ok && sole {
-			_ = os.WriteFile(filepath.Join(c.dir, name+metaSuffix), []byte(key), 0o600)
+			_ = fsdurable.WriteFile(filepath.Join(c.dir, name+metaSuffix), []byte(key), 0o600)
 		}
 		delete(sizes, name)
 		delete(sidecars, name)
@@ -514,11 +602,22 @@ func (c *Cache) loadIndex(sole bool) error {
 		// A sidecar that does not hold the key its name is the hash of is
 		// half written, and does not make the entry reachable.
 		meta, err := os.ReadFile(filepath.Join(c.dir, name+metaSuffix))
-		if err != nil || cacheKey(string(meta)) != name {
+		key := string(meta)
+		if err != nil || cacheKey(key) != name {
 			abandoned = append(abandoned, name)
 			continue
 		}
-		c.stats.CurrentSize += size - c.index.add(string(meta), size)
+		file, _, _, _, err := c.openEntry(key)
+		if errors.Is(err, errNotWhole) {
+			_ = os.Remove(filepath.Join(c.dir, name))
+			continue
+		}
+		if err != nil {
+			abandoned = append(abandoned, name)
+			continue
+		}
+		_ = file.Close()
+		c.stats.CurrentSize += size - c.index.add(key, size)
 		delete(sidecars, name)
 	}
 	for name := range sidecars {
