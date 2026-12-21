@@ -15,6 +15,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs/execstest"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 // testCaller is who a test's operations are made by, where the test does not
@@ -84,7 +85,10 @@ type listedCaller struct {
 func TestAnExecNamesTheCallerTheServerSigned(t *testing.T) {
 	signer := newCallerSigner(t)
 	cfg := testConfigWithRunner(t, signer.public, execstest.NewUnits(t))
+	// An exec's socket is under it, and a socket's path has a short limit.
+	cfg.RuntimeDir = shorttmp.Dir(t)
 	cfg.ExecAuditRecorder = nil
+	cfg.Store = openAgentStore(t)
 	router, err := NewRouter(cfg)
 	if err != nil {
 		t.Fatal(err)
