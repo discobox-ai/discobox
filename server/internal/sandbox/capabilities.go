@@ -26,10 +26,11 @@ type ProviderConfigField struct {
 	Required    bool   `json:"required,omitempty"`
 	Advanced    bool   `json:"advanced,omitempty"`
 	// Immutable fields cannot change while the provider instance has pools.
-	// It is for a field that decides what made a pool's host, so that a new
-	// value would leave the hosts the old one made with nothing to remove
-	// them: a vm pool's driver, whose machines only that driver can
-	// reach.
+	// Two kinds of field need it. One decides what made a pool's host, such
+	// as a disco-vm driver's fields: only the old value can reach that host
+	// to remove it. The other decides where a pool's disks are, such as
+	// libkrun's stateDir: under a new value the pool starts on empty disks,
+	// and deleting the pool leaves the old disks behind.
 	Immutable bool `json:"immutable,omitempty"`
 	// Default is the value the provider takes when the field is unset, shown
 	// for a person; the provider applies it, never the catalog.

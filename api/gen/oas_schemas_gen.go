@@ -26739,8 +26739,8 @@ type ProviderConfigField struct {
 	//  never the client.
 	Default     OptString `json:"default"`
 	Description OptString `json:"description"`
-	// The field cannot change while the provider instance has pools, because the pools' hosts were made
-	// by what it names.
+	// The field cannot change while the provider instance has pools, because it decides what made the
+	// pools' hosts or where the pools' disks are.
 	Immutable OptBool `json:"immutable"`
 	// Where the field is in the config object: a dotted path, so driver.addr is addr in the config's
 	// driver object.

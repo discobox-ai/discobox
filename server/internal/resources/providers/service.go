@@ -482,10 +482,10 @@ func (s *Service) updateConfig(ctx context.Context, tx *store.Store, provider *m
 }
 
 // refuseImmutableChange refuses a config that changes a field the provider
-// declares immutable while the instance has pools: their hosts were made by
-// what the field names, and nothing under the new value could remove them. It
-// is the update's counterpart of the delete refusal below, and like it allows
-// anything once the pools are gone.
+// declares immutable while the instance has pools. The field decides what made
+// the pools' hosts or where their disks are, and the provider could not find
+// those hosts or disks under a new value. Once the pools are gone, any change
+// is allowed, as a delete is (DeleteSandboxProviderInstance).
 func (s *Service) refuseImmutableChange(ctx context.Context, tx *store.Store, provider *model.SandboxProviderInstance, config json.RawMessage) error {
 	definition, ok := s.sandboxes.SandboxProviderManager().GetProviderDefinition(provider.Type)
 	if !ok {
@@ -516,7 +516,7 @@ func (s *Service) refuseImmutableChange(ctx context.Context, tx *store.Store, pr
 		return err
 	}
 	if len(pools) > 0 {
-		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("provider instance has pools, so %s cannot change: delete its pools first", strings.Join(changed, ", ")))
+		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("%s cannot change while the provider instance has pools; deleting a pool deletes its disks", strings.Join(changed, ", ")))
 	}
 	return nil
 }

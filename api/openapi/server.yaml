@@ -5113,7 +5113,7 @@ components:
                 description:
                     type: string
                 immutable:
-                    description: The field cannot change while the provider instance has pools, because the pools' hosts were made by what it names.
+                    description: The field cannot change while the provider instance has pools, because it decides what made the pools' hosts or where the pools' disks are.
                     type: boolean
                 key:
                     description: 'Where the field is in the config object: a dotted path, so driver.addr is addr in the config''s driver object.'
