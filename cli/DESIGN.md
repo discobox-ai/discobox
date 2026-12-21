@@ -1327,6 +1327,15 @@ what moved did not apply (ADR 26-12-08-241), is `APPLY FAILING` there and
 `Apply failing` on the card, and the pool's message in `admin pool ls` when
 no error or wait comes first.
 
+`admin box diagnose` prints a box's diagnostic snapshot, what its pool
+recorded when a power operation on it failed or stalled
+([ADR 26-12-12-243](../docs/adr/26-12-12-243-a-power-operation-that-fails-or-stalls-leaves-a-diagnostic-snapshot-kept-beside-its-box.md)
+§5): the latest, or the one `--id` names. `--list` lists them.
+`writeSandboxDiagnostic` escapes every name and value in one place
+(`diagnosticText`), since the journal and the log are the box's own text.
+`discobox events` prints `diagnostic=<id>` for a box that has one, and an
+operation's error ends with the same ID. The console shows only that error.
+
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
 `name` (`model.Sandbox.ListedName`): the name the discobox

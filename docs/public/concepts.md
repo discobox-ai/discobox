@@ -202,6 +202,11 @@ says `why=pool-restart`. `discobox admin pool get` shows the pool's last
 restart and how many boxes it stopped. `discobox wait` waits out the restart
 and says so if it stopped the box.
 
+When a start or a stop of a box fails, its pool records what it saw: the steps
+it went through, what the box's container or machine said, and the end of the
+box's journal. The error ends with `(diagnostic ID)`, and
+`discobox admin box diagnose` prints the record.
+
 Archiving hides a box and starts its retention period. While the box is
 retained, unarchiving recovers it. Purging destroys its data for good. Push
 useful work to a remote before you discard a box. Shared caches make boxes
