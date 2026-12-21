@@ -937,6 +937,12 @@ user waits on every single start.
   written, then cost one indexed read. A stamp means a row an older agent
   writes after it, on a rollback, is not reached; say so where the stamp is
   set, as `rewriteTimesUTC` does.
+- **Opening a migrated store takes no write lock.** Every exec's shim and rex
+  launcher opens the store before the exec can start. A shim that waits for the
+  lock exits after SQLite's 5 s `busy_timeout` without binding its socket
+  (#2672). Read a migration's stamp outside a transaction, because the write
+  pool's transactions take the lock when they begin.
+  `TestOpenMigratedStoreDoesNotWaitForTheWriteLock` covers every step of `Open`.
 
 ## Personalities
 

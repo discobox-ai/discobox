@@ -226,15 +226,22 @@ const deletedExecRecordsPurgedKey = "deleted_exec_records_purged"
 // exec takes its new identity the next time it is deleted and created.
 //
 // It runs once, recorded in agent_state, in one transaction with that marker
-// so an interrupted run is simply run again.
+// so an interrupted run is simply run again. The marker is read before the
+// transaction because beginning one takes the database's write lock, which an
+// exec's shim must not wait for when it opens the store. It is read again
+// inside, because another process may have purged in between.
 func (s *Store) purgeDeletedExecRecords(ctx context.Context) error {
+	purged := func(db *gorm.DB) (bool, error) {
+		var count int64
+		err := db.Model(&AgentState{}).Where("key = ?", deletedExecRecordsPurgedKey).Count(&count).Error
+		return count > 0, err
+	}
+	if done, err := purged(s.write.WithContext(ctx)); err != nil || done {
+		return err
+	}
 	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var done int64
-		if err := tx.Model(&AgentState{}).Where("key = ?", deletedExecRecordsPurgedKey).Count(&done).Error; err != nil {
+		if done, err := purged(tx); err != nil || done {
 			return err
-		}
-		if done > 0 {
-			return nil
 		}
 		livedAgain := tx.Model(&ExecEvent{}).Select("1").
 			Table("exec_events AS later").
