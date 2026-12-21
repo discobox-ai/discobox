@@ -682,6 +682,10 @@ func (sandboxAgentNoopAudit) DeleteExecRecord(context.Context, string) error {
 	return nil
 }
 
+func (sandboxAgentNoopAudit) DeleteExecEventsBefore(context.Context, time.Time) error {
+	return nil
+}
+
 // /exec-events does not contain /execs, so it needs its own scope entry; without
 // one it would be served to a token with no exec scope at all.
 func TestListExecEventsRequiresExecReadScope(t *testing.T) {

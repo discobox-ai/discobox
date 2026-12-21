@@ -1188,6 +1188,10 @@ user waits on every single start.
   write goes through the store's own methods.** A new writer of
   `exec_records` or `exec_states`, in this process or another, updates the
   copy too, or reads go stale.
+- **An exec something can run again under its ID is named in `keepExec`**
+  (`server`). The prune deletes every other exec 14 days after it ends. A new
+  layer that finds its exec by metadata and relaunches it, as services and
+  monitors do, adds its key there, or its exec disappears.
 - **Status polls share one computation.** `GetSandboxAgentStatus` runs
   through `sharedrun.Group` (`github.com/discobox-ai/x/pkg/sharedrun`): one
   computation at a time, shared by the polls that overlap it and canceled

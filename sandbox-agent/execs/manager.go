@@ -348,8 +348,12 @@ type AuditRecorder interface {
 	// behind is indistinguishable from an exec a reboot stranded, so it would
 	// be listed again as lost, and it would keep its identity for a later
 	// exec created under the same id: SaveExecRecord never overwrites. The
-	// exec's lifecycle events are history and stay.
+	// exec's lifecycle events are history and stay until they are old
+	// (DeleteExecEventsBefore).
 	DeleteExecRecord(context.Context, string) error
+	// DeleteExecEventsBefore removes every event recorded before a time,
+	// whichever exec it is of.
+	DeleteExecEventsBefore(context.Context, time.Time) error
 }
 
 // LogChunk is one compressed batch of an exec's stdin/stdout/stderr
@@ -373,6 +377,10 @@ type LogSink interface {
 	AppendExecLogChunk(ctx context.Context, execID string, bucketStart time.Time, codec string, data []byte, rawSize int) error
 	ListExecLogChunks(ctx context.Context, execID string) ([]LogChunk, error)
 	DeleteExecLog(ctx context.Context, execID string) error
+	// DeleteExecLogsBefore removes every chunk that started before a time,
+	// whichever exec it is of. An append prunes only its own exec's, so a
+	// settled exec's last chunks go here.
+	DeleteExecLogsBefore(ctx context.Context, before time.Time) error
 }
 
 type Manager struct {
@@ -1126,7 +1134,8 @@ func (m *Manager) Logs(ctx context.Context, id string) ([]LogEntry, error) {
 // Delete stops the exec's unit, removes its runtime and socket files, and
 // deletes its durable record and transcript. It is used for long-lived execs
 // (such as harness terminals) that outlive a single command and must be
-// explicitly torn down. Its lifecycle events are kept: they are history.
+// explicitly torn down. Its lifecycle events are kept: they are history, and go
+// when they are old (Prune).
 //
 // The durable record is the one removal that can fail and must be reported,
 // so it is removed before anything that would make the exec look gone: a
@@ -1153,17 +1162,11 @@ func (m *Manager) Delete(ctx context.Context, caller execcaller.Caller, id strin
 	}
 	_ = m.recordEvent(ctx, exec, caller, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit})
 	record := m.lockRecord(id)
-	if m.audit != nil {
-		if err := m.audit.DeleteExecRecord(ctx, id); err != nil {
-			record.Unlock()
-			return fmt.Errorf("delete exec %s record: %w", id, err)
-		}
-	}
-	record.deleted = true
-	_ = os.Remove(exec.RuntimePath)
-	_ = os.Remove(m.rexRunPath(id))
+	err := m.discard(ctx, record, exec)
 	record.Unlock()
-	_ = os.Remove(exec.SocketPath)
+	if err != nil {
+		return fmt.Errorf("delete exec %s record: %w", id, err)
+	}
 	if m.logs != nil {
 		_ = m.logs.DeleteExecLog(ctx, id)
 	}
@@ -2138,6 +2141,12 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	if ctx.Err() != nil {
 		return observed
 	}
+	if exec.Status.Ended() && exec.ExitedAt == nil {
+		// Nothing said when it ended, so it ended when this found it. A record
+		// needs an end for its age to be told (endedBefore).
+		exitedAt := time.Now().UTC()
+		exec.ExitedAt = &exitedAt
+	}
 	// An observation is a read-modify-write over a record other callers write
 	// too, and the question it answers — what became of the unit — costs a
 	// D-Bus round trip. So the write is a compare-and-swap: under the record
@@ -2341,7 +2350,7 @@ var noCaller execcaller.Caller
 // describeExecMaxCommand and describeExecMaxTitle bound what an event message
 // quotes. The whole argv is in the exec's record; the message only has to tell
 // execs apart. The title is whatever the program set, and every event row
-// keeps its copy for good.
+// keeps its copy.
 const (
 	describeExecMaxCommand = 80
 	describeExecMaxTitle   = 60

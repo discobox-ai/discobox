@@ -131,7 +131,7 @@ func (ExecEvent) TableName() string { return "exec_events" }
 type ExecLogChunk struct {
 	ID          string    `gorm:"primaryKey" json:"id"`
 	ExecID      string    `gorm:"index:idx_exec_log_chunks_exec_bucket,priority:1" json:"execId"`
-	BucketStart time.Time `gorm:"index:idx_exec_log_chunks_exec_bucket,priority:2" json:"bucketStart"`
+	BucketStart time.Time `gorm:"index:idx_exec_log_chunks_exec_bucket,priority:2;index" json:"bucketStart"`
 	Codec       string    `json:"codec"`
 	Data        []byte    `json:"-"`
 	RawSize     int       `json:"rawSize"`

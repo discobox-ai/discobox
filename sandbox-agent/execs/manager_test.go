@@ -446,6 +446,10 @@ func (a *recordingAudit) SaveExecRecord(_ context.Context, exec Exec) error {
 	a.records[exec.ID] = cloneExec(exec)
 	return nil
 }
+func (a *recordingAudit) DeleteExecEventsBefore(context.Context, time.Time) error {
+	return nil
+}
+
 func (a *recordingAudit) DeleteExecRecord(_ context.Context, id string) error {
 	if a.deleteErr != nil {
 		return a.deleteErr
