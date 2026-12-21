@@ -112,8 +112,18 @@ func (r *SandboxReconciler) reconcileLoaded(ctx context.Context, sandbox *model.
 	if err == nil {
 		return result, nil
 	}
-	if current, gerr := r.store.GetSandbox(ctx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
+	// Read whether or not the run was canceled since: a failure already
+	// recorded is settled, and no later run would report it.
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if current, gerr := r.store.GetSandbox(readCtx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
 		current.ErrorMessage != nil && current.Converged() {
+		// Another run of the same generation can have recorded it: a repair's
+		// request reconciles beside the engine. A run canceled before it could
+		// record its own error has none to report.
+		if ctx.Err() != nil && *current.ErrorMessage != err.Error() {
+			return reconcile.Result{}, nil
+		}
 		return reconcile.Result{Failure: err}, nil // failure recorded on the resource: converged until new intent
 	}
 	return reconcile.Result{}, err

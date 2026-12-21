@@ -1264,8 +1264,11 @@ before its first create ends is not counted either.
 failure that the reconciler records on the resource and does not retry is
 counted. A harness change that is rejected because the sandbox is still running
 is not counted, since the user has to stop the sandbox first. A run that is cut
-short because the server is stopping is not counted. `error.type` is one of
-these:
+short because the server is stopping is not counted. A repair, a purge, or a
+harness change runs inside its request. If the client disconnects and that ends
+the run early, the run is not counted. The engine then runs the reconcile again,
+and counts that run if it fails. A failure that was already recorded on the
+sandbox when the client disconnected is counted. `error.type` is one of these:
 
 - For any resource type: `claim_lost`, `panic`, `superseded`, `timeout`,
   `canceled`, and `other`. `claim_lost` means that this server lost its claim on

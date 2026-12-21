@@ -1199,14 +1199,19 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 // reconcileInline runs the sandbox's reconcile in this request, outside the
 // engine, for a caller that has recorded the intent and its mark already. A
 // failure is counted as the engine counts its own: one recorded on the
-// resource here is settled, so no engine run would meet it again.
+// resource here is settled, so no engine run would meet it again. A run that
+// returned an error once the request was over is not counted: the client left
+// or the server is stopping, and the mark is kept, so the engine runs it again
+// and counts what comes of that.
 func (s *Service) reconcileInline(ctx context.Context, projectID, sandboxID string) error {
 	result, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
 	failure := err
 	if failure == nil {
 		failure = result.Failure
 	}
-	s.engine.CountFailure(ctx, SandboxResourceType, failure)
+	if err == nil || ctx.Err() == nil {
+		s.engine.CountFailure(ctx, SandboxResourceType, failure)
+	}
 	return err
 }
 

@@ -267,7 +267,9 @@ stateDiagram-v2
   (`Engine.CountFailure`), once per failed run, by resource type and
   `error.type`. The engine names the general error types. A resource type adds
   its own names with `WithErrorType` when it registers. Code that runs a
-  reconciler outside the engine calls `CountFailure` itself. The metric is
+  reconciler outside the engine calls `CountFailure` itself. It does not count
+  a run that its own context cut short, as the engine does not count one cut
+  short by its stop. The metric is
   described in [server/DESIGN.md](../../DESIGN.md#server-metrics).
 - **`ErrSuperseded`** (`Superseded(msg)`) is a reconciler-side sentinel for a
   generation-guarded write lost to newer intent. The engine does not
