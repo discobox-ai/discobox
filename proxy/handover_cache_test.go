@@ -30,6 +30,17 @@ func TestCacheCountsTheDrainingProxysStoresOnceTheGateOpens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The draining proxy begins this store before the new one is created, and
+	// ends it once the new one serves. The new proxy's startup must keep the
+	// store's temporary file, or Commit fails.
+	key := "sha256:" + strings.Repeat("a", 64)
+	put, err := draining.BeginStreamingPut(key, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := put.Write([]byte("layer")); err != nil {
+		t.Fatal(err)
+	}
 	exited := make(chan struct{})
 	server, err := NewServer(context.Background(), Config{
 		ListenAddress: "127.0.0.1:0",
@@ -50,16 +61,6 @@ func TestCacheCountsTheDrainingProxysStoresOnceTheGateOpens(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = server.Close() })
 
-	// The draining proxy began this store before the new one served, and ends
-	// it after.
-	key := "sha256:" + strings.Repeat("a", 64)
-	put, err := draining.BeginStreamingPut(key, &http.Response{StatusCode: http.StatusOK, Header: http.Header{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := put.Write([]byte("layer")); err != nil {
-		t.Fatal(err)
-	}
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
