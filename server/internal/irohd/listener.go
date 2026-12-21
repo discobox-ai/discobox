@@ -25,6 +25,9 @@ import (
 type ListenerWatch struct {
 	interval time.Duration
 	probe    time.Duration
+	// readState reads the listener. Tests replace it to control what a sample
+	// sees.
+	readState func(context.Context) (endpoint.IrohListenerState, error)
 
 	mu    sync.Mutex
 	state endpoint.IrohListenerState
@@ -48,7 +51,11 @@ const (
 
 // NewListenerWatch creates a watch. Start runs it.
 func NewListenerWatch() *ListenerWatch {
-	return &ListenerWatch{interval: defaultListenerWatchInterval, probe: listenerProbeWait}
+	return &ListenerWatch{
+		interval:  defaultListenerWatchInterval,
+		probe:     listenerProbeWait,
+		readState: endpoint.LocalIrohListenerState,
+	}
 }
 
 // Start polls until ctx ends. It reports the first reading immediately so a
@@ -79,7 +86,7 @@ func (w *ListenerWatch) State() (endpoint.IrohListenerState, time.Time, bool) {
 
 func (w *ListenerWatch) sample(ctx context.Context, first bool) {
 	probeCtx, cancel := context.WithTimeout(ctx, w.probe)
-	state, err := endpoint.LocalIrohListenerState(probeCtx)
+	state, err := w.readState(probeCtx)
 	cancel()
 
 	w.mu.Lock()
@@ -89,10 +96,12 @@ func (w *ListenerWatch) sample(ctx context.Context, first bool) {
 	w.lastErr = err
 	w.read = true
 	changed := !wasRead || was.Online != state.Online
+	// Read before since moves to this transition: how long the listener was
+	// off its relay counts from when it lost it.
+	lostAt := w.since
 	if changed {
 		w.since = time.Now()
 	}
-	since := w.since
 	w.mu.Unlock()
 
 	if err != nil {
@@ -107,7 +116,7 @@ func (w *ListenerWatch) sample(ctx context.Context, first bool) {
 		log.Printf("iroh: reachable through relay %s", state.HomeRelay)
 	case state.Online:
 		log.Printf("iroh: back on a relay (%s) after %s without one",
-			state.HomeRelay, time.Since(since).Round(time.Second))
+			state.HomeRelay, time.Since(lostAt).Round(time.Second))
 	case first:
 		log.Printf("iroh: no relay; this server is reachable only from networks that can route to it directly (%s)",
 			describeSockets(state))
