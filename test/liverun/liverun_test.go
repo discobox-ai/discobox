@@ -44,7 +44,9 @@ case "$1 ${2:-} ${3:-}" in
 	else
 		cat "$STUB/provision" 2>/dev/null || echo '{"id":"sbx_T1","runtime":{"agentStatus":{"provision":{"state":"ready"}}}}'
 	fi ;;
-"admin pool logs") echo "control-plane channel open" ;;
+"admin pool logs")
+	# $STUB/pool-journal, when there, is the pool's journal.
+	cat "$STUB/pool-journal" 2>/dev/null || echo "control-plane channel open" ;;
 "admin provider create")
 	for a in "$@"; do case $a in @*) cp "${a#@}" "$STUB/provider.json"; jq -r ".driver.region" "$STUB/provider.json" >"$STUB/provider-region" ;; esac; done
 	echo '{"id":"prov_T1"}' ;;
@@ -348,6 +350,26 @@ func TestLiveRunPassesAndLeavesNothing(t *testing.T) {
 			t.Fatalf("%q is not called in order %v:\n%s", want, order, strings.Join(r.calls, "\n"))
 		}
 		last += i + 1
+	}
+}
+
+// CI runs the script in nix develop, which exports the derivation's $out. A
+// script variable of that name is then in every command's environment, where
+// Linux takes no string over 128 KiB: a long pool journal read into it must
+// not stop the cleanup.
+func TestLiveRunCleansUpAfterALongJournalInANixShell(t *testing.T) {
+	t.Setenv("out", "/nix/store/live-run-test-shell")
+	r := liveRun(t, func(stub string) {
+		journal := strings.Repeat("control-plane channel open\n", 8000)
+		write(t, filepath.Join(stub, "pool-journal"), journal, 0o644)
+	})
+	if strings.Contains(r.out, "Argument list too long") {
+		t.Errorf("a command was refused for the size of its environment:\n%s", r.out)
+	}
+	for _, step := range []string{"channel", "cleanup-discobox", "cleanup-pool", "cleanup-provider", "left-pool-scope", "left-provider-scope"} {
+		if !strings.Contains(r.report, "| PASS | "+step+" |") {
+			t.Errorf("report has no passing %s row", step)
+		}
 	}
 }
 
