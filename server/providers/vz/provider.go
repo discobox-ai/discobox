@@ -367,7 +367,7 @@ func Definition() sandbox.ProviderDefinition {
 			{Key: "memoryMiB", Label: "VM Memory (MiB)", Type: "number", Placeholder: strconv.Itoa(defaultMemoryMiB()), Description: "Defaults to half of host memory. A pool's own memoryBytes overrides it for that pool."},
 			{Key: "dataDiskGiB", Label: "Data Disk (GiB)", Type: "number", Placeholder: strconv.FormatInt(defaultDataDiskGiB, 10)},
 			{Key: "cacheDiskGiB", Label: "Cache Disk (GiB)", Type: "number", Placeholder: strconv.FormatInt(defaultCacheDiskGiB, 10)},
-			{Key: "stateDir", Label: "Pool Disk Directory", Type: "string", Placeholder: effectiveStateDir(""), Advanced: true},
+			{Key: "stateDir", Label: "Pool Disk Directory", Type: "string", Placeholder: effectiveStateDir(""), Advanced: true, Immutable: true},
 			{Key: "guestImageCacheDir", Label: "Guest Image Cache", Type: "string", Placeholder: effectiveGuestCacheDir(""), Advanced: true},
 		}, poolruntime.PoolPolicyConfigFields()...),
 	}

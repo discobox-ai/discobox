@@ -113,3 +113,17 @@ func TestEngineConfigKeepsTheControlPlaneOffTCP(t *testing.T) {
 		t.Fatalf("control plane URL = %q, want a unix socket so no host TCP port is opened", cfg.ControlPlaneURL)
 	}
 }
+
+// The directory decides where each pool's disks are. If it could change while
+// the provider has pools, they would start on empty disks.
+func TestStorageDirIsFixedWhileTheProviderHasPools(t *testing.T) {
+	for _, field := range Definition().ConfigFields {
+		if field.Key == "storageDir" {
+			if !field.Immutable {
+				t.Fatal("storageDir is not Immutable, so an update could separate pools from their disks")
+			}
+			return
+		}
+	}
+	t.Fatal("the definition has no storageDir field")
+}

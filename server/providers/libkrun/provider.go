@@ -352,7 +352,7 @@ func Definition() sandbox.ProviderDefinition {
 			{Key: "memoryMiB", Label: "VM Memory (MiB)", Type: "number", Placeholder: strconv.Itoa(defaultMemoryMiB()), Description: "Defaults to half of host memory. A pool's own memoryBytes overrides it for that pool."},
 			{Key: "dataDiskGiB", Label: "Data Disk (GiB)", Type: "number", Placeholder: strconv.FormatInt(defaultDataDiskGiB, 10)},
 			{Key: "cacheDiskGiB", Label: "Cache Disk (GiB)", Type: "number", Placeholder: strconv.FormatInt(defaultCacheDiskGiB, 10)},
-			{Key: "stateDir", Label: "Pool Disk Directory", Type: "string", Placeholder: defaultStateDir(), Advanced: true},
+			{Key: "stateDir", Label: "Pool Disk Directory", Type: "string", Placeholder: defaultStateDir(), Advanced: true, Immutable: true},
 			{Key: "runtimeDir", Label: "VM Runtime Directory", Type: "string", Placeholder: defaultRuntimeDir(), Advanced: true},
 			{Key: "imageCacheDir", Label: "Image Cache", Type: "string", Placeholder: defaultImageRoot(), Advanced: true},
 			{Key: "controlPlaneSocket", Label: "Control Plane Unix Socket", Type: "string", Placeholder: endpoint.DefaultEndpoint(), Advanced: true},

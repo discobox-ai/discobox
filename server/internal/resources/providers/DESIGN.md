@@ -90,10 +90,15 @@ flowchart LR
   the pools. Delete the pools first.
 - For the same reason, update refuses (409, naming the fields) a config that
   changes a field the provider's definition marks `Immutable` while pools are
-  bound. Such a field decides what made a pool's host, as a VM driver
-  does, so a new value would leave hosts nothing can remove. Fields compare by
-  compacted JSON value at the field's path, and an absent field differs from
-  a present one.
+  bound. A field is marked for one of two reasons. A disco-vm driver's fields
+  decide what made a pool's host, so after a change nothing could remove the
+  old host. `stateDir` on `libkrun` and `vz`, and `storageDir` on `wslc`,
+  decide where a pool's disks are, so after a change the pool would start on
+  empty disks. The server has no way to move a pool's disks to another
+  directory, and deleting the pool deletes them, so the refusal says what a
+  delete costs instead of advising one. Fields compare by compacted JSON value at the field's path, and
+  an absent field differs from a present one. Writing out the default
+  directory where the field was absent is therefore refused too.
 - A write (create or update) that sets or changes a field the definition
   marks `Privileged` — an endpoint the provider's secrets are sent to — is
   refused (400) unless it carries every secret field in the same body, and

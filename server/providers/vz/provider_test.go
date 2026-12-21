@@ -390,3 +390,17 @@ func repoRoot(t *testing.T) string {
 		dir = parent
 	}
 }
+
+// The directory decides where each pool's disks are. If it could change while
+// the provider has pools, they would start on empty disks.
+func TestStateDirIsFixedWhileTheProviderHasPools(t *testing.T) {
+	for _, field := range Definition().ConfigFields {
+		if field.Key == "stateDir" {
+			if !field.Immutable {
+				t.Fatal("stateDir is not Immutable, so an update could separate pools from their disks")
+			}
+			return
+		}
+	}
+	t.Fatal("the definition has no stateDir field")
+}

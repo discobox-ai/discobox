@@ -215,6 +215,8 @@ has its own image and its own clock.
 `stateDir` defaults under `XDG_DATA_HOME` and `runtimeDir` under
 `XDG_RUNTIME_DIR`; each keeps using a pre-rename `local-vm` directory when one
 exists, so disks created under the old provider name are still found.
+`stateDir` is `Immutable`: the server refuses to change it while the provider
+has pools, because their disks would stay in the old directory.
 
 The image cache follows neither that fallback nor a configured `stateDir`: it is
 always under the default directory, because `task build:vm-guest` has to write

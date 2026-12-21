@@ -218,7 +218,7 @@ func Definition() sandbox.ProviderDefinition {
 			{Key: "cpuCount", Label: "VM vCPUs", Type: "number", Placeholder: strconv.Itoa(vmsize.Host().VCPUs), Description: "Defaults to every host CPU. A pool's own cpuVcpus overrides it for that pool."},
 			{Key: "memoryMiB", Label: "VM Memory (MiB)", Type: "number", Placeholder: strconv.Itoa(vmsize.Host().MemoryMiB), Description: "Defaults to half of host memory. A pool's own memoryBytes overrides it for that pool."},
 			{Key: "maxStorageMiB", Label: "Max /var/lib/docker (MiB)", Type: "number", Placeholder: strconv.FormatInt(defaultMaxStgMiB, 10)},
-			{Key: "storageDir", Label: "VM Storage Directory", Type: "string", Placeholder: effectiveStorageDir(""), Description: "Root directory holding each pool's persistent /var/lib/docker VHD.", Advanced: true},
+			{Key: "storageDir", Label: "VM Storage Directory", Type: "string", Placeholder: effectiveStorageDir(""), Description: "Root directory holding each pool's persistent /var/lib/docker VHD.", Advanced: true, Immutable: true},
 			{Key: "agentPort", Label: "Harness Port", Type: "number", Placeholder: strconv.Itoa(defaultAgentPort), Advanced: true},
 		}, poolruntime.PoolPolicyConfigFields()...),
 	}
