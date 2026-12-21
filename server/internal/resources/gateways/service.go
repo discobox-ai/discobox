@@ -140,39 +140,13 @@ func (s *Service) DeleteProjectGateway(ctx context.Context, projectID, name stri
 // default entry when the default project is one the file also names by ID:
 // the entry under its ID applies (§2).
 func (s *Service) ApplyConfiguredGatewaysTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error {
-	targets := map[string][]gateway.Route{}
-	for projectID, routes := range s.configured.ByProject {
-		if _, err := txStore.GetProject(ctx, projectID); errors.Is(err, store.ErrNotFound) {
-			slog.WarnContext(ctx, "the server configuration file names a project that does not exist; its gateways are skipped", "project", projectID)
-			continue
-		} else if err != nil {
-			return fmt.Errorf("projects.%s: %w", projectID, err)
-		}
-		targets[projectID] = routes
-	}
-	if len(s.configured.Default) > 0 {
-		project, err := txStore.GetDefaultProjectForUser(ctx, s.defaultUserID)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			slog.WarnContext(ctx, "the server configuration file names the default project, and there is none; its gateways are skipped")
-		case err != nil:
-			return fmt.Errorf("projects.default: %w", err)
-		default:
-			if _, byID := targets[project.ID]; byID {
-				slog.WarnContext(ctx, "the server configuration file names the default project by its ID too; the entry under its ID applies", "project", project.ID)
-			} else {
-				targets[project.ID] = s.configured.Default
-			}
-		}
-	}
 	kept, err := txStore.ListProjectsToConverge(ctx)
 	if err != nil {
 		return err
 	}
-	for _, projectID := range kept {
-		if _, ok := targets[projectID]; !ok {
-			targets[projectID] = nil
-		}
+	targets, err := store.ResolveConfiguredProjects(ctx, txStore, "gateways", s.defaultUserID, s.configured.ByProject, s.configured.Default, kept)
+	if err != nil {
+		return err
 	}
 	projectIDs := make([]string, 0, len(targets))
 	for projectID := range targets {

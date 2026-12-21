@@ -262,7 +262,7 @@ type Config struct {
 	// Projects is what the server keeps on its projects, by handle: default
 	// or a project ID (ADR 26-10-17-271). No environment variable can spell
 	// it, so the file alone sets it.
-	Projects map[string]ProjectSettings `yaml:"projects" doc:"What the server keeps on its projects, keyed by default (the default user's default project) or a project ID. A project that does not exist is skipped with a warning. When default is a project also named by its ID, the entry under its ID applies." example:"{default: {gateways: {anthropic: {match: 'https://api.anthropic.com/v1', target: 'https://gateway.example.com/anthropic/v1', requestHeaders: {set: [{name: cf-aig-authorization, valueFrom: {env: DISCOBOX_GATEWAY_CF_TOKEN}}]}}}}}"`
+	Projects map[string]ProjectSettings `yaml:"projects" doc:"What the server keeps on its projects, keyed by default (the default user's default project) or a project ID. A project that does not exist is skipped with a warning. When default is a project also named by its ID, the entry under its ID applies." example:"{default: {gateways: {anthropic: {match: 'https://api.anthropic.com/v1', target: 'https://gateway.example.com/anthropic/v1', requestHeaders: {set: [{name: cf-aig-authorization, valueFrom: {env: DISCOBOX_GATEWAY_CF_TOKEN}}]}}}, providers: {boxd: {type: boxd, config: {driver: {region: fra}}, secrets: {driver.apiKey: {valueFrom: {file: /run/secrets/boxd-api-key}}}}}}}"`
 }
 
 // IrohSettings configures the iroh transport's reach.
@@ -644,6 +644,9 @@ func (c *Config) validate(configured func(string) bool) error {
 		return err
 	}
 	if _, _, err := c.GatewayRoutes(); err != nil {
+		return err
+	}
+	if err := c.checkProviders(); err != nil {
 		return err
 	}
 	return c.Encryption.validate()

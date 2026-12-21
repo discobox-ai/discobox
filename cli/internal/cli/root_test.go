@@ -64,6 +64,39 @@ func TestWriteProviderTableIncludesConfigAndSetSecretFields(t *testing.T) {
 	}
 }
 
+// A provider says what changes it, and the server configuration file's
+// conflict when it has one; an older server's, which says nothing, is the
+// API's.
+func TestWriteProviderSaysWhatManagesIt(t *testing.T) {
+	app := &App{output: "table"}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+
+	provider := &apimodel.SandboxProviderInstance{ID: "provider-1", Name: "boxd", Type: "boxd"}
+	provider.ManagedBy.SetTo(apiclientgen.SandboxProviderInstanceManagedByConfig)
+	provider.ConfigConflict.SetTo("the provider has pools, so driver.region cannot change")
+	if err := app.writeProvider(cmd, provider); err != nil {
+		t.Fatalf("writeProvider: %v", err)
+	}
+	for _, want := range []*regexp.Regexp{
+		regexp.MustCompile(`(?m)^MANAGED BY +config$`),
+		regexp.MustCompile(`(?m)^CONFIG CONFLICT +the provider has pools, so driver.region cannot change$`),
+	} {
+		if !want.MatchString(out.String()) {
+			t.Fatalf("provider output = %q, want %s", out.String(), want)
+		}
+	}
+
+	out.Reset()
+	if err := app.writeProviders(cmd, []apimodel.SandboxProviderInstance{{ID: "provider-2", Name: "old", Type: "docker"}}); err != nil {
+		t.Fatalf("writeProviders: %v", err)
+	}
+	if !regexp.MustCompile(`(?m)^ID +NAME +TYPE +DISABLED +MANAGED BY +UPDATED$`).MatchString(out.String()) || !regexp.MustCompile(`(?m)^provider-2 +old +docker +false +api `).MatchString(out.String()) {
+		t.Fatalf("providers output = %q, want a MANAGED BY column reading api", out.String())
+	}
+}
+
 func TestWritePoolTableIncludesRuntimeState(t *testing.T) {
 	app := &App{output: "table"}
 	cmd := &cobra.Command{}

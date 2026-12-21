@@ -29,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
+	resourceproviders "github.com/discobox-ai/discobox/server/internal/resources/providers"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -279,6 +280,12 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The providers' secrets are read here, once: a variable unset or a file
+	// that cannot be read stops the server (ADR 26-12-21-261 §2).
+	defaultProviders, projectProviders, err := cfg.ConfiguredProviders(os.LookupEnv, os.ReadFile)
+	if err != nil {
+		return fmt.Errorf("server configuration file: %w", err)
+	}
 
 	startup.setPhase("starting services")
 	var imageCache *imagecache.Layout
@@ -310,6 +317,7 @@ func Run(ctx context.Context) error {
 		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 		DefaultPoolProfiling:                cfg.DefaultPoolProfiling,
 		ConfiguredGateways:                  gateways.Configured{Default: defaultGateways, ByProject: projectGateways},
+		ConfiguredProviders:                 resourceproviders.Configured{Default: defaultProviders, ByProject: projectProviders},
 		PoolOutbound:                        cfg.PoolOutbound,
 		ProviderEndpoints:                   sandbox.EndpointPolicy{Allowed: cfg.ProviderEndpoints, Proxy: sandbox.EnvironmentProxy()},
 		ServerDefaults: dockerworker.ServerDefaults{

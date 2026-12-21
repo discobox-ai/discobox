@@ -38,6 +38,11 @@ func (s stubProviders) CopyDefaultProviderInstance(ctx context.Context, source m
 	return provider, s.st.CreateSandboxProviderInstance(ctx, provider)
 }
 
+// ApplyConfiguredProvidersTx has no file to apply here.
+func (s stubProviders) ApplyConfiguredProvidersTx(context.Context, *store.Store, *gorm.DB) error {
+	return nil
+}
+
 func (s stubProviders) CreateSandboxProviderInstance(ctx context.Context, projectID string, input services.CreateSandboxProviderInstanceBody) (*model.SandboxProviderInstance, error) {
 	provider := &model.SandboxProviderInstance{
 		ProjectID: projectID,

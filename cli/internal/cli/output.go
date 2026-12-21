@@ -565,6 +565,11 @@ func (a *App) writeProvider(cmd *cobra.Command, provider *apimodel.SandboxProvid
 	if provider.DefaultForNewProjects.Or(false) {
 		fmt.Fprintf(tw, "DEFAULT FOR NEW PROJECTS\ttrue\n")
 	}
+	fmt.Fprintf(tw, "MANAGED BY\t%s\n", providerManagedBy(provider))
+	// The server's own words, and one cell, as a check's message is.
+	if conflict, ok := provider.ConfigConflict.Get(); ok && conflict != "" {
+		fmt.Fprintf(tw, "CONFIG CONFLICT\t%s\n", terminalSafe(conflict))
+	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(provider.UpdatedAt))
 	fmt.Fprintf(tw, "CONFIG\t%s\n", formatRawJSON(provider.GetConfig()))
 	// A secret field's value is never returned (ADR 26-10-31-694 §2): what
@@ -611,17 +616,28 @@ func (a *App) writeProviders(cmd *cobra.Command, providers []apimodel.SandboxPro
 		return writeJSON(cmd.OutOrStdout(), map[string]any{"providers": providers})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tDISABLED\tUPDATED")
+	fmt.Fprintln(tw, "ID\tNAME\tTYPE\tDISABLED\tMANAGED BY\tUPDATED")
 	for _, provider := range providers {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%t\t%s\t%s\n",
 			provider.ID,
 			provider.Name,
 			provider.Type,
 			provider.Disabled,
+			providerManagedBy(&provider),
 			formatTime(provider.UpdatedAt),
 		)
 	}
 	return tw.Flush()
+}
+
+// providerManagedBy is what changes a provider: the API, or the server
+// configuration file. A server from before the file could name providers
+// says nothing, and its providers are all the API's.
+func providerManagedBy(provider *apimodel.SandboxProviderInstance) string {
+	if managedBy, ok := provider.ManagedBy.Get(); ok {
+		return string(managedBy)
+	}
+	return "api"
 }
 
 func (a *App) writeProjects(cmd *cobra.Command, projects []apimodel.Project) error {

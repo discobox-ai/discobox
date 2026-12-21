@@ -27994,6 +27994,39 @@ func (s *OptSandboxProviderInstance) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SandboxProviderInstanceManagedBy as json.
+func (o OptSandboxProviderInstanceManagedBy) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes SandboxProviderInstanceManagedBy from json.
+func (o *OptSandboxProviderInstanceManagedBy) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSandboxProviderInstanceManagedBy to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSandboxProviderInstanceManagedBy) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSandboxProviderInstanceManagedBy) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SandboxProvisionProgress as json.
 func (o OptSandboxProvisionProgress) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -57756,6 +57789,18 @@ func (s *SandboxProviderInstance) encodeFields(e *jx.Encoder) {
 		e.Str(s.ID)
 	}
 	{
+		if s.ManagedBy.Set {
+			e.FieldStart("managedBy")
+			s.ManagedBy.Encode(e)
+		}
+	}
+	{
+		if s.ConfigConflict.Set {
+			e.FieldStart("configConflict")
+			s.ConfigConflict.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("name")
 		e.Str(s.Name)
 	}
@@ -57785,7 +57830,7 @@ func (s *SandboxProviderInstance) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxProviderInstance = [13]string{
+var jsonFieldsNameOfSandboxProviderInstance = [15]string{
 	0:  "defaultForNewProjects",
 	1:  "warnings",
 	2:  "$schema",
@@ -57793,12 +57838,14 @@ var jsonFieldsNameOfSandboxProviderInstance = [13]string{
 	4:  "createdAt",
 	5:  "disabled",
 	6:  "id",
-	7:  "name",
-	8:  "projectId",
-	9:  "pools",
-	10: "secretFields",
-	11: "type",
-	12: "updatedAt",
+	7:  "managedBy",
+	8:  "configConflict",
+	9:  "name",
+	10: "projectId",
+	11: "pools",
+	12: "secretFields",
+	13: "type",
+	14: "updatedAt",
 }
 
 // Decode decodes SandboxProviderInstance from json.
@@ -57896,8 +57943,28 @@ func (s *SandboxProviderInstance) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"id\"")
 			}
+		case "managedBy":
+			if err := func() error {
+				s.ManagedBy.Reset()
+				if err := s.ManagedBy.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"managedBy\"")
+			}
+		case "configConflict":
+			if err := func() error {
+				s.ConfigConflict.Reset()
+				if err := s.ConfigConflict.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"configConflict\"")
+			}
 		case "name":
-			requiredBitSet[0] |= 1 << 7
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -57909,7 +57976,7 @@ func (s *SandboxProviderInstance) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"name\"")
 			}
 		case "projectId":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				v, err := d.Str()
 				s.ProjectId = string(v)
@@ -57941,7 +58008,7 @@ func (s *SandboxProviderInstance) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"secretFields\"")
 			}
 		case "type":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 5
 			if err := func() error {
 				v, err := d.Str()
 				s.Type = string(v)
@@ -57953,7 +58020,7 @@ func (s *SandboxProviderInstance) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"type\"")
 			}
 		case "updatedAt":
-			requiredBitSet[1] |= 1 << 4
+			requiredBitSet[1] |= 1 << 6
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -57974,8 +58041,8 @@ func (s *SandboxProviderInstance) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b11110000,
-		0b00011001,
+		0b01110000,
+		0b01100110,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -58017,6 +58084,46 @@ func (s *SandboxProviderInstance) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SandboxProviderInstance) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes SandboxProviderInstanceManagedBy as json.
+func (s SandboxProviderInstanceManagedBy) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes SandboxProviderInstanceManagedBy from json.
+func (s *SandboxProviderInstanceManagedBy) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxProviderInstanceManagedBy to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch SandboxProviderInstanceManagedBy(v) {
+	case SandboxProviderInstanceManagedByAPI:
+		*s = SandboxProviderInstanceManagedByAPI
+	case SandboxProviderInstanceManagedByConfig:
+		*s = SandboxProviderInstanceManagedByConfig
+	default:
+		*s = SandboxProviderInstanceManagedBy(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SandboxProviderInstanceManagedBy) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxProviderInstanceManagedBy) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

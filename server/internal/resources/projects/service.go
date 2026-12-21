@@ -35,6 +35,12 @@ type ProviderInstances interface {
 	// CopyDefaultProviderInstance gives a project a copy of an instance the
 	// operator marked default.
 	CopyDefaultProviderInstance(ctx context.Context, source model.SandboxProviderInstance, projectID string) (*model.SandboxProviderInstance, error)
+	// ApplyConfiguredProvidersTx keeps the server configuration file's
+	// providers on the project its default entry names, which moves with the
+	// default project, in the transaction that moves it, and refuses the
+	// move when they conflict with what the new default holds (ADR
+	// 26-12-21-261 §7).
+	ApplyConfiguredProvidersTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB) error
 }
 
 type Pools interface {
@@ -303,7 +309,10 @@ func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*mod
 		if project, err = txStore.SetDefaultProjectForUser(ctx, userID, projectID); err != nil {
 			return apperrors.NotFound(err, "project not found")
 		}
-		return s.gateways.ApplyConfiguredGatewaysTx(ctx, txStore, txDB)
+		if err := s.gateways.ApplyConfiguredGatewaysTx(ctx, txStore, txDB); err != nil {
+			return err
+		}
+		return s.providers.ApplyConfiguredProvidersTx(ctx, txStore, txDB)
 	})
 	if err != nil {
 		return nil, err

@@ -18968,6 +18968,52 @@ func (o OptSandboxProviderInstance) Or(d SandboxProviderInstance) SandboxProvide
 	return d
 }
 
+// NewOptSandboxProviderInstanceManagedBy returns new OptSandboxProviderInstanceManagedBy with value set to v.
+func NewOptSandboxProviderInstanceManagedBy(v SandboxProviderInstanceManagedBy) OptSandboxProviderInstanceManagedBy {
+	return OptSandboxProviderInstanceManagedBy{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxProviderInstanceManagedBy is optional SandboxProviderInstanceManagedBy.
+type OptSandboxProviderInstanceManagedBy struct {
+	Value SandboxProviderInstanceManagedBy
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxProviderInstanceManagedBy was set.
+func (o OptSandboxProviderInstanceManagedBy) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxProviderInstanceManagedBy) Reset() {
+	var v SandboxProviderInstanceManagedBy
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxProviderInstanceManagedBy) SetTo(v SandboxProviderInstanceManagedBy) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxProviderInstanceManagedBy) Get() (v SandboxProviderInstanceManagedBy, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxProviderInstanceManagedBy) Or(d SandboxProviderInstanceManagedBy) SandboxProviderInstanceManagedBy {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxProvisionProgress returns new OptSandboxProvisionProgress with value set to v.
 func NewOptSandboxProvisionProgress(v SandboxProvisionProgress) OptSandboxProvisionProgress {
 	return OptSandboxProvisionProgress{
@@ -34797,6 +34843,13 @@ type SandboxProviderInstance struct {
 	Disabled bool `json:"disabled"`
 	// Stable provider instance ID.
 	ID string `json:"id"`
+	// What changes the provider: api, written through these routes, or config, kept by the server
+	// configuration file, which refuses an update or delete of it and a create or rename of another
+	// provider of the project to its name.
+	ManagedBy OptSandboxProviderInstanceManagedBy `json:"managedBy"`
+	// Why the server configuration file's entry for this provider was not applied when the server last
+	// started. The provider is as it was before.
+	ConfigConflict OptString `json:"configConflict"`
 	// Provider display name.
 	Name string `json:"name"`
 	// Project ID.
@@ -34844,6 +34897,16 @@ func (s *SandboxProviderInstance) GetDisabled() bool {
 // GetID returns the value of ID.
 func (s *SandboxProviderInstance) GetID() string {
 	return s.ID
+}
+
+// GetManagedBy returns the value of ManagedBy.
+func (s *SandboxProviderInstance) GetManagedBy() OptSandboxProviderInstanceManagedBy {
+	return s.ManagedBy
+}
+
+// GetConfigConflict returns the value of ConfigConflict.
+func (s *SandboxProviderInstance) GetConfigConflict() OptString {
+	return s.ConfigConflict
 }
 
 // GetName returns the value of Name.
@@ -34911,6 +34974,16 @@ func (s *SandboxProviderInstance) SetID(val string) {
 	s.ID = val
 }
 
+// SetManagedBy sets the value of ManagedBy.
+func (s *SandboxProviderInstance) SetManagedBy(val OptSandboxProviderInstanceManagedBy) {
+	s.ManagedBy = val
+}
+
+// SetConfigConflict sets the value of ConfigConflict.
+func (s *SandboxProviderInstance) SetConfigConflict(val OptString) {
+	s.ConfigConflict = val
+}
+
 // SetName sets the value of Name.
 func (s *SandboxProviderInstance) SetName(val string) {
 	s.Name = val
@@ -34944,6 +35017,50 @@ func (s *SandboxProviderInstance) SetUpdatedAt(val time.Time) {
 func (*SandboxProviderInstance) createSandboxProviderInstanceRes() {}
 func (*SandboxProviderInstance) getSandboxProviderInstanceRes()    {}
 func (*SandboxProviderInstance) updateSandboxProviderInstanceRes() {}
+
+// What changes the provider: api, written through these routes, or config, kept by the server
+// configuration file, which refuses an update or delete of it and a create or rename of another
+// provider of the project to its name.
+type SandboxProviderInstanceManagedBy string
+
+const (
+	SandboxProviderInstanceManagedByAPI    SandboxProviderInstanceManagedBy = "api"
+	SandboxProviderInstanceManagedByConfig SandboxProviderInstanceManagedBy = "config"
+)
+
+// AllValues returns all SandboxProviderInstanceManagedBy values.
+func (SandboxProviderInstanceManagedBy) AllValues() []SandboxProviderInstanceManagedBy {
+	return []SandboxProviderInstanceManagedBy{
+		SandboxProviderInstanceManagedByAPI,
+		SandboxProviderInstanceManagedByConfig,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxProviderInstanceManagedBy) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxProviderInstanceManagedByAPI:
+		return []byte(s), nil
+	case SandboxProviderInstanceManagedByConfig:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxProviderInstanceManagedBy) UnmarshalText(data []byte) error {
+	switch SandboxProviderInstanceManagedBy(data) {
+	case SandboxProviderInstanceManagedByAPI:
+		*s = SandboxProviderInstanceManagedByAPI
+		return nil
+	case SandboxProviderInstanceManagedByConfig:
+		*s = SandboxProviderInstanceManagedByConfig
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // What a provisioning sandbox is being made to do right now, named for a client that
 // is waiting to attach and wants to know what it is waiting for. It is an

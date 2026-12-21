@@ -606,12 +606,18 @@ things — `archiveRetention: 0s` is a window that purges on sight, and no key a
 all means the package default stands.
 
 `projects` is the one setting that is resource state rather than process
-configuration (ADR 26-10-17-271): gateways the server keeps on a project, keyed
-by `default` or a project ID. No environment variable spells it.
-`Config.GatewayRoutes` validates them with `proxy/gateway` at load, so a
+configuration: the gateways (ADR 26-10-17-271) and the providers (ADR
+26-12-21-261) the server keeps on a project, keyed by `default` or a project
+ID. No environment variable sets it.
+`Config.GatewayRoutes` validates the gateways with `proxy/gateway` at load, so a
 gateway the API would refuse stops the server, and hands the `default` entry
-over apart from the ones named by ID. Applying them is the gateways service's
-(see [resources](internal/resources/DESIGN.md)).
+over apart from the ones named by ID. At load, the config package checks only
+the shape of a provider entry. `Config.ConfiguredProviders` reads each
+provider secret from its file or its `DISCOBOX_PROVIDER_SECRET_*` variable
+once, in `server.Run`, and a secret that cannot be read stops the server. The
+config package never decodes a secret's value into an error message. The
+gateways service and the providers service apply these entries (see
+[resources](internal/resources/DESIGN.md)).
 
 Four OpenTelemetry variables are read by hand rather than bound:
 `OTEL_METRICS_EXPORTER`, `OTEL_TRACES_EXPORTER` and `OTEL_LOGS_EXPORTER` name

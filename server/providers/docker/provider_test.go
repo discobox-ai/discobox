@@ -1,6 +1,8 @@
 package docker
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,5 +91,23 @@ func TestDefinitionOffersTheSharedPoolPolicyFields(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("Definition() does not offer proxyAuditRetention")
+	}
+}
+
+// Asked to be strict, as the server configuration file asks, validation
+// refuses a field the provider does not read, naming it; the API's lenient
+// validation ignores it. hostMounts, which the catalog does not list, is read
+// (ADR 26-12-21-261 §1).
+func TestStrictValidationRefusesAFieldTheProviderDoesNotRead(t *testing.T) {
+	known := json.RawMessage(`{"agentPort":7000,"hostMounts":[{"source":"/home","readOnly":true}]}`)
+	if err := Validate(known, true); err != nil {
+		t.Fatalf("Validate(%s, strict) = %v", known, err)
+	}
+	misspelled := json.RawMessage(`{"agentPrt":7000}`)
+	if err := Validate(misspelled, false); err != nil {
+		t.Fatalf("Validate(%s, lenient) = %v, want it ignored", misspelled, err)
+	}
+	if err := Validate(misspelled, true); err == nil || !strings.Contains(err.Error(), "agentPrt") {
+		t.Fatalf("Validate(%s, strict) = %v, want the field named", misspelled, err)
 	}
 }

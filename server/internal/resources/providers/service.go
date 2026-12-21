@@ -39,6 +39,17 @@ type Service struct {
 	// reconciles, which retry it too, may run on another server.
 	triedMu sync.Mutex
 	tried   map[string]triedInstance
+
+	// configured is the server configuration file's providers, and
+	// defaultUserID the user whose default project its default entry names
+	// (ADR 26-12-21-261). PrepareConfiguredProviders checks them into
+	// configuredDefault and configuredByProject once, at startup, before
+	// anything applies them.
+	configured          Configured
+	defaultUserID       string
+	configuredDefault   []configuredEntry
+	configuredByProject map[string][]configuredEntry
+	configuredPrepared  bool
 }
 
 type SandboxCatalogService interface {
@@ -64,8 +75,11 @@ var resolveRetry = 30 * time.Second
 
 const resolveRetryMax = 10 * time.Minute
 
-func NewService(store *store.Store, sandboxes SandboxCatalogService, poolManager *pools.ControlPlane) *Service {
-	return &Service{store: store, sandboxes: sandboxes, pools: poolManager}
+// NewService makes the providers service. configured is the server
+// configuration file's providers, whose default entry names defaultUserID's
+// default project.
+func NewService(store *store.Store, sandboxes SandboxCatalogService, poolManager *pools.ControlPlane, configured Configured, defaultUserID string) *Service {
+	return &Service{store: store, sandboxes: sandboxes, pools: poolManager, configured: configured, defaultUserID: defaultUserID}
 }
 
 func (s *Service) ListSandboxProviderCatalogItems(context.Context) ([]services.SandboxProviderCatalogItem, error) {
@@ -180,7 +194,7 @@ func (s *Service) CreateSandboxProviderInstance(ctx context.Context, projectID s
 	}
 	manager := s.sandboxes.SandboxProviderManager()
 	config := services.RawMessage(input.Config)
-	if err := manager.ValidateProviderConfig(input.Type, config); err != nil {
+	if err := manager.ValidateProviderConfig(input.Type, config, false); err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
 	if _, err := s.checkPrivilegedWrite(ctx, input.Type, nil, config, nil); err != nil {
@@ -223,6 +237,10 @@ func (s *Service) CopyDefaultProviderInstance(ctx context.Context, source model.
 		Config:           source.Config,
 		CarriedEndpoints: slices.Clone(source.CarriedEndpoints),
 		CopiedDefault:    true,
+		// A copy is the API's, whoever keeps its source: a later change in
+		// the server configuration file does not reach it (ADR 26-12-21-261
+		// §6).
+		ManagedBy: model.ProviderManagedByAPI,
 	}
 	return s.create(ctx, provider, sealed)
 }
@@ -254,7 +272,19 @@ func (s *Service) create(ctx context.Context, provider *model.SandboxProviderIns
 	if err := store.SetSandboxProviderSecrets(provider, sealed); err != nil {
 		return nil, err
 	}
-	if err := s.store.CreateSandboxProviderInstance(ctx, provider); err != nil {
+	// The project first, as the configuration file's apply takes it, then
+	// the name: a provider the file keeps holds its name (ADR 26-12-21-261
+	// §6). The check is the API's; the store writes what it is given.
+	err := s.store.Transaction(ctx, func(tx *store.Store, _ *gorm.DB) error {
+		if err := tx.LockProject(ctx, projectID); err != nil {
+			return err
+		}
+		if err := refuseManagedName(ctx, tx, provider); err != nil {
+			return err
+		}
+		return tx.CreateSandboxProviderInstance(ctx, provider)
+	})
+	if err != nil {
 		return nil, err
 	}
 	// The row is written first because resolving keys the provider cache on its
@@ -265,7 +295,7 @@ func (s *Service) create(ctx context.Context, provider *model.SandboxProviderIns
 	// a 502, not the caller's input.
 	if _, err := manager.ResolveInstance(ctx, provider); err != nil {
 		resolveErr := apperrors.NewStatusError(http.StatusBadGateway, err.Error())
-		if deleteErr := s.store.DeleteSandboxProviderInstance(context.WithoutCancel(ctx), projectID, provider.ID); deleteErr != nil {
+		if deleteErr := s.store.DeleteSandboxProviderInstance(context.WithoutCancel(ctx), projectID, provider.ID, provider.ManagedBy); deleteErr != nil {
 			return nil, errors.Join(resolveErr, fmt.Errorf("remove provider instance %s that did not resolve: %w", provider.ID, deleteErr))
 		}
 		return nil, resolveErr
@@ -398,9 +428,17 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 	// concurrent rotation, would write back a key it had just replaced
 	// (store/REVIEW.md).
 	err := s.store.Transaction(ctx, func(tx *store.Store, txDB *gorm.DB) error {
+		// The project first, as the configuration file's apply takes it,
+		// so the two never wait on each other's rows.
+		if err := tx.LockProject(ctx, projectID); err != nil {
+			return apperrors.NotFound(err, "provider instance not found")
+		}
 		provider, err := tx.LockSandboxProviderInstance(ctx, projectID, providerID)
 		if err != nil {
 			return apperrors.NotFound(err, "provider instance not found")
+		}
+		if provider.ManagedBy == model.ProviderManagedByConfig {
+			return managedRefusal(provider)
 		}
 		if name, ok := input.Name.Get(); ok {
 			provider.Name = name
@@ -417,6 +455,9 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 			if warnings, err = s.markDefault(ctx, provider, marked); err != nil {
 				return err
 			}
+		}
+		if err := refuseManagedName(ctx, tx, provider); err != nil {
+			return err
 		}
 		if err := tx.UpdateSandboxProviderInstance(ctx, provider); err != nil {
 			return err
@@ -464,7 +505,7 @@ func (s *Service) updateConfig(ctx context.Context, tx *store.Store, provider *m
 	if err != nil {
 		return apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
-	if err := s.sandboxes.SandboxProviderManager().ValidateProviderConfig(provider.Type, joined); err != nil {
+	if err := s.sandboxes.SandboxProviderManager().ValidateProviderConfig(provider.Type, joined, false); err != nil {
 		return apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
 	// No secret field is immutable: a key changes while pools stand, which
@@ -544,6 +585,13 @@ func configValue(config []byte, key string) (string, error) {
 }
 
 func (s *Service) DeleteSandboxProviderInstance(ctx context.Context, projectID, providerID string) error {
+	provider, err := s.store.GetSandboxProviderInstance(ctx, projectID, providerID)
+	if err != nil {
+		return apperrors.NotFound(err, "provider instance not found")
+	}
+	if provider.ManagedBy == model.ProviderManagedByConfig {
+		return managedRefusal(provider)
+	}
 	// Pools bind to a provider instance immutably, so a provider instance with
 	// pools cannot be deleted; sandboxes hang off the pools.
 	pools, err := s.store.ListPoolsForProviderInstance(ctx, projectID, providerID)
@@ -553,7 +601,32 @@ func (s *Service) DeleteSandboxProviderInstance(ctx context.Context, projectID, 
 	if len(pools) > 0 {
 		return apperrors.NewStatusError(http.StatusConflict, "provider instance has pools")
 	}
-	return apperrors.NotFound(s.store.DeleteSandboxProviderInstance(ctx, projectID, providerID), "provider instance not found")
+	// The API's alone: one the file took over since the read above is left.
+	err = s.store.DeleteSandboxProviderInstance(ctx, projectID, providerID, model.ProviderManagedByAPI)
+	if errors.Is(err, store.ErrProviderManaged) {
+		return apperrors.NewStatusError(http.StatusConflict, err.Error())
+	}
+	return apperrors.NotFound(err, "provider instance not found")
+}
+
+// managedRefusal is the API's answer to a change of a provider the server
+// configuration file keeps (ADR 26-12-21-261 §6).
+func managedRefusal(provider *model.SandboxProviderInstance) error {
+	return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("provider %s is kept by the server configuration file (server.yaml): change its entry there and restart the server", provider.Name))
+}
+
+// refuseManagedName refuses an API provider that would take the name of one
+// the server configuration file keeps in its project (ADR 26-12-21-261 §6).
+// Call it on a transaction holding the project's row.
+func refuseManagedName(ctx context.Context, tx *store.Store, provider *model.SandboxProviderInstance) error {
+	taken, err := tx.ConfigManagedProviderNamed(ctx, provider.ProjectID, provider.Name, provider.ID)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("another provider of the project is named %s, and the server configuration file (server.yaml) keeps it: choose another name", provider.Name))
+	}
+	return nil
 }
 
 // providerCheckTimeout bounds one check (ADR 26-11-15-089 §1). A check

@@ -30,6 +30,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
+	"github.com/discobox-ai/discobox/server/internal/resources/providers"
 	"github.com/discobox-ai/discobox/server/internal/rexproject"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
@@ -149,6 +150,9 @@ type AppOptions struct {
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
+	// ConfiguredProviders is the server configuration file's providers, their
+	// secrets read (ADR 26-12-21-261).
+	ConfiguredProviders providers.Configured
 	// ProviderEndpoints is where providers' Privileged endpoints may point
 	// (ADR 26-11-11-080 §3).
 	ProviderEndpoints sandbox.EndpointPolicy
@@ -357,6 +361,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		AuthRequired:                        opts.AuthRequired,
 		RolesChanged:                        personHolds.Recheck,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
+		ConfiguredProviders:                 opts.ConfiguredProviders,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
 		PoolOutbound:                        opts.PoolOutbound,
 		ServerDefaults:                      opts.ServerDefaults,

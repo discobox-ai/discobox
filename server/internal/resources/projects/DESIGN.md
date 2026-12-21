@@ -41,9 +41,13 @@ flag the `default` alias resolves.
   harness config.
 - `SetDefaultProject` moves the flag; there is no unset, since `default` is the
   CLI's `--project` default and must always resolve. The move is one
-  transaction, and in it the gateways service (`Gateways`) applies the server
-  configuration file's gateways again, since its `default` entry follows the
-  flag (ADR 26-10-17-271 §4): a move whose apply fails does not happen.
+  transaction. In it the gateways service (`Gateways`) applies the server
+  configuration file's gateways again (ADR 26-10-17-271 §4), and the
+  providers service (`ProviderInstances`) applies its providers again (ADR
+  26-12-21-261 §7), because each file's `default` entry follows the flag. A
+  move whose apply fails does not happen. A provider entry under `default`
+  that conflicts with what the new default project holds refuses the move
+  with a 409 naming the entry.
 - `DeleteProject` refuses the default project and any project still holding
   sandboxes or pools; those own runtime that has to drain through its own
   reconcilers. Once empty, `store.DeleteProject` removes the project's own

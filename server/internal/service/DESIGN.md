@@ -120,7 +120,14 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    sealed, and before the engine, whose reconciles resolve providers by
    type; the same step takes `deliverProviderKey` off every linked driver's
    row (§9). It is the one place the server reads a driver's environment
-   variable. Then it starts the engine, whose reconciles resolve
+   variable. Then it checks and applies the server configuration file's
+   providers (`providers.Service.PrepareConfiguredProviders` and
+   `ApplyConfiguredProviders`, ADR 26-12-21-261 §7). This runs after the
+   upgrade, so the apply compares the entries with current rows. It runs
+   before the engine, so a pool's first reconcile in this run already sees
+   its provider as the file describes it. An entry that is wrong for this
+   server, such as a type it cannot build, stops the start. An entry that
+   conflicts with stored providers becomes a startup warning. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
    The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
@@ -187,7 +194,12 @@ application policy, not engine behavior.
   are left alone, so a later boot without it installs them then. That late
   install meets a project its users have set up: the pool takes the first free
   name after `Default` (`Default 2`, …), and becomes the project's default
-  pool only if it has none.
+  pool only if it has none. The provider keeps its name unless the server
+  configuration file keeps a provider of that name in the project (ADR
+  26-12-21-261 §6). It then takes the first free one after it, such as
+  `libkrun 2`. The install locks the project's row before it reads the
+  names, as the file's apply does, so it never fails a start on a name the
+  file holds.
   `internal/server` passes it when the server's `installDefaultProvider`
   setting is off — a server that drives only remote providers, such as a
   control plane in a container against a shared database.
