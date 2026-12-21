@@ -45,6 +45,8 @@ box's disk. Slower storage takes longer.
 | New file, `auto_vacuum` set after `journal_mode(WAL)` | mode stays 0 |
 | New file, `auto_vacuum` set before `journal_mode(WAL)` | mode 2, with no `VACUUM` |
 | Existing file, `auto_vacuum` set and no `VACUUM` | mode stays 0 |
+| File already in mode 2, `auto_vacuum` set at open while another connection holds the write lock | `SQLITE_BUSY` after the busy timeout |
+| The same open without the pragma | no wait |
 | `VACUUM` of 400 MiB of live rows | 1.0 s, and another writer waited 0.9 s |
 | `VACUUM` while another connection holds the write lock | `SQLITE_BUSY` after the busy timeout |
 | `incremental_vacuum` of 400 MiB of free pages, in one statement | another writer waited 733 ms |
@@ -54,12 +56,19 @@ box's disk. Slower storage takes longer.
 
 ### 1. `Open` creates new files in `INCREMENTAL` mode and never converts one
 
-`gormdb` sets `auto_vacuum = INCREMENTAL` on the SQLite write pool's
-connection, before `journal_mode`. A new file then has the mode from its first
-page, with no `VACUUM`. On an existing file the pragma changes nothing.
+On a SQLite file that is missing or empty, `gormdb` sets
+`auto_vacuum = INCREMENTAL` on the write pool's connection, before
+`journal_mode`. The file then has the mode from its first page, with no
+`VACUUM`.
 
-`Open` runs no `VACUUM` and no `incremental_vacuum`. Opening a file therefore
-costs what it does today, for every caller.
+On any other file, no connection sets the pragma, a write pool's reconnection
+included. On a file already in the mode, setting it takes the write lock. An
+exec's shim opens the agent's store before it binds its socket, so a shim that
+waits there for the lock fails the exec
+([#2672](https://github.com/discobox-ai/discobox/issues/2672)).
+
+`Open` runs no `VACUUM` and no `incremental_vacuum`. Opening an existing file
+therefore costs what it does today, for every caller.
 
 ### 2. `Pools.Reclaim` converts and vacuums, and only the file's owner calls it
 
@@ -155,6 +164,9 @@ it ends, with the size and the free pages each time.
   for a later moment. Only the agent would use the default. An opener that
   forgot the option would run a `VACUUM` on a file another process is writing,
   while an owner that forgets `Reclaim` keeps its free pages, as today.
+- **Set the pragma in every write connection's DSN, as `journal_size_limit`
+  is.** It is one line, and it needs no check for a new file. But on a
+  converted file every open would wait for the write lock (§1).
 - **`Open` converts when nothing else has the file open.** SQLite has no
   question that answers this. A `VACUUM` succeeds beside idle connections and
   open readers, and `discobox-secret-dump` could still be the one to run it.
