@@ -279,6 +279,16 @@ reasons.
   sweep does (`waitForFetches`) before it returns. A flight
   is keyed by the cache, not the URL fetched; that holds only while
   `remoteURL` refuses a URL that is not the cache key's own.
+- In a `gitcache` test, wait for a pull to reach a step. Never sleep for it.
+  `slowRemote.refsRead` closes once the first fetch's ref advertisement has
+  been read from the remote, and `sharedFetchHasPulls` reports that a second
+  pull has joined the fetch. Hold the fetch with `slowRemote.hold` until the
+  test has seen both. A test that pushes to the remote after `refsRead` must
+  also set `protocol.version` to 0 in the cache. Under v2, git's default, the
+  advertisement lists no refs, so the held fetch still sees the push.
+  A sleep assumes that the pull reached the step in time. On a loaded machine
+  the pull may be late, and the test then fails with correct product code
+  (#2725).
 - An imported origin (`origins/<slug>.git` out of an archive) is untrusted
   down to its `config`. Never run git in it or fetch from its path: read its
   refs as files and lend its objects as an alternate
