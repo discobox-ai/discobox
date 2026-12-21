@@ -641,12 +641,15 @@ is an error rather than a lost convenience.
   (`unchosenPrimary`), so it is the name an `api serve` started without
   `--server` gives.
 - **A listing** (`listEveryServer`) asks every server concurrently. The primary
-  is waited on as before and its failure fails the command; a registered
-  server gets `registeredServerTimeout`, and one that does not answer is a
-  note on stderr. A discobox two servers both list is one server registered
-  under two addresses, and is listed once. `ls` gains a SERVER column, and
-  each `-o json` object a `server` field, only when there is more than one
-  server. A listing narrowed to one server (`sandboxFilter.server`, `ls --on`)
+  is waited on as before and its failure fails the command. A registered
+  server that sends nothing for `registeredServerTimeout` is left out, with a
+  note on stderr. The limit is on silence, not on the whole request: response
+  headers and every piece of the body start it again (`withSilenceLimit`,
+  `silenceTransport`), so a large listing on a slow link is read to its end.
+  Looking up a discobox ID on a registered server has the same limit. A
+  discobox two servers both list is one server registered under two addresses,
+  and is listed once. `ls` gains a SERVER column, and each `-o json` object a
+  `server` field, only when there is more than one server. A listing narrowed to one server (`sandboxFilter.server`, `ls --on`)
   asks that server alone, and its failure fails the command.
 - **The console's listing is a snapshot, not a round trip.** A command asks
   once and exits; the window polls every five seconds for as long as it is

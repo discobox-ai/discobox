@@ -101,3 +101,15 @@
   needs the write held for seconds cannot be had on Windows, which keeps
   taking loopback bytes; such a test skips there rather than pass without
   testing anything.
+
+- **A response read that ends when a server goes quiet uses `idleReader`.** The
+  event stream, the provisioning log and `silenceTransport` share it, so a fix
+  to how the timer is reset reaches all three. `discobox cp` keeps its own
+  `copyLifetime`, because the bytes it uploads must also reset the timer that
+  covers the response. Do not copy `copyLifetime` for a request that only reads.
+
+- **A test that a slow but progressing server is waited for needs a limit of
+  several seconds.** The test's margin is the limit minus the gap between two
+  writes. With a limit of 1 second, a busy runner that pauses for a second
+  fails it. Assert that the transfer took longer than the limit too.
+  Otherwise the test also passes with a limit on the whole request.

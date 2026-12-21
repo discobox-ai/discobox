@@ -483,20 +483,25 @@ func offeredName(ctx context.Context, client *apiclientgen.Client) string {
 	return strings.TrimSpace(info.Name.Or(""))
 }
 
-// registeredServerTimeout bounds how long anything that spans servers waits on
-// a registered one (ADR 0116 §4). The primary is waited on as it always was; a
-// registered server that has not answered by then is reported and left out,
-// rather than holding every other server's discoboxes back with it.
-const registeredServerTimeout = 10 * time.Second
+// registeredServerTimeout is how long anything that spans servers waits on a
+// registered one that is sending nothing (ADR 0116 §4). The primary is waited
+// on as it always was; a registered server silent for this long is reported and
+// left out, rather than holding every other server's discoboxes back with it.
+// A variable only so tests can shorten it.
+var registeredServerTimeout = 10 * time.Second
 
-// bounded is ctx limited to registeredServerTimeout for a server that is not
-// the primary.
+// bounded is ctx for listing this server. For one that is not the primary it
+// ends once the server has sent nothing for registeredServerTimeout, however
+// long the whole answer takes: a server still sending has answered.
 func (s *server) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
-	return s.boundedBy(ctx, registeredServerTimeout)
+	if s.primary {
+		return ctx, func() {}
+	}
+	return withSilenceLimit(ctx, registeredServerTimeout)
 }
 
-// boundedBy is bounded with a limit of its own, for work that is not a
-// listing: the primary is never bounded here, since a command waits on its own
+// boundedBy is ctx limited to limit in all, for work that is not a listing.
+// The primary is never bounded here either, since a command waits on its own
 // server as long as it always did.
 func (s *server) boundedBy(ctx context.Context, limit time.Duration) (context.Context, context.CancelFunc) {
 	if s.primary {
