@@ -2314,6 +2314,33 @@ tasks:
         # stale pin, is at the top of the notes: gh puts what --notes-file
         # gives it ahead of the generated ones.
         notes=build/release/notes/vm-pins.md
+        # Uploads every asset, and tries again when GitHub answers with a timeout
+        # (HTTP 408) or a 5xx, or the connection times out. Any other failure,
+        # such as a rejected token, fails at once. --clobber replaces the assets
+        # an earlier attempt or an earlier run of this job already uploaded.
+        #
+        # gh also retries a 5xx itself, without deleting what the failed request
+        # left behind, so a 5xx can end as "ReleaseAsset.name already exists".
+        # Another attempt deletes that asset first, so it is tried again too.
+        upload_assets() {
+          attempts=4
+          attempt=1
+          pause=10
+          while ! output=$(gh release upload "$tag" --repo "$repo" build/release/bin/* --clobber 2>&1); do
+            printf '%s\n' "$output" >&2
+            if ! printf '%s\n' "$output" | grep -Eq 'HTTP (408|5[0-9][0-9])|[Tt]imeout|timed out|ReleaseAsset\.name already exists'; then
+              return 1
+            fi
+            if [ "$attempt" -ge "$attempts" ]; then
+              echo "release:publish: the upload failed $attempts times; giving up" >&2
+              return 1
+            fi
+            echo "release:publish: upload attempt $attempt of $attempts failed; trying again in ${pause}s" >&2
+            sleep "$pause"
+            attempt=$((attempt + 1))
+            pause=$((pause * 2))
+          done
+        }
         if [ -n "{{.MAIN_BUILD}}" ]; then
           # A main build is a full release marked latest, in a repository that
           # holds nothing else, so GitHub's own releases/latest there is the
@@ -2345,7 +2372,7 @@ tasks:
           # build had been deleted.
           gh release view "$tag" --repo "$repo" >/dev/null 2>&1 ||
             gh release create "$tag" --repo "$repo" --title "$tag" --draft --notes-file build/release/notes/main.md
-          gh release upload "$tag" --repo "$repo" build/release/bin/* --clobber
+          upload_assets
           gh release edit "$tag" --repo "$repo" --draft=false --latest
         else
           # Every release is created as a prerelease, dot releases included
@@ -2361,7 +2388,7 @@ tasks:
           fi
           gh release view "$tag" --repo "$repo" >/dev/null 2>&1 ||
             gh release create "$tag" --repo "$repo" --verify-tag --title "$tag" --prerelease "$@"
-          gh release upload "$tag" --repo "$repo" build/release/bin/* --clobber
+          upload_assets
         fi
 
   release:check-vm-pins:
