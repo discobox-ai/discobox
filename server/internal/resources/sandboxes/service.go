@@ -713,10 +713,12 @@ func (s *Service) AcquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 }
 
 // AcquireSandboxHTTPClientForServer is the same acquire for a call Discobox
-// makes itself rather than on behalf of somebody: acknowledging a committed
-// harness capture receipt (ADR 26-10-26-573). There are no caller scopes to
-// check, because there is no caller — the scopes are this code's own, and the
-// route they reach is the one they name.
+// makes itself rather than on behalf of somebody. Its lease names the server as
+// the caller, with the use's Trigger as the reason (ADR 26-12-21-903). There
+// are no caller scopes to check, because there is no caller. The scopes are
+// this code's own, and the route they reach is the one they name. Nothing in
+// the server calls it since save-back was removed (ADR 26-12-18-506): it is
+// the one way a call the server makes on its own account gets its caller.
 //
 // As an action it waits: a sandbox on a pool the server has not heard from
 // since it started is the ordinary state for the first heartbeat after a

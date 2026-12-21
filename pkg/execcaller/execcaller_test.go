@@ -41,7 +41,7 @@ func TestValidateClaimRefusesWhatNoServerSigns(t *testing.T) {
 			t.Errorf("claim %#v was accepted", c)
 		}
 	}
-	for _, c := range []Caller{Server("save-back"), {Kind: KindUser, ID: "u"}, {Kind: "added-later", ID: "x"}} {
+	for _, c := range []Caller{Server("probe"), {Kind: KindUser, ID: "u"}, {Kind: "added-later", ID: "x"}} {
 		if err := c.ValidateClaim(); err != nil {
 			t.Errorf("claim %#v: %v", c, err)
 		}

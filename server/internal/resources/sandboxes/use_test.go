@@ -669,8 +669,8 @@ func TestALeaseNamesWhoItIsFor(t *testing.T) {
 		{"a read for a principal", service.AcquireSandboxHTTPClient, services.SandboxRead,
 			execcaller.Caller{Kind: "user", ID: "user-1", Credential: execcaller.SSHKeyCredential("key_1")}},
 		// Whoever's request it runs under, the server's own call is the server's.
-		{"the server's own", service.AcquireSandboxHTTPClientForServer, services.SandboxAction("save-back"),
-			execcaller.Caller{Kind: "server", Reason: "save-back"}},
+		{"the server's own", service.AcquireSandboxHTTPClientForServer, services.SandboxAction("probe"),
+			execcaller.Caller{Kind: "server", Reason: "probe"}},
 	} {
 		lease, _, err := tc.acquire(ctx, "project-1", "sb-1", nil, tc.use)
 		if err != nil {
