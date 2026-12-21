@@ -1,7 +1,8 @@
 # 26-12-21-903 — An exec records its caller from a claim the server signs, by ID and never by name
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
+- **Accepted by merging [#2673](https://github.com/discobox-ai/discobox/pull/2673), 2026-12-21**
 - **Issue**: [#2670](https://github.com/discobox-ai/discobox/issues/2670)
 - **Relates to**: [0130](0130-an-audit-record-is-read-where-it-was-written-and-names-its-attestor.md),
   whose exec trail this adds a field to and whose attestor rule it keeps;
