@@ -344,7 +344,7 @@ func sandboxPickerItem(sandbox apimodel.Sandbox, localHostID string) pickerItem 
 	detail = append(detail, formatTime(updatedAt))
 	item := pickerItem{
 		id:        sandbox.ID,
-		title:     name,
+		title:     terminalSafe(name),
 		detail:    strings.Join(detail, " · "),
 		updatedAt: updatedAt,
 	}

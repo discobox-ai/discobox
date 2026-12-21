@@ -327,7 +327,7 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 
 func (a *App) writeSandboxResources(cmd *cobra.Command, sandbox *apimodel.Sandbox) error {
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), sandboxResourcesJSON(sandbox))
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandboxResourcesJSON(sandbox))
 	}
 	out := cmd.OutOrStdout()
 	consumption, ok := sandboxResourceConsumption(*sandbox)

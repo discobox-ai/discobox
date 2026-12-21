@@ -304,9 +304,11 @@ func sandboxIsRunning(sandbox *apimodel.Sandbox) bool {
 	return false
 }
 
+// sandboxLabel is what a message calls a discobox: its handle, escaped for
+// the terminal, else its ID.
 func sandboxLabel(sandbox *apimodel.Sandbox) string {
 	if name := strings.TrimSpace(sandbox.Config.Name); name != "" {
-		return name
+		return terminalSafe(name)
 	}
 	return sandbox.ID
 }
@@ -325,8 +327,9 @@ func exportDefaultFileName(sandbox *apimodel.Sandbox) string {
 	if name == "" {
 		name = sandbox.ID
 	}
-	// One path element: a discobox may be named anything, and this becomes a
-	// file in the working directory.
+	// One path element, and printable: a discobox may be named anything, and
+	// this becomes a file in the working directory that a listing prints.
+	name = terminalSafe(name)
 	name = strings.ReplaceAll(strings.ReplaceAll(name, string(filepath.Separator), "-"), "/", "-")
 	if name == "" || name == "." || name == ".." {
 		name = sandbox.ID
@@ -550,6 +553,9 @@ func (a *App) transferSandbox(cmd *cobra.Command, sandboxArg string, target *ser
 			return err
 		}
 	}
+	if err := refuseUnprintableTransferName(ctx, client, projectID, sandboxID, opts.name); err != nil {
+		return err
+	}
 	sandbox, err := a.prepareSandboxForExport(ctx, client, projectID, sandboxID, true, stderr)
 	if err != nil {
 		return err
@@ -641,6 +647,24 @@ func (a *App) refuseSameServerTransfer(ctx context.Context, client *apiclientgen
 		if strings.TrimSpace(sandbox.Config.Name) == name {
 			return fmt.Errorf("a discobox named %q already exists in this project, archived ones included; pass another --name", name)
 		}
+	}
+	return nil
+}
+
+// refuseUnprintableTransferName refuses a move whose name the import would:
+// the given one, else the discobox's own, which can hold a control or
+// invisible character when it was stored before the server refused them.
+func refuseUnprintableTransferName(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID, given string) error {
+	name := strings.TrimSpace(given)
+	if name == "" {
+		current, err := getSandbox(ctx, client, projectID, sandboxID)
+		if err != nil {
+			return err
+		}
+		name = strings.TrimSpace(current.Config.Name)
+	}
+	if terminalSafe(name) != name {
+		return fmt.Errorf("the name %q holds a control or invisible character, which a discobox cannot be imported under; pass --name with another", name)
 	}
 	return nil
 }

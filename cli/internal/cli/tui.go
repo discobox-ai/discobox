@@ -1245,7 +1245,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		// is no name at all. Trimmed the way the
 		// server trims it before falling back, so blank and unset are the
 		// same answer on both ends.
-		ConfigName: strings.TrimSpace(sb.Config.Name),
+		ConfigName: terminalSafe(strings.TrimSpace(sb.Config.Name)),
 		State:      toTUIState(string(sb.Runtime.DisplayState.Or(""))),
 		// The presence of runtimeState is the signal, not its value: the API
 		// omits the field entirely until the pool agent has reported on this

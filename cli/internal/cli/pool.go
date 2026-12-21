@@ -282,7 +282,7 @@ project's default pool.`, Args: cobra.ExactArgs(1), ValidArgsFunction: a.complet
 			return err
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = cmd.OutOrStdout().Write([]byte("default pool set to " + poolID + "\n"))
 		return err
@@ -317,7 +317,7 @@ deleting that pool. With no default set, it changes nothing.`, Args: cobra.NoArg
 			}
 		}
 		if a.output == "json" {
-			return writeJSON(cmd.OutOrStdout(), project)
+			return writeTerminalSafeJSON(cmd.OutOrStdout(), project)
 		}
 		_, err = cmd.OutOrStdout().Write([]byte("default pool cleared\n"))
 		return err
