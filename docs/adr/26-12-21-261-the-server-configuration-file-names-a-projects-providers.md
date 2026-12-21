@@ -1,7 +1,8 @@
 # 26-12-21-261 — The server configuration file names a project's providers
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-21
+  Accepted by merging [#2708](https://github.com/discobox-ai/discobox/pull/2708), 2026-12-21
 - **Issue**: [#2701](https://github.com/discobox-ai/discobox/issues/2701)
 - **Relates to**: [26-10-17-271](26-10-17-271-the-server-configuration-file-names-project-gateways.md),
   whose `projects` map this extends, and whose deferred "other project
