@@ -2470,12 +2470,14 @@ const machineAgentPollInterval = 250 * time.Millisecond
 // agent was seen to take to answer (restateWaitingForAgent).
 var machineAgentHealthTimeout = 90 * time.Second
 
-// errAgentNeverUp is a machine's agent that never answered: its machine
-// stopped first, or the wait ran out while the provider still answered for the
-// machine. Until a machine made from a snapshot
-// has answered once it blames the snapshot (ADR 26-11-03-986 §6); nothing
-// else of a start does, a failed placement included, which the pool or a
-// moment of the box's may cause.
+// errAgentNeverUp is a box's agent that never answered: its machine stopped
+// first, or the wait ran out while the pool could still see the box (a
+// machine's provider, or a container's daemon, answered for it). PowerOutcome
+// reads it as failed, whatever error the last health check left with it (ADR
+// 26-12-12-853 §1). Until a machine made from a snapshot has answered once it
+// blames the snapshot (ADR 26-11-03-986 §6); nothing else of a start does, a
+// failed placement included, which the pool or a moment of the box's may
+// cause.
 var errAgentNeverUp = errors.New("the sandbox agent did not come up")
 
 // waitForSandboxAgent waits for the agent of a machine just started to answer
@@ -2486,9 +2488,10 @@ var errAgentNeverUp = errors.New("the sandbox agent did not come up")
 // not know whether the agent came up. The error is then what stopped the pool
 // from asking, and PowerOutcome classifies it: a provider that did not answer
 // is stalled, and one that refused is failed (ADR 26-12-12-853 §1). Neither
-// blames a snapshot.
-func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandboxID string) error {
-	ctx, cancel := context.WithTimeout(ctx, r.agentReadyBound())
+// blames a snapshot. A wait that its caller's context ended is not marked
+// either: it says nothing of the agent.
+func (r *MachineSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sandboxID string) error {
+	ctx, cancel := context.WithTimeout(callerCtx, r.agentReadyBound())
 	defer cancel()
 	var lastErr error
 	// asked is whether the last pass asked the agent while the provider
@@ -2509,7 +2512,7 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 		if removeErr := fsdurable.Remove(r.agentUnseenPath(sandboxID)); removeErr != nil {
 			slog.WarnContext(ctx, "remove the mark that a sandbox's agent was not asked", "sandboxId", sandboxID, "error", removeErr)
 		}
-		return errors.Join(errAgentNeverUp, err)
+		return fmt.Errorf("%w: %w", errAgentNeverUp, err)
 	}
 	for {
 		sb, err := r.readForAgentWait(ctx, sandboxID)
@@ -2539,7 +2542,7 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 		}
 		select {
 		case <-ctx.Done():
-			if asked {
+			if asked && callerCtx.Err() == nil {
 				return fmt.Errorf("wait for sandbox-agent: %w", neverUp(lastErr))
 			}
 			if err := fsdurable.WriteFile(r.agentUnseenPath(sandboxID), nil, 0o600); err != nil {

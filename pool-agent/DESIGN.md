@@ -1153,6 +1153,9 @@ power-down's, removes the mark too. A stop the pool makes before a start
 it, and a create that finds the machine stopped while it stands starts the
 machine ("A retried create starts a machine whose first start never
 finished", below).
+A Docker box's wait is marked `errAgentNeverUp` only while the daemon
+answers for its container: one that ran out on a daemon that stopped answering
+is stalled.
 A verdict that needs a person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
 on a refused bus (#2443 decides which exits count), or a start the driver
