@@ -678,8 +678,8 @@ func TestACanceledStateReadIsNotTheStateLastSeen(t *testing.T) {
 	if state := r.engine.State(canceled, inst); state != engine.Stopped {
 		t.Fatalf("the fake driver answers a canceled read %q, want the stopped this test is about", state)
 	}
-	if status, err := r.status(canceled, "sbx_a", inst, record); err != nil || status != StatusRunning {
-		t.Errorf("status of a canceled read = %q, %v; want the running last seen", status, err)
+	if status, read, err := r.status(canceled, "sbx_a", inst, record); err != nil || status != StatusRunning || read {
+		t.Errorf("status of a canceled read = %q, read %t, %v; want the running last seen, not read", status, read, err)
 	}
 	f.driver.stateUnknown.Store(true)
 	requireStatus(t, r, "sbx_a", StatusRunning, "after a canceled read")
