@@ -135,6 +135,8 @@ For each entry, the server looks in this order:
 2. **One API-managed provider with that name** is taken over. It keeps its ID,
    pools, and boxes. An operator can therefore move a provider made with the
    CLI into the file without rebuilding anything. The server logs the takeover.
+   If the provider has pools, its stored config must already match the entry
+   (below).
 3. **Several API-managed providers with that name** are left alone, and the
    entry is not applied (§5). The server does not guess, because the wrong
    choice would send a key to another provider's pools. The operator renames or
@@ -147,6 +149,21 @@ the same file leaves every provider as it was, and no other server rebuilds
 one. If the config or a secret differs, the server updates the row and marks
 its pools to reconcile now, as an API update does.
 
+**Taking over a provider that has pools never changes its config.** If the
+entry's `config` differs from the stored one, or the entry leaves out a secret
+field that has a value, the entry is not applied (§5). The error names the
+fields that differ. The operator adds them to the entry and restarts, or
+changes the provider through the API first. Without this rule, an entry that
+only says `type: libkrun` would reset a custom `stateDir`, the directory that
+holds the pools' disks. The pools would then start on new, empty disks.
+`stateDir` is not marked `Immutable`, so the `Immutable` rule in §5 would not
+catch it. A secret's value may differ, because the API never returns the stored
+one for the operator to copy. `disabled` and `defaultForNewProjects` may differ
+too, because they change nothing for existing pools.
+
+Once the file manages the provider, a changed entry is applied as an API update
+is, and only the conflicts in §5 stop it.
+
 Changing an entry's key does not rename its provider. It removes one entry and
 adds another. To rename a provider that has pools, the operator removes the
 entry and restarts, renames the provider through the API (§4 returns it there),
@@ -157,9 +174,11 @@ and adds the entry under the new name.
 When no entry names a file-managed provider any more:
 
 - **With no pools**, the server deletes it.
-- **With pools**, the server keeps it unchanged and returns it to the API
+- **With pools**, the server keeps it and returns it to the API
   (`managed_by = 'api'`). Its pools and boxes keep working on the key already
-  sealed. The server logs a warning that names the provider and its pools. The
+  sealed. The server clears `defaultForNewProjects`, so projects created later
+  do not get a copy of a provider, and its key, that the operator removed.
+  Copies made earlier stay. Nothing else about the provider changes. The server logs a warning that names the provider and its pools. The
   operator can then rotate its key or delete it through the API. Adding the
   entry again takes the provider back over (§3).
 
@@ -173,6 +192,8 @@ These conflicts depend on what is stored or on the network:
 - the entry changes the type or an `Immutable` field, and the provider has
   pools;
 - several API-managed providers have the entry's name (§3);
+- the entry would take over a provider that has pools, and its config differs
+  from the stored one (§3);
 - the entry sets or changes an endpoint that the `providerEndpoints` policy
   refuses. The file is held to that policy, as the API is. An operator who
   wants a private endpoint lists it in `providerEndpoints` in the same file.
@@ -184,7 +205,7 @@ and reports the conflict as a startup warning and in its log. Where the entry
 has a provider, reading that provider also shows the conflict until a later
 start applies the entry.
 
-The server starts because a project's admin can cause the first conflict by
+The server starts because a project's admin can cause some of these conflicts by
 making a pool, and one project must not be able to stop the server.
 
 If the provider has no pools, a changed `Immutable` field is applied. A changed
@@ -222,10 +243,20 @@ provider rows and before it reconciles any pool. It also applies them in the
 transaction that changes the default project, as it does for gateways. It
 contacts no backend inside a transaction.
 
+**A conflict refuses a change of the default project.** If an entry under
+`default` conflicts (§5) with what the new default project holds, the request
+answers `409` and names the entry and the conflict. The default project does not
+change, and neither project's providers do. Letting the change through could
+delete the old project's provider and leave the new project without one. At
+startup a conflict only warns, because no caller is waiting. Here the caller can
+fix the conflict and try again. Gateways follow the same rule: a change whose
+apply fails does not happen (ADR 26-10-17-271 §4).
+
 `installDefaultProvider` is unchanged and runs first. An entry with the
-installed provider's name takes that provider over with its default pool. A
-deployment that wants only the file's providers sets `installDefaultProvider:
-false`.
+installed provider's name takes that provider over with its default pool. That
+provider has a pool, so the entry must state the config the server installed it
+with (§3). A deployment that wants only the file's providers sets
+`installDefaultProvider: false`.
 
 **Servers that share a database need the same `providers` entries and the same
 secrets.** They start one at a time (ADR 26-12-08-417 §2), so two starts never
@@ -253,6 +284,11 @@ providers too.
 - **Never take over an API-managed provider.** An operator with running boxes
   would have to delete every pool to start using the file, or keep two
   providers for one account.
+- **Apply the entry when taking over a provider that has pools, and log what
+  changed.** The pools could lose their disks before anyone read the log.
+- **Change the default project despite a conflict, and return a warning.** The
+  file's provider could then be in neither project until someone fixed the
+  conflict and restarted the server.
 - **Refuse to start on any conflict.** A pool made by a project's admin could
   then keep the whole server down, and the API that would fix it with it.
 - **Keep a removed provider file-managed until its pools are gone.** The API
@@ -277,6 +313,10 @@ providers too.
 - Starting a server with the wrong file deletes the file-managed providers that
   have no pools. Starting it with the right file creates them again with new
   IDs. Providers with pools are never lost this way.
+- Only disco-vm's driver fields are `Immutable` today. On a local provider type
+  such as `libkrun` or `vz`, editing `stateDir` in the entry of a provider the
+  file already manages still separates its pools from their disks. An API update
+  does the same today.
 - A mistake in one provider's entry, or a missing secret file, stops the whole
   server.
 - `server/config.schema.json` can describe `config` only as an object, because
