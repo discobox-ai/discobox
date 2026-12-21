@@ -88,7 +88,12 @@ type SandboxStateBatch struct {
 // the Docker event arrives the transition is over, and a state nobody can
 // report is a state that does not exist. Everything else is derived from the
 // event stream.
-func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state string) {
+//
+// from is what the sandbox's current container or machine was made from, as the
+// caller read it, or nil from a caller that did not. A caller that has it passes
+// it: the control plane shows the state as soon as this report arrives, and
+// what the sandbox was made from would otherwise wait for a later report.
+func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state string, from *StartedFrom) {
 	if state != StateStopping {
 		r.ObserveAgentReachability(sandboxID, time.Now(), AgentStateObserved)
 	}
@@ -98,7 +103,7 @@ func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state 
 	}
 	batch := SandboxStateBatch{
 		ReportedAt: time.Now().UTC(),
-		States:     []SandboxStateObservation{{SandboxID: sandboxID, State: state}},
+		States:     []SandboxStateObservation{{SandboxID: sandboxID, State: state, StartedFrom: from}},
 	}
 	if err := publish(ctx, batch); err != nil {
 		slog.DebugContext(ctx, "publish sandbox state", "sandboxID", sandboxID, "state", state, "error", err)

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -169,6 +170,102 @@ func TestAMachinePoolMakesTheNextSandboxFromItsPlansSnapshot(t *testing.T) {
 		sb, err := r.GetSandbox(ctx, sandboxID)
 		if err != nil || sb.StartedFrom == nil || sb.StartedFrom.Snapshot != want {
 			t.Errorf("%s started from %+v, %v; want snapshot %q", sandboxID, sb.StartedFrom, err, want)
+		}
+	}
+}
+
+// The report a create makes as its box comes up says what the box was made
+// from. The control plane shows the box running from that report, and the next
+// report is the state poll's, up to machineStatePollInterval later.
+func TestACreatesRunningReportSaysWhatTheBoxStartedFrom(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	first := machineSnapshotCreate("sbx_1")
+	key := machineSnapshotKey(t, f, first)
+	if _, err := r.CreateSandbox(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	waitForSnapshotBuilds(t, r)
+
+	var mu sync.Mutex
+	var running []SandboxStateObservation
+	r.statePublisher.Store(func(_ context.Context, batch SandboxStateBatch) error {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, s := range batch.States {
+			if s.SandboxID == "sbx_2" && s.State == StateRunning {
+				running = append(running, s)
+			}
+		}
+		return nil
+	})
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+		t.Fatal(err)
+	}
+	if record, _, err := r.readMachineRecord("sbx_2"); err != nil || record.Snapshot != key {
+		t.Fatalf("sbx_2 was made from snapshot %q, %v; want %s", record.Snapshot, err, key)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(running) == 0 {
+		t.Fatal("the create reported no running state")
+	}
+	if from := running[0].StartedFrom; from == nil || from.Snapshot != key {
+		t.Fatalf("the create's running report says sbx_2 started from %+v, want snapshot %s", from, key)
+	}
+}
+
+// Every report a power operation makes of a machine says what the machine was
+// made from, so whichever arrives first tells the control plane.
+func TestAMachinesPowerReportsSayWhatItStartedFrom(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	first := machineSnapshotCreate("sbx_1")
+	key := machineSnapshotKey(t, f, first)
+	if _, err := r.CreateSandbox(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	waitForSnapshotBuilds(t, r)
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var reports []SandboxStateObservation
+	r.statePublisher.Store(func(_ context.Context, batch SandboxStateBatch) error {
+		mu.Lock()
+		defer mu.Unlock()
+		reports = append(reports, batch.States...)
+		return nil
+	})
+	for _, step := range []struct {
+		name string
+		do   func() error
+		want string
+	}{
+		{"stop", func() error { return r.StopSandbox(ctx, "sbx_2", nil) }, StateStopped},
+		{"start", func() error { return r.EnsureSandboxRunning(ctx, "sbx_2") }, StateStarting},
+		{"sleep", func() error { _, err := r.PowerDownSandbox(ctx, "sbx_2", PowerDownSleep); return err }, StateSuspended},
+		{"use", func() error { return r.EnsureSandboxRunning(ctx, "sbx_2") }, StateRunning},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		mu.Lock()
+		got := reports
+		reports = nil
+		mu.Unlock()
+		reached := false
+		for _, report := range got {
+			reached = reached || report.State == step.want
+			if from := report.StartedFrom; from == nil || from.Snapshot != key {
+				t.Errorf("%s: the %s report says the sandbox started from %+v, want snapshot %s", step.name, report.State, from, key)
+			}
+		}
+		if !reached {
+			t.Errorf("%s reported %+v, want %s among them", step.name, got, step.want)
 		}
 	}
 }
@@ -334,9 +431,27 @@ func TestASandboxWhoseSnapshotNeverComesUpIsMadeFresh(t *testing.T) {
 	f.agents.sealedBroken = true
 	f.agents.mu.Unlock()
 	r.agentReadyTimeout = 2 * time.Second
+	var mu sync.Mutex
+	var last SandboxStateObservation
+	r.statePublisher.Store(func(_ context.Context, batch SandboxStateBatch) error {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, s := range batch.States {
+			if s.SandboxID == "sbx_2" {
+				last = s
+			}
+		}
+		return nil
+	})
 	sb, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"))
 	if err != nil {
 		t.Fatalf("a create whose snapshot never came up: %v", err)
+	}
+	mu.Lock()
+	reported := last
+	mu.Unlock()
+	if reported.State != StateRunning || reported.StartedFrom == nil || reported.StartedFrom.Snapshot != "" {
+		t.Errorf("the create's last report is %+v from %+v, want running from the base", reported, reported.StartedFrom)
 	}
 	if sb.Status != StatusRunning {
 		t.Fatalf("sbx_2 is %s, want running", sb.Status)

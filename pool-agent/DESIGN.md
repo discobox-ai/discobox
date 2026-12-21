@@ -3037,9 +3037,13 @@ for a build's progress, the build's own word, which nothing acts on
   (`base`, or `snapshot:<key>`), which every event and every sync reads off
   the container. A box made from the base though its own egress restricts it
   also carries why (`reason`: a machine record's `StartedReason`, a Docker
-  container's `discobox.started_from_reason` label). A container made before the label says nothing, never
-  guessed as `base`; nor does a destroy event or a power operation's own
-  report, and the control plane keeps what it last heard.
+  container's `discobox.started_from_reason` label). The report a create or a
+  power operation sends itself (`publishSandboxState`) carries `startedFrom`
+  too. The control plane shows a box as running when that report arrives, and
+  the next report that carries `startedFrom` may be a poll or a sync away. A
+  container made before the label leaves `startedFrom` out, and is never
+  guessed as `base`. A destroy event and a machine archive's `stopping` report
+  also leave it out. The control plane then keeps what it last heard.
 
 ### Reaching a build
 

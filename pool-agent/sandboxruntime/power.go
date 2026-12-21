@@ -611,17 +611,17 @@ func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string
 	// Announce the transition before making it. The Docker event only arrives
 	// once the container is up, and waitForSandboxAgent can take a while after
 	// that, so without this nobody could ever observe `starting`.
-	r.publishSandboxState(ctx, sandboxID, StateStarting)
+	r.publishSandboxState(ctx, sandboxID, StateStarting, sb.StartedFrom)
 	// Every start of a delivered sandbox begins with its agent, units and
 	// pins in place (ADR 26-10-16-423 §7): a pin moved while it was down is
 	// what it boots on.
 	if err := r.placeAgent(stepCtx, sandboxID, sb.ID); err != nil {
-		r.publishSandboxState(ctx, sandboxID, StateStopped)
+		r.publishSandboxState(ctx, sandboxID, StateStopped, sb.StartedFrom)
 		return err
 	}
 	boot := r.beginBoot(sandboxID)
 	if _, err := r.client.ContainerStart(stepCtx, sb.ID, client.ContainerStartOptions{}); err != nil {
-		r.publishSandboxState(ctx, sandboxID, StateStopped)
+		r.publishSandboxState(ctx, sandboxID, StateStopped, sb.StartedFrom)
 		r.endBoot(sandboxID, boot, err)
 		return err
 	}
@@ -742,7 +742,7 @@ func (r *DockerSandboxRuntime) stopRefusedSandbox(ctx context.Context, sandboxID
 		return
 	}
 	slog.WarnContext(ctx, "stopping a sandbox that refuses the pool's runtime config", "sandboxId", sandboxID, "error", refusal)
-	r.publishSandboxState(ctx, sandboxID, StateStopping)
+	r.publishSandboxState(ctx, sandboxID, StateStopping, sb.StartedFrom)
 	if err := r.stopContainer(ctx, sandboxID, sb.ID); err != nil && !cerrdefs.IsNotFound(err) {
 		slog.WarnContext(ctx, "stop a sandbox that refuses the pool's runtime config", "sandboxId", sandboxID, "error", err)
 	}
@@ -1034,7 +1034,7 @@ func (r *DockerSandboxRuntime) stopLocked(ctx context.Context, sandboxID string)
 	if sb.Status != StatusRunning && sb.Status != StatusSuspended {
 		return nil
 	}
-	r.publishSandboxState(ctx, sandboxID, StateStopping)
+	r.publishSandboxState(ctx, sandboxID, StateStopping, sb.StartedFrom)
 	return r.stopContainer(ctx, sandboxID, sb.ID)
 }
 
@@ -1057,7 +1057,7 @@ func (r *DockerSandboxRuntime) stopContainer(ctx context.Context, sandboxID, con
 	defer cancelReport()
 	if sb, getErr := r.GetSandbox(reportCtx, sandboxID); getErr == nil {
 		state := stateFromStatus(sb.Status)
-		r.publishSandboxState(reportCtx, sandboxID, state)
+		r.publishSandboxState(reportCtx, sandboxID, state, sb.StartedFrom)
 		if state == StateStopped {
 			return nil
 		}
