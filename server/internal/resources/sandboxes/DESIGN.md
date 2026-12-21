@@ -592,6 +592,20 @@ retried. The pool's own refusal settles, as any failure does, and
 `ErrNotFound` from the pool counts as done. A delete never settles at all
 (below).
 
+An archive or a repair's teardown is retried with no time limit while its pool
+cannot be reached (#2704). If the pool never comes back, the sandbox stays
+`archiving` or `repairing`. A purge does not end the wait: the sandbox then
+reads `deleting`, and the purge waits for the same pool. There is no limit
+because the retry finishes the work without anyone's help once the pool is
+back. A sandbox settled `failed` would stay failed until someone ran the
+archive or repair again (#1043). The published retry error tells a person what
+the sandbox is waiting for.
+
+`createPoolWaitCap` ([below](#creation-while-pool-health-is-unknown)) does not
+limit this wait. Until a repair settles, each retry runs its teardown again
+before its create. While the pool cannot be reached, the retry stops at the
+teardown and never gets to the create, where the cap is checked.
+
 A repair runs its reconcile in the request, so a pool that did not answer it
 reaches the caller: a teardown it left unanswered, or a create waiting on an
 older agent, answers a 409 naming the pool and saying the repair goes on in
