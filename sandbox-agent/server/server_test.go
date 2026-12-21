@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -772,5 +774,99 @@ func TestEveryExecPathReceivesSecretEnvironment(t *testing.T) {
 	}
 	if secrets["FILE_TOKEN"] != "sentinel-file" {
 		t.Fatal("file sentinel removed from source")
+	}
+}
+
+// blockingSampler holds a status computation in its resource sample until
+// the computation's context ends, counting the computations that reach it.
+type blockingSampler struct {
+	resources.Sampler
+	calls   atomic.Int32
+	started chan struct{}
+	ended   chan struct{}
+	endOnce sync.Once
+}
+
+func (s *blockingSampler) Sample(ctx context.Context) resources.Usage {
+	if s.calls.Add(1) == 1 {
+		close(s.started)
+	}
+	<-ctx.Done()
+	s.endOnce.Do(func() { close(s.ended) })
+	return resources.Usage{}
+}
+
+// joinSignal is a poll's context that says when the poll first waits on it:
+// sharedrun.Group.Do asks a caller's Done only once it counts the caller among
+// the run's waiters, so the poll has then joined the computation.
+type joinSignal struct {
+	context.Context
+	once   sync.Once
+	joined chan struct{}
+}
+
+func (c *joinSignal) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.joined) })
+	return c.Context.Done()
+}
+
+// Overlapping status polls share one computation, which runs until the last
+// of them has gone and then stops (#2650). Calling agentStatus directly for
+// each poll passes every other status test and brings back the overlapping
+// listings that kept a slow box from ever answering in time.
+func TestGetSandboxAgentStatusSharesOneComputation(t *testing.T) {
+	sampler := &blockingSampler{
+		Sampler: emptyResources(t),
+		started: make(chan struct{}),
+		ended:   make(chan struct{}),
+	}
+	agent := &handler{
+		ports:           ports.New(ports.Config{Scanner: ports.Procfs{Root: t.TempDir()}}),
+		resourceSampler: sampler,
+	}
+	poll := func(ctx context.Context) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := agent.GetSandboxAgentStatus(ctx, sandboxapi.GetSandboxAgentStatusParams{})
+			done <- err
+		}()
+		return done
+	}
+	first, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	defer cancelSecond()
+	second := &joinSignal{Context: secondCtx, joined: make(chan struct{})}
+
+	firstDone := poll(first)
+	<-sampler.started
+	secondDone := poll(second)
+	select {
+	case <-second.joined:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second poll never waited")
+	}
+	if n := sampler.calls.Load(); n != 1 {
+		t.Fatalf("two overlapping polls ran %d computations, want 1", n)
+	}
+
+	cancelFirst()
+	if err := <-firstDone; err == nil {
+		t.Fatal("the poll that gave up got no error")
+	}
+	select {
+	case <-sampler.ended:
+		t.Fatal("the computation stopped while a poll still waited on it")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	cancelSecond()
+	select {
+	case <-sampler.ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the computation kept running after every poll had gone")
+	}
+	if err := <-secondDone; err == nil {
+		t.Fatal("the last poll to give up got no error")
 	}
 }

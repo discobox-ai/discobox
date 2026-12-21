@@ -1427,3 +1427,60 @@ func TestListLeavesSettledRecordsAlone(t *testing.T) {
 		t.Error("the record a reboot left running was not reconciled")
 	}
 }
+
+// cancelingUnits answers a unit's status as a running unit with its own PID,
+// and cancels the caller's context as it answers: the caller of a listing that
+// gave up while systemd was being asked.
+type cancelingUnits struct {
+	*fakeUnitManager
+	cancel context.CancelFunc
+}
+
+func (u *cancelingUnits) Status(_ context.Context, unit string) (UnitStatus, error) {
+	u.cancel()
+	started := time.Now().UTC()
+	return UnitStatus{Unit: unitBaseName(unit), Loaded: true, Active: true, Status: StatusRunning, PID: 999, StartedAt: &started}, nil
+}
+
+// A refresh whose caller leaves mid-question records nothing: the unit's
+// answer puts the shim's PID and start time in place of the command's, and
+// only the shim's answer, which the caller did not wait for, restores them.
+func TestRefreshAbandonedMidQuestionRecordsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	audit := newRecordingAudit()
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  t.TempDir(),
+		Units:       &cancelingUnits{fakeUnitManager: &fakeUnitManager{}, cancel: cancel},
+		Audit:       audit,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	started := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	exec := manager.withRuntimePaths(Exec{ID: "exec_abandoned", Command: []string{"sleep"}, Unit: "discobox-exec-exec_abandoned", Status: StatusRunning, PID: 123, CreatedAt: started, StartedAt: &started})
+	if err := writeRuntimeIfChanged(exec.RuntimePath, exec); err != nil {
+		t.Fatalf("write runtime: %v", err)
+	}
+	before, err := os.ReadFile(exec.RuntimePath)
+	if err != nil {
+		t.Fatalf("read runtime: %v", err)
+	}
+
+	got := manager.refreshExec(ctx, exec, true)
+
+	after, err := os.ReadFile(exec.RuntimePath)
+	if err != nil {
+		t.Fatalf("read runtime: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("abandoned refresh rewrote the runtime file:\nbefore %s\nafter  %s", before, after)
+	}
+	if got.PID != 123 {
+		t.Errorf("abandoned refresh returned PID %d, want the command's 123", got.PID)
+	}
+	if n := audit.observed[exec.ID]; n != 0 {
+		t.Errorf("abandoned refresh observed the exec %d times", n)
+	}
+}

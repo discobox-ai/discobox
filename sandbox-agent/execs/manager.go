@@ -1815,6 +1815,12 @@ func (m *Manager) refreshExec(ctx context.Context, exec Exec, runtimePresent boo
 // from the one call that lists every exec unit — so a listing or a sweep does
 // not query systemd a second time per exec. A nil unit means ask.
 func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePresent bool, unit *UnitStatus) Exec {
+	// A caller that has gone gets the exec as given: nothing is asked of
+	// systemd or the shim for it, so a listing it abandoned stops here for
+	// every exec it had left to visit.
+	if ctx.Err() != nil {
+		return exec
+	}
 	if settled(exec) {
 		// The file is not touched, so its lock is not taken: an ended run
 		// costs a listing no lock file.
@@ -1889,6 +1895,14 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 				exec = mergeExecStatus(exec, status)
 			}
 		}
+	}
+	// A caller that left while the unit or the shim was being asked may have
+	// left half an answer: applyUnitStatus has put the unit's PID and start
+	// time in place of the command's, and the shim's status that restores
+	// them never came. Recording that would put the shim's PID in the runtime
+	// file, where endOrphanedCommand looks for the command's.
+	if ctx.Err() != nil {
+		return observed
 	}
 	// An observation is a read-modify-write over a record other callers write
 	// too, and the question it answers — what became of the unit — costs a

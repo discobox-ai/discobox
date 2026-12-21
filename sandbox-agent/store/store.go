@@ -50,7 +50,8 @@ type Store struct {
 	// execRecords and execStates are exec_records and exec_states as this
 	// process wrote them, loaded once (loadExecs) and guarded by execCacheMu.
 	// execWriteMu serializes the writes to those tables, each with its update
-	// of the copy, so a reader takes execCacheMu alone and never waits on SQL.
+	// of the copy. A read, and an observation that changes nothing, take
+	// execCacheMu alone, so neither waits behind a write's SQL.
 	execLoadMu  sync.Mutex
 	execsLoaded bool
 	execWriteMu sync.Mutex
@@ -342,8 +343,6 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 	if err := s.loadExecs(ctx); err != nil {
 		return err
 	}
-	s.execWriteMu.Lock()
-	defer s.execWriteMu.Unlock()
 	now := time.Now().UTC()
 	runtime := current.Runtime
 	if runtime == "" {
@@ -365,6 +364,15 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		ObservedAt: now,
 		UpdatedAt:  now,
 	}
+	// The common case, an exec as it was, is answered from the copy alone, so
+	// a listing never waits behind a write that is stalled on SQLite.
+	if s.unchangedExecState(next) {
+		return nil
+	}
+	s.execWriteMu.Lock()
+	defer s.execWriteMu.Unlock()
+	// Read again under the write lock: another observation may have recorded
+	// this state, or another one, since the check above.
 	s.execCacheMu.RLock()
 	previous, hadPrevious := s.execStates[current.ID]
 	s.execCacheMu.RUnlock()
@@ -402,6 +410,14 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 	s.execCacheMu.Unlock()
 	s.execChanged()
 	return nil
+}
+
+// unchangedExecState reports whether the copy already holds next's state.
+func (s *Store) unchangedExecState(next ExecState) bool {
+	s.execCacheMu.RLock()
+	defer s.execCacheMu.RUnlock()
+	previous, ok := s.execStates[next.ExecID]
+	return ok && sameExecState(previous, next)
 }
 
 // sameExecState reports whether two observations of an exec record the same
