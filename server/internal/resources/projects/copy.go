@@ -272,8 +272,8 @@ func (s *Service) copyPools(ctx context.Context, source *model.Project, project 
 //
 // The built-in harnesses are already seeded in the new project against the
 // server's current images, so a built-in copy overlays only what saved
-// harness changes produced — files and the secrets they minted — and the
-// egress level a person set, and
+// harness changes produced — files and the secrets they minted — the egress
+// level a person set, and the config's name, and
 // never the image or its snapshotted label metadata, which would otherwise pin
 // the new project to whatever image the source happened to be seeded from.
 func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project, projectID string, person bool) (string, error) {
@@ -296,6 +296,9 @@ func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project,
 		}
 		return 0
 	})
+	if err := s.renameSeededHarnessConfigs(ctx, sourceConfigs, projectID); err != nil {
+		return "", fmt.Errorf("rename built-in harnesses: %w", err)
+	}
 	copied := map[string]*model.HarnessConfig{}
 	for i := range sourceConfigs {
 		sourceConfig := &sourceConfigs[i]
@@ -319,6 +322,68 @@ func (s *Service) copyHarnessConfigs(ctx context.Context, source *model.Project,
 	return defaultHarnessConfigID, s.copyProjectBindings(ctx, source.ID, projectID, secretIDs, person)
 }
 
+// renameSeededHarnessConfigs gives the new project's seeded built-ins the names
+// their sources have. It runs before any config is created, because a source
+// config may hold the original name of a built-in that was renamed. Names are
+// unique in a project and two built-ins may have swapped theirs, so every
+// built-in that changes name takes its ID as a temporary name first.
+//
+// A project from before a harness was added may not have that built-in, and may
+// have given its name to another config. The source's name wins: the seeded
+// built-in gets the first free numbered name ("Shell 2").
+func (s *Service) renameSeededHarnessConfigs(ctx context.Context, sourceConfigs []model.HarnessConfig, projectID string) error {
+	names := make(map[string]string, len(sourceConfigs)) // by slug
+	taken := make(map[string]bool, len(sourceConfigs))
+	for i := range sourceConfigs {
+		names[sourceConfigs[i].Slug] = sourceConfigs[i].Name
+		taken[sourceConfigs[i].Name] = true
+	}
+	return s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
+		seeded, err := tx.ListHarnessConfigs(ctx, projectID)
+		if err != nil {
+			return err
+		}
+		// The built-ins the source lacks: those whose names are free keep
+		// them, and the others are numbered around every name in use.
+		var displaced []model.HarnessConfig
+		for _, config := range seeded {
+			if _, ok := names[config.Slug]; ok {
+				continue
+			}
+			if taken[config.Name] {
+				displaced = append(displaced, config)
+				continue
+			}
+			names[config.Slug] = config.Name
+			taken[config.Name] = true
+		}
+		for _, config := range displaced {
+			name := config.Name
+			for n := 2; taken[name]; n++ {
+				name = fmt.Sprintf("%s %d", config.Name, n)
+			}
+			names[config.Slug] = name
+			taken[name] = true
+		}
+		renamed := slices.DeleteFunc(seeded, func(config model.HarnessConfig) bool {
+			return names[config.Slug] == config.Name
+		})
+		for i := range renamed {
+			renamed[i].Name = renamed[i].ID
+			if err := tx.UpdateHarnessConfig(ctx, &renamed[i]); err != nil {
+				return fmt.Errorf("%s: %w", renamed[i].Slug, err)
+			}
+		}
+		for i := range renamed {
+			renamed[i].Name = names[renamed[i].Slug]
+			if err := tx.UpdateHarnessConfig(ctx, &renamed[i]); err != nil {
+				return fmt.Errorf("%s: %w", renamed[i].Slug, err)
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.HarnessConfig, projectID string, secretIDs map[string]string, person bool) (*model.HarnessConfig, error) {
 	bindings, err := s.store.ListSecretBindings(ctx, sourceConfig.ProjectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: sourceConfig.ID})
 	if err != nil {
@@ -331,19 +396,21 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 	// to take from the copy as it will from the source.
 	sourceConfig.TakeSavedData()
 
-	config, err := s.store.GetHarnessConfigBySlug(ctx, projectID, sourceConfig.Slug)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
-	if config == nil {
-		// Not one of the seeded built-ins: a user-created harness config, copied
-		// whole. Its image is its own identity, so it does come across.
-		config = &model.HarnessConfig{}
-		*config = *sourceConfig
-		config.ID = id.NewString(id.PrefixHarnessConfig)
-		config.ProjectID = projectID
-		config.PersonSet = config.PersonSet || person
-		if err := s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
+	var config *model.HarnessConfig
+	if err := s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
+		var err error
+		config, err = tx.GetHarnessConfigBySlug(ctx, projectID, sourceConfig.Slug)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if config == nil {
+			// Not one of the seeded built-ins: a user-created harness config, copied
+			// whole. Its image is its own identity, so it does come across.
+			config = &model.HarnessConfig{}
+			*config = *sourceConfig
+			config.ID = id.NewString(id.PrefixHarnessConfig)
+			config.ProjectID = projectID
+			config.PersonSet = config.PersonSet || person
 			if config.ExtendsID != nil {
 				parent, err := tx.GetHarnessConfig(ctx, projectID, *config.ExtendsID)
 				if err != nil {
@@ -364,10 +431,7 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 				return nil
 			}
 			return tx.UpdateHarnessConfigSavedData(ctx, config)
-		}); err != nil {
-			return nil, err
 		}
-	} else {
 		// A person's files are theirs, what boxes once saved among them. A
 		// source from before the set existed has none to give, and the seeded
 		// config keeps its own.
@@ -380,14 +444,14 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 		config.TakeSavedData()
 		config.EnvOverrides = sourceConfig.EnvOverrides
 		config.PersonSet = config.PersonSet || person
-		if err := s.store.UpdateHarnessConfig(ctx, config); err != nil {
-			return nil, err
+		if err := tx.UpdateHarnessConfig(ctx, config); err != nil {
+			return err
 		}
 		// The egress level a person set is theirs, like its files; the hosts
 		// the image declares come with the new project's own seeding.
-		if err := s.store.SetHarnessConfigEgress(ctx, projectID, config.ID, sourceConfig.Egress); err != nil {
-			return nil, err
-		}
+		return tx.SetHarnessConfigEgress(ctx, projectID, config.ID, sourceConfig.Egress)
+	}); err != nil {
+		return nil, err
 	}
 
 	return config, s.copyBindings(ctx, sourceConfig.ProjectID, projectID, bindings, config.ID, secretIDs, person)
