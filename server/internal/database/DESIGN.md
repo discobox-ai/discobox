@@ -135,9 +135,10 @@ were slow (#2640). Three things say more:
 
 `CurrentRead` is the read handle for a read that must see every committed write
 but must not queue on SQLite's one write connection. The store's encryption
-keys use it because the read decides a write, and the harness sign-in states
-use it because the console polls them. It is the read pool, unless that is a
-Postgres replica, which may lag, and then it is the write pool.
+keys use it because the read decides a write. The harness sign-in states, the
+event log and the child authority notifications use it because they are polled.
+It is the read pool, unless that is a Postgres replica, which may lag, and then
+it is the write pool.
 
 Offline uninstall resolves the configured SQLite file and opens a
 read-only connection without migrations or write-pool initialization. Its
@@ -542,7 +543,7 @@ sandboxes, egress changes to project/pool/config, and resource deletion advance
 separate per-resource access and egress versions in the same transaction.
 Reads observe access/deletion versions; writes also observe egress versions. Versions survive deletion and
 recreation. Status/heartbeat updates do not invalidate streams. This is a
-durable notification channel for child access; readers poll the primary, and
+durable notification channel for child access; readers poll `CurrentRead`, and
 failure to read it invalidates ongoing access. No database is recreated.
 
 ## Credential approval scope

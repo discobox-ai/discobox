@@ -60,8 +60,10 @@ func WithReclaim(reclaim func(context.Context) error) Option {
 	}
 }
 
-// WithCurrentRead gives the store the handle that OnCurrentRead and
-// SandboxFromCurrentRead read (database.DB.CurrentRead).
+// WithCurrentRead gives the store the handle that getCurrentRead returns
+// outside a transaction (database.DB.CurrentRead). OnCurrentRead,
+// SandboxFromCurrentRead, the event log reads, and the child authority
+// recheck read on it.
 func WithCurrentRead(read *gorm.DB) Option {
 	return func(s *Store) {
 		s.currentRead = read

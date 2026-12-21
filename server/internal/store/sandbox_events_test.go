@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -451,11 +452,11 @@ func TestStateReportAnnouncesWhatItWritesBackOverARecordedState(t *testing.T) {
 	}
 }
 
-// The stream reads the event log on the write handle: a read replica lagging
-// another would let a page and the head it moves to disagree, and skip events.
-// A store whose read handle is a replica that has seen none of them still
-// streams them.
-func TestSandboxEventLogIsReadOnTheWriteHandle(t *testing.T) {
+// The stream never reads the event log on a read replica: one lagging another
+// would let a page and the head it moves to disagree, and skip events. A store
+// whose read handle is a replica that has seen none of them still streams
+// them.
+func TestSandboxEventLogIsNotReadOnAReplica(t *testing.T) {
 	ctx := context.Background()
 	primary, db := newTestStoreWithDB(t, false)
 	createTestPool(t, primary, "project-1", "pool-1")
@@ -474,6 +475,31 @@ func TestSandboxEventLogIsReadOnTheWriteHandle(t *testing.T) {
 	}
 	if events, err := s.ListLatestSandboxEvents(ctx, "project-1", 0); err != nil || len(events) == 0 {
 		t.Fatalf("latest events = %d, %v; want the primary's", len(events), err)
+	}
+}
+
+// Inside a transaction a read on the current-read handle is the transaction's
+// own, so it sees what the transaction wrote. The store's current-read handle
+// here is another database, which has none of it.
+func TestCurrentReadsInsideATransactionAreItsOwn(t *testing.T) {
+	ctx := context.Background()
+	_, db := newTestStoreWithDB(t, false)
+	_, other := newTestStoreWithDB(t, false)
+	s := store.New(db.Write, other.Write, store.WithCurrentRead(other.Write))
+	if err := s.Transaction(ctx, func(txStore *store.Store, tx *gorm.DB) error {
+		if err := tx.Exec("INSERT INTO child_authority_versions(resource, version) VALUES ('sandboxes/lead', 7)").Error; err != nil {
+			return err
+		}
+		version, err := txStore.ChildAuthorityVersion(ctx, "project-1", "lead", "child", false)
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(version, "7") {
+			t.Errorf("version in the transaction = %q, want its own write", version)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

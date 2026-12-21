@@ -5,14 +5,15 @@ import (
 	"io"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
-// childTransport registers every child request before forwarding. It rechecks
-// after registration, then watches committed primary-database notifications.
-// A lost notification channel fails closed, including across server instances.
+// childTransport holds every child request open in the service's childHolds
+// before forwarding it, which rechecks it against committed primary-database
+// notifications, at once and until it ends. A lost notification channel fails
+// closed, including across server instances.
 type childTransport struct {
 	base      http.RoundTripper
 	service   *Service
@@ -22,36 +23,20 @@ type childTransport struct {
 }
 
 func (t *childTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	ctx, cancel := context.WithCancel(r.Context())
-	version, err := t.service.store.ChildAuthorityVersion(ctx, t.principal.ProjectID, t.principal.SandboxID, t.target, t.write)
+	authority := store.ChildAuthority{ProjectID: t.principal.ProjectID, CallerID: t.principal.SandboxID, TargetID: t.target, Write: t.write}
+	version, err := t.service.store.ChildAuthorityVersion(r.Context(), authority.ProjectID, authority.CallerID, authority.TargetID, authority.Write)
 	if err != nil {
-		cancel()
 		return nil, err
 	}
-	if _, err := (auth.SandboxRoleAuthorizer{Store: t.service.store}).AuthorizeChild(ctx, t.principal, t.target, t.write, r.Method+" "+r.URL.Path); err != nil {
-		cancel()
+	if _, err := (auth.SandboxRoleAuthorizer{Store: t.service.store}).AuthorizeChild(r.Context(), t.principal, t.target, t.write, r.Method+" "+r.URL.Path); err != nil {
 		return nil, err
 	}
-	life := &childLifetime{cancel: cancel, request: r.Body}
-	go func() {
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		// Recheck at once after registration; no mutation can fall in the gap
-		// between the initial check and subscription.
-		for {
-			current, e := t.service.store.ChildAuthorityVersion(ctx, t.principal.ProjectID, t.principal.SandboxID, t.target, t.write)
-			if e != nil || current != version {
-				life.close()
-				return
-			}
-			select {
-			case <-ctx.Done():
-				life.close()
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
+	// The version was read before the authority was checked, so the recheck
+	// sees a change that falls between that check and this hold.
+	ctx, release := t.service.childHolds.Hold(r.Context(), childHold{authority: authority, version: version})
+	life := &childLifetime{release: release, request: r.Body}
+	context.AfterFunc(ctx, life.close)
+	t.service.childHolds.Recheck()
 	resp, err := t.base.RoundTrip(r.WithContext(ctx))
 	if err != nil {
 		life.close()
@@ -75,7 +60,7 @@ func (t *childTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 type childLifetime struct {
 	mu                sync.Mutex
 	closed            bool
-	cancel            context.CancelFunc
+	release           func()
 	request, response io.Closer
 }
 
@@ -88,7 +73,7 @@ func (l *childLifetime) close() {
 	l.closed = true
 	request, response := l.request, l.response
 	l.mu.Unlock()
-	l.cancel()
+	l.release()
 	if request != nil {
 		request.Close()
 	}

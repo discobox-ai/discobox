@@ -541,13 +541,14 @@ func primaryProgramStatus(status []byte) *model.SandboxEventProgram {
 }
 
 // eventLogRead is the handle a stream reads the event log and its position
-// on: the write handle, never a read replica. A stream pages the log after its
+// on: the current-read handle, never a read replica. A stream pages the log after its
 // cursor and then moves the cursor to the head it read; with replicas lagging
 // by different amounts, a page from one and the head from another skip what
 // the first had not yet seen, and a resume landing on a lagging replica reads
-// its own cursor as past the head and is reset (ADR 26-10-29-316 §3).
+// its own cursor as past the head and is reset (ADR 26-10-29-316 §3). Every
+// open stream polls it, so on SQLite it stays off the one write connection.
 func (s *Store) eventLogRead(ctx context.Context) (*gorm.DB, error) {
-	return s.getWrite(ctx)
+	return s.getCurrentRead(ctx)
 }
 
 // SandboxEventPosition is where the event stream stands: the last Seq handed
