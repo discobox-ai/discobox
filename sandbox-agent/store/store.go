@@ -462,7 +462,9 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 				return err
 			}
 		}
-		if previous.ExitedAt == nil && next.ExitedAt != nil {
+		// A run already recorded as ended did not exit now: joinExecState
+		// has only given a missing time to an end an earlier agent recorded.
+		if previous.ExitedAt == nil && next.ExitedAt != nil && !execs.Status(previous.Status).Ended() {
 			return createExecEventTx(tx, current.ID, "exec.exited", "exec exited", execDetails(current))
 		}
 		return nil
@@ -630,16 +632,22 @@ func (s *Store) DeleteExecEventsBefore(ctx context.Context, before time.Time) er
 const pruneBatch = 500
 
 // deleteBefore removes model's rows whose column, a time, is before a time,
-// pruneBatch rows to a transaction.
+// pruneBatch rows to a transaction. It finds them outside the transaction, and
+// by rowid, which every index holds: any index with column in it then answers
+// the search without reading a row, a transcript's bytes among them.
 func (s *Store) deleteBefore(ctx context.Context, model any, column string, before time.Time) error {
 	for {
-		old := s.read.Model(model).Select("id").Where(column+" < ?", before.UTC()).Limit(pruneBatch)
-		result := s.write.WithContext(ctx).Where("id IN (?)", old).Delete(model)
-		if result.Error != nil {
-			return result.Error
+		var old []int64
+		if err := s.read.WithContext(ctx).Model(model).Where(column+" < ?", before.UTC()).Limit(pruneBatch).Pluck("rowid", &old).Error; err != nil {
+			return err
 		}
-		if result.RowsAffected < pruneBatch {
+		if len(old) == 0 {
 			return nil
+		}
+		// The time is asked again: SQLite gives a deleted row's rowid to a new
+		// row, and an exec's shim deletes transcript chunks too.
+		if err := s.write.WithContext(ctx).Where("rowid IN ? AND "+column+" < ?", old, before.UTC()).Delete(model).Error; err != nil {
+			return err
 		}
 	}
 }
@@ -755,6 +763,13 @@ func joinExecState(record execs.Exec, state ExecState) execs.Exec {
 	exec.Ran = state.Ran
 	exec.StartedAt = state.StartedAt
 	exec.ExitedAt = state.ExitedAt
+	if exec.ExitedAt == nil && exec.Status.Ended() && !state.ObservedAt.IsZero() {
+		// An earlier agent recorded some ends without their time. The run was
+		// over by the time that state was observed, so that is its end here:
+		// its start would age a long run that just ended as an old one.
+		observed := state.ObservedAt
+		exec.ExitedAt = &observed
+	}
 	return exec
 }
 

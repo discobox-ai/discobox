@@ -66,7 +66,7 @@ func (m *Manager) Prune(ctx context.Context, before time.Time, keep func(Exec) b
 			if !endedBefore(record, before) || keep(record) {
 				continue
 			}
-			ok, err := m.pruneExec(ctx, record.ID, before)
+			ok, err := m.pruneExec(ctx, record, before)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("prune exec %s: %w", record.ID, err))
 			}
@@ -88,7 +88,8 @@ func (m *Manager) Prune(ctx context.Context, before time.Time, keep func(Exec) b
 
 // pruneExec removes one exec, if it still ended before the cutoff, and
 // reports whether it did.
-func (m *Manager) pruneExec(ctx context.Context, id string, before time.Time) (bool, error) {
+func (m *Manager) pruneExec(ctx context.Context, durable Exec, before time.Time) (bool, error) {
+	id := durable.ID
 	// Only an exec with a runtime file has another process writing it, so one a
 	// reboot left only a record of is locked without costing a lock file.
 	lock := m.lockExec
@@ -99,7 +100,7 @@ func (m *Manager) pruneExec(ctx context.Context, id string, before time.Time) (b
 		// which is never held across a systemd call; stopping an ended run's
 		// unit is harmless should the exec turn out to have moved on, since a
 		// relaunch runs in a unit of its own.
-		if !endedBefore(exec, before) {
+		if !endedBefore(withRecordedEnd(exec, durable), before) {
 			return false, nil
 		}
 		if err := m.units.Stop(ctx, unitName(exec)); err != nil {
@@ -119,7 +120,7 @@ func (m *Manager) pruneExec(ctx context.Context, id string, before time.Time) (b
 		}
 		exec = m.withRuntimePaths(stored)
 	}
-	if !endedBefore(exec, before) {
+	if !endedBefore(withRecordedEnd(exec, durable), before) {
 		return false, nil
 	}
 	if err := m.discard(ctx, record, exec); err != nil {
@@ -146,18 +147,19 @@ func (m *Manager) discard(ctx context.Context, record *recordLock, exec Exec) er
 }
 
 // endedBefore reports whether an exec's run is over and ended before t. It
-// goes by the end, not the creation: a long run that just ended is recent. A
-// run an earlier agent recorded as ended without saying when goes by its
-// start, the latest time known of it.
+// goes by the end, not the start: a long run that just ended is recent. A run
+// with no recorded end is not aged at all, because its start says nothing of
+// how long ago it ended.
 func endedBefore(exec Exec, t time.Time) bool {
-	if !settled(exec) {
-		return false
+	return settled(exec) && exec.ExitedAt != nil && exec.ExitedAt.Before(t)
+}
+
+// withRecordedEnd gives an ended exec, read from a runtime file that does not
+// say when it ended, the end its durable record has. An earlier agent wrote
+// such files, and they outlive an agent upgrade within the boot.
+func withRecordedEnd(exec, record Exec) Exec {
+	if settled(exec) && exec.ExitedAt == nil && exec.Unit == record.Unit {
+		exec.ExitedAt = record.ExitedAt
 	}
-	switch {
-	case exec.ExitedAt != nil:
-		return exec.ExitedAt.Before(t)
-	case exec.StartedAt != nil:
-		return exec.StartedAt.Before(t)
-	}
-	return exec.CreatedAt.Before(t)
+	return exec
 }
