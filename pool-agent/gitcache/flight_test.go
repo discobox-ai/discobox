@@ -30,6 +30,16 @@ type slowRemote struct {
 	fetches  atomic.Int32
 	delay    time.Duration
 	password string
+	// refsRead is closed once the first advertisement has been read from the
+	// remote. The advertisement lists the refs only under protocol v0, so a
+	// test that pushes after refsRead sets protocol.version to 0 in the
+	// cache. The first fetch is then not told of the push. Under v2, git's
+	// default, the refs are listed in a later request, which is not held.
+	refsRead     chan struct{}
+	refsReadOnce sync.Once
+	// hold, when a test sets it before its first pull, holds each
+	// advertisement until it is closed, in place of delay.
+	hold chan struct{}
 }
 
 func newSlowRemote(t *testing.T, remote string, delay time.Duration) (*slowRemote, *Store, string) {
@@ -39,7 +49,7 @@ func newSlowRemote(t *testing.T, remote string, delay time.Duration) (*slowRemot
 		// Windows, and there it answers unreachable.
 		t.Skip("pool Git pull over HTTPS runs on a Linux pool only")
 	}
-	r := &slowRemote{delay: delay}
+	r := &slowRemote{delay: delay, refsRead: make(chan struct{})}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 		if r.password != "" {
 			if _, p, ok := req.BasicAuth(); !ok || p != r.password {
@@ -54,12 +64,17 @@ func newSlowRemote(t *testing.T, remote string, delay time.Duration) (*slowRemot
 			githttp.ServeBackend(out, req, repository, suffix)
 			return
 		}
-		// The refs are read now and answered after delay: a push meanwhile
+		// The refs are read now and answered after the hold: a push meanwhile
 		// is one this fetch was not told of.
 		r.fetches.Add(1)
 		advertised := httptest.NewRecorder()
 		githttp.ServeBackend(advertised, req, repository, suffix)
-		time.Sleep(r.delay)
+		r.refsReadOnce.Do(func() { close(r.refsRead) })
+		if r.hold != nil {
+			<-r.hold
+		} else {
+			time.Sleep(r.delay)
+		}
 		maps.Copy(out.Header(), advertised.Header())
 		out.WriteHeader(advertised.Code)
 		_, _ = out.Write(advertised.Body.Bytes())
@@ -163,7 +178,12 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	first := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 700*time.Millisecond)
+	r, store, path := newSlowRemote(t, remote, 0)
+	r.hold = make(chan struct{})
+	release := sync.OnceFunc(func() { close(r.hold) })
+	// The server's cleanup waits for its requests: a test that fails early
+	// must not leave one held.
+	defer release()
 	key := sourcecache.RemoteKey(r.url)
 	// Protocol v0 lists the refs in the advertisement newSlowRemote holds;
 	// v2 lists them in a request after it.
@@ -172,22 +192,46 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	}
 	second := w.commit("two")
 
-	var wg sync.WaitGroup
-	wg.Add(1)
 	var leader sourcecache.Delivery
+	var leaderErr error
+	leaderDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
-		leader, _ = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: first, Branch: "main"}, nil)
+		defer close(leaderDone)
+		leader, leaderErr = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: first, Branch: "main"}, nil)
 	}()
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-r.refsRead:
+	case <-leaderDone:
+		t.Fatalf("the first pull ended before it read the remote's refs: %+v, %v", leader, leaderErr)
+	}
 	// The remote moves while the first fetch is held, before the second pull
 	// joins it: what the first was told does not reach the second's commit.
 	w.git("push", remote, "main")
 	logs := captureLogs(t)
-	result, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: second, Branch: "main"}, nil)
-	wg.Wait()
-	if leader.Status != sourcecache.Delivered || err != nil || result.Status != sourcecache.Delivered {
-		t.Fatalf("leader %+v; joined pull %+v, %v", leader, result, err)
+	var result sourcecache.Delivery
+	var err error
+	joinedDone := make(chan struct{})
+	go func() {
+		defer close(joinedDone)
+		result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: second, Branch: "main"}, nil)
+	}()
+	// The first fetch is released only once the second pull waits on it. A
+	// second pull that never joins is held in a fetch of its own, or ends.
+	for !sharedFetchHasPulls(store, path, 2) {
+		select {
+		case <-joinedDone:
+			t.Fatalf("the second pull ended without joining the held fetch: %+v, %v", result, err)
+		case <-time.After(time.Millisecond):
+		}
+		if got := r.fetches.Load(); got != 1 {
+			t.Fatalf("the remote was fetched %d times while the first fetch was held, want once: the second pull did not join it", got)
+		}
+	}
+	release()
+	<-leaderDone
+	<-joinedDone
+	if leaderErr != nil || leader.Status != sourcecache.Delivered || err != nil || result.Status != sourcecache.Delivered {
+		t.Fatalf("leader %+v, %v; joined pull %+v, %v", leader, leaderErr, result, err)
 	}
 	if got := r.fetches.Load(); got != 2 {
 		t.Errorf("the remote was fetched %d times, want twice: the shared fetch and the joined pull's own", got)
@@ -202,6 +246,15 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	if joined["sharedFetch"] != true || steps["fetchWait"] == nil || steps["fetch"] == nil || steps["fetchCommit"] != nil {
 		t.Errorf("the second pull did not wait on the shared fetch and then fetch again, without a probe: %v", joined)
 	}
+}
+
+// sharedFetchHasPulls reports whether the cache at path has a shared fetch
+// running that exactly pulls pulls wait on.
+func sharedFetchHasPulls(store *Store, path string, pulls int) bool {
+	locks := store.lock(path)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return locks.flight != nil && locks.flight.users == pulls
 }
 
 // A credentialed pull never shares a fetch: what it brings may be what no
