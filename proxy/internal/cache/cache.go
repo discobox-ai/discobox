@@ -103,8 +103,13 @@ type Entry struct {
 
 // entryHeader is the first line of an entry file.
 type entryHeader struct {
-	Headers  http.Header
-	CachedAt time.Time
+	// StatusCode is always 200, and this release does not read it. Releases up
+	// to v0.21.0-rc.2 answer a hit with it, and they read these entries after a
+	// rollback, or while they drain beside this release during an upgrade.
+	// Without it they answer with status 0 and no body.
+	StatusCode int
+	Headers    http.Header
+	CachedAt   time.Time
 	// BodySize is the number of body bytes that were stored. It is nil in an
 	// entry written by a release that did not record it.
 	BodySize *int64
@@ -264,7 +269,7 @@ func (c *Cache) BeginStreamingPut(key string, resp *http.Response) (*StreamingPu
 	if ct := registryContentType(resp.Header.Get("Content-Type")); ct != "" {
 		stored.Set("Content-Type", ct)
 	}
-	header := entryHeader{Headers: stored, CachedAt: time.Now().UTC()}
+	header := entryHeader{StatusCode: http.StatusOK, Headers: stored, CachedAt: time.Now().UTC()}
 	line, err := header.line(0)
 	if err != nil {
 		return nil, err

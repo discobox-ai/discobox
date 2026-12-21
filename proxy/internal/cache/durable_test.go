@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A hard stop of the pool's host can keep an entry's rename and lose the end
@@ -133,6 +135,39 @@ func TestEntryCutShortWhileRunningIsNotServed(t *testing.T) {
 				t.Errorf("CurrentSize = %d, want 0", size)
 			}
 		})
+	}
+}
+
+// Releases up to v0.21.0-rc.2 answer a hit with the status and the headers in
+// the header line. They read these entries after a rollback, or while they drain
+// during an upgrade, so the names and the status must stay as they expect.
+func TestStoredEntryIsReadableByOlderReleases(t *testing.T) {
+	dir := t.TempDir()
+	c, err := New(Config{Enabled: true, Dir: dir, MaxSizeBytes: 4096, ContentAware: true})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	key := c.Matcher().GenerateKey(cacheableRequest(t, "a"))
+	storeEntry(t, c, key, "layer-bytes")
+	raw, err := os.ReadFile(filepath.Join(dir, cacheKey(key)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, body, _ := bytes.Cut(raw, []byte("\n"))
+	// The header as those releases declare it.
+	var header struct {
+		StatusCode int
+		Headers    http.Header
+		CachedAt   time.Time
+	}
+	if err := json.Unmarshal(line, &header); err != nil {
+		t.Fatalf("header line %q: %v", line, err)
+	}
+	if header.StatusCode != http.StatusOK || header.Headers.Get("Content-Type") != "application/octet-stream" || header.CachedAt.IsZero() {
+		t.Errorf("an older release reads %+v, want status 200, the Content-Type and the time", header)
+	}
+	if string(body) != "layer-bytes" {
+		t.Errorf("an older release reads body %q, want layer-bytes", body)
 	}
 }
 

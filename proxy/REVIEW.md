@@ -217,6 +217,11 @@
   its header line records (`openEntry`). A hit sends the digest of the full body
   and does not hash the file, so a file that a hard stop cut short would reach
   the client as a complete `200`.
+- Do not remove or change a field in a response cache entry's header line
+  without reading how released versions use it (`git show
+  <tag>:proxy/internal/cache/cache.go`). An older release reads new entries
+  after a rollback and while it drains. Leaving out `StatusCode` made v0.20.0
+  answer every hit with status 0.
 - Apply any limit on reading a response cache entry when the entry is stored
   too. A stored response is not spooled, so an entry that no read can open
   leaves its audit row with no body, and a sandbox's own origin picks the

@@ -1450,6 +1450,11 @@ but it would read up to the full size of the cache at startup, or hold back the
 first byte of a hit until the whole layer was read. The proxy fetches the content
 again instead.
 
+Older releases read the entries that this one writes. That happens after a
+rollback, and while an older proxy drains during an upgrade. Releases up to
+v0.21.0-rc.2 answer a hit with the status in the header line, so the line always
+records `200`, although this release does not read it.
+
 If the proxy cannot open or read an entry's file during a hit, for example
 because it has no file descriptors left, the entry stays in the cache and the
 request goes to the origin. A proxy that starts alone deletes an entry that it
