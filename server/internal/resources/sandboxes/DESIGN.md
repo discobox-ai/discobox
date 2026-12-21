@@ -594,17 +594,24 @@ retried. The pool's own refusal settles, as any failure does, and
 
 An archive or a repair's teardown is retried with no time limit while its pool
 cannot be reached (#2704). If the pool never comes back, the sandbox stays
-`archiving` or `repairing`. A purge does not end the wait: the sandbox then
-reads `deleting`, and the purge waits for the same pool. There is no limit
-because the retry finishes the work without anyone's help once the pool is
-back. A sandbox settled `failed` would stay failed until someone ran the
-archive or repair again (#1043). The published retry error tells a person what
-the sandbox is waiting for.
+`archiving` or `repairing`. There is no limit because the retry finishes the
+work without anyone's help once the pool is back. A sandbox settled `failed`
+would stay failed until someone ran the archive or repair again (#1043). The
+published retry error tells a person what the sandbox is waiting for.
+
+Whether a purge ends the wait depends on the sandbox's provider state. A
+sandbox with provider state reads `deleting`, and its purge waits for the same
+pool. A sandbox with none, such as one whose first create failed, is purged
+without waiting for a pool that cannot be reached
+([providers](../../../providers/DESIGN.md)).
 
 `createPoolWaitCap` ([below](#creation-while-pool-health-is-unknown)) does not
-limit this wait. Until a repair settles, each retry runs its teardown again
-before its create. While the pool cannot be reached, the retry stops at the
-teardown and never gets to the create, where the cap is checked.
+limit a repair that has a teardown to run. Until that repair settles, each
+retry runs the teardown again before the create. While the pool cannot be
+reached, the retry stops at the teardown and never gets to the create, where
+the cap is checked. A sandbox that has never run (`pending` or
+`awaiting_source`) has no teardown. Its repair goes straight to the create, so
+the create's own limits apply.
 
 A repair runs its reconcile in the request, so a pool that did not answer it
 reaches the caller: a teardown it left unanswered, or a create waiting on an
