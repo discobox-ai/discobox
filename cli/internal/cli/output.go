@@ -1597,9 +1597,9 @@ func (a *App) writeJobs(cmd *cobra.Command, jobs []apimodel.Job) error {
 // sortedByRecency orders a listing most-recently-touched first, the default for
 // every CLI listing. recency reports the time a value was last touched; use
 // recencyTime to fall back to the creation time for resources that do not track
-// an update time.
+// an update time. It is never nil, so an empty listing is [] in JSON.
 func sortedByRecency[T any](values []T, recency func(T) time.Time) []T {
-	out := append([]T(nil), values...)
+	out := append([]T{}, values...)
 	sort.SliceStable(out, func(i, j int) bool {
 		return recency(out[i]).After(recency(out[j]))
 	})
