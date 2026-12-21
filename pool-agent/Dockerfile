@@ -45,6 +45,9 @@ RUN set -eu \
 # `go tool task go:bump`.
 ENV PATH=/usr/local/go/bin:${PATH} GOPATH=/go GOTOOLCHAIN=local
 
+# DISCOBOX_VERSION is the release the bundle is cut from, which the release
+# passes and the pool agent reports as its own (pkg/version). A build without it
+# reports none.
 FROM go AS build
 ARG TARGETOS TARGETARCH
 
@@ -83,6 +86,7 @@ COPY pkg/rexrelay ./pkg/rexrelay
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig
+COPY pkg/sandboxdiagnostic ./pkg/sandboxdiagnostic
 COPY pkg/sandboxpath ./pkg/sandboxpath
 COPY pkg/sandboxtree ./pkg/sandboxtree
 COPY pkg/sandboxuser ./pkg/sandboxuser
@@ -91,6 +95,7 @@ COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
+COPY pkg/version ./pkg/version
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire
 COPY pkg/wskeepalive ./pkg/wskeepalive
@@ -100,9 +105,10 @@ COPY pool-agent/go.mod pool-agent/go.sum ./pool-agent/
 COPY pool-agent/cmd ./pool-agent/cmd
 COPY pool-agent ./pool-agent
 WORKDIR /src/pool-agent
+ARG DISCOBOX_VERSION=
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/discobox-pool-agent ./cmd/discobox-pool-agent \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w${DISCOBOX_VERSION:+ -X github.com/discobox-ai/discobox/pkg/version.Version=$DISCOBOX_VERSION}" -o /out/discobox-pool-agent ./cmd/discobox-pool-agent \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/discobox-pool-runc ./cmd/discobox-pool-runc
 
 # The pool bundle (ADR 26-10-24-953 §2): the features that make a box a

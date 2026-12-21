@@ -419,10 +419,15 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (b *tailBuffer) message() string {
+// text is what was kept, less the space around it.
+func (b *tailBuffer) text() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if text := strings.TrimSpace(string(b.data)); text != "" {
+	return strings.TrimSpace(string(b.data))
+}
+
+func (b *tailBuffer) message() string {
+	if text := b.text(); text != "" {
 		return text
 	}
 	return "it gave no reason"

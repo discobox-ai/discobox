@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/platform"
@@ -1085,6 +1086,13 @@ func testDockerRuntime(r *DockerSandboxRuntime) *DockerSandboxRuntime {
 	if r.audit == nil {
 		r.audit = &fakeAuditPurger{}
 	}
+	if r.client == nil {
+		// Asked by a diagnostic snapshot alone, in a test with no daemon.
+		r.client, _ = client.New(client.WithHost("tcp://127.0.0.1:1"))
+	}
+	testRuntimesMu.Lock()
+	defer testRuntimesMu.Unlock()
+	testRuntimes[r.root] = append(testRuntimes[r.root], r)
 	return r
 }
 

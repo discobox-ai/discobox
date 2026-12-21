@@ -100,6 +100,7 @@ func newMachineFixture(t *testing.T, config json.RawMessage) *machineFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		awaitBackground(r)
 		// A driver call the test abandoned writes under root until it returns.
 		// The test's own cleanup, which runs before this one, releases it.
 		timeout := time.After(30 * time.Second)
@@ -1653,6 +1654,11 @@ type agentDriver struct {
 	// block: a stop that arrives while an earlier signal is unread sends none,
 	// so a test must not count one signal per stop.
 	killReached chan struct{}
+	// questionsHang, when set, has every question a diagnostic snapshot asks
+	// the guest block until it is closed, whatever its context;
+	// journalAnswers has the journal answer all the same.
+	questionsHang  chan struct{}
+	journalAnswers bool
 	// applyGaps is how many applies reach a guest whose init is not running
 	// for a moment, as one archil's supervisor is about to run again: each
 	// fails with machine.ErrGuestNotRunning, and runs nothing.
@@ -1994,6 +2000,16 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	}
 	if slices.Equal(req.Argv, snapshotCommand) {
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.driver.agents.snapshotScript()}})
+	}
+	if len(req.Argv) > 0 && (req.Argv[0] == "systemctl" || req.Argv[0] == "journalctl") {
+		// What a diagnostic snapshot asks of the guest's systemd, which the
+		// host's is not asked. A driver whose guest exec ignores its context
+		// blocks until questionsHang is closed.
+		if hang := m.driver.questionsHang; hang != nil && (!m.driver.journalAnswers || req.Argv[0] != "journalctl") {
+			<-hang
+			return nil, errors.New("the guest came back")
+		}
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"echo", "guest: " + strings.Join(req.Argv, " ")}})
 	}
 	if len(req.Argv) > 0 && req.Argv[0] == "tail" {
 		// A fake guest's command runs on the host: the logs a build's

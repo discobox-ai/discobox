@@ -26,10 +26,12 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/sandboxdiagnostic"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/diagnosticoutbox"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	poolagentserver "github.com/discobox-ai/discobox/pool-agent/server"
 	"github.com/discobox-ai/vm/pkg/machine"
@@ -456,6 +458,71 @@ func TestHTTPClientReportsSandboxStates(t *testing.T) {
 	}
 }
 
+// A diagnostic snapshot is posted with the pool's own assertion. Only the
+// route's own problem types refuse one for good: a bare status may be an older
+// control plane's, or a proxy's, and is sent again.
+func TestHTTPClientReportsASandboxDiagnostic(t *testing.T) {
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKeyText, err := poolauth.EncodePublicKey(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := sandboxdiagnostic.Document{ID: sandboxdiagnostic.NewID(time.Now()), SandboxID: "sandbox-1", First: true}
+	for _, test := range []struct {
+		name    string
+		status  int
+		body    string
+		refused string
+	}{
+		{"taken", http.StatusNoContent, "", ""},
+		{"not hosted", http.StatusNotFound, `{"type":"` + sandboxdiagnostic.ErrorTypeNotHosted + `","detail":"gone"}`, sandboxdiagnostic.ErrorTypeNotHosted},
+		{"invalid", http.StatusUnprocessableEntity, `{"type":"` + sandboxdiagnostic.ErrorTypeInvalid + `"}`, sandboxdiagnostic.ErrorTypeInvalid},
+		{"no such route", http.StatusNotFound, "404 page not found", ""},
+		{"another problem", http.StatusNotFound, `{"type":"not_found"}`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost {
+					return // A port probe.
+				}
+				if r.URL.Path != "/api/pool-agent/pool-1/sandbox-diagnostics" {
+					t.Errorf("path = %q", r.URL.Path)
+				}
+				_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+				if claims, err := poolauth.VerifyToken(publicKeyText, token); err != nil || claims.ProjectID != "project-1" || claims.PoolID != "pool-1" {
+					t.Errorf("claims = %+v, %v", claims, err)
+				}
+				var got sandboxdiagnostic.Document
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got.ID != document.ID || got.SandboxID != "sandbox-1" || !got.First {
+					t.Errorf("document = %+v, %v", got, err)
+				}
+				w.WriteHeader(test.status)
+				_, _ = w.Write([]byte(test.body))
+			}))
+			defer server.Close()
+			err := poolagent.NewHTTPClient(server.URL, poolagent.WithHTTPClient(server.Client())).ReportSandboxDiagnostic(context.Background(), poolagent.SandboxDiagnosticRequest{
+				ProjectID: "project-1", PoolID: "pool-1", PrivateKey: privateKey, Document: document,
+			})
+			var refused *diagnosticoutbox.RefusedError
+			switch {
+			case test.status == http.StatusNoContent:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case test.refused == "":
+				if err == nil || errors.As(err, &refused) {
+					t.Fatalf("error = %v, want one that is sent again", err)
+				}
+			case !errors.As(err, &refused) || refused.Type != test.refused:
+				t.Fatalf("error = %v, want a refusal of type %q", err, test.refused)
+			}
+		})
+	}
+}
+
 // The held set is what the volume reaper judges every tree against, so the
 // client reads it with the pool's own assertion, and a body that does not carry
 // it is an error rather than a set with nothing in it: an empty set would
@@ -735,6 +802,10 @@ type stateRecordingClient struct {
 
 func (c *stateRecordingClient) ReportSandboxStates(_ context.Context, req poolagent.SandboxStateRequest) error {
 	c.reports <- req
+	return nil
+}
+
+func (c *stateRecordingClient) ReportSandboxDiagnostic(context.Context, poolagent.SandboxDiagnosticRequest) error {
 	return nil
 }
 

@@ -267,6 +267,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`pkg/copyarchive`](pkg/copyarchive/DESIGN.md) | Restricted, rooted streaming copy archives shared by the CLI and default-user files helper. |
 | `pkg/tarlinks` | Shared hard-link identity index for streamed copy and durable sandbox archives. |
 | [`pkg/tarsums`](pkg/tarsums) | A tar archive whose last member is a `SHA256SUMS` in `sha256sum`'s own format, and a reader that ends it with `io.EOF` only once that member has arrived and matched. Shared because every hop of a discobox transfer writes and verifies one — the sandbox agent's export mode and the pool agent for a sandbox's tree, the server for a `.dbox` — and each writes its own sums only after verifying what it read. See [ADR 0123](docs/adr/0123-a-discobox-is-exported-as-its-spec-and-its-durable-tree.md) §8. |
+| [`pkg/sandboxdiagnostic`](pkg/sandboxdiagnostic) | A diagnostic snapshot of a failed or stalled power operation (ADR 26-12-12-243): the document the pool agent writes and posts, its IDs, the size of each section, and the refusals the server answers a post with. Its shape is kept by hand in step with `SandboxDiagnostic` in `api/openapi/server.yaml`. |
 | [`pkg/sandboxtree`](pkg/sandboxtree) | A sandbox's durable tree as a tar: its subtrees (`data`, `sources`, `origins`), the walk that writes a directory into one — hard links stored once, sockets and fifos skipped, a file that changed length ending the archive — and the check that an entry's name is inside the subtrees a writer may send. Shared because two processes write one tree: the sandbox agent's export mode writes `data` and `sources`, and the pool agent verifies that stream, re-emits it and adds its own `origins` ([ADR 0129](docs/adr/0129-the-sandbox-agent-reads-the-tree-an-export-carries.md)). |
 | [`pkg/hostscope`](pkg/hostscope) | The one spelling of a destination host every side shares (`Normalize`, `List`: lowercased, no port or IPv6 brackets, no trailing dot, which is `Host`'s reading, and an IP literal as its one address: an IPv4-mapped IPv6 address, a numeric or short IPv4 spelling inet_aton reads (`3221225985`, `192.513`, `0xc0.0.2.1`) and a well-known NAT64 address (`64:ff9b::/96`) as the IPv4 address, an IPv6 zone kept only on a link-scoped address, where it names the link; a host that is not ASCII mapped as Go's transport maps it before it dials (UTS 46: `１２７.0.0.1` is `127.0.0.1`, `ＡＰＩ.h` is `api.h`); `Host` alone, the host as written, is what the proxy presents a client or dials), and what a credential's report scope covers: a scope covers itself and everything beneath it, never its parent. The proxy's match of a request against a report scope (ADR 26-10-13-595) is what still reads that rule; a secret route's host does not — it covers itself alone, and `*.h` names the hosts beneath h (`secretroute`, ADR 26-10-27-880 §4), so a route is never matched with `Covers`. Shared because the control plane stores hosts in the form the proxy reports them, and a spelling that differed would match nothing. |
 | [`pkg/hostport`](pkg/hostport) | A port read as the number Go dials, written one way (`Port`: `0443` is `443`), so a rule keyed by a port is not stepped around by a padded one. Its own package, standard library only, because `agentcreds` reads a trust's port with it and must stay standard library only for `discobox-access`, while `hostscope` links `golang.org/x/net/idna`. |
@@ -501,10 +502,10 @@ flowchart LR
   (`internal/cmd/discobox-main-build`'s `unpinnedImages`). An
   image a later build no longer pushes keeps its main-build tags until deleted
   by hand.
-  Untagged versions stay: the reproducible agent, pool and harness bundles
-  share manifests across builds and releases. The platform bundle shares only
-  its unchanged layers, since its in-box CLI layer carries each build's
-  version and so moves its manifests. A main CLI whose build is gone says so
+  Untagged versions stay: the reproducible agent and harness bundles share
+  manifests across builds and releases. The platform and pool bundles share
+  only their unchanged layers, since the in-box CLI's layer and the pool
+  agent's carry each build's version and so move their manifests. A main CLI whose build is gone says so
   when it stages its server or images, and how to install the newest: `brew
   upgrade discobox-main` when it runs as `discobox-main`, the install script
   otherwise. After publishing, the build tells the tap (below) and prunes;

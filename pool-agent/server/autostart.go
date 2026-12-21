@@ -87,7 +87,7 @@ func (s *sandboxService) startOnUse(need sandboxNeed, next http.Handler) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sandboxID := chi.URLParam(r, "sandboxId")
 		if sandboxID != "" {
-			if err := s.runtime.EnsureSandboxRunning(r.Context(), sandboxID); err != nil {
+			if err := s.runtime.EnsureSandboxRunning(sandboxruntime.WithTrigger(r.Context(), sandboxruntime.TriggerStartOnUse), sandboxID); err != nil {
 				// These conflicts tell the caller to unarchive or repair the
 				// sandbox before trying again.
 				if errors.Is(err, sandboxruntime.ErrArchived) || errors.Is(err, sandboxruntime.ErrNoContainer) {

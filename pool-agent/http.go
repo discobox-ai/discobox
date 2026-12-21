@@ -13,9 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
-
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxdiagnostic"
+	"github.com/discobox-ai/discobox/pool-agent/diagnosticoutbox"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
 )
 
@@ -25,6 +26,7 @@ const (
 	defaultSandboxAgentStatusTokensPath = "/api/pool-agent/{poolId}/sandbox-agent-status-tokens" //nolint:gosec // Route path, not a credential value.
 	defaultSandboxAgentStatusPath       = "/api/pool-agent/{poolId}/sandbox-agent-status"
 	defaultSandboxInventoriesPath       = "/api/pool-agent/{poolId}/sandbox-inventories"
+	defaultSandboxDiagnosticsPath       = "/api/pool-agent/{poolId}/sandbox-diagnostics"
 	defaultPoolResourcesPath            = "/api/pool-agent/{poolId}/resources"
 	defaultHeldSandboxesPath            = "/api/pool-agent/{poolId}/sandboxes"
 )
@@ -304,6 +306,52 @@ func (c *HTTPClient) ReportSandboxInventories(ctx context.Context, req SandboxIn
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ReportSandboxDiagnostic sends one diagnostic snapshot to the control plane.
+// It answers a *diagnosticoutbox.RefusedError where the control plane will
+// never take the snapshot, which only the route's own problem types say: a
+// status alone may be an older control plane's.
+func (c *HTTPClient) ReportSandboxDiagnostic(ctx context.Context, req SandboxDiagnosticRequest) error {
+	baseURL := strings.TrimRight(firstNonEmpty(req.ControlPlaneURL, c.baseURL), "/")
+	if baseURL == "" {
+		return fmt.Errorf("control plane URL is required")
+	}
+	token, err := poolauth.CreateToken(req.PrivateKey, poolauth.Claims{ProjectID: req.ProjectID, PoolID: req.PoolID})
+	if err != nil {
+		return fmt.Errorf("create pool assertion: %w", err)
+	}
+	body, err := json.Marshal(req.Document)
+	if err != nil {
+		return err
+	}
+	path := strings.ReplaceAll(defaultSandboxDiagnosticsPath, "{poolId}", url.PathEscape(req.PoolID))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	var problem struct {
+		Type   string `json:"type"`
+		Detail string `json:"detail"`
+	}
+	if json.Unmarshal(data, &problem) == nil {
+		switch problem.Type {
+		case sandboxdiagnostic.ErrorTypeNotHosted, sandboxdiagnostic.ErrorTypeInvalid, sandboxdiagnostic.ErrorTypeTooLarge:
+			return &diagnosticoutbox.RefusedError{Type: problem.Type, Detail: problem.Detail}
+		}
+	}
+	return fmt.Errorf("report a sandbox diagnostic failed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 }
 
 // ReportPoolResources pushes this report's pool-wide and per-sandbox resource
