@@ -431,6 +431,9 @@ race between two creates, or a drawn handle that is taken. `ErrPoolNameTaken` is
 store-owned: `CreatePool` or `UpdatePool` refused by `idx_pool_project_name`.
 The pool service checks no name first, so this error is every answer to a
 taken pool name, two concurrent creates included.
+`ErrHarnessConfigNameTaken` is store-owned: `CreateHarnessConfig` or
+`UpdateHarnessConfig` refused by `idx_harness_config_project_name`. The harness
+config service checks no name first either.
 
 Map database-specific not-found errors to `ErrNotFound` at the store boundary
 (`mapNotFound`). Use `ErrGenerationConflict` when a generation-guarded or

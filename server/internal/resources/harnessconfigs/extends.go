@@ -2,6 +2,7 @@ package harnessconfigs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
@@ -64,18 +65,14 @@ func (s *Service) createVariant(ctx context.Context, projectID string, input ser
 		if err != nil {
 			return err
 		}
-		configs, err := tx.ListHarnessConfigs(ctx, projectID)
-		if err != nil {
+		if _, err := tx.GetHarnessConfigBySlug(ctx, projectID, slug); err == nil {
+			return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("harness config slug %q already in use", slug))
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
-		}
-		for _, existing := range configs {
-			if existing.Slug == slug || existing.Name == name {
-				return apperrors.NewStatusError(http.StatusConflict, "harness config name or slug already in use")
-			}
 		}
 		cfg.ExtendsID = &parent.ID
 		cfg.InheritBundle(parent)
-		return tx.CreateHarnessConfig(ctx, cfg)
+		return harnessConfigNameTaken(tx.CreateHarnessConfig(ctx, cfg), name)
 	})
 	if err != nil {
 		return nil, err

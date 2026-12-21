@@ -161,11 +161,6 @@ func (s *Service) CreateHarnessConfig(ctx context.Context, projectID string, inp
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	if _, err := s.store.GetHarnessConfigByName(ctx, projectID, name); err == nil {
-		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("harness config name %q already in use", name))
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, err
-	}
 
 	// The label is the whole snapshot of the bundle's files. A person's files
 	// given beside it are the config's first overrides (ADR 26-11-04-028 §3):
@@ -185,13 +180,25 @@ func (s *Service) CreateHarnessConfig(ctx context.Context, projectID string, inp
 	}
 	snapshotImageMetadata(config, inspected)
 	if err := s.store.CreateHarnessConfig(ctx, config); err != nil {
-		return nil, err
+		return nil, harnessConfigNameTaken(err, name)
 	}
 	stored, err := s.store.GetHarnessConfig(ctx, projectID, config.ID)
 	if err != nil {
 		return nil, err
 	}
 	return stored, nil
+}
+
+// harnessConfigNameTaken answers the store's refusal of a name another harness
+// config in the project holds as a conflict naming it, and leaves any other
+// error as it is. The refusal comes from the unique index alone, so two
+// creates that race for one name get the same answer as a create after the
+// first.
+func harnessConfigNameTaken(err error, name string) error {
+	if errors.Is(err, store.ErrHarnessConfigNameTaken) {
+		return apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("harness config name %q already in use", name))
+	}
+	return err
 }
 
 func (s *Service) GetHarnessConfig(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error) {
@@ -281,7 +288,7 @@ func (s *Service) UpdateHarnessConfig(ctx context.Context, projectID, configID s
 		personLevel = &config.Egress
 	}
 	if err := s.updateHarnessConfig(ctx, config, personLevel); err != nil {
-		return nil, err
+		return nil, harnessConfigNameTaken(err, config.Name)
 	}
 	stored, err := s.store.GetHarnessConfig(ctx, projectID, configID)
 	if err != nil {
@@ -541,7 +548,7 @@ func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skipped
 			}
 			snapshotImageMetadata(config, metadata)
 			if err := s.store.CreateHarnessConfig(ctx, config); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("seed built-in harness %s named %q: %w", seed.Slug, seed.Name, err)
 			}
 			slog.InfoContext(ctx, "seeded built-in harness config",
 				"harnessConfigId", config.ID, "slug", seed.Slug, "bundle", bundle)

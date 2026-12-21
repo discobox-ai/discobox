@@ -161,7 +161,8 @@ true of it, and true *by rule* rather than by slug:
   configuration; an explicitly selected release manifest replaces the
   environment overrides. Seeding never touches the saved overlay. A seed whose slug
   belongs to a user-created config fails visibly before inspection or
-  mutation.
+  mutation. A new seed whose name another config holds under a different
+  slug fails at the insert, with an error naming the built-in and the name.
 - Seeding is **not** how a test gets a harness config. It reads metadata off a
   bundle's label, so it needs a daemon, layout or registry holding bundles a
   checkout may never have built. Tests that need a
@@ -519,6 +520,14 @@ Deleting a default harness is fine: `store.DeleteHarnessConfig` clears the
 pointer in the same transaction, and a project with no default refuses a create
 that names no harness (ADR 0048) rather than resolving to one nobody chose.
 Delete is refused (409) while any sandbox still references the config.
+
+A harness config name is unique within its project
+(`idx_harness_config_project_name`). The index is the only check. It refuses a
+create, a variant create, or a rename to a taken name, the store answers
+`store.ErrHarnessConfigNameTaken` on SQLite, Postgres, and Turso, and the
+service turns that into a 409 naming the name. Two concurrent creates of one
+name get the same answer. A slug has no unique index: a create reads it first
+and answers a taken one with a 409.
 
 ## Boundaries
 

@@ -2,12 +2,15 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/discobox-ai/x/gormdb"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -98,8 +101,21 @@ func (s *Store) CreateHarnessConfig(ctx context.Context, config *model.HarnessCo
 	if config.ExtendsID == nil {
 		config.PersonSet = config.PersonSet || model.PersonWrite(ctx)
 	}
-	return write.Create(config).Error
+	if err := write.Create(config).Error; err != nil {
+		if gormdb.IsUniqueViolation(err, "idx_harness_config_project_name", "harness_configs", "project_id", "name") {
+			return ErrHarnessConfigNameTaken
+		}
+		return err
+	}
+	return nil
 }
+
+// ErrHarnessConfigNameTaken is CreateHarnessConfig's and UpdateHarnessConfig's
+// refusal of a name another harness config in the project holds, by
+// idx_harness_config_project_name. The index is the authority on a harness
+// config name's uniqueness, two concurrent creates included, so the service
+// checks no name first.
+var ErrHarnessConfigNameTaken = errors.New("a harness config in this project already holds that name")
 
 func (s *Store) GetHarnessConfig(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error) {
 	read, err := s.getRead(ctx)
@@ -187,6 +203,9 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 		config.Revision++
 		result = tx.Model(&model.HarnessConfig{}).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Select("*").Omit(egressColumn, "Project", "Sandboxes").Updates(config)
 		if result.Error != nil {
+			if gormdb.IsUniqueViolation(result.Error, "idx_harness_config_project_name", "harness_configs", "project_id", "name") {
+				return ErrHarnessConfigNameTaken
+			}
 			return result.Error
 		}
 		if result.RowsAffected != 1 {

@@ -144,3 +144,26 @@ func TestUpdateHarnessConfigConfiguredFiles(t *testing.T) {
 		t.Fatalf("declared files = %+v, want them untouched", updated.Files)
 	}
 }
+
+// A rename to a name another config in the project holds is refused as a
+// conflict naming the name, never as the unique index's raw refusal.
+func TestRenameHarnessConfigToTakenNameConflicts(t *testing.T) {
+	ctx := context.Background()
+	svc, st, configID := newBindingService(t)
+	other := &model.HarnessConfig{ProjectID: "project-1", Slug: "claude", Name: "Claude", RunCommand: []string{"claude"}}
+	if err := st.CreateHarnessConfig(ctx, other); err != nil {
+		t.Fatalf("create second harness config: %v", err)
+	}
+	config, err := st.GetHarnessConfig(ctx, "project-1", configID)
+	if err != nil {
+		t.Fatalf("get harness config: %v", err)
+	}
+
+	body := services.UpdateHarnessConfigBody{Revision: config.Revision}
+	body.SetName(apigen.NewOptString("Claude"))
+	_, err = svc.UpdateHarnessConfig(ctx, "project-1", configID, body)
+	conflict(t, err)
+	if want := `harness config name "Claude" already in use`; err.Error() != want {
+		t.Fatalf("err = %q, want %q", err, want)
+	}
+}
