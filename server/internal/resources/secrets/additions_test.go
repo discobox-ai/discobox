@@ -121,7 +121,7 @@ func TestAnAdditionIsGrantedBesideTheBaseAndLapsesAlone(t *testing.T) {
 	if err != nil || resolved.Status != model.SecretRequestStatusApproved || resolved.ExpiresAt != nil {
 		t.Fatalf("resolve = %+v, %v; want the value, held for as long as the base", resolved, err)
 	}
-	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
 	if err != nil || len(listed) != 1 || len(listed[0].Grants) != 2 || !listed[0].Grants[1].Adds || listed[0].ExpiresAt != nil {
 		t.Fatalf("listed = %+v, %v; want one credential under two grants, lasting as the base does", listed, err)
 	}
@@ -358,7 +358,7 @@ func TestAnAdditionUnderABaseTurnedRawStopsApplying(t *testing.T) {
 	if !strings.Contains(reason, "hands over the value itself") {
 		t.Fatalf("addition listed as %q, want it not applied beside a raw base", reason)
 	}
-	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
 	if err != nil || len(listed) != 1 || len(listed[0].Grants) != 1 {
 		t.Fatalf("listed = %+v, %v; want the raw base's grant alone", listed, err)
 	}

@@ -58,7 +58,7 @@ func TestADiscoboxIsCreatedWithTheSecretsItIsGiven(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
-	credentials, err := svc.ListSandboxCredentials(ctx, created.PoolID, created.ID)
+	credentials, err := svc.ListSandboxCredentials(ctx, created.PoolID, created.ID, false)
 	if err != nil {
 		t.Fatalf("list credentials: %v", err)
 	}

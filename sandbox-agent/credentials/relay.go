@@ -220,9 +220,9 @@ func (r *Relay) current() *poolClient {
 	return r.client
 }
 
-func (r *Relay) List(ctx context.Context) ([]agentcreds.Credential, error) {
+func (r *Relay) List(ctx context.Context, query agentcreds.ListQuery) ([]agentcreds.Credential, error) {
 	client := r.current()
-	credentials, err := client.protocol.List(ctx)
+	credentials, err := client.protocol.List(ctx, query)
 	if err != nil {
 		return nil, err
 	}

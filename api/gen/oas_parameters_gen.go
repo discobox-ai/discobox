@@ -13727,6 +13727,8 @@ type ListSandboxCredentialsParams struct {
 	// Sandbox whose credentials to list (its effective use bindings, each in its variable, and its
 	// delegate bindings).
 	SandboxId string
+	// Report the route lists each grant and delegation is held to.
+	Routes OptBool `json:",omitempty,omitzero"`
 }
 
 func unpackListSandboxCredentialsParams(packed middleware.Parameters) (params ListSandboxCredentialsParams) {
@@ -13743,6 +13745,15 @@ func unpackListSandboxCredentialsParams(packed middleware.Parameters) (params Li
 			In:   "query",
 		}
 		params.SandboxId = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "routes",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Routes = v.(OptBool)
+		}
 	}
 	return params
 }
@@ -13826,6 +13837,47 @@ func decodeListSandboxCredentialsParams(args [1]string, argsEscaped bool, r *htt
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "sandboxId",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: routes.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "routes",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotRoutesVal bool
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToBool(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotRoutesVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Routes.SetTo(paramsDotRoutesVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "routes",
 			In:   "query",
 			Err:  err,
 		}

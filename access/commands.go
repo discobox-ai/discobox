@@ -17,15 +17,16 @@ import (
 )
 
 func runList(ctx context.Context, args []string) int {
-	var structured bool
+	var structured, routes bool
 	flags := flag.NewFlagSet(Name+" list", flag.ContinueOnError)
 	flags.BoolVar(&structured, "json", false, "emit JSON")
+	flags.BoolVar(&routes, "routes", false, "also show the routes each credential may be sent on")
 	if !parse(flags, args) {
 		return exitUsage
 	}
 	out := newEmitter(structured)
 
-	credentials, err := newClient().List(ctx)
+	credentials, err := newClient().List(ctx, agentcreds.ListQuery{Routes: routes})
 	if err != nil {
 		return out.report(err)
 	}
@@ -39,7 +40,7 @@ func runList(ctx context.Context, args []string) int {
 			return
 		}
 		for _, credential := range credentials {
-			writeCredential(w, credential)
+			writeCredential(w, credential, routes)
 		}
 	})
 	return exitOK
@@ -82,8 +83,9 @@ func runEnv(ctx context.Context, args []string) int {
 
 // writeCredential is one credential on one line: where it is delivered, where
 // it may go, and how long it lasts. A delegation is delivered nowhere, so its
-// line says what it is instead of naming a variable.
-func writeCredential(w io.Writer, credential agentcreds.Credential) {
+// line says what it is instead of naming a variable. With routes, the route
+// lists it is held to follow, under the grant they are of.
+func writeCredential(w io.Writer, credential agentcreds.Credential, routes bool) {
 	delivered := credential.EnvVar
 	switch {
 	case credential.Purpose == agentcreds.PurposeDelegate:
@@ -98,6 +100,13 @@ func writeCredential(w io.Writer, credential agentcreds.Credential) {
 	}
 	if len(credential.Grants) < 2 {
 		fmt.Fprintf(w, "%s (%s → %s) %s\n", credential.Name, delivered, strings.Join(credential.Hosts, ", "), expiry(credential.ExpiresAt))
+		if routes {
+			lists := credential.RouteLists
+			if len(credential.Grants) == 1 {
+				lists = credential.Grants[0].RouteLists
+			}
+			writeRouteLists(w, "  ", lists)
+		}
 	} else {
 		// Held to several grants (ADR 26-11-03-329 §6): each its own line, so
 		// what goes when an addition lapses, and what stays, is read off it.
@@ -108,6 +117,9 @@ func writeCredential(w io.Writer, credential agentcreds.Credential) {
 				what = "  added"
 			}
 			fmt.Fprintf(w, "%s → %s %s\n", what, strings.Join(grant.Hosts, ", "), expiry(grant.ExpiresAt))
+			if routes {
+				writeRouteLists(w, "    ", grant.RouteLists)
+			}
 		}
 	}
 	for _, rejection := range credential.Rejections {
@@ -115,6 +127,41 @@ func writeCredential(w io.Writer, credential agentcreds.Credential) {
 	}
 	if credential.Delivery == agentcreds.DeliveryPending {
 		fmt.Fprintf(w, "  PENDING DELIVERY: granted, and not usable in this discobox yet: %s\n", credential.Awaiting)
+	}
+}
+
+// writeRouteLists are the route lists one grant or delegation is held to, each
+// route on a line of its own in the typed form a request names it in. Lists
+// the service did not report are said to be so, never shown as none: a service
+// that predates the question ignores it.
+func writeRouteLists(w io.Writer, indent string, lists []agentcreds.RouteList) {
+	if len(lists) == 0 {
+		fmt.Fprintf(w, "%sroutes not reported: the credentials service is older than this command, or there are too many to list\n", indent)
+		return
+	}
+	if len(lists) > 1 {
+		fmt.Fprintf(w, "%sa request must match a route in each of these %d lists:\n", indent, len(lists))
+	}
+	for _, list := range lists {
+		whose := list.Source
+		switch list.Source {
+		case agentcreds.RouteSourceSecret:
+			whose = "the credential's own routes"
+		case agentcreds.RouteSourceConstraint:
+			whose = "a further limit on the credential"
+		case agentcreds.RouteSourceBinding:
+			whose = "the routes granted here"
+		case agentcreds.RouteSourceParent:
+			whose = "the delegation it was handed on under"
+		}
+		if len(list.Routes) == 0 {
+			fmt.Fprintf(w, "%s%s: none, so nothing is allowed\n", indent, whose)
+			continue
+		}
+		fmt.Fprintf(w, "%s%s:\n", indent, whose)
+		for _, route := range list.Routes {
+			fmt.Fprintf(w, "%s  %s\n", indent, route)
+		}
 	}
 }
 
@@ -555,7 +602,7 @@ func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 				continue
 			}
 			fmt.Fprint(w, "    ")
-			writeCredential(w, *credential)
+			writeCredential(w, *credential, false)
 			switch {
 			case credential.Purpose == agentcreds.PurposeDelegate:
 			case part.status.Status == agentcreds.StatusDelivering:

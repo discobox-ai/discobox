@@ -2,6 +2,8 @@ package secrets_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -275,7 +278,7 @@ func TestGrantedCredentialIsListedForItsSandbox(t *testing.T) {
 	delegate := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Delegate: true,
 		Routes: []model.SecretRoute{{Hosts: []string{"api.github.com"}}}})
 
-	credentials, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	credentials, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -295,16 +298,147 @@ func TestGrantedCredentialIsListedForItsSandbox(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	unmarked, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	unmarked, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
 	if err != nil || len(unmarked) == 0 || len(unmarked[0].Grants) != 1 || unmarked[0].Grants[0].BindingRevision != "" {
 		t.Fatalf("credentials = %+v, %v; want no revision for a pool that takes no marks", unmarked, err)
+	}
+}
+
+// Asked for routes, a listing says every list each grant is held to, with
+// whose it is: the secret's, a constraint it keeps, the binding's, and the
+// delegation's it was handed on under. An addition says its own, and a
+// delegation says what is handed on under it is held to.
+func TestAListingReportsEveryRouteListAGrantIsHeldTo(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newAgentCredentialService(t)
+	secret := createRoutedSecret(ctx, t, svc, "github", "api.github.com", 0)
+	if err := st.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Model(&model.Secret{}).Where("id = ?", secret.ID).Select("RouteConstraints").
+			Updates(&model.Secret{RouteConstraints: [][]model.SecretRoute{secretroute.RefusingList(), {{Hosts: []string{"*"}}}}}).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reads := model.SecretRoute{Hosts: []string{"api.github.com"}, Methods: []string{"GET"}, Paths: []string{"/repos/**"}}
+	query := model.SecretRoute{Hosts: []string{"api.github.com"}, Paths: []string{"/graphql"}, GraphQL: &secretroute.GraphQL{Operations: []string{"query"}}}
+	parent := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: leadID, Delegate: true, Routes: []model.SecretRoute{reads, query}})
+	mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Use: true, EnvName: "GH_TOKEN", Routes: []model.SecretRoute{query}, ParentID: parent.ID})
+	mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Use: true, Adds: true, EnvName: "GH_TOKEN", Routes: []model.SecretRoute{reads}})
+	mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Delegate: true})
+
+	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, true)
+	if err != nil || len(listed) != 2 || len(listed[0].Grants) != 2 {
+		t.Fatalf("list = %+v, %v; want a use under two grants and a delegation", listed, err)
+	}
+	own := []agentcreds.RouteList{
+		{Source: agentcreds.RouteSourceSecret, Routes: []string{"api.github.com"}},
+		{Source: agentcreds.RouteSourceConstraint, Routes: []string{}},
+		{Source: agentcreds.RouteSourceConstraint, Routes: []string{"*"}},
+	}
+	const readsText, queryText = "GET api.github.com/repos/**", "api.github.com/graphql graphql=query"
+	for _, tc := range []struct {
+		what string
+		got  []agentcreds.RouteList
+		want []agentcreds.RouteList
+	}{
+		{"the binding", listed[0].Grants[0].RouteLists, append(slices.Clone(own),
+			agentcreds.RouteList{Source: agentcreds.RouteSourceBinding, Routes: []string{queryText}},
+			agentcreds.RouteList{Source: agentcreds.RouteSourceParent, Routes: []string{readsText, queryText}})},
+		{"the addition", listed[0].Grants[1].RouteLists, append(slices.Clone(own),
+			agentcreds.RouteList{Source: agentcreds.RouteSourceBinding, Routes: []string{readsText}})},
+		{"the delegation", listed[1].RouteLists, own},
+	} {
+		if !reflect.DeepEqual(tc.got, tc.want) {
+			t.Errorf("%s is held to %+v, want %+v", tc.what, tc.got, tc.want)
+		}
+	}
+
+	plain, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
+	if err != nil || plain[0].Grants[0].RouteLists != nil || plain[0].Grants[1].RouteLists != nil || plain[1].RouteLists != nil {
+		t.Fatalf("list = %+v, %v; want no routes when none were asked for", plain, err)
+	}
+}
+
+// A discobox is told the routes of what is bound to it and nothing of what is
+// bound to another, in the same pool: neither another secret nor another's
+// binding of a secret both hold.
+func TestAListingReportsNoRoutesOfAnotherDiscoboxInThePool(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newAgentCredentialService(t)
+	shared := createRoutedSecret(ctx, t, svc, "github", "api.github.com", 0)
+	theirs := createRoutedSecret(ctx, t, svc, "vault", "vault.example.com", 0)
+	bind := func(sandboxID, secretID, env, path string) {
+		t.Helper()
+		binding := &model.SecretBinding{SecretID: secretID, TargetKind: model.SecretBindingTargetSandbox, TargetID: sandboxID, Use: true, EnvName: env}
+		if path != "" {
+			binding.Routes = []model.SecretRoute{{Hosts: []string{"api.github.com"}, Paths: []string{path}}}
+		}
+		mustBindAs(t, st, binding)
+	}
+	bind(testSandboxID, shared.ID, "GH_TOKEN", "/mine")
+	bind(leadID, shared.ID, "GH_TOKEN", "/theirs")
+	bind(leadID, theirs.ID, "VAULT_TOKEN", "")
+
+	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, true)
+	if err != nil || len(listed) != 1 || listed[0].SecretID != shared.ID || len(listed[0].Grants) != 1 {
+		t.Fatalf("list = %+v, %v; want only the credential bound to it", listed, err)
+	}
+	want := []agentcreds.RouteList{
+		{Source: agentcreds.RouteSourceSecret, Routes: []string{"api.github.com"}},
+		{Source: agentcreds.RouteSourceBinding, Routes: []string{"api.github.com/mine"}},
+	}
+	if got := listed[0].Grants[0].RouteLists; !reflect.DeepEqual(got, want) {
+		t.Fatalf("routes = %+v, want %+v", got, want)
+	}
+	other, err := svc.ListSandboxCredentials(ctx, testPoolID, leadID, true)
+	if err != nil || len(other) != 2 {
+		t.Fatalf("the other's list = %+v, %v; want both of its credentials", other, err)
+	}
+	if _, err := svc.ListSandboxCredentials(ctx, "pool-other", testSandboxID, true); !isStatus(err, http.StatusNotFound) {
+		t.Fatalf("list from another pool = %v, want 404", err)
+	}
+}
+
+// Routes too large for one answer are left unreported a whole grant at a
+// time, so the answer stays one every hop can read and never shows some of
+// the lists a request must pass.
+func TestAListingLeavesOutRoutesThatDoNotFit(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newAgentCredentialService(t)
+	secret := createRoutedSecret(ctx, t, svc, "github", "api.github.com", 0)
+	var routes []model.SecretRoute
+	for i := range 400 {
+		// & is six bytes once encoding/json escapes it, as each hop does.
+		routes = append(routes, model.SecretRoute{Hosts: []string{"api.github.com"}, Paths: []string{fmt.Sprintf("/%d/%s", i, strings.Repeat("&", 100))}})
+	}
+	for _, env := range []string{"A", "B", "C"} {
+		mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Use: true, EnvName: env, Routes: routes})
+	}
+	listed, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, true)
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("list = %d credentials, %v; want 3", len(listed), err)
+	}
+	reported := 0
+	for _, credential := range listed {
+		switch lists := credential.Grants[0].RouteLists; {
+		case lists == nil:
+		case len(lists) == 2 && len(lists[1].Routes) == len(routes):
+			reported++
+		default:
+			t.Fatalf("%s reports part of its lists", credential.EnvName)
+		}
+	}
+	if reported != 2 {
+		t.Fatalf("%d grants report routes, want the 2 that fit", reported)
+	}
+	if encoded, err := json.Marshal(listed); err != nil || len(encoded) > agentcreds.MaxResponseBytes {
+		t.Fatalf("answer is %d bytes (%v), over what a reader takes", len(encoded), err)
 	}
 }
 
 func TestAgentCredentialCallsRefuseAnotherPoolsSandbox(t *testing.T) {
 	ctx := testPrincipalContext()
 	svc, _ := newAgentCredentialService(t)
-	if _, err := svc.ListSandboxCredentials(ctx, "pool-other", testSandboxID); !isStatus(err, http.StatusNotFound) {
+	if _, err := svc.ListSandboxCredentials(ctx, "pool-other", testSandboxID, false); !isStatus(err, http.StatusNotFound) {
 		t.Fatalf("list = %v, want 404", err)
 	}
 	if _, err := svc.CreateSandboxCredentialRequest(ctx, "pool-other", services.CreateSandboxCredentialRequestBody{

@@ -1,6 +1,6 @@
 ---
 name: discobox-access
-description: Ask a human for a credential this sandbox was not given, or for a host whose certificate is refused to be trusted, and wait for the answer. Use when a command fails with 401/403, when a CLI says it is not logged in or has no token (gh, npm, docker, curl against a private API), when a request answers 502 with an X-Discobox-Untrusted-Host header (a Kubernetes API server, an internal service with its own CA), when an outbound request fails and the program that made it does not say why, or to check which credentials you already hold.
+description: Ask a human for a credential this sandbox was not given, or for a host whose certificate is refused to be trusted, and wait for the answer. Use when a command fails with 401/403, when a CLI says it is not logged in or has no token (gh, npm, docker, curl against a private API), when a request answers 502 with an X-Discobox-Untrusted-Host header (a Kubernetes API server, an internal service with its own CA), when an outbound request fails and the program that made it does not say why, or to check which credentials you already hold and which requests they allow.
 allowed-tools: Bash
 ---
 
@@ -78,6 +78,36 @@ Each line is a credential, the variable it is in, and the hosts of the routes
 it may be sent on. A host is exact: `github.com` is not `api.github.com`. The person approving picks the
 lifetime, often a different one than you asked for; `[never expires]` means
 exactly that, and `list` is the answer to whether something has lapsed.
+
+**To learn what a credential lets you do, add `--routes`.** Don't send a
+request to find out whether it is allowed. Use it when you need to know
+whether a call is within your access (may I merge this pull request?), when
+the egress refused a request on a host you hold a credential for, or before a
+`request` that replaces what you hold, to name again the routes you want to
+keep. The plain list is shorter, so use that for everything else.
+
+```bash
+discobox-access list --routes
+```
+
+```
+github (GH_TOKEN → api.github.com) [expires 2026-10-09T18:00:00Z]
+  a request must match a route in each of these 2 lists:
+  the credential's own routes:
+    api.github.com
+  the routes granted here:
+    GET api.github.com/repos/acme/web/**
+    POST api.github.com/repos/acme/web/pulls
+```
+
+Each route is in the form `--route` takes (below). A request is sent only when
+it matches a route in **every** list of a grant. Here a merge
+(`PUT .../pulls/1/merge`) matches the first list and not the second, so it is
+refused. A credential under several grants prints the lists of each, and one
+grant that allows the request is enough. A delegation's lists limit what you
+may give the discoboxes you create. `routes not reported` means this discobox
+can't tell you, not that nothing is allowed. With `--json` the lists are
+`routeLists`, and an absent `routeLists` means the same.
 
 A credential you hold can still be dead. A host seen answering 401 to it in
 this project, where renewing it did not help, is listed under it:

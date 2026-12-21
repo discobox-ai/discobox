@@ -34,8 +34,9 @@ import (
 
 // ListSandboxCredentials returns what a sandbox holds: its effective use
 // bindings, each in the variable it delivers, and its live delegate bindings,
-// which deliver nothing to it (ADR 26-10-27-880 §2).
-func (s *Service) ListSandboxCredentials(ctx context.Context, poolID, sandboxID string) ([]services.SandboxCredential, error) {
+// which deliver nothing to it (ADR 26-10-27-880 §2). With routes, each grant
+// also says the route lists it is held to.
+func (s *Service) ListSandboxCredentials(ctx context.Context, poolID, sandboxID string, routes bool) ([]services.SandboxCredential, error) {
 	sandbox, err := s.sandboxOwnedByPool(ctx, poolID, sandboxID)
 	if err != nil {
 		return nil, err
@@ -64,18 +65,61 @@ func (s *Service) ListSandboxCredentials(ctx context.Context, poolID, sandboxID 
 	if err != nil {
 		return nil, err
 	}
+	var lists *routeReport
+	if routes {
+		lists = &routeReport{budget: maxReportedRouteBytes}
+	}
 	var out []services.SandboxCredential
 	for _, applied := range effective.Use {
 		if secret := secretOf(applied.Binding.SecretID); secret != nil {
-			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeUse, rejections[secret.ID], marked))
+			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeUse, rejections[secret.ID], marked, lists))
 		}
 	}
 	for _, applied := range effective.Delegate {
 		if secret := secretOf(applied.Binding.SecretID); secret != nil {
-			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeDelegate, rejections[secret.ID], marked))
+			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeDelegate, rejections[secret.ID], marked, lists))
 		}
 	}
 	return out, nil
+}
+
+// maxReportedRouteBytes bounds the routes one listing reports, as JSON. The
+// listing is read through two hops that take at most
+// agentcreds.MaxResponseBytes; half of that leaves the rest of it room.
+const maxReportedRouteBytes = agentcreds.MaxResponseBytes / 2
+
+// routeReport is what a listing that was asked for routes may still spend on
+// them; nil is one that was not asked.
+type routeReport struct{ budget int }
+
+// lists are the route lists one binding is held to, each route in its typed
+// form, or none ("not reported") when they were not asked for or do not fit in
+// what is left: a grant's lists are reported whole or not at all, since a
+// request must pass every one, and some of them would claim more than the
+// egress allows.
+func (r *routeReport) lists(secret *model.Secret, applied store.EffectiveBinding) []agentcreds.RouteList {
+	if r == nil {
+		return nil
+	}
+	var out []agentcreds.RouteList
+	for _, list := range store.SourcedRouteLists(secret, &applied.Binding, applied.Parent) {
+		reported := agentcreds.RouteList{Source: list.Source, Routes: []string{}}
+		for _, route := range list.Routes {
+			// A route naming no host matches nowhere: it only keeps a list
+			// that refuses everything from reading as absent.
+			if len(route.Hosts) > 0 {
+				reported.Routes = append(reported.Routes, secretroute.Format(route))
+			}
+		}
+		out = append(out, reported)
+	}
+	//nolint:errchkjson // Structs of strings; marshaling cannot fail.
+	encoded, _ := json.Marshal(out)
+	if len(encoded) > r.budget {
+		return nil
+	}
+	r.budget -= len(encoded)
+	return out
 }
 
 // standingRejections are a project's rejections that still stand
@@ -113,7 +157,10 @@ func (s *Service) standingRejections(ctx context.Context, projectID string) (map
 // Each grant carries its binding's revision only when marked: the pool's
 // grants are pushed with marks, so it can find the revision in what its proxy
 // holds (ADR 26-12-04-514 §5).
-func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, purpose string, rejections []model.SecretRejection, marked bool) services.SandboxCredential {
+//
+// lists reports the route lists each grant, or the delegation, is held to
+// when the listing asked for them; nil reports none.
+func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, purpose string, rejections []model.SecretRejection, marked bool, lists *routeReport) services.SandboxCredential {
 	credential := services.SandboxCredential{
 		Name:      secret.Name,
 		SecretID:  secret.ID,
@@ -137,16 +184,18 @@ func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, pur
 		}
 	}
 	if purpose != model.SecretPurposeUse {
+		credential.RouteLists = lists.lists(secret, applied)
 		return credential
 	}
 	credential.EnvName = applied.Binding.EnvName
 	credential.Raw = applied.Binding.Raw
 	for _, grant := range append([]store.EffectiveBinding{applied}, applied.Additions...) {
 		held := services.SandboxCredentialGrant{
-			BindingID: grant.Binding.ID,
-			Adds:      grant.Binding.Adds,
-			Hosts:     credentialHosts(secret, grant),
-			ExpiresAt: store.BindingExpiry(&grant.Binding, grant.Parent),
+			BindingID:  grant.Binding.ID,
+			Adds:       grant.Binding.Adds,
+			Hosts:      credentialHosts(secret, grant),
+			ExpiresAt:  store.BindingExpiry(&grant.Binding, grant.Parent),
+			RouteLists: lists.lists(secret, grant),
 		}
 		if marked {
 			held.BindingRevision = grant.Binding.RevisionMark()

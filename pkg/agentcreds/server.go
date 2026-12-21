@@ -14,8 +14,8 @@ import (
 // request reaches a human, and how a granted credential is delivered.
 type Service interface {
 	// List returns the credentials the caller may use. It never returns
-	// values.
-	List(ctx context.Context) ([]Credential, error)
+	// values. Route lists are answered only when the query asks for them.
+	List(ctx context.Context, query ListQuery) ([]Credential, error)
 	// Request records an ask and returns immediately with a pending status.
 	// Approval is human-latency, so this must not block on it.
 	Request(ctx context.Context, body RequestBody) (RequestStatus, error)
@@ -62,7 +62,12 @@ var ErrUnavailable = errors.New("unavailable")
 func NewHandler(svc Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+PathCredentials, func(w http.ResponseWriter, r *http.Request) {
-		credentials, err := svc.List(r.Context())
+		query, err := parseListQuery(r.URL.Query())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		credentials, err := svc.List(r.Context(), query)
 		if err != nil {
 			writeError(w, err)
 			return
@@ -184,8 +189,8 @@ func NewHandler(svc Service) http.Handler {
 const MaxBodyBytes = 1 << 20
 
 // MaxResponseBytes bounds a response body a client decodes. Every answer but
-// one is as small as a request; an audit page of MaxAuditLimit exchanges is
-// the one that is not.
+// two is as small as a request: an audit page of MaxAuditLimit exchanges, and
+// a list that reports routes (ListQuery.Routes).
 const MaxResponseBytes = 1 << 20
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {

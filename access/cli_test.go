@@ -40,13 +40,15 @@ type fakeService struct {
 	environment  map[string]string
 	// requestErr is what Request answers with, as a service refusing the ask.
 	requestErr error
+	gotList    agentcreds.ListQuery
 }
 
 func (f *fakeService) Environment(context.Context) (map[string]string, error) {
 	return f.environment, nil
 }
 
-func (f *fakeService) List(context.Context) ([]agentcreds.Credential, error) {
+func (f *fakeService) List(_ context.Context, query agentcreds.ListQuery) ([]agentcreds.Credential, error) {
+	f.gotList = query
 	return f.credentials, nil
 }
 
@@ -1076,5 +1078,72 @@ func TestListSaysACredentialIsPendingDelivery(t *testing.T) {
 	stdout, stderr, code := capture(t, "", func() int { return Run([]string{"list"}) })
 	if code != exitOK || !strings.Contains(stdout, "PENDING DELIVERY: granted, and not usable in this discobox yet: this discobox has not fetched the value") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// list --routes shows every list each grant is held to, whose each is, and
+// that all of them must allow a request; a list that allows nothing and lists
+// the service did not report read differently.
+func TestListRoutesShowsWhatEachGrantIsHeldTo(t *testing.T) {
+	svc := &fakeService{credentials: []agentcreds.Credential{
+		{Name: "github", EnvVar: "GH_TOKEN", Hosts: []string{"api.github.com"}, Grants: []agentcreds.CredentialGrant{
+			{Hosts: []string{"api.github.com"}, RouteLists: []agentcreds.RouteList{
+				{Source: agentcreds.RouteSourceSecret, Routes: []string{"api.github.com"}},
+				{Source: agentcreds.RouteSourceBinding, Routes: []string{"GET api.github.com/repos/acme/web/**", "api.github.com/graphql graphql=query"}},
+			}},
+			{Hosts: []string{"api.github.com"}, Adds: true, RouteLists: []agentcreds.RouteList{
+				{Source: agentcreds.RouteSourceConstraint, Routes: []string{}},
+			}},
+		}},
+		{Name: "npm", EnvVar: "NPM_TOKEN", Hosts: []string{"registry.npmjs.org"}, Grants: []agentcreds.CredentialGrant{{Hosts: []string{"registry.npmjs.org"}}}},
+		{Name: "aws", Hosts: []string{"amazonaws.com"}, Purpose: agentcreds.PurposeDelegate, RouteLists: []agentcreds.RouteList{
+			{Source: agentcreds.RouteSourceSecret, Routes: []string{"amazonaws.com"}},
+		}},
+	}}
+	serve(t, svc)
+	stdout, _, code := capture(t, "", func() int { return Run([]string{"list", "--routes"}) })
+	if code != exitOK || !svc.gotList.Routes {
+		t.Fatalf("exit = %d, asked %+v; want routes asked for", code, svc.gotList)
+	}
+	want := `github (GH_TOKEN), under 2 grants:
+  binding → api.github.com [never expires]
+    a request must match a route in each of these 2 lists:
+    the credential's own routes:
+      api.github.com
+    the routes granted here:
+      GET api.github.com/repos/acme/web/**
+      api.github.com/graphql graphql=query
+  added → api.github.com [never expires]
+    a further limit on the credential: none, so nothing is allowed
+npm (NPM_TOKEN → registry.npmjs.org) [never expires]
+  routes not reported: the credentials service is older than this command, or there are too many to list
+aws (delegate: give it to the discoboxes you create → amazonaws.com) [never expires]
+  the credential's own routes:
+    amazonaws.com
+`
+	if stdout != want {
+		t.Fatalf("stdout =\n%s\nwant\n%s", stdout, want)
+	}
+
+	stdout, _, code = capture(t, "", func() int { return Run([]string{"list", "--routes", "--json"}) })
+	var got agentcreds.ListResponse
+	if err := json.Unmarshal([]byte(stdout), &got); code != exitOK || err != nil || !reflect.DeepEqual(got.Credentials, svc.credentials) {
+		t.Fatalf("exit = %d, JSON = %s (%v); want the service's credentials", code, stdout, err)
+	}
+}
+
+// The plain list asks for no routes and prints none.
+func TestListWithoutRoutesNeitherAsksForNorPrintsThem(t *testing.T) {
+	svc := &fakeService{credentials: []agentcreds.Credential{
+		{Name: "github", EnvVar: "GH_TOKEN", Hosts: []string{"api.github.com"}, Grants: []agentcreds.CredentialGrant{{Hosts: []string{"api.github.com"}}}},
+	}}
+	serve(t, svc)
+	stdout, _, code := capture(t, "", func() int { return Run([]string{"list"}) })
+	if want := "github (GH_TOKEN → api.github.com) [never expires]\n"; code != exitOK || svc.gotList.Routes || stdout != want {
+		t.Fatalf("exit = %d, asked %+v, stdout = %q, want %q", code, svc.gotList, stdout, want)
+	}
+	stdout, _, code = capture(t, "", func() int { return Run([]string{"list", "--json"}) })
+	if want := `{"credentials":[{"name":"github","envVar":"GH_TOKEN","hosts":["api.github.com"],"grants":[{"hosts":["api.github.com"]}]}]}` + "\n"; code != exitOK || svc.gotList.Routes || stdout != want {
+		t.Fatalf("exit = %d, asked %+v, stdout = %q, want %q", code, svc.gotList, stdout, want)
 	}
 }

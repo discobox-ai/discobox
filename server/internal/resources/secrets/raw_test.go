@@ -80,7 +80,7 @@ func TestASentinelApprovalNeverRenewsARawBinding(t *testing.T) {
 	if got, err := st.SecretBindingByExactID(ctx, "project-1", standing.ID); err != nil || got.ExpiresAt != standing.ExpiresAt {
 		t.Fatalf("raw binding after a refused approval = %+v, %v, want it untouched", got, err)
 	}
-	credentials, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	credentials, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID, false)
 	if err != nil || len(credentials) != 1 || credentials[0].Raw != "file" {
 		t.Fatalf("credentials = %+v, %v, want the raw file binding listed", credentials, err)
 	}

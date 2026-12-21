@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -415,12 +416,32 @@ func (s *Store) bindingGrant(ctx context.Context, projectID, bindingID, secretID
 // binding's and the parent's when they have any. It is the one builder of
 // them: what the pool is sent, what resolve checks, and what a listing shows.
 func RouteLists(secret *model.Secret, binding, parent *model.SecretBinding) [][]secretroute.Route {
-	lists := append([][]secretroute.Route{secret.Routes}, secret.RouteConstraints...)
+	sourced := SourcedRouteLists(secret, binding, parent)
+	lists := make([][]secretroute.Route, len(sourced))
+	for i, list := range sourced {
+		lists[i] = list.Routes
+	}
+	return lists
+}
+
+// SourcedRouteList is one of RouteLists' lists and whose it is.
+type SourcedRouteList struct {
+	// Source is one of agentcreds.RouteSourceSecret and its siblings.
+	Source string
+	Routes []secretroute.Route
+}
+
+// SourcedRouteLists are RouteLists, in the same order, each with whose it is.
+func SourcedRouteLists(secret *model.Secret, binding, parent *model.SecretBinding) []SourcedRouteList {
+	lists := []SourcedRouteList{{Source: agentcreds.RouteSourceSecret, Routes: secret.Routes}}
+	for _, constraint := range secret.RouteConstraints {
+		lists = append(lists, SourcedRouteList{Source: agentcreds.RouteSourceConstraint, Routes: constraint})
+	}
 	if len(binding.Routes) > 0 {
-		lists = append(lists, binding.Routes)
+		lists = append(lists, SourcedRouteList{Source: agentcreds.RouteSourceBinding, Routes: binding.Routes})
 	}
 	if parent != nil && len(parent.Routes) > 0 {
-		lists = append(lists, parent.Routes)
+		lists = append(lists, SourcedRouteList{Source: agentcreds.RouteSourceParent, Routes: parent.Routes})
 	}
 	return lists
 }

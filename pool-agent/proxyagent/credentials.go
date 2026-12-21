@@ -73,6 +73,9 @@ type credentialDoc struct {
 	// Rejections are the hosts refusing the credential's value (#1745); a
 	// control plane from before them sends none.
 	Rejections []credentialRejectionDoc `json:"rejections,omitempty"`
+	// RouteLists are, for a delegate grant, the lists it is held to, when
+	// asked for (credentialGrantDoc.RouteLists).
+	RouteLists []agentcreds.RouteList `json:"routeLists,omitempty"`
 }
 
 // credentialRejectionDoc is one host refusing a credential, as the control
@@ -94,6 +97,10 @@ type credentialGrantDoc struct {
 	Hosts           []string   `json:"hosts"`
 	Adds            bool       `json:"adds,omitempty"`
 	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
+	// RouteLists are the lists it is held to, when asked for: the protocol's
+	// own type, whose JSON is the control plane's too. A control plane from
+	// before them ignores the question and sends none.
+	RouteLists []agentcreds.RouteList `json:"routeLists,omitempty"`
 }
 
 type listCredentialsDoc struct {
@@ -151,9 +158,12 @@ type credentialRequestPartStatusDoc struct {
 	BindingRevision string `json:"bindingRevision,omitempty"`
 }
 
-func (c *controlPlaneCredentials) list(ctx context.Context, sandboxID string) ([]credentialDoc, error) {
+func (c *controlPlaneCredentials) list(ctx context.Context, sandboxID string, routes bool) ([]credentialDoc, error) {
 	var out listCredentialsDoc
 	query := url.Values{"sandboxId": []string{sandboxID}}
+	if routes {
+		query.Set("routes", "true")
+	}
 	if err := c.do(ctx, http.MethodGet, "sandbox-credentials", query, nil, &out); err != nil {
 		return nil, err
 	}
@@ -215,8 +225,9 @@ func (c *controlPlaneCredentials) do(ctx context.Context, method, path string, q
 	}
 	// Read the body apart from decoding it: a read that breaks off is no
 	// answer, but a whole body that does not decode is one the control plane
-	// gave, and is reported as such.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// gave, and is reported as such. The control plane sizes the routes it
+	// lists by the same limit.
+	data, err := io.ReadAll(io.LimitReader(resp.Body, agentcreds.MaxResponseBytes))
 	if err != nil {
 		return fmt.Errorf("%w: %w", errControlPlaneUnreachable, err)
 	}
@@ -304,8 +315,8 @@ func (b *credentialBroker) forSandbox(ctx context.Context, err error) error {
 
 var _ agentcreds.Service = (*credentialBroker)(nil)
 
-func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, error) {
-	docs, err := b.controlPlan.list(ctx, b.sandboxID)
+func (b *credentialBroker) List(ctx context.Context, query agentcreds.ListQuery) ([]agentcreds.Credential, error) {
+	docs, err := b.controlPlan.list(ctx, b.sandboxID, query.Routes)
 	if err != nil {
 		return nil, b.forSandbox(ctx, err)
 	}
@@ -313,16 +324,17 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 	out := make([]agentcreds.Credential, 0, len(docs))
 	for _, doc := range docs {
 		credential := agentcreds.Credential{
-			Name:      doc.Name,
-			EnvVar:    doc.EnvVar,
-			Hosts:     doc.Hosts,
-			Purpose:   doc.Purpose,
-			Raw:       doc.Raw,
-			ExpiresAt: doc.ExpiresAt,
+			Name:       doc.Name,
+			EnvVar:     doc.EnvVar,
+			Hosts:      doc.Hosts,
+			Purpose:    doc.Purpose,
+			Raw:        doc.Raw,
+			ExpiresAt:  doc.ExpiresAt,
+			RouteLists: doc.RouteLists,
 		}
 		var marks []grantMark
 		for _, grant := range doc.Grants {
-			credential.Grants = append(credential.Grants, agentcreds.CredentialGrant{Hosts: grant.Hosts, Adds: grant.Adds, ExpiresAt: grant.ExpiresAt})
+			credential.Grants = append(credential.Grants, agentcreds.CredentialGrant{Hosts: grant.Hosts, Adds: grant.Adds, ExpiresAt: grant.ExpiresAt, RouteLists: grant.RouteLists})
 			if grant.BindingID != "" && grant.BindingRevision != "" {
 				marks = append(marks, grantMark{binding: grant.BindingID, revision: grant.BindingRevision})
 			}

@@ -181,6 +181,56 @@ not a verdict on its own.
 }
 ```
 
+### `?routes=true`: the routes of each grant
+
+```
+GET /v1/credentials?routes=true
+```
+
+`hosts` does not say which methods and paths a grant allows. `routes=true`
+adds `routeLists` to each entry of `grants`, and to a `delegate` credential,
+which has no `grants`. Without it the answer has no `routeLists`, because
+routes can be many times the size of the rest of the list.
+
+```json
+{
+  "name": "github",
+  "envVar": "GITHUB_TOKEN",
+  "hosts": ["api.github.com"],
+  "purpose": "use",
+  "grants": [
+    {
+      "hosts": ["api.github.com"],
+      "routeLists": [
+        { "source": "secret", "routes": ["api.github.com"] },
+        { "source": "binding", "routes": ["GET api.github.com/repos/acme/web/**"] }
+      ]
+    }
+  ]
+}
+```
+
+A request sent under a grant must match a route in **every** one of its lists.
+Showing one list alone would claim access that another list refuses. A list
+whose `routes` is empty allows nothing. Each route is in the typed form that
+`request` takes (below). `source` says whose list it is:
+
+| `source` | The list |
+| --- | --- |
+| `secret` | The credential's own routes, for everyone who holds it. |
+| `secret-constraint` | A further limit the credential itself keeps. |
+| `binding` | What the caller was granted. |
+| `parent` | The delegation the grant was handed on under. |
+
+An implementation may name another source. The lists of a `delegate`
+credential limit what the caller may give the sandboxes it creates. They allow
+the caller nothing itself.
+
+An absent `routeLists` means the routes were not reported. It never means there
+are none. A server that predates `routes` ignores it, and a server leaves out
+all the lists of a grant that do not fit in its answer. The answer covers only
+the caller's own credentials, as `list` always does.
+
 ## `request` — ask for something new
 
 ```

@@ -125,7 +125,7 @@ func newClient() *agentcreds.Client {
 func usage(w io.Writer) {
 	fmt.Fprintf(w, `%[1]s — ask a human for a credential you were not provisioned with.
 
-  %[1]s list [--json]
+  %[1]s list [--json] [--routes]
       Show the credentials you hold: the variable each is in and the hosts of
       the routes it may be sent on, and the ones you may give the discoboxes
       you create (delegate). A credential you hold is already in its variable for every
@@ -134,6 +134,16 @@ func usage(w io.Writer) {
       (REFUSED by HOST), with when it was last and first refused. One a
       person granted that is not usable here yet says PENDING DELIVERY and
       what it waits on; it is usually there within seconds.
+
+      --routes also shows the routes each may be sent on, in the form
+      request --route takes: methods, hosts and paths, and any GraphQL, MCP,
+      body or WebSocket match. Use it to learn what you may do without trying
+      it. A grant is held to one or more lists, and a request must match a
+      route in every one of them; under several grants, any one grant is
+      enough. A delegation's lists hold what the discoboxes you create may
+      be given. With --json they are routeLists, on each grant or, for a
+      delegation, on the credential; absent, they were not reported, which
+      is not the same as none.
 
   %[1]s env [--json]
       Print every credential variable and what is delivered in it now, as

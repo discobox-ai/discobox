@@ -16084,6 +16084,10 @@ func (s *Server) handleListSandboxCredentialsRequest(args [1]string, argsEscaped
 					Name: "sandboxId",
 					In:   "query",
 				}: params.SandboxId,
+				{
+					Name: "routes",
+					In:   "query",
+				}: params.Routes,
 			},
 			Raw: r,
 		}

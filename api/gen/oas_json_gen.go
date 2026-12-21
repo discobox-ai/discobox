@@ -49761,6 +49761,16 @@ func (s *SandboxCredential) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.RouteLists != nil {
+			e.FieldStart("routeLists")
+			e.ArrStart()
+			for _, elem := range s.RouteLists {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
 		if s.Rejections != nil {
 			e.FieldStart("rejections")
 			e.ArrStart()
@@ -49772,17 +49782,18 @@ func (s *SandboxCredential) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxCredential = [10]string{
-	0: "bindingId",
-	1: "envVar",
-	2: "expiresAt",
-	3: "hosts",
-	4: "name",
-	5: "purpose",
-	6: "raw",
-	7: "secretId",
-	8: "grants",
-	9: "rejections",
+var jsonFieldsNameOfSandboxCredential = [11]string{
+	0:  "bindingId",
+	1:  "envVar",
+	2:  "expiresAt",
+	3:  "hosts",
+	4:  "name",
+	5:  "purpose",
+	6:  "raw",
+	7:  "secretId",
+	8:  "grants",
+	9:  "routeLists",
+	10: "rejections",
 }
 
 // Decode decodes SandboxCredential from json.
@@ -49909,6 +49920,23 @@ func (s *SandboxCredential) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"grants\"")
 			}
+		case "routeLists":
+			if err := func() error {
+				s.RouteLists = make([]SandboxCredentialRouteList, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SandboxCredentialRouteList
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.RouteLists = append(s.RouteLists, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"routeLists\"")
+			}
 		case "rejections":
 			if err := func() error {
 				s.Rejections = make([]SandboxCredentialRejection, 0)
@@ -50022,14 +50050,25 @@ func (s *SandboxCredentialGrant) encodeFields(e *jx.Encoder) {
 		}
 		e.ArrEnd()
 	}
+	{
+		if s.RouteLists != nil {
+			e.FieldStart("routeLists")
+			e.ArrStart()
+			for _, elem := range s.RouteLists {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxCredentialGrant = [5]string{
+var jsonFieldsNameOfSandboxCredentialGrant = [6]string{
 	0: "bindingId",
 	1: "adds",
 	2: "bindingRevision",
 	3: "expiresAt",
 	4: "hosts",
+	5: "routeLists",
 }
 
 // Decode decodes SandboxCredentialGrant from json.
@@ -50102,6 +50141,23 @@ func (s *SandboxCredentialGrant) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"hosts\"")
+			}
+		case "routeLists":
+			if err := func() error {
+				s.RouteLists = make([]SandboxCredentialRouteList, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SandboxCredentialRouteList
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.RouteLists = append(s.RouteLists, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"routeLists\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -51301,6 +51357,131 @@ func (s SandboxCredentialRequestStatusStatus) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SandboxCredentialRequestStatusStatus) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *SandboxCredentialRouteList) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SandboxCredentialRouteList) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("source")
+		e.Str(s.Source)
+	}
+	{
+		e.FieldStart("routes")
+		e.ArrStart()
+		for _, elem := range s.Routes {
+			e.Str(elem)
+		}
+		e.ArrEnd()
+	}
+}
+
+var jsonFieldsNameOfSandboxCredentialRouteList = [2]string{
+	0: "source",
+	1: "routes",
+}
+
+// Decode decodes SandboxCredentialRouteList from json.
+func (s *SandboxCredentialRouteList) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxCredentialRouteList to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "source":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Str()
+				s.Source = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"source\"")
+			}
+		case "routes":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				s.Routes = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Routes = append(s.Routes, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"routes\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxCredentialRouteList")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000011,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfSandboxCredentialRouteList) {
+					name = jsonFieldsNameOfSandboxCredentialRouteList[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SandboxCredentialRouteList) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxCredentialRouteList) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
