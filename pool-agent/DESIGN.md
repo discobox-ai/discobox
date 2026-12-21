@@ -1117,8 +1117,18 @@ be fixed in discobox-ai/vm (discobox-ai/vm#362). Until then the next start's
 handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
-a new error shape joins the stalled list on purpose. A verdict that needs a
-person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
+a new error shape joins the stalled list on purpose. A machine's wait that
+runs out is marked `errAgentNeverUp` only if its last pass asked the agent
+while the provider answered for the machine. Otherwise the error is what
+stopped the pool from asking: stalled if the provider did not answer, and
+failed if it refused. The last state seen, which `status` returns when the
+driver cannot be asked, does not count as an answer. A pass that the end of
+the wait cut does not count either. A wait that ends without asking the agent
+leaves a mark in the sandbox's tree (`agent-unseen`). A create that finds the
+mark on a running machine waits for the agent again (`resumeCreate`), because
+a create that succeeds says the box came up. The agent's answer removes the
+mark.
+A verdict that needs a person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
 on a refused bus (#2443 decides which exits count), or a start the driver
 failed with `machine.ErrGuestInitMissing`, which is a failure and never a
@@ -3261,7 +3271,8 @@ provisions from scratch, and nothing below exists. `machinesnapshot.go`.
   machine fresh, and so does one the driver refuses to make from it
   (`ErrUnsupported`: archil copies a VM only at its source's size), at the
   box's size, though the size in the key means it is not expected. A machine made from a snapshot whose agent never answers
-  (`errAgentNeverUp`: its machine stopped first, or the wait ran out) on the
+  (`errAgentNeverUp`: its machine stopped first, or the wait ran out while the
+  provider still answered for the machine) on the
   machine's first start, before it has answered once, drops the snapshot, whose plan then waits as a failed
   build's does, is destroyed, and is made again fresh in the same start
   (`remakeFresh`). Nothing else of a start blames the snapshot, a failed

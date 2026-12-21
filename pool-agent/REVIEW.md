@@ -665,6 +665,16 @@ Docker then shows.
   (`remakeFresh`). A box that has run can make its own agent never answer:
   its failure costs that box alone. Why: a box could otherwise force every
   other box of its plan off the snapshot.
+- **Only a wait that asked the agent blames a snapshot.** In a machine's wait
+  for its agent (`MachineSandboxRuntime.waitForSandboxAgent`), a read of the
+  provider that fails, or that it refuses, must not end the wait as
+  `errAgentNeverUp`. Give each read its own bound, or a provider that hangs
+  uses up the wait and looks like an agent that never answered. Do not take
+  `GetSandbox` returning no error as the provider's answer: it returns the
+  last state seen when the driver cannot be asked (`stateHeld`), and every
+  start records running just before it waits. Why: an outage was read as
+  failed, and on a first start it dropped a snapshot nothing was wrong with
+  (#2686).
 
 ## Records the pool keeps
 
@@ -1181,6 +1191,12 @@ is #2285 again.
   fails. A driver that answers a cancelled read "stopped" would make stopped
   the state last seen of a running machine, and the next read that gets no
   answer would report it.
+- **A retry repeats the step whose outcome was unknown.** The server sends a
+  stalled create again and takes its success as the box having come up (ADR
+  26-12-12-853 §4). When a step newly ends stalled, check that the retry does
+  not find the machine running and answer without that step. Why: the first
+  fix for #2686 made the agent's wait stalled, and the retry then answered
+  running in a millisecond while the agent was still down (`agent-unseen`).
 - **Both stop sites classify a failed driver stop the same way**
   (`stopConfirmed`, then `outcomeUnknown`, ADR 26-12-12-853 §1): a change to
   how one reads or marks a failed stop is made at the other in the same
