@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -73,6 +74,22 @@ func CheckName(what, name string) error {
 		return apperrors.NewStatusError(http.StatusBadRequest, what+" name holds a control or invisible character")
 	}
 	return nil
+}
+
+// PrintableName is name with each character CheckName refuses written as its
+// Go escape, so CheckName accepts it. It names a copy of a row stored before
+// that check.
+func PrintableName(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		quoted := strconv.QuoteRune(r)
+		b.WriteString(quoted[1 : len(quoted)-1])
+	}
+	return b.String()
 }
 
 // RefuseRuntimeEnvVar is why no credential is delivered in name, when it is a

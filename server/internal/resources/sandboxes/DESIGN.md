@@ -144,8 +144,11 @@ flowchart LR
   answering to the same name would make that name mean either. (It is not an
   `ssh_config` `Host` alias: stanzas are keyed by the ID.) A create that gives
   a name keeps it verbatim. `CreateSandbox`, and `UpdateSandbox` when the name
-  changes, check it (`checkSandboxName`): blank is a 400, taken a 409, so the
-  common case is a readable error. The index closes the race between two
+  changes, check it (`checkSandboxName`): blank is a 400, a control or invisible
+  character (`services.CheckName`) a 400, taken a 409, so the common case is a
+  readable error. `ImportSandbox` holds the name it is given, or the archive's
+  own, to the same character check. An archive of a sandbox named before the
+  check imports under a new name. The index closes the race between two
   concurrent creates and answers its loser with the same 409
   (`store.ErrSandboxNameTaken`). A create that gives none is given a
   `randomname` draw, never pre-checked: the index refuses a taken one, and the

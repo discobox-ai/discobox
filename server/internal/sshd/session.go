@@ -9,11 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"golang.org/x/crypto/ssh"
 
@@ -358,16 +356,7 @@ func (sess *sshSession) attach(ctx context.Context, req *ssh.Request, target exe
 // A failure can be whatever the container runtime printed, and the client
 // prints it on somebody's terminal.
 func noticeText(value string) string {
-	var b strings.Builder
-	for _, r := range strings.Join(strings.Fields(value), " ") {
-		if unicode.IsPrint(r) {
-			b.WriteRune(r)
-			continue
-		}
-		quoted := strconv.QuoteRune(r)
-		b.WriteString(quoted[1 : len(quoted)-1])
-	}
-	return b.String()
+	return services.PrintableName(strings.Join(strings.Fields(value), " "))
 }
 
 func buildCreateExecRequest(target execTarget, ptyRequested bool, cols, rows uint16, term string, env map[string]string) sandboxgen.CreateSandboxExecRequest {

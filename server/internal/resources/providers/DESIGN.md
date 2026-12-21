@@ -79,7 +79,8 @@ flowchart LR
   because create is the one moment the caller can still be told; a persisted
   instance was already accepted. Update validates config against the stored
   type (400 on refusal) and persists name, config, and `Disabled`; type is
-  immutable. Update, delete, and a create or rename onto a name the
+  immutable. Create and update refuse a name `services.CheckName` does not
+  accept (400). Update, delete, and a create or rename onto a name the
   configuration file keeps are refused for a provider the file manages
   ([below](#providers-in-the-configuration-file)). Update does not re-resolve: the manager rebuilds a cached
   provider on the next resolve because the cache is keyed by what a build
@@ -89,7 +90,10 @@ flowchart LR
 - Project copy creates the copied instances through this service
   (`CreateSandboxProviderInstance`), so they get the same validation and
   resolve. It hands the create the source's config with its sealed fields
-  joined in, so the copy seals them again in its own row.
+  joined in, so the copy seals them again in its own row. A project copy and a
+  default provider's copy take the source's name through
+  `services.PrintableName`, since a name stored before the check can hold a
+  character it refuses.
 - Provider instance deletion must refuse deletion (409) while pools are still
   bound to the instance: pools bind immutably at create, and sandboxes hang off
   the pools. Delete the pools first.

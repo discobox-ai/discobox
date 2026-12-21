@@ -45,6 +45,9 @@ func (s *Service) CreateSSHKey(ctx context.Context, projectID string, input serv
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "invalid SSH public key: "+err.Error())
 	}
 	name := strings.TrimSpace(input.Name.Or(""))
+	if err := services.CheckName("SSH key", name); err != nil {
+		return nil, err
+	}
 	key := &model.SSHKey{
 		ProjectID:   projectID,
 		Name:        name,
