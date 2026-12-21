@@ -1622,23 +1622,24 @@ route's own would land inside the helper's.
 - A change to the shape of a source cache key is checked against everything
   that parses one, not only what builds it (`sourcecache.SharedKey`). Why: a
   creator's own cache key was read as a remote URL and its pulls failed.
-- The `destfence` table refuses link-local and cloud metadata addresses on
-  every pool that can load it, before any address the operator allows, and
-  lets only the pool's name servers on port 53 through ahead of it. A pool
-  that is not held to public addresses carries on with a warning where it
-  cannot load the table or match the builder's cgroup; do not read such a
-  pool as fenced. Why: the proxy refuses
-  these on every pool and its allow list cannot admit them (#2573), and a
-  build step or a source URL is as hostile as a sandbox's request. Google
-  Cloud's name server is on the metadata address, so without that exception
-  Git and the builder could not resolve names.
-- The builder's own fetches, a build's `ADD` URLs and remote contexts, leave
-  from its cgroup in the pool's namespace, not from `buildkit0`: a rule set
-  that matches only the bridge leaves them unfenced. Where the cgroup cannot
-  be matched (cgroup v1), `destfence` refuses a pool held to public
-  addresses and warns on any other. Why: review of #2573 found that an `ADD`
-  of the metadata URL would put the pool's instance-role credentials in an
-  image the sandbox pulls back.
+- The `destfence` table blocks link-local and cloud metadata addresses on
+  every pool that can load it. Check that this block comes before any address
+  the operator allows. Check that only the pool's name servers on port 53 come
+  before the block. A pool that is not held to public addresses keeps running
+  with a warning when it cannot load the table or match the builder's cgroup.
+  Do not treat such a pool as protected. Why: the proxy blocks these addresses
+  on every pool, and its allow list cannot lift the block (#2573). A build
+  step or a source URL is as hostile as a sandbox's request. Google Cloud's
+  name server is at the metadata address, so without the port 53 exception,
+  Git and the image builder could not resolve names.
+- Match the image builder's own downloads by the builder's cgroup, not by the
+  `buildkit0` bridge. `buildkitd` itself fetches a build's `ADD` URLs and
+  remote build contexts from the pool's network namespace. A rule that
+  matches only the bridge misses those downloads. When the table cannot match
+  the cgroup (cgroup v1), `destfence` fails on a pool held to public
+  addresses and logs a warning on any other pool. Why: review of #2573 found
+  that an `ADD` of the metadata URL would put the pool's instance-role
+  credentials into an image the sandbox pulls back.
 - The `destfence` table, which holds the builder and Git fetches, exempts no
   forwarder for being configured: a proxy they send through is refused unless
   the operator allows its address. The pool proxy's exemption for its own

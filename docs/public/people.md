@@ -135,22 +135,42 @@ If such a pool's image builds need an upstream proxy on a private address, add
 the proxy to `providerEndpoints`. Anyone who can use the pool can then ask that
 proxy for any address it reaches, and it decides which ones it serves.
 
-Every discobox, on any pool and whoever made it, is refused a link-local
-address (`169.254.0.0/16` and `fe80::/10`) and these cloud metadata
-addresses outside them: AWS's `fd00:ec2::254`, Google Cloud's `fd20:ce::254`
-and Alibaba Cloud's `100.100.100.200`. That holds by IP or by a name that
-resolves to one, for its requests, its image builds, and the Git sources its
-pool fetches. Builds and
-Git fetches are held to it by nftables rules on the pool. A pool that has no
-`nft` or cannot load rules logs a warning and builds and fetches without
-them. On cgroup v1 it warns that the builder's own downloads, such as a
-Dockerfile's `ADD` of a URL, go without them. On a pool limited to public
-addresses, either case is an error, and nothing is built or fetched. A cloud
-machine's metadata service is at `169.254.169.254`. `providerEndpoints` does
-not change this. On a pool behind an upstream proxy, Discobox refuses such an
-address written as one, and the upstream proxy resolves names: refuse
-link-local addresses in the upstream proxy too. A discobox that is not
-limited to public addresses still reaches other private addresses.
+### Link-local and cloud metadata addresses
+
+Every discobox is blocked from link-local addresses (`169.254.0.0/16` and
+`fe80::/10`). It is also blocked from three cloud metadata addresses outside
+those ranges: AWS's `fd00:ec2::254`, Google Cloud's `fd20:ce::254`, and
+Alibaba Cloud's `100.100.100.200`. A cloud machine's metadata service is at
+`169.254.169.254`.
+
+The block applies on every pool, whoever made the discobox. Adding one of
+these addresses to `providerEndpoints` does not lift the block.
+
+Connections to a literal IP address in those ranges are blocked. Connections
+to a hostname that resolves to one of those addresses are blocked too. The
+block covers the discobox's own requests, its image builds, and the Git
+sources its pool fetches.
+
+Image builds and Git fetches don't go through the pool's proxy, so the pool
+blocks them with nftables rules. Some pools can't load those rules:
+
+- A pool with no `nft` command, or without permission to load rules, logs a
+  warning. Its image builds and Git fetches then run without the block.
+- A pool on cgroup v1 logs a warning that downloads the image builder makes
+  itself are not blocked. One example is a URL that a Dockerfile downloads
+  with `ADD`.
+
+A pool limited to public addresses treats a missing `nft`, a failed rule load,
+and cgroup v1 as errors. That pool builds and fetches nothing until the rules
+load.
+
+A pool behind an upstream proxy lets that proxy resolve hostnames. Discobox
+blocks a link-local or metadata IP address written in a request. It can't see
+where the upstream proxy resolves a hostname. Block link-local addresses in
+the upstream proxy as well.
+
+A discobox that is not limited to public addresses can still reach private
+addresses outside these ranges.
 
 ## Sign in
 

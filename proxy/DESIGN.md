@@ -933,11 +933,12 @@ Key properties:
   `PoolClientHeader` of its own only by the loopback refusal below; a listener
   that decides on that header alone belongs on a socket, which no egress can
   name.
-- **No sandbox reaches the pool's own loopback, a link-local address or a
-  cloud's metadata address through the proxy** (`destinationDialer`,
-  `dial.go`;
+- **No sandbox reaches the pool's own loopback, a link-local address, or a
+  cloud metadata address through the proxy** (`destinationDialer`,
+  `dial.go`).
   [ADR 26-10-29-160](../docs/adr/26-10-29-160-a-sandbox-reaches-its-pools-build-registry-at-a-host-its-pool-proxy-answers.md) §3
-  for loopback; #2573 for link-local and metadata).
+  decides the loopback block, and #2573 decides the link-local and metadata
+  block.
   The proxy shares the pool's network namespace with services that listen on
   its loopback for the pool alone — the build registry, which the pool hosts
   front. Every upstream a client's request is dialed to — HTTP, a MITM'd or
@@ -945,30 +946,43 @@ Key properties:
   clones of the proxy's own — is refused when the address the dialer actually
   connects to, after resolution, is loopback or unspecified in either family
   (IPv4-mapped included), so a name that resolves there is refused as surely
-  as the literal. A link-local address (`169.254.0.0/16`, `fe80::/10`) or a
-  cloud metadata address outside them (AWS's `fd00:ec2::254`, Google
-  Cloud's `fd20:ce::254`, Alibaba Cloud's `100.100.100.200`), IPv4-mapped or in the
-  well-known NAT64 prefix included (`publicaddr.LinkLocalOrMetadata`), is
-  refused the same way, `errLinkLocalOrMetadata`: a cloud instance's
-  metadata service is at `169.254.169.254`. Other private ranges stay
-  reachable, since a pool's own networks are on them, and nothing configures
-  either refusal. An HTTP request is answered 403 and audited once as blocked
-  (`refuseDestination`); a SOCKS connect fails. Behind an upstream proxy,
-  `refuseNamed` refuses a link-local or metadata literal in any spelling
-  before handing it on, on every pool. It resolves no name for that: the
-  upstream resolves names on its own network, and its operator refuses
-  link-local addresses there. The pool's builder and Git fetches, which skip
-  the proxy, are refused the same addresses by `pool-agent/destfence` on
-  every pool that can load its nftables rules (`pool-agent/DESIGN.md`,
-  Destinations past the proxy). The upstream proxy's own hop is exempt: in a pool
+  as the literal.
+
+  The dialer blocks link-local addresses (`169.254.0.0/16`, `fe80::/10`) the
+  same way. It also blocks three cloud metadata addresses outside those
+  ranges: AWS's `fd00:ec2::254`, Google Cloud's `fd20:ce::254`, and Alibaba
+  Cloud's `100.100.100.200`. The block covers these addresses written
+  IPv4-mapped or in the well-known NAT64 prefix. `publicaddr.LinkLocalOrMetadata`
+  holds the list, and the dialer's error is `errLinkLocalOrMetadata`. A cloud
+  machine's metadata service is at `169.254.169.254`. Other private ranges stay reachable,
+  because a pool's own networks are on them. Nothing in a pool's
+  configuration turns off the loopback block or the link-local and metadata
+  block.
+
+  The proxy answers a blocked HTTP request with a 403 and audits it once as
+  blocked (`refuseDestination`). A blocked SOCKS connect fails.
+
+  Behind an upstream proxy, `refuseNamed` blocks a link-local or metadata IP
+  literal, in any spelling, before it hands the request on. It does this on
+  every pool. It does not resolve hostnames for this check, because the
+  upstream proxy resolves names on its own network. The upstream proxy's
+  operator blocks link-local addresses there.
+
+  The image builder and Git fetches don't go through the proxy.
+  `pool-agent/destfence` blocks the same addresses for them on every pool
+  that can load its nftables rules. See "Destinations past the proxy" in
+  `pool-agent/DESIGN.md`.
+
+  The upstream proxy's own hop is exempt: in a pool
   nested in a sandbox it is that sandbox's forwarder on loopback, and what
   goes through it is resolved there. A client naming the hop's address is
   refused it (`refuseHop`), and SOCKS, which never dials through it, dials
   with no exemption at all (`DialDestination`), so an upstream set by a name
   that resolves to loopback is refused on the address connected to. The pool hosts and the gate dial their
   own upstreams on transports of their own. `Config.AllowLoopbackDestinations`
-  turns the loopback refusal off, for tests whose upstreams are on loopback;
-  a pool never sets it. The link-local and metadata refusal stays on with it.
+  turns off the loopback block for tests whose upstreams are on loopback, and
+  a pool never sets it. The link-local and metadata block stays on when
+  `AllowLoopbackDestinations` is set.
 - **A pool held to public addresses** (`Config.Destinations`, ADR
   26-12-14-049 §6) is refused the others by the same dialer, on the address
   connected to, but for what the server's operator lists. An upstream proxy
@@ -1499,7 +1513,8 @@ The control plane decides them; the filter holds them beside the allow list
 - **The splice** (`passthrough.go`) takes the connection through goproxy's
   `ConnectHijack`. It dials as any tunnel is dialed — `ConnectDial` behind an
   upstream proxy, honoring its exemptions, otherwise the destination dialer
-  that refuses the pool's own loopback, link-local and metadata addresses — answers `200` (or `502` when the dial
+  that blocks the pool's own loopback, link-local addresses, and cloud
+  metadata addresses — answers `200` (or `502` when the dial
   fails), and copies bytes each way, half-closing where the connection can.
   goproxy's constructor points `ConnectDial` at `HTTPS_PROXY` on its own,
   ignoring `NO_PROXY`; `newHTTPProxy` clears it so the upstream is this
@@ -1834,8 +1849,8 @@ The policy of a sandbox may limit where the proxy connects for it
 (`egress.Destinations`, [ADR 26-12-14-049](../docs/adr/26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md) §6).
 With `PublicOnly`, the proxy refuses any destination that resolves to an address
 that is not public (`pkg/publicaddr`), unless `Allowed` names its host and
-port. `Allowed` never admits a link-local or metadata address, which every
-pool refuses. The check runs on the resolved address at dial time, as the loopback
+port. An `Allowed` entry never unblocks a link-local or cloud metadata
+address. Every pool blocks those addresses. The check runs on the resolved address at dial time, as the loopback
 refusal does, so a DNS name that resolves to a private address is refused too.
 Through the pool's own upstream proxy, the upstream resolves the name again, so
 this proxy refuses what it can read before handing it over: an address that is
