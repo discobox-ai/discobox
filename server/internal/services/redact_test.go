@@ -48,10 +48,16 @@ func TestANameHoldsNothingATerminalActsOn(t *testing.T) {
 		if err := CheckName("project", name); err != nil {
 			t.Errorf("CheckName(%q) = %v", name, err)
 		}
+		if got := PrintableName(name); got != name {
+			t.Errorf("PrintableName(%q) = %q, want it unchanged", name, got)
+		}
 	}
 	for _, name := range []string{"a\x1b[2J", "a\nb", "a\u202eb", "a\u200bb"} {
 		if err := CheckName("project", name); err == nil {
 			t.Errorf("CheckName(%q) was accepted", name)
+		}
+		if err := CheckName("project", PrintableName(name)); err != nil {
+			t.Errorf("CheckName(PrintableName(%q)) = %v", name, err)
 		}
 	}
 }

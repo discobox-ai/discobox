@@ -847,8 +847,8 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 }
 
 // checkSandboxName refuses a handle (config.name) a create, or an update that
-// edits it, would give a box: a blank one, and one another box of the project
-// already answers to. A create that gives none is drawn one instead. A box's meta name is not this handle and is not checked.
+// edits it, would give a box: a blank one, one services.CheckName refuses, and
+// one another box of the project already answers to. A create that gives none is drawn one instead. A box's meta name is not this handle and is not checked.
 // Names are unique within a project (idx_sandbox_project_name) because they
 // are an addressable handle, not just a label: the CLI takes one wherever it
 // takes a discobox, so a second box answering to the same name would make it
@@ -857,6 +857,9 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 func (s *Service) checkSandboxName(ctx context.Context, projectID, name string) error {
 	if strings.TrimSpace(name) == "" {
 		return apperrors.NewStatusError(http.StatusBadRequest, "sandbox name must not be blank")
+	}
+	if err := services.CheckName("sandbox", name); err != nil {
+		return err
 	}
 	taken, err := s.store.SandboxNameTaken(ctx, projectID, name)
 	if err != nil {

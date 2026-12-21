@@ -192,6 +192,9 @@ func (s *Service) CreateSandboxProviderInstance(ctx context.Context, projectID s
 	if strings.TrimSpace(input.Type) == "" {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, "type is required")
 	}
+	if err := services.CheckName("provider", input.Name); err != nil {
+		return nil, err
+	}
 	manager := s.sandboxes.SandboxProviderManager()
 	config := services.RawMessage(input.Config)
 	if err := manager.ValidateProviderConfig(input.Type, config, false); err != nil {
@@ -233,7 +236,7 @@ func (s *Service) CopyDefaultProviderInstance(ctx context.Context, source model.
 	provider := &model.SandboxProviderInstance{
 		ProjectID:        projectID,
 		Type:             source.Type,
-		Name:             source.Name,
+		Name:             services.PrintableName(source.Name),
 		Config:           source.Config,
 		CarriedEndpoints: slices.Clone(source.CarriedEndpoints),
 		CopiedDefault:    true,
@@ -441,6 +444,9 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 			return managedRefusal(provider)
 		}
 		if name, ok := input.Name.Get(); ok {
+			if err := services.CheckName("provider", name); err != nil {
+				return err
+			}
 			provider.Name = name
 		}
 		if len(input.Config) > 0 {

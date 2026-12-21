@@ -192,7 +192,7 @@ func (s *Service) copyProviders(ctx context.Context, sourceProjectID, projectID 
 		}
 		created, err := s.providers.CreateSandboxProviderInstance(ctx, projectID, services.CreateSandboxProviderInstanceBody{
 			Type:   sourceProvider.Type,
-			Name:   sourceProvider.Name,
+			Name:   services.PrintableName(sourceProvider.Name),
 			Config: jx.Raw(config),
 		})
 		if err != nil {
@@ -230,7 +230,7 @@ func (s *Service) copyPools(ctx context.Context, source *model.Project, project 
 			continue
 		}
 		created, err := s.pools.CreatePool(ctx, project.ID, services.CreatePoolBody{
-			Name:               sourcePool.Name,
+			Name:               services.PrintableName(sourcePool.Name),
 			ProviderInstanceId: providerID,
 			CpuVcpus:           serverapi.NewOptFloat64(sourcePool.CPUVCPUs),
 			MemoryBytes:        serverapi.NewOptInt64(sourcePool.MemoryBytes),
