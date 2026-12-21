@@ -560,6 +560,9 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if record.GuestRepairNeeded {
 		return errors.New(guestRepairMessage(sandboxID))
 	}
+	// Kept for a machine that reads stopped here and is then found running
+	// (bootMachine): the record's own is cleared below.
+	wasFrozen := record.Frozen
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
 	// Logged before any of it, so a start that then fails says what it did.
@@ -734,14 +737,27 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	firstFromSnapshot := fromSnapshot && !record.Started
 	r.publishSandboxPhase(ctx, sandboxID, PhaseStartingContainer)
 	if !running {
-		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
+		foundRunning, err := r.bootMachine(ctx, inst)
+		if err != nil {
 			// A start that fails part way may leave the machine up, in a
 			// boot of its own.
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
 			booted = started
 			return fail(fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err))
 		}
-		started, booted = true, true
+		started, booted = true, !foundRunning
+		if foundRunning {
+			// The machine read stopped above but is running, in the boot it
+			// had before this start. It is treated as if it had read running
+			// from the beginning: it is placed, and its agent is told it
+			// resumed if the pool froze it or powered it down. The state
+			// poll's start is the exception, as above: a power-down with no
+			// freeze recorded is kept for the start made for its wake.
+			slog.InfoContext(ctx, "a sandbox machine that read stopped is running; placing what it boots on", "sandboxId", sandboxID)
+			running = true
+			pausedSleep = pollResume && record.PoweredDown && !wasFrozen
+			thawed = wasFrozen || record.PoweredDown && !pausedSleep
+		}
 	}
 	if !record.Started {
 		record.Started = true
@@ -762,25 +778,23 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		// before its start does (ADR 26-11-02-023 §3).
 		slog.InfoContext(ctx, "restarting a sandbox machine onto what was placed in it", "sandboxId", sandboxID)
 		after := restartedInOrder
-		err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
-			return r.engine.Stop(ctx, inst, machineStopTimeout)
-		})
+		forced, err := r.powerOff(ctx, sandboxID, inst)
 		if err != nil {
-			if !r.stopConfirmed(ctx, inst) {
-				err = fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err)
-				if errors.Is(err, machine.ErrUnsupported) {
-					return fail(err)
-				}
-				return fail(outcomeUnknown(err))
-			}
-			after = restartedForced
-		} else if err := r.stopContradicted(ctx, sandboxID, inst); err != nil {
 			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
 		}
-		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
+		if forced {
+			after = restartedForced
+		}
+		foundRunning, err := r.bootMachine(ctx, inst)
+		if err != nil {
 			started = r.engine.State(context.WithoutCancel(ctx), inst) == engine.Running
 			booted = started
 			return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
+		}
+		if foundRunning {
+			// Its stop never took, so it has not booted on what was placed,
+			// which this agent cannot wire in place: nothing to carry on to.
+			return fail(outcomeUnknown(fmt.Errorf("restart sandbox %s's machine: its stop was reported done, but it is still running", sandboxID)))
 		}
 		booted = true
 		r.endpoints.Delete(sandboxID)
@@ -980,6 +994,71 @@ func (r *MachineSandboxRuntime) stopLocked(ctx context.Context, sandboxID string
 	return r.stopMachine(ctx, sandboxID)
 }
 
+// powerOff has the driver stop the sandbox's machine. Every stop of a
+// sandbox's machine goes through it. It returns nil when the driver reports
+// the stop done and the machine does not then read running or paused, or when
+// the driver's stop failed and a read proves the machine stopped, which forced
+// reports. Any other stop returns an error marked outcomeUnknown (ADR
+// 26-12-12-853 §1), except that a stop the driver does not support returns the
+// driver's own error.
+//
+// A nil return is not proof on every driver. Archil answers that a machine is not running while it is still stopping that
+// machine, and engine.Stop reports that answer as a finished stop. powerOff
+// accepts it too, because the driver does not say whether the machine is
+// stopping or stopped. Which answers prove a stop on each driver is #2476's to
+// decide. The caller holds the sandbox's power lock.
+func (r *MachineSandboxRuntime) powerOff(ctx context.Context, sandboxID string, inst machine.Instance) (forced bool, err error) {
+	err = r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
+		return r.engine.Stop(ctx, inst, machineStopTimeout)
+	})
+	switch {
+	case err == nil:
+		return false, r.stopContradicted(ctx, sandboxID, inst)
+	case r.stopConfirmed(ctx, inst):
+		return true, nil
+	case errors.Is(err, machine.ErrUnsupported):
+		return false, err
+	}
+	// A driver's stop that failed leaves the machine as it was when it gave
+	// up, which may yet be off.
+	return false, outcomeUnknown(err)
+}
+
+// startWatch is a driver that notes whether it was asked to start a machine.
+type startWatch struct {
+	machine.Driver
+	asked bool
+}
+
+func (d *startWatch) Start(ctx context.Context, inst machine.Instance, opts machine.BootOptions) (machine.Machine, error) {
+	d.asked = true
+	return d.Driver.Start(ctx, inst, opts)
+}
+
+// bootMachine starts the machine. If the machine is already running, it starts
+// nothing and reports foundRunning. engine.Start returns an error with no
+// sentinel for a running machine, before it asks the driver to start anything.
+// So the machine was already running if the driver was not asked and the machine
+// reads running. If the driver was asked, the boot failed, and a machine that
+// reads running may be running in that boot. The state alone cannot tell the two
+// apart.
+func (r *MachineSandboxRuntime) bootMachine(ctx context.Context, inst machine.Instance) (foundRunning bool, err error) {
+	watch := &startWatch{Driver: r.engine.Driver}
+	watched := *r.engine
+	watched.Driver = watch
+	err = watched.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout})
+	if err == nil || watch.asked {
+		return false, err
+	}
+	stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStateReadTimeout)
+	defer cancel()
+	if r.engine.State(stateCtx, inst) != engine.Running {
+		return false, err
+	}
+	slog.InfoContext(ctx, "the engine did not start a machine that is already running", "machine", inst.Name, "error", err)
+	return true, nil
+}
+
 // stopConfirmed reports whether a machine whose driver's stop returned an
 // error is stopped all the same: forced off after its orderly shutdown timed
 // out, which disco-vm returns as an error too. Only a read of stopped can say
@@ -991,8 +1070,7 @@ func (r *MachineSandboxRuntime) stopConfirmed(ctx context.Context, inst machine.
 }
 
 // stopContradicted reads the state of a machine whose driver's stop returned
-// no error, at both stop sites (stopMachine and the in-place restart in
-// startLocked), and returns an error whose outcome is unknown when the machine
+// no error, and returns an error whose outcome is unknown when the machine
 // reads running or paused. engine.Stop returns nil without stopping anything
 // when the driver answers that the machine is not running, as archil answered
 // for a sandbox whose pause was still pending (#2518), and recorded stopped,
@@ -1009,7 +1087,7 @@ func (r *MachineSandboxRuntime) stopContradicted(ctx context.Context, sandboxID 
 		return nil
 	}
 	slog.WarnContext(ctx, "a sandbox machine's stop reported success, but the machine is not stopped", "sandboxId", sandboxID, "state", state)
-	return outcomeUnknown(fmt.Errorf("stop sandbox %s's machine: the driver reported it stopped, but it reads %s", sandboxID, state))
+	return outcomeUnknown(fmt.Errorf("the driver reported it stopped, but it reads %s", state))
 }
 
 // stoppedReadProves reports whether a driver's read of stopped proves a
@@ -1032,7 +1110,8 @@ func stoppedReadProves(driver string) bool {
 // machineStopTimeout, and reports it stopped. Forced off is still off. A
 // machine the pool froze is frozen no longer. The driver's stop is abandoned
 // if ctx ends first (driveDown); one still running from an earlier stop is
-// waited for, unless the machine already reads stopped (ADR 26-12-02-430 §2).
+// waited for, unless the machine already reads stopped by a read that proves
+// it (offUnderAbandoned, ADR 26-12-02-430 §2).
 func (r *MachineSandboxRuntime) stopMachine(ctx context.Context, sandboxID string) error {
 	inst, err := r.instance(ctx, sandboxID)
 	if err != nil {
@@ -1040,23 +1119,8 @@ func (r *MachineSandboxRuntime) stopMachine(ctx context.Context, sandboxID strin
 	}
 	r.endpoints.Delete(sandboxID)
 	if !r.offUnderAbandoned(ctx, inst) {
-		err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
-			return r.engine.Stop(ctx, inst, machineStopTimeout)
-		})
-		if err != nil && !r.stopConfirmed(ctx, inst) {
-			err = fmt.Errorf("stop sandbox %s's machine: %w", sandboxID, err)
-			if errors.Is(err, machine.ErrUnsupported) {
-				return err
-			}
-			// A driver's stop that failed leaves the machine as it was
-			// when it gave up, which may yet be off: the stop's outcome
-			// is not known (ADR 26-12-12-853 §1).
-			return outcomeUnknown(err)
-		}
-		if err == nil {
-			if err := r.stopContradicted(ctx, sandboxID, inst); err != nil {
-				return err
-			}
+		if _, err := r.powerOff(ctx, sandboxID, inst); err != nil {
+			return fmt.Errorf("stop sandbox %s's machine: %w", sandboxID, err)
 		}
 	}
 	record, ok, err := r.readMachineRecord(sandboxID)

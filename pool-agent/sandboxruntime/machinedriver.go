@@ -22,7 +22,7 @@ import (
 // abandoned, left running on its own goroutine, and its caller returns and
 // lets go of the lock. Each is safe to abandon because the machine ends off
 // or gone whoever finishes it. Until an abandoned call returns, nothing drives
-// its machine again but a stop that finds the machine already off: every
+// its machine again but a stop that finds the machine proven off: every
 // other driving of it waits, while its own context lives, for that call.
 //
 // An abandoned call is marked in the pool's lock tree, beside the power lock
@@ -169,8 +169,13 @@ func (r *MachineSandboxRuntime) awaitSandboxMachine(ctx context.Context, sandbox
 // offUnderAbandoned reports whether the machine has an abandoned call still
 // running, in this process or another, and reads stopped all the same: its
 // stop is done, whatever its driver's wait for it says, and is not asked of
-// the driver again.
+// the driver again. Only a read that proves it counts (stoppedReadProves):
+// archil reads a sandbox it is still stopping as stopped, so a stop there
+// waits for the abandoned call.
 func (r *MachineSandboxRuntime) offUnderAbandoned(ctx context.Context, inst machine.Instance) bool {
+	if !stoppedReadProves(r.engine.Driver.Name()) {
+		return false
+	}
 	if _, ok := r.abandoned.Load(inst.Name); !ok {
 		held, err := handover.Held(r.abandonedMarkPath(inst.Name))
 		if err != nil || !held {
