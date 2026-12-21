@@ -13,6 +13,11 @@
   §§3 to 5, whose endpoint and immutable field rules it applies to the file;
   [26-12-14-049](26-12-14-049-a-person-signs-in-through-an-identity-provider-and-a-projects-admins-grant-their-role.md)
   §5, under which only the operator writes providers.
+- **Decided by the issue's sponsor** (thedadams, 2026-12-21, on
+  [#2708](https://github.com/discobox-ai/discobox/pull/2708)): an entry that
+  would change the config of a provider it takes over is not applied while that
+  provider has pools (§3), and a conflict refuses a change of the default
+  project (§7).
 
 ## Context
 
