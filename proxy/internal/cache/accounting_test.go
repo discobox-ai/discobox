@@ -121,10 +121,10 @@ func TestFailedCommitKeepsAPublishedEntryAcrossRestart(t *testing.T) {
 	if err := puts[0].Commit(); err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
-	// A successor proxy's start removes the temporary files of this one.
-	if err := os.Remove(puts[1].tempPath); err != nil {
-		t.Fatalf("remove temporary file: %v", err)
-	}
+	// A successor proxy's start removes the temporary files of this one. Windows
+	// refuses to remove a file that is still open, so the store is pointed at a
+	// name that does not exist, which fails its rename the same way.
+	puts[1].tempPath += "-removed"
 	if err := puts[1].Commit(); err == nil {
 		t.Fatal("Commit() of a store whose file is gone succeeded")
 	}
