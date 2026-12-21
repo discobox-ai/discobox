@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -56,6 +57,7 @@ type registration struct {
 	reconciler   Reconciler
 	concurrency  int
 	partitionKey func(*gorm.DB) clause.Expression
+	errorType    func(error) string
 }
 
 // Engine owns the dirty set and runs registered reconcilers. Every node runs
@@ -65,6 +67,8 @@ type Engine struct {
 	db  *gorm.DB
 	opt Options
 	log *slog.Logger
+	// failures counts failed runs (CountFailure).
+	failures metric.Int64Counter
 
 	mu   sync.Mutex
 	regs map[string]*registration
@@ -98,13 +102,18 @@ func New(db *gorm.DB, opt Options) (*Engine, error) {
 	if err := Migrate(db); err != nil {
 		return nil, err
 	}
+	failures, err := newFailureCounter()
+	if err != nil {
+		return nil, err
+	}
 	return &Engine{
-		db:      db,
-		opt:     opt.withDefaults(),
-		log:     slog.Default().With("component", "reconcile"),
-		regs:    map[string]*registration{},
-		running: map[string]map[string]*claim{},
-		notify:  make(chan struct{}, 1),
+		db:       db,
+		opt:      opt.withDefaults(),
+		log:      slog.Default().With("component", "reconcile"),
+		failures: failures,
+		regs:     map[string]*registration{},
+		running:  map[string]map[string]*claim{},
+		notify:   make(chan struct{}, 1),
 	}, nil
 }
 
@@ -473,7 +482,7 @@ func (e *Engine) execute(ctx context.Context, row dirtyRow, c *claim) {
 	result, err := func() (result Result, err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				err = fmt.Errorf("reconcile panic: %v", r)
+				err = fmt.Errorf("%w: %v", errPanic, r)
 			}
 		}()
 		// withInFlight is what makes a self-mark detectable anywhere under this
@@ -505,6 +514,16 @@ func (e *Engine) execute(ctx context.Context, row dirtyRow, c *claim) {
 		}
 	}
 	c.cancel(nil)
+
+	// A run cut short by this server stopping says nothing of the resource, so
+	// it is neither counted nor logged, though its row is still released.
+	if e.ctx.Err() == nil {
+		failure := err
+		if failure == nil {
+			failure = result.Failure
+		}
+		e.CountFailure(ctx, row.ResourceType, failure)
+	}
 
 	switch {
 	case err != nil:

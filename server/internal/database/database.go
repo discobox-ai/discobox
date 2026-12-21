@@ -54,6 +54,8 @@ type Config struct {
 // The write pool also logs a transaction that holds its connection for
 // slowWriteTx (writePool), and, with a StallDumpDir, both pools dump the
 // process's goroutines when a statement runs for stallAfter (stallDumps).
+// Both record every operation's duration to the global meter provider
+// (operationMetrics).
 func New(cfg Config) (*DB, error) {
 	pools, err := gormdb.Open(gormdb.Config{
 		Driver:  cfg.Driver,
@@ -79,23 +81,33 @@ func New(cfg Config) (*DB, error) {
 	}, nil
 }
 
-// watchPools makes the write pool log its long transactions and, with a
-// dump directory, has both pools dump the goroutines on a stalled statement.
+// watchPools makes the write pool log its long transactions, has both pools
+// record their operations' durations and, with a dump directory, has both dump
+// the goroutines on a stalled statement.
 func watchPools(pools *gormdb.Pools, stallDumpDir string) error {
-	if err := timeWriteTransactions(pools.Write, slowWriteTx, slowCommit, log.Printf); err != nil {
+	metrics, err := newOperationMetrics()
+	if err != nil {
 		return err
 	}
-	if stallDumpDir == "" {
-		return nil
-	}
-	dumps := &stallDumps{dir: stallDumpDir, after: stallAfter, every: stallDumpEvery, keep: stallDumpsKept, logf: log.Printf}
-	if err := dumps.watch(pools.Write); err != nil {
+	if err := timeWriteTransactions(pools.Write, slowWriteTx, slowCommit, log.Printf, metrics); err != nil {
 		return err
 	}
-	// GORM keeps callbacks in its Config, and gormdb opens both pools with
-	// one: registered on the write pool, they run on the read pool too.
-	if pools.Read.Callback() != pools.Write.Callback() {
-		return dumps.watch(pools.Read)
+	watches := []func(*gorm.DB) error{metrics.watch}
+	if stallDumpDir != "" {
+		dumps := &stallDumps{dir: stallDumpDir, after: stallAfter, every: stallDumpEvery, keep: stallDumpsKept, logf: log.Printf}
+		watches = append(watches, dumps.watch)
+	}
+	for _, watch := range watches {
+		if err := watch(pools.Write); err != nil {
+			return err
+		}
+		// GORM keeps callbacks in its Config, and gormdb opens both pools with
+		// one: registered on the write pool, they run on the read pool too.
+		if pools.Read.Callback() != pools.Write.Callback() {
+			if err := watch(pools.Read); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -206,6 +218,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	// stored agent status from before the column from one since once it
 	// exists (ADR 26-12-09-943 §3).
 	if err := addSandboxAgentStatusEarlierRun(write); err != nil {
+		return err
+	}
+	// Before AutoMigrate for the same reason: once the column exists, nothing
+	// tells a sandbox past its first create from before it.
+	if err := addSandboxProvisioningEnded(write); err != nil {
 		return err
 	}
 	// Read before AutoMigrate adds the columns, which is the one moment a row
@@ -487,6 +504,29 @@ func addSandboxAgentStatusEarlierRun(db *gorm.DB) error {
 		}
 		return tx.Model(&model.Sandbox{}).Where("runtime_state <> ?", model.SandboxRuntimeStateRunning).
 			UpdateColumn("agent_status_earlier_run", true).Error
+	})
+}
+
+// addSandboxProvisioningEnded adds sandboxes' provisioning_ended and sets it,
+// in one transaction, on every sandbox whose first create has ended: one in
+// any state but pending or awaiting_source, or in those and repaired since. A
+// sandbox waiting for its source again after an unarchive or an upgrade is not
+// told from one waiting for the first time, so its next create is measured as
+// its first. Once the column exists this does nothing.
+func addSandboxProvisioningEnded(db *gorm.DB) error {
+	migrator := db.Migrator()
+	if !migrator.HasTable(&model.Sandbox{}) || migrator.HasColumn(&model.Sandbox{}, "provisioning_ended") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Migrator().AddColumn(&model.Sandbox{}, "ProvisioningEnded"); err != nil {
+			return fmt.Errorf("add sandboxes.provisioning_ended: %w", err)
+		}
+		ended := tx.Where("state NOT IN ?", []string{model.SandboxStatePending, model.SandboxStateAwaitingSource})
+		if tx.Migrator().HasColumn(&model.Sandbox{}, "repair_generation") {
+			ended = ended.Or("repair_generation <> 0")
+		}
+		return tx.Model(&model.Sandbox{}).Where(ended).UpdateColumn("provisioning_ended", true).Error
 	})
 }
 

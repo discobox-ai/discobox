@@ -101,16 +101,16 @@ func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 	if s.engine == nil {
 		return errors.New("reconcile engine is required")
 	}
-	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
+	if err := s.engine.Register(SandboxResourceType, &sandboxReconcileJob{SandboxReconciler: s.NewSandboxReconciler(), service: s}, reconcile.WithConcurrency(concurrency.Sandbox), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
+	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
+	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power)); err != nil {
+	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power), reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
 	// Applies the sandbox events' retention (ADR 26-10-29-316 §4).
@@ -967,7 +967,7 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 		return nil, err
 	}
 	if change != nil {
-		if _, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID)); err != nil {
+		if err := s.reconcileInline(ctx, projectID, sandboxID); err != nil {
 			if waiting := waitingOnPool("harness change", sandbox.PoolID, err); waiting != nil {
 				return nil, waiting
 			}
@@ -1060,7 +1060,7 @@ func (s *Service) PurgeSandbox(ctx context.Context, projectID, sandboxID string)
 	// The removal is reported as a phase for as long as it runs, as repair's
 	// rebuild is.
 	requestprogress.Report(ctx, "removing "+sandboxID)
-	_, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	err := s.reconcileInline(ctx, projectID, sandboxID)
 	requestprogress.Report(ctx, "")
 	if err != nil {
 		return purgePending(err.Error(), err)
@@ -1167,7 +1167,7 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	// for a repair asked from inside a sandbox), so it is reported as a phase,
 	// which the request repeats until it ends.
 	requestprogress.Report(ctx, "rebuilding "+sandboxID)
-	_, err = s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	err = s.reconcileInline(ctx, projectID, sandboxID)
 	requestprogress.Report(ctx, "")
 	if err != nil {
 		if waiting := waitingOnPool("sandbox repair", sandbox.PoolID, err); waiting != nil {
@@ -1194,6 +1194,25 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 		return sandbox, nil
 	}
 	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, &admitted.WakeEpoch)
+}
+
+// reconcileInline runs the sandbox's reconcile in this request, outside the
+// engine, for a caller that has recorded the intent and its mark already. A
+// failure is counted as the engine counts its own: one recorded on the
+// resource here is settled, so no engine run would meet it again. A run that
+// returned an error once the request was over is not counted: the client left
+// or the server is stopping, and the mark is kept, so the engine runs it again
+// and counts what comes of that.
+func (s *Service) reconcileInline(ctx context.Context, projectID, sandboxID string) error {
+	result, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	failure := err
+	if failure == nil {
+		failure = result.Failure
+	}
+	if err == nil || ctx.Err() == nil {
+		s.engine.CountFailure(ctx, SandboxResourceType, failure)
+	}
+	return err
 }
 
 // waitingOnPool is err, from a reconcile a request ran itself, as the 409 that

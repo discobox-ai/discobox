@@ -81,6 +81,15 @@ and a WAL file keeps its largest size. A commit that runs the automatic
 checkpoint that takes 200ms or more shows in the write transaction log below
 as a slow commit.
 
+### Operation metrics
+
+`New` records the duration of every statement that runs through GORM, and every
+write `BEGIN` and `COMMIT`, in `discobox.db.operation.duration` (`metrics.go`).
+GORM callbacks time the statements, and `aroundStatements` registers those
+callbacks for the metrics and for the stall dumps below. A statement that GORM
+only builds, such as a subquery, is not recorded. The metric is described in
+[server/DESIGN.md](../../DESIGN.md#server-metrics).
+
 ### Stall diagnostics
 
 When every query slows together, the slow-statement log shows only that they
@@ -147,6 +156,12 @@ file template this server does not recognize fails the start
    column exists. `sandboxes.agent_status_earlier_run` is added the same way, set on every
    sandbox not running (`addSandboxAgentStatusEarlierRun`, ADR 26-12-09-943
    §3): such a sandbox's stored agent status is from a run that has ended.
+   `sandboxes.provisioning_ended` is added the same way
+   (`addSandboxProvisioningEnded`). It is set on every sandbox whose first
+   create has ended, so an upgraded server does not measure a later create as
+   the first. A sandbox that is waiting for its source again, after
+   an unarchive or a sandbox upgrade, cannot be told from one waiting for the
+   first time. Its next create is measured as its first.
 2. `AutoMigrate(model.AllModels()...)`.
 3. Once the engine's and the cluster's tables exist, and before any step that
    compares a time, `Pools.RewriteTimesUTC` rewrites every stored time that

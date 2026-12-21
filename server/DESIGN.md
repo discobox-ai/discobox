@@ -1187,6 +1187,7 @@ All HTTP traffic is wrapped with OpenTelemetry HTTP instrumentation, which
 records into whatever meter and tracer providers are installed. Local Discobot development
 services may provide an OTLP receiver/dashboard, but telemetry must remain
 optional so normal server startup does not require an observability backend.
+The server's own metrics are listed under [Server metrics](#server-metrics).
 
 Go's pprof endpoints are opt-in through `pprofListen`
 (`DISCOBOX_PPROF_LISTEN`): a loopback `host:port`, validated at load, with
@@ -1234,6 +1235,107 @@ in `.env` moves the log too. Each start appends a `=== discobox server launch`
 banner, with the pid and commit under `task dev`, and the dev loop closes each
 run with a `=== discobox server exit` line, so a dev server's history survives
 scrollback and hot-reload restarts. The path is printed on every start.
+
+### Server metrics
+
+The server exports these metrics beside the HTTP and API ones. They are
+recorded only when metrics are enabled.
+
+| Metric | Type and unit | Labels | What it measures |
+| --- | --- | --- | --- |
+| `discobox.sandbox.provision.duration` | histogram, `s` | `outcome`: `ready`, `failed` | Time from a sandbox's creation until it is first ready, or until its first create fails for good. |
+| `discobox.reconcile.failures` | counter, `{failure}` | `kind`: the reconciled resource type. `error.type`: see below. | Reconcile attempts that failed. |
+| `discobox.sandbox.count` | gauge, `{sandbox}` | `state`, `runtime_state` | Sandboxes in the database. |
+| `discobox.pool.available.cpu` | gauge, `{vcpu}` | `status`: `schedulable`, `unavailable`, `stale` | vCPUs of the pools' hosts. |
+| `discobox.pool.available.memory` | gauge, `By` | `status` | Available memory the pools last reported. |
+| `discobox.pool.available.storage` | gauge, `By` | `status` | Available storage the pools last reported. |
+| `discobox.db.operation.duration` | histogram, `s` | `operation`: `create`, `query`, `update`, `delete`, `row`, `raw`, `begin`, `commit`. `outcome`: `ok`, `error`, `canceled`. | Time a database operation took, including its wait for a connection. |
+
+No label carries a resource ID, SQL, a query parameter, or an error message.
+
+**Provisioning.** Each sandbox is counted at most once, however many times its
+create is retried. The time includes the wait for the client to deliver the
+sandbox's source (`awaiting_source`). If the source does not arrive in time, the
+sandbox is counted as `failed`. After the first `ready` or `failed`, a repair,
+an upgrade, or a rebuild is not counted. A sandbox that is deleted or archived
+before its first create ends is not counted either.
+
+**Reconcile failures.** A run that asks to run again later is not a failure. A
+failure that the reconciler records on the resource and does not retry is
+counted. A harness change that is rejected because the sandbox is still running
+is not counted, since the user has to stop the sandbox first. A run that is cut
+short because the server is stopping is not counted. A repair, a purge, or a
+harness change runs inside its request. If the client disconnects and that ends
+the run early, the run is not counted. The engine then runs the reconcile again,
+and counts that run if it fails. A failure that was already recorded on the
+sandbox when the client disconnected is counted. `error.type` is one of these:
+
+- For any resource type: `claim_lost`, `panic`, `superseded`, `timeout`,
+  `canceled`, and `other`. `claim_lost` means that this server lost its claim on
+  the resource. Either another server took the claim, or this server could not
+  renew it in time, for example because the database was slow.
+- For types that call a sandbox provider: `image_unavailable`,
+  `pool_agent_unsupported`, `pool_operation_stalled`, `pool_host_filesystem`,
+  `pool_config_apply`, `pool_unreachable`, `provider_unreachable`, and
+  `no_capacity` (`sandbox.ReconcileErrorType`).
+
+**Sandboxes.** `state` is what the server has done with the sandbox.
+`runtime_state` is what the sandbox's pool last reported, and is `unobserved`
+if the pool has reported nothing. A running sandbox has `state` `ready` and
+`runtime_state` `running`. A sandbox that is still being provisioned has
+`state` `pending` or `awaiting_source`. The
+[sandboxes design](internal/resources/sandboxes/DESIGN.md#two-state-fields-one-writer-each)
+defines every value.
+
+**Pool capacity.** Each value is a sum over every pool that has reported and is
+not revoked:
+
+- `schedulable`: a new sandbox can be placed on the pool.
+- `stale`: the pool's last report is more than 90 seconds old. A server that
+  starts while no other server is running also makes every earlier report
+  stale, until each pool reports again.
+- `unavailable`: the report is current, but the pool can't take a new sandbox.
+  A pool whose disk is full is one example.
+
+Read the capacity gauges with these limits in mind:
+
+- CPU is the host's total. It does not fall as sandboxes use it.
+- Several Docker pools on one host each report the whole host, so the sum
+  counts that host once per pool.
+- A sum can hide a full pool behind an empty one.
+- Some pools run each sandbox as its own machine, and report no CPU or memory.
+  The CPU and memory gauges are missing until some pool reports a value.
+- A pool that has never held a sandbox has not measured its disk yet. Its
+  storage is left out of the sum. If every pool with a given `status` is
+  unmeasured, the storage gauge has no value for that `status`.
+
+**Database operations.** Finding no row counts as `ok`. `canceled` means the
+caller went away. A passed deadline counts as `error`. A write outside an
+explicit transaction gets one of its own, so its time includes that
+transaction's `begin` and `commit`, which are also recorded separately. Don't
+add the operations together. `row` ends when the query returns, before its rows
+are read.
+
+**Several servers on one database.** Each server records its own durations and
+failures, so add the histograms and the counter across servers. The gauges
+describe the whole database, so every server exports the same values. Take the
+maximum across servers for each label set first, and then sum over the labels.
+In PromQL, for running sandboxes:
+
+```promql
+sum(max by (state, runtime_state) (
+  discobox_sandbox_count{state="ready", runtime_state="running"}
+))
+```
+
+The server does not set `service.instance.id`. Give each server its own through
+`OTEL_RESOURCE_ATTRIBUTES`, or the collector can't tell their series apart.
+
+Each component creates its instruments when it is constructed, from the global
+meter provider, so telemetry starts before the database and the services. The
+gauges read the database at each export, for at most 5 seconds per read
+(`telemetry_gauges.go`). A read that fails is logged, and its gauges are missing
+from that export. The other metrics are still exported.
 
 ## Intent and Reconcile Flow
 
@@ -1453,6 +1555,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/apperrors` | Server-owned sentinel and HTTP status errors used by handlers, services, store, and provider adapters. |
 | `internal/model` | Server-owned persistence models and migration model list. |
 | `internal/sandbox` | Go-level sandbox provider interfaces, provider manager, and shared provider contract types. |
+| `internal/metrictest` | Test helper that installs an in-memory meter provider and reads back the metrics a test recorded. |
 | `internal/sandboxexport` | What a `.dbox` is: the export manifest, and composing and splitting the archive around a pool agent's durable tree (ADR 0123). Server-owned, because the server is the only thing that reads or writes the format. |
 | `internal/sshd` | SSH control-plane ingress (ADR 0024, ADR 0057): the `GET /api/ssh/connect` route, session-channel↔exec mapping, direct-tcpip tunnel, host key and authorized-keys handling. |
 | `internal/rexproject` | A project's Rex endpoint (`/api/rex/{projectId}`, ADR 26-12-08-817 §9): the project's boxes as one Rex server's sessions, routed to each box's Rex route. |

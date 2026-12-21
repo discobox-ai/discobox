@@ -1606,6 +1606,13 @@ type Sandbox struct {
 	UpgradeGeneration    int64 `gorm:"not null;default:0" json:"-"`
 	LastSuccessfulCreate int64 `gorm:"not null;default:0" json:"-"`
 
+	// ProvisioningEnded is that the sandbox's first create has ended: it was
+	// ready, it failed, or it was archived or deleted before either. It is
+	// never unset, so it tells a sandbox that waits for its source again,
+	// after a repair or an unarchive, from one that waits for the first time.
+	// Only store.EndSandboxProvisioning writes it.
+	ProvisioningEnded bool `gorm:"not null;default:false" json:"-"`
+
 	PendingHarnessConfigID *string               `gorm:"type:text;index" json:"-"`
 	PendingHarnessConfig   *HarnessConfig        `gorm:"foreignKey:PendingHarnessConfigID" json:"-"`
 	HarnessChangeID        string                `gorm:"type:text;not null;default:''" json:"-"`

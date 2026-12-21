@@ -41,6 +41,12 @@ type Result struct {
 	// miss every time and the row runs again immediately, forever. MarkDirtyAtTx
 	// rejects it with ErrSelfMark.
 	RequeueAt time.Time
+
+	// Failure is a failure the reconciler recorded on the resource and settled:
+	// the run failed at what it was for, and retrying it would not help. The
+	// engine counts it (Engine.CountFailure) and settles the row as the rest of
+	// the Result says, with no backoff.
+	Failure error
 }
 
 // RequeueAt returns a Result that re-runs this resource at `at`.
@@ -210,6 +216,17 @@ func WithConcurrency(n int) RegisterOption {
 func WithPartitionKey(key func(*gorm.DB) clause.Expression) RegisterOption {
 	return func(r *registration) {
 		r.partitionKey = key
+	}
+}
+
+// WithErrorType names the kind of a failure of this type's reconciles that the
+// engine cannot know, for the failure counter's error.type. It answers one of
+// a small fixed set of names, never anything read from the error's text, and
+// "" for a failure it has no name for, which the engine then names itself
+// (errorType).
+func WithErrorType(classify func(error) string) RegisterOption {
+	return func(r *registration) {
+		r.errorType = classify
 	}
 }
 

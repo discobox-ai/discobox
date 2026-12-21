@@ -289,7 +289,7 @@ func (r *sandboxPowerReconciler) wake(ctx context.Context, sb *model.Sandbox) (r
 	if startErr != nil {
 		slog.Default().Warn("wake sandbox", "sandboxId", sb.ID, "error", startErr)
 	}
-	return reconcile.Result{}, nil
+	return reconcile.Result{Failure: startErr}, nil
 }
 
 // startNotTaken is whether a wake's start failed without the pool's own

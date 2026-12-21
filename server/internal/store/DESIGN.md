@@ -562,6 +562,13 @@ together do not queue, and an edit and a binding write each see the other
 before its secret, as the handoff's sandboxes come before its secret; a
 transaction that locks several secrets locks them in ID order.
 
+## End of provisioning
+
+`provisioning_ended` says that a sandbox's first create has ended. Only
+`EndSandboxProvisioning` writes it, and `UpdateSandbox` omits it, so a stale
+copy of the row cannot unset it. The update matches only a row that is not
+marked yet, so exactly one caller learns that it ended the first create.
+
 ## Upgrade provenance
 
 Whole-row sandbox writes omit `upgrade_generation` and

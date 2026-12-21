@@ -229,6 +229,12 @@
   every `log` and `slog` record, `log.Printf` included, leaves the host for a
   collector whose readers are not the server's operators. A sweep of the log
   lines when log export landed found none that broke this.
+- An OpenTelemetry gauge callback never returns an error. It reports the error
+  with `otel.Handle` and returns nil. Why: the SDK's periodic reader exports no
+  metrics at all when a callback returns an error. A stalled database would
+  then also hide the HTTP metrics and the database latency that shows the
+  stall. A test of this needs a periodic reader, because a manual reader
+  returns the metrics beside the error.
 - A logger of its own is built on `log.Writer()`, as iroh's is, unless it is
   meant to stay off the collector. Why: one built on `os.Stdout` or
   `os.Stderr` gets past both log export and `logOutput`. The SQL logger does

@@ -32,6 +32,8 @@ type containerProvider struct {
 	container atomic.Bool
 	// createErr fails every create, so a rebuild never lands.
 	createErr atomic.Pointer[error]
+	// onCreate runs inside every create, before it answers.
+	onCreate atomic.Pointer[context.CancelFunc]
 	// archived is the pool's marker between a repair's teardown and the
 	// create that clears it: a start in that window is told the sandbox is
 	// archived. createGate, when set, holds every create until it is closed,
@@ -59,6 +61,9 @@ func (p *containerProvider) Create(context.Context, sandbox.SandboxRef, []byte, 
 	p.creates.Add(1)
 	if gate := p.createGate.Load(); gate != nil {
 		<-*gate
+	}
+	if onCreate := p.onCreate.Load(); onCreate != nil {
+		(*onCreate)()
 	}
 	if err := p.createErr.Load(); err != nil {
 		return nil, nil, *err

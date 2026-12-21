@@ -824,6 +824,24 @@ settles on it before its time.
   mark.
 - Repair on use still keys on `failed`: a stall triggers none.
 
+## Provisioning is measured once
+
+`settleCreate` writes the end of a create, ready or failed. It records
+`discobox.sandbox.provision.duration` only for the sandbox's first create.
+
+The sandbox's state cannot say whether a create is the first. A sandbox that
+failed or was archived returns to `awaiting_source` after a repair or an
+unarchive, and it then looks like a new sandbox. The row therefore keeps
+`ProvisioningEnded`, which is set once and never unset. `settleCreate` sets it
+in the transaction that writes the result, and records the duration only if it
+was not set before. Two reconciles of the same create cannot both record it. An
+archive or a delete also sets it (`writeSandboxIntent`), so a sandbox that is
+archived before its first create ends is never measured.
+
+A request that runs a reconcile itself goes through `reconcileInline`, which
+counts its failure in `discobox.reconcile.failures`. The metrics are described
+in [server/DESIGN.md](../../../DESIGN.md#server-metrics).
+
 ## Two state fields, one writer each
 
 A sandbox's existence and its power are decided by different components, so

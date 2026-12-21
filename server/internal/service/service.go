@@ -446,7 +446,7 @@ func (s *Service) registerReconcilers() error {
 	}
 	// Delivers committed harness capture acknowledgments, including ones that
 	// outlive a server restart.
-	if err := s.engine.Register(harnessconfigs.HarnessConfigResourceType, s.harnessConfigs); err != nil {
+	if err := s.engine.Register(harnessconfigs.HarnessConfigResourceType, s.harnessConfigs, reconcile.WithErrorType(sandbox.ReconcileErrorType)); err != nil {
 		return err
 	}
 	// Removes lapsed bindings with their expired events (ADR 26-10-27-880 §3).

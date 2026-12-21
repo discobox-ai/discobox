@@ -40,6 +40,7 @@ type writePool struct {
 	slow       time.Duration
 	slowCommit time.Duration
 	logf       func(format string, args ...any)
+	metrics    *operationMetrics
 }
 
 // timeWriteTransactions makes db's transactions writeTxs. It is called once,
@@ -54,12 +55,12 @@ type writePool struct {
 // statements keep their own pool, and only a default transaction (a write)
 // or a PrepareStmt session (unused) would. Before this, the same sharing
 // pointed a write statement at the read pool after a default transaction.
-func timeWriteTransactions(db *gorm.DB, slow, slowCommit time.Duration, logf func(string, ...any)) error {
+func timeWriteTransactions(db *gorm.DB, slow, slowCommit time.Duration, logf func(string, ...any), metrics *operationMetrics) error {
 	sqlDB, err := db.DB()
 	if err != nil {
 		return err
 	}
-	pool := &writePool{DB: sqlDB, slow: slow, slowCommit: slowCommit, logf: logf}
+	pool := &writePool{DB: sqlDB, slow: slow, slowCommit: slowCommit, logf: logf, metrics: metrics}
 	db.ConnPool = pool
 	db.Statement.ConnPool = pool
 	return nil
@@ -73,19 +74,25 @@ func (p *writePool) GetDBConn() (*sql.DB, error) {
 // BeginTx begins a transaction and notes when, and the stack that began it.
 // The clock starts once the connection is taken and BEGIN has run, so it
 // counts the time the transaction held the connection, not its wait for one.
+// The wait is what the operation metrics record as `begin`.
 func (p *writePool) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	asked := time.Now()
 	tx, err := p.DB.BeginTx(ctx, opts)
+	p.metrics.record(ctx, "begin", asked, err)
 	if err != nil {
 		return nil, err
 	}
 	callers := make([]uintptr, 32)
 	callers = callers[:runtime.Callers(2, callers)]
-	return &writeTx{Tx: tx, pool: p, began: time.Now(), callers: callers}, nil
+	return &writeTx{Tx: tx, ctx: ctx, pool: p, began: time.Now(), callers: callers}, nil
 }
 
 // writeTx is a transaction writePool began.
 type writeTx struct {
 	*sql.Tx
+	// ctx is the one it began with, whose end rolls it back: a commit after
+	// that may answer only ErrTxDone, and ctx says whether the caller went.
+	ctx     context.Context
 	pool    *writePool
 	began   time.Time
 	callers []uintptr
@@ -110,6 +117,7 @@ func (t *writeTx) Commit() error {
 	began := time.Now()
 	err := t.Tx.Commit()
 	took := time.Since(began)
+	t.pool.metrics.record(t.ctx, "commit", began, err)
 	if err != nil {
 		t.end(fmt.Sprintf("commit failed after %s: %v", took.Round(time.Millisecond), err), took)
 	} else {

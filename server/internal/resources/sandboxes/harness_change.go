@@ -97,11 +97,15 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 		sb.PendingHarnessChange = nil
 		sb.PendingHarnessConfigID = nil
 		sb.HarnessChangeError = "harness change refused: " + err.Error()
+		// A sandbox that is running is the user's to stop first, which is an
+		// answer to them. Any other refusal is a change that failed.
+		failure := err
 		if errors.Is(err, sandbox.ErrHarnessChangeRefused) {
+			failure = nil
 			sb.HarnessChangeError = fmt.Sprintf("stop the sandbox with `discobox stop %s` before changing its harness", sb.ID)
 		}
 		sb.ObservedGeneration = sb.Generation
-		return reconcile.Result{}, r.update(ctx, sb, sb.Generation)
+		return reconcile.Result{Failure: failure}, r.update(ctx, sb, sb.Generation)
 	}
 	err = r.store.Transaction(ctx, func(st *store.Store, db *gorm.DB) error {
 		current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID, store.WithSandboxSkills())
