@@ -193,7 +193,10 @@ func usage(w io.Writer) {
       WebSocket connection the route's request upgrades, one JSON array of
       {"at": POINTER, "when": {MEMBER: VALUE}}: the credential is sent as the
       whole string at a pointer, in a message whose top-level members hold
-      every condition, and in no other message. Routes only allow: a request
+      every condition, and in no other message. git= is fetch, push, or
+      fetch,push: the route matches only Git's smart-HTTP requests for the
+      repositories its PATHS name, without .git, and nothing else on the
+      host. Routes only allow: a request
       is sent only where one matches it, so to keep a path out, name the
       paths and methods to allow around it. For example:
 
@@ -201,7 +204,7 @@ func usage(w io.Writer) {
         --route 'api.github.com/graphql graphql=query'
         --route 'POST api.github.com/repos/acme/web/pulls'
         --route 'api.github.com/graphql graphql=mutation:markPullRequestReadyForReview'
-        --route 'github.com/acme/web.git/**,/acme/web/**'
+        --route 'github.com/acme/web git=fetch'
         --route 'POST app.boxd.sh/api/v1/auth/token body=/api_key'
         --route 'GET gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}}]'
 

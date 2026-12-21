@@ -1012,12 +1012,26 @@ func (m *matcher) route(route Route, requestPath []string, at string) (r rank, c
 	if !ok {
 		return rank{}, false, false, ""
 	}
+	var gitOperation, gitMethod string
+	if route.Git != nil {
+		// A Git route's paths name a repository, which is the request's
+		// path less its smart-HTTP suffix.
+		repository, operation, method, isGit := m.gitRequest(requestPath)
+		if !isGit {
+			return rank{host: host}, false, true, "allows only Git's smart-HTTP requests for a repository, and this request is not one"
+		}
+		requestPath, gitOperation, gitMethod = repository, operation, method
+	}
 	pathRank, ok := pathScore(route.Paths, requestPath)
 	if !ok {
 		return rank{}, false, false, ""
 	}
 	r = rank{host: host, path: pathRank}
-	if m.pathAmbiguity != "" && !pathUnbounded(route.Paths) {
+	// A Git route restricts the path whatever paths it names: the
+	// smart-HTTP suffix is what keeps its credential off the rest of the
+	// forge, its API included. So it is held to the refusal as a route that
+	// names a path is.
+	if m.pathAmbiguity != "" && (route.Git != nil || !pathUnbounded(route.Paths)) {
 		return r, false, true, "names a path, so does not allow one an upstream may read another way: the request's path " + m.pathAmbiguity
 	}
 	if m.req.Message != nil {
@@ -1032,6 +1046,15 @@ func (m *matcher) route(route Route, requestPath []string, at string) (r rank, c
 			return r, false, true, "names no message place, so does not allow the credential at " + Safe(at) + " in a WebSocket message"
 		}
 		return m.routeRequest(route, r)
+	}
+	if route.Git != nil {
+		if at != InHeaders {
+			return r, false, true, "names no body place, so does not allow the credential at " + Safe(at) + " in the body"
+		}
+		if ok, why := m.gitAllows(route.Git, gitOperation, gitMethod); !ok {
+			return r, false, true, why
+		}
+		return r, true, false, ""
 	}
 	switch {
 	case route.WebSocket != nil:

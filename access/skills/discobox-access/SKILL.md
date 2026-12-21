@@ -151,7 +151,7 @@ discobox-access request \
   anywhere else is refused by the egress (§6). A route is
 
   ```
-  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]]
+  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ ssh=auth[:PORTS]][ git=fetch,push]
   ```
 
   - `METHODS`: upper-case, joined by commas (`GET`, `GET,HEAD`). Left out,
@@ -218,6 +218,11 @@ discobox-access request \
     does not name. An
     SSH key takes only such routes, and no other credential takes one;
     `--ssh` (below) asks for them for you.
+  - `git=fetch`, `git=push` or `git=fetch,push`: for Git over HTTPS. The
+    route matches only Git's own requests for the repository its path
+    names, without `.git`, such as `github.com/acme/web git=fetch`, and
+    nothing else on the host. Git sends the variable as its password:
+    `git -c credential.helper='!f() { echo username=x-access-token; echo "password=$VAR"; }; f' fetch`.
   - Routes only allow: a request is sent only where one matches it, and
     nothing takes a path back out. To keep one out (merging a pull
     request), name what to allow instead: `GET api.github.com/repos/acme/web/**`

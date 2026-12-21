@@ -31,6 +31,9 @@ func ProveContained(secret, grant, limit []Route) error {
 			if r.MCP != nil {
 				patterns += len(r.MCP.Tools)
 			}
+			if r.Git != nil {
+				patterns += len(r.Git.Operations)
+			}
 			if r.Body != nil {
 				patterns += len(r.Body.Places)
 			}
@@ -100,6 +103,9 @@ func openContained(g, d Route) bool {
 	}
 	if g.SSH != nil && !portsContained(g.SSH.PortList(), d.SSH.PortList()) {
 		return false
+	}
+	if g.Git != nil || d.Git != nil {
+		return len(d.Hosts) > 0 && gitContained(g, d)
 	}
 	if len(d.Hosts) == 0 || !patternsContained(g.Hosts, d.Hosts, hostContained) || !patternsContained(g.Methods, d.Methods, func(a, b string) bool { return a == b }) || !patternsContained(g.Paths, d.Paths, pathContained) {
 		return false
@@ -235,6 +241,9 @@ func containmentWork(routes []Route) int {
 		}
 		if r.MCP != nil {
 			groups = append(groups, r.MCP.Tools)
+		}
+		if r.Git != nil {
+			groups = append(groups, r.Git.Operations)
 		}
 		if r.Body != nil {
 			groups = append(groups, r.Body.Places)

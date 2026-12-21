@@ -295,7 +295,7 @@ string
 ([ADR 26-10-27-880](adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §4):
 
 ```
-[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
+[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][ git=fetch,push]
 ```
 
 - `METHODS`, optional: upper-case methods joined by commas (`GET`,
@@ -361,6 +361,15 @@ string
   body, and a route without one, `*` included, in no message. A message
   holding the credential anywhere else, or past 64 KiB, is not sent and the
   connection is closed.
+- `git=fetch`, `git=push` or `git=fetch,push`: the route matches only Git's
+  smart-HTTP requests for the repositories its paths name, written without
+  `.git`. `github.com/acme/web git=fetch` matches a clone or fetch of
+  `https://github.com/acme/web` and of `https://github.com/acme/web.git`.
+  It matches nothing else on `github.com`, so the repository's web pages,
+  its archive downloads and the API stay closed. A route with no paths
+  matches any repository on its hosts. A route with `git=` names no methods
+  and no other block, and its credential goes in the headers, as Git sends a
+  password.
 Each required route list must positively cover every reading of the request
 and every place that carries the credential. A method-scoped route requires
 the effective methods, including applicable overrides, to be known. For
