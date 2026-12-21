@@ -11,6 +11,7 @@ import (
 
 	"github.com/discobox-ai/envelope/pkg/envelopetest"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -129,6 +130,49 @@ func (s *memoryStore) UpdateServerState(_ context.Context, state *model.ServerSt
 	copied.Value = append(model.RawJSON(nil), state.Value...)
 	s.state[state.Key] = &copied
 	return nil
+}
+
+// The caller goes to the box and nowhere else: a sandbox agent's token carries
+// it whole, one minted for nobody carries no claim, and a pool agent's token
+// cannot be given one (ADR 26-12-21-903 §1).
+func TestOnlyASandboxAgentTokenNamesItsCaller(t *testing.T) {
+	ctx := context.Background()
+	manager := NewManager(newMemoryStore(), nil)
+	key, err := manager.IssuerKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, err := paseto.NewV4AsymmetricPublicKeyFromEd25519(key.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parser := paseto.NewParserForValidNow()
+	parser.AddRule(paseto.ForAudience(SandboxAgentAudience))
+	claims := TokenClaims{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1", Scopes: []string{ScopeExecWrite}}
+
+	for _, want := range []execcaller.Caller{
+		{},
+		{Kind: execcaller.KindSandbox, ID: "sb_2", User: "user-1", Reason: "exec create"},
+		{Kind: execcaller.KindUser, ID: "user-1", Credential: execcaller.PeerCredential("p1"), Reason: "exec attach"},
+	} {
+		claims.Caller = want
+		signed, err := manager.CreateSandboxAgentToken(ctx, claims)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := parser.ParseV4Public(publicKey, signed, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got execcaller.Caller
+		err = parsed.Get(execcaller.Claim, &got)
+		if (err == nil) != want.Known() || got != want {
+			t.Errorf("caller claim = %#v, %v; want %#v", got, err, want)
+		}
+	}
+	if _, err := manager.CreateToken(ctx, claims); err == nil {
+		t.Error("a pool agent's token was minted with a caller")
+	}
 }
 
 // An issuer key stored unsealed, before a provider was configured, is sealed

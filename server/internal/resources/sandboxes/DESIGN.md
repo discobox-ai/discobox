@@ -383,6 +383,11 @@ as `AcquireSandboxHTTPClient` does — the pool agent, not the row, says
 whether the sandbox is running — and refuses with `sandbox.ErrNotRunning`
 only a sandbox recorded as stopped or suspended whose pool is not reachable.
 
+An exec listing with a `caller` filter is narrowed here (`execsByCaller`), with
+the rule the sandbox agent uses for a running sandbox
+(`execcaller.Caller.Matches`). An inventory posted by an agent that records no
+callers has every exec counted in `unknownCallers`.
+
 ## What a request is for
 
 `AcquireSandboxHTTPClient` is the choke point every route onto a sandbox goes

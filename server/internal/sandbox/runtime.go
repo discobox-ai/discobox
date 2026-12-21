@@ -6,6 +6,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	"github.com/discobox-ai/discobox/harness"
@@ -106,8 +107,10 @@ type Provider interface {
 	EnsureRunning(ctx context.Context, ref SandboxRef, state []byte) error
 	// AcquireHTTPClient leases a client onto the sandbox's routes for the
 	// given scopes. use marks every token the lease mints, which is how the
-	// runtime learns whether the request may start a stopped sandbox.
-	AcquireHTTPClient(ctx context.Context, ref SandboxRef, state []byte, scopes []string, use Use) (*transport.HTTPClientLease, error)
+	// runtime learns whether the request may start a stopped sandbox. caller
+	// is who the lease is for, which every sandbox agent token it mints names
+	// (ADR 26-12-21-903 §1).
+	AcquireHTTPClient(ctx context.Context, ref SandboxRef, state []byte, scopes []string, use Use, caller execcaller.Caller) (*transport.HTTPClientLease, error)
 
 	// ExportTree streams the sandbox's durable tree -- the data, workspace, and
 	// push-delivered origin repositories that survive a container rebuild -- as

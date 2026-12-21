@@ -13,6 +13,7 @@ import (
 
 	"aidanwoods.dev/go-paseto"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -100,6 +101,10 @@ type TokenClaims struct {
 	// for (ADR 26-10-12-711 §2). The pool agent starts a stopped sandbox, or
 	// refuses to, by it. Empty on every other token.
 	Use string
+	// Caller is who the request into a sandbox is made for, which the sandbox
+	// agent records beside what it does to an exec (ADR 26-12-21-903 §1).
+	// Only a sandbox agent's token carries it: CreateToken refuses one.
+	Caller execcaller.Caller
 }
 
 type issuerState struct {
@@ -183,6 +188,9 @@ func (m *Manager) EnsureTrustKey(ctx context.Context) (string, error) {
 }
 
 func (m *Manager) CreateToken(ctx context.Context, claims TokenClaims) (string, error) {
+	if claims.Caller.Known() {
+		return "", errors.New("a pool agent's token names no caller")
+	}
 	return m.createToken(ctx, Audience, claims)
 }
 
@@ -321,6 +329,11 @@ func CreateTokenForAudience(privateKey ed25519.PrivateKey, audience string, clai
 	}
 	if claims.Use != "" {
 		token.SetString("use", claims.Use)
+	}
+	if claims.Caller.Known() {
+		if err := token.Set(execcaller.Claim, claims.Caller); err != nil {
+			return "", err
+		}
 	}
 	return token.V4Sign(pasetoKey, nil), nil
 }

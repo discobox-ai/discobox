@@ -13,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/rexrelay"
 )
 
@@ -21,11 +22,12 @@ import (
 // its attach scopes, and the pool agent and the server proxy it as they do
 // attach. A data connection is passed through as it is. A control connection
 // is read: what it types into a terminal is recorded as the exec's input
-// (§4), and what the route refuses never reaches rex (§3).
+// (§4), a block it closes is recorded as a stop requested of the exec (ADR
+// 26-12-21-903 §4), and what the route refuses never reaches rex (§3).
 
-// ServeControl carries a Rex client's control connection onto the box's
-// rex-server.
-func (r *Runtime) ServeControl(w http.ResponseWriter, req *http.Request) {
+// ServeControl carries caller's Rex client's control connection onto the
+// box's rex-server.
+func (r *Runtime) ServeControl(w http.ResponseWriter, req *http.Request, caller execcaller.Caller) {
 	if !r.Ready(req.Context()) {
 		http.Error(w, "Rex is not running in this discobox", http.StatusServiceUnavailable)
 		return
@@ -53,6 +55,9 @@ func (r *Runtime) ServeControl(w http.ResponseWriter, req *http.Request) {
 	defer cancel()
 	go client.Keepalive(ctx)
 	c := &routeControl{rt: r, client: client, upstream: upstream}
+	if r.cfg.Record != nil {
+		c.record = r.cfg.Record(caller)
+	}
 	fromRex := make(chan error, 1)
 	go func() { fromRex <- c.fromRex(ctx) }()
 	fromClient := make(chan error, 1)
@@ -70,6 +75,8 @@ type routeControl struct {
 	rt       *Runtime
 	client   *rexrelay.Client
 	upstream *websocket.Conn
+	// record is nil where nothing is recorded.
+	record ClientRecorder
 	// seq is the seq of the last event passed to the client, which a
 	// refusal's response names, as rex's own would.
 	seq atomic.Int64
@@ -138,6 +145,7 @@ func (c *routeControl) fromClient(ctx context.Context) error {
 			return closeProtocol(c.client, websocket.StatusProtocolError)
 		}
 		c.recordInput(ctx, request)
+		c.recordClose(ctx, request)
 		if err := c.upstream.Write(ctx, websocket.MessageText, forward); err != nil {
 			return err
 		}
@@ -222,8 +230,51 @@ func (c *routeControl) recordInput(ctx context.Context, req rexrelay.Request) {
 	run.accessAt = time.Now().UTC()
 	run.mu.Unlock()
 	run.noteInput()
-	if c.rt.cfg.RecordInput != nil {
-		c.rt.cfg.RecordInput(ctx, run.unit, []byte(typed))
+	if c.record != nil {
+		c.record.Input(ctx, run.unit, []byte(typed))
+	}
+}
+
+// recordClose records a request that closes blocks as a stop requested of the
+// exec in each: rex ends the run itself, so the exec API never hears who asked
+// (ADR 26-12-21-903 §4). It is recorded before rex is asked, as the exec API
+// records a stop, so a close whose run is gone by the time rex answers still
+// names who closed it. A close rex then refuses is on the trail as asked for,
+// with no exit after it.
+func (c *routeControl) recordClose(ctx context.Context, req rexrelay.Request) {
+	switch req.Method {
+	case "block.close", "session.close_window", "session.close_layer":
+	default:
+		return
+	}
+	if c.record == nil {
+		return
+	}
+	var call any
+	if json.Unmarshal(req.Payload, &call) != nil {
+		return
+	}
+	blocks := []string{rexrelay.LookupString(call, "block_id")}
+	if req.Method != "block.close" || blocks[0] == "" {
+		view, err := c.rt.sessionView(ctx, rexrelay.LookupString(call, "session_id"))
+		if err != nil {
+			slog.Warn("a Rex client's close is not on the execs' trails: rex did not say which blocks it closes", "method", req.Method, "error", err)
+			return
+		}
+		window := rexrelay.LookupString(call, "window_id")
+		switch req.Method {
+		case "block.close":
+			blocks = []string{view.focusedBlock(window)}
+		case "session.close_window":
+			blocks = view.windowBlocks(window)
+		case "session.close_layer":
+			blocks = view.layerBlocks(rexrelay.LookupString(call, "layer_id"))
+		}
+	}
+	for _, block := range blocks {
+		if run := c.rt.runInBlock(block); run != nil {
+			c.record.Close(ctx, run.unit)
+		}
 	}
 }
 
@@ -274,29 +325,92 @@ func (r *Runtime) runInBlock(block string) *Run {
 
 // focusedBlock is the block a session's active window focuses.
 func (r *Runtime) focusedBlock(ctx context.Context, sessionID string) (string, error) {
-	current, err := r.connected()
+	view, err := r.sessionView(ctx, sessionID)
 	if err != nil {
 		return "", err
+	}
+	if block := view.focusedBlock(""); block != "" {
+		return block, nil
+	}
+	return "", errors.New("the session has no active window")
+}
+
+// sessionView is what the route reads of a session's layout: its windows,
+// each one's layers, and the blocks in them.
+type sessionView struct {
+	ActiveWindowID string       `json:"active_window_id"`
+	Windows        []windowView `json:"windows"`
+}
+
+type windowView struct {
+	WindowID       string      `json:"window_id"`
+	FocusedBlockID string      `json:"focused_block_id"`
+	Layers         []layerView `json:"layers"`
+}
+
+type layerView struct {
+	LayerID string `json:"layer_id"`
+	Blocks  []struct {
+		BlockID string `json:"block_id"`
+	} `json:"blocks"`
+}
+
+func (l layerView) blockIDs() []string {
+	ids := make([]string, 0, len(l.Blocks))
+	for _, block := range l.Blocks {
+		ids = append(ids, block.BlockID)
+	}
+	return ids
+}
+
+// sessionView reads a session's layout from rex; an empty sessionID is the
+// box's session.
+func (r *Runtime) sessionView(ctx context.Context, sessionID string) (sessionView, error) {
+	var view sessionView
+	current, err := r.connected()
+	if err != nil {
+		return view, err
 	}
 	if sessionID == "" {
 		sessionID = current.id
 	}
-	var view struct {
-		ActiveWindowID string `json:"active_window_id"`
-		Windows        []struct {
-			WindowID       string `json:"window_id"`
-			FocusedBlockID string `json:"focused_block_id"`
-		} `json:"windows"`
+	err = current.ctl.call(ctx, "session.view", map[string]any{"session_id": sessionID}, &view)
+	return view, err
+}
+
+// window is the window named by id, or the active one where id is empty. The
+// zero window, with no blocks, is one the session does not have.
+func (v sessionView) window(id string) windowView {
+	if id == "" {
+		id = v.ActiveWindowID
 	}
-	if err := current.ctl.call(ctx, "session.view", map[string]any{"session_id": sessionID}, &view); err != nil {
-		return "", err
-	}
-	for _, window := range view.Windows {
-		if window.WindowID == view.ActiveWindowID {
-			return window.FocusedBlockID, nil
+	for _, window := range v.Windows {
+		if window.WindowID == id {
+			return window
 		}
 	}
-	return "", errors.New("the session has no active window")
+	return windowView{}
+}
+
+func (v sessionView) focusedBlock(windowID string) string { return v.window(windowID).FocusedBlockID }
+
+func (v sessionView) windowBlocks(windowID string) []string {
+	var ids []string
+	for _, layer := range v.window(windowID).Layers {
+		ids = append(ids, layer.blockIDs()...)
+	}
+	return ids
+}
+
+func (v sessionView) layerBlocks(layerID string) []string {
+	for _, window := range v.Windows {
+		for _, layer := range window.Layers {
+			if layer.LayerID == layerID {
+				return layer.blockIDs()
+			}
+		}
+	}
+	return nil
 }
 
 // ServeData carries a Rex client's data connection onto the box's

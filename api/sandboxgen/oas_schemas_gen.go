@@ -145,7 +145,9 @@ type CreateSandboxExecRequest struct {
 	// Harness CLI to start in terminal mode. Defaults to the sandbox configured harness when omitted.
 	// Mutually exclusive with command and shell.
 	HarnessId OptString `json:"harnessId"`
-	// Caller-supplied metadata to associate with the exec.
+	// Caller-supplied metadata to associate with the exec. The keys the sandbox agent marks its own
+	// execs with are refused - primary, harnessId, serviceId, serviceName, monitorId, monitorName and
+	// monitorInstanceId.
 	Metadata OptCreateSandboxExecRequestMetadata `json:"metadata"`
 	// The prompt the harness starts on, in terminal mode, as its first message. The terminal takes
 	// nothing else after its harness command; run a command with arguments as a plain exec instead.
@@ -303,7 +305,9 @@ func (s *CreateSandboxExecRequestEnv) init() CreateSandboxExecRequestEnv {
 	return m
 }
 
-// Caller-supplied metadata to associate with the exec.
+// Caller-supplied metadata to associate with the exec. The keys the sandbox agent marks its own
+// execs with are refused - primary, harnessId, serviceId, serviceName, monitorId, monitorName and
+// monitorInstanceId.
 type CreateSandboxExecRequestMetadata map[string]string
 
 func (s *CreateSandboxExecRequestMetadata) init() CreateSandboxExecRequestMetadata {
@@ -2936,6 +2940,52 @@ func (o OptSandboxAutostopResumeRequest) Get() (v SandboxAutostopResumeRequest, 
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAutostopResumeRequest) Or(d SandboxAutostopResumeRequest) SandboxAutostopResumeRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxExecCaller returns new OptSandboxExecCaller with value set to v.
+func NewOptSandboxExecCaller(v SandboxExecCaller) OptSandboxExecCaller {
+	return OptSandboxExecCaller{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxExecCaller is optional SandboxExecCaller.
+type OptSandboxExecCaller struct {
+	Value SandboxExecCaller
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxExecCaller was set.
+func (o OptSandboxExecCaller) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxExecCaller) Reset() {
+	var v SandboxExecCaller
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxExecCaller) SetTo(v SandboxExecCaller) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxExecCaller) Get() (v SandboxExecCaller, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxExecCaller) Or(d SandboxExecCaller) SandboxExecCaller {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -7124,6 +7174,9 @@ func (s *SandboxCacheClearance) SetPaths(val []string) {
 
 // Ref: #/components/schemas/SandboxExec
 type SandboxExec struct {
+	// Who created the exec. It never changes; who started a later run is on that run's events. Absent
+	// when nobody was recorded.
+	Caller OptSandboxExecCaller `json:"caller"`
 	// Command argv executed in the sandbox.
 	Command   []string  `json:"command"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -7174,6 +7227,11 @@ type SandboxExec struct {
 	// Working directory for the exec process. Defaults to the sandbox's primary source directory. A
 	// leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
 	Workdir string `json:"workdir"`
+}
+
+// GetCaller returns the value of Caller.
+func (s *SandboxExec) GetCaller() OptSandboxExecCaller {
+	return s.Caller
 }
 
 // GetCommand returns the value of Command.
@@ -7281,6 +7339,11 @@ func (s *SandboxExec) GetWorkdir() string {
 	return s.Workdir
 }
 
+// SetCaller sets the value of Caller.
+func (s *SandboxExec) SetCaller(val OptSandboxExecCaller) {
+	s.Caller = val
+}
+
 // SetCommand sets the value of Command.
 func (s *SandboxExec) SetCommand(val []string) {
 	s.Command = val
@@ -7386,6 +7449,78 @@ func (s *SandboxExec) SetWorkdir(val string) {
 	s.Workdir = val
 }
 
+// Who caused an exec, or something that happened to one. It holds IDs and never a name, a login or
+// an email; look the names up by the IDs. The record is kept inside the sandbox, so it is as
+// trustworthy as the sandbox is. It is absent where nobody was recorded, which is not the same as
+// the sandbox agent having done it - a request from before callers were recorded, for one.
+// Ref: #/components/schemas/SandboxExecCaller
+type SandboxExecCaller struct {
+	// What the caller was authenticated by, when the ID does not say - peer:<ID> for an enrolled peer,
+	// or ssh-key:<ID or fingerprint> for an SSH key.
+	Credential OptString `json:"credential"`
+	// The caller's ID, of its kind. Absent for the server and the agent.
+	ID OptString `json:"id"`
+	// What kind of caller it is. user is the operator, or a person a bot speaks for; person is someone a
+	// sign-in service named; workload is an OIDC workload; sandbox is another sandbox; server is the
+	// server on its own account; agent is the sandbox's own agent. A newer server may name another.
+	Kind string `json:"kind"`
+	// What the operation was for, in the server's or the agent's words and never the caller's - "exec
+	// create" for a request somebody made, or "primary terminal" for one of the agent's own.
+	Reason OptString `json:"reason"`
+	// For a sandbox, the ID of the user it acts for.
+	User OptString `json:"user"`
+}
+
+// GetCredential returns the value of Credential.
+func (s *SandboxExecCaller) GetCredential() OptString {
+	return s.Credential
+}
+
+// GetID returns the value of ID.
+func (s *SandboxExecCaller) GetID() OptString {
+	return s.ID
+}
+
+// GetKind returns the value of Kind.
+func (s *SandboxExecCaller) GetKind() string {
+	return s.Kind
+}
+
+// GetReason returns the value of Reason.
+func (s *SandboxExecCaller) GetReason() OptString {
+	return s.Reason
+}
+
+// GetUser returns the value of User.
+func (s *SandboxExecCaller) GetUser() OptString {
+	return s.User
+}
+
+// SetCredential sets the value of Credential.
+func (s *SandboxExecCaller) SetCredential(val OptString) {
+	s.Credential = val
+}
+
+// SetID sets the value of ID.
+func (s *SandboxExecCaller) SetID(val OptString) {
+	s.ID = val
+}
+
+// SetKind sets the value of Kind.
+func (s *SandboxExecCaller) SetKind(val string) {
+	s.Kind = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxExecCaller) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetUser sets the value of User.
+func (s *SandboxExecCaller) SetUser(val OptString) {
+	s.User = val
+}
+
 // Additional environment variables for the exec process.
 type SandboxExecEnv map[string]string
 
@@ -7400,13 +7535,21 @@ func (s *SandboxExecEnv) init() SandboxExecEnv {
 
 // Ref: #/components/schemas/SandboxExecEvent
 type SandboxExecEvent struct {
-	CreatedAt time.Time `json:"createdAt"`
+	// Who caused the event. Absent when nobody was recorded, and on an event that only reports what
+	// happened, such as an exit.
+	Caller    OptSandboxExecCaller `json:"caller"`
+	CreatedAt time.Time            `json:"createdAt"`
 	// Structured event detail payload.
 	Details jx.Raw    `json:"details"`
 	ExecId  OptString `json:"execId"`
 	ID      string    `json:"id"`
 	Message OptString `json:"message"`
 	Type    string    `json:"type"`
+}
+
+// GetCaller returns the value of Caller.
+func (s *SandboxExecEvent) GetCaller() OptSandboxExecCaller {
+	return s.Caller
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -7437,6 +7580,11 @@ func (s *SandboxExecEvent) GetMessage() OptString {
 // GetType returns the value of Type.
 func (s *SandboxExecEvent) GetType() string {
 	return s.Type
+}
+
+// SetCaller sets the value of Caller.
+func (s *SandboxExecEvent) SetCaller(val OptSandboxExecCaller) {
+	s.Caller = val
 }
 
 // SetCreatedAt sets the value of CreatedAt.
@@ -7471,12 +7619,25 @@ func (s *SandboxExecEvent) SetType(val string) {
 
 // Ref: #/components/schemas/SandboxExecEventsResponse
 type SandboxExecEventsResponse struct {
-	Events []SandboxExecEvent `json:"events"`
+	// The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for,
+	//  and when whoever answered is too old to know the filter, whose answer then holds everything.
+	CallerFilter OptString          `json:"callerFilter"`
+	Events       []SandboxExecEvent `json:"events"`
+}
+
+// GetCallerFilter returns the value of CallerFilter.
+func (s *SandboxExecEventsResponse) GetCallerFilter() OptString {
+	return s.CallerFilter
 }
 
 // GetEvents returns the value of Events.
 func (s *SandboxExecEventsResponse) GetEvents() []SandboxExecEvent {
 	return s.Events
+}
+
+// SetCallerFilter sets the value of CallerFilter.
+func (s *SandboxExecEventsResponse) SetCallerFilter(val OptString) {
+	s.CallerFilter = val
 }
 
 // SetEvents sets the value of Events.
@@ -8288,10 +8449,21 @@ func (s *SandboxExecWaitUntil) SetQuietSeconds(val OptInt64) {
 
 // Ref: #/components/schemas/SandboxExecsResponse
 type SandboxExecsResponse struct {
-	Execs []SandboxExec `json:"execs"`
+	// The caller filter this answer was narrowed by, as it was asked for. Absent when none was asked for,
+	//  and when whoever answered is too old to know the filter, whose answer then holds everything.
+	CallerFilter OptString     `json:"callerFilter"`
+	Execs        []SandboxExec `json:"execs"`
 	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
 	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
 	ObservedAt OptDateTime `json:"observedAt"`
+	// How many of the sandbox's execs have no recorded caller, which no caller filter but unknown shows.
+	// Set only with callerFilter.
+	UnknownCallers OptInt `json:"unknownCallers"`
+}
+
+// GetCallerFilter returns the value of CallerFilter.
+func (s *SandboxExecsResponse) GetCallerFilter() OptString {
+	return s.CallerFilter
 }
 
 // GetExecs returns the value of Execs.
@@ -8304,6 +8476,16 @@ func (s *SandboxExecsResponse) GetObservedAt() OptDateTime {
 	return s.ObservedAt
 }
 
+// GetUnknownCallers returns the value of UnknownCallers.
+func (s *SandboxExecsResponse) GetUnknownCallers() OptInt {
+	return s.UnknownCallers
+}
+
+// SetCallerFilter sets the value of CallerFilter.
+func (s *SandboxExecsResponse) SetCallerFilter(val OptString) {
+	s.CallerFilter = val
+}
+
 // SetExecs sets the value of Execs.
 func (s *SandboxExecsResponse) SetExecs(val []SandboxExec) {
 	s.Execs = val
@@ -8312,6 +8494,11 @@ func (s *SandboxExecsResponse) SetExecs(val []SandboxExec) {
 // SetObservedAt sets the value of ObservedAt.
 func (s *SandboxExecsResponse) SetObservedAt(val OptDateTime) {
 	s.ObservedAt = val
+}
+
+// SetUnknownCallers sets the value of UnknownCallers.
+func (s *SandboxExecsResponse) SetUnknownCallers(val OptInt) {
+	s.UnknownCallers = val
 }
 
 // Ref: #/components/schemas/SandboxFileList

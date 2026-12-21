@@ -152,9 +152,11 @@ type HarnessConfigService interface {
 // and nothing else: the pool agent is told the answer on each request.
 type SandboxUse struct {
 	Kind sandbox.Use
-	// Trigger names an action in the words a listing shows when the action
-	// leads to an automatic repair: "exec attach", "ssh", "http". Reads and
-	// observes repair nothing and leave it empty.
+	// Trigger names what the request does in the sandbox, in this server's
+	// words: "exec attach", "ssh", "http". A listing shows it when an action
+	// leads to an automatic repair, and the sandbox records it as the reason
+	// beside who acted on an exec (ADR 26-12-21-903 §2). A use that only reads
+	// does neither and leaves it empty.
 	Trigger string
 	// Attach marks a bidirectional terminal attach, always a write for child
 	// authorization, including when opened with GET (ADR 26-11-04-684).
@@ -898,6 +900,10 @@ type InventoryRead struct {
 	Part InventoryPart
 	// ID is the exec or service read, for the parts that read one.
 	ID string
+	// Caller filters InventoryExecs to the execs this caller created, as the
+	// sandbox agent's own listing filters them (execcaller.Caller.Matches).
+	// Empty is no filter.
+	Caller string
 }
 
 // InventoryPart is which of a sandbox's routes a read is of.

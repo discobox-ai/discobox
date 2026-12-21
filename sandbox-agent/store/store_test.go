@@ -33,7 +33,7 @@ func openStore(ctx context.Context, t *testing.T, dsn string) *Store {
 func TestRecordAndListEvents(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
-	if err := st.RecordExecEvent(ctx, "ex_1", "exec.created", "created", map[string]any{"harnessId": "codex"}); err != nil {
+	if err := st.RecordExecEvent(ctx, "ex_1", testCaller, "exec.created", "created", map[string]any{"harnessId": "codex"}); err != nil {
 		t.Fatalf("record event: %v", err)
 	}
 	events, err := st.ListEvents(ctx, ExecEventFilter{ExecID: "ex_1", Limit: 10})
@@ -323,7 +323,7 @@ func TestOpenPurgesRecordsOfDeletedExecs(t *testing.T) {
 	done := func() { last = time.Now().UTC() }
 	event := func(id, typ string) {
 		tick()
-		if err := st.RecordExecEvent(ctx, id, typ, typ, nil); err != nil {
+		if err := st.RecordExecEvent(ctx, id, testCaller, typ, typ, nil); err != nil {
 			t.Fatalf("record event: %v", err)
 		}
 		done()
@@ -577,7 +577,7 @@ func TestListEventsAcrossExecsFiltersAndReadsForward(t *testing.T) {
 	for _, e := range []struct{ exec, typ string }{
 		{"ex_1", "exec.created"}, {"ex_1", "exec.started"}, {"ex_2", "exec.created"}, {"ex_2", "exec.stopped"},
 	} {
-		if err := st.RecordExecEvent(ctx, e.exec, e.typ, e.typ, nil); err != nil {
+		if err := st.RecordExecEvent(ctx, e.exec, testCaller, e.typ, e.typ, nil); err != nil {
 			t.Fatalf("record event: %v", err)
 		}
 	}
@@ -957,7 +957,7 @@ func TestExecSignalOnlyOnChange(t *testing.T) {
 		t.Fatal("an exec's exit did not signal")
 	}
 	if !signaled("event", func() error {
-		return st.RecordExecEvent(ctx, exec.ID, "exec.stop.requested", "stop requested", nil)
+		return st.RecordExecEvent(ctx, exec.ID, testCaller, "exec.stop.requested", "stop requested", nil)
 	}) {
 		t.Fatal("an event in an exec's trail did not signal")
 	}

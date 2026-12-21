@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/desktop"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
@@ -257,8 +258,9 @@ func (m *Manager) Get(ctx context.Context, id string) (Service, error) {
 //
 // A service that has run before is relaunched under its existing exec id
 // rather than given a new one, so its identity — and the transcript and the
-// tab keyed on it — survives being stopped and started again.
-func (m *Manager) Start(ctx context.Context, id string) (Service, error) {
+// tab keyed on it — survives being stopped and started again. The run is
+// recorded as caller's.
+func (m *Manager) Start(ctx context.Context, caller execcaller.Caller, id string) (Service, error) {
 	def, err := m.definition(id)
 	if err != nil {
 		return Service{}, err
@@ -291,7 +293,7 @@ func (m *Manager) Start(ctx context.Context, id string) (Service, error) {
 	defer unlock()
 	// Another caller may have launched it while we waited; startLocked
 	// checks the live state again before creating or relaunching anything.
-	exec, err := m.startLocked(ctx, def)
+	exec, err := m.startLocked(ctx, caller, def)
 	if err != nil {
 		return Service{}, err
 	}
@@ -300,7 +302,7 @@ func (m *Manager) Start(ctx context.Context, id string) (Service, error) {
 
 // Stop ends a service's run and keeps its record, so what it printed is still
 // readable and starting it again resumes the same identity.
-func (m *Manager) Stop(ctx context.Context, id string) (Service, error) {
+func (m *Manager) Stop(ctx context.Context, caller execcaller.Caller, id string) (Service, error) {
 	def, err := m.definition(id)
 	if err != nil {
 		return Service{}, err
@@ -312,7 +314,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (Service, error) {
 		// Nothing has ever run it, which is the state stopping asks for.
 		return m.project(def, nil), nil
 	}
-	stopped, err := m.execs.Stop(ctx, exec.ID)
+	stopped, err := m.execs.Stop(ctx, caller, exec.ID)
 	if err != nil {
 		return Service{}, err
 	}
@@ -322,7 +324,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (Service, error) {
 // Restart stops a running service and starts it again under the same exec id.
 // A service that is not running is simply started, so restart is the verb that
 // always ends with it up.
-func (m *Manager) Restart(ctx context.Context, id string) (Service, error) {
+func (m *Manager) Restart(ctx context.Context, caller execcaller.Caller, id string) (Service, error) {
 	def, err := m.definition(id)
 	if err != nil {
 		return Service{}, err
@@ -341,11 +343,11 @@ func (m *Manager) Restart(ctx context.Context, id string) (Service, error) {
 	unlock := m.lock(def.ID)
 	defer unlock()
 	if exec, ok := m.execFor(ctx, def.ID); ok && live(exec) {
-		if _, err := m.execs.Stop(ctx, exec.ID); err != nil {
+		if _, err := m.execs.Stop(ctx, caller, exec.ID); err != nil {
 			return Service{}, err
 		}
 	}
-	exec, err := m.startLocked(ctx, def)
+	exec, err := m.startLocked(ctx, caller, def)
 	if err != nil {
 		return Service{}, err
 	}
@@ -402,7 +404,7 @@ func (m *Manager) EnsureStarted(ctx context.Context, logger *slog.Logger) error 
 		m.booted[def.ID] = true
 		m.mu.Unlock()
 		launches.Go(func() {
-			if _, err := m.Start(ctx, def.ID); err != nil && ctx.Err() == nil {
+			if _, err := m.Start(ctx, autostart(def), def.ID); err != nil && ctx.Err() == nil {
 				logger.Error("start sandbox service", "service", def.ID, "error", err)
 			}
 		})
@@ -467,13 +469,26 @@ func (m *Manager) StartReprovisioned(ctx context.Context, logger *slog.Logger) e
 			continue
 		}
 		launches.Go(func() {
-			if _, err := m.Start(ctx, def.ID); err != nil && ctx.Err() == nil {
+			if _, err := m.Start(ctx, autostart(def), def.ID); err != nil && ctx.Err() == nil {
 				logger.Error("start sandbox service after reprovisioning", "service", def.ID, "error", err)
 			}
 		})
 	}
 	launches.Wait()
 	return ctx.Err()
+}
+
+// autostart is the agent, starting a declared service on its own account: at
+// boot, or once a reprovision made it startable. The second is the agent's
+// even when somebody asked for the reprovision, since one run can answer
+// several requests and starts whatever it finds startable (ADR 26-12-21-903
+// §4).
+func autostart(def Definition) execcaller.Caller {
+	name := def.Name
+	if name == "" {
+		name = def.ID
+	}
+	return execcaller.Agent("service " + name)
 }
 
 // setRefused records whether provisioning refused a service this boot.
@@ -489,7 +504,7 @@ func (m *Manager) setRefused(id string, refused bool) {
 
 // startLocked creates or relaunches the service's exec. The caller holds the
 // service's lifecycle lock.
-func (m *Manager) startLocked(ctx context.Context, def Definition) (execs.Exec, error) {
+func (m *Manager) startLocked(ctx context.Context, caller execcaller.Caller, def Definition) (execs.Exec, error) {
 	existing, exists := m.execFor(ctx, def.ID)
 	if exists && live(existing) {
 		return existing, nil
@@ -503,17 +518,17 @@ func (m *Manager) startLocked(ctx context.Context, def Definition) (execs.Exec, 
 		// Relaunch prepares the run; Start is what tells the new shim to run
 		// it. A relaunch that is never started leaves a service sitting in
 		// `starting` with a process that never began.
-		relaunched, err := m.execs.Relaunch(ctx, execs.RelaunchRequest{ID: existing.ID})
+		relaunched, err := m.execs.Relaunch(ctx, caller, execs.RelaunchRequest{ID: existing.ID})
 		if err != nil {
 			return relaunched, err
 		}
-		return m.execs.Start(ctx, relaunched.ID)
+		return m.execs.Start(ctx, caller, relaunched.ID)
 	}
 	// The script runs through the run user's login shell, so it gets the PATH,
 	// the profile and the direnv a person typing the same command would get —
 	// and so a script with a shebang is executed by it rather than by us
 	// deciding what interpreter it meant.
-	created, err := m.execs.Create(ctx, execs.CreateRequest{
+	created, err := m.execs.Create(ctx, caller, execs.CreateRequest{
 		Shell:            true,
 		ShellCommandLine: execs.QuoteShellArg(def.Path),
 		// A service runs in the repository root it was declared in, named
@@ -535,7 +550,7 @@ func (m *Manager) startLocked(ctx context.Context, def Definition) (execs.Exec, 
 	if err != nil {
 		return created, err
 	}
-	return m.execs.Start(ctx, created.ID)
+	return m.execs.Start(ctx, caller, created.ID)
 }
 
 func (m *Manager) definition(id string) (Definition, error) {

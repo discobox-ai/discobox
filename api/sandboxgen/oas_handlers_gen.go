@@ -3867,6 +3867,10 @@ func (s *Server) handleListExecEventsRequest(args [2]string, argsEscaped bool, w
 					In:   "query",
 				}: params.Type,
 				{
+					Name: "caller",
+					In:   "query",
+				}: params.Caller,
+				{
 					Name: "since",
 					In:   "query",
 				}: params.Since,
@@ -4234,6 +4238,10 @@ func (s *Server) handleListSandboxExecEventsRequest(args [3]string, argsEscaped 
 					Name: "execId",
 					In:   "path",
 				}: params.ExecId,
+				{
+					Name: "caller",
+					In:   "query",
+				}: params.Caller,
 				{
 					Name: "limit",
 					In:   "query",
@@ -4724,6 +4732,10 @@ func (s *Server) handleListSandboxExecsRequest(args [2]string, argsEscaped bool,
 					Name: "sandboxId",
 					In:   "path",
 				}: params.SandboxId,
+				{
+					Name: "caller",
+					In:   "query",
+				}: params.Caller,
 			},
 			Raw: r,
 		}

@@ -526,6 +526,11 @@ worktree route.
   pool start it, and repairs it once if it failed and has no container
   (ADR 26-10-12-711). Power state never refuses a request: the pool agent
   starts a stopped sandbox, in the process that can see its container.
+- **Every token a sandbox client lease carries names its caller** ([ADR 26-12-21-903](../docs/adr/26-12-21-903-an-exec-records-its-caller-from-a-claim-the-server-signs.md)).
+  `AcquireSandboxHTTPClient` takes it from the principal it authorized
+  (`auth.Principal.ExecCaller`). `AcquireSandboxHTTPClientForServer` names the
+  server, with the use's `Trigger` as the reason. The provider's
+  `AcquireHTTPClient` requires it, and the token manager signs it.
 
 ## Configuration
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -34,9 +35,12 @@ func (m *Manager) Screen(ctx context.Context, id string, scrollback int) (shimru
 	return shimproxy.CallJSON[shimruntime.ScreenText](ctx, socket, http.MethodGet, "/screen?scrollback="+strconv.Itoa(max(scrollback, 0)), nil)
 }
 
-// Input writes input parts to an exec's terminal.
-func (m *Manager) Input(ctx context.Context, id string, parts []shimruntime.InputPart) error {
-	if exec, ok := m.Get(ctx, id); ok && exec.onRex() {
+// Input writes caller's input parts to an exec's terminal. Each call that was
+// delivered is one event in the exec's trail, which has no other sign of who
+// typed: nobody is attached (ADR 26-12-21-903 §4).
+func (m *Manager) Input(ctx context.Context, caller execcaller.Caller, id string, parts []shimruntime.InputPart) error {
+	exec, ok := m.Get(ctx, id)
+	if ok && exec.onRex() {
 		ref, err := m.rexTerminal(exec)
 		if err != nil {
 			return err
@@ -46,14 +50,18 @@ func (m *Manager) Input(ctx context.Context, id string, parts []shimruntime.Inpu
 			return rexTerminalError(err)
 		}
 		m.recordInput(ctx, id, sent)
+		m.recordInputEvent(ctx, caller, exec)
 		return nil
 	}
 	socket, err := m.liveSocket(ctx, id)
 	if err != nil {
 		return err
 	}
-	_, err = shimproxy.CallJSON[struct{}](ctx, socket, http.MethodPost, "/input", ShimInput{Input: parts})
-	return err
+	if _, err := shimproxy.CallJSON[struct{}](ctx, socket, http.MethodPost, "/input", ShimInput{Input: parts}); err != nil {
+		return err
+	}
+	m.recordInputEvent(ctx, caller, exec)
+	return nil
 }
 
 // AwaitTerminal waits in an exec's shim for its terminal to go quiet or its

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/x/gormdb"
 	"github.com/discobox-ai/x/id"
@@ -66,7 +67,9 @@ type Event struct {
 	Type       string         `json:"type"`
 	Message    string         `json:"message,omitempty"`
 	Details    map[string]any `json:"details,omitempty"`
-	CreatedAt  time.Time      `json:"createdAt"`
+	// Caller is who caused the event, zero where none was recorded.
+	Caller    execcaller.Caller `json:"caller,omitzero"`
+	CreatedAt time.Time         `json:"createdAt"`
 }
 
 type ResourceSample struct {
@@ -307,7 +310,8 @@ func (s *Store) MarkPrimaryTerminalLaunched(ctx context.Context) error {
 	}).Create(&AgentState{Key: primaryTerminalLaunchedKey, Value: "true", UpdatedAt: time.Now().UTC()}).Error
 }
 
-func (s *Store) RecordExecEvent(ctx context.Context, execID, typ, message string, details map[string]any) error {
+// RecordExecEvent records one event on an exec's trail and who caused it.
+func (s *Store) RecordExecEvent(ctx context.Context, execID string, caller execcaller.Caller, typ, message string, details map[string]any) error {
 	if s == nil {
 		return nil
 	}
@@ -329,6 +333,7 @@ func (s *Store) RecordExecEvent(ctx context.Context, execID, typ, message string
 		Type:      typ,
 		Message:   strings.TrimSpace(message),
 		Details:   detailsJSON,
+		Caller:    ExecCaller(caller),
 		CreatedAt: time.Now().UTC(),
 	}).Error; err != nil {
 		return err
@@ -507,6 +512,7 @@ func (s *Store) SaveExecRecord(ctx context.Context, current execs.Exec) error {
 		Workdir:   current.Workdir,
 		TTY:       current.TTY,
 		Metadata:  metadata,
+		Caller:    ExecCaller(current.Caller),
 		CreatedAt: current.CreatedAt,
 	}
 	if err := s.write.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error; err != nil {
@@ -631,6 +637,7 @@ func recordExec(record ExecRecord) execs.Exec {
 		ID:        record.ExecID,
 		Workdir:   record.Workdir,
 		TTY:       record.TTY,
+		Caller:    execcaller.Caller(record.Caller),
 		CreatedAt: record.CreatedAt,
 	}
 	_ = json.Unmarshal(record.Command, &exec.Command)
@@ -669,6 +676,8 @@ type ExecEventFilter struct {
 	ID     string
 	ExecID string
 	Type   string
+	// Caller keeps the events execcaller.Caller.Matches selects.
+	Caller string
 	// Since keeps events recorded at or after it, compared in UTC as the
 	// events are recorded.
 	Since time.Time
@@ -680,6 +689,20 @@ type ExecEventFilter struct {
 	// back newest first.
 	Ascending bool
 	Limit     int
+}
+
+// whereCaller keeps the events execcaller.Caller.Matches selects for filter, in
+// the query so a limit counts only them. The columns are NULL on an event that
+// predates them, and an event with no caller matches only the unknown filter.
+func whereCaller(query *gorm.DB, filter string) *gorm.DB {
+	switch filter {
+	case "":
+		return query
+	case execcaller.Unknown:
+		return query.Where("COALESCE(caller_kind, '') = ''")
+	default:
+		return query.Where("COALESCE(caller_kind, '') <> '' AND (caller_kind = ? OR caller_id = ? OR caller_credential = ?)", filter, filter, filter)
+	}
 }
 
 func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event, error) {
@@ -704,6 +727,7 @@ func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event
 	if v := strings.TrimSpace(filter.Type); v != "" {
 		query = query.Where("type = ?", v)
 	}
+	query = whereCaller(query, filter.Caller)
 	if !filter.Since.IsZero() {
 		query = query.Where("created_at >= ?", filter.Since.UTC())
 	}
@@ -726,6 +750,7 @@ func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event
 			Type:       row.Type,
 			Message:    row.Message,
 			Details:    details,
+			Caller:     execcaller.Caller(row.Caller),
 			CreatedAt:  row.CreatedAt,
 		})
 	}
@@ -1122,6 +1147,8 @@ func (s *Store) DeleteExecLog(ctx context.Context, execID string) error {
 	return s.write.WithContext(ctx).Where("exec_id = ?", execID).Delete(&ExecLogChunk{}).Error
 }
 
+// createExecEventTx records an event that reports an exec's observed state,
+// which nobody caused as far as the store knows, so it names no caller.
 func createExecEventTx(tx *gorm.DB, execID, typ, message string, details map[string]any) error {
 	detailsJSON, err := json.Marshal(details)
 	if err != nil {

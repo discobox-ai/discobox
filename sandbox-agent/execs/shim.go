@@ -759,6 +759,10 @@ const signalEventTimeout = 5 * time.Second
 // NtSuspendProcess is recorded as exec.signal.failed with its error, never as
 // delivered. Failing to record is logged, not returned: whatever the platform
 // could do has been done, and an attach must not fail over its audit row.
+//
+// The event names no caller: the shim does not know who is attached. The
+// attach the signal came down has an event of its own that does (ADR
+// 26-12-21-903 §4).
 func (r *shimRuntime) recordSignal(delivery procio.Delivery, deliveryErr error) {
 	if r.cfg.Events == nil {
 		return
@@ -772,7 +776,7 @@ func (r *shimRuntime) recordSignal(delivery procio.Delivery, deliveryErr error) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), signalEventTimeout)
 	defer cancel()
-	if err := r.cfg.Events.RecordExecEvent(ctx, r.cfg.ExecID, typ, message, details); err != nil {
+	if err := r.cfg.Events.RecordExecEvent(ctx, r.cfg.ExecID, noCaller, typ, message, details); err != nil {
 		slog.Error("record exec signal", "execID", r.cfg.ExecID, "signal", delivery.Requested, "error", err)
 	}
 }

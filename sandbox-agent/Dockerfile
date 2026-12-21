@@ -53,6 +53,7 @@ COPY api ./api
 COPY pkg/auditid ./pkg/auditid
 COPY pkg/copyarchive ./pkg/copyarchive
 COPY pkg/declared ./pkg/declared
+COPY pkg/execcaller ./pkg/execcaller
 COPY pkg/execstream ./pkg/execstream
 COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/gitbackend ./pkg/gitbackend
@@ -158,6 +159,7 @@ COPY pkg/controlplane ./pkg/controlplane
 COPY pkg/credentialpolicy ./pkg/credentialpolicy
 COPY pkg/declared ./pkg/declared
 COPY pkg/endpoint ./pkg/endpoint
+COPY pkg/execcaller ./pkg/execcaller
 COPY pkg/execstream ./pkg/execstream
 COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/genfile ./pkg/genfile

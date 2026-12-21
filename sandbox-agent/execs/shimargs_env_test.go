@@ -20,7 +20,7 @@ func TestShimCommandLineCarriesNoEnvironmentValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Create(context.Background(), CreateRequest{
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Command: []string{"env"},
 		Env:     map[string]string{"DEPLOY_TOKEN": "caller-secret-value"},
 	}); err != nil {

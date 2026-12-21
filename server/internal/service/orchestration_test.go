@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
@@ -704,7 +705,7 @@ func (noopSandboxProvider) EnsureRunning(context.Context, sandboxes.SandboxRef, 
 	return nil
 }
 
-func (noopSandboxProvider) AcquireHTTPClient(context.Context, sandboxes.SandboxRef, []byte, []string, sandboxes.Use) (*sandboxes.HTTPClientLease, error) {
+func (noopSandboxProvider) AcquireHTTPClient(context.Context, sandboxes.SandboxRef, []byte, []string, sandboxes.Use, execcaller.Caller) (*sandboxes.HTTPClientLease, error) {
 	return nil, nil
 }
 

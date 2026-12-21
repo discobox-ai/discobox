@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
@@ -696,7 +697,7 @@ func (p *recordingSandboxProvider) EnsureRunning(context.Context, sandboxes.Sand
 	return nil
 }
 
-func (p *recordingSandboxProvider) AcquireHTTPClient(context.Context, sandboxes.SandboxRef, []byte, []string, sandboxes.Use) (*transport.HTTPClientLease, error) {
+func (p *recordingSandboxProvider) AcquireHTTPClient(context.Context, sandboxes.SandboxRef, []byte, []string, sandboxes.Use, execcaller.Caller) (*transport.HTTPClientLease, error) {
 	return transport.NewHTTPClientLease(http.DefaultClient, nil), nil
 }
 

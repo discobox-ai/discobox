@@ -37,7 +37,7 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{
 		Shell:          true,
 		StartupCommand: []string{"claude", "do a thing"},
 		TTY:            true,
@@ -55,7 +55,7 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 	}
 
 	token = "sentinel-after"
-	revived, err := manager.Relaunch(context.Background(), RelaunchRequest{
+	revived, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{
 		ID:             created.ID,
 		Env:            map[string]string{"FRESH": "yes"},
 		StartupCommand: []string{"claude", "--continue"},
@@ -118,11 +118,11 @@ func TestManagerRelaunchLeavesLiveExecAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"codex"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"codex"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	got, err := manager.Relaunch(context.Background(), RelaunchRequest{ID: created.ID})
+	got, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{ID: created.ID})
 	if err != nil {
 		t.Fatalf("relaunch: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestRelaunchSurvivesAnInFlightUnitObservation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new manager: %v", err)
 	}
-	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"sleep", "600"}})
+	created, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"sleep", "600"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestRelaunchSurvivesAnInFlightUnitObservation(t *testing.T) {
 	}
 	observed := running
 
-	revived, err := manager.Relaunch(context.Background(), RelaunchRequest{ID: created.ID})
+	revived, err := manager.Relaunch(context.Background(), testCaller, RelaunchRequest{ID: created.ID})
 	if err != nil {
 		t.Fatalf("relaunch: %v", err)
 	}

@@ -145,13 +145,13 @@ func TestReviveResumesDeadTerminalInPlace(t *testing.T) {
 		RelaunchCommand: []string{"codex", "resume", "--last"},
 	})
 	svc, units, installer := fx.svc, fx.units, fx.installer
-	created, err := svc.Create(context.Background(), CreateRequest{})
+	created, err := svc.Create(context.Background(), testCaller, CreateRequest{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	markExited(t, svc, created.ID)
 
-	revived, err := svc.Revive(context.Background(), created.ID)
+	revived, err := svc.Revive(context.Background(), testCaller, created.ID)
 	if err != nil {
 		t.Fatalf("revive: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestReviveResumesDeadTerminalInPlace(t *testing.T) {
 		t.Fatalf("list = %d execs, want exactly one identity", len(list))
 	}
 	// Reviving a live terminal is a no-op.
-	again, err := svc.Revive(context.Background(), created.ID)
+	again, err := svc.Revive(context.Background(), testCaller, created.ID)
 	if err != nil {
 		t.Fatalf("revive live: %v", err)
 	}
@@ -194,11 +194,11 @@ func TestReviveResumesDeadTerminalInPlace(t *testing.T) {
 // A plain (non-terminal) exec is fire-and-forget and must never be revived.
 func TestReviveRefusesNonTerminalExec(t *testing.T) {
 	fx := newReviveService(t, config.Harness{ID: "codex", Command: []string{"codex"}})
-	created, err := fx.execs.Create(context.Background(), execs.CreateRequest{Command: []string{"echo", "ok"}})
+	created, err := fx.execs.Create(context.Background(), testCaller, execs.CreateRequest{Command: []string{"echo", "ok"}})
 	if err != nil {
 		t.Fatalf("create plain exec: %v", err)
 	}
-	if _, err := fx.svc.Revive(context.Background(), created.ID); err == nil {
+	if _, err := fx.svc.Revive(context.Background(), testCaller, created.ID); err == nil {
 		t.Fatal("revive of a non-terminal exec must fail")
 	}
 }
@@ -274,7 +274,7 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 	if !ok {
 		t.Fatal("no primary after ensure")
 	}
-	other, err := fx.svc.Create(ctx, CreateRequest{})
+	other, err := fx.svc.Create(ctx, testCaller, CreateRequest{})
 	if err != nil {
 		t.Fatalf("create terminal: %v", err)
 	}
@@ -298,14 +298,14 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 		t.Fatalf("new destination service: %v", err)
 	}
 
-	revived, err := dest.ResolvePrimary(ctx)
+	revived, err := dest.ResolvePrimary(ctx, testCaller)
 	if err != nil {
 		t.Fatalf("resolve primary: %v", err)
 	}
 	if revived.ID != primary.ID || revived.Status != execs.StatusRunning {
 		t.Fatalf("resolved %s (%s), want %s revived", revived.ID, revived.Status, primary.ID)
 	}
-	if _, err := dest.Revive(ctx, other.ID); err != nil {
+	if _, err := dest.Revive(ctx, testCaller, other.ID); err != nil {
 		t.Fatalf("revive terminal: %v", err)
 	}
 	if len(fx.units.starts) != 4 {
@@ -333,7 +333,7 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 func TestReviveWaitsForProvisioning(t *testing.T) {
 	fx := newReviveService(t, config.Harness{ID: "codex", Command: []string{"codex"}, RelaunchCommand: []string{"codex", "resume"}})
 	svc, units := fx.svc, fx.units
-	created, err := svc.Create(context.Background(), CreateRequest{})
+	created, err := svc.Create(context.Background(), testCaller, CreateRequest{})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -345,7 +345,7 @@ func TestReviveWaitsForProvisioning(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := svc.Revive(ctx, created.ID); err == nil || !strings.Contains(err.Error(), "still provisioning") {
+	if _, err := svc.Revive(ctx, testCaller, created.ID); err == nil || !strings.Contains(err.Error(), "still provisioning") {
 		t.Fatalf("revive while provisioning: %v", err)
 	}
 	if len(units.starts) != 1 {
@@ -355,22 +355,22 @@ func TestReviveWaitsForProvisioning(t *testing.T) {
 	svc.awaitProvision = func(context.Context) error {
 		return errors.New(`feature "core": step "s": exit status 2 (log: /var/log/discobox/provision/core.log)`)
 	}
-	if _, err := svc.Revive(context.Background(), created.ID); err == nil || !strings.Contains(err.Error(), "core.log") {
+	if _, err := svc.Revive(context.Background(), testCaller, created.ID); err == nil || !strings.Contains(err.Error(), "core.log") {
 		t.Fatalf("revive after provisioning failed: %v", err)
 	}
-	if _, err := svc.Create(context.Background(), CreateRequest{}); err == nil {
+	if _, err := svc.Create(context.Background(), testCaller, CreateRequest{}); err == nil {
 		t.Fatal("a new terminal launched after provisioning failed")
 	}
 
 	svc.awaitProvision = func(context.Context) error { return nil }
-	if _, err := svc.Revive(context.Background(), created.ID); err != nil {
+	if _, err := svc.Revive(context.Background(), testCaller, created.ID); err != nil {
 		t.Fatalf("revive once provisioned: %v", err)
 	}
 
 	// Running again: an agent restart's provisioning, failed under it, does
 	// not keep anyone from attaching.
 	svc.awaitProvision = func(context.Context) error { return errors.New("exit status 2") }
-	if live, err := svc.Revive(context.Background(), created.ID); err != nil || live.ID != created.ID {
+	if live, err := svc.Revive(context.Background(), testCaller, created.ID); err != nil || live.ID != created.ID {
 		t.Fatalf("attach to a running terminal while provisioning failed: %v", err)
 	}
 }

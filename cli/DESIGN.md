@@ -2593,6 +2593,17 @@ read — a pool, or a whole trail in `list` — is named on stderr, never folded
 into the table, since the answer is short by it; `-o json` carries it beside the
 records.
 
+- **An exec's caller is shown by ID, with the name the reader may look up**
+  (`callerNames`, ADR 26-12-21-903 §3). `exec ls` and `audit execs` have a
+  `CALLER` column, `ls` puts a known caller before the record, and `get` names
+  the user a discobox acted for. The record holds no name, so a discobox, an
+  SSH key, and a peer are each looked up in their listing. A lookup that fails
+  leaves the ID and never fails the read. A table cuts a long caller, and
+  `-o json` has all of it with no names.
+- **`--caller` is applied by whoever answers, and the answer must say so**
+  (`checkCallerFilter`). An agent or a server from before the filter ignores it
+  and returns every caller's records. Its answer has no `callerFilter`, so the
+  CLI refuses it. An empty `--caller` is refused too.
 - **The merge is the CLI's.** `list` reads each trail through its own route and
   merges them by time for printing. Each read keeps its own authorization and
   scope, a trail that fails is named without failing the rest, and no server

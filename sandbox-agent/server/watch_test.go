@@ -252,7 +252,7 @@ func TestWatchCoalescesABurst(t *testing.T) {
 
 	const burst = 5
 	for range burst {
-		if _, err := manager.Create(ctx, execs.CreateRequest{Command: []string{"true"}}); err != nil {
+		if _, err := manager.Create(ctx, testCaller, execs.CreateRequest{Command: []string{"true"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -283,7 +283,7 @@ func TestWatchSendsNothingWhenNothingChanged(t *testing.T) {
 		env[fmt.Sprintf("VAR_%02d", i)] = "value"
 		metadata[fmt.Sprintf("key-%02d", i)] = "value"
 	}
-	if _, err := manager.Create(ctx, execs.CreateRequest{Command: []string{"sh", "-c", "make && ./run > out"}, Env: env, Metadata: metadata}); err != nil {
+	if _, err := manager.Create(ctx, testCaller, execs.CreateRequest{Command: []string{"sh", "-c", "make && ./run > out"}, Env: env, Metadata: metadata}); err != nil {
 		t.Fatal(err)
 	}
 	h := &handler{execs: manager, store: st, watchSpacing: time.Millisecond, watchLive: 5 * time.Millisecond}

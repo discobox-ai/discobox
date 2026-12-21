@@ -529,7 +529,9 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		})
 		// The box's Rex route (ADR 26-12-08-817 §9), gated as attach is. A
 		// box with no rex answers it as one whose rex is not up.
-		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.ControlPath, serveRex(rex, (*rexexec.Runtime).ServeControl))
+		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.ControlPath, serveRex(rex, func(rex *rexexec.Runtime, w http.ResponseWriter, r *http.Request) {
+			rex.ServeControl(w, r, requestCaller(r.Context()))
+		}))
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}"+rexrelay.DataPath, serveRex(rex, (*rexexec.Runtime).ServeData))
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/tcp/attach", handler.attachTCPTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/unix/attach", handler.attachUnixTunnelHTTP)

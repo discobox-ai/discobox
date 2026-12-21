@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
@@ -117,10 +118,17 @@ func (a *App) newSandboxExecCreateCommand() *cobra.Command {
 }
 
 func (a *App) newSandboxExecListCommand() *cobra.Command {
+	var caller string
 	cmd := &cobra.Command{
-		Use:               "ls [DISCOBOX]",
-		Aliases:           []string{"list"},
-		Short:             "List discobox execs",
+		Use:     "ls [DISCOBOX]",
+		Aliases: []string{"list"},
+		Short:   "List discobox execs",
+		Long: `List a discobox's execs, newest first, each with who created it.
+
+CALLER is a user, another discobox, the server, or the discobox's own agent,
+which starts the primary terminal, the services and the monitors. It is
+recorded inside the discobox, where anything running in it can rewrite it. An
+exec with no recorded caller is "unknown".`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -128,13 +136,22 @@ func (a *App) newSandboxExecListCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			execs, observedAt, err := a.listSandboxExecs(cmd.Context(), projectID, resolvedSandboxID)
+			filter, err := callerFlag(cmd, caller)
 			if err != nil {
 				return err
 			}
-			return a.writeSandboxExecs(cmd, execs, observedAt)
+			listing, err := a.listSandboxExecs(cmd.Context(), projectID, resolvedSandboxID, filter)
+			if err != nil {
+				return err
+			}
+			names, err := a.execCallerNames(cmd.Context(), projectID, listing.execs)
+			if err != nil {
+				return err
+			}
+			return a.writeSandboxExecs(cmd, listing, names)
 		},
 	}
+	addCallerFlag(cmd, &caller, fmt.Sprintf(callerFlagHelp, "execs created by"))
 	a.addQuietFlag(cmd)
 	return cmd
 }
@@ -391,12 +408,12 @@ func (a *App) resolveSandboxExecID(ctx context.Context, projectID, sandboxID, va
 	}
 	// A stored listing resolves a short id as well as a live one: an exec's
 	// id does not change when its discobox stops.
-	execs, _, err := a.listSandboxExecs(ctx, projectID, sandboxID)
+	listing, err := a.listSandboxExecs(ctx, projectID, sandboxID, "")
 	if err != nil {
 		return "", err
 	}
-	ids := make([]string, 0, len(execs))
-	for _, exec := range execs {
+	ids := make([]string, 0, len(listing.execs))
+	for _, exec := range listing.execs {
 		ids = append(ids, exec.ID)
 	}
 	return resolveShortID(id, "exec ID", ids)
@@ -409,20 +426,42 @@ func (a *App) writeSandboxExec(cmd *cobra.Command, exec *apimodel.SandboxExec) e
 	if a.output == "json" {
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), exec)
 	}
-	return a.writeSandboxExecs(cmd, []apimodel.SandboxExec{*exec}, exec.ObservedAt.Or(time.Time{}))
+	// Its creator is whoever ran this command, so its caller's name is not
+	// worth a lookup.
+	return a.writeSandboxExecs(cmd, sandboxExecListing{execs: []apimodel.SandboxExec{*exec}, observedAt: exec.ObservedAt.Or(time.Time{})}, nil)
 }
 
-func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec, observedAt time.Time) error {
-	execs = sortedByRecency(execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
+// execCallerNames looks up the names of who created execs, for a listing a
+// person reads: what is piped as JSON or as IDs has no names in it.
+func (a *App) execCallerNames(ctx context.Context, projectID string, execs []apimodel.SandboxExec) (*callerNames, error) {
+	if a.quiet || a.output == "json" {
+		return nil, nil
+	}
+	client, err := a.apiClient()
+	if err != nil {
+		return nil, err
+	}
+	names := newCallerNames(client, projectID)
+	names.resolve(ctx, execCallers(execs))
+	return names, nil
+}
+
+func (a *App) writeSandboxExecs(cmd *cobra.Command, listing sandboxExecListing, names *callerNames) error {
+	execs := sortedByRecency(listing.execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), execs, func(exec apimodel.SandboxExec) string { return terminalSafe(exec.ID) })
 	}
 	if a.output == "json" {
-		return writeTerminalSafeJSON(cmd.OutOrStdout(), storedAnswerJSON("execs", execs, observedAt))
+		out := storedAnswerJSON("execs", execs, listing.observedAt)
+		if listing.callerFilter != "" {
+			out["callerFilter"], out["unknownCallers"] = listing.callerFilter, listing.unknownCallers
+		}
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), out)
 	}
-	defer noteStoredAnswer(cmd, observedAt)
+	defer noteStoredAnswer(cmd, listing.observedAt)
+	defer noteUnknownCallers(cmd, listing)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTATUS\tPID\tEXIT\tTTY\tWORKDIR\tCOMMAND\tCREATED")
+	fmt.Fprintln(tw, "ID\tSTATUS\tPID\tEXIT\tTTY\tWORKDIR\tCOMMAND\tCALLER\tCREATED")
 	for _, exec := range execs {
 		pid := ""
 		if value, ok := exec.Pid.Get(); ok {
@@ -432,7 +471,7 @@ func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec
 		if value, ok := exec.ExitCode.Get(); ok {
 			exitCode = fmt.Sprint(value)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\n",
 			terminalSafe(exec.ID),
 			terminalSafe(string(exec.Status)),
 			pid,
@@ -440,6 +479,7 @@ func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec
 			exec.Tty,
 			truncateTableValue(terminalSafe(exec.Workdir), 36),
 			truncateTableValue(terminalSafe(strings.Join(exec.Command, " ")), 48),
+			truncateTableValue(names.label(exec.Caller), execCallerWidth),
 			formatTime(exec.CreatedAt),
 		)
 	}
@@ -878,6 +918,10 @@ type sandboxExecRecordsResponse struct {
 	// ObservedAt is set when the discobox was not running and the server
 	// answered from what it last posted (ADR 26-10-11-657 §4).
 	ObservedAt *time.Time `json:"observedAt"`
+	// CallerFilter is the caller filter the answer was narrowed by, and
+	// UnknownCallers how many execs have no recorded caller.
+	CallerFilter   string `json:"callerFilter"`
+	UnknownCallers int    `json:"unknownCallers"`
 }
 
 type sandboxExecRecord struct {
@@ -899,6 +943,7 @@ type sandboxExecRecord struct {
 	CurrentHarnessID *string                        `json:"currentHarnessId"`
 	HarnessID        *string                        `json:"harnessId"`
 	Primary          *bool                          `json:"primary"`
+	Caller           *execcaller.Caller             `json:"caller"`
 	// ObservedAt is set on a record read while the discobox was not running:
 	// it is what the discobox last posted, and when (ADR 26-10-11-657 §4).
 	ObservedAt *time.Time `json:"observedAt"`
@@ -1040,24 +1085,66 @@ func (a *App) deleteSandboxExec(ctx context.Context, projectID, sandboxID, execI
 	return a.execJSON(ctx, http.MethodDelete, projectID, sandboxID, "/"+url.PathEscape(execID), nil, nil)
 }
 
-// listSandboxExecs lists a discobox's execs. A discobox that is not running
+// sandboxExecListing is a discobox's execs and what the answer said of itself.
+type sandboxExecListing struct {
+	execs []apimodel.SandboxExec
+	// observedAt is zero for a live answer (listSandboxExecs).
+	observedAt time.Time
+	// callerFilter is the filter the listing was narrowed by, empty for none,
+	// and unknownCallers how many of the discobox's execs have no recorded
+	// caller, which only execcaller.Unknown shows.
+	callerFilter   string
+	unknownCallers int
+}
+
+// execCallerWidth is as much of a caller as a table shows, so a long one does
+// not push every row past the terminal's edge. It holds a discobox's ID and a
+// short name; -o json has a caller in full.
+const execCallerWidth = 48
+
+// noteUnknownCallers says how many execs a listing narrowed to a caller could
+// not judge.
+func noteUnknownCallers(cmd *cobra.Command, listing sandboxExecListing) {
+	if listing.callerFilter == "" || listing.callerFilter == execcaller.Unknown || listing.unknownCallers == 0 {
+		return
+	}
+	noun, verb := "execs", "have"
+	if listing.unknownCallers == 1 {
+		noun, verb = "exec", "has"
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "%d %s %s no recorded caller; --caller unknown lists them.\n", listing.unknownCallers, noun, verb)
+}
+
+// listSandboxExecs lists a discobox's execs, those caller created when it is
+// not empty: a filter as execcaller.Caller.Matches reads it. A discobox that is not running
 // is not started to answer: the server answers with what it last posted, and
 // observedAt is then when it posted it (ADR 26-10-11-657 §4). It is zero for
 // a live answer. A caller that acts on a record — attaches to it, waits on it
 // — has to look: a stored record can say running for a discobox that is down.
-func (a *App) listSandboxExecs(ctx context.Context, projectID, sandboxID string) (execs []apimodel.SandboxExec, observedAt time.Time, err error) {
-	var response sandboxExecRecordsResponse
-	if err := a.execJSON(ctx, http.MethodGet, projectID, sandboxID, "", nil, &response); err != nil {
-		return nil, time.Time{}, err
+func (a *App) listSandboxExecs(ctx context.Context, projectID, sandboxID, caller string) (sandboxExecListing, error) {
+	suffix := ""
+	if caller != "" {
+		suffix = "?" + url.Values{"caller": {caller}}.Encode()
 	}
-	execs = make([]apimodel.SandboxExec, 0, len(response.Execs))
+	var response sandboxExecRecordsResponse
+	if err := a.execJSON(ctx, http.MethodGet, projectID, sandboxID, suffix, nil, &response); err != nil {
+		return sandboxExecListing{}, err
+	}
+	if err := checkCallerFilter(caller, response.CallerFilter); err != nil {
+		return sandboxExecListing{}, err
+	}
+	listing := sandboxExecListing{
+		execs:          make([]apimodel.SandboxExec, 0, len(response.Execs)),
+		callerFilter:   response.CallerFilter,
+		unknownCallers: response.UnknownCallers,
+	}
 	for _, exec := range response.Execs {
-		execs = append(execs, exec.model())
+		listing.execs = append(listing.execs, exec.model())
 	}
 	if response.ObservedAt != nil {
-		observedAt = *response.ObservedAt
+		listing.observedAt = *response.ObservedAt
 	}
-	return execs, observedAt, nil
+	return listing, nil
 }
 
 // storedAnswerNote is what a listing says under itself when the discobox was
@@ -1192,6 +1279,15 @@ func (r sandboxExecRecord) model() apimodel.SandboxExec {
 	}
 	if r.Primary != nil {
 		exec.SetPrimary(apiclientgen.NewOptBool(*r.Primary))
+	}
+	if r.Caller != nil {
+		exec.SetCaller(apiclientgen.NewOptSandboxExecCaller(apimodel.SandboxExecCaller{
+			Kind:       r.Caller.Kind,
+			ID:         optString(r.Caller.ID),
+			User:       optString(r.Caller.User),
+			Credential: optString(r.Caller.Credential),
+			Reason:     optString(r.Caller.Reason),
+		}))
 	}
 	if r.ObservedAt != nil {
 		exec.SetObservedAt(apiclientgen.NewOptDateTime(*r.ObservedAt))

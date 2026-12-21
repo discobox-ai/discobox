@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
@@ -58,10 +59,20 @@ type Config struct {
 	// InRexGroup reports whether a pid is in rex-server's control group.
 	// Nil reads /proc.
 	InRexGroup func(pid int) bool
-	// RecordInput records what a Rex client typed through the box's Rex
-	// route into a run, by the run's unit, as its exec's input (ADR
-	// 26-12-08-817 §4). Nil records nothing.
-	RecordInput func(ctx context.Context, unit string, data []byte)
+	// Record makes the recorder of one Rex client's connection through the
+	// box's Rex route, opened by caller. Nil records nothing.
+	Record func(caller execcaller.Caller) ClientRecorder
+}
+
+// ClientRecorder records what one Rex client does to the box's runs through
+// the box's Rex route, naming each by its unit. Its calls are not concurrent.
+type ClientRecorder interface {
+	// Input records what the client typed into a run as its exec's input
+	// (ADR 26-12-08-817 §4).
+	Input(ctx context.Context, unit string, data []byte)
+	// Close records that the client asked for a run's block to be closed,
+	// which ends the run (ADR 26-12-21-903 §4).
+	Close(ctx context.Context, unit string)
 }
 
 // Runtime is the agent's side of the box's rex-server: its one control

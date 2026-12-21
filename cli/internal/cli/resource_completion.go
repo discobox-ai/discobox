@@ -255,11 +255,11 @@ func (a *App) listTerminalCompletions(ctx context.Context, _ *apiclientgen.Clien
 }
 
 func (a *App) listExecCompletions(ctx context.Context, _ *apiclientgen.Client, projectID, sandboxID string) ([]string, error) {
-	execs, _, err := a.listSandboxExecs(ctx, projectID, sandboxID)
+	listing, err := a.listSandboxExecs(ctx, projectID, sandboxID, "")
 	if err != nil {
 		return nil, err
 	}
-	execs = sortedByRecency(execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
+	execs := sortedByRecency(listing.execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
 	completions := make([]string, 0, len(execs))
 	for _, exec := range execs {
 		if !completableBoxID(exec.ID) {

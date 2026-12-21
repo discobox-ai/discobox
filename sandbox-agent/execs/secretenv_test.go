@@ -27,7 +27,7 @@ func TestExecutionsReceiveLiveSecretEnvironment(t *testing.T) {
 		if !shell {
 			req.Command = []string{"echo", "ok"}
 		}
-		if _, err := manager.Create(context.Background(), req); err != nil {
+		if _, err := manager.Create(context.Background(), testCaller, req); err != nil {
 			t.Fatal(err)
 		}
 		env := runner.envs[len(runner.starts)-1]
@@ -42,7 +42,7 @@ func TestExecutionsReceiveLiveSecretEnvironment(t *testing.T) {
 		}
 		secrets["GH_TOKEN"] = "sentinel-two"
 	}
-	if _, err := manager.Create(context.Background(), CreateRequest{Command: []string{"echo"}, Env: map[string]string{"GH_TOKEN": "override"}}); err != nil {
+	if _, err := manager.Create(context.Background(), testCaller, CreateRequest{Command: []string{"echo"}, Env: map[string]string{"GH_TOKEN": "override"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := runner.envs[len(runner.starts)-1]["GH_TOKEN"]; got != "override" {

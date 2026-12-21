@@ -42,7 +42,7 @@ func TestPrimaryGateCreationAndRevival(t *testing.T) {
 			if err := os.Mkdir(subdir, 0755); err != nil {
 				t.Fatal(err)
 			}
-			ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Workdir: subdir})
+			ex, err := svc.Create(context.Background(), testCaller, CreateRequest{primary: true, Workdir: subdir})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -53,7 +53,7 @@ func TestPrimaryGateCreationAndRevival(t *testing.T) {
 			if !slices.Equal(ex.StartupCommand, want) {
 				t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
 			}
-			aux, err := svc.Create(context.Background(), CreateRequest{})
+			aux, err := svc.Create(context.Background(), testCaller, CreateRequest{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,7 +61,7 @@ func TestPrimaryGateCreationAndRevival(t *testing.T) {
 				t.Fatal("auxiliary terminal ran gate")
 			}
 			markExited(t, svc, ex.ID)
-			revived, err := svc.Revive(context.Background(), ex.ID)
+			revived, err := svc.Revive(context.Background(), testCaller, ex.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +88,7 @@ func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Prompt: "go"})
+	ex, err := svc.Create(context.Background(), testCaller, CreateRequest{primary: true, Prompt: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
 		t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
 	}
 	assertPromptFile(t, ex.Env[PromptFileEnv], "go")
-	aux, err := svc.Create(context.Background(), CreateRequest{Prompt: "go"})
+	aux, err := svc.Create(context.Background(), testCaller, CreateRequest{Prompt: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
 	}
 
 	shell := newReviveService(t, config.Harness{ID: "registered-shell"}).svc
-	ex, err = shell.Create(context.Background(), CreateRequest{primary: true})
+	ex, err = shell.Create(context.Background(), testCaller, CreateRequest{primary: true})
 	if err != nil {
 		t.Fatal(err)
 	}

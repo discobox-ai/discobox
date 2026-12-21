@@ -188,7 +188,9 @@ func TestExecAndTerminalListingsAreTerminalSafe(t *testing.T) {
 		HarnessId:      apiclientgen.NewOptString(hostile),
 	}}
 	for list, write := range map[string]func(*App, *cobra.Command) error{
-		"execs":     func(a *App, cmd *cobra.Command) error { return a.writeSandboxExecs(cmd, records, time.Time{}) },
+		"execs": func(a *App, cmd *cobra.Command) error {
+			return a.writeSandboxExecs(cmd, sandboxExecListing{execs: records}, nil)
+		},
 		"exec":      func(a *App, cmd *cobra.Command) error { return a.writeSandboxExec(cmd, &records[0]) },
 		"terminals": func(a *App, cmd *cobra.Command) error { return a.writeSandboxTerminals(cmd, records, time.Time{}) },
 		"terminal":  func(a *App, cmd *cobra.Command) error { return a.writeSandboxTerminal(cmd, &records[0]) },

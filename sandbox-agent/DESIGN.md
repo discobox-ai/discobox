@@ -510,7 +510,7 @@ rex feature is not ready.
 - **Input** a client types into an exec's terminal (a terminal write, a
   paste, a key) is recorded as the exec's input, read by exact keys as rex
   reads it, and counts as access to the run, as an attach's does
-  (`Config.RecordInput`). A key is its text; one that types none (Enter, an
+  (`ClientRecorder.Input`). A key is its text; one that types none (Enter, an
   arrow, Ctrl+C) is the bytes a terminal sends for it in its default
   encoding, so the transcript keeps the Enter that ran a command.
 - **Bounded.** The route holds one message per direction: it reads the next
@@ -1962,6 +1962,55 @@ These reads never launch or wait. Command and login-shell creation wait for
 blocking provisioning on the request context before making an exec record;
 cancellation leaves no record. Existing terminals remain readable during a new
 provisioning run.
+
+## Who started an exec
+
+Every exec records who created it, and each event somebody caused records who
+that was ([ADR 26-12-21-903](../docs/adr/26-12-21-903-an-exec-records-its-caller-from-a-claim-the-server-signs.md)).
+The type is [`execcaller.Caller`](../pkg/execcaller).
+
+- **The caller comes from the verified token.** `SignedTokenAuthenticator`
+  reads the `caller` claim. A handler gets it with `requestCaller` and passes
+  it on as an argument. Nothing else in a request is read for it. A token with
+  no claim leaves the caller unknown. A claim that names no kind, or that names
+  `agent` or `unknown`, is a 401. A pool-signed token's claim is dropped.
+- **A request cannot make its exec look like the agent's.** The agent knows its
+  primary terminal, services, and monitors by keys in exec metadata.
+  `CreateSandboxExec` refuses a request that sets one (`agentMetadata`).
+- **`execs.Manager` takes the caller as an argument** of `Create`, `Start`,
+  `Relaunch`, `Stop`, `Delete`, `Attach`, `ConnectOneShot`, and `Input`. A
+  context value would be lost, or wrong, on a launch that outlives its request.
+- **The exec keeps its creator.** `Exec.Caller` is written once, to
+  `exec_records`. A later run's caller is on that run's events only.
+- **The agent's own launches name the agent and a reason.** The reasons are
+  `primary terminal`, `service <name>`, and `monitor <name>`. A service that
+  starts after a reprovision is the agent's too, because one run can answer
+  several requests.
+- **The primary terminal is the agent's until its launch at the agent's start
+  has ended** (`terminal.Service.launchCaller`), whether the launch succeeded,
+  failed, or found the terminal running. A first attach races that launch, so
+  the one that began it says nothing. Afterwards, an attach that resumes the
+  terminal is recorded as its own caller's. Callers that join a launch in
+  flight are not recorded on it.
+
+| Event | Caller |
+| --- | --- |
+| `exec.created`, `exec.started`, `exec.relaunched`, `exec.stop.requested`, `exec.stopped`, `exec.deleted`, `exec.attach.opened`, `exec.attach.closed` | who asked for it |
+| `exec.input` | who typed: once for each call of the input route, and once for each Rex connection and exec, at its first input. The text is in the transcript only |
+| `exec.signal.*` | the attached client for a run on Rex. None from a shim, which does not know who is attached |
+| every other event | none: it reports what happened |
+
+A Rex client that closes a block, a window, or a floating layer records
+`exec.stop.requested` on the exec in each block it closes. The route records
+it before it forwards the request, so a close is on the trail even when the run
+ends first. When rex cannot say which blocks a window or layer holds, the agent
+logs a warning and forwards the request.
+
+The store keeps a caller in columns, so `ListEvents` filters by it in the query
+and a limit counts matches only. The columns are NULL on rows from before they
+were added, and those rows read as unknown. The exec listing and both event
+listings take `caller`, and name the filter they applied in `callerFilter`. A
+filtered exec listing also counts the execs with no recorded caller.
 
 ## Files copy extensions
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
@@ -101,7 +102,7 @@ func (m *Manager) launchLogPath(exec Exec) string {
 // startRexOnce is startRex for the first caller to start a run; a second
 // caller, which a shim's idempotent /start would have answered with the same
 // run, waits for that start and returns what it recorded.
-func (m *Manager) startRexOnce(ctx context.Context, exec Exec) (Exec, error) {
+func (m *Manager) startRexOnce(ctx context.Context, caller execcaller.Caller, exec Exec) (Exec, error) {
 	m.recordsMu.Lock()
 	if done, busy := m.rexStarting[exec.ID]; busy {
 		m.recordsMu.Unlock()
@@ -135,14 +136,14 @@ func (m *Manager) startRexOnce(ctx context.Context, exec Exec) (Exec, error) {
 	if current.Status != StatusStarting {
 		return cloneExec(current), nil
 	}
-	return m.startRex(ctx, current)
+	return m.startRex(ctx, caller, current)
 }
 
 // startRex launches a prepared rex run: the block, its launcher adopted into
 // the run's scope, the program, and the startup command typed once the line
 // editor is ready (ADR 0027). It is Start's counterpart to the shim's
 // POST /start.
-func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
+func (m *Manager) startRex(ctx context.Context, caller execcaller.Caller, exec Exec) (Exec, error) {
 	spec, err := m.launchSpec(exec)
 	if err != nil {
 		return m.rexStartFailed(ctx, exec, err)
@@ -219,7 +220,7 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 		if current.ExitCode != nil {
 			details["exitCode"] = *current.ExitCode
 		}
-		_ = m.recordEvent(ctx, current, "exec.start.failed", "start failed ("+current.Error+")", details)
+		_ = m.recordEvent(ctx, current, noCaller, "exec.start.failed", "start failed ("+current.Error+")", details)
 		return cloneExec(current), nil
 	}
 	if payload := QuoteShellCommand(current.StartupCommand); len(payload) > 0 {
@@ -229,12 +230,12 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 			// powers the box down) and could overwrite a stop: the shell is
 			// left at its prompt, and the failure said.
 			slog.Warn("type a rex run's startup command", "execID", current.ID, "error", err)
-			_ = m.recordEvent(ctx, current, "exec.startup.failed", "startup command not typed ("+err.Error()+")", map[string]any{"unit": current.Unit, "error": err.Error()})
+			_ = m.recordEvent(ctx, current, noCaller, "exec.startup.failed", "startup command not typed ("+err.Error()+")", map[string]any{"unit": current.Unit, "error": err.Error()})
 		} else {
 			m.recordInput(ctx, current.ID, payload)
 		}
 	}
-	_ = m.recordEvent(ctx, current, "exec.started", "started", map[string]any{"unit": current.Unit, "pid": current.PID, "block": current.BlockID})
+	_ = m.recordEvent(ctx, current, caller, "exec.started", "started", map[string]any{"unit": current.Unit, "pid": current.PID, "block": current.BlockID})
 	return cloneExec(current), nil
 }
 
@@ -272,7 +273,7 @@ func (m *Manager) rexStartFailed(ctx context.Context, exec Exec, err error) (Exe
 	exec.ExitedAt = &exitedAt
 	_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
 	_ = m.writeRecord(ctx, exec)
-	_ = m.recordEvent(ctx, exec, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
+	_ = m.recordEvent(ctx, exec, noCaller, "exec.start.failed", "start failed ("+err.Error()+")", map[string]any{"error": err.Error()})
 	m.retireRex(ctx, exec, 0)
 	return cloneExec(exec), err
 }
@@ -387,13 +388,56 @@ func (m *Manager) RexClaims(unit string) bool {
 	return ok && exec.onRex() && unitBaseName(exec.Unit) == unitBaseName(unit) && !exec.Status.Ended()
 }
 
-// RecordRexInput records what a Rex client typed, through the box's Rex
-// route, into the rex run of unit as its exec's input (ADR 26-12-08-817 §4),
-// when the run is still that exec's current one.
-func (m *Manager) RecordRexInput(ctx context.Context, unit string, data []byte) {
-	if m.RexClaims(unit) {
-		m.recordInput(ctx, ExecIDFromUnit(unit), data)
+// RexClient records what one Rex client does to the box's execs through the
+// box's Rex route, which the exec API does not see (ADR 26-12-08-817 §4). It
+// is one connection's, and not for concurrent use.
+type RexClient struct {
+	m      *Manager
+	caller execcaller.Caller
+	// typed is the execs this connection has typed into, by ID.
+	typed map[string]bool
+}
+
+// RexClient returns the recorder of a new connection to the box's Rex route,
+// opened by caller.
+func (m *Manager) RexClient(caller execcaller.Caller) *RexClient {
+	return &RexClient{m: m, caller: caller, typed: map[string]bool{}}
+}
+
+// Input records what the client typed into the rex run of unit as its exec's
+// input, when the run is still that exec's current one. The connection's first
+// input into an exec is also an event in the exec's trail, naming who typed
+// and not what (ADR 26-12-21-903 §4).
+func (c *RexClient) Input(ctx context.Context, unit string, data []byte) {
+	if !c.m.RexClaims(unit) {
+		return
 	}
+	id := ExecIDFromUnit(unit)
+	c.m.recordInput(ctx, id, data)
+	if c.typed[id] {
+		return
+	}
+	c.typed[id] = true
+	if exec, ok := c.m.readRuntime(id); ok {
+		c.m.recordInputEvent(ctx, c.caller, exec)
+	}
+}
+
+// Close records that the client asked for the block of the rex run of unit to
+// be closed, which ends the run, as a stop requested of its exec.
+func (c *RexClient) Close(ctx context.Context, unit string) {
+	if !c.m.RexClaims(unit) {
+		return
+	}
+	if exec, ok := c.m.readRuntime(ExecIDFromUnit(unit)); ok {
+		_ = c.m.recordEvent(ctx, exec, c.caller, "exec.stop.requested", "stop requested", map[string]any{"unit": exec.Unit, "block": exec.BlockID})
+	}
+}
+
+// recordInputEvent says in an exec's trail that caller typed into it, and not
+// what: the text is in the transcript.
+func (m *Manager) recordInputEvent(ctx context.Context, caller execcaller.Caller, exec Exec) {
+	_ = m.recordEvent(ctx, exec, caller, "exec.input", "input", map[string]any{"unit": exec.Unit})
 }
 
 // recordInput writes input the agent sent to a rex run into its transcript:
@@ -403,7 +447,7 @@ func (m *Manager) recordInput(ctx context.Context, id string, data []byte) {
 		return
 	}
 	if err := AppendLogEntries(ctx, m.logs, id, []LogEntry{{Timestamp: time.Now().UTC(), Stream: LogStreamInput, Data: data}}); err != nil {
-		_ = m.recordEvent(ctx, Exec{ID: id}, "exec.log.failed", "record input ("+err.Error()+")", nil)
+		_ = m.recordEvent(ctx, Exec{ID: id}, noCaller, "exec.log.failed", "record input ("+err.Error()+")", nil)
 	}
 }
 

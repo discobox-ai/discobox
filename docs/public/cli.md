@@ -209,6 +209,11 @@ List the lifecycle events of every exec in a discobox — created, started,
 attached, stopped, failed to start — newest first. With --follow, print the
 last --limit oldest first and keep printing events as they are recorded.
 
+CALLER is who caused the event: a user, another discobox, the server, or the
+discobox's own agent. An event that only reports what happened, such as an
+exit, names nobody and is "unknown", as is one from before callers were
+recorded.
+
 These records are kept inside the discobox, where anything running in it can
 rewrite them; they are its own account, not evidence. They are gone when the
 discobox is deleted, and can be read only while it runs: reading them does not
@@ -221,6 +226,7 @@ discobox admin audit execs [DISCOBOX] [flags]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| --caller | string |  | Only events caused by this caller: a kind (user, person, workload, sandbox, server, agent), an ID or a credential as listed, or "unknown" for those with no recorded caller |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --exec-id | string |  | Only this exec's events (ID or prefix) |
@@ -1567,7 +1573,12 @@ discobox admin exec logs DISCOBOX EXEC_ID [flags]
 ## discobox admin exec ls
 
 ~~~~text
-List discobox execs
+List a discobox's execs, newest first, each with who created it.
+
+CALLER is a user, another discobox, the server, or the discobox's own agent,
+which starts the primary terminal, the services and the monitors. It is
+recorded inside the discobox, where anything running in it can rewrite it. An
+exec with no recorded caller is "unknown".
 ~~~~
 
 ```text
@@ -1578,6 +1589,7 @@ Aliases: list.
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| --caller | string |  | Only execs created by this caller: a kind (user, person, workload, sandbox, server, agent), an ID or a credential as listed, or "unknown" for those with no recorded caller |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |

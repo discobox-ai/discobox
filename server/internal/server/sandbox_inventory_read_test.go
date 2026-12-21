@@ -70,6 +70,7 @@ var inventoryReadRoutes = []struct {
 	read services.InventoryRead
 }{
 	{"/execs", services.InventoryRead{Part: services.InventoryExecs}},
+	{"/execs?caller=ssh-key%3Akey_1", services.InventoryRead{Part: services.InventoryExecs, Caller: "ssh-key:key_1"}},
 	{"/execs/exec-1", services.InventoryRead{Part: services.InventoryExec, ID: "exec-1"}},
 	// An exec named like a route below it is still an exec.
 	{"/execs/screen", services.InventoryRead{Part: services.InventoryExec, ID: "screen"}},
@@ -113,6 +114,16 @@ func TestASandboxThePoolFindsNotRunningIsReadFromItsInventory(t *testing.T) {
 				t.Fatalf("the stored read was authorized with scopes %v", stubs.sandboxScopes)
 			}
 		})
+	}
+}
+
+// An empty caller filter is refused, as the sandbox agent refuses it: read as
+// no filter, it would answer with every caller's execs.
+func TestAnEmptyCallerFilterOnAStoppedSandboxIsRefused(t *testing.T) {
+	router, stubs, _ := inventoryReadFixture(t, model.SandboxRuntimeStateStopped, notRunningAnswer)
+	resp := getSandboxRoute(router, http.MethodGet, "/execs?caller=", poolagentauth.ScopeExecRead)
+	if resp.Code != http.StatusBadRequest || len(stubs.inventoryReads) != 0 {
+		t.Fatalf("status = %d, inventory reads = %+v; want 400 and none", resp.Code, stubs.inventoryReads)
 	}
 }
 

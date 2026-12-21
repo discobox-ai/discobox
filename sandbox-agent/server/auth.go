@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"aidanwoods.dev/go-paseto"
 	"github.com/ogen-go/ogen/uri"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/gitbackend"
 	hc "github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -78,6 +80,9 @@ type SignedTokenClaims struct {
 	SandboxID string
 	PoolID    string
 	Scopes    []string
+	// Caller is who the server made the request for (ADR 26-12-21-903 §1).
+	// Zero on a token from a server that names nobody.
+	Caller execcaller.Caller
 }
 
 func (c SignedTokenClaims) HasScope(scope string) bool {
@@ -184,6 +189,9 @@ func (a *SignedTokenAuthenticator) Middleware(next http.Handler) http.Handler {
 		}
 		if fromPool {
 			err = a.authorizePoolToken(r, claims)
+			// Only the server says who a caller is. The pool's routes run no
+			// exec for anybody.
+			claims.Caller = execcaller.Caller{}
 		}
 		if err == nil {
 			err = a.authorizeRequest(r, claims)
@@ -192,8 +200,23 @@ func (a *SignedTokenAuthenticator) Middleware(next http.Handler) http.Handler {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(withRequestCaller(r.Context(), claims.Caller)))
 	})
+}
+
+type requestCallerKey struct{}
+
+func withRequestCaller(ctx context.Context, caller execcaller.Caller) context.Context {
+	return context.WithValue(ctx, requestCallerKey{}, caller)
+}
+
+// requestCaller is who the request was made for, by its verified token and
+// nothing else: no header, parameter or body field says it (ADR 26-12-21-903
+// §1). Zero where the token names nobody. It is read where a request is
+// handled, and passed on from there as an argument.
+func requestCaller(ctx context.Context) execcaller.Caller {
+	caller, _ := ctx.Value(requestCallerKey{}).(execcaller.Caller)
+	return caller
 }
 
 // parseToken verifies tokenText against the control plane's key, then the
@@ -249,7 +272,20 @@ func signedTokenClaimsFromToken(token *paseto.Token) (SignedTokenClaims, error) 
 	if err := token.Get("scopes", &scopes); err != nil {
 		return SignedTokenClaims{}, fmt.Errorf("read scopes claim: %w", err)
 	}
+	// A server older than the claim signs none, and its requests name nobody.
+	// One that is there and says nothing valid is not a request to guess
+	// about.
+	var caller execcaller.Caller
+	if _, ok := token.Claims()[execcaller.Claim]; ok {
+		if err := token.Get(execcaller.Claim, &caller); err != nil {
+			return SignedTokenClaims{}, fmt.Errorf("read caller claim: %w", err)
+		}
+		if err := caller.ValidateClaim(); err != nil {
+			return SignedTokenClaims{}, err
+		}
+	}
 	return SignedTokenClaims{
+		Caller:    caller,
 		ProjectID: projectID,
 		SandboxID: sandboxID,
 		PoolID:    workerID,

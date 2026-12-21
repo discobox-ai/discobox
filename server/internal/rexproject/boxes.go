@@ -32,6 +32,7 @@ func Use() services.SandboxUse {
 // attach that never starts a box, and is refused one that is not running.
 func reconnectUse() services.SandboxUse {
 	use := services.SandboxObserve
+	use.Trigger = "rex reconnect"
 	use.Attach = true
 	return use
 }

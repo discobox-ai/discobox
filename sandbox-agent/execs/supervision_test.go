@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
@@ -116,7 +117,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		running := agent.waitFor(t, exec.ID, "running", func(exec Exec) bool {
 			return exec.Status == StatusRunning && exec.PID > 0
 		})
-		stopped, err := agent.manager.Stop(context.Background(), exec.ID)
+		stopped, err := agent.manager.Stop(context.Background(), testCaller, exec.ID)
 		if err != nil {
 			t.Fatalf("stop: %v", err)
 		}
@@ -167,7 +168,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		exec, err := agent.manager.Create(ctx, CreateRequest{
+		exec, err := agent.manager.Create(ctx, testCaller, CreateRequest{
 			Command: []string{bash, "--noprofile", "--rcfile", rc, "-i"},
 			TTY:     true,
 			Rows:    24,
@@ -176,7 +177,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		if _, err := agent.manager.Start(ctx, exec.ID); err != nil {
+		if _, err := agent.manager.Start(ctx, testCaller, exec.ID); err != nil {
 			t.Fatalf("start: %v", err)
 		}
 		running := agent.waitFor(t, exec.ID, "running", func(exec Exec) bool {
@@ -199,7 +200,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 			})
 		}, func() string { return fmt.Sprintf("screen %q, last error %v", screen, screenErr) })
 		began := time.Now()
-		if _, err := agent.manager.Stop(context.Background(), exec.ID); err != nil {
+		if _, err := agent.manager.Stop(context.Background(), testCaller, exec.ID); err != nil {
 			t.Fatalf("stop: %v", err)
 		}
 		if took := time.Since(began); took >= shimStopGrace/2 {
@@ -235,7 +236,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			exec, err := agent.manager.Create(ctx, CreateRequest{
+			exec, err := agent.manager.Create(ctx, testCaller, CreateRequest{
 				Command: []string{bash, "--noprofile", "--rcfile", rc, "-i"},
 				Env:     map[string]string{"INPUTRC": inputrc},
 				TTY:     true,
@@ -246,7 +247,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 				cancel()
 				t.Fatalf("create: %v", err)
 			}
-			if _, err := agent.manager.Start(ctx, exec.ID); err != nil {
+			if _, err := agent.manager.Start(ctx, testCaller, exec.ID); err != nil {
 				cancel()
 				t.Fatalf("start: %v", err)
 			}
@@ -262,7 +263,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 				time.Sleep(time.Millisecond)
 			}
 			began := time.Now()
-			if _, err := agent.manager.Stop(context.Background(), exec.ID); err != nil {
+			if _, err := agent.manager.Stop(context.Background(), testCaller, exec.ID); err != nil {
 				t.Fatalf("stop: %v", err)
 			}
 			if took := time.Since(began); took >= shimStopGrace/2 {
@@ -552,11 +553,11 @@ func (a *contractAgent) run(t *testing.T, script string) Exec {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	exec, err := a.manager.Create(ctx, CreateRequest{Command: []string{"sh", "-c", script}})
+	exec, err := a.manager.Create(ctx, testCaller, CreateRequest{Command: []string{"sh", "-c", script}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if _, err := a.manager.Start(ctx, exec.ID); err != nil {
+	if _, err := a.manager.Start(ctx, testCaller, exec.ID); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	return exec
@@ -614,7 +615,7 @@ func (a *contractAudit) latest(id string) (Exec, bool) {
 	return cloneExec(exec), ok
 }
 
-func (a *contractAudit) RecordExecEvent(context.Context, string, string, string, map[string]any) error {
+func (a *contractAudit) RecordExecEvent(context.Context, string, execcaller.Caller, string, string, map[string]any) error {
 	return nil
 }
 

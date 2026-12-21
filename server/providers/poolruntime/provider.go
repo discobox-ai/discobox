@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
@@ -1295,12 +1296,12 @@ func poolAgentLostError(operation, poolID string, lost error) error {
 // provider has not created yet has no state to name its pool, and is reached
 // at the pool the control plane placed it in: its source is delivered there
 // while it is still being made (ADR 26-10-10-545 §3).
-func (p *Provider) AcquireHTTPClient(ctx context.Context, ref sandbox.SandboxRef, state []byte, scopes []string, use sandbox.Use) (*transport.HTTPClientLease, error) {
+func (p *Provider) AcquireHTTPClient(ctx context.Context, ref sandbox.SandboxRef, state []byte, scopes []string, use sandbox.Use, caller execcaller.Caller) (*transport.HTTPClientLease, error) {
 	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return nil, err
 	}
-	return client.AcquireHTTPClient(ctx, ref, state, scopes, use)
+	return client.AcquireHTTPClient(ctx, ref, state, scopes, use, caller)
 }
 
 // Archive drops the sandbox's container on its pool and keeps its tree.

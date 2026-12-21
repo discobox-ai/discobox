@@ -68,7 +68,7 @@ func (h *handler) SendSandboxExecInput(ctx context.Context, req *sandboxapi.Sand
 	// Taken before the input is delivered, so a wait resuming from it finds a
 	// hook the input causes however soon after it is recorded.
 	resumeAfter := h.store.HarnessHookResumePoint()
-	if err := h.execs.Input(ctx, execID, parts); err != nil {
+	if err := h.execs.Input(ctx, requestCaller(ctx), execID, parts); err != nil {
 		return nil, terminalError(err)
 	}
 	return &sandboxapi.SandboxExecInputResult{ResumeAfter: formatResumePoint(resumeAfter)}, nil

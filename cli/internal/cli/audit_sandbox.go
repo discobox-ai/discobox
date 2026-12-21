@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -89,7 +90,7 @@ are recorded.
 }
 
 func (a *App) newAuditExecsCommand() *cobra.Command {
-	var execID, eventType string
+	var execID, eventType, caller string
 	since := newSinceFlag()
 	var limit int
 	var follow bool
@@ -100,6 +101,11 @@ func (a *App) newAuditExecsCommand() *cobra.Command {
 attached, stopped, failed to start — newest first. With --follow, print the
 last --limit oldest first and keep printing events as they are recorded.
 
+CALLER is who caused the event: a user, another discobox, the server, or the
+discobox's own agent. An event that only reports what happened, such as an
+exit, names nobody and is "unknown", as is one from before callers were
+recorded.
+
 ` + sandboxTrailNote,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
@@ -109,6 +115,11 @@ last --limit oldest first and keep printing events as they are recorded.
 				return err
 			}
 			params := apiclientgen.ListExecEventsParams{ProjectId: projectID, SandboxId: resolvedSandboxID}
+			filter, err := callerFlag(cmd, caller)
+			if err != nil {
+				return err
+			}
+			params.Caller = optString(filter)
 			if strings.TrimSpace(execID) != "" {
 				resolved, err := a.resolveSandboxExecID(cmd.Context(), projectID, resolvedSandboxID, execID)
 				if err != nil {
@@ -120,15 +131,20 @@ last --limit oldest first and keep printing events as they are recorded.
 				params.Type = apiclientgen.NewOptString(eventType)
 			}
 			sinceAt := since.from(time.Now())
-			source := execEventSource(client, params)
+			// A person reads names; what is piped as JSON has the IDs alone.
+			var names *callerNames
+			if a.output != "json" {
+				names = newCallerNames(client, projectID)
+			}
+			source := execEventSource(client, params, names)
 			if a.output == "json" && !follow {
 				events, err := readAuditAll(cmd.Context(), source, a.auditReadOptions(cmd, sinceAt, limit, false))
 				if err != nil {
 					return err
 				}
-				return writeTerminalSafeJSON(cmd.OutOrStdout(), &apimodel.SandboxExecEventsResponse{Events: events})
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), &apimodel.SandboxExecEventsResponse{Events: events, CallerFilter: params.Caller})
 			}
-			table := execEventTable(follow)
+			table := execEventTable(names, follow)
 			header := true
 			return readAudit(cmd.Context(), []auditSource[apimodel.SandboxExecEvent]{source}, a.auditReadOptions(cmd, sinceAt, limit, follow), func(events []apimodel.SandboxExecEvent) error {
 				if a.output == "json" {
@@ -142,6 +158,7 @@ last --limit oldest first and keep printing events as they are recorded.
 	}
 	cmd.Flags().StringVar(&execID, "exec-id", "", "Only this exec's events (ID or prefix)")
 	cmd.Flags().StringVar(&eventType, "type", "", "Only this event type, such as exec.start.failed")
+	addCallerFlag(cmd, &caller, fmt.Sprintf(callerFlagHelp, "events caused by"))
 	cmd.Flags().Var(since, "since", "Only events from this long ago (e.g. 1h) or since this RFC 3339 time")
 	cmd.Flags().IntVar(&limit, "limit", defaultAuditLimit, "Maximum number of events to return")
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "Keep printing events as they are recorded")
@@ -189,8 +206,9 @@ func harnessHookSource(client *apiclientgen.Client, params apiclientgen.ListHarn
 	}
 }
 
-// execEventSource reads the events of every exec in a discobox.
-func execEventSource(client *apiclientgen.Client, params apiclientgen.ListExecEventsParams) auditSource[apimodel.SandboxExecEvent] {
+// execEventSource reads the events of every exec in a discobox, and has names,
+// when it is not nil, look up who caused each page of them.
+func execEventSource(client *apiclientgen.Client, params apiclientgen.ListExecEventsParams, names *callerNames) auditSource[apimodel.SandboxExecEvent] {
 	return auditSource[apimodel.SandboxExecEvent]{
 		read: func(ctx context.Context, cursor auditReadCursor, limit int) ([]apimodel.SandboxExecEvent, error) {
 			params := params
@@ -212,7 +230,14 @@ func execEventSource(client *apiclientgen.Client, params apiclientgen.ListExecEv
 			if err != nil {
 				return nil, err
 			}
-			return body.GetEvents(), nil
+			if err := checkCallerFilter(params.Caller.Or(""), body.CallerFilter.Or("")); err != nil {
+				return nil, err
+			}
+			events := body.GetEvents()
+			if names != nil {
+				names.resolve(ctx, eventCallers(events))
+			}
+			return events, nil
 		},
 		key: func(e apimodel.SandboxExecEvent) string { return e.ID },
 		at:  func(e apimodel.SandboxExecEvent) time.Time { return e.CreatedAt },
@@ -241,16 +266,17 @@ func harnessHookTable(follow bool) auditTable[apimodel.HarnessHookLog] {
 	}
 }
 
-func execEventTable(follow bool) auditTable[apimodel.SandboxExecEvent] {
+func execEventTable(names *callerNames, follow bool) auditTable[apimodel.SandboxExecEvent] {
 	return auditTable[apimodel.SandboxExecEvent]{
 		columns: []auditColumn{
-			{name: "TIME", width: 12}, {name: "EXEC", width: 22}, {name: "TYPE", width: 22}, {name: "MESSAGE"},
+			{name: "TIME", width: 12}, {name: "EXEC", width: 22}, {name: "TYPE", width: 22}, {name: "CALLER", width: 32}, {name: "MESSAGE"},
 		},
 		row: func(e apimodel.SandboxExecEvent) []string {
 			return []string{
 				auditTime(e.CreatedAt, follow),
 				terminalSafe(e.ExecId.Or("")),
 				terminalSafe(e.Type),
+				truncateTableValue(names.label(e.Caller), execCallerWidth),
 				truncateTableValue(terminalSafe(e.Message.Or("")), 120),
 			}
 		},

@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-faster/jx"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	"github.com/discobox-ai/discobox/harness"
@@ -844,15 +845,15 @@ func (p *poolAgentClient) EnsureRunning(ctx context.Context, ref sandbox.Sandbox
 
 // AcquireHTTPClient hands the lease to the caller with per-request token
 // providers attached; the caller owns releasing it. Every pool token it mints
-// is marked with use.
-func (p *poolAgentClient) AcquireHTTPClient(_ context.Context, ref sandbox.SandboxRef, _ []byte, scopes []string, use sandbox.Use) (*transport.HTTPClientLease, error) {
+// is marked with use, and every sandbox agent token names caller.
+func (p *poolAgentClient) AcquireHTTPClient(_ context.Context, ref sandbox.SandboxRef, _ []byte, scopes []string, use sandbox.Use, caller execcaller.Caller) (*transport.HTTPClientLease, error) {
 	lease := p.lease
 	p.lease = nil
 	if lease != nil && lease.AuthTokenProvider == nil {
 		lease.AuthTokenProvider = p.usePoolTokenProvider(ref, use, scopes...)
 	}
 	if lease != nil && lease.ForwardAuthTokenProvider == nil && requiresSandboxAgentToken(scopes) {
-		lease.ForwardAuthTokenProvider = p.sandboxAgentAuthTokenProvider(ref, scopes...)
+		lease.ForwardAuthTokenProvider = p.sandboxAgentAuthTokenProvider(ref, caller, scopes...)
 	}
 	return lease, nil
 }
@@ -901,7 +902,7 @@ func (p *poolAgentClient) usePoolTokenProvider(ref sandbox.SandboxRef, use sandb
 	}
 }
 
-func (p *poolAgentClient) sandboxAgentAuthTokenProvider(ref sandbox.SandboxRef, scopes ...string) func(context.Context) (string, error) {
+func (p *poolAgentClient) sandboxAgentAuthTokenProvider(ref sandbox.SandboxRef, caller execcaller.Caller, scopes ...string) func(context.Context) (string, error) {
 	tokenScopes := append([]string(nil), scopes...)
 	return func(ctx context.Context) (string, error) {
 		if p.tokenIssuer == nil {
@@ -912,6 +913,7 @@ func (p *poolAgentClient) sandboxAgentAuthTokenProvider(ref sandbox.SandboxRef, 
 			PoolID:    p.poolID,
 			SandboxID: ref.SandboxID,
 			Scopes:    tokenScopes,
+			Caller:    caller,
 		})
 	}
 }

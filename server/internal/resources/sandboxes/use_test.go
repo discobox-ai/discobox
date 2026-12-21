@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/execcaller"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -48,6 +50,8 @@ type containerProvider struct {
 	archiveErr atomic.Pointer[error]
 
 	creates, archives, ensures, starts atomic.Int32
+	// caller is who the last lease was for.
+	caller atomic.Pointer[execcaller.Caller]
 }
 
 func (p *containerProvider) Remove(context.Context, sandbox.SandboxRef, []byte) ([]byte, error) {
@@ -122,7 +126,8 @@ func (p *containerProvider) Stop(_ context.Context, _ sandbox.SandboxRef, state 
 	return state, nil
 }
 
-func (p *containerProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use) (*transport.HTTPClientLease, error) {
+func (p *containerProvider) AcquireHTTPClient(_ context.Context, _ sandbox.SandboxRef, _ []byte, _ []string, _ sandbox.Use, caller execcaller.Caller) (*transport.HTTPClientLease, error) {
+	p.caller.Store(&caller)
 	return transport.NewHTTPClientLease(http.DefaultClient, func() {}), nil
 }
 
@@ -640,6 +645,41 @@ func TestAStartDoesNotWaitForASandboxBeingCreated(t *testing.T) {
 	}
 	if sb := storedSandbox(t, service); sb.AutomaticRepair != nil {
 		t.Fatalf("a sandbox that never failed was repaired: %+v", sb.AutomaticRepair)
+	}
+}
+
+// Every lease names who it is for, from the principal its acquire authorized
+// (ADR 26-12-21-903 §1).
+func TestALeaseNamesWhoItIsFor(t *testing.T) {
+	service, provider, db := useFixture(t)
+	if err := db.Model(&model.Sandbox{}).Where("id = ?", "sb-1").
+		Updates(map[string]any{"state": model.SandboxStateReady, "error_message": nil, "runtime_state": model.SandboxRuntimeStateRunning}).Error; err != nil {
+		t.Fatalf("make the sandbox running: %v", err)
+	}
+	ctx := auth.WithPrincipal(useContext(t), auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1", SSHKey: "key_1", Scopes: []string{auth.ScopeAll}})
+
+	for _, tc := range []struct {
+		name    string
+		acquire func(context.Context, string, string, []string, services.SandboxUse) (*services.HTTPClientLease, *model.Sandbox, error)
+		use     services.SandboxUse
+		want    execcaller.Caller
+	}{
+		{"an action for a principal", service.AcquireSandboxHTTPClient, services.SandboxAction("ssh"),
+			execcaller.Caller{Kind: "user", ID: "user-1", Credential: execcaller.SSHKeyCredential("key_1"), Reason: "ssh"}},
+		{"a read for a principal", service.AcquireSandboxHTTPClient, services.SandboxRead,
+			execcaller.Caller{Kind: "user", ID: "user-1", Credential: execcaller.SSHKeyCredential("key_1")}},
+		// Whoever's request it runs under, the server's own call is the server's.
+		{"the server's own", service.AcquireSandboxHTTPClientForServer, services.SandboxAction("save-back"),
+			execcaller.Caller{Kind: "server", Reason: "save-back"}},
+	} {
+		lease, _, err := tc.acquire(ctx, "project-1", "sb-1", nil, tc.use)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		lease.Release()
+		if got := *provider.caller.Load(); got != tc.want {
+			t.Errorf("%s: caller %#v, want %#v", tc.name, got, tc.want)
+		}
 	}
 }
 
