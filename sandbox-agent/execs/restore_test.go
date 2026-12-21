@@ -188,11 +188,11 @@ func TestAFailedTakeoverClearsTheStartItConfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := manager.Start(ctx, created.ID)
+	started, err := manager.Start(ctx, testCaller, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,11 +221,11 @@ func TestAFailedTakeoverIsNotFailedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true})
+	created, err := manager.Create(ctx, testCaller, CreateRequest{Command: []string{"bash"}, TTY: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := manager.Start(ctx, created.ID)
+	started, err := manager.Start(ctx, testCaller, created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
