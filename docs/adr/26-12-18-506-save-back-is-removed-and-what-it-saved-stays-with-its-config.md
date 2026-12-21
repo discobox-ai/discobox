@@ -188,9 +188,9 @@ A server job, the move, takes each config in turn:
 - Each entry in `ConfiguredFiles` becomes a `FileOverrides` entry, unless
   `FileOverrides` already holds that path. An entry at such a path is
   dropped: an override shadowed it, so boxes didn't receive it (ADR
-  26-11-04-711 §2). `ConfiguredFiles` is then emptied. A save an older
-  server makes during the roll, at a path the move already took, is the
-  open choice below.
+  26-11-04-711 §2). `ConfiguredFiles` is then emptied. This holds for a
+  save an older server makes during the roll, at a path the move already
+  took (§6, Several servers).
 - A split (below) leaves out of `FileOverrides` any `Files` entry at a path
   `ConfiguredFiles` also holds. On a config not yet split, a saved file
   overlays `Files`, so boxes received the saved file and not that entry, and
@@ -345,6 +345,16 @@ server rolled back to the older release send it again. That server delivers
 the moved files from `FileOverrides`, and its reset no longer deletes the
 migrated secrets.
 
+An older server can also save a credential document, such as a newer
+`~/.codex/auth.json`, at a path the move already made an override. The next
+pass drops that document, since the override holds its path, while the older
+server has already written the new token into the secret. Boxes then get the
+earlier document with the new token, and its account fields, such as Codex's
+account ID, can belong to the earlier sign-in. This lasts until the person
+signs in again. Only a save during the roll causes it, and the move does
+nothing to prevent it. The sponsor chose this over the two alternatives below
+on PR #2643: "Let's do Option 1 to keep things simple".
+
 ### 7. The API changes now, and the columns go a release later
 
 In this release:
@@ -423,6 +433,13 @@ config that was never split.
   replacement**, so one run of the move at the last start is enough.
   `dev:ha` rolls that way, but nothing requires a deployment to.
   `MembersBelow` already says when the last older server is gone.
+- **Let a saved credential document replace the override at its path while
+  older servers run.** It keeps a document and its token from the same
+  sign-in, but a person's own override of a credential document made during
+  the roll would be replaced by a box's save. The sponsor kept the move
+  simple instead.
+- **Record which overrides the move made, and let a later save replace only
+  those.** It is exact, but it needs a new column for one release's roll.
 - **Clear `save_back` once the move copies its two fields.** A box an older
   server creates in the roll would then get its moved documents written as
   literal files rather than skipped, and a server rolled back to the older
@@ -446,37 +463,6 @@ config that was never split.
 - **Removing `harnessConfigCandidate` and `harnessConfigState` from the agent
   and pool status schemas.** Revisit when a release refuses agents older than
   this one, or no box built before it can still run.
-
-## Open choice: a save during the roll, at a path the move took
-
-The sponsor picks one of these before this ADR's amendment merges.
-
-During a roll, an older server keeps saving from its boxes into the old
-columns. Say it saves a newer `~/.codex/auth.json` at a path the move has
-already made an override:
-
-- The next pass, within a minute, drops the newer document, because the
-  override holds its path.
-- The older server has already written the new token into the secret.
-- Boxes then get the earlier `auth.json` with the new token. Its account
-  fields, such as the account ID, can belong to the earlier sign-in.
-
-Only a save during the roll causes this. Once caused, it stays: every new box
-gets the same mismatched pair until the person signs in again.
-
-1. Accept it for the length of the roll. §3 stays as it is.
-2. For a credential document only, a saved file replaces the override at its
-   path while `cluster.Member.MembersBelow` names a live member. That keeps
-   the document and its token from the same sign-in. A person's own override
-   of a credential document, made during the roll, is then replaced by a
-   box's save.
-3. Record which overrides the move made, and let a later save replace only
-   those. That is exact, but it needs a new column for one release's roll.
-
-The proposal is option 2. The mismatch harms only credential documents, and
-as a rule only a box writes those. Option 2 needs no schema change, and it
-applies only while older servers run. Option 1 costs anyone who signs in
-during the roll a second sign-in.
 
 ## Open to implementation
 
