@@ -287,7 +287,7 @@ func (r *sandboxPowerReconciler) wake(ctx context.Context, sb *model.Sandbox) (r
 		return reconcile.Result{}, err
 	}
 	if startErr != nil {
-		slog.Default().Warn("wake sandbox", "sandboxId", sb.ID, "error", startErr)
+		slog.Default().Warn("wake sandbox", "sandboxId", sb.ID, "error", loggedFailure(startErr))
 	}
 	return reconcile.Result{Failure: startErr}, nil
 }

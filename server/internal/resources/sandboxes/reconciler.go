@@ -126,9 +126,26 @@ func (r *SandboxReconciler) reconcileLoaded(ctx context.Context, sandbox *model.
 		if ctx.Err() != nil && *current.ErrorMessage != err.Error() {
 			return reconcile.Result{}, nil
 		}
+		// The engine logs only a run it retries, so a settled failure is
+		// logged here or nowhere (#2676).
+		slog.WarnContext(ctx, "sandbox reconcile settled failed", "sandboxId", sandbox.ID, "generation", sandbox.Generation, "error", loggedFailure(err))
 		return reconcile.Result{Failure: err}, nil // failure recorded on the resource: converged until new intent
 	}
 	return reconcile.Result{}, err
+}
+
+// loggedFailureLimit is how much of a settled failure's text the log carries.
+// A pool's answer can hold text its sandbox wrote, of any length. The whole of
+// it is on the sandbox's row.
+const loggedFailureLimit = 2048
+
+// loggedFailure is a settled failure's text, cut to loggedFailureLimit bytes.
+func loggedFailure(err error) string {
+	text := err.Error()
+	if len(text) <= loggedFailureLimit {
+		return text
+	}
+	return strings.ToValidUTF8(text[:loggedFailureLimit], "") + "… (cut)"
 }
 
 // ScanDirty is the level-triggered backstop: every sandbox whose generations

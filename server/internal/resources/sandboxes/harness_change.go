@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -115,6 +116,9 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 		if errors.Is(err, sandbox.ErrHarnessChangeRefused) {
 			failure = nil
 			sb.HarnessChangeError = fmt.Sprintf("stop the sandbox with `discobox stop %s` before changing its harness", sb.ID)
+		}
+		if failure != nil {
+			slog.WarnContext(ctx, "sandbox harness change refused by its pool", "sandboxId", sb.ID, "error", loggedFailure(failure))
 		}
 		sb.ObservedGeneration = sb.Generation
 		return reconcile.Result{Failure: failure}, r.update(ctx, sb, sb.Generation)
