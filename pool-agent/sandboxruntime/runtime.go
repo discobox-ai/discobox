@@ -80,6 +80,10 @@ const (
 	// for all of it would add to the load that is slowing it.
 	sandboxAgentFastPollWindow   = 10 * time.Second
 	sandboxAgentSlowPollInterval = 250 * time.Millisecond
+	// sandboxAgentInspectTimeout bounds one pass's container inspect, so a
+	// daemon that hangs is seen as one that does not answer before the wait
+	// ends. It is long because a daemon on a loaded host is slow too.
+	sandboxAgentInspectTimeout = 30 * time.Second
 
 	// The pool host provisions host-backed roots and mounts them at these
 	// fixed container paths. The sandbox-agent (running as PID 1) wires
@@ -3251,8 +3255,12 @@ func containerDialer(sandboxID string, inspect container.InspectResponse, port i
 // PID 1 provisioning before systemd starts, ~372ms of systemd, then the agent
 // binding its port. Polling overhead never had more than ~120ms to give back.
 // Shortening this loop is not the lever; the boot is.
-func (r *DockerSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandboxID string) error {
-	ctx, cancel := context.WithTimeout(ctx, r.agentReadyBound())
+//
+// The bound running out is errAgentNeverUp only while the daemon answers for
+// the container. A daemon that stopped answering leaves the agent unasked, and
+// its error is returned as it is, which PowerOutcome reads as stalled.
+func (r *DockerSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sandboxID string) error {
+	ctx, cancel := context.WithTimeout(callerCtx, r.agentReadyBound())
 	defer cancel()
 	containers, err := r.client.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: r.filters(sandboxID)})
 	if err != nil {
@@ -3263,9 +3271,13 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandboxI
 	}
 	containerID := containers.Items[0].ID
 	var lastErr error
+	// seen is whether the daemon answered for the container when last asked.
+	seen := false
 	started := time.Now()
 	for {
-		inspect, err := r.client.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
+		inspectCtx, cancelInspect := context.WithTimeout(ctx, sandboxAgentInspectTimeout)
+		inspect, err := r.client.ContainerInspect(inspectCtx, containerID, client.ContainerInspectOptions{})
+		cancelInspect()
 		if cerrdefs.IsNotFound(err) {
 			// Removed under the boot: a delete, an archive or a rebuild. Its
 			// agent is never coming, and the wait is long enough that
@@ -3274,8 +3286,16 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandboxI
 			return ErrNotFound
 		}
 		if err != nil {
-			lastErr = err
+			// An inspect the end of the wait cut says nothing of the daemon,
+			// so what the pass before it found stands.
+			if ctx.Err() == nil {
+				seen = false
+			}
+			if !seen {
+				lastErr = err
+			}
 		} else {
+			seen = true
 			sb := r.sandboxFromInspect(ctx, inspect.Container)
 			if err := sandboxAgentTerminalStateError(sb); err != nil {
 				return err
@@ -3303,10 +3323,10 @@ func (r *DockerSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandboxI
 		}
 		select {
 		case <-ctx.Done():
-			if lastErr != nil {
-				return fmt.Errorf("wait for sandbox-agent: %w", lastErr)
+			if seen && callerCtx.Err() == nil {
+				return fmt.Errorf("wait for sandbox-agent: %w: %w", errAgentNeverUp, lastErr)
 			}
-			return ctx.Err()
+			return fmt.Errorf("wait for sandbox-agent: %w", lastErr)
 		case <-time.After(interval):
 		}
 	}

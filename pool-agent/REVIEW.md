@@ -392,6 +392,15 @@ control plane over a client with no timeout, so it is bounded on its own
 (`agentWaitRestateTimeout`), or one the control plane never answers stops the
 rest.
 
+Mark a wait for the agent that ran out `errAgentNeverUp` only when its own
+bound ended it and the pool could still see the box. A machine that stopped
+before its agent answered is marked too, without running out: that is how a bad
+snapshot is dropped (`remakeFresh`). Why: the mark
+makes the outcome failed whatever error it carries, and a create that failed is
+settled at once, though a box behind a lost Docker daemon may be up. A lost
+daemon has been read as failed twice. The machine runtime's wait still marks a
+provider it could not read (#2686).
+
 Never take a machine as started on its power state alone. A machine is
 placed into only while it runs, so one can run with nothing placed in it: its
 start's placement failed, its caller went away, or the pool agent died

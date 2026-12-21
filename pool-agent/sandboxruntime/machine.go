@@ -2321,17 +2321,18 @@ func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 // network to the machine's URL.
 const machineAgentPollInterval = 250 * time.Millisecond
 
-// errAgentNeverUp is a machine's agent that never answered: its machine
-// stopped first, or the wait ran out. Until a machine made from a snapshot
-// has answered once it blames the snapshot (ADR 26-11-03-986 §6); nothing
-// else of a start does, a failed placement included, which the pool or a
-// moment of the box's may cause.
+// errAgentNeverUp is a box's agent that never answered: the wait for it ran
+// out, or its machine stopped first. PowerOutcome reads it as failed, whatever
+// error the last health check left with it (ADR 26-12-12-853 §1). Until a
+// machine made from a snapshot has answered once it blames the snapshot (ADR
+// 26-11-03-986 §6); nothing else of a start does, a failed placement
+// included, which the pool or a moment of the box's may cause.
 var errAgentNeverUp = errors.New("the sandbox agent did not come up")
 
 // waitForSandboxAgent waits for the agent of a machine just started to answer
 // at its URL, or for the machine to stop.
-func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandboxID string) error {
-	ctx, cancel := context.WithTimeout(ctx, r.agentReadyBound())
+func (r *MachineSandboxRuntime) waitForSandboxAgent(callerCtx context.Context, sandboxID string) error {
+	ctx, cancel := context.WithTimeout(callerCtx, r.agentReadyBound())
 	defer cancel()
 	var lastErr error
 	for {
@@ -2352,10 +2353,10 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 		}
 		select {
 		case <-ctx.Done():
-			if lastErr != nil {
-				return fmt.Errorf("wait for sandbox-agent: %w", errors.Join(errAgentNeverUp, lastErr))
+			if callerCtx.Err() == nil {
+				return fmt.Errorf("wait for sandbox-agent: %w: %w", errAgentNeverUp, lastErr)
 			}
-			return ctx.Err()
+			return fmt.Errorf("wait for sandbox-agent: %w", lastErr)
 		case <-time.After(machineAgentPollInterval):
 		}
 	}

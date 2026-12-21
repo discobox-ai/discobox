@@ -1117,7 +1117,9 @@ be fixed in discobox-ai/vm (discobox-ai/vm#362). Until then the next start's
 handover covers it (`machineRecord.PoweredDown`, below). A refusal, a
 known exit and the sandbox agent's own wait (`errAgentNeverUp`) are failed
 whatever else they carry, and an error nothing classifies stays failed, so
-a new error shape joins the stalled list on purpose. A verdict that needs a
+a new error shape joins the stalled list on purpose. A Docker box's wait is
+marked `errAgentNeverUp` only while the daemon answers for its container: one
+that ran out on a daemon that stopped answering is stalled. A verdict that needs a
 person (`GuestRepairNeeded`, `RootLost`) is recorded from a failed outcome only: a guest
 that kept answering that its init is not running, or an apply that exits
 on a refused bus (#2443 decides which exits count), or a start the driver
