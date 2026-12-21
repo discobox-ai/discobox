@@ -229,6 +229,11 @@ evidence against somebody who controls the box.
 - Input adds one event per send. These events age out with the others under
   the pruning proposed in
   [#2669](https://github.com/discobox-ai/discobox/pull/2669).
+- A box's outbound SSH, which
+  [#2158](https://github.com/discobox-ai/discobox/pull/2158) would end at the
+  pool, is not affected. It goes from the box to a remote and starts no exec
+  in the box, and the pool records it on the box's SOCKS trail. SSH into a
+  box still ends at the server's sshd, which names the caller (§2).
 - Files, port tunnels, Git and HTTP into a box carry the same claim. Nothing
   records it there, since none of them is an exec.
 
