@@ -431,6 +431,9 @@ race between two creates, or a drawn handle that is taken. `ErrPoolNameTaken` is
 store-owned: `CreatePool` or `UpdatePool` refused by `idx_pool_project_name`.
 The pool service checks no name first, so this error is every answer to a
 taken pool name, two concurrent creates included.
+`ErrProviderManaged` is store-owned. `DeleteSandboxProviderInstance` returns
+it when the provider is managed by the other side than the caller named. The
+providers service answers it with a 409.
 `ErrHarnessConfigNameTaken` is store-owned: `CreateHarnessConfig` or
 `UpdateHarnessConfig` refused by `idx_harness_config_project_name`. The harness
 config service checks no name first either.
@@ -461,7 +464,8 @@ Keep files split by resource area:
 | `sandbox_blocked_wake.go` | Whether any request a sandbox made was answered since a time, across the four request tables, for the power reconcile's wake of a sandbox down for `blocked` (ADR 26-12-02-054 §4). A trust request is dated by its `updated_at`: only the writes that settle one set it. |
 | `sandbox_state_reports.go` | Pool-agent state and provisioning-progress reports (the observed columns' only writer), what each box was made from (`started_from`) among them. |
 | `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, which gives SQLite's freed pages back after it removes anything (`IncrementalVacuum`, ADR 26-12-02-624 §3), and the backfill `database.Migrate` runs. |
-| `providers.go` | Provider instance persistence. |
+| `providers.go` | Provider instance persistence. `LockProject` holds the project's row, which the configuration file's apply holds to write its providers. `ConfigManagedProviderNamed` reads, under that lock, whether the file keeps a provider of a name; the providers service refuses an API create or rename onto it (ADR 26-12-21-261 §6). The store itself refuses no name. |
+| `configured_projects.go` | `ResolveConfiguredProjects`, the one owner of the configuration file's project handle rule (ADR 26-10-17-271 §2): the projects the file names by ID, the default project, and those still holding what the file kept. The gateways and providers applies both call it. |
 | `vmproviders.go` | The upgrade of each retired `vm` provider row to its driver's type, and the drop of `deliverProviderKey` from every linked driver's row (`MigrateVMProviders`). |
 | `pools.go` | Pool persistence: CRUD, enrollment (the key a pool's maker read from its box) and heartbeats (the first registers it), telemetry, the schedulable-pool placement gate, and pool-scoped sandbox counts. |
 | `secrets.go` | Secrets (sealed values), secret requests and refresh requests. |

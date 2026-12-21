@@ -951,6 +951,70 @@
               "object",
               "null"
             ]
+          },
+          "providers": {
+            "additionalProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "config": {
+                  "description": "The provider's configuration, as the API's config field takes it, without its secret fields. A field the provider does not read stops the server.",
+                  "type": "object"
+                },
+                "defaultForNewProjects": {
+                  "description": "Copy the provider into every project a person creates. A copy is managed through the API, and a later change here does not reach it.",
+                  "type": "boolean"
+                },
+                "disabled": {
+                  "description": "Close the provider to new pools. Its existing pools keep working.",
+                  "type": "boolean"
+                },
+                "secrets": {
+                  "additionalProperties": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "valueFrom": {
+                        "additionalProperties": false,
+                        "description": "Where the value is read from, once, when the server starts: exactly one of file and env.",
+                        "properties": {
+                          "env": {
+                            "description": "A variable of the server's environment, named DISCOBOX_PROVIDER_SECRET_\u003cNAME\u003e.",
+                            "pattern": "^DISCOBOX_PROVIDER_SECRET_[A-Z0-9_]+$",
+                            "type": "string"
+                          },
+                          "file": {
+                            "description": "A file on the server's machine, its content trimmed of surrounding white space.",
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "valueFrom"
+                    ],
+                    "type": "object"
+                  },
+                  "description": "The provider's secret fields, by the key discobox admin provider create --secret takes, each read from a file or a variable when the server starts and sealed in the provider's row. A secret is never written in this file.",
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "type": {
+                  "description": "The provider's type, as discobox admin provider catalog lists it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            "description": "Providers the server keeps on the project, by name. At startup the server makes each one match its entry, taking over a provider of that name the API made, and refuses API changes to it. A provider the file stops naming is deleted, or, while it has pools, kept and left to the API.",
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -973,6 +1037,23 @@
                   ]
                 },
                 "target": "https://gateway.example.com/anthropic/v1"
+              }
+            },
+            "providers": {
+              "boxd": {
+                "config": {
+                  "driver": {
+                    "region": "fra"
+                  }
+                },
+                "secrets": {
+                  "driver.apiKey": {
+                    "valueFrom": {
+                      "file": "/run/secrets/boxd-api-key"
+                    }
+                  }
+                },
+                "type": "boxd"
               }
             }
           }

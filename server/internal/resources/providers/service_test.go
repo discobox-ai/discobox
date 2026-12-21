@@ -184,7 +184,7 @@ func newCatalogService(t *testing.T, items []resourceproviders.SandboxProviderCa
 
 	st := store.New(db.Write, db.Read)
 	manager := sandbox.NewProviderManager(st)
-	return resourceproviders.NewService(st, catalog{manager: manager, items: items}, nil), st, manager
+	return resourceproviders.NewService(st, catalog{manager: manager, items: items}, nil, resourceproviders.Configured{}, "user-1"), st, manager
 }
 
 // newKeyedFixture is a provider type with a secret field, whose factory

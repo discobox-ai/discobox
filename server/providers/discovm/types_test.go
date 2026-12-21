@@ -41,7 +41,7 @@ func TestValidateWhatADriverNeeds(t *testing.T) {
 		{"fake", `{"driver":{"key":"k"}}`, "takes no key"},
 		{"fake", `{}`, ""},
 	} {
-		err := validate(tc.driver, json.RawMessage(tc.config))
+		err := validate(tc.driver, json.RawMessage(tc.config), false)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("validate(%s, %s) = %v, want %q", tc.driver, tc.config, err, tc.want)
 		}

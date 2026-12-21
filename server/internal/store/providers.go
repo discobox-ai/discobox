@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -69,8 +70,14 @@ func (s *Store) ListSandboxProviderInstanceVersions(ctx context.Context) ([]Sand
 	return versions, err
 }
 
+// ErrProviderManaged is a delete through the API of a provider instance the
+// server configuration file has taken over since the caller read it (ADR
+// 26-12-21-261 §6).
+var ErrProviderManaged = errors.New("provider is kept by the server configuration file (server.yaml)")
+
 // CreateSandboxProviderInstance writes a new provider instance, sealing its
-// EncryptedConfig when it holds the secret fields in the clear.
+// EncryptedConfig when it holds the secret fields in the clear. ManagedBy
+// empty is the API's.
 func (s *Store) CreateSandboxProviderInstance(ctx context.Context, provider *model.SandboxProviderInstance) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
@@ -81,10 +88,42 @@ func (s *Store) CreateSandboxProviderInstance(ctx context.Context, provider *mod
 			return err
 		}
 	}
+	if provider.ManagedBy == "" {
+		provider.ManagedBy = model.ProviderManagedByAPI
+	}
 	if err := s.sealProviderSecrets(ctx, provider); err != nil {
 		return err
 	}
 	return write.Create(provider).Error
+}
+
+// ConfigManagedProviderNamed reports whether the server configuration file
+// keeps a provider instance of the project named name, other than exceptID.
+// Read it after LockProject, in the same transaction, to decide a write on
+// it: the configuration file's apply holds the project's row to write one.
+func (s *Store) ConfigManagedProviderNamed(ctx context.Context, projectID, name, exceptID string) (bool, error) {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return false, err
+	}
+	var count int64
+	err = write.Model(&model.SandboxProviderInstance{}).
+		Where("project_id = ? AND name = ? AND managed_by = ? AND id <> ?", projectID, name, model.ProviderManagedByConfig, exceptID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// LockProject holds a project's row for update, in the transaction this
+// store was handed. A writer of a project's provider instances takes it
+// before it locks any of them: it is what the configuration file's apply
+// holds while it decides from them (ADR 26-12-21-261 §3), and taken after a
+// provider's row it would deadlock with that apply on Postgres.
+func (s *Store) LockProject(ctx context.Context, projectID string) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return lockProject(write, projectID)
 }
 
 func (s *Store) GetSandboxProviderInstance(ctx context.Context, projectID, providerID string) (*model.SandboxProviderInstance, error) {
@@ -121,6 +160,20 @@ func (s *Store) UpdateSandboxProviderInstance(ctx context.Context, provider *mod
 	return saveSandboxProviderInstance(write, provider)
 }
 
+// SetSandboxProviderConfigConflict records why the configuration file's
+// entry for an instance was not applied, or clears it with "" (ADR
+// 26-12-21-261 §5). It writes that column alone: the instance resolves to
+// what it did, so its revision and updated_at stay as they are.
+func (s *Store) SetSandboxProviderConfigConflict(ctx context.Context, projectID, providerID, conflict string) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return write.Model(&model.SandboxProviderInstance{}).
+		Where("project_id = ? AND id = ?", projectID, providerID).
+		UpdateColumn("config_conflict", conflict).Error
+}
+
 // saveSandboxProviderInstance writes every column of provider but its
 // revision, then advances that in SQL and reads it back into provider: every
 // whole-row write of an instance goes through it. The revision is the version
@@ -144,7 +197,12 @@ func saveSandboxProviderInstance(db *gorm.DB, provider *model.SandboxProviderIns
 	})
 }
 
-func (s *Store) DeleteSandboxProviderInstance(ctx context.Context, projectID, providerID string) error {
+// DeleteSandboxProviderInstance deletes an instance that managedBy manages
+// (model.ProviderManagedByAPI or ProviderManagedByConfig). One the other
+// manages is left, and answered with ErrProviderManaged: the API passes its
+// own, so it never deletes one the configuration file keeps, even when the
+// file took it over since the caller read it.
+func (s *Store) DeleteSandboxProviderInstance(ctx context.Context, projectID, providerID, managedBy string) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
 		return err
@@ -153,7 +211,18 @@ func (s *Store) DeleteSandboxProviderInstance(ctx context.Context, projectID, pr
 	if err != nil {
 		return err
 	}
-	return write.Delete(provider).Error
+	result := write.Where("managed_by = ?", managedBy).Delete(provider)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	// Gone since the read, or managed by the other.
+	if _, err := firstByID[model.SandboxProviderInstance](write.Where("project_id = ?", projectID), "id", providerID); err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: provider %s", ErrProviderManaged, provider.Name)
 }
 
 // SetSandboxProviderSecrets puts fields in provider's EncryptedConfig, in the
@@ -356,4 +425,21 @@ func stringField(raw json.RawMessage) string {
 		return ""
 	}
 	return strings.TrimSpace(value)
+}
+
+// ListProjectsWithConfiguredProviders returns the IDs of the projects holding
+// a provider instance the configuration file keeps, or one its last apply
+// marked with a conflict: those the apply has something to do in whatever the
+// file now names, since a file that stopped naming one still has to let it go
+// (ADR 26-12-21-261 §4), and a conflict it recorded still has to be cleared.
+func (s *Store) ListProjectsWithConfiguredProviders(ctx context.Context) ([]string, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = read.Model(&model.SandboxProviderInstance{}).
+		Where("managed_by = ? OR config_conflict <> ''", model.ProviderManagedByConfig).
+		Distinct().Order("project_id").Pluck("project_id", &out).Error
+	return out, err
 }

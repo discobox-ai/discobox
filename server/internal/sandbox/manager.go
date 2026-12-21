@@ -32,8 +32,11 @@ func PlatformDefaultProvider() string {
 // ProviderFactory builds a provider from a saved provider instance.
 type ProviderFactory func(ctx context.Context, instance *model.SandboxProviderInstance) (Provider, error)
 
-// ProviderConfigValidator validates persisted provider-instance configuration.
-type ProviderConfigValidator func(config json.RawMessage) error
+// ProviderConfigValidator validates provider-instance configuration. strict
+// also refuses a field the provider does not read: the server configuration
+// file asks for it, where a misspelled field must be an error (ADR
+// 26-12-21-261 §1). The API does not, and ignores one.
+type ProviderConfigValidator func(config json.RawMessage, strict bool) error
 
 // PoolOSValidator reports whether a pool on a provider instance of its type,
 // configured with config, may name os for its sandboxes (ADR 26-11-11-963
@@ -293,8 +296,9 @@ func (m *ProviderManager) ListProviderStatuses() map[string]ProviderStatus {
 // ValidateProviderConfig validates config for a provider type this manager
 // can resolve: one with a factory or a registered provider. Any other type is
 // refused, because an instance of it could never resolve; a provider
-// definition alone does not make a type resolvable.
-func (m *ProviderManager) ValidateProviderConfig(providerType string, config json.RawMessage) error {
+// definition alone does not make a type resolvable. strict also refuses a
+// field the provider does not read (ProviderConfigValidator).
+func (m *ProviderManager) ValidateProviderConfig(providerType string, config json.RawMessage, strict bool) error {
 	m.mu.RLock()
 	buildable := m.buildableLocked(providerType)
 	validator := m.validators[providerType]
@@ -305,7 +309,7 @@ func (m *ProviderManager) ValidateProviderConfig(providerType string, config jso
 	if validator == nil {
 		return nil
 	}
-	return validator(config)
+	return validator(config, strict)
 }
 
 // ValidatePoolOS reports whether a pool on a provider instance of the type,

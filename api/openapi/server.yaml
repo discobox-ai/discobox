@@ -7343,6 +7343,15 @@ components:
                 id:
                     description: Stable provider instance ID
                     type: string
+                managedBy:
+                    description: 'What changes the provider: api, written through these routes, or config, kept by the server configuration file, which refuses an update or delete of it and a create or rename of another provider of the project to its name'
+                    enum:
+                        - api
+                        - config
+                    type: string
+                configConflict:
+                    description: Why the server configuration file's entry for this provider was not applied when the server last started. The provider is as it was before.
+                    type: string
                 name:
                     description: Provider display name
                     maxLength: 200

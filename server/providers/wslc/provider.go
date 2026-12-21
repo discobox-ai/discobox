@@ -64,7 +64,12 @@ func Decode(data []byte) (Config, error) {
 	return poolruntime.DecodeConfig[Config](data, ProviderType)
 }
 
-func Validate(data json.RawMessage) error {
+func Validate(data json.RawMessage, strict bool) error {
+	if strict {
+		if err := poolruntime.CheckConfigFields[Config](data, ProviderType); err != nil {
+			return err
+		}
+	}
 	cfg, err := Decode(data)
 	if err != nil {
 		return err

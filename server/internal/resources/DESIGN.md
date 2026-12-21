@@ -15,7 +15,7 @@ lifecycle, the lifecycle intent and the reconciler that converges it.
 | `peers` | Enrolled peers: machines permitted to connect to this server | none |
 | [pools](pools/DESIGN.md) | `Pool` API (`Service`) and trusted pool intent (`ControlPlane`, the `sandbox.PoolManager` handed to drivers) | `pool` |
 | [projects](projects/DESIGN.md) | Projects and the default-project flag | none |
-| [providers](providers/DESIGN.md) | Provider-instance API and startup reconciliation | none |
+| [providers](providers/DESIGN.md) | Provider-instance API, the startup resolve pass, and the providers the server configuration file names | none |
 | [sandboxes](sandboxes/DESIGN.md) | Sandbox API, lifecycle intent, and reconciliation | `sandbox` |
 | [secrets](secrets/DESIGN.md) | Credentials, their approval lifecycle, and sandbox delivery | none |
 | `skillssources` | A project's skills repositories, which the creating client copies into every create (ADR 26-10-14-894) | none |
@@ -57,6 +57,10 @@ lock, so a put and an apply take turns. Only a config-managed gateway takes a
 header from the server's environment: a put with `valueFrom` is refused,
 `ResolveGatewayHeaders` answers for no other gateway, and an apply deletes an
 API-made one that names a variable, from before that rule, with a warning.
+
+The server configuration file names providers too (ADR 26-12-21-261). The
+providers service applies them; its [design](providers/DESIGN.md#providers-in-the-configuration-file)
+describes how.
 
 No resource judges credential use (ADR 26-10-27-880): what a credential may
 do is the grants its sentinel is held to — the route lists of the binding it

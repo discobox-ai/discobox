@@ -2135,9 +2135,9 @@ func (s *Sandbox) BeforeCreate(_ *gorm.DB) error {
 // decodes (ADR 26-10-31-694).
 type SandboxProviderInstance struct {
 	ID              string  `gorm:"primaryKey;type:text" json:"id" doc:"Stable provider instance ID"`
-	ProjectID       string  `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
+	ProjectID       string  `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_provider_config_name,priority:1,where:managed_by = 'config'" json:"projectId" doc:"Project ID"`
 	Type            string  `gorm:"column:type;not null;type:text;index" json:"type" doc:"Provider type"`
-	Name            string  `gorm:"column:name;not null;type:text" json:"name" doc:"Provider display name" maxLength:"200"`
+	Name            string  `gorm:"column:name;not null;type:text;uniqueIndex:idx_provider_config_name,priority:2,where:managed_by = 'config'" json:"name" doc:"Provider display name" maxLength:"200"`
 	Config          RawJSON `gorm:"column:config;type:text" json:"config,omitempty" doc:"Provider configuration, without its secret fields"`
 	EncryptedConfig []byte  `gorm:"column:encrypted_config" json:"-"`
 	// SecretFields names the secret fields EncryptedConfig holds a value for.
@@ -2155,6 +2155,16 @@ type SandboxProviderInstance struct {
 	// project a person creates (ADR 26-12-14-049 §6). Only the operator
 	// writes provider instances, so only the operator marks one.
 	DefaultForNewProjects bool `gorm:"column:default_for_new_projects;not null;default:false" json:"defaultForNewProjects" doc:"Whether every project a person creates gets a copy of this provider"`
+	// ManagedBy is ProviderManagedByConfig for an instance the server
+	// configuration file names, which the API reads and does not change, and
+	// ProviderManagedByAPI for any other (ADR 26-12-21-261 §§3, 6). A project
+	// has at most one config-managed instance of a name.
+	ManagedBy string `gorm:"column:managed_by;not null;type:text;default:'api'" json:"managedBy" doc:"What changes the provider: api, written through these routes, or config, kept by the server configuration file, which refuses an update or delete of it and a create or rename of another provider of the project to its name" enum:"api,config"`
+	// ConfigConflict is why the last start did not apply the server
+	// configuration file's entry for this instance, or empty when it did
+	// (ADR 26-12-21-261 §5). It changes nothing the instance resolves to, so
+	// a write of it alone leaves Revision as it is.
+	ConfigConflict string `gorm:"column:config_conflict;not null;type:text;default:''" json:"configConflict,omitempty" doc:"Why the server configuration file's entry for this provider was not applied when the server last started. The provider is as it was before."`
 	// Warnings is what the answer to a write asks its caller to know. It is
 	// not stored.
 	Warnings []string `gorm:"-" json:"warnings,omitempty"`
@@ -2175,6 +2185,12 @@ type SandboxProviderInstance struct {
 }
 
 func (SandboxProviderInstance) TableName() string { return "sandbox_provider_instances" }
+
+// What changes a provider instance: the API, or the server configuration file.
+const (
+	ProviderManagedByAPI    = "api"
+	ProviderManagedByConfig = "config"
+)
 
 func (p *SandboxProviderInstance) BeforeCreate(_ *gorm.DB) error {
 	if p.ID == "" {

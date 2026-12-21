@@ -1,6 +1,7 @@
 package poolruntime
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -16,6 +17,23 @@ func DecodeConfig[T any](data []byte, providerType string) (T, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// CheckConfigFields refuses a field of data that T does not have: a field
+// the provider would not read. A provider's Validate calls it when asked to
+// be strict (sandbox.ProviderConfigValidator). Its error names the field,
+// never a value.
+func CheckConfigFields[T any](data []byte, providerType string) error {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil
+	}
+	var cfg T
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&cfg); err != nil {
+		return fmt.Errorf("%s provider config: %w", providerType, err)
+	}
+	return nil
 }
 
 // ControlPlaneStreams is how a Docker or remote provider's pools reach their

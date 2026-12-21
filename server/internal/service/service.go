@@ -83,8 +83,10 @@ type Service struct {
 }
 
 type Options struct {
-	// StartupWarning reports a first-run default-provider fallback to the
-	// startup health response and the server log.
+	// StartupWarning adds a warning to the startup health response: a
+	// first-run default-provider fallback, or a conflict of a provider the
+	// configuration file names, on any start. The caller has already logged
+	// it.
 	StartupWarning                 func(string)
 	Harnesses                      harnessdefs.References
 	SandboxReconcileJobConcurrency int
@@ -149,6 +151,9 @@ type Options struct {
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
+	// ConfiguredProviders is the server configuration file's providers,
+	// their secrets read (ADR 26-12-21-261).
+	ConfiguredProviders providers.Configured
 	// ProviderEndpoints is where providers' Privileged endpoints may point
 	// (ADR 26-11-11-080 §3).
 	ProviderEndpoints sandbox.EndpointPolicy
@@ -176,7 +181,7 @@ func New(store, oidcStore *store.Store, engine *reconcile.Engine, options Option
 		WSLCCommand:          options.WSLCCommand,
 	})
 	sandboxService := sandboxes.NewService(store, manager, DefaultUserID, engine)
-	providerService := providers.NewService(store, sandboxService, poolControlPlane)
+	providerService := providers.NewService(store, sandboxService, poolControlPlane, options.ConfiguredProviders, DefaultUserID)
 	poolService := pools.NewService(store, manager, poolControlPlane, sandboxService, options.ProviderEndpoints)
 	poolService.SetSandboxStateReporter(sandboxService)
 	jobsService := resourcejobs.NewService(store, engine)
@@ -352,6 +357,23 @@ func (s *Service) Start(ctx context.Context) error {
 	// makes (ADR 26-11-11-080 §8).
 	if err := s.store.MigrateVMProviders(ctx, os.LookupEnv); err != nil {
 		return fmt.Errorf("upgrade vm providers: %w", err)
+	}
+	// Then the server configuration file's providers, once the stored rows
+	// are current and before anything reconciles a pool, so a pool's first
+	// reconcile in this run meets its provider as the file says (ADR
+	// 26-12-21-261 §7). An entry wrong whatever is stored stops the start;
+	// one that conflicts with what is stored is a warning.
+	if err := s.providerService.PrepareConfiguredProviders(ctx); err != nil {
+		return fmt.Errorf("server configuration file: %w", err)
+	}
+	conflicts, err := s.providerService.ApplyConfiguredProviders(ctx)
+	if err != nil {
+		return fmt.Errorf("apply the server configuration file's providers: %w", err)
+	}
+	if s.options.StartupWarning != nil {
+		for _, conflict := range conflicts {
+			s.options.StartupWarning(conflict)
+		}
 	}
 	s.watchServerLevels(ctx)
 	if err := s.engine.Start(ctx); err != nil {

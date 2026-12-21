@@ -524,7 +524,7 @@ func TestTheServerReadsNoDriverEnvironment(t *testing.T) {
 	if err != nil || cfg.DriverConfig != nil {
 		t.Fatalf("boxd's configuration = %s, %v; want none from the environment", cfg.DriverConfig, err)
 	}
-	if err := validate("boxd", json.RawMessage(`{"driver":{"apiKey":"k","region":"fra"}}`)); err != nil {
+	if err := validate("boxd", json.RawMessage(`{"driver":{"apiKey":"k","region":"fra"}}`), false); err != nil {
 		t.Fatalf("a boxd provider under a refused environment value = %v, want accepted", err)
 	}
 }

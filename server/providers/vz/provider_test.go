@@ -186,7 +186,7 @@ func TestValidateRejectsBadConfigurations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := Validate(raw); err == nil {
+			if err := Validate(raw, false); err == nil {
 				t.Fatal("Validate accepted the configuration")
 			}
 		})
@@ -196,7 +196,7 @@ func TestValidateRejectsBadConfigurations(t *testing.T) {
 // The default configuration must be usable: a Mac with nothing configured is
 // the case this backend exists for.
 func TestValidateAcceptsTheDefaultConfiguration(t *testing.T) {
-	if err := Validate(json.RawMessage(`{}`)); err != nil {
+	if err := Validate(json.RawMessage(`{}`), false); err != nil {
 		t.Fatalf("Validate({}) = %v", err)
 	}
 }
@@ -220,7 +220,7 @@ func TestValidateAcceptsLocalGuestArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Validate(raw); err != nil {
+	if err := Validate(raw, false); err != nil {
 		t.Fatalf("Validate = %v", err)
 	}
 	resolver, err := guestResolver(Config{GuestImageDir: hostGuestDir()}, dockerworker.ServerDefaults{})
