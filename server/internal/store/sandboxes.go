@@ -792,6 +792,50 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 	})
 }
 
+// LockSandboxState reads the sandbox's stored state and, inside a transaction,
+// locks its row until that ends, so what the transaction then writes is
+// written over the state read. The lock is the one UpdateSandbox takes. A
+// sandbox that is gone answers "".
+func (s *Store) LockSandboxState(ctx context.Context, projectID, sandboxID string) (string, error) {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return "", err
+	}
+	var row model.Sandbox
+	err = write.Select("state").
+		Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+		Where("id = ? AND project_id = ?", sandboxID, projectID).
+		Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	return row.State, err
+}
+
+// SandboxStateCount is how many sandboxes are in one combination of the two
+// state axes. RuntimeState is empty where no pool agent has reported one.
+type SandboxStateCount struct {
+	State        string
+	RuntimeState string
+	Count        int64
+}
+
+// CountSandboxesByState counts every project's sandboxes by state. It reads
+// every row, as ListSandboxRefsBeingDeleted does: neither column is indexed
+// (#1956).
+func (s *Store) CountSandboxesByState(ctx context.Context) ([]SandboxStateCount, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var counts []SandboxStateCount
+	err = read.Model(&model.Sandbox{}).
+		Select("state, runtime_state, COUNT(*) AS count").
+		Group("state, runtime_state").
+		Scan(&counts).Error
+	return counts, err
+}
+
 // UpdateSandboxAgentStatus writes the agent payload or reachability observation, pushed
 // periodically by the hosting pool-agent (ADR 0030). It deliberately does not
 // go through UpdateSandbox/WithGeneration: this is telemetry, not part of the

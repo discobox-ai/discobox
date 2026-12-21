@@ -80,6 +80,21 @@ func TestReconcileActsOnAnApplyThatKeepsFailing(t *testing.T) {
 	}
 }
 
+// A pass that kept the box settles without a retry, and says it failed, so
+// the failure counter sees it.
+func TestAKeptBoxSettlesAsAFailure(t *testing.T) {
+	runtime := &failingApplyProvider{}
+	reconciler, _, id := failingApplyPool(t, runtime)
+	result, err := reconciler.Reconcile(context.Background(), id)
+	if err != nil || !errors.Is(result.Failure, sandbox.ErrPoolHostFilesystem) {
+		t.Fatalf("reconcile = %+v, %v; want a settle whose failure is the kept box's", result, err)
+	}
+	runtime.applies = true
+	if result, err = reconciler.Reconcile(context.Background(), id); err != nil || result.Failure != nil {
+		t.Fatalf("reconcile = %+v, %v; want a clean settle once the apply succeeds", result, err)
+	}
+}
+
 // failingApplyPool is a ready pool on runtime, whose reconciler is runtime's.
 func failingApplyPool(t *testing.T, runtime *failingApplyProvider) (*PoolReconciler, func() *model.Pool, string) {
 	t.Helper()

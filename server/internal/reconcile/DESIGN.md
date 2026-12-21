@@ -260,6 +260,15 @@ stateDiagram-v2
   `marked_at`, a settle without a requeue deletes the row, and a settle with
   one re-arms it with a fresh `created_at`.
 - **Panic** → recovered and treated as failure.
+- **`Result.Failure`** is for a failure that the reconciler recorded on the
+  resource and will not retry. The engine settles the row as a success and
+  counts the failure.
+- **Failures are counted** in `discobox.reconcile.failures`
+  (`Engine.CountFailure`), once per failed run, by resource type and
+  `error.type`. The engine names the general error types. A resource type adds
+  its own names with `WithErrorType` when it registers. Code that runs a
+  reconciler outside the engine calls `CountFailure` itself. The metric is
+  described in [server/DESIGN.md](../../DESIGN.md#server-metrics).
 - **`ErrSuperseded`** (`Superseded(msg)`) is a reconciler-side sentinel for a
   generation-guarded write lost to newer intent. The engine does not
   special-case it: a reconciler maps it to a zero `Result` to settle cleanly

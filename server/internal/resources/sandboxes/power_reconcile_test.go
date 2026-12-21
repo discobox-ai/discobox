@@ -560,9 +560,10 @@ func TestAWakeWhoseStartThePoolRefusedIsSpent(t *testing.T) {
 	f := newPowerFixture(t)
 	f.sleptWithDueWake(t)
 	f.provider.startErr = errors.New("container failed to start")
-	for range 2 {
-		if result, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil || !result.RequeueAt.IsZero() {
-			t.Fatalf("reconcile at the wake = %+v, %v, want settled", result, err)
+	// The refusal is the first run's failure; the second has nothing to do.
+	for _, failure := range []error{f.provider.startErr, nil} {
+		if result, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil || !result.RequeueAt.IsZero() || !errors.Is(result.Failure, failure) {
+			t.Fatalf("reconcile at the wake = %+v, %v, want settled with failure %v", result, err, failure)
 		}
 	}
 	if len(f.provider.startEpochs) != 1 {

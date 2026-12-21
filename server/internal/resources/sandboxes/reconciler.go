@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
+	"go.opentelemetry.io/otel/metric"
 	"gorm.io/gorm"
 )
 
@@ -113,7 +114,7 @@ func (r *SandboxReconciler) reconcileLoaded(ctx context.Context, sandbox *model.
 	}
 	if current, gerr := r.store.GetSandbox(ctx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
 		current.ErrorMessage != nil && current.Converged() {
-		return reconcile.Result{}, nil // failure recorded on the resource: converged until new intent
+		return reconcile.Result{Failure: err}, nil // failure recorded on the resource: converged until new intent
 	}
 	return reconcile.Result{}, err
 }
@@ -174,6 +175,9 @@ type SandboxReconciler struct {
 	// serverPeerID names this server in the address each sandbox is started
 	// with. Empty starts sandboxes with no address.
 	serverPeerID string
+	// provisionDuration records each sandbox's first create once, as it
+	// settles (settleCreate).
+	provisionDuration metric.Float64Histogram
 }
 
 // SandboxReconcilerOption configures a sandbox reconciler.
@@ -181,7 +185,8 @@ type SandboxReconcilerOption func(*SandboxReconciler)
 
 func NewSandboxReconciler(store *store.Store, options ...SandboxReconcilerOption) *SandboxReconciler {
 	reconciler := &SandboxReconciler{
-		store: store,
+		store:             store,
+		provisionDuration: newProvisionDuration(),
 	}
 	for _, option := range options {
 		if option != nil {
@@ -352,7 +357,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		}
 		sandbox.ObservedGeneration = generation
 		sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
-		if updateErr := r.updateAfterCreate(ctx, sandbox, generation); updateErr != nil {
+		if updateErr := r.settleCreate(ctx, sandbox, generation, provisionFailed); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
 		return reconcile.Result{}, err
@@ -383,7 +388,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// in place, and reported as still provisioning.
 	if awaitingSourcePush(sandbox) {
 		sandbox.ObservedGeneration = generation
-		if err := r.updateAfterCreate(ctx, sandbox, generation); err != nil {
+		if err := r.updateAfterCreate(ctx, sandbox, generation, nil); err != nil {
 			return reconcile.Result{}, err
 		}
 		return armSourceAwaitTimeout(sandbox), nil
@@ -408,7 +413,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		landed := time.Now().UTC()
 		repair.LandedAt = &landed
 	}
-	if err := r.updateAfterCreate(ctx, sandbox, generation); err != nil {
+	if err := r.settleCreate(ctx, sandbox, generation, provisionReady); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{}, nil
@@ -613,8 +618,15 @@ func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandb
 // this is what saves the provider state the push finds the pool by: queued any
 // earlier, it could run first, find no provider state, and settle as though
 // the sandbox were not yet built.
-func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64) error {
+//
+// within, when not nil, runs first in the same transaction.
+func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, within func(*store.Store) error) error {
 	if err := r.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		if within != nil {
+			if err := within(txStore); err != nil {
+				return err
+			}
+		}
 		if err := txStore.UpdateSandbox(ctx, sandbox, store.WithGeneration(generation)); err != nil {
 			return err
 		}

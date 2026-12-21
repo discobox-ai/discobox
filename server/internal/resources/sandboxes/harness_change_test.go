@@ -19,45 +19,59 @@ import (
 )
 
 func TestHarnessChangeRefusalKeepsEffectiveHarness(t *testing.T) {
-	svc, st := newUpgradeEngineFixture(t)
-	provider := &recordingProvider{}
-	manager := sandbox.NewProviderManager(svc.store)
-	manager.RegisterProvider("docker", provider)
-	manager.SetDefault("docker")
-	svc.sandboxProviders = manager
-	target := bundledConfig(t, svc.store, codexBundle, codexBundleV2)
-	oldConfig := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old"}
-	if err := svc.store.CreateHarnessConfig(context.Background(), oldConfig); err != nil {
-		t.Fatal(err)
-	}
-	old := oldConfig.ID
-	sb := eligibleSandbox(t, st, old, codexBundle, codexBundleV1)
-	var err error
-	sb.HarnessConfigID = &old
-	sb.State = model.SandboxStateReady
-	sb.DesiredState = model.DesiredStatePresent
-	sb.PendingHarnessChange = &model.SandboxHarnessChange{ID: "change-1", Manifest: sb.SandboxManifest}
-	sb.PendingHarnessChange.Manifest.HarnessConfigID = &target.ID
-	sb.IncrementGeneration()
-	if err := svc.store.UpdateSandbox(context.Background(), sb); err != nil {
-		t.Fatal(err)
-	}
-	provider.updateErr = sandbox.ErrHarnessChangeRefused
-	_, err = svc.NewSandboxReconciler().Reconcile(context.Background(), SandboxDirtyID(sb.ProjectID, sb.ID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.HarnessConfigID == nil || *got.HarnessConfigID != old || got.PendingHarnessChange != nil || got.HarnessChangeError == "" {
-		t.Fatalf("refused change altered harness or left proposal: %+v", got)
-	}
-	// A subsequent reconcile must not reconsider a proposal that was refused.
-	provider.updateErr = errors.New("should not reserve again")
-	if got.PendingHarnessChange != nil {
-		t.Fatal("refused proposal remains eligible")
+	for _, tc := range []struct {
+		name    string
+		refusal error
+		failure bool
+	}{
+		// The user has to stop the sandbox first: an answer, not a failure.
+		{name: "running", refusal: sandbox.ErrHarnessChangeRefused},
+		{name: "no container", refusal: sandbox.ErrNoContainer, failure: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st := newUpgradeEngineFixture(t)
+			provider := &recordingProvider{}
+			manager := sandbox.NewProviderManager(svc.store)
+			manager.RegisterProvider("docker", provider)
+			manager.SetDefault("docker")
+			svc.sandboxProviders = manager
+			target := bundledConfig(t, svc.store, codexBundle, codexBundleV2)
+			oldConfig := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old"}
+			if err := svc.store.CreateHarnessConfig(context.Background(), oldConfig); err != nil {
+				t.Fatal(err)
+			}
+			old := oldConfig.ID
+			sb := eligibleSandbox(t, st, old, codexBundle, codexBundleV1)
+			sb.HarnessConfigID = &old
+			sb.State = model.SandboxStateReady
+			sb.DesiredState = model.DesiredStatePresent
+			sb.PendingHarnessChange = &model.SandboxHarnessChange{ID: "change-1", Manifest: sb.SandboxManifest}
+			sb.PendingHarnessChange.Manifest.HarnessConfigID = &target.ID
+			sb.IncrementGeneration()
+			if err := svc.store.UpdateSandbox(context.Background(), sb); err != nil {
+				t.Fatal(err)
+			}
+			provider.updateErr = tc.refusal
+			result, err := svc.NewSandboxReconciler().Reconcile(context.Background(), SandboxDirtyID(sb.ProjectID, sb.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (result.Failure != nil) != tc.failure {
+				t.Fatalf("failure = %v, want one: %t", result.Failure, tc.failure)
+			}
+			got, err := svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.HarnessConfigID == nil || *got.HarnessConfigID != old || got.PendingHarnessChange != nil || got.HarnessChangeError == "" {
+				t.Fatalf("refused change altered harness or left proposal: %+v", got)
+			}
+			// A subsequent reconcile must not reconsider a proposal that was refused.
+			provider.updateErr = errors.New("should not reserve again")
+			if got.PendingHarnessChange != nil {
+				t.Fatal("refused proposal remains eligible")
+			}
+		})
 	}
 }
 
