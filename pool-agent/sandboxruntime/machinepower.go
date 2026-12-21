@@ -37,7 +37,9 @@ const (
 // pool makes under a sandbox's power lock to judge what a failed pause or
 // resume left, or to settle a freeze: a driver that does not answer holds
 // that lock, and every power operation on the sandbox, until the read gives
-// up. disco-vm caps a read at a minute (engine.State); this holds it to less.
+// up. It also bounds each read of a machine in the wait for its agent, so a
+// provider that hangs is found out before the wait ends (readForAgentWait).
+// disco-vm caps a read at a minute (engine.State); this holds it to less.
 // A read that times out is the state unknown. A variable so tests can shorten
 // it.
 var machineStateReadTimeout = 30 * time.Second
@@ -877,7 +879,7 @@ func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID stri
 		// something else, nothing would record it (#2613).
 		initMissing := errors.Is(err, machine.ErrGuestInitMissing)
 		statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), machineStateReadTimeout)
-		status, statusErr := r.status(statusCtx, sandboxID, inst, record)
+		status, _, statusErr := r.status(statusCtx, sandboxID, inst, record)
 		cancel()
 		if !initMissing && statusErr == nil && status == StatusRunning {
 			slog.InfoContext(ctx, "a paused sandbox machine was resumed by something else as the pool resumed it", "sandboxId", sandboxID, "error", err)
