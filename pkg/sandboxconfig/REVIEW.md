@@ -28,5 +28,6 @@
   variable it displaces, or a numbered form of either by
   `harnesscred.NumberedAccount`. Change all three together, with a test for
   each. Why: the agent's first rule parsed the suffix itself and took only
-  2 and up with no leading zero, while the server takes any run of digits, so
-  a box installed a `KEY_1` entry the server treats as displaced (#2408 review).
+  2 and up with no leading zero, while the server takes any run of digits.
+  So a box installed a `KEY_1` entry that the server treats as displaced
+  (#2408 review).

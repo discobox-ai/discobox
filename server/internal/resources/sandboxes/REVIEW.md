@@ -361,24 +361,25 @@
 - **A rule about which pins a box may be built on belongs in `ensure`, not
   in the callers that record intent.** Every build passes through `ensure`,
   whatever recorded it: a start, a repair, an upgrade, a harness change, an
-  unarchive, a lost container's observation, a stop's reconcile. A caller
-  may check the rule as well to tell a person why, but never instead. Why:
-  the first rule that a box built before save-back was removed is never
-  rebuilt on its older agent (ADR 26-12-18-506 §6) was five caller-side
-  checks, and a harness change and an unarchive still rebuilt it on that
-  agent (#2639's ninth review).
-- **Intent `ensure` writes carries a pending request keyed on the
-  generation it replaces, and nothing else.** The requests are
-  `RepairGeneration`, `UpgradeGeneration` and an `AutomaticRepair` that has
-  not landed; a new kind of request that names a generation joins them. A
-  request moves only while the box has not converged: one that landed stays,
-  or its teardown runs again on a box nobody asked to repair. The
-  per-attempt fields, `PoolWaitGeneration`, `StallGeneration` and
-  `TeardownErrorGeneration`, are left behind on purpose: they describe the
-  attempt the new generation replaces. Left behind, a pending request loses
-  what it is for: an asked repair skips its teardown and adopts the container
-  it was asked to replace, an upgrade loses its provenance and its start's
-  wait, and an automatic repair never lands, so its notice never shows and a
-  second one is recorded past its one-repair bound. Why: the first re-pin in
-  `ensure` carried none, the next carried two, and the next carried landed
-  ones too (#2639's eleventh to thirteenth reviews).
+  unarchive, the observation of a lost container, or a stop's reconcile. A
+  caller may also check the rule, to tell a person why, but never in place of
+  `ensure`. Why: the first version of the rule that a box built before
+  save-back was removed is never rebuilt on its older agent (ADR 26-12-18-506
+  §6) was five checks in callers. A harness change and an unarchive still
+  rebuilt the box on its older agent (#2639's ninth review).
+- **When `ensure` writes new intent, it carries over each pending request
+  keyed on the generation it replaces, and nothing else.** The requests are
+  `RepairGeneration`, `UpgradeGeneration`, and an `AutomaticRepair` that has
+  not landed. A new kind of request that names a generation joins them. A
+  request moves only while the box has not converged. A request that has
+  landed stays where it is. If a landed request moved, its teardown would run
+  again on a box that nobody asked to repair. The per-attempt fields
+  `PoolWaitGeneration`, `StallGeneration`, and `TeardownErrorGeneration` are
+  not carried over, because they describe the attempt that the new
+  generation replaces. A pending request that is not carried over loses its
+  purpose. An asked repair skips its teardown and adopts the container it was
+  asked to replace. An upgrade loses its provenance and its start's wait. An
+  automatic repair never lands, so its notice never shows, and a second
+  automatic repair is recorded past the limit of one. Why: the first re-pin
+  in `ensure` carried no requests, the next carried two, and the next also
+  carried requests that had landed (#2639's eleventh to thirteenth reviews).

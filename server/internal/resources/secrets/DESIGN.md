@@ -692,7 +692,7 @@ approval, a create — and refuses forever under a limit.
 **Zero is "no limit"**, not an unset field; the column carries no GORM
 `default`, and the service owns the hour a creator who names none receives
 (`defaultMaxBindingTTLSeconds`). Lowering a limit binds what is bound next,
-not what stands. A sign-in's binding never lapses: only signing out ends it
+not what stands. A sign-in's binding never lapses. Only signing out ends it
 (`harnessconfigs.bindHarnessSecret`). `liftConfiguredSecretGrantLimits` zeroes the
 old 3600 column default on the secrets the retired configure flow created,
 once, on the upgrade that adds `saved_env_name`.
@@ -768,14 +768,17 @@ console and drops a stale row on the read. The sandbox events' projection
 shows each refusal on the boxes the console would, while their desired
 state is present (`store.loadSandboxAttention`). Which harness configs own a
 refused secret is derived once, in the store (`SecretHarnessOwners`), for the
-listing and the events alike. A config owns a secret its use binding holds at
-a variable the config declares, and the secret of a sign-in it names (ADR
-26-12-18-506 §4). A key that a harness and its variants share is owned by
-each, and its refusal shows on the boxes of each. The listing names the first
-owner in ID order with the variable its binding delivers, and lists every
-owner (`harnessConfigIds`) when there are several, which the console's
-`rejectionsFor` matches. With one owner the list is left out: a client from
-before the field refuses a response that carries it. A sandbox's list of what it holds
+listing and the events alike. A config owns two kinds of secret (ADR
+26-12-18-506 §4). The first is a secret that the config's use binding holds at
+a variable the config declares. The second is the secret of a sign-in that
+names the config. When a harness and its variants share a key, each of them
+owns the key, and a refusal of the key shows on the boxes of each. The listing
+names the first owner in ID order, with the variable that owner's binding
+delivers. When there are several owners, the listing also lists every owner in
+`harnessConfigIds`, and the console's `rejectionsFor` matches against that
+list. When there is one owner, the server leaves the list out, because a
+client generated before the field existed rejects a response that carries it.
+A sandbox's list of what it holds
 (`ListSandboxCredentials`) carries each standing rejection of a secret it
 holds at a host one of its grants may send it to (`secretroute.HostAllowed`
 over the grant's route lists), with host, reason and when, so `discobox-access
@@ -803,13 +806,14 @@ in between (`errValueReplaced`), so the new login's refresh token is never spent
 on, nor remembered against, a refusal it never drew. The same generation is what
 a pool drops a replaced value by ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)).
 
-Replacing a value clears the rejections on it in `store.UpdateSecret`, which is
-the one point every writer passes through, the secrets service and a
-sign-in's update in place both, and the test is against what is stored
-rather than the shape of what arrived, so it holds with an encryption provider and without
-one. The harnesses that own a credential are derived at read time from the
-configs' bindings and sign-ins rather than stored, because
-every path that would have to clear a stored copy belongs to the secret.
+Replacing a value clears the rejections on it in `store.UpdateSecret`. Every
+writer passes through `store.UpdateSecret`, including the secrets service and
+a sign-in's update in place. The check compares against what is stored, not
+the shape of what arrived, so it works with an encryption provider and
+without one. The server derives which harness configs own a credential at
+read time, from the configs' bindings and sign-ins. The server does not store
+the owners, because every path that would have to clear a stored copy belongs
+to the secret.
 
 **Which requests are evidence is the harness's to say**
 ([ADR 26-10-13-595](../../../../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).

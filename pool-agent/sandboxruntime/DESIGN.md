@@ -1,12 +1,13 @@
 
 ## Harness credential declaration
 
-The resolved harness config carries the bundle's credential declaration,
+The resolved harness config carries the bundle's credential declaration, its
 `credentialFiles` and `credentialSettings` (ADR 26-12-18-506 §2).
-`buildSandboxDocument` places it on the image layer and validates it before
-any manifest is written. It refuses a declaration that does not validate,
-since the box would install those documents as literal files. The pool
-receives no credential values and reads nothing out of a box.
+`buildSandboxDocument` places the declaration on the image layer and validates
+it before any manifest is written. A declaration that does not validate fails
+the build of the sandbox document, because the box would otherwise install
+those documents as literal files. The pool receives no credential values and
+reads nothing out of a box.
 
 ## Machine agent endpoints
 

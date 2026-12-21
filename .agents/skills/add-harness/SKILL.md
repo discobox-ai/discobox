@@ -16,13 +16,15 @@ where it keeps state, how it is told to trust and auto-approve, and where a
 system-owned hook layer lives — and then writing its launcher, its credential
 documents and its hook config against what you found.
 
-There is no setup step. A person signs in from a client, outside any box, with
-the sign-in a provider declares, or binds a secret to the harness; every box
-on the harness is delivered that credential as a sentinel in the CLI's own
-store (ADR 26-12-15-359). A login made inside a box stays in that box: nothing
-reads a harness's files out of a box (ADR 26-12-18-506). So a signed-out first
-launch has to work, and the place the CLI keeps a login has to be something a
-sentinel can stand in for.
+There is no setup step. A person gives a harness a credential in one of two
+ways. They sign in from a client, outside any box, with the sign-in a
+provider declares, or they bind a secret to the harness. Every box on the
+harness then receives that credential as a sentinel in the CLI's own store
+(ADR 26-12-15-359). Nothing reads a harness's files out of a box (ADR
+26-12-18-506), so a login made inside a box stays in that box. Two things
+follow for a new harness. A first launch with no login has to work. And a
+sentinel has to be able to stand in for the login in the place where the CLI
+keeps it.
 
 Read `harness/DESIGN.md` first, then the closest existing harness end to end,
 starting from its own `harness/<id>/DESIGN.md`.
@@ -129,11 +131,12 @@ Write these down before writing scripts; most become ADR sections.
    expired — only when the user accepts the short-lived token landing in the
    sandbox. A login nothing in a sandbox can use (one read from its claims,
    one with no key at all, like Bedrock's AWS profile, a key that is a
-   command) has no secret and no provider sign-in; say so in the harness's
+   command) gets no secret and no provider sign-in. Say so in the harness's
    `DESIGN.md`.
-4. **Policy baseline**: auto-approve and trust, in a layer a configured file
-   cannot replace — a system config, an image env var, or a launcher flag.
-   Not the user's settings file: a configured file replaces that whole.
+4. **Policy baseline**: put auto-approve and trust in a layer that a
+   configured file cannot replace. That layer is a system config, an image
+   env var, or a launcher flag. Do not put them in the user's settings file,
+   because a configured file replaces the user's settings file whole.
    Codex folder trust belongs in the sandbox's system config so later direct
    CLI starts see it too. It needs exact folder entries: trusting `/` does
    not cover child repositories. Use an inline TOML `projects` map, with
@@ -148,15 +151,21 @@ Write these down before writing scripts; most become ADR sections.
 ## 3. Build `harness/<id>/`
 
 Built-in harness builds use the repository-root context (`docker build -f
-harness/<id>/Dockerfile .`), so COPY sources include `harness/<id>/`. A harness
-with a `providers` entry needs a sign-in writer, `<id>-signin.cjs`, that its
-`launch.sh` runs through `harness/capture/signin.cjs` before the CLI starts
-(`harness/DESIGN.md`, A sign-in in the launcher). A launcher that imports a
-delivered document into a store (omp, opencode) or initializes a file from the
-sentinel context (Claude Code) also ships `harness/capture/runtime.cjs` and a
-`capture.sh` wrapper installed as `<id>-capture`, which runs its `guard` or
-`init`. Copy only the helpers the launcher runs; the feature requires Node for
-them. The platform carries none of them.
+harness/<id>/Dockerfile .`), so COPY sources include `harness/<id>/`.
+
+A harness with a `providers` entry needs a sign-in writer,
+`<id>-signin.cjs`. Its `launch.sh` runs the writer through
+`harness/capture/signin.cjs` before the CLI starts (`harness/DESIGN.md`, A
+sign-in in the launcher).
+
+Some launchers also ship `harness/capture/runtime.cjs` and a `capture.sh`
+wrapper installed as `<id>-capture`. The wrapper runs the launcher's `guard`
+or `init` command. A launcher needs them when it imports a delivered
+document into a store (omp, opencode), or when it initializes a file from
+the sentinel context (Claude Code).
+
+Copy only the helpers the launcher runs. The harness's feature requires Node
+to run them. The platform carries none of these helpers.
 
 | File | Contract |
 | --- | --- |
@@ -171,26 +180,29 @@ them. The platform carries none of them.
 | `capture.sh` | only for a launcher that runs `guard` or `init` (see below) |
 | hook config | in the CLI's own schema, at its system layer. A JavaScript hook (opencode, omp, pi) publishes an allowlist of events, and each payload is an allowlist too, never a list of field names to drop: the transcript travels under many names. Projecting by shape (scalars, a tool's input) holds only while nothing large is a scalar — pi's `before_agent_start.systemPrompt` is a string, so pi's extension names the fields it keeps per event; check every scalar of every published event's type |
 
-**Credential documents** — copy the shape of `codex-cli` (a file credential
-the control plane refreshes) or `opencode` (a store reached through the CLI's
-own export/import). `image.json`'s `harness.credentialFiles` names the files,
-and `harness.credentialSettings` their schemas, with explicit JSON
-`{"$secret":"NAME"}` objects at the secret leaves. The sandbox agent installs
-them and repairs a delivered entry the CLI emptied or deleted. Lessons that
-each cost a bug:
+**Credential documents.** Copy the shape of `codex-cli`, a file credential
+the control plane refreshes, or of `opencode`, a store reached through the
+CLI's own export and import commands. In `image.json`,
+`harness.credentialFiles` names the credential files, and
+`harness.credentialSettings` gives their schemas. The schemas mark each
+secret leaf with an explicit JSON `{"$secret":"NAME"}` object. The sandbox
+agent installs the files. It also repairs a delivered entry that the CLI
+emptied or deleted. Each of these lessons cost a bug:
 
 - The first launch is signed out. The launcher has to reach the CLI's sign-in
   with nothing delivered, and must not treat a missing credential file as an
   error.
-- A login made in the box is the person's. The agent leaves a credential file
-  holding one alone. A launcher that imports into a store runs its `guard`
-  first, which allows the import only while the store holds nothing but
-  delivered sentinels, and never overwrites a login it cannot account for.
-- Keep settings literal. Launchers own local trust and onboarding; file
+- A login made in the box belongs to the person. The sandbox agent leaves
+  alone a credential file that holds such a login. A launcher that imports
+  into a store runs its `guard` command first. The guard allows the import
+  only while the store holds nothing but delivered sentinels. The guard
+  never overwrites a login it cannot account for.
+- Keep settings literal. Launchers own local trust and onboarding. File
   templates and settings suffixes are unsupported.
-- Look at the token a sign-in produced, not the gesture that produced it.
-  Copilot's PAT sign-in takes any token Copilot accepts, gh's repo-scoped
-  `gho_` included; name the secret for what the token is.
+- Look at the token a sign-in produced, not the action that produced it.
+  Copilot's personal access token sign-in takes any token Copilot accepts,
+  including gh's repo-scoped `gho_` token. Name the secret for what the
+  token is.
 
 Moving a harness to a new major of its CLI is this whole skill again, against
 the existing folder: probe, an ADR superseding the old one, and every
@@ -238,14 +250,16 @@ In `harness/<id>/`, mirroring the siblings:
   none.
 - **Manifest**: secrets, delivery, policy env, no command override, the
   Dockerfile installs each script where the contract says.
-- **The guard and init, behaviorally**, in `harness/capture/runtime.test.cjs`:
-  stub the CLI with the storage shape you measured and cover a first launch
-  with no store, a store holding only delivered sentinels, an earlier
-  sentinel from the history, a login made in the box, and a provider the
-  harness does not declare. Check each test fails when the behavior it names
-  is broken — break it and run the test; most first drafts pass something.
-- **The credential document** against `harnesscred.Declaration.Validate` and
-  `ResolveCredential`, with every leaf the schema registers.
+- **The guard and init commands, behaviorally**, in
+  `harness/capture/runtime.test.cjs`. Stub the CLI with the storage shape you
+  measured. Cover these cases: a first launch with no store, a store holding
+  only delivered sentinels, an earlier sentinel from the sentinel history, a
+  login made in the box, and a provider the harness does not declare. Check
+  that each test fails when the behavior it names is broken. Break the
+  behavior and run the test, because most first drafts pass something.
+- **The credential document.** Test it against
+  `harnesscred.Declaration.Validate` and `ResolveCredential`, with every leaf
+  the schema registers.
 - **Synthetic events in their real shapes.** A driver that fires a hook event
   with `{}` cannot see a payload that leaks the transcript; take the shapes
   from a recorded session or the CLI's own types. A stub store mimics the
@@ -270,13 +284,13 @@ passed, is the template:
 2. **run, from a shell started after it is granted**, so the credential's
    variable holds its sentinel: write the credential into the CLI's store in
    that box on stdin (`discobox exec <box> -- sh -c 'umask 077; cat > …'`,
-   below), never typed into the TUI, and ask it a question with a checkable
+   below), never typed into the TUI. Ask the CLI a question with a checkable
    answer. The login stays in that box.
-   For delivery, sign in from the client (`discobox admin harness login <id>
-   [provider]`) or bind the credential as the harness's secret. Then
+   To test delivery, sign in from the client (`discobox admin harness login
+   <id> [provider]`) or bind the credential as the harness's secret. Then run
    `discobox new --no-source -d -H <id> -p <one-line question with a
-   checkable answer>`, a second box that receives the credential as a
-   sentinel, and wait on its screen for the answer.
+   checkable answer>`. That command makes a second box, which receives the
+   credential as a sentinel. Wait on the second box's screen for the answer.
 3. Check the audit: `discobox admin audit hooks <box>` shows the
    image's hooks under its provider, and `--event Stop` (a canonical name)
    finds them.
@@ -309,8 +323,9 @@ What this needs, learned the hard way:
   exec <box> -- sh -c 'umask 077; cat > <the CLI's credential file>'` from a
   shell started after it was granted.
 - **A model chosen in a session may not persist.** pi's `/model NAME` sets
-  the session's model; only its picker saves a default. Set the default in a
-  configured file (`discobox admin harness edit`), not in a box.
+  the session's model, and only its picker saves a default. Set the default
+  model in a configured file with `discobox admin harness edit`, not inside a
+  box.
 - **`terminal input` prints a resume point; pass it to `terminal wait
   --after`.** A one-line answer's `Stop` lands before a wait started after
   it, which then times out.
@@ -344,12 +359,13 @@ harness among the precedents if it is now the clearest example of something.
 
 ## Launcher credential helpers
 
-- A launcher's `guard` and `init` read provider metadata from the bundle's
-  installed `image.json` (`harness.providers`); do not maintain a second
-  client table.
-- Database launcher imports take `~/.config/discobox/harness-capture.lock`
-  and run `guard` first. The sandbox agent takes the same lock around install
-  and restore.
+- A launcher's `guard` and `init` commands read provider metadata from the
+  bundle's installed `image.json` (`harness.providers`). Do not maintain a
+  second client table.
+- A launcher that imports into a database takes
+  `~/.config/discobox/harness-capture.lock` and runs `guard` first. The
+  sandbox agent takes the same lock while it installs and restores
+  credential files.
 - Process-based deferral must be scoped to the sandbox's HOME as well as the
   CLI invocation: concurrently running harness test fixtures otherwise look
   like a live writer in the target database. Verify real CLI argv at runtime.

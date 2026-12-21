@@ -26,11 +26,12 @@ default. The shell case exercises personal files and has no account or
 portable settings. Native stores are populated with the vendor import
 commands.
 
-The assertions cover bundle refresh, restart, account handoff, save and
-reset on the older release. After the upgrade, each config keeps the files the
-older release saved, now as file overrides, and its bindings. The child leaves
-a settings edit pending on the older release's agent, and the upgrade never
-saves it. The Codex parent retains an earlier sentinel in its home across a
-controlled remint and refresh. A plain reset after the upgrade keeps the saved
-files and bindings, and `reset --include-overrides` removes the files. The
-runtime suite covers retry after an interrupted OpenCode native handoff.
+On the older release, the assertions cover bundle refresh, restart, account
+handoff, save, and reset. After the upgrade, each config keeps its bindings
+and the files the older release saved. Those saved files are now the
+config's file overrides. The child leaves a settings edit pending on the
+older release's agent, and the upgraded server never saves that edit. The
+Codex parent retains an earlier sentinel in its home across a controlled
+remint and refresh. After the upgrade, a plain reset keeps the saved files
+and the bindings, and `reset --include-overrides` removes the saved files.
+The runtime suite covers retry after an interrupted OpenCode native handoff.

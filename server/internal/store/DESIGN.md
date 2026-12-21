@@ -116,11 +116,12 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   requesters of adoptions naming the archived child); a new refusal, one
   moving to another sandbox and a cleared one note every sandbox it shows on
   (`noteRejectionsTx`: each sandbox on a harness config that owns the
-  secret, else the one that last hit it). A config owns a secret its use
-  binding holds at a variable the config declares, and the secret of a
-  sign-in it names (ADR 26-12-18-506 §4). A refusal seen again where it was
-  notes nothing. A change to which configs own a secret, by a binding or a
-  sign-in, is not followed: it notes no sandbox. Owners and refusal are derived once, here
+  secret, else the one that last hit it). A config owns a secret that its
+  use binding holds at a variable the config declares. A config also owns
+  the secret of a sign-in that names it (ADR 26-12-18-506 §4). A refusal seen
+  again where it was notes nothing. When a binding or a sign-in changes which
+  configs own a secret, the store does not follow the change and notes no
+  sandbox. Owners and refusal are derived once, here
   (`SecretHarnessOwners`, `rejectionShownOn`), and only on a sandbox whose
   desired state is present. A refusal aged out is cleared, and noted, by the
   secrets resource's expiry sweep (`ClearSecretRejectionsSeenBefore`).
@@ -493,10 +494,12 @@ use the same health derivation; see [pools](../resources/pools/DESIGN.md).
 `UpdateHarnessConfig` compares the caller's `Revision`, advances it on success,
 and returns `ErrGenerationConflict` on a stale snapshot; it never inserts a row
 as a fallback. It never writes `configured_files` or `configured_secret_ids`,
-the columns save-back wrote. Only `UpdateHarnessConfigSavedData` writes them,
-under the same revision check, for the move of what save-back saved and a
-project copy of a config the move has not taken yet (ADR 26-12-18-506 §3).
-`ListEveryHarnessConfig` reads every project's configs for the move.
+the columns that save-back wrote. Only `UpdateHarnessConfigSavedData` writes
+those columns, under the same revision check. It has two callers. One is the
+server job that moves what save-back saved into each config's file overrides
+and bound secrets. The other is a project copy of a config that the job has
+not reached yet (ADR 26-12-18-506 §3). `ListEveryHarnessConfig` reads every
+project's configs for that job.
 
 ## Parent changes
 

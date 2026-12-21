@@ -581,9 +581,9 @@ flowchart LR
   `assetcache.Cache.AgentReads`; an unlabeled agent, or none placed, gets
   `discobox.dev/sandbox/v1`), recorded beside the tree in
   `sandbox-config.json` with an agent layer known to read it and the newest
-  that layer reads, and whether this pool wrote it (`noSaveBack`, ADR
-  26-12-18-506 §6), so the bundle's config is fetched only for a layer new to
-  the sandbox; where that fetch fails for a box from before the record, the
+  that layer reads, so the bundle's config is fetched only for a layer new to
+  the sandbox. The same record says whether a pool that writes no `saveBack`
+  wrote the file (`noSaveBack`, ADR 26-12-18-506 §6). Where that fetch fails for a box from before the record, the
   layer last placed in it booted on the legacy value, which is written again
   (ADR 26-11-24-519). A version no agent reads is
   refused before the container it replaces is removed. No private key, no secret, no idle timeout. It is
@@ -1337,11 +1337,11 @@ started the moment the state watch reports a sandbox running (and stopped when
 it leaves running), and the tick starts and prunes them as a backstop — except
 for a sandbox whose state changed after the tick listed, which its list is
 older than. The
-first call names no version and is answered at once; each after names the
-last one seen and is held by the agent until its ports or a feature's
-provisioning state change, or an out-of-memory kill is recorded in it, or its 25s
-hold is up; the version is opaque and
-the pool never learns which moved it. A changed version — the first answer
+first call names no version, and the agent answers it at once. Each later call
+names the last version seen. The agent holds that call until the sandbox's
+ports change, a feature's provisioning state changes, an out-of-memory kill is
+recorded in the sandbox, or 25s pass. The version is opaque, and the pool never
+learns which change moved it. A changed version — the first answer
 included, since a port may have been bound before the waiter connected — wakes the loop, which polls and
 pushes that sandbox's status then, on the same loop as the tick so reports
 stay ordered; queued wakes are drained into one batch. Wakes for one sandbox
@@ -2603,13 +2603,14 @@ flowchart LR
   start. Either way, a create whose agent does not read the `apiVersion`
   the container's `sandbox.json` was written with (`agentReadsWritten`)
   rebuilds the container, running or stopped, so the new file is one it
-  reads (ADR 26-11-24-519 §3). So does a create whose harness declares
-  credential files over a file an older pool wrote
-  (`declaresCredentialsUnread`): that file declares them only in `saveBack`,
-  which this release's agent does not read, so it would install the
-  harness's credential documents as literal files. The record says which
-  pool wrote the file (`noSaveBack`, set by each runtime that writes one),
-  since the sandbox can write the file itself
+  reads (ADR 26-11-24-519 §3). A create also rebuilds the container when its
+  harness declares credential files and an older pool wrote the container's
+  `sandbox.json` (`declaresCredentialsUnread`). An older pool's file declares
+  the credential files only in `saveBack`, which this release's agent does not
+  read. Left alone, the agent would install the harness's credential documents
+  as literal files. The pool tells which pool wrote the file from its own
+  record (`noSaveBack`, set by each runtime that writes one), not from the
+  file, because the sandbox can write the file itself
   ([ADR 26-12-18-506](../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §6).
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the

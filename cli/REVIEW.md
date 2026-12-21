@@ -118,23 +118,24 @@
 - **Bound the work done on text from a box.** A diff, parse or layout run over
   content a sandbox supplied has a cost bound, not only escaped output: a
   line-by-line diff's memory grows with lines times edits, and a 2 MiB
-  settings file from a box was enough to exhaust the client.
+  settings file from a box once used up the client's memory.
   Bound the output, not only the input: re-indenting JSON grows by depth
   times values, and a 118 KB document indented to a gigabyte — the same
   mistake, made twice in one function.
 - **Nothing teaches configuring a harness.** A harness runs with no setup
-  (ADR 26-11-02-152). Help, a hint or a band that sends somebody to a setup
-  out here is the model that was removed. Signing in from here
-  (`admin harness login`, the console's `l`) is a login, not a setup (ADR
-  26-12-15-359 §2).
+  (ADR 26-11-02-152). Help, a hint or a console band must not send somebody
+  to a setup step outside a box, because that setup step was removed.
+  Signing in from here (`admin harness login`, the console's `l`) is a login,
+  not a setup (ADR 26-12-15-359 §2).
 - **Nothing offers to save what a box changed.** A login made in a box stays
-  in that box (ADR 26-12-18-506). Help or console text that says a box's
-  settings or login can be saved, shared or reviewed for other boxes
-  describes a feature that is gone; sharing one is a sign-in from here or a
-  bound secret. Saying that a login typed in a box is readable there is
-  fine.
+  in that box (ADR 26-12-18-506). Help or console text must not say that a
+  box's settings or login can be saved, shared or reviewed for other boxes,
+  because that feature is gone. To share a login with other boxes, a person
+  signs in from here or binds a secret. Text may say that a login typed in a
+  box is readable inside that box.
   `admin harness reset --include-overrides` is the one way back to a config
-  with nothing but its bundle's files; a plain reset keeps a person's own.
+  with nothing but its bundle's files. A plain reset keeps the person's own
+  files.
 - **A sign-in flow sends nothing before the person confirms.** Every request
   of `internal/signin` goes through its own client (`NewHTTPClient`: no
   redirect, no environment proxy, no address that is not public), and after
@@ -207,8 +208,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   as it stands, which is what keeps a deleted discobox's audit readable.
   `resolveSandboxID` is the rule of `admin box rm`, `unarchive` and `purge`
   alone. `selectSandbox` once resolved IDs only, so `attach mybox` sent a
-  name to the server as an ID; the other raw `admin box` forms refused a name
-  as no such short ID until they called `selectSandbox` too.
+  name to the server as an ID. The other raw `admin box` forms rejected a
+  name with a "no such short ID" error until they called `selectSandbox` too.
 - **A blank DISCOBOX is refused by `selectSandbox` itself.** A given
   argument always goes to `selectSandbox`, which refuses `""` and whitespace
   ("DISCOBOX is blank"); no argument at all goes to `pickSandbox`, reached

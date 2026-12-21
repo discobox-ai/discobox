@@ -47,20 +47,22 @@ so the entry is `token`-typed and declares no renewal.
   under `//` comment lines): `authTokens["<host>:<login>"].token`, for the
   account `lastLoggedInUser` names. A sandbox has no keychain, and Copilot
   stores the token in plaintext only under `storeTokenPlaintext`. The harness
-  declares `config.json` a credential file with no secret leaves, so a login
-  made with `/login` in a box stays in that box and is never repaired over.
-  The sandbox agent writes a delivered `config.json`, such as a file override,
-  only where the home has none (`boxOwns`, ADR 26-12-18-506 §8): nothing in
-  it tells the delivered file from one Copilot rewrote. A change to that
-  override reaches a new box, not one that already has the file.
+  declares `config.json` a credential file with no secret leaves. A login
+  made with `/login` in a box therefore stays in that box, and the agent's
+  restore loop never writes over it. The sandbox agent writes a delivered
+  `config.json`, such as one from a file override, only when the home has no
+  `config.json` yet (`boxOwns`, ADR 26-12-18-506 §8). The agent cannot tell
+  the delivered file from one that Copilot rewrote, because nothing in the
+  file marks which is which. A change to that file override reaches a new
+  box, but not a box that already has the file.
 - **One `token` secret, `COPILOT_GITHUB_TOKEN`, delivered in the
   environment.** Copilot documents that variable for headless use and it
   outranks a stored login; `gh` and git never read it, and Copilot strips it
   from the environment of the commands its agent runs. Neither sign-in yields
   anything to refresh.
 - **Only github.com.** The `github` provider signs in to github.com. An
-  Enterprise Cloud account also needs `COPILOT_GH_HOST` in every sandbox,
-  which the harness does not set.
+  Enterprise Cloud account also needs `COPILOT_GH_HOST` set in every
+  sandbox, and the harness does not set it.
 - **The token is held to Copilot's own traffic.** `COPILOT_GITHUB_TOKEN`
   declares routes (ADR 26-10-02-924), which a sign-in writes onto the secret:
   Copilot's own endpoints under `githubcopilot.com` (its model, embedding,

@@ -57,10 +57,11 @@ flag the `default` alias resolves.
   configuration rows, including enrolled SSH keys, in one transaction. The
   store checks the default flag and remaining project references in that
   transaction. The service reports a blocker as a 409 conflict.
-- `Project.HarnessChangesExplained` is deprecated. Every project answers it
-  true and nothing stores it, so an older console never explains harness
-  changes, which no longer exist. `UpdateProject` accepts it and ignores it
-  (ADR 26-12-18-506 §7).
+- `Project.HarnessChangesExplained` is deprecated. The server returns it as
+  true for every project and no longer stores it. An older console therefore
+  never shows its explanation of saving harness changes, a feature that no
+  longer exists. `UpdateProject` accepts the field and ignores it (ADR
+  26-12-18-506 §7).
 - The default project itself is created by `internal/service`'s
   `InitializeDefaults`, which is startup policy: it also owns the one-time
   provider/pool installation gated on `server_state`.
@@ -114,16 +115,19 @@ for what is copied and why.
   (ADR 26-11-22-507 §1).
 - Harness config copies, their secrets, and the bindings on them and on the
   project are written through the store, each recorded as the system's copy. A seeded built-in takes only the
-  source's file and environment overrides and egress level, never its bundle; a user-created config is copied
-  whole. A source the move has not reached yet is copied as the move would
-  leave it (`TakeSavedData`): its saved files join the overrides, and the
-  secrets a box saved come across with its bindings (ADR 26-12-18-506 §3).
-  The saved files of a source not yet split are copied as they are, for the
-  move to take from the copy. Each secret is opened and re-sealed under a new ID, once per copy.
+  source's file overrides, environment overrides, and egress level, never its bundle; a user-created config is copied
+  whole. A server job moves what save-back saved into each config's file
+  overrides and bound secrets. If that job has not yet reached the source
+  config, the copy is made as the job would leave it (`TakeSavedData`). The
+  source's saved files join the copy's file overrides, and the secrets that
+  save-back saved are copied with their bindings (ADR 26-12-18-506 §3). A
+  source config that is not yet split has no file override set of its own
+  (`FileOverrides` is nil). Its saved files are copied unchanged, and the job
+  moves them out of the copy later. Each secret is opened and re-sealed under a new ID, once per copy.
   A sign-in from a client is not copied, and neither is any binding of it.
   Two copies of one rotating refresh token would each invalidate the other on
-  renewal. A copied file keeps its entries for the sign-in's variable, which
-  no box installs while nothing binds it. Reads come straight from the store.
+  renewal. A copied file keeps its entries for the sign-in's variable. No box
+  installs those entries while nothing binds the variable. Reads come straight from the store.
 
 Ordering is load-bearing: providers and harnesses are database-only and roll
 the project back on failure, so pools — which schedule real hosts — run last. A

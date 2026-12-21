@@ -63,10 +63,11 @@ upgrade creates the table (`reconcile.Migrate`) so such a mark always finds it. 
 mark, which the engine claims from the table once it starts; anything running
 beside an engine marks through the engine, so it is woken.
 
-`reconcile.ForgetTypeTx` deletes every mark of a type no server of the cluster
-registers any longer, so its rows are not listed as pending forever. Its
-caller decides when no server still claims the type: the harness configs'
-move does it once no server below `ServerLevelNoSaveBack` is live.
+`reconcile.ForgetTypeTx` deletes every mark of a type that no server in the
+cluster registers any longer. Without it, those rows would be listed as
+pending forever. The caller decides when no server still claims the type. For
+example, the harness configs job that moves what save-back saved calls
+`ForgetTypeTx` once no live server is below `ServerLevelNoSaveBack`.
 
 - The `Tx` forms take the caller's transaction so a write and the dirty mark
   it earns commit atomically (transactional outbox): an intent write, or an

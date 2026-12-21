@@ -16,9 +16,9 @@ what is particular to Codex.
 
 The codex feature lays `/etc/codex/config.toml` (`system-config.toml`), Codex's
 system layer, and keeps there what Discobox decides for every box rather than
-in the user's `.codex/config.toml`. That file is the user's, and a
-configured file replaces it whole, so a baseline living there would be lost
-to the first configured file.
+in the user's `.codex/config.toml`. That file belongs to the user. A
+configured file replaces it whole, so a baseline kept there would be lost as
+soon as a harness config configured that file.
 
 - **The policy baseline** is `approval_policy = "never"` and
   `sandbox_mode = "danger-full-access"` — the sandbox is the isolation
@@ -82,8 +82,7 @@ the `accountId` and `subscriptionType` claims read from the id_token's
   delivered as `{"OPENAI_API_KEY": <sentinel>}`.
 - A **ChatGPT** credential fills `tokens.{id_token, access_token,
   refresh_token, account_id}`. It is an `oauth` secret (`CODEX_OAUTH_TOKEN`)
-  with OpenAI's
-  fixed token endpoint and client id and the access token's own `exp`, so the
+  with OpenAI's fixed token endpoint and client id and the access token's own `exp`, so the
   control plane refreshes it as it expires. Two details of the delivered file
   follow from the credential living in the control plane:
   - `last_refresh` is far future. Codex rotates a token whose `last_refresh` is
@@ -100,8 +99,8 @@ the `accountId` and `subscriptionType` claims read from the id_token's
     claude-code records scopes as.
 - There is no baseline auth.json: an empty one reads as signed in.
 - A login made with `codex login` inside a box stays in that box. Nothing
-  reads `auth.json` out, and the agent's install and restore loop leave a
-  file holding it alone.
+  reads `auth.json` out of the box. The agent's install and its restore loop
+  leave an `auth.json` that holds such a login alone.
 - **Workspace trust.** Before every start the launcher records its actual cwd
   in `/etc/codex/config.toml`, under a system-layer lock. The system file
   combines the image's defaults with an inline TOML `projects` map, retaining
@@ -116,8 +115,8 @@ the `accountId` and `subscriptionType` claims read from the id_token's
   `test/codex-trust/version`; a vendor upgrade updates that contract test.
 - Existing stored trust suffixes and credential references are converted in
   place by the server migration. Old sandbox bootstraps use the same bounded
-  conversion on read. Nothing evaluates a template or
-  discards user preferences: on read, an unknown executable template fails
+  conversion on read. Nothing evaluates a template or discards user
+  preferences: on read, an unknown executable template fails
   explicitly; in the server migration, it is kept as literal text and logged
   (ADR 26-12-08-708).
 

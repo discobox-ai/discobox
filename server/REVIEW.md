@@ -25,14 +25,15 @@
   CLI explains only a newer server's. Keep the property, `deprecated` and
   free-form, until no supported server sends it. Save-back's `signIn` was
   first removed outright, which broke `harness ls` against v0.21.0-rc servers.
-- Adding a field to a response schema under `additionalProperties: false`
-  breaks every client generated before it on every route returning the
-  schema: ogen refuses the unexpected field, and the client only says the
-  server is newer. Send the field only when it says something the older
-  fields cannot, as `SecretRejection.harnessConfigIds` is sent only for a
-  secret several configs own. Why: a first draft sent it on every refusal a
-  harness owned, which emptied an older console's rejection listing (the
-  save-back removal's review).
+- A new field in a response schema with `additionalProperties: false` breaks
+  every client generated before the field existed. The break hits every route
+  that returns the schema. The ogen client rejects the unexpected field and
+  reports only that the server is newer. Send a new field only when it carries
+  information the older fields do not. For example, the server sends
+  `SecretRejection.harnessConfigIds` only for a secret that several configs
+  own. Why: in the review of the save-back removal, a first draft sent the
+  field on every rejection of a harness-owned secret, and an older console
+  then showed an empty rejection list.
 - A test that drives a streaming handler without a server (a recorder over
   `io.Pipe`, as under `testing/synctest`) gives back what the server did: the
   recorder hands bytes to the reader on `Flush`, and when the handler returns

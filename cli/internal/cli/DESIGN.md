@@ -2,11 +2,13 @@
 ## Harness config edits
 
 Harness update requests carry the revision read before editing. The editor keeps
-that revision while open and does not reload it at save time; a concurrent
-configuration edit returns a conflict instead of replacing a newer file set.
-Every file edit is written to `fileOverrides`, the person's set: the bundle's
-`files` are re-read whenever the bundle moves (ADR 26-12-18-506 §3). The
-ordinary update command reads config and egress together once.
+that revision while open and does not reload it at save time. If another
+edit changed the config in the meantime, the server returns a conflict
+instead of replacing the newer files. Every file edit is written to
+`fileOverrides`, the person's own set of files. The config's `files`, the
+bundle's set, are read again from the bundle whenever the bundle changes
+(ADR 26-12-18-506 §3). The ordinary update command reads config and
+egress together once.
 
 ## WebSocket audit recordings
 

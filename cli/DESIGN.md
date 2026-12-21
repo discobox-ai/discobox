@@ -719,10 +719,11 @@ is an error rather than a lost convenience.
     above, and a dropped one is resumed from its cursor after the server's
     `retry:`, doubling while it fails to catch up. A deleted box is marked as
     well as dropped, so a read in flight that puts it back is read again. The
-    logins' plan windows follow the same rule (`attachLoginPlans`): a whole listing lists the secrets once, a beat
-    reads only the logins of the boxes it read, and every other login keeps
-    its last windows; usage is not on the stream, so a login spent only out
-    of focus lags until the next whole listing. The credential inbox and
+    logins' plan windows are read by the same rule (`attachLoginPlans`). A
+    whole listing lists the secrets once. A beat reads only the logins of the
+    boxes it read, and every other login keeps its last windows. Usage is not
+    on the event stream, so a login used only while its box is out of focus
+    shows old windows until the next whole listing. The credential inbox and
     the refused credentials are still one project-wide read a beat.
   - **A whole listing is a summary listing**
     ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
@@ -1915,9 +1916,10 @@ first each discobox's state now, then each change (`events.go`).
   only when present (ADR 26-12-02-358 §5): `approvals=N`, with the kinds in
   parentheses when any is not a credential request (`formatApprovals`),
   and `rejected=N`. The text line gives counts, never a request ID or
-  secret; `-o json` carries the IDs, so a script can tell a new one from one
-  it has seen. An older server's `harnessChanges` is not decoded. In a box
-  with the discobox API it reads the box's whole project, as `ls` does. `-o json` is one line of
+  secret. `-o json` carries the IDs, so a script can tell a new request from
+  one it has seen. An older server may still send a `harnessChanges` field,
+  and the CLI does not decode it. In a box with the discobox API, `discobox
+  events` reads the box's whole project, as `ls` does. `-o json` is one line of
   JSON per event (`writeTerminalSafeJSONLine`): its `id`, `event` and `data`.
 - The console reads the same stream through the same `readSandboxEvents`, to
   know which box to read again rather than to draw an event (`sandboxFollow`;
@@ -4113,25 +4115,31 @@ is a server only half the CLI can reach.
 
 ## Harnesses
 
-There is no configure step (ADR 26-11-02-152): every registered harness runs.
-Nothing reads a harness's files out of a box (ADR 26-12-18-506): a login made
-inside a discobox stays in that discobox. A login reaches every discobox on a
-harness config by a sign-in from here (see below) or a bound secret, and a file
-by an override (`harnesses update --file`, `harnesses edit`).
+There is no configure step (ADR 26-11-02-152). Every registered harness runs.
+Nothing reads a harness's files out of a box (ADR 26-12-18-506), so a login
+made inside a discobox stays in that discobox. A login reaches every discobox
+on a harness config in one of two ways: a sign-in from here (see below), or a
+bound secret. A file reaches every discobox on the config as an override,
+which `harnesses update --file` and `harnesses edit` write.
 
-A config's files are two sets, listed each path once (`harnessEffectiveFiles`):
-the person's `fileOverrides` over the bundle's `files`. `harnesses get` and the
-console's card say which set a file comes from and which it hides.
-`harnesses edit` writes every edit to `fileOverrides`, a bundle file's edit
-included. The deprecated `configuredFiles` and `saveBack` an older server may
-still send are decoded and never read: the upgrade moves the saved files into
-the overrides.
+A config has two sets of files. The bundle's set is `files`, and the person's
+own set is `fileOverrides`. When both sets have a file at the same path, the
+person's file wins. `harnessEffectiveFiles` lists each path once, with the
+winning file. `harnesses get` and the console's card say which set each file
+comes from, and which bundle file an override hides. `harnesses edit` writes
+every edit to `fileOverrides`, including an edit to a bundle file.
+
+An older server may still send the deprecated `configuredFiles` and `saveBack`
+fields. The CLI decodes them and never reads them. When the server is
+upgraded, it moves the files that save-back saved into the config's
+overrides.
 
 `admin harness reset` (`internal/cli/harness.go`) signs out of every provider
-signed in to from a client. Secrets bound by hand stay bound. A person's own
-files and environment are kept unless `--include-overrides` is given, which
-leaves only the bundle's (ADR 26-11-04-711 §1). The project default is left
-alone: a reset harness still runs.
+that a client signed in to. Secrets that a person bound by hand stay bound.
+A plain reset keeps the person's own files and environment. With
+`--include-overrides`, the reset removes them too, which leaves only the
+bundle's files (ADR 26-11-04-711 §1). A reset does not change the project
+default, and a reset harness still runs.
 
 `admin harness login HARNESS [PROVIDER]` (`internal/cli/harness_signin.go`)
 signs in to a provider the config's bundle declares, without a box (ADR
@@ -4139,7 +4147,7 @@ signs in to a provider the config's bundle declares, without a box (ADR
 for an API key with `--key` or `--key-stdin`, and sends the result to the config's sign-in
 route; the server stores it and binds it at the provider's variable, where
 it wins over every other binding. `admin harness logout HARNESS PROVIDER`
-removes it and its binding. A provider with `manualRoutes` has no fixed destination and is
+removes the stored login and its binding. A provider with `manualRoutes` has no fixed destination and is
 refused: it is bound a secret with routes of the person's own.
 `admin harness update --env` sets the person's own environment on the
 config, by the same rules as the console's environment editor.

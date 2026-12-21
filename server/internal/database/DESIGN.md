@@ -357,14 +357,17 @@ sentinel for delivery once, through `reconcile.MarkTx`, and records that in
 `server_state` in the same transaction, so a start that fails first marks
 them again and none after does.
 
-`secrets.saved_env_name` held the variable a saved harness login was saved
-for. Nothing reads or writes its values (ADR 26-12-18-506 §7).
-`liftSavedSecretGrantLimitsBeforeSavedEnvName` still runs on the one upgrade
-from a release before the column. In one transaction it lifts the old one-hour
-default off the secrets harness configs saved
-(`liftConfiguredSecretGrantLimits`) and adds the column, as that release did.
-The column is what makes the lift run once. Run on every start, the lift
-would erase a one-hour limit a person set.
+The `secrets.saved_env_name` column held the environment variable that a
+saved harness login was saved for. The server no longer reads or writes its
+values. ADR 26-12-18-506 §7 stops the reads and writes in this release and
+drops the column a release later.
+`liftSavedSecretGrantLimitsBeforeSavedEnvName` still runs on an upgrade from
+a release that predates the column. It runs one transaction. The transaction
+removes the old default one-hour grant limit from the secrets that harness
+configs saved (`liftConfiguredSecretGrantLimits`), and adds the column, as that
+older release did. The column's presence is what keeps the lift to a single
+run. If the lift ran on every start, it would erase a one-hour limit that a
+person set.
 
 A VM kind was spelled `discovm/<driver>` until ADR 26-10-15-629 respelled it
 `vm/<driver>`, and only the new spelling is read, so a stored old one would
@@ -483,11 +486,12 @@ changed, including when their env name matches the newly selected harness.
 
 Harness file upgrades convert only known shipped trust suffixes and exact legacy
 credential references, without executing templates (`migrateHarnessFileBindings`).
-The migration updates a config's `files`, `configured_files` and `save_back`
-columns in one transaction, preserving modification times and credential
-bindings. `configured_files` holds what save-back saved, and `save_back` its
-stored declaration. The server moves both into the config's own columns
-(ADR 26-12-18-506 §3). A file holding a template it cannot convert keeps its text verbatim
+The migration updates a config's `files`, `configured_files`, and `save_back`
+columns in one transaction, and keeps modification times and credential
+bindings. The `configured_files` column holds the files that save-back saved.
+The `save_back` column holds save-back's stored credential declaration. A
+server job moves both into the config's own columns, as ADR 26-12-18-506 §3
+decides. A file holding a template it cannot convert keeps its text verbatim
 as literal settings, which is how the model already reads it, and is logged once
 with where to rewrite it (`admin harness edit` for a saved file, its bundle and
 `admin harness refresh` for a bundle's); the migration and the server go

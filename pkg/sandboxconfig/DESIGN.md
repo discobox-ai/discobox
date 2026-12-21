@@ -262,9 +262,10 @@ said. `DisplacedVariables` is what the box keeps out of a
 process's environment: only what a sign-in displaces, since a CLI such as
 Copilot reads the sign-in from its own variable. `Withheld` says whether the
 box keeps a variable's entries out of an installed credential document and
-out of what its restore loop repairs: a sign-in's variable, one it displaces,
-or a numbered form of either
-(`harnesscred.NumberedAccount`, the server's rule in `HarnessConfig.SignInCovers`). Only the
+out of what the box's restore loop repairs. The box withholds a sign-in's
+variable, a variable the sign-in displaces, and a numbered form of either.
+`harnesscred.NumberedAccount` decides what counts as a numbered form, and the
+server's `HarnessConfig.SignInCovers` uses the same function. Only the
 harness's secret declarations ride the image layer (`ImageLayer.Secrets`), and
 the sandbox reads them for `Delivery` alone: a file-delivered secret must not
 also be exported as an env var.
@@ -339,11 +340,11 @@ sandbox, delivered as one revisioned document to the sandbox agent's
 
 ## Credential document ownership
 
-The image owns the harness's credential declaration
-(`ImageLayer.Declaration`, its `credentialFiles` and `credentialSettings`).
-No other layer may set it. Effective configuration carries it as an explicit
-harness field (`Harness.Declaration`), independently of diagnostic
-provenance.
+The image layer owns the harness's credential declaration,
+`ImageLayer.Declaration`, which holds the bundle's `credentialFiles` and
+`credentialSettings`. No other layer may set the declaration. The effective
+configuration carries it in an explicit harness field, `Harness.Declaration`.
+`Harness.Declaration` does not depend on the diagnostic provenance.
 
 ## Pool DNS ownership
 
