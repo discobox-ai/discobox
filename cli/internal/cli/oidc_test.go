@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -95,6 +97,68 @@ func TestDynamicProviderTokenFlags(t *testing.T) {
 			}
 			if !tc.wantConflict && (app.tokenFile != tc.wantFile || len(args) != 1 || args[0] != "provider") {
 				t.Fatalf("token file = %q, args = %v", app.tokenFile, args)
+			}
+		})
+	}
+}
+
+// A label stored before the server refused control characters is escaped where
+// a listing prints it, as a table and as JSON.
+func TestStoredOIDCLabelsArePrintedEscaped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/oidc-rules") {
+			_, _ = w.Write([]byte(`{"items":[{"id":"oidcr_1","issuerId":"oidci_1","projectId":"proj_1","claims":{"sub":"x"},"label":"Bad\u001b[31m\u202eName"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"id":"oidci_1","url":"https://issuer.example","audience":"aud\u001b[31m","algorithms":["RS256"],"label":"Bad\u001b[31m\u202eName"}]}`))
+	}))
+	defer server.Close()
+	for _, resource := range []string{"issuer", "rule"} {
+		for _, format := range []string{"table", "json"} {
+			t.Run(resource+" "+format, func(t *testing.T) {
+				cmd := NewRootCommand()
+				var out bytes.Buffer
+				cmd.SetOut(&out)
+				cmd.SetArgs([]string{"--server", server.URL, "-o", format, "admin", "oidc", resource, "ls"})
+				if err := cmd.Execute(); err != nil {
+					t.Fatal(err)
+				}
+				if got := out.String(); strings.ContainsAny(got, "\x1b\u202e") || !strings.Contains(got, "Name") {
+					t.Fatalf("listing = %q, want the label with its control characters escaped", got)
+				}
+			})
+		}
+	}
+}
+
+// A write prints the stored record as JSON, and its URL may be another
+// person's words.
+func TestOIDCWritesPrintTheRecordEscaped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/oidc-rules") {
+			_, _ = w.Write([]byte(`{"id":"oidcr_1","issuerId":"oidci_1","projectId":"proj_1","claims":{"sub":"x"},"label":"\u202eName"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"oidci_1","url":"https://issuer.example/\u202eName","audience":"aud","algorithms":["RS256"]}`))
+	}))
+	defer server.Close()
+	for name, args := range map[string][]string{
+		"issuer add":    {"issuer", "add", "https://issuer.example", "--audience", "aud"},
+		"issuer update": {"issuer", "update", "oidci_1", "--audience", "aud"},
+		"rule add":      {"rule", "add", "oidci_1", "proj_1", "--claim", "sub=x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := NewRootCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs(append([]string{"--server", server.URL, "-o", "json", "admin", "oidc"}, args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if got := out.String(); strings.ContainsRune(got, '\u202e') || !strings.Contains(got, "Name") {
+				t.Fatalf("record = %q, want its control characters escaped", got)
 			}
 		})
 	}
