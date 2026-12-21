@@ -80,6 +80,11 @@ func openGrantEra(t *testing.T) *database.DB {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("initial migrate: %v", err)
 	}
+	// Written after the first start's scan, as a database from before the
+	// upgrade holds them.
+	if err := db.ForgetRouteScans(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reconcile.New(db.Write, reconcile.Options{}); err != nil {
 		t.Fatalf("reconcile table: %v", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -269,9 +270,9 @@ func upgradeNestedRoutes(what string, raw json.RawMessage, path ...string) (json
 	return encoded, true, err
 }
 
-// routeTable is one table holding routes, in one or more of its columns: the
-// table is read once a start, each row's columns converted together, in one
-// transaction. holders are the discoboxes whose pools hold a row's routes,
+// routeTable is one table holding routes, in one or more of its columns. A
+// scan reads the table once for its unstamped columns (routeColumnStamp), and
+// converts each row's columns together, in one transaction. holders are the discoboxes whose pools hold a row's routes,
 // whose sentinel delivery is marked when they change.
 type routeTable struct {
 	table   string
@@ -355,11 +356,14 @@ const routeScanBatch = 500
 // and kept refusing at least what it did when blocked (upgradeLegacyRoutes).
 // A list holding an active block or a retired judge reference becomes a
 // refusal (ADR 26-12-08-015). It runs after the grant retirement, which reads
-// the legacy shape, on every start, so a column listed in routeTables later
-// is reached on a database already upgraded; each table is read once, only
-// its rows holding a retired member (upgradeRouteTable), and a row whose
-// routes are all in the new shape is left alone, so after the first run it
-// writes nothing. Each row converts in its own transaction, with the
+// the legacy shape. Each column is scanned until it is stamped with what it
+// was scanned for (routeColumnStamp), so a column listed in routeTables later,
+// or one given a new place or a new retired member, is reached on a database
+// already upgraded, and a start on an upgraded database reads nothing: the
+// binding history only grows (#2687). A table is read once for its unstamped
+// columns, only its rows holding a retired member (upgradeRouteTable), and a
+// row whose routes are all in the new shape is left alone. Each row converts
+// in its own transaction, with the
 // sentinel delivery of the discoboxes holding its routes marked, so their
 // pools are sent the lists in the shape they are now held in.
 func upgradeRouteShapes(db *gorm.DB) error {
@@ -417,22 +421,83 @@ func redeliverToLenientMethodAgents(db *gorm.DB) error {
 // a retired one "blocked", or a "use" or "useId" naming a judge rule; a list
 // of new ones has none. A judge rule was named by a string, and a binding
 // snapshot's own "use" is a bool, so the patterns take the string's opening
-// quote: every binding event would match otherwise, and be read on every
-// start. Every writer of these columns is encoding/json, which writes these
+// quote: every binding event would match otherwise, and be read by every
+// scan. Every writer of these columns is encoding/json, which writes these
 // keys in this case and no space after the colon, so each is matched as
 // stored: PostgreSQL's LIKE is case-sensitive (SQLite's ignores ASCII case),
 // so a pattern spelled otherwise ("useid") finds nothing there. No binding, binding
 // snapshot, receipt or request part written now matches one
-// (TestRetiredRouteMembersMatchNoCurrentDocument); a harness config's own
-// "host" does, so its few rows are read on every start.
+// (TestRetiredRouteMembersMatchNoCurrentDocument). A harness config's own
+// "host" does match, so a scan reads its few rows. A stamped column is not
+// scanned again (routeColumnStamp), so a document written in a retired shape
+// after the stamp would stay unconverted.
 var retiredRouteMembers = []string{`"host"`, `"blocked"`, `"use":"`, `"useId":"`}
 
+// routeColumnStatePrefix begins the key of every server_state row stamping a
+// route column as scanned (routeColumnStamp).
+const routeColumnStatePrefix = "route-shapes:"
+
+// routeColumnStateKey is the server_state row stamping one route column.
+func routeColumnStateKey(table, column string) string {
+	return routeColumnStatePrefix + table + "." + column
+}
+
+// routeConverterVersion is the version of what upgradeRouteColumn can
+// convert, carried in every column's stamp. Raise it when the converter learns
+// to convert a value it used to log and leave, so that a stamped column is
+// scanned again and the value converted.
+const routeConverterVersion = 1
+
+// routeColumnStamp is what a column is stamped with once every row of it
+// holding a retired member was converted: the places it was converted at, the
+// members it was scanned for, and routeConverterVersion. A stamp that differs,
+// or none, scans the column again, so a place, a pattern or a converter fix
+// added later is reached on an upgraded database. Every field of routePlace is
+// in the stamp, and TestRouteColumnStampCoversRoutePlace fails when one is
+// added without it. Nothing the server writes now holds a retired member
+// (TestRetiredRouteMembersMatchNoCurrentDocument), and every server that can
+// run beside this one writes routes in the new shape: a rolling upgrade holds
+// only between releases that lease, all of which write allow-only routes.
+func routeColumnStamp(column routeColumn) (model.RawJSON, error) {
+	type place struct {
+		Lists bool     `json:"lists,omitempty"`
+		Path  []string `json:"path"`
+	}
+	places := make([]place, 0, len(column.places))
+	for _, p := range column.places {
+		places = append(places, place{Lists: p.lists, Path: p.path})
+	}
+	stamp, err := json.Marshal(struct {
+		Places    []place  `json:"places"`
+		Members   []string `json:"members"`
+		Converter int      `json:"converter"`
+	}{places, retiredRouteMembers, routeConverterVersion})
+	return model.RawJSON(stamp), err
+}
+
+// upgradeRouteTable converts the rows of table's unstamped columns that hold a
+// retired member, then stamps those columns. A row it cannot read is logged
+// and left, and its column stamped all the same: it is logged once, on the
+// scan that found it, rather than bringing the scan back on every start.
 func upgradeRouteTable(db *gorm.DB, table routeTable) error {
 	migrator := db.Migrator()
 	if !migrator.HasTable(table.table) {
 		return nil
 	}
+	keys := make([]string, 0, len(table.columns))
+	for _, column := range table.columns {
+		keys = append(keys, routeColumnStateKey(table.table, column.column))
+	}
+	var states []model.ServerState
+	if err := db.Where("key IN ?", keys).Find(&states).Error; err != nil {
+		return err
+	}
+	stamped := make(map[string]string, len(states))
+	for _, state := range states {
+		stamped[state.Key] = string(state.Value)
+	}
 	var columns []routeColumn
+	var stamps []model.ServerState
 	selected := []string{"id"}
 	var clauses []string
 	var args []any
@@ -440,6 +505,15 @@ func upgradeRouteTable(db *gorm.DB, table routeTable) error {
 		if !migrator.HasColumn(table.table, column.column) {
 			continue
 		}
+		stamp, err := routeColumnStamp(column)
+		if err != nil {
+			return err
+		}
+		key := routeColumnStateKey(table.table, column.column)
+		if current, ok := stamped[key]; ok && current == string(stamp) {
+			continue
+		}
+		stamps = append(stamps, model.ServerState{Key: key, Value: stamp})
 		columns = append(columns, column)
 		selected = append(selected, column.column)
 		for _, member := range retiredRouteMembers {
@@ -465,7 +539,10 @@ func upgradeRouteTable(db *gorm.DB, table routeTable) error {
 			}
 		}
 		if len(rows) < routeScanBatch {
-			return nil
+			return db.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "key"}},
+				DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
+			}).Create(&stamps).Error
 		}
 		after = columnText(rows[len(rows)-1]["id"])
 	}
