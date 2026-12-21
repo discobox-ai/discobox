@@ -728,7 +728,7 @@ func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID st
 			return nil, err
 		}
 		if record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
-			sb, done, err := r.resumeCreate(ctx, existing, req)
+			sb, done, err := r.resumeCreate(ctx, existing, record, req)
 			if err != nil || done {
 				return sb, err
 			}
@@ -758,10 +758,10 @@ func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID st
 
 // resumeCreate is a create that finds the sandbox's machine made from its
 // spec: it settles the sources a client delivered since, restarts a running
-// machine whose pins moved, and starts one a lost create made and never
-// started. It reports done unless the machine has to be made again for the
-// project layer settling read.
-func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
+// machine whose pins moved, and starts one with no start recorded as having
+// placed its agent. It reports done unless the machine has to be made again
+// for the project layer settling read.
+func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, record machineRecord, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
 	sandboxID := existing.SandboxID
 	rebuild, err := r.settleSources(ctx, existing, req)
 	if err != nil || rebuild {
@@ -771,6 +771,15 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 	if err != nil {
 		return nil, false, err
 	}
+	placed, ok, err := r.readPlaced(sandboxID)
+	if err != nil {
+		return nil, false, err
+	}
+	// unplaced is a machine no start is recorded as having placed an agent in.
+	// A driver may give the same machine another instance ID, and then the
+	// placement record names the old one. The machine record names the old one
+	// too, so only a machine it names under its current ID is judged here.
+	unplaced := record.Instance == existing.ID && (!ok || placed.Container != existing.ID)
 	switch {
 	case moved && (existing.Status == StatusRunning || existing.Status == StatusSuspended):
 		// Restarted into them, as a container is (ADR 26-10-24-953 §1), a
@@ -783,8 +792,15 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}
-	case createStarts(req) && existing.Status == StatusCreated:
-		// A create whose request was lost after its machine was made.
+	case createStarts(req) && (existing.Status == StatusCreated || unplaced):
+		// An earlier create made this machine, and its request was lost
+		// before the start, or its start failed and stopped the machine. The
+		// second one reads stopped, as a sandbox someone stopped does,
+		// because machineRecord.Started is set as soon as the machine boots.
+		// A machine whose placement is recorded has run. It stays stopped
+		// until something uses the sandbox (ADR 26-10-12-711), though the
+		// server asks for a start on every create while the sandbox waits
+		// for its source.
 		if err := r.startLocked(ctx, sandboxID, time.Time{}, false); err != nil {
 			return nil, false, err
 		}

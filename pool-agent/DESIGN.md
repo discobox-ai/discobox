@@ -1559,6 +1559,17 @@ flowchart LR
   leaves no machine. From the create until its start takes over, the
   sandbox is marked booting, and a create that fails in between stops the
   machine, as a failed start does.
+- **A retried create starts a machine whose first start never finished**
+  (`resumeCreate`). When the first start fails, the pool stops the machine,
+  and the server may send the create again. The power state cannot tell this
+  machine from one someone stopped, because both read `stopped`. The pool
+  reads `agent-placed.json` instead. If the file names the machine, a start
+  placed an agent in it, and the create leaves the machine stopped. If it does
+  not, no placement is recorded, and a create that asks for a start starts the
+  machine. A placement can go unrecorded after a forced stop ("Every start
+  places", below), and such a machine is started too. If the driver gave the
+  machine another instance ID, the file names the old one and proves nothing,
+  so the create leaves a stopped machine stopped.
 - **A machine first placed on is refused when its base carries no
   systemd** (`provisioner.RequireSystemd`), before anything is placed: every
   unit below runs under it ([ADR 26-11-16-619](../docs/adr/26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md)

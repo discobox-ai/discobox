@@ -706,6 +706,13 @@ Docker then shows.
   One dropped there is lost without a trace. And write a field onto the
   record as it is on disk, not a caller's copy: a placement earlier in the
   same start may have written since.
+- **A placement record that names another instance does not prove the machine
+  never ran.** A driver may give the same machine another instance ID, and
+  `agent-placed.json` keeps the old one until the next start. Compare
+  `machineRecord.Instance` with the machine's current ID before you read a
+  missing placement as a first start that failed (`resumeCreate`). Why: the
+  first version of that check compared the placement record alone, and a
+  retried create would have started a sandbox someone had stopped (#2598).
 - **Only a record whose absence means "do it again" reads a cut-short one as
   absent.** `agent-placed.json` may (the agent is placed again), and only for
   an empty or non-JSON file; JSON of another shape still fails. Any other
