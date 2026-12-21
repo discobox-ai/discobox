@@ -111,3 +111,77 @@ func TestAnOAuthSecretsHiddenCharacters(t *testing.T) {
 		t.Fatalf("updates = %#v, dialog = %s", ds.updated, describe(m.dialog))
 	}
 }
+
+// The card can store the text its rows show, though that text is what it opened
+// with, and only when asked to.
+func TestTheEditCardSavesTheCleanedText(t *testing.T) {
+	t.Parallel()
+	secret := Secret{ID: "sec_gc", Name: "gcloud", Type: "token", RefreshCommand: []string{"gh", "auth", "token\u200b"}, Format: "x\u202e{alnum:36}", FormatSet: true}
+	for _, remove := range []bool{false, true} {
+		m, ds := secretsFixture(t)
+		drain(t, m, m.editSecretForm("", secret), 0)
+		if remove {
+			m.dialog.form.choose(cleanCommand, "remove")
+			m.dialog.form.choose(cleanFormat, "remove")
+		}
+		send(t, m, keyPress("enter"))
+		if !remove {
+			if len(ds.updated) != 0 {
+				t.Errorf("an untouched card sent %#v", ds.updated)
+			}
+			continue
+		}
+		if len(ds.updated) != 1 {
+			t.Fatalf("updates = %#v, dialog = %s", ds.updated, describe(m.dialog))
+		}
+		got := ds.updated[0]
+		if got.RefreshCommand == nil || !slices.Equal(*got.RefreshCommand, []string{"gh", "auth", "token"}) {
+			t.Errorf("command = %v, want the row's text", got.RefreshCommand)
+		}
+		if got.Format == nil || *got.Format != "x{alnum:36}" {
+			t.Errorf("format = %v, want the row's text", got.Format)
+		}
+	}
+}
+
+// The new secret card refuses a typed hidden character and stays open, so the
+// command does not run and what was typed is still there.
+func TestTheNewSecretCardRefusesAHiddenCharacter(t *testing.T) {
+	t.Parallel()
+	m, ds := secretsFixture(t)
+	drain(t, m, m.newSecretForm(), 0)
+	f := m.dialog.form
+	f.set("name", "github")
+	f.set(secretRouteKey+"0", "github.com")
+	f.choose("source", "command")
+	f.set("command", "gh auth token\u200b")
+	send(t, m, keyPress("enter"))
+	if m.dialog == nil || m.dialog.form != f || !strings.Contains(f.err, "control or invisible") {
+		t.Fatalf("dialog = %s, want the card with a refusal", describe(m.dialog))
+	}
+	if len(ds.createdSecrets) != 0 {
+		t.Errorf("created %#v, want nothing", ds.createdSecrets)
+	}
+}
+
+// Nor does the approval card go on with one, whether the command would run to
+// show its format or when the answer is sent.
+func TestAnApprovalRefusesAHiddenCharacterInANewCommand(t *testing.T) {
+	t.Parallel()
+	for _, row := range []int{3, 4} {
+		m, ds := sourceWithRequest(t)
+		openApproval(t, m, "new")
+		d := m.dialog
+		f := d.form
+		f.choose("source", "command")
+		f.set("command", "discobox-no-such-program a\u200b")
+		f.moveTo(row)
+		send(t, m, keyPress("enter"))
+		if m.dialog != d || !strings.Contains(f.err, "control or invisible") {
+			t.Errorf("row %d: dialog = %s, want the card with a refusal", row, describe(m.dialog))
+		}
+		if len(ds.createdSecrets) != 0 {
+			t.Errorf("row %d: created %#v, want nothing", row, ds.createdSecrets)
+		}
+	}
+}

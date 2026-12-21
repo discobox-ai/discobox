@@ -230,7 +230,12 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 		}
 		text := strings.TrimSpace(f.value("command"))
 		words, err := refreshcmd.Split(text)
-		if err != nil || len(words) == 0 {
+		if err != nil {
+			f.cursor, f.err = 3, err.Error()
+			f.focus()
+			return nil
+		}
+		if len(words) == 0 {
 			f.cursor, f.err = 3, "say which command prints it before its format can be read"
 			f.focus()
 			return nil
@@ -286,8 +291,12 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 		}
 		if f.chosen("source") == "command" {
 			words, err := refreshcmd.Split(f.value("command"))
-			if err != nil || len(words) == 0 {
-				f.cursor, f.err = 3, "the command is words, with quotes around one that holds a space"
+			if err != nil {
+				f.cursor, f.err = 3, err.Error()
+				return nil
+			}
+			if len(words) == 0 {
+				f.cursor, f.err = 3, "say which command prints it, such as gh auth token"
 				return nil
 			}
 			// Output already read for its format is the first value; the

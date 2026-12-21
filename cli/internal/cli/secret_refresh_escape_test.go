@@ -31,8 +31,6 @@ func TestARefreshCommandIsPrintedEscaped(t *testing.T) {
 		"get":           {"secret", "get", "github"},
 		"get as JSON":   {"secret", "get", "github", "-o", "json"},
 		"list as JSON":  {"secret", "ls", "-o", "json"},
-		"create": {"secret", "create", "--name", "github", "--route", "github.com",
-			"--refresh-command", "discobox-no-such-program 'hidden\x1b[2K\rgh auth token'"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -51,6 +49,39 @@ func TestARefreshCommandIsPrintedEscaped(t *testing.T) {
 			}
 			if strings.ContainsAny(printed, "\x1b\r\u009b\u202e") || !strings.Contains(printed, want) {
 				t.Errorf("printed %q, want the command with its escapes visible", printed)
+			}
+		})
+	}
+}
+
+// A create the server would refuse is refused before its command runs, which
+// would lose the value the command printed.
+func TestCreateRefusesBeforeRunningTheCommand(t *testing.T) {
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("%s %s was sent", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"hidden character in the command": {[]string{"--refresh-command", "discobox-no-such-program 'a\nb'"}, "control or invisible"},
+		"hidden character in the format":  {[]string{"--refresh-command", "discobox-no-such-program", "--format", "x\u202e{alnum:36}"}, "control or invisible"},
+		"an oauth secret":                 {[]string{"--refresh-command", "discobox-no-such-program", "--type", "oauth"}, "for a token secret"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			cmd := NewRootCommand()
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1", "secret", "create", "--name", "github", "--route", "github.com"}, tc.args...))
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want a refusal", err)
+			}
+			if strings.Contains(out.String(), "running ") {
+				t.Errorf("the command ran: %s", out.String())
 			}
 		})
 	}

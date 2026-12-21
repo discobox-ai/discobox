@@ -33,6 +33,26 @@ func TestSplitAndJoinRoundTrip(t *testing.T) {
 	}
 }
 
+// A hidden character is refused as the command is typed, before it can run, and
+// the refusal shows it. Space between words is only space.
+func TestSplitRefusesHiddenCharacters(t *testing.T) {
+	for _, line := range []string{"touch 'a\x1b[2K'", "sh -c 'a\nb'", "a\u202eb", "tool\ufe0f", "gh auth token\u200b"} {
+		_, err := Split(line)
+		if err == nil || !strings.Contains(err.Error(), "control or invisible") || strings.ContainsAny(err.Error(), "\x1b\n\u202e\ufe0f\u200b") {
+			t.Errorf("Split(%q) err = %v, want a refusal with the character escaped", line, err)
+		}
+	}
+	if _, err := Split("gh auth token\u200b"); err == nil || !strings.Contains(err.Error(), `holds \u200b,`) {
+		t.Errorf("err = %v, want it to name the character", err)
+	}
+	if _, err := Split("gh a\x9bb"); err == nil || !strings.Contains(err.Error(), "not UTF-8") {
+		t.Errorf("err = %v, want a refusal of the byte", err)
+	}
+	if got, err := Split("gh\tauth\ntoken"); err != nil || !slices.Equal(got, []string{"gh", "auth", "token"}) {
+		t.Errorf("Split = %q, %v", got, err)
+	}
+}
+
 func TestRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX utilities")

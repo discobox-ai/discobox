@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
+	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
@@ -163,7 +164,15 @@ reading it from the value gets it wrong, and is kept when the value changes.
 			return err
 		}
 		if f := strings.TrimSpace(format); f != "" {
+			// Checked before the command below runs: a format the server
+			// refuses would lose the value the command printed.
+			if _, err := secretformat.ParseChosen(f); err != nil {
+				return fmt.Errorf("--format: %w", err)
+			}
 			body.SetFormat(apiclientgen.NewOptString(f))
+		}
+		if body.Type != apiclientgen.CreateSecretBodyTypeToken && strings.TrimSpace(renewal.refreshCommand) != "" {
+			return fmt.Errorf("--refresh-command is for a token secret, not %s", body.Type)
 		}
 		if err := renewal.apply(cmd.Flags(), func(command []string) {
 			body.SetRefreshCommand(apiclientgen.NewOptNilStringArray(command))

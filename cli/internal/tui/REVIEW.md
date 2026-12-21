@@ -244,6 +244,8 @@
 - **An edit card compares a text row with the text it opened with.** A
   row leaves out hidden characters, so comparing with the stored value sees a
   change nobody made and sends the altered text (`editSecretForm`, #2663).
+  Where the two differ, the card asks whether to save the row as it reads
+  (`cleanRow`), since retyping that text is no difference either.
 
 ## The workspace tree
 

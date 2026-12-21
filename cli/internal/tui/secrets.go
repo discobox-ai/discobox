@@ -1264,8 +1264,14 @@ func secretForm(existing *Secret, routes []secretroute.Route) *form {
 	rows := append(append([]formRow{name, kind}, routeRows...), limit...)
 	if editing {
 		rows = append(rows, plain, command)
+		if visibletext.FirstHidden(refreshcmd.Join(existing.RefreshCommand)) >= 0 {
+			rows = append(rows, cleanRow(cleanCommand, command))
+		}
 		rows = append(rows, lasts...)
 		rows = append(rows, access, refresh, tokenURL, client, scopes, format)
+		if existing.FormatSet && visibletext.FirstHidden(existing.Format) >= 0 {
+			rows = append(rows, cleanRow(cleanFormat, format))
+		}
 		return newForm(rows...)
 	}
 	rows = append(rows, source, command)
@@ -1273,6 +1279,24 @@ func secretForm(existing *Secret, routes []secretroute.Route) *form {
 	rows = append(rows, plain)
 	rows = append(rows, access, refresh, tokenURL, client, scopes, format)
 	return newForm(rows...)
+}
+
+// cleanCommand and cleanFormat are the keys of the edit card's cleanRow rows.
+const (
+	cleanCommand = "cleanCommand"
+	cleanFormat  = "cleanFormat"
+)
+
+// cleanRow asks what saving does with the hidden characters that row's stored
+// text holds and the row leaves out. The row untouched looks the same whether
+// the person means to keep the stored text or to replace it with the row's, so
+// the card asks, and keeps it unless told otherwise.
+func cleanRow(key string, row formRow) formRow {
+	clean := pickRow(key, "hidden characters",
+		choice{key: "keep", label: "keep what is stored", hint: "unless you edit the row above"},
+		choice{key: "remove", label: "save the row without them", hint: "stores the row above as it reads"})
+	clean.section, clean.when = row.section, row.when
+	return clean
 }
 
 // secretRouteRows are the rows a secret's routes are typed in: one per route
@@ -1408,8 +1432,12 @@ func secretFromForm(f *form) (NewSecret, bool) {
 	}
 	if secret.Type == "token" && f.chosen("source") == "command" {
 		command, err := refreshcmd.Split(f.value("command"))
-		if err != nil || len(command) == 0 {
-			f.err = "the command is words, with quotes around one that holds a space"
+		if err != nil {
+			f.err = err.Error()
+			return NewSecret{}, false
+		}
+		if len(command) == 0 {
+			f.err = "a token got from a command needs the command"
 			return NewSecret{}, false
 		}
 		secret.RefreshCommand, secret.Value = command, SecretValue{}
@@ -1524,7 +1552,7 @@ func (m *Model) editSecretForm(server string, secret Secret) tea.Cmd {
 		if was.FormatSet {
 			wasFormat = was.Format
 		}
-		if format := f.value("format"); format != openedFormat && format != wasFormat {
+		if format := f.value("format"); (format != openedFormat || f.chosen(cleanFormat) == "remove") && format != wasFormat {
 			if _, why := formFormat(f); why != "" {
 				f.err = why
 				return nil
@@ -1538,10 +1566,10 @@ func (m *Model) editSecretForm(server string, secret Secret) tea.Cmd {
 		}
 		update.Value = value
 		if was.Type == "token" {
-			if typed := f.value("command"); typed != openedCommand {
+			if typed := f.value("command"); typed != openedCommand || f.chosen(cleanCommand) == "remove" {
 				command, err := refreshcmd.Split(typed)
 				if err != nil {
-					f.err = "the command is words, with quotes around one that holds a space"
+					f.err = err.Error()
 					return nil
 				}
 				if refreshcmd.Join(command) != refreshcmd.Join(was.RefreshCommand) {
