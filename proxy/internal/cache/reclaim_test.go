@@ -129,8 +129,8 @@ func TestCommitWritesTheSidecarBeforePublishingTheEntry(t *testing.T) {
 	if err := put.Commit(); err == nil {
 		t.Fatal("Commit() succeeded over an occupied entry path")
 	}
-	if _, err := os.Stat(filepath.Join(dir, cacheKey(key)+metaSuffix)); !os.IsNotExist(err) {
-		t.Fatal("a failed Commit left its sidecar behind")
+	if _, err := os.Stat(filepath.Join(dir, cacheKey(key)+metaSuffix)); err != nil {
+		t.Fatalf("the sidecar was not written before the entry was published: %v", err)
 	}
 }
 

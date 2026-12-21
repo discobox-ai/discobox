@@ -36,6 +36,18 @@ type Config struct {
 	Gateways      GatewaysConfig
 	Secrets       SecretsConfig
 	Usage         UsageConfig
+	// SweepGate is set when another proxy may still write this proxy's audit
+	// database, spool trees, and response cache directory, as the draining
+	// proxy of a pool's handover does. It returns nil once that proxy has
+	// exited. It does not depend on Recording or Cache being enabled.
+	//
+	// Until then this proxy deletes nothing the other may still be writing.
+	// The retention sweeper makes no pass, the columns this schema retired are
+	// not dropped, and the cache keeps incomplete entries. Afterwards it runs
+	// each purge made in the meantime again, since the draining proxy writes a
+	// purged client's rows until it exits, and the cache counts what that
+	// proxy stored. Nil means this proxy is alone from the start.
+	SweepGate func(context.Context) error `json:"-" yaml:"-"`
 	// Destinations limits the addresses any client's request is connected
 	// to. ApplyConfig replaces it.
 	Destinations egress.Destinations
@@ -154,16 +166,6 @@ type CacheConfig struct {
 // per upgraded stream and buffers raw payload chunks, so its depth multiplies
 // by both chunk size and concurrent streams.
 type RecordingConfig struct {
-	// SweepGate, when set, is waited on before the retention sweeper's first
-	// pass, and before the columns this schema retired are dropped, until it
-	// returns nil: a pool proxy taking over from one still draining sweeps
-	// nothing of the trees that one still writes, and drops no column its
-	// inserts still name. Nil sweeps at once, and drops them before serving.
-	// Set, it also records each purge until it returns, and then runs those
-	// purges again, since the draining proxy writes a purged client's rows
-	// until it exits.
-	SweepGate func(context.Context) error `json:"-" yaml:"-"`
-
 	Enabled   bool
 	QueueSize int
 	// MaxHeaderBytes is how many bytes of each header set, the request's and

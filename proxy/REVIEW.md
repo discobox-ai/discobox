@@ -94,7 +94,7 @@
   tokens are still in the rollup, and recording it again counts them twice.
 - Anything that passes over the audit database or spool trees every proxy on
   them shares (the sweeper, the budget pass, the usage extractor) stops at
-  `Drain` and starts behind `RecordingConfig.SweepGate`, and anything it holds
+  `Drain` and starts behind `Config.SweepGate`, and anything it holds
   in memory that the next proxy needs is derived from the database instead
   (`pendingUsageBodies`). Two proxies run on one database during a handover.
 - Do not spool a response body the cache stores or serves. The cache entry is
@@ -190,10 +190,14 @@
 - Treat a response cache entry and its `.meta` sidecar as shared by every store
   of their key. Several stores of one key can run at once, in one proxy or in
   the two proxies of a handover. A store must replace the size already counted
-  for the key, not add to it. A store that fails must not delete a sidecar
-  while an entry is on disk, because the next start deletes an entry that has
-  no sidecar. The cache lock covers one process only, so it orders nothing
-  between the two proxies of a handover.
+  for the key, not add to it. A store that fails must not delete the sidecar,
+  because another store may have published an entry, and the next start deletes
+  an entry that has no sidecar. The cache lock covers one process only, so it
+  orders nothing between the two proxies of a handover.
+- Do not delete an incomplete entry from the response cache while another proxy
+  may write the directory. Delete it at a start with no `Config.SweepGate`, or in
+  `FinishHandover`, which runs after the gate opens and skips this process's own
+  temporary files.
 - Every dial to a client's destination goes through `destinationDialer`
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
   a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). It also blocks

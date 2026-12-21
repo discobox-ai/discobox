@@ -336,10 +336,12 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	// handover this proxy restarted in the middle of. Nothing of them is
 	// swept, and no column its schema names is dropped, until it has exited
 	// (ADR 26-11-26-536 §3), and each purge made meanwhile is run again
-	// then, taking what that proxy wrote of the client after it. Alone, this
+	// then, taking what that proxy wrote of the client after it. The response
+	// cache reads its directory again then too, to count what that proxy
+	// stored, and deletes no incomplete entry before. Alone, this
 	// proxy does all of it from the start.
 	if anotherProxyWrites(root) {
-		cfg.Recording.SweepGate = func(ctx context.Context) error {
+		cfg.SweepGate = func(ctx context.Context) error {
 			return handover.AwaitFree(ctx, root.System(handover.ProxyDraining))
 		}
 	}
