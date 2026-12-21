@@ -312,6 +312,38 @@ func TestAReadAfterAStopWaitsOutTheStop(t *testing.T) {
 	}
 }
 
+// A stop of the reads before the first one counts toward the grace as any
+// later stop does: the peer's writes back up from the moment the connection
+// is open, so the quiet TCP leaves after the stop is as long.
+func TestAStopBeforeTheFirstReadEarnsAGrace(t *testing.T) {
+	const stop = 4 * 300 * time.Millisecond
+	c, far := newPair(t, Client, testTiming)
+	peer := newRawPeer(t, far)
+
+	time.Sleep(stop)
+	frames, result := readFrames(c)
+	// The first bytes drained, then the quiet: longer than the silence, and
+	// well within the stop.
+	peer.write(t, frame.Stdout, []byte("a"))
+	<-frames
+	select {
+	case err := <-result:
+		t.Fatalf("a live peer was taken for gone (%v) within the %s its reads were stopped", err, stop)
+	case <-time.After(2 * testTiming.Silence):
+	}
+	peer.write(t, frame.Stdout, []byte("b"))
+	select {
+	case got := <-frames:
+		if string(got.Payload) != "b" {
+			t.Fatalf("read %q, want b", got.Payload)
+		}
+	case err := <-result:
+		t.Fatalf("the read ended: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the peer's next frame was never read")
+	}
+}
+
 // A client closes the connection once it has read an exit frame.
 func TestAClientClosesOnceItHasReadTheExit(t *testing.T) {
 	c, far := newPair(t, Client, Timing{Interval: time.Hour, Silence: time.Hour, MaxGrace: time.Hour})

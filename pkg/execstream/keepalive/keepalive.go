@@ -108,11 +108,13 @@ type Conn struct {
 	deadline  atomic.Int64
 	judgeAt   atomic.Int64
 	judgeWake chan struct{}
-	// readEndedAt is when the last read returned, zero before the first.
+	// readEndedAt is when the last read returned or, before the first, when
+	// the Conn was made: the peer's writes back up from then on.
 	readEndedAt atomic.Int64
-	// stopped is the sum of the time the reads were stopped, from each read
-	// returning to the next one starting, since the Conn began; cleared is
-	// the part of it a pong has cleared. The grace is stopped - cleared.
+	// stopped is the sum of the time the reads were stopped, from the Conn
+	// being made to the first read starting and from each read returning to
+	// the next one starting; cleared is the part of it a pong has cleared.
+	// The grace is stopped - cleared.
 	stopped atomic.Int64
 	cleared atomic.Int64
 
@@ -160,6 +162,7 @@ func New(ctx context.Context, conn net.Conn, side Side, timing Timing) *Conn {
 		ctx:        ctx,
 		done:       make(chan struct{}),
 	}
+	c.readEndedAt.Store(c.now())
 	go c.send(ctx)
 	go c.judge()
 	return c
@@ -172,10 +175,7 @@ func (c *Conn) now() int64 { return int64(time.Since(c.epoch)) + 1 }
 // through it. It marks the read waiting, so judge can find a silent peer.
 func (c *Conn) read(p []byte) (int, error) {
 	now := c.now()
-	stopped := c.stopped.Load()
-	if ended := c.readEndedAt.Load(); ended != 0 {
-		stopped = c.stopped.Add(now - ended)
-	}
+	stopped := c.stopped.Add(now - c.readEndedAt.Load())
 	grace := min(max(stopped-c.cleared.Load(), 0), int64(c.timing.MaxGrace))
 	deadline := now + int64(c.timing.Silence) + grace
 	c.deadline.Store(deadline)

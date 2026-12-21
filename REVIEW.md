@@ -86,7 +86,9 @@ Global review expectations:
   dropped meanwhile for about as long as they were stopped, its peer's write
   still pending, so `Watch` judges an unanswered ping only once the read has
   waited the stops' sum since the peer last answered (capped at 2 minutes;
-  #2375). Sum the stops: a slow drain is many short ones, and TCP backs off
+  #2375). The time before the first read is a stop like any other: the
+  peer's writes back up from the moment the connection is open (#2662). Sum
+  the stops: a slow drain is many short ones, and TCP backs off
   through them all. Give every read the whole grace: the quiet follows the
   first bytes drained. Never hold the ping itself back for the grace: only an
   answer resets the sum, and a busy stream's sum outgrows the wait between
