@@ -115,25 +115,39 @@ func TestConcurrentAnonymousPullsShareOneFetch(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 500*time.Millisecond)
+	r, store, path := newSlowRemote(t, remote, 0)
+	release := r.holdFetches()
+	defer release()
 	key := sourcecache.RemoteKey(r.url)
 
 	const pulls = 5
-	var wg sync.WaitGroup
+	ended := make(chan int, pulls)
 	results := make([]sourcecache.Delivery, pulls)
 	errs := make([]error, pulls)
 	progress := make([]atomic.Int32, pulls)
 	for i := range pulls {
-		wg.Add(1)
 		go func() {
-			defer wg.Done()
+			defer func() { ended <- i }()
 			report := func(gitprogress.Progress) { progress[i].Add(1) }
 			results[i], errs[i] = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-" + string(rune('a'+i)), Slug: "primary", Commit: commit, Branch: "main"}, report)
 		}()
-		// Each joins while the first is still being told the remote's refs.
-		time.Sleep(20 * time.Millisecond)
 	}
-	wg.Wait()
+	// The fetch is released only once every pull waits on it. A pull that
+	// does not join it is held in a fetch of its own, or ends.
+	for !sharedFetchHasPulls(store, path, pulls) {
+		select {
+		case i := <-ended:
+			t.Fatalf("pull %d ended while the shared fetch was held: %+v, %v", i, results[i], errs[i])
+		case <-time.After(time.Millisecond):
+		}
+		if got := r.fetches.Load(); got > 1 {
+			t.Fatalf("the remote was fetched %d times while the shared fetch was held, want once", got)
+		}
+	}
+	release()
+	for range pulls {
+		<-ended
+	}
 	for i := range pulls {
 		if errs[i] != nil || results[i].Status != sourcecache.Delivered {
 			t.Fatalf("pull %d: %+v, %v", i, results[i], errs[i])
@@ -188,10 +202,7 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
 	r, store, path := newSlowRemote(t, remote, 0)
-	r.hold = make(chan struct{})
-	release := sync.OnceFunc(func() { close(r.hold) })
-	// The server's cleanup waits for its requests: a test that fails early
-	// must not leave one held.
+	release := r.holdFetches()
 	defer release()
 	key := sourcecache.RemoteKey(r.url)
 	// Protocol v0 lists the refs in the advertisement newSlowRemote holds;
@@ -258,12 +269,20 @@ func TestAPullThatJoinedAnOlderFetchFetchesAgain(t *testing.T) {
 }
 
 // sharedFetchHasPulls reports whether the cache at path has a shared fetch
-// running that exactly pulls pulls wait on.
+// running that exactly pulls pulls wait on, each of them told its progress. A
+// pull is counted in users just before it watches the progress.
 func sharedFetchHasPulls(store *Store, path string, pulls int) bool {
 	locks := store.lock(path)
 	store.mu.Lock()
-	defer store.mu.Unlock()
-	return locks.flight != nil && locks.flight.users == pulls
+	flight := locks.flight
+	joined := flight != nil && flight.users == pulls
+	store.mu.Unlock()
+	if !joined {
+		return false
+	}
+	flight.mu.Lock()
+	defer flight.mu.Unlock()
+	return len(flight.watchers) == pulls
 }
 
 // A credentialed pull never shares a fetch: what it brings may be what no
@@ -273,21 +292,46 @@ func TestACredentialedPullDoesNotShareItsFetch(t *testing.T) {
 	commit := w.commit("private")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, _ := newSlowRemote(t, remote, 500*time.Millisecond)
+	r, store, path := newSlowRemote(t, remote, 0)
 	r.password = "password"
+	release := r.holdFetches()
+	defer release()
 	key := sourcecache.RemoteKey(r.url)
 
-	var wg sync.WaitGroup
-	wg.Add(1)
 	var lent sourcecache.Delivery
 	var lentErr error
+	lentDone := make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(lentDone)
 		lent, lentErr = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main", Credential: &sourcecache.Credential{Username: "reader", Password: "password"}}, nil)
 	}()
-	time.Sleep(100 * time.Millisecond)
-	anonymous, err := store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: commit, Branch: "main"}, nil)
-	wg.Wait()
+	select {
+	case <-r.refsRead:
+	case <-lentDone:
+		t.Fatalf("the credentialed pull ended before it read the remote's refs: %+v, %v", lent, lentErr)
+	}
+	// The anonymous pull starts and ends while the credentialed fetch is held.
+	// The remote refuses its own fetch before the hold, so it is held only if
+	// it joined the credentialed one.
+	var anonymous sourcecache.Delivery
+	var err error
+	anonymousDone := make(chan struct{})
+	go func() {
+		defer close(anonymousDone)
+		anonymous, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-b", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+	}()
+	for running := true; running; {
+		select {
+		case <-anonymousDone:
+			running = false
+		case <-time.After(time.Millisecond):
+			if sharedFetchHasPulls(store, path, 2) {
+				t.Fatal("the anonymous pull joined the credentialed pull's fetch")
+			}
+		}
+	}
+	release()
+	<-lentDone
 	if lentErr != nil || lent.Status != sourcecache.Delivered {
 		t.Fatalf("credentialed pull: %+v, %v", lent, lentErr)
 	}
@@ -589,14 +633,21 @@ func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
 	commit := w.commit("one")
 	remote := filepath.Join(t.TempDir(), "remote.git")
 	w.git("clone", "--bare", w.dir, remote)
-	r, store, path := newSlowRemote(t, remote, 3*time.Second)
+	r, store, path := newSlowRemote(t, remote, 0)
+	// Held throughout: the fetch ends only if it is stopped.
+	defer r.holdFetches()()
 	cut, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	pulled := make(chan error, 1)
 	go func() {
 		_, err := store.Pull(cut, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil)
 		pulled <- err
 	}()
-	time.Sleep(200 * time.Millisecond)
+	select {
+	case <-r.refsRead:
+	case err := <-pulled:
+		t.Fatalf("the pull ended before it read the remote's refs: %v", err)
+	}
 	store.DrainFetches()
 	select {
 	case err := <-pulled:
@@ -607,10 +658,15 @@ func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
 	if err := <-pulled; err == nil {
 		t.Fatal("a pull cut while it fetched succeeded")
 	}
-	started := time.Now()
-	waitForFetches(store, path)
-	if took := time.Since(started); took > 2*time.Second {
-		t.Errorf("a fetch its last pull left ran on %v into the drain", took)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		waitForFetches(store, path)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("a fetch its last pull left ran on into the drain")
 	}
 	if got := resolve(t.Context(), path, RemoteRefPrefix+"heads/main"); got != "" {
 		t.Errorf("a fetch stopped at the drain recorded the remote at %q", got)

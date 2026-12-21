@@ -287,11 +287,12 @@ reasons.
   `remoteURL` refuses a URL that is not the cache key's own.
 - In a `gitcache` test, wait for a pull to reach a step. Never sleep for it.
   `slowRemote.refsRead` closes once the first fetch's ref advertisement has
-  been read from the remote, and `sharedFetchHasPulls` reports that a second
-  pull has joined the fetch. Hold the fetch with `slowRemote.hold` until the
-  test has seen both. A test that pushes to the remote after `refsRead` must
-  also set `protocol.version` to 0 in the cache. Under v2, git's default, the
-  advertisement lists no refs, so the held fetch still sees the push.
+  been read from the remote, and `sharedFetchHasPulls` reports that a given
+  number of pulls wait on the shared fetch. Hold the fetch with
+  `slowRemote.holdFetches` until the test has seen the steps it needs. A test
+  that pushes to the remote after `refsRead` must also set `protocol.version`
+  to 0 in the cache. Under v2, git's default, the advertisement lists no refs,
+  so the held fetch still sees the push.
   A sleep assumes that the pull reached the step in time. On a loaded machine
   the pull may be late, and the test then fails with correct product code
   (#2725).
