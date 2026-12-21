@@ -257,9 +257,12 @@ libkrun, keeps its boxes, images and caches in Docker's own storage instead.
 2. `discobox rm BOX` archives a box. Its data stays until the archive
    retention period runs out. That period is the project's, set with
    `discobox admin project update --archive-retention`, or else the server's,
-   which is 24 hours unless the server is configured otherwise.
+   which is 24 hours unless the server is configured otherwise. A protected
+   box is refused, whoever asks. `discobox unprotect BOX` clears the
+   protection, and only a person can run it.
 3. `discobox admin box purge BOX_ID` destroys a box's data now, archived or
-   not, and returns once it is gone. In the console, `P` purges the selected
+   not, and returns once it is gone. A protected box is refused here too,
+   until a person runs `discobox unprotect`. In the console, `P` purges the selected
    archived box, after asking.
 4. `discobox admin pool clear-cache POOL` stops the pool's running boxes and
    empties its caches, its build cache and its registry. An image a box pushed

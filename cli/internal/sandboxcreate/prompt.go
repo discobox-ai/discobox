@@ -91,6 +91,9 @@ type PromptOptions struct {
 	// DiscoboxAPI lets the new discobox call the discobox API through its
 	// pool (ADR 26-10-27-880 §9).
 	DiscoboxAPI bool
+	// Protected creates the discobox protected from archive and purge until
+	// a person clears it (ADR 26-12-21-993 §2).
+	Protected bool
 	// CPUVCPUs and MemoryBytes are --cpu-vcpus and --memory: the discobox's
 	// size, each overriding its pool's; zero leaves it to the pool (ADR
 	// 26-11-23-445 §1).
@@ -212,6 +215,9 @@ func BuildPromptSandboxBody(ctx context.Context, opts PromptOptions) (*apimodel.
 	body.Bindings = opts.Bindings
 	if opts.DiscoboxAPI {
 		body.SetDiscoboxApi(apiclientgen.NewOptBool(true))
+	}
+	if opts.Protected {
+		body.SetProtected(apiclientgen.NewOptBool(true))
 	}
 	SetCreateSandboxSize(&body.Config.Value, opts.CPUVCPUs, opts.MemoryBytes)
 	if opts.Egress != nil {

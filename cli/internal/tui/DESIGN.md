@@ -1738,7 +1738,14 @@ the list as it is sent, not once it is answered and the list read again
 (`sandboxList.markArchiving`): they are listed as archived from the press, a
 listing asked for before the answer cannot put them back
 (`settleArchives`, by the count of reads `listPoll` has sent), and a refused archive puts them
-back at once. An `Interaction` is drawn in
+back at once. A protected box is not sent an archive or a purge at all
+([ADR 26-12-21-993](../../../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)).
+Both actions are disabled for a selection that holds one, and their reason
+names the protected boxes and the `L` key. `L` is protect, or unprotect when
+every target is already protected. The window does not know whether it runs
+as a person, so it offers unprotect to everyone and the server refuses a
+discobox. The status line under the cursor says `protected` for a protected
+box. An `Interaction` is drawn in
 the window (`pane.go`/`workspace.go`, over the `termpane` module): attach and
 shell open the workspace screen onto the discobox's own terminals. Every interaction takes exactly one
 discobox, which is what a pane shows, and says so on the menu with the reason

@@ -302,6 +302,12 @@ type Sandbox struct {
 	// in the box's meta, which Name then shows (ADR 26-10-12-026).
 	ConfigName string
 
+	// Protected is that neither an archive nor a purge reaches the box, from
+	// anyone, until a person clears it (ADR 26-12-21-993). The status line
+	// says it under the cursor, and archive and purge say why they cannot
+	// proceed.
+	Protected bool
+
 	// Activity is what the box's program last said it was doing, as the
 	// server sends it beside the name (ADR 26-11-19-075 §3): present only
 	// while the box runs and its program has said something. The row draws
@@ -1451,13 +1457,14 @@ type RunRequest struct {
 	Include []string
 
 	// Bind and Delegate are `--bind` and `--delegate`, as given: the secrets
-	// bound to the new discobox, and DiscoboxAPI `--discobox-api`. The window
-	// offers no way to name them; it carries them because `discobox run` opens
-	// the window on its own request and that request is the whole command
-	// (WithRun).
+	// bound to the new discobox, DiscoboxAPI `--discobox-api`, and Protected
+	// `--protect`. The window offers no way to name them; it carries them
+	// because `discobox run` opens the window on its own request and that
+	// request is the whole command (WithRun).
 	Bind        []string
 	Delegate    []string
 	DiscoboxAPI bool
+	Protected   bool
 	// CPUVCPUs and MemoryBytes are `--cpu-vcpus` and `--memory`, carried from
 	// `discobox run`'s own request as Bind is.
 	CPUVCPUs    float64
@@ -1547,6 +1554,10 @@ const (
 	VerbArchive   Verb = "archive"
 	VerbUnarchive Verb = "unarchive"
 	VerbPurge     Verb = "purge"
+	// VerbProtect and VerbUnprotect set and clear a box's protection from
+	// archive and purge (ADR 26-12-21-993). Clearing is a person's alone.
+	VerbProtect   Verb = "protect"
+	VerbUnprotect Verb = "unprotect"
 )
 
 // Interaction identifies a terminal or workspace action.

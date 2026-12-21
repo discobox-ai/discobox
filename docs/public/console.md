@@ -33,6 +33,7 @@ new task. The console remembers your filters and unfinished prompts.
 | Z | Pause. Freezes the box and keeps its memory. Start or open it to resume |
 | x or Delete | Archive |
 | U / P | Unarchive / purge |
+| L | Protect the box, or unprotect it when it is protected. Archive and purge are refused for a protected box until a person unprotects it |
 | A | Show or hide archived boxes |
 | u / R | Upgrade / repair in place |
 | H | Review harness settings and login changes |

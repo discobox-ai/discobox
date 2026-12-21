@@ -1258,7 +1258,7 @@ once every argument has run, `{"results": [...]}`, an entry per argument in
 order: its `argument`, then `id` and `result` (the done word) or `error`. A
 failure is also said on stderr and still fails the command, so the exit status
 means the same under either format. Every caller of `runActionMany` writes
-that shape — `rm`, `start|stop|restart|pause`, and under `admin` the box
+that shape — `rm`, `protect`, `unprotect`, `start|stop|restart|pause`, and under `admin` the box
 archive, unarchive and purge, the skills add and remove, and every other
 multi-argument delete, remove and revoke — and its help says so
 (`actionManyJSONHelp`). `id` is what names the resource back to the CLI: for a
@@ -1285,6 +1285,17 @@ sandbox role (ADR 26-10-02-478 §1, ADR 26-10-27-880 §9); when every argument
 is a full ID the listing is not fetched, and the command makes only the call
 it needs. The in-box skills teach these forms, all but pause, which the sandbox
 role is refused.
+
+`discobox protect|unprotect DISCOBOX...` (`internal/cli/protect.go`) set and
+clear a discobox's protection from archive and purge
+([ADR 26-12-21-993](../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)).
+They resolve arguments by `rm`'s rule over the same listing and report through
+`runActionMany`. The server decides who may do either. A discobox may protect
+a discobox it leads, and the server refuses its unprotect. `rm` of a protected
+discobox fails that argument with the server's 409, which names `discobox
+unprotect`, and the other arguments still run. `discobox ls` has a PROTECTED
+column, `yes` for a protected discobox and `-` otherwise, and `discobox events`
+adds the word `protected` to the line of a protected one.
 
 **Pause is the CLI's word for the API's suspend** (ADR 26-10-20-317). `pause`
 posts `.../suspend`, `admin box suspend` stays as a hidden second registration of `admin box pause`,
@@ -3931,6 +3942,11 @@ value's own `@` read as a host is seen rather than discovered.
 call the discobox API through its pool, acting only on the discoboxes it
 leads (ADR 26-11-03-970; created or adopted). A person sets or clears it on an existing one
 with `admin box update DISCOBOX --discobox-api[=false]`.
+
+`--protect` on both creates sets the new discobox's `protected`, so archive
+and purge are refused for it from the start. Any caller allowed to create the
+discobox may set it. `run --from-json` takes it as `"protected"`, and the
+console carries it on `run`'s request.
 
 `--egress-allow`, `--egress-deny-by-default` and `--egress-passthrough` on both
 creates (`addEgressFlags`) set the new discobox's own egress level in its

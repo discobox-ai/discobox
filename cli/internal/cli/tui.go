@@ -1233,6 +1233,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		Message:    sandboxReconcileMessage(sb),
 		Down:       downSentence(sb),
 		Created:    sb.CreatedAt,
+		Protected:  sb.Protected.Or(false),
 	}
 	// A box with nothing wrong may still carry a warning that holds while it
 	// runs, such as a sign-in its agent may not honor, and the row says it
@@ -1662,6 +1663,7 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 		return tui.Sandbox{}, err
 	}
 	opts.DiscoboxAPI = req.DiscoboxAPI
+	opts.Protected = req.Protected
 	if req.Egress != nil {
 		level := egressLevel(*req.Egress)
 		opts.Egress = &level
@@ -1871,6 +1873,9 @@ func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string,
 			return "", err
 		}
 		return "", expectNoContent[apiclientgen.UnarchiveSandboxAccepted](res)
+
+	case tui.VerbProtect, tui.VerbUnprotect:
+		return "", setSandboxProtected(ctx, d.client, d.projectID, sandboxID, verb == tui.VerbProtect)
 
 	case tui.VerbPurge:
 		res, err := d.client.PurgeSandbox(ctx, apiclientgen.PurgeSandboxParams{ProjectId: d.projectID, SandboxId: sandboxID})
