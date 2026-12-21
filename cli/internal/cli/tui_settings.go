@@ -16,7 +16,8 @@ func (d *apiDataSource) BoxSettings(ctx context.Context, sandboxID string) (tui.
 		return tui.BoxSettings{}, err
 	}
 	return tui.BoxSettings{
-		Name:        sandbox.Config.Name,
+		// The form sends a name only when it is changed from this.
+		Name:        terminalSafe(sandbox.Config.Name),
 		HarnessID:   sandbox.Config.HarnessConfigId.Or(""),
 		Egress:      windowEgress(sandbox.Egress.Value),
 		DiscoboxAPI: sandbox.DiscoboxApi.Or(false),
