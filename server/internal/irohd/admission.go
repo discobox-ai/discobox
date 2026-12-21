@@ -64,7 +64,7 @@ func NewAdmission(dataDir string) *Admission {
 		dataDir: dataDir,
 		ready:   make(chan struct{}),
 	}
-	a.holds = auth.NewHolds(a)
+	a.holds = auth.NewHolds(a, auth.HoldRecheckInterval)
 	return a
 }
 

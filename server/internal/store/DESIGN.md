@@ -31,9 +31,13 @@ flowchart LR
 - Construct with `New(write, read, ...Option)`; a nil read handle falls back to
   the write handle. `internal/server` wires it, and `cmd/discobox-secret-dump`
   builds its own.
-- `WithCurrentRead` adds a third handle, `database.DB.CurrentRead`. A read made
-  with the `SandboxFromCurrentRead` option uses it. Without `WithCurrentRead`,
-  or inside a transaction, that read uses the write handle.
+- `WithCurrentRead` adds a third handle, `database.DB.CurrentRead`, which sees
+  every committed write without queueing on SQLite's one write connection.
+  `getCurrentRead` serves the reads that must not see a lagging replica and that
+  repeat while a client stays connected: the event log (`eventLogRead`) and child
+  authority (`ChildAuthorityVersions`). A read made with the
+  `SandboxFromCurrentRead` option uses it too. Without `WithCurrentRead`, or
+  inside a transaction, these reads use the write handle.
 - Keep GORM types and query details inside this package.
 - Scope resource queries by project/user/pool IDs as appropriate.
 - Re-export the server-owned `apperrors` sentinels through package aliases.
@@ -174,9 +178,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   each live sandbox's latest event and each deletion after the head the caller
   read first.
 - A stream's reads of the log and its position (`GetSandboxEventPosition`,
-  `ListSandboxEventsAfter`, `ListLatestSandboxEvents`) are made on the write
-  handle (`eventLogRead`), never a read replica, so a page and the head it
-  moves to see one order of commits.
+  `ListSandboxEventsAfter`, `ListLatestSandboxEvents`) are made on the
+  current-read handle (`eventLogRead`), never a read replica, so a page and the
+  head it moves to see one order of commits.
 
 ## Conditional Writes
 
@@ -548,10 +552,11 @@ receipts for instructions, never desired power state.
 ## Child stream authority
 
 `WithPrimaryRead` selects the primary for live authorization, including inherited
-egress. `ChildAuthorityVersion` reads durable notifications for the caller,
-target and their project/pool/config dependencies, ordered deterministically.
+egress. `ChildAuthorityVersions` reads durable notifications for many callers and
+targets in one pair of queries, each with its project/pool/config dependencies,
+ordered deterministically. `ChildAuthorityVersion` is the same for one.
 Read streams omit egress versions; write streams include them.
-It never reads a replica. The database owns notification triggers; the sandboxes
+Both read the current-read handle, never a replica. The database owns notification triggers; the sandboxes
 service owns registration, revalidation and cancellation of transport bodies.
 
 ## Harness bundle relationships

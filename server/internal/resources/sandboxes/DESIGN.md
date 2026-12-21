@@ -432,8 +432,13 @@ the HTTP authorizer; waiting acquire never grants user scopes (ADR 26-11-04-684)
 Every sandbox-authenticated lease wraps its transport with `childTransport`.
 Before forwarding it reads the primary database's durable authority versions,
 validates live authority, registers cancellation, and rechecks the versions.
-It polls those notifications every 100ms, cancelling request and response bodies
-on a relevant change or validation-channel failure. Notifications commit with
+The registry is an `auth.Holds` (`childHolds`), so one poll per server makes the
+recheck for all its open child requests: at once when a request registers, and
+every 100ms until the last one ends. Requests to the same child by the same
+caller share one authority, and one recheck makes two queries for up to 500
+authorities. A request whose versions changed ends. A failed or timed-out read
+ends every open child request on the server, where a peer's or a person's holds
+would stay open. Notifications commit with
 authority changes through database triggers (see database/store design docs),
 so other server instances and release followed immediately by readoption are
 covered. For writes and execs, a relevant egress edit conservatively ends the stream

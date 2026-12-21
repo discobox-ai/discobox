@@ -147,6 +147,10 @@
   `auditPoolReadTimeout` also cut off the healthy pool's SQLite lookup on a
   Windows runner (#2050), the same mistake the root `REVIEW.md` records for
   the watcher's `dockerCommandTimeout`.
+- A test registers a GORM callback before anything can query the database
+  concurrently, so before `NewApp` starts the background services. Why: registering rewrites
+  the callback list a running query reads, a data race `test:race` reports, and
+  two tests of one change did it (#2651).
 - A startup read that decides a first-writer-wins create of a `server_state`
   row (the SSH host key's) reads through a handle that sees every committed
   write (`database.DB.CurrentRead`, or the write handle), not the app store's

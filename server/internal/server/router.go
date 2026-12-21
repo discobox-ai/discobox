@@ -346,7 +346,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	oidcStore := store.New(writeDB, currentReadDB)
 	// What people, and the sandboxes they created, hold open. Roles are read
 	// on currentReadDB, so the check a change asks for sees the change.
-	personHolds := auth.NewHolds(auth.PersonRoles{Store: store.New(writeDB, currentReadDB)})
+	personHolds := auth.NewHolds(auth.PersonRoles{Store: store.New(writeDB, currentReadDB)}, auth.HoldRecheckInterval)
 	appServices = service.New(appStore, oidcStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,

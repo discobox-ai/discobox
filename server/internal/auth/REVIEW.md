@@ -88,3 +88,9 @@
   parameters, so the certificate members are dropped. A test with an
   in-memory key cannot show this; `TestLoadOIDCKeysAcceptsAKeyWithACertificateGoRefuses`
   holds WorkOS's real key set.
+- A request that must end when its access is taken away is held in a `Holds`
+  with a `HoldSource` of its own, never in a new registry or a goroutine per
+  request. Why: child requests each ran their own poll, and the first shared
+  poll written for them copied `Holds` without its timeout, so one hung read
+  would have stopped every revocation (#2651). A source says whether a check
+  that cannot answer refuses.

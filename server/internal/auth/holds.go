@@ -7,12 +7,12 @@ import (
 	"time"
 )
 
-// recheckInterval is how often what is held open is checked again. Whatever
-// takes access away through the API asks for a check at once (Recheck); the
-// interval bounds how long a change made any other way, such as on another
-// server sharing the database, takes to end what is held
+// HoldRecheckInterval is how often what peers and people hold open is checked
+// again. Whatever takes access away through the API asks for a check at once
+// (Recheck); the interval bounds how long a change made any other way, such as
+// on another server sharing the database, takes to end what is held
 // (ADR 26-12-10-585, ADR 26-12-14-049 §9).
-const recheckInterval = 15 * time.Second
+const HoldRecheckInterval = 15 * time.Second
 
 // recheckTimeout bounds one round, so a database that stopped answering
 // delays the next rather than ending it.
@@ -21,16 +21,19 @@ const recheckTimeout = 10 * time.Second
 // HoldSource says which of what is held open is no longer allowed.
 type HoldSource interface {
 	// Refused checks every subject at once and returns, for each in order,
-	// why it is no longer allowed, or nil. A check that cannot answer is nil:
-	// the next request is still refused, and tearing down every open stream
-	// over a blip is not what taking access away asked for.
+	// why it is no longer allowed, or nil. What a check that cannot answer
+	// returns is the source's to decide. For peers and people it is nil: the
+	// next request is still refused, and tearing down every open stream over a
+	// blip is not what taking access away asked for. A child request's
+	// authority fails closed (ADR 26-11-04-684 §5), so it is a refusal.
 	Refused(ctx context.Context, subjects []any) []error
 }
 
 // Holds is the registry of requests held open whose access can be taken away
 // while they are: an event stream, an attach, a tunnel, HTTP to a port. Each
-// is served with a context that ends once its source refuses it. Peers and
-// people share it (ADR 26-12-10-585, ADR 26-12-14-049 §9).
+// is served with a context that ends once its source refuses it. Peers, people
+// and a sandbox's requests to its children each have one (ADR 26-12-10-585,
+// ADR 26-12-14-049 §9, ADR 26-11-04-684 §5).
 type Holds struct {
 	source HoldSource
 
@@ -49,9 +52,10 @@ type heldRequest struct {
 	end     context.CancelCauseFunc
 }
 
-// NewHolds is a registry of requests source can refuse.
-func NewHolds(source HoldSource) *Holds {
-	return &Holds{source: source, held: map[*heldRequest]struct{}{}, recheck: make(chan struct{}, 1), interval: recheckInterval}
+// NewHolds is a registry of requests source can refuse, checked again every
+// interval.
+func NewHolds(source HoldSource, interval time.Duration) *Holds {
+	return &Holds{source: source, held: map[*heldRequest]struct{}{}, recheck: make(chan struct{}, 1), interval: interval}
 }
 
 // Hold registers a request held open for subject, once it has been
