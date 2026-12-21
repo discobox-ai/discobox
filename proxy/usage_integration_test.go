@@ -137,12 +137,27 @@ func TestAModelResponseOnADeclaredRouteIsCounted(t *testing.T) {
 		}
 	}
 
+	// The row is written after the response has gone back. A response that is to
+	// be counted has its row inserted as pending, so the first read that finds
+	// the row shows whether this one is.
+	deadline = time.Now().Add(10 * time.Second)
+	for {
+		if rows, err = server.ClientHTTPAudit(ctx, "sandbox-2", AuditQuery{}); err != nil {
+			t.Fatalf("read sandbox-2's audit exchange: %v", err)
+		}
+		if len(rows) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sandbox-2's audit exchange was not written")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(rows) != 1 || rows[0].Usage.State != "" {
+		t.Fatalf("sandbox-2's row = %+v; want one with no usage state", rows)
+	}
 	other, err := reader.Usage(ctx, "sandbox-2", time.Time{})
 	if err != nil || len(other.Models) != 0 || other.SeriesID != "" {
 		t.Fatalf("sandbox-2's usage = %+v, %v; want nothing counted", other, err)
-	}
-	rows, err = server.ClientHTTPAudit(ctx, "sandbox-2", AuditQuery{})
-	if err != nil || len(rows) != 1 || rows[0].Usage.State != "" {
-		t.Fatalf("sandbox-2's row = %+v, %v; want one with no usage state", rows, err)
 	}
 }
