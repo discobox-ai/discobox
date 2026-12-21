@@ -1436,10 +1436,26 @@ the cache key that only the sidecar holds, and the entry's filename is a hash of
 that key, so such an entry can never be found, counted against the ceiling, or
 evicted. `Commit` therefore writes the sidecar *before* renaming the entry into
 place, which turns that leak into a stray sidecar of a few dozen bytes, and
-`loadIndex` reclaims all three at startup — the one moment nothing is in flight,
-so an incomplete entry is known to be abandoned rather than pending. Startup
+`loadIndex` reclaims all three at startup, when this process has nothing in
+flight. An incomplete entry is then abandoned, or belongs to a proxy that is
+still draining. Deleting a draining proxy's incomplete entry keeps that response
+out of the cache and leaves its audit row without a body, because a response
+being cached is not spooled. Its client still receives it. Startup
 also evicts down to the ceiling, so a ceiling lowered between runs is honored
 without waiting for a store that may never come.
+
+Several requests can miss on one key at once, and each then stores an entry of
+its own. The entry that commits last replaces the earlier one on disk, and the
+index counts its size in place of the earlier one's. `Commit` renames the file
+and records its size under one lock, so within one proxy process the recorded
+size is that of the file whose rename came last. The stores of one key also
+share its sidecar, so a store whose rename fails deletes the sidecar only when
+no entry is on disk.
+
+While a pool hands over from one proxy to the next ([Draining](#draining)), both
+proxies use the same cache directory, and each has its own lock and index. The
+new proxy does not count an entry that the draining proxy commits after the new
+proxy has read the directory. It counts that entry the next time it starts.
 
 The directory can also be emptied underneath a running proxy: the pool agent
 does it when it clears a pool's caches. An indexed entry whose file is gone is

@@ -187,6 +187,13 @@
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.
+- Treat a response cache entry and its `.meta` sidecar as shared by every store
+  of their key. Several stores of one key can run at once, in one proxy or in
+  the two proxies of a handover. A store must replace the size already counted
+  for the key, not add to it. A store that fails must not delete a sidecar
+  while an entry is on disk, because the next start deletes an entry that has
+  no sidecar. The cache lock covers one process only, so it orders nothing
+  between the two proxies of a handover.
 - Every dial to a client's destination goes through `destinationDialer`
   (`httpProxy.destinations`), never a `net.Dialer` of its own: it is what keeps
   a sandbox off the pool's own loopback (ADR 26-10-29-160 §3). It also blocks
