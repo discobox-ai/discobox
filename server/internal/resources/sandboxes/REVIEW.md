@@ -383,3 +383,12 @@
   automatic repair is recorded past the limit of one. Why: the first re-pin
   in `ensure` carried no requests, the next carried two, and the next also
   carried requests that had landed (#2639's eleventh to thirteenth reviews).
+- **When `ensure` decides not to build a box, it returns before the create.**
+  A guard that skips only the re-pin, or only some other step, lets the box
+  fall through to `createSandbox` on its old pins. On a Docker pool, that
+  create replaces the box's container and restarts it if it was running.
+  Check each early case in `ensure` for where it ends up. Why: the guard for a
+  converged, live box built before save-back was removed skipped the re-pin
+  and fell through to the create. A forced reconcile, or the retry of a build
+  refused while the box was stopped, then rebuilt the running box on its
+  older agent (#2639's merge review at `077a2c1`).

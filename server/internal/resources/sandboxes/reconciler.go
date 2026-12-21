@@ -320,16 +320,44 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		return reconcile.Result{}, nil
 	}
 	// A box built before save-back was removed is never built on its older
-	// agent, which would write the harness's credential documents as literal
-	// files (ADR 26-12-18-506 §6). Every build reaches it here: new intent,
-	// such as a start, a harness change or an unarchive, and a stop's or a
-	// lost container's reconcile. It is re-pinned onto the release's agent
-	// first, and the new generation is what is built; while that agent
-	// cannot be resolved, the build is refused and retried. A converged box
-	// that is live (model.SandboxIsLive: starting, running, stopping,
-	// suspended or awaiting its source) builds nothing here, as a forced
-	// reconcile of one does, so it is not restarted for this.
-	if sandbox.BuiltBeforeSaveBackRemoval() && (!sandbox.Converged() || !model.SandboxIsLive(sandbox)) {
+	// agent (ADR 26-12-18-506 §6). The older agent gets no saveBack, so it
+	// would write the harness's credential documents as literal files, over
+	// any login made in the box. Every build of the box reaches this check:
+	// new intent, such as a start, a harness change, or an unarchive, and
+	// the reconcile that follows a stop or a lost container.
+	if sandbox.BuiltBeforeSaveBackRemoval() {
+		// A converged box that is live (model.SandboxIsLive: starting,
+		// running, stopping, suspended, or awaiting its source) is left
+		// alone, and the create below never runs for it. On a Docker pool,
+		// the create replaces the container of a box whose sandbox.json an
+		// older pool wrote, which would stop the person's session and build
+		// on the older agent. A forced reconcile reaches such a box, and so
+		// does the retry of a build refused while the box was stopped, if a
+		// start has run it since. The box's next stop marks it again, and
+		// that reconcile re-pins it.
+		//
+		// A box parked for its client's source push still gives up on the
+		// push at its deadline. The create path enforces that deadline in
+		// parkForSourcePush, so this branch calls it too. Before the
+		// deadline, the box keeps its timer. After it, the box fails with
+		// the timeout, as it would have in the create.
+		if sandbox.Converged() && model.SandboxIsLive(sandbox) {
+			if !awaitingSourcePush(sandbox) {
+				return reconcile.Result{}, nil
+			}
+			if err := parkForSourcePush(sandbox); err != nil {
+				sandbox.ObservedGeneration = generation
+				sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
+				if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
+					return reconcile.Result{}, updateErr
+				}
+				return reconcile.Result{}, err
+			}
+			return armSourceAwaitTimeout(sandbox), nil
+		}
+		// Any other box is re-pinned onto the release's agent first, and the
+		// new generation is what is built. While the server can't resolve
+		// that agent, the build is refused, and the engine retries it.
 		if r.repinBuiltBefore == nil {
 			return reconcile.Result{}, errBuiltBeforeAgentUnresolved
 		}

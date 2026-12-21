@@ -3,14 +3,18 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/gorm"
 
 	api "github.com/discobox-ai/discobox/api/gen"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscred"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // agentOld is the agent a release before save-back was removed pinned.
@@ -288,10 +292,10 @@ func TestEnsureNeverBuildsABoxBuiltBeforeSaveBackRemovalOnItsOlderAgent(t *testi
 		{"new intent, the agent unresolved", true, false, true, true, false, false, false, false, false, false, false, errAgentUnresolved, agentOld, 0, false},
 		{"new intent, the agent resolved", true, true, true, true, false, false, false, false, false, false, false, nil, agentV1, 0, true},
 		{"a settled failure", true, true, true, false, true, false, false, false, false, false, false, nil, agentOld, 0, false},
-		{"a converged running box, as a forced reconcile reaches it", true, true, true, false, false, true, false, false, false, false, false, nil, agentOld, 1, false},
+		{"a converged running box, as a forced reconcile reaches it", true, true, true, false, false, true, false, false, false, false, false, nil, agentOld, 0, false},
 		{"new intent on a box already on the release's agent", true, true, true, true, false, false, true, false, false, false, false, nil, agentV1, 0, true},
 		{"a box this release pinned", true, true, false, false, false, false, false, false, false, false, false, nil, agentV1, 1, false},
-		{"a converged suspended box", true, true, true, false, false, false, false, true, false, false, false, nil, agentOld, 1, false},
+		{"a converged suspended box", true, true, true, false, false, false, false, true, false, false, false, nil, agentOld, 0, false},
 		{"a repair of a box already on the release's agent", true, true, true, true, false, false, true, false, true, false, false, nil, agentV1, 0, true},
 		{"an automatic repair of a box already on the release's agent", true, true, true, true, false, false, true, false, false, true, false, nil, agentV1, 0, true},
 		{"the stop of a box whose repairs landed long ago", true, true, true, false, false, false, false, false, false, false, true, nil, agentV1, 0, true},
@@ -406,5 +410,134 @@ func TestAHarnessChangeOfABoxBuiltBeforeSaveBackRemovalWaitsForTheAgent(t *testi
 	svc.SetReleaseBundles(release(platformNew))
 	if proposal, err := svc.prepareHarnessChange(ctx, sb, change); err != nil || proposal == nil {
 		t.Fatalf("harness change with the agent resolved = %v, %v; want it proposed", proposal, err)
+	}
+}
+
+// setRuntimeState records what the pool last reported for the box. Only state
+// reports write the runtime state, so the test writes it with SQL.
+func setRuntimeState(t *testing.T, st *store.Store, sb *model.Sandbox, state string) {
+	t.Helper()
+	if err := st.Transaction(context.Background(), func(_ *store.Store, db *gorm.DB) error {
+		return db.Exec("UPDATE sandboxes SET runtime_state = ? WHERE id = ?", state, sb.ID).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A box built before save-back was removed stops while the server can't
+// resolve the release's agent, so ensure refuses its build and the engine
+// retries it. A start runs the box again before the retry. The retry must
+// leave the running box alone: on a Docker pool a create would replace its
+// container, stop the person's session, and build it on its older agent.
+// The box's next stop then re-pins it.
+func TestTheRetryOfARefusedBuildLeavesABoxBuiltBeforeSaveBackRemovalRunning(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newUpgradeEngineFixture(t)
+	manualProject(t, svc)
+	config := bundledConfig(t, st, codexBundle, codexBundleV2)
+	sb := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+		sb.AgentBundle, sb.AgentBundleDigest = agentRef, agentOld
+	})
+	provider := &retryRecordingProvider{}
+	job := &sandboxReconcileJob{SandboxReconciler: svc.NewSandboxReconciler(), service: svc}
+	job.provider = provider
+	reconcileBox := func() error {
+		_, err := job.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID))
+		return err
+	}
+
+	setRuntimeState(t, st, sb, model.SandboxRuntimeStateStopped)
+	if err := reconcileBox(); !errors.Is(err, errAgentUnresolved) {
+		t.Fatalf("the stop's reconcile = %v, want the build refused while the agent is unresolved", err)
+	}
+
+	setRuntimeState(t, st, sb, model.SandboxRuntimeStateRunning)
+	svc.SetReleaseBundles(release(platformNew))
+	if err := reconcileBox(); err != nil {
+		t.Fatalf("the retry = %v, want it to leave the running box alone", err)
+	}
+	got, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.creates != 0 || got.AgentBundleDigest != agentOld || got.Generation != sb.Generation {
+		t.Fatalf("creates %d, agent %q, generation %d from %d; want the running box left as it is",
+			provider.creates, got.AgentBundleDigest, got.Generation, sb.Generation)
+	}
+
+	setRuntimeState(t, st, sb, model.SandboxRuntimeStateStopped)
+	if err := reconcileBox(); err != nil {
+		t.Fatalf("the next stop's reconcile = %v", err)
+	}
+	got, err = st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentBundleDigest != agentV1 || got.Generation == sb.Generation {
+		t.Fatalf("agent %q, generation %d from %d; want the stopped box re-pinned onto the release's agent",
+			got.AgentBundleDigest, got.Generation, sb.Generation)
+	}
+}
+
+// A converged box built before save-back was removed that is parked for its
+// client's source push is live, so ensure builds nothing for it. Before the
+// push's deadline, the box keeps the timer that ends the wait. After the
+// deadline, the box fails with the timeout, as the create path would fail it,
+// and is not requeued at a deadline already past.
+func TestABoxBuiltBeforeSaveBackRemovalAwaitingItsSourceGivesUpAtItsDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		parkedAt time.Duration
+		wantFail bool
+	}{
+		{"before the deadline", -time.Minute, false},
+		{"after the deadline", -sourcePushTimeout - time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, st := newUpgradeEngineFixture(t)
+			svc.SetReleaseBundles(release(platformNew))
+			config := bundledConfig(t, st, codexBundle, codexBundleV2)
+			sb := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1, func(sb *model.Sandbox) {
+				sb.PinRefresh = ""
+				sb.AgentBundle, sb.AgentBundleDigest = agentRef, agentOld
+				sb.State = model.SandboxStateAwaitingSource
+				sb.StateChangedAt = time.Now().UTC().Add(tc.parkedAt)
+				sb.Source = &model.GitSource{Kind: "git", Delivery: model.GitSourceDeliveryPush}
+			})
+			stored, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !stored.Converged() || !awaitingSourcePush(stored) || stored.StateChangedAt.IsZero() {
+				t.Fatalf("fixture: converged %v, awaiting its push %v, state changed at %v", stored.Converged(), awaitingSourcePush(stored), stored.StateChangedAt)
+			}
+			provider := &retryRecordingProvider{}
+			job := &sandboxReconcileJob{SandboxReconciler: svc.NewSandboxReconciler(), service: svc}
+			job.provider = provider
+			result, err := job.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID))
+			got, getErr := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			if provider.creates != 0 || got.AgentBundleDigest != agentOld {
+				t.Fatalf("creates %d, agent %q; want no build on the older agent", provider.creates, got.AgentBundleDigest)
+			}
+			if !tc.wantFail {
+				if want := armSourceAwaitTimeout(stored); err != nil || result != want || got.State != model.SandboxStateAwaitingSource {
+					t.Fatalf("reconcile = %+v, %v, state %q; want %+v and the box still awaiting its source", result, err, got.State, want)
+				}
+				return
+			}
+			// The job settles the failure, so it reports none to the engine.
+			message := ""
+			if got.ErrorMessage != nil {
+				message = *got.ErrorMessage
+			}
+			if err != nil || got.State != model.SandboxStateFailed || !strings.Contains(message, "waiting for the client to push the source") || !got.Converged() {
+				t.Fatalf("reconcile error %v, state %q, error message %q, converged %v; want the box failed with the push timeout",
+					err, got.State, message, got.Converged())
+			}
+		})
 	}
 }
