@@ -233,6 +233,15 @@ func (k *rexKeeper) programExit(ctx context.Context, stream *rexexec.RunData) (e
 			got, err := stream.Exit(call, k.spec.RexSession, k.spec.RexBlock)
 			cancel()
 			if err != nil {
+				// Rex answers and has no such block: a client closed it, which
+				// hangs the program up. That is how the run ended, as a signal
+				// ends a program a shim ran, and not rex going away. The
+				// program's own status is not recoverable once its block is
+				// gone, so the keeper records the hangup as the end: 129 and
+				// the text are the keeper's, not rex's.
+				if rexexec.IsNotFound(err) && stream.Answers(answer) {
+					return &rexexec.ProgramExit{Code: 128 + int64(syscall.SIGHUP), Error: "signal: hangup"}, false
+				}
 				slog.Warn("read the program's exit", "execID", k.spec.ExecID, "error", err)
 				return nil, !stream.Answers(answer)
 			}
