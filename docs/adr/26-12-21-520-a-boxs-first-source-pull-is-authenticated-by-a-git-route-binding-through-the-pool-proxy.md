@@ -1,6 +1,6 @@
 # 26-12-21-520 — A box's first source pull is authenticated by a git route binding, through the pool proxy
 
-- **Status**: Proposed (supersedes the proposal in
+- **Status**: Accepted (supersedes the proposal in
   [#2698](https://github.com/discobox-ai/discobox/pull/2698), ADR
   26-12-04-512, which was never merged; extends
   [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)
@@ -14,6 +14,7 @@
   [26-11-24-142](26-11-24-142-a-push-refreshes-a-remote-sources-pool-copy-of-its-remote.md)
   §3 the same way)
 - **Date**: 2026-12-21
+- Accepted by merging #2730, 2026-12-21
 - **Issue**: #2728
 - Sponsored by the owner, 2026-12-21: "can you takeover 2698, but rewrite the
   ADR to our design and supercede 2698. I'll sponsor the issue/PR."
