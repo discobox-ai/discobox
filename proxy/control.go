@@ -285,7 +285,7 @@ func (s *Server) handleControlHTTPArtifact(w http.ResponseWriter, r *http.Reques
 		// are bounded by different settings, so the answer names which.
 		reason := "reclaimed to keep the pool's audit spool within its budget"
 		if artifact == "response-body" && row.ResponseBodyFormat == audit.BodyFormatCache {
-			reason = "no longer held by the pool's response cache, which holds the recorded body: evicted under its own size ceiling, or the cache is off"
+			reason = "no longer held by the pool's response cache, which holds the recorded body: evicted under its own size ceiling, deleted because the cache could not tell that it was whole, or the cache is off"
 		}
 		http.Error(w, reason, http.StatusGone)
 		return

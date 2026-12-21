@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -102,6 +103,9 @@ func TestConcurrentCommitsOfOneKeyCountTheEntryOnDisk(t *testing.T) {
 // must leave the sidecar to the entry another store already published, or the
 // next start deletes that entry as unreachable.
 func TestFailedCommitKeepsAPublishedEntryAcrossRestart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses to remove a file that is still open")
+	}
 	cfg := Config{Enabled: true, Dir: t.TempDir(), MaxSizeBytes: 1 << 20, Patterns: []string{`.*`}}
 	c, err := New(cfg)
 	if err != nil {
@@ -121,10 +125,10 @@ func TestFailedCommitKeepsAPublishedEntryAcrossRestart(t *testing.T) {
 	if err := puts[0].Commit(); err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
-	// A successor proxy's start removes the temporary files of this one. Windows
-	// refuses to remove a file that is still open, so the store is pointed at a
-	// name that does not exist, which fails its rename the same way.
-	puts[1].tempPath += "-removed"
+	// A successor proxy's start removes the staged files of this one.
+	if err := os.Remove(puts[1].file.Name()); err != nil {
+		t.Fatal(err)
+	}
 	if err := puts[1].Commit(); err == nil {
 		t.Fatal("Commit() of a store whose file is gone succeeded")
 	}

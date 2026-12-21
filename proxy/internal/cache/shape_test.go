@@ -64,59 +64,31 @@ func TestHitReplaysAFixedShape(t *testing.T) {
 	}
 }
 
-// An entry written before the cache stored a fixed shape holds what the origin
-// sent. One admission would refuse today is dropped, files and all; the rest
-// replay the fixed shape.
-func TestOlderEntriesAreReadAsTheFixedShape(t *testing.T) {
-	cases := []struct {
-		name   string
-		status int
-		header http.Header
-		served bool
-	}{
-		{"203", http.StatusNonAuthoritativeInfo, http.Header{"Content-Type": []string{"application/octet-stream"}}, false},
-		{"204", http.StatusNoContent, http.Header{}, false},
-		{"encoded", http.StatusOK, http.Header{"Content-Type": []string{"application/octet-stream"}, "Content-Encoding": []string{"deflate"}}, false},
-		{"extra headers", http.StatusOK, http.Header{"Content-Type": []string{"text/html"}, "Set-Cookie": []string{"session=1"}, "X-Evil": []string{"1"}}, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+// An entry written by an older release does not record how long its body is, so
+// nothing says whether a hard stop cut it short. Startup deletes it, whatever
+// the origin sent with it.
+func TestEntriesWithNoRecordedSizeAreDeletedAtStartup(t *testing.T) {
+	for name, header := range map[string]http.Header{
+		"registry blob": {"Content-Type": []string{"application/octet-stream"}},
+		"extra headers": {"Content-Type": []string{"text/html"}, "Set-Cookie": []string{"session=1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			req := cacheableRequest(t, "c")
-			key := (&Matcher{}).GenerateKey(req)
-			writeOldEntry(t, dir, key, tc.status, tc.header, "layer")
+			key := (&Matcher{}).GenerateKey(cacheableRequest(t, "c"))
+			writeOldEntry(t, dir, key, header, "layer")
 
 			c, err := New(Config{Enabled: true, Dir: dir, MaxSizeBytes: 4096, ContentAware: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry, err := c.Get(key)
-			if !tc.served {
-				if !errors.Is(err, ErrMiss) {
-					t.Fatalf("Get() error = %v, want ErrMiss", err)
-				}
-				if _, err := os.Stat(filepath.Join(dir, cacheKey(key))); !os.IsNotExist(err) {
-					t.Errorf("the refused entry's file is still on disk: %v", err)
-				}
-				if _, err := os.Stat(filepath.Join(dir, cacheKey(key)+metaSuffix)); !os.IsNotExist(err) {
-					t.Errorf("the refused entry's sidecar is still on disk: %v", err)
-				}
-				if s := c.Stats(); s.CurrentSize != 0 {
-					t.Errorf("CurrentSize = %d after dropping the only entry", s.CurrentSize)
-				}
-				return
+			if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+				t.Errorf("startup left %v on disk (err %v), want nothing", left, err)
 			}
-			if err != nil {
-				t.Fatalf("Get() error = %v", err)
+			if _, err := c.Get(key); !errors.Is(err, ErrMiss) {
+				t.Errorf("Get() error = %v, want ErrMiss", err)
 			}
-			got := RestoreResponse(entry, req)
-			defer got.Body.Close()
-			want := http.Header{
-				"Content-Length":        []string{"5"},
-				"Docker-Content-Digest": []string{"sha256:" + strings.Repeat("c", 64)},
-			}
-			if got.StatusCode != http.StatusOK || !headersEqual(got.Header, want) {
-				t.Errorf("hit = %d %v, want 200 %v", got.StatusCode, got.Header, want)
+			if s := c.Stats(); s.CurrentSize != 0 {
+				t.Errorf("CurrentSize = %d after dropping the only entry", s.CurrentSize)
 			}
 		})
 	}
@@ -176,10 +148,10 @@ func TestRegistryContentType(t *testing.T) {
 }
 
 // writeOldEntry writes an entry and its sidecar the way the cache did before it
-// stored a fixed shape.
-func writeOldEntry(t *testing.T, dir, key string, status int, header http.Header, body string) {
+// recorded the size of a body.
+func writeOldEntry(t *testing.T, dir, key string, header http.Header, body string) {
 	t.Helper()
-	line, err := json.Marshal(entryHeader{StatusCode: status, Headers: header, CachedAt: time.Now().UTC()})
+	line, err := json.Marshal(map[string]any{"StatusCode": http.StatusOK, "Headers": header, "CachedAt": time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
