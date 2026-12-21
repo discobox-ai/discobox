@@ -92,7 +92,7 @@ flowchart LR
   resolve. It hands the create the source's config with its sealed fields
   joined in, so the copy seals them again in its own row. A project copy and a
   default provider's copy take the source's name through
-  `services.PrintableName`, since a name stored before the check can hold a
+  `services.CopiedName`, since a name stored before the check can hold a
   character it refuses.
 - Provider instance deletion must refuse deletion (409) while pools are still
   bound to the instance: pools bind immutably at create, and sandboxes hang off
