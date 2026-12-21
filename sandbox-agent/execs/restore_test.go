@@ -200,7 +200,7 @@ func TestAFailedTakeoverClearsTheStartItConfirmed(t *testing.T) {
 		t.Fatalf("the run did not start: %+v", started)
 	}
 	manager.failTakeover(ctx, created.ID, started.BlockID, "the restored shell was not taken back")
-	got, ok := manager.Get(created.ID)
+	got, ok := manager.Get(context.Background(), created.ID)
 	if !ok || got.Status != StatusFailed || got.StartedAt != nil || got.PID != 0 {
 		t.Fatalf("exec = %s, started %v, pid %d (found %v)", got.Status, got.StartedAt, got.PID, ok)
 	}
@@ -236,7 +236,7 @@ func TestAFailedTakeoverIsNotFailedTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager.TakeoverFailed(ctx, started.BlockID)
-	if got, _ := manager.Get(created.ID); got.Status != StatusRunning {
+	if got, _ := manager.Get(context.Background(), created.ID); got.Status != StatusRunning {
 		t.Fatalf("a run whose takeover the agent had ended is %s, want it left alone", got.Status)
 	}
 }
