@@ -138,7 +138,7 @@ func (r *Reconciler) Sync(ctx context.Context, logger *slog.Logger) {
 	// should a stale record double up, the newest is the instance's and the
 	// rest are removed.
 	byName := map[string]execs.Exec{}
-	for _, ex := range r.Execs.List() {
+	for _, ex := range r.Execs.List(ctx) {
 		name := strings.TrimSpace(ex.Metadata[MetadataMonitorName])
 		if name == "" {
 			continue

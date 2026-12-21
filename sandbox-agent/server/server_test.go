@@ -664,6 +664,10 @@ func (sandboxAgentNoopAudit) LoadExecRecords(context.Context) ([]execs.Exec, err
 	return nil, nil
 }
 
+func (sandboxAgentNoopAudit) LoadExecRecord(context.Context, string) (execs.Exec, bool, error) {
+	return execs.Exec{}, false, nil
+}
+
 func (sandboxAgentNoopAudit) DeleteExecRecord(context.Context, string) error {
 	return nil
 }

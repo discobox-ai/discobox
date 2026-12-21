@@ -138,7 +138,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		// And the stop is the last word: what the unit going away reports
 		// afterwards does not turn a requested stop into a lost exec.
 		time.Sleep(200 * time.Millisecond)
-		if got, _ := agent.manager.Get(exec.ID); got.Status != StatusExited || !got.Stopped {
+		if got, _ := agent.manager.Get(context.Background(), exec.ID); got.Status != StatusExited || !got.Stopped {
 			t.Fatalf("exec after the unit went away = %s (stopped %v), want exited and stopped", got.Status, got.Stopped)
 		}
 	})
@@ -334,7 +334,7 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		first.stop()
 
 		second := startContractAgent(t, newUnits, runtimeDir, audit)
-		if got, _ := second.manager.Get(survivor.ID); got.Status != StatusRunning {
+		if got, _ := second.manager.Get(context.Background(), survivor.ID); got.Status != StatusRunning {
 			t.Fatalf("an exec still running across the restart reads %s", got.Status)
 		}
 
@@ -539,7 +539,7 @@ func startContractAgent(t *testing.T, newUnits func(*testing.T, string) UnitMana
 	// Whatever a test leaves running is stopped, through the unit manager
 	// whichever lifetime it was started under.
 	t.Cleanup(func() {
-		for _, exec := range manager.List() {
+		for _, exec := range manager.List(context.Background()) {
 			_ = units.Stop(context.Background(), exec.Unit)
 		}
 	})
@@ -642,6 +642,13 @@ func (a *contractAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 		out = append(out, cloneExec(exec))
 	}
 	return out, nil
+}
+
+func (a *contractAudit) LoadExecRecord(_ context.Context, id string) (Exec, bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	exec, ok := a.records[id]
+	return cloneExec(exec), ok, nil
 }
 
 func (a *contractAudit) DeleteExecRecord(_ context.Context, id string) error {

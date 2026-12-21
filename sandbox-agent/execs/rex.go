@@ -323,28 +323,50 @@ const retireLinger = 60 * time.Second
 // ends whatever its program left running (as a service's control group was
 // on its main process's exit), and its block closes after linger. It is done
 // once per run in this process's life, and again after an agent restart,
-// which is harmless: both are gone by then. An observation retires in the
-// background: a scope stop can take up to its timeout, and the watcher and
-// sweep that observe ended runs must not wait on it.
+// which is harmless: both are gone by then.
 func (m *Manager) retireRex(ctx context.Context, exec Exec, linger time.Duration) {
+	if unit, ok := m.claimRexRetirement(exec); ok {
+		m.stopRexRun(ctx, exec, unit, linger)
+	}
+}
+
+// retireRexInBackground is retireRex for an observation: a scope stop can
+// take up to its timeout, and the watcher and sweep that observe ended runs
+// must not wait on it. The claim is taken here, before any goroutine, so an
+// ended run observed again (every listing observes every ended exec) costs a
+// map lookup and starts nothing.
+func (m *Manager) retireRexInBackground(ctx context.Context, exec Exec, linger time.Duration) {
+	if unit, ok := m.claimRexRetirement(exec); ok {
+		go m.stopRexRun(ctx, exec, unit, linger)
+	}
+}
+
+// claimRexRetirement marks an ended rex run's unit retired, and reports
+// whether this call is the one to retire it: false for a run not on rex, or
+// one already claimed.
+func (m *Manager) claimRexRetirement(exec Exec) (string, bool) {
 	if !exec.onRex() || m.rex == nil || exec.Unit == "" {
-		return
+		return "", false
 	}
 	unit := unitName(exec)
 	m.recordsMu.Lock()
+	defer m.recordsMu.Unlock()
 	if m.rexRetired[unit] {
-		m.recordsMu.Unlock()
-		return
+		return "", false
 	}
 	m.rexRetired[unit] = true
 	delete(m.rexRuns, unitBaseName(unit))
-	m.recordsMu.Unlock()
+	return unit, true
+}
+
+// stopRexRun stops a claimed run's scope and closes its block.
+func (m *Manager) stopRexRun(ctx context.Context, exec Exec, unit string, linger time.Duration) {
 	// Its own bound, not the caller's: a retirement outlasts the call that
 	// found the end.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	_ = m.units.Stop(ctx, unit)
-	m.rex.CloseBlock(unitName(exec), exec.BlockID, linger)
+	m.rex.CloseBlock(unit, exec.BlockID, linger)
 }
 
 // AdoptRun puts a rex run's launcher into the run's unit, a scope, through
@@ -482,7 +504,7 @@ func (m *Manager) awaitRex(ctx context.Context, exec Exec, wait ShimWait) (ShimW
 	// the launcher's last watch line or the run's retirement ended the
 	// wait, the record says which by now.
 	if held.Reason == shimruntime.WaitExit {
-		if ended, ok := m.Get(exec.ID); ok && ended.Status == StatusLost {
+		if ended, ok := m.Get(ctx, exec.ID); ok && ended.Status == StatusLost {
 			return ShimWaitResult{}, ErrExecLost
 		}
 	}

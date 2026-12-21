@@ -203,7 +203,7 @@ func TestStopKeepsTheRecordAndSaysItWasStopped(t *testing.T) {
 		t.Fatalf("stopped %d units, want 1", len(units.Stops))
 	}
 	// And the listing agrees, which is what a second window would see.
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestAServiceThatExitsStaysExited(t *testing.T) {
 			if _, err := manager.Start(context.Background(), "api"); err != nil {
 				t.Fatalf("start: %v", err)
 			}
-			service, err := manager.Get("api")
+			service, err := manager.Get(context.Background(), "api")
 			if err != nil {
 				t.Fatalf("get: %v", err)
 			}
@@ -333,7 +333,7 @@ func TestStartRefusesAnUnrunnableDeclaration(t *testing.T) {
 
 func TestGetUnknownServiceIsNotFound(t *testing.T) {
 	manager, _, _ := newTestManager(t)
-	if _, err := manager.Get("nope"); err == nil {
+	if _, err := manager.Get(context.Background(), "nope"); err == nil {
 		t.Fatal("get succeeded, want ErrNotFound")
 	}
 }
@@ -349,7 +349,7 @@ func TestListSeesDeclarationsAddedWhileRunning(t *testing.T) {
 	}
 
 	writeService(t, root, "20-late.sh", "#!/bin/sh\n#---\n# name: Late\n#---\nexec sleep 1\n", 0o755)
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestEnsureStartedStartsEveryRunnableService(t *testing.T) {
 	if len(units.Starts) != 2 {
 		t.Fatalf("started %d units, want 2", len(units.Starts))
 	}
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -569,7 +569,7 @@ func TestAnImageDeclarationOfAFeatureTurnedOffIsNotRead(t *testing.T) {
 	}
 	writeService(t, root, "20-mine.yaml", "id: mine\nfeature: desktop\nport: 7000\nprotocol: http\n", 0o644)
 	ids := func() []string {
-		listed, err := manager.List()
+		listed, err := manager.List(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -633,7 +633,7 @@ func TestServiceWaitsDoNotSerializeBootLaunches(t *testing.T) {
 		}
 	}
 	for {
-		service, err := manager.Get("selected")
+		service, err := manager.Get(context.Background(), "selected")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -646,7 +646,7 @@ func TestServiceWaitsDoNotSerializeBootLaunches(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	service, err := manager.Get("all")
+	service, err := manager.Get(context.Background(), "all")
 	if err != nil || service.ExecID != "" {
 		t.Fatalf("started before provisioning: %+v, %v", service, err)
 	}
@@ -654,7 +654,7 @@ func TestServiceWaitsDoNotSerializeBootLaunches(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	service, err = manager.Get("all")
+	service, err = manager.Get(context.Background(), "all")
 	if err != nil || service.Status != StatusRunning {
 		t.Fatalf("after provisioning: %+v, %v", service, err)
 	}
@@ -778,7 +778,7 @@ func TestBootDiscoversImageServicesInstalledDuringProvisioning(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	for {
-		service, err := manager.Get("early")
+		service, err := manager.Get(context.Background(), "early")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -808,7 +808,7 @@ func TestBootDiscoversImageServicesInstalledDuringProvisioning(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]Status{"early": StatusRunning, "late-image": StatusRunning, "late-project": StatusStopped, "shadow": StatusStopped} {
-		service, err := manager.Get(id)
+		service, err := manager.Get(context.Background(), id)
 		if err != nil || service.Status != want {
 			t.Errorf("%s: %+v, %v; want %s", id, service, err, want)
 		}
@@ -881,7 +881,7 @@ func TestStartReprovisionedStartsWhatAFailedFeatureKeptDown(t *testing.T) {
 	if err := manager.EnsureStarted(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if api, err := manager.Get("api"); err != nil || api.Status == StatusRunning {
+	if api, err := manager.Get(context.Background(), "api"); err != nil || api.Status == StatusRunning {
 		t.Fatalf("api at boot: %+v, %v", api, err)
 	}
 	if _, err := manager.Stop(context.Background(), "web"); err != nil {
@@ -894,13 +894,13 @@ func TestStartReprovisionedStartsWhatAFailedFeatureKeptDown(t *testing.T) {
 	if err := manager.StartReprovisioned(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if api, err := manager.Get("api"); err != nil || api.Status != StatusRunning {
+	if api, err := manager.Get(context.Background(), "api"); err != nil || api.Status != StatusRunning {
 		t.Fatalf("api after reprovisioning: %+v, %v", api, err)
 	}
-	if web, err := manager.Get("web"); err != nil || web.Status == StatusRunning {
+	if web, err := manager.Get(context.Background(), "web"); err != nil || web.Status == StatusRunning {
 		t.Fatalf("a stopped service was started again: %+v, %v", web, err)
 	}
-	if late, err := manager.Get("late"); err != nil || late.ExecID != "" {
+	if late, err := manager.Get(context.Background(), "late"); err != nil || late.ExecID != "" {
 		t.Fatalf("a declaration added after boot was autostarted: %+v, %v", late, err)
 	}
 	if got := len(units.Starts) - starts; got != 1 {
@@ -940,7 +940,7 @@ func TestOnlyANamedImageServiceCarriesAnAccessToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new service manager: %v", err)
 	}
-	listed, err := manager.List()
+	listed, err := manager.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -951,13 +951,13 @@ func TestOnlyANamedImageServiceCarriesAnAccessToken(t *testing.T) {
 	if got["ai.discobox.desktop"] != "secret" || got["ai.discobox.other"] != "" || len(got) != 2 {
 		t.Fatalf("access tokens = %v, want the desktop's alone", got)
 	}
-	if service, err := manager.Get("ai.discobox.desktop"); err != nil || service.AccessToken != "secret" {
+	if service, err := manager.Get(context.Background(), "ai.discobox.desktop"); err != nil || service.AccessToken != "secret" {
 		t.Fatalf("get = %q, %v, want the token", service.AccessToken, err)
 	}
 	if err := os.Remove(token); err != nil {
 		t.Fatal(err)
 	}
-	if service, err := manager.Get("ai.discobox.desktop"); err != nil || service.AccessToken != "" {
+	if service, err := manager.Get(context.Background(), "ai.discobox.desktop"); err != nil || service.AccessToken != "" {
 		t.Fatalf("with no token file: get = %q, %v, want no token and no error", service.AccessToken, err)
 	}
 }

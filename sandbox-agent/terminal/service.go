@@ -262,8 +262,10 @@ func (s *Service) SetHookSocketPath(path string) {
 
 // Delegations to the underlying exec primitive.
 
-func (s *Service) List() []execs.Exec               { return s.execs.List() }
-func (s *Service) Get(id string) (execs.Exec, bool) { return s.execs.Get(id) }
+func (s *Service) List(ctx context.Context) []execs.Exec { return s.execs.List(ctx) }
+func (s *Service) Get(ctx context.Context, id string) (execs.Exec, bool) {
+	return s.execs.Get(ctx, id)
+}
 func (s *Service) Start(ctx context.Context, id string) (execs.Exec, error) {
 	if s.loadBootSkills != nil {
 		if err := s.loadBootSkills(ctx); err != nil && !errors.Is(err, errSkillsRolledBack) {
@@ -432,7 +434,7 @@ func (s *Service) Revive(ctx context.Context, id string) (execs.Exec, error) {
 	// Only a relaunch waits: a terminal still running needs nothing the box
 	// provisions, and attaching to it must not wait on, or fail with, a run
 	// started under it by an agent restart.
-	if exec, ok := s.execs.Get(id); (!ok || s.Relaunches(exec)) && !s.launching(id) {
+	if exec, ok := s.execs.Get(ctx, id); (!ok || s.Relaunches(exec)) && !s.launching(id) {
 		if err := s.awaitProvisioned(ctx); err != nil {
 			return execs.Exec{}, err
 		}
@@ -461,8 +463,8 @@ func (s *Service) launching(key string) bool {
 }
 
 // runningPrimary is the primary terminal when one is running.
-func (s *Service) runningPrimary() (execs.Exec, bool) {
-	for _, exec := range s.List() {
+func (s *Service) runningPrimary(ctx context.Context) (execs.Exec, bool) {
+	for _, exec := range s.List(ctx) {
 		if IsPrimary(exec) && exec.Status == execs.StatusRunning {
 			return exec, true
 		}
@@ -493,7 +495,7 @@ func (s *Service) awaitProvisioned(ctx context.Context) error {
 }
 
 func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
-	exec, ok := s.execs.Get(id)
+	exec, ok := s.execs.Get(ctx, id)
 	if !ok {
 		return execs.Exec{}, ErrNotFound
 	}
@@ -755,7 +757,7 @@ func (s *Service) ResolvePrimary(ctx context.Context) (execs.Exec, error) {
 	if strings.TrimSpace(exec.ID) != "" {
 		return exec, nil
 	}
-	if exec, ok := selectLivePrimary(s.List()); ok {
+	if exec, ok := selectLivePrimary(s.List(ctx)); ok {
 		return exec, nil
 	}
 	return execs.Exec{}, execs.ErrNotFound
@@ -765,18 +767,18 @@ func (s *Service) ResolvePrimary(ctx context.Context) (execs.Exec, error) {
 // relaunching it. It is the read-only counterpart to ResolvePrimary, used for
 // status reads (e.g. a client's attach done-check) that must observe a genuine
 // exit rather than trigger a resume.
-func (s *Service) CurrentPrimary() (execs.Exec, bool) {
-	return selectLivePrimary(s.List())
+func (s *Service) CurrentPrimary(ctx context.Context) (execs.Exec, bool) {
+	return selectLivePrimary(s.List(ctx))
 }
 
 // PrimaryProgramStatus observes the current primary without launching one.
 // Errors from its shim are preserved rather than mistaken for an absent report.
-func (s *Service) PrimaryProgramStatus() (*programstatus.Status, error) {
-	e, ok := s.CurrentPrimary()
+func (s *Service) PrimaryProgramStatus(ctx context.Context) (*programstatus.Status, error) {
+	e, ok := s.CurrentPrimary(ctx)
 	if !ok {
 		return nil, nil
 	}
-	return s.execs.ProgramStatus(context.Background(), e.ID)
+	return s.execs.ProgramStatus(ctx, e.ID)
 }
 
 // selectLivePrimary picks the primary terminal to attach to: a running/starting
@@ -835,7 +837,7 @@ func (s *Service) ensurePrimary(ctx context.Context, prompt []string) (execs.Exe
 	// launch: neither waits, since an agent restart provisions again under a
 	// harness that never stopped, and attaching to it must not wait on that
 	// run or fail with it.
-	if _, running := s.runningPrimary(); !running && !s.launching(primaryLaunchKey) {
+	if _, running := s.runningPrimary(ctx); !running && !s.launching(primaryLaunchKey) {
 		if err := s.awaitProvisioned(ctx); err != nil {
 			return execs.Exec{}, err
 		}
@@ -926,7 +928,7 @@ func livePrimary(list []execs.Exec) (execs.Exec, bool) {
 // concurrent with itself.
 func (s *Service) launchPrimary(ctx context.Context, prompt []string) (execs.Exec, error) {
 	var newest *execs.Exec
-	for _, existing := range s.List() {
+	for _, existing := range s.List(ctx) {
 		if !IsPrimary(existing) {
 			continue
 		}

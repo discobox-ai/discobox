@@ -1,6 +1,7 @@
 package autostop
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -36,17 +37,17 @@ func TestSleepWaitsForGraceAndPrimaryWorking(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &clock{now: epoch}
 			p := newPolicy(t, c, nil)
-			p.primaryStatus = func() (*programstatus.Status, error) { return tc.status, tc.readErr }
+			p.primaryStatus = func(context.Context) (*programstatus.Status, error) { return tc.status, tc.readErr }
 			writeRequest(t, p.sleepDir, "agent", epoch)
 			c.Set(epoch.Add(tc.age))
-			state := p.Evaluate(c.Now())
+			state := p.Evaluate(context.Background(), c.Now())
 			if !state.Sleep.IsZero() != tc.eligible {
 				t.Fatalf("sleep=%+v eligible=%v", state.Sleep, tc.eligible)
 			}
-			if _, err := p.Confirm(ReasonIdle); !errors.Is(err, ErrNotConfirmed) {
+			if _, err := p.Confirm(context.Background(), ReasonIdle); !errors.Is(err, ErrNotConfirmed) {
 				t.Fatalf("pending sleep allowed idle: %v", err)
 			}
-			_, err := p.Confirm(ReasonSleep)
+			_, err := p.Confirm(context.Background(), ReasonSleep)
 			if (err == nil) != tc.eligible {
 				t.Fatalf("confirm=%v eligible=%v", err, tc.eligible)
 			}
@@ -61,7 +62,7 @@ func TestSleepRechecksRequestsAndPrimary(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	var working bool
-	p.primaryStatus = func() (*programstatus.Status, error) {
+	p.primaryStatus = func(context.Context) (*programstatus.Status, error) {
 		if working {
 			return &programstatus.Status{State: programstatus.Working}, nil
 		}
@@ -69,20 +70,20 @@ func TestSleepRechecksRequestsAndPrimary(t *testing.T) {
 	}
 	writeRequest(t, p.sleepDir, "old", epoch)
 	c.Set(epoch.Add(20 * time.Second))
-	if p.Evaluate(c.Now()).Sleep.IsZero() {
+	if p.Evaluate(context.Background(), c.Now()).Sleep.IsZero() {
 		t.Fatal("sleep not eligible")
 	}
 	working = true
-	if _, err := p.Confirm(ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("working resumed: %v", err)
 	}
 	working = false
 	writeRequest(t, p.sleepDir, "new", c.Now())
-	if _, err := p.Confirm(ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("new request: %v", err)
 	}
 	c.Set(epoch.Add(36 * time.Second))
-	if _, err := p.Confirm(ReasonSleep); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); err != nil {
 		t.Fatal(err)
 	}
 	if len(ReadRequests(p.sleepDir)) != 0 {
@@ -93,20 +94,22 @@ func TestSleepRechecksRequestsAndPrimary(t *testing.T) {
 func TestSleepRefreshCancellationAndRestart(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
-	read := func() (*programstatus.Status, error) { return &programstatus.Status{State: programstatus.Working}, nil }
+	read := func(context.Context) (*programstatus.Status, error) {
+		return &programstatus.Status{State: programstatus.Working}, nil
+	}
 	p.primaryStatus = read
 	path := writeRequest(t, p.sleepDir, "agent", epoch)
 	c.Set(epoch.Add(30 * time.Second))
 	restarted := New(Config{Execs: p.execs, PrimaryStatus: read, SleepDir: p.sleepDir, LeaseDir: p.leaseDir, WakeDir: p.wakeDir, ControlPlaneMarker: p.controlPlaneMarker, HandoverMarker: p.handoverMarker, Now: c.Now})
-	if !restarted.Evaluate(c.Now()).Sleep.IsZero() {
+	if !restarted.Evaluate(context.Background(), c.Now()).Sleep.IsZero() {
 		t.Fatal("restart bypassed working")
 	}
 	c.Set(epoch.Add(2 * time.Minute))
-	if restarted.Evaluate(c.Now()).Sleep.IsZero() {
+	if restarted.Evaluate(context.Background(), c.Now()).Sleep.IsZero() {
 		t.Fatal("ceiling not honored after restart")
 	}
 	writeRequest(t, p.sleepDir, "agent", c.Now())
-	if !restarted.Evaluate(c.Now()).Sleep.IsZero() {
+	if !restarted.Evaluate(context.Background(), c.Now()).Sleep.IsZero() {
 		t.Fatal("refresh did not restart grace")
 	}
 	if err := os.Remove(path); err != nil {
@@ -114,7 +117,7 @@ func TestSleepRefreshCancellationAndRestart(t *testing.T) {
 	}
 	restarted.SetIdleTimeout(time.Second)
 	c.Set(c.Now().Add(2 * time.Second))
-	if !restarted.Evaluate(c.Now()).Idle {
+	if !restarted.Evaluate(context.Background(), c.Now()).Idle {
 		t.Fatal("cancellation did not restore idle policy")
 	}
 }
@@ -140,12 +143,12 @@ func TestLocalSleepDoesNotBypassGraceThroughIdle(t *testing.T) {
 
 func TestSecondaryWorkingDoesNotDeferSleep(t *testing.T) {
 	c := &clock{now: epoch}
-	p := newPolicy(t, c, func() []execs.Exec {
+	p := newPolicy(t, c, func(context.Context) []execs.Exec {
 		return []execs.Exec{{ID: "secondary", ProgramStatus: &programstatus.Status{State: programstatus.Working}}}
 	})
 	writeRequest(t, p.sleepDir, "agent", epoch)
 	c.Set(epoch.Add(SleepGrace))
-	if _, err := p.Confirm(ReasonSleep); err != nil {
+	if _, err := p.Confirm(context.Background(), ReasonSleep); err != nil {
 		t.Fatalf("secondary deferred sleep: %v", err)
 	}
 }

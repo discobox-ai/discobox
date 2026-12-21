@@ -31,7 +31,7 @@ func TestThePrimaryReadsItsPromptFromAFile(t *testing.T) {
 	if err := svc.EnsurePrimary(context.Background(), words); err != nil {
 		t.Fatalf("first launch: %v", err)
 	}
-	first, ok := svc.CurrentPrimary()
+	first, ok := svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary")
 	}
@@ -73,7 +73,7 @@ func TestAPrimaryWithNoPromptHasNoPromptFile(t *testing.T) {
 	if got, ok := fx.units.envs[0][PromptFileEnv]; ok {
 		t.Fatalf("%s = %q, want it unset", PromptFileEnv, got)
 	}
-	primary, ok := fx.svc.CurrentPrimary()
+	primary, ok := fx.svc.CurrentPrimary(context.Background())
 	if !ok {
 		t.Fatal("no primary")
 	}

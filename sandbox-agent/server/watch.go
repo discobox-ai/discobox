@@ -65,7 +65,7 @@ func (h *handler) writeWatch(ctx context.Context, writer *io.PipeWriter) {
 		execChanged, hookRecorded = h.store.ExecSignal(), h.store.HarnessHookSignal()
 		hookCursor = h.store.HarnessHookResumePoint()
 	}
-	list := h.execs.List()
+	list := h.execs.List(ctx)
 	sent, err := h.writeWatchedExecs(writer, list, nil)
 	if err != nil {
 		_ = writer.CloseWithError(err)
@@ -123,7 +123,7 @@ func (h *handler) writeWatch(ctx context.Context, writer *io.PipeWriter) {
 			continue
 		}
 		if readRecords {
-			list = h.execs.List()
+			list = h.execs.List(ctx)
 		} else {
 			list = h.execs.Live(ctx, list)
 		}

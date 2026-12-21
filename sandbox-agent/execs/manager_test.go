@@ -3,6 +3,7 @@ package execs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -456,6 +457,11 @@ func (a *recordingAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 	return out, nil
 }
 
+func (a *recordingAudit) LoadExecRecord(_ context.Context, id string) (Exec, bool, error) {
+	e, ok := a.records[id]
+	return cloneExec(e), ok, nil
+}
+
 // A shim runtime write drops the metadata field; the durable record must still
 // restore harnessId/primary on read so the exec keeps its identity.
 func TestManagerHydratesMetadataAfterRuntimeClobber(t *testing.T) {
@@ -483,7 +489,7 @@ func TestManagerHydratesMetadataAfterRuntimeClobber(t *testing.T) {
 		t.Fatalf("clobber runtime: %v", err)
 	}
 
-	got, ok := manager.Get(created.ID)
+	got, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatalf("exec not found after clobber")
 	}
@@ -492,7 +498,7 @@ func TestManagerHydratesMetadataAfterRuntimeClobber(t *testing.T) {
 	}
 	// And it is still enumerated with its metadata via List.
 	found := false
-	for _, e := range manager.List() {
+	for _, e := range manager.List(context.Background()) {
 		if e.ID == created.ID && e.Metadata["harnessId"] == "codex" {
 			found = true
 		}
@@ -533,14 +539,14 @@ func TestManagerReconcilesDurableRecordWithoutRuntimeFile(t *testing.T) {
 	record.SocketPath = ""
 	audit.records[created.ID] = record
 
-	listed := manager.List()
+	listed := manager.List(context.Background())
 	if len(listed) != 1 || listed[0].SocketPath == "" || listed[0].Status != StatusLost {
 		t.Fatalf("listed execs = %#v", listed)
 	}
 	if listed[0].CurrentBoot {
 		t.Fatal("a record with no runtime file was listed as of the current boot")
 	}
-	if again := manager.List(); len(again) != 1 || !again[0].CurrentBoot {
+	if again := manager.List(context.Background()); len(again) != 1 || !again[0].CurrentBoot {
 		t.Fatalf("a record whose runtime file the listing wrote = %#v, want of the current boot", again)
 	}
 	// List persists the reconciled status back to the derived runtime path;
@@ -548,7 +554,7 @@ func TestManagerReconcilesDurableRecordWithoutRuntimeFile(t *testing.T) {
 	if err := os.Remove(created.RuntimePath); err != nil {
 		t.Fatalf("remove reconciled runtime: %v", err)
 	}
-	got, ok := manager.Get(created.ID)
+	got, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("durable exec not found")
 	}
@@ -564,7 +570,7 @@ func TestManagerReconcilesDurableRecordWithoutRuntimeFile(t *testing.T) {
 	if got.CurrentBoot {
 		t.Fatal("a record read from the durable store alone is of the current boot")
 	}
-	if got, ok := manager.Get(created.ID); !ok || !got.CurrentBoot {
+	if got, ok := manager.Get(context.Background(), created.ID); !ok || !got.CurrentBoot {
 		t.Fatalf("a record read from its runtime file = %#v, want of the current boot", got)
 	}
 }
@@ -655,7 +661,7 @@ func TestManagerReconcilesNeverStartedExecWithVanishedUnit(t *testing.T) {
 		t.Fatalf("remove runtime: %v", err)
 	}
 
-	got, ok := manager.Get(created.ID)
+	got, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("durable exec not found")
 	}
@@ -664,7 +670,7 @@ func TestManagerReconcilesNeverStartedExecWithVanishedUnit(t *testing.T) {
 	}
 	// The status must stay put once the runtime file has been rewritten, so a
 	// later read cannot report the unknown unit's "inactive" as a clean exit.
-	again, ok := manager.Get(created.ID)
+	again, ok := manager.Get(context.Background(), created.ID)
 	if !ok || again.Status != StatusLost {
 		t.Fatalf("second read status = %q (found %v), want lost", again.Status, ok)
 	}
@@ -691,7 +697,7 @@ func TestManagerKeepsUnlaunchedExecStartingWhileRuntimePresent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	got, ok := manager.Get(created.ID)
+	got, ok := manager.Get(context.Background(), created.ID)
 	if !ok || got.Status != StatusStarting {
 		t.Fatalf("status = %q (found %v), want starting", got.Status, ok)
 	}
@@ -1381,5 +1387,43 @@ func TestManagerStartRecordsACommandThatCouldNotRunAsAFailedStart(t *testing.T) 
 		if strings.HasPrefix(event, "exec.started") {
 			t.Fatalf("events = %q, want no exec.started for a command that never ran", events)
 		}
+	}
+}
+
+// A listing costs what is running, not the box's history: a durable record
+// whose run is over is listed as it is, neither observed (a store write) nor
+// asked about again, however many listings there are. A record a reboot left
+// still running is the one reconciled.
+func TestListLeavesSettledRecordsAlone(t *testing.T) {
+	audit := newRecordingAudit()
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  t.TempDir(),
+		Units:       &fakeUnitManager{},
+		Audit:       audit,
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	exited, code := created.Add(time.Minute), int64(0)
+	for i, status := range []Status{StatusExited, StatusFailed, StatusLost} {
+		id := fmt.Sprintf("exec_settled_%d", i)
+		audit.records[id] = Exec{ID: id, Command: []string{"true"}, Unit: "discobox-exec-" + id, Status: status, CreatedAt: created, ExitedAt: &exited, ExitCode: &code}
+	}
+	audit.records["exec_running"] = Exec{ID: "exec_running", Command: []string{"sleep"}, Unit: "discobox-exec-exec_running", Status: StatusRunning, CreatedAt: created, StartedAt: &created}
+
+	for range 3 {
+		if listed := manager.List(context.Background()); len(listed) != 4 {
+			t.Fatalf("listed %d execs, want 4: %#v", len(listed), listed)
+		}
+	}
+	for id, n := range audit.observed {
+		if id != "exec_running" && n != 0 {
+			t.Errorf("settled exec %s observed %d times by listings", id, n)
+		}
+	}
+	if audit.observed["exec_running"] == 0 {
+		t.Error("the record a reboot left running was not reconciled")
 	}
 }

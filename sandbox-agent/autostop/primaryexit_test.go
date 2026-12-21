@@ -19,7 +19,7 @@ type primaryStub struct {
 	ok   bool
 }
 
-func (s *primaryStub) get() (execs.Exec, bool) {
+func (s *primaryStub) get(context.Context) (execs.Exec, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.exec, s.ok
@@ -81,14 +81,14 @@ func TestPrimaryExitedIsTheShellsRunEndingInThisBoot(t *testing.T) {
 			primary.set(tc.exec)
 			p := newExitPolicy(t, c, primary)
 			p.SetControlPlanePower(true)
-			state := p.Evaluate(epoch)
+			state := p.Evaluate(context.Background(), epoch)
 			if got := !state.PrimaryExitedAt.IsZero(); got != tc.want {
 				t.Fatalf("primary exited = %v (%v), want %v", got, state.PrimaryExitedAt, tc.want)
 			}
 			if tc.want && !state.PrimaryExitedAt.Equal(*tc.exec.ExitedAt) {
 				t.Fatalf("primaryExitedAt = %v, want the run's end %v", state.PrimaryExitedAt, *tc.exec.ExitedAt)
 			}
-			_, err := p.Confirm(ReasonExit)
+			_, err := p.Confirm(context.Background(), ReasonExit)
 			if tc.want && err != nil {
 				t.Fatalf("confirm exit = %v, want confirmed", err)
 			}
@@ -103,10 +103,10 @@ func TestPrimaryExitedIsTheShellsRunEndingInThisBoot(t *testing.T) {
 func TestNoPrimaryIsNoExit(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newExitPolicy(t, c, &primaryStub{})
-	if state := p.Evaluate(epoch); !state.PrimaryExitedAt.IsZero() {
+	if state := p.Evaluate(context.Background(), epoch); !state.PrimaryExitedAt.IsZero() {
 		t.Fatalf("primaryExitedAt = %v, want none", state.PrimaryExitedAt)
 	}
-	if _, err := p.Confirm(ReasonExit); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonExit); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("confirm exit = %v, want ErrNotConfirmed", err)
 	}
 }
@@ -118,13 +118,13 @@ func TestConfirmExitRefusesAPrimaryRevivedSinceTheReport(t *testing.T) {
 	primary := &primaryStub{}
 	primary.set(exitedRun())
 	p := newExitPolicy(t, c, primary)
-	if state := p.Evaluate(epoch); state.PrimaryExitedAt.IsZero() {
+	if state := p.Evaluate(context.Background(), epoch); state.PrimaryExitedAt.IsZero() {
 		t.Fatal("exit not reported")
 	}
 	revived := primary.exec
 	revived.Status, revived.StartedAt, revived.ExitedAt, revived.ExitCode = execs.StatusRunning, at(0), nil, nil
 	primary.set(revived)
-	if _, err := p.Confirm(ReasonExit); !errors.Is(err, ErrNotConfirmed) {
+	if _, err := p.Confirm(context.Background(), ReasonExit); !errors.Is(err, ErrNotConfirmed) {
 		t.Fatalf("confirm exit after a revive = %v, want ErrNotConfirmed", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestConfirmExitIgnoresClientsLeasesAndSleepGrace(t *testing.T) {
 	writeRequest(t, p.leaseDir, "build", epoch.Add(time.Hour))
 	writeRequest(t, p.sleepDir, "agent", epoch)
 	writeRequest(t, p.wakeDir, "ci", epoch.Add(time.Hour))
-	wake, err := p.Confirm(ReasonExit)
+	wake, err := p.Confirm(context.Background(), ReasonExit)
 	if err != nil {
 		t.Fatalf("confirm exit = %v, want confirmed", err)
 	}
@@ -179,7 +179,7 @@ func TestRunOnlyReportsAnExitUnderTheControlPlane(t *testing.T) {
 		t.Fatal("powered off while the control plane holds the power")
 	case <-time.After(50 * time.Millisecond):
 	}
-	if state, ok := p.Status(); !ok || state.PrimaryExitedAt.IsZero() {
+	if state, ok := p.Status(context.Background()); !ok || state.PrimaryExitedAt.IsZero() {
 		t.Fatalf("status = %+v, %v, want the exit reported", state, ok)
 	}
 }

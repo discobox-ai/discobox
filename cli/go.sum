@@ -80,8 +80,8 @@ github.com/discobox-ai/iroh-go/libs/windows_arm64 v0.4.0 h1:gIxKszXdZ1v0TCwgLOGF
 github.com/discobox-ai/iroh-go/libs/windows_arm64 v0.4.0/go.mod h1:mLpdkgTL7Jvpc14B/kT5d/pxhjtngOrfczfCt7oPaLA=
 github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4 h1:YtkB9JJlFU0mtgxCkK98Ck98u9BkD/cX9rcCzber6gk=
 github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4/go.mod h1:f/jRa757WUmaOZrbPspXymbg/GnbF+rwe4OLsG7aXYo=
-github.com/discobox-ai/x v0.0.0-20261220231043-71e91bc87c43 h1:CzYWfwS8uDgiWCBogDoqM1toeWwKsyU/FwFkHVMdiB8=
-github.com/discobox-ai/x v0.0.0-20261220231043-71e91bc87c43/go.mod h1:O0umGhDoP1EvfQxPg76fBkXwnoch5CuoUQAlKL8jzfE=
+github.com/discobox-ai/x v0.0.0-20261221022825-824e4a565d6c h1:bKErVjC18YAaT12EJ7CGkx9pfQfX/LaaJ0xHNrFmoxg=
+github.com/discobox-ai/x v0.0.0-20261221022825-824e4a565d6c/go.mod h1:O0umGhDoP1EvfQxPg76fBkXwnoch5CuoUQAlKL8jzfE=
 github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=
 github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/dlclark/regexp2/v2 v2.7.1 h1:yqDtwI1ptXXvEUNpYTk2lad4jLtAcKqkzepn4savSk4=

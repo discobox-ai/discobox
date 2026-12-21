@@ -222,7 +222,7 @@ func TestRunOncePrivateInputDoesNotCreateExecRecord(t *testing.T) {
 	if string(output) != "private-credential" {
 		t.Fatal("private input was not delivered")
 	}
-	if len(manager.List()) != 0 {
+	if len(manager.List(context.Background())) != 0 {
 		t.Fatal("private helper entered exec history")
 	}
 }

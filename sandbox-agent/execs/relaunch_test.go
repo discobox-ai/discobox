@@ -50,7 +50,7 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 	if err := os.Remove(created.RuntimePath); err != nil {
 		t.Fatalf("remove runtime: %v", err)
 	}
-	if got, ok := manager.Get(created.ID); !ok || got.Status != StatusLost {
+	if got, ok := manager.Get(context.Background(), created.ID); !ok || got.Status != StatusLost {
 		t.Fatalf("pre-relaunch status = %q (found %v), want lost", got.Status, ok)
 	}
 
@@ -98,10 +98,10 @@ func TestManagerRelaunchRevivesLostExecInPlace(t *testing.T) {
 		t.Fatalf("metadata = %#v, want identity metadata carried over", start.Metadata)
 	}
 	// The revived record must read as one exec, not two: same id, starting.
-	if got, ok := manager.Get(created.ID); !ok || got.Status != StatusStarting {
+	if got, ok := manager.Get(context.Background(), created.ID); !ok || got.Status != StatusStarting {
 		t.Fatalf("post-relaunch status = %q (found %v), want starting", got.Status, ok)
 	}
-	if list := manager.List(); len(list) != 1 {
+	if list := manager.List(context.Background()); len(list) != 1 {
 		t.Fatalf("list = %d execs, want exactly one identity", len(list))
 	}
 }
@@ -187,7 +187,7 @@ func TestRelaunchSurvivesAnInFlightUnitObservation(t *testing.T) {
 	}
 	manager.refreshExec(context.Background(), observed, true)
 
-	current, ok := manager.Get(created.ID)
+	current, ok := manager.Get(context.Background(), created.ID)
 	if !ok {
 		t.Fatal("exec not found after the observation")
 	}

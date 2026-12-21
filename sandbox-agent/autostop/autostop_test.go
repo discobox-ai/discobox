@@ -34,12 +34,12 @@ func (c *clock) Set(now time.Time) {
 
 var epoch = time.Date(2026, 9, 11, 12, 0, 0, 0, time.UTC)
 
-func newPolicy(t *testing.T, c *clock, list func() []execs.Exec) *Policy {
+func newPolicy(t *testing.T, c *clock, list func(context.Context) []execs.Exec) *Policy {
 	t.Helper()
 	dir := t.TempDir()
 	return New(Config{
 		Execs:              list,
-		PrimaryStatus:      func() (*programstatus.Status, error) { return nil, nil },
+		PrimaryStatus:      func(context.Context) (*programstatus.Status, error) { return nil, nil },
 		LeaseDir:           filepath.Join(dir, "keepalive"),
 		SleepDir:           filepath.Join(dir, "sleep"),
 		WakeDir:            filepath.Join(dir, "wake"),
@@ -61,12 +61,12 @@ func TestSetIdleTimeoutAppliesToTheRunningPolicy(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
 	p.SetIdleTimeout(5 * time.Minute)
-	state := p.Evaluate(epoch.Add(time.Minute))
+	state := p.Evaluate(context.Background(), epoch.Add(time.Minute))
 	if state.IdleTimeout != 5*time.Minute || !state.StopsAt.Equal(epoch.Add(5*time.Minute)) {
 		t.Fatalf("after SetIdleTimeout(5m): timeout %s, stops at %v", state.IdleTimeout, state.StopsAt)
 	}
 	p.SetIdleTimeout(0)
-	if state := p.Evaluate(epoch.Add(time.Minute)); state.IdleTimeout != DefaultIdleTimeout {
+	if state := p.Evaluate(context.Background(), epoch.Add(time.Minute)); state.IdleTimeout != DefaultIdleTimeout {
 		t.Fatalf("after SetIdleTimeout(0): timeout %s, want the default %s", state.IdleTimeout, DefaultIdleTimeout)
 	}
 }
@@ -76,7 +76,7 @@ func TestSetIdleTimeoutAppliesToTheRunningPolicy(t *testing.T) {
 func TestEvaluateCountsFromAgentStart(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
-	state := p.Evaluate(epoch.Add(time.Minute))
+	state := p.Evaluate(context.Background(), epoch.Add(time.Minute))
 	if !state.LastActivityAt.Equal(epoch) || state.LastActivity != "sandbox agent start" {
 		t.Fatalf("last activity = %v %q, want the agent's start", state.LastActivityAt, state.LastActivity)
 	}
@@ -92,8 +92,8 @@ func TestEvaluateReadsScreenChangesAndClients(t *testing.T) {
 		{ID: "shell", LastAccessedAt: at(5 * time.Minute)},
 		{ID: "ended"},
 	}
-	p := newPolicy(t, c, func() []execs.Exec { return execList })
-	state := p.Evaluate(epoch.Add(20 * time.Minute))
+	p := newPolicy(t, c, func(context.Context) []execs.Exec { return execList })
+	state := p.Evaluate(context.Background(), epoch.Add(20*time.Minute))
 	if !state.LastActivityAt.Equal(*at(10 * time.Minute)) || state.LastActivity != "screen change on exec claude" {
 		t.Fatalf("last activity = %v %q, want the screen change", state.LastActivityAt, state.LastActivity)
 	}
@@ -101,7 +101,7 @@ func TestEvaluateReadsScreenChangesAndClients(t *testing.T) {
 	// An attached client is activity now, however long ago it last typed.
 	execList[1].AttacherCount = 1
 	now := epoch.Add(3 * time.Hour)
-	state = p.Evaluate(now)
+	state = p.Evaluate(context.Background(), now)
 	if !state.LastActivityAt.Equal(now) || state.LastActivity != "client attached to exec shell" {
 		t.Fatalf("last activity = %v %q, want the attached client now", state.LastActivityAt, state.LastActivity)
 	}
@@ -118,16 +118,16 @@ func TestEvaluateReadsReportedStatusInPlaceOfTheScreen(t *testing.T) {
 		ProgramStatus:   &programstatus.Status{State: programstatus.Working, ReportedAt: *at(10 * time.Minute)},
 	}
 	execList := []execs.Exec{claude}
-	p := newPolicy(t, c, func() []execs.Exec { return execList })
+	p := newPolicy(t, c, func(context.Context) []execs.Exec { return execList })
 	now := epoch.Add(3 * time.Hour)
-	if state := p.Evaluate(now); !state.LastActivityAt.Equal(now) || state.LastActivity != "exec claude reports working" {
+	if state := p.Evaluate(context.Background(), now); !state.LastActivityAt.Equal(now) || state.LastActivity != "exec claude reports working" {
 		t.Fatalf("last activity = %v %q, want now while it reports working", state.LastActivityAt, state.LastActivity)
 	}
 
 	// A fresh policy, so what the first saw is not remembered.
 	execList[0].ProgramStatus = &programstatus.Status{State: programstatus.Blocked, Kind: programstatus.Permission, ReportedAt: *at(20 * time.Minute)}
-	p = newPolicy(t, c, func() []execs.Exec { return execList })
-	state := p.Evaluate(now)
+	p = newPolicy(t, c, func(context.Context) []execs.Exec { return execList })
+	state := p.Evaluate(context.Background(), now)
 	if !state.LastActivityAt.Equal(*at(20 * time.Minute)) || state.LastActivity != "status report on exec claude" {
 		t.Fatalf("last activity = %v %q, want the blocked report, not the later screen change", state.LastActivityAt, state.LastActivity)
 	}
@@ -135,8 +135,8 @@ func TestEvaluateReadsReportedStatusInPlaceOfTheScreen(t *testing.T) {
 	// A result outlives the program that reported it, and whatever the
 	// terminal runs after it reports nothing: its screen counts again.
 	execList[0].ProgramStatus = &programstatus.Status{State: programstatus.Done, ReportedAt: *at(20 * time.Minute)}
-	p = newPolicy(t, c, func() []execs.Exec { return execList })
-	state = p.Evaluate(now)
+	p = newPolicy(t, c, func(context.Context) []execs.Exec { return execList })
+	state = p.Evaluate(context.Background(), now)
 	if !state.LastActivityAt.Equal(*at(50 * time.Minute)) || state.LastActivity != "screen change on exec claude" {
 		t.Fatalf("last activity = %v %q, want the screen change after the done report", state.LastActivityAt, state.LastActivity)
 	}
@@ -149,14 +149,14 @@ func TestHoldIsActivityUntilReleased(t *testing.T) {
 	p := newPolicy(t, c, nil)
 	release := p.Hold("tcp tunnel to localhost:5173")
 	now := epoch.Add(2 * time.Hour)
-	if state := p.Evaluate(now); !state.LastActivityAt.Equal(now) || state.LastActivity != "client connected: tcp tunnel to localhost:5173" {
+	if state := p.Evaluate(context.Background(), now); !state.LastActivityAt.Equal(now) || state.LastActivity != "client connected: tcp tunnel to localhost:5173" {
 		t.Fatalf("last activity = %v %q, want now while the tunnel is open", state.LastActivityAt, state.LastActivity)
 	}
 	c.Set(now)
 	release()
 	release() // a second release changes nothing
 	later := now.Add(time.Hour)
-	state := p.Evaluate(later)
+	state := p.Evaluate(context.Background(), later)
 	if !state.LastActivityAt.Equal(now) || state.LastActivity != "client left: tcp tunnel to localhost:5173" {
 		t.Fatalf("last activity = %v %q, want the tunnel's close", state.LastActivityAt, state.LastActivity)
 	}
@@ -169,12 +169,12 @@ func TestHoldIsActivityUntilReleased(t *testing.T) {
 func TestActivityOutlivesTheExecThatReportedIt(t *testing.T) {
 	c := &clock{now: epoch}
 	execList := []execs.Exec{{ID: "make-test", LastAccessedAt: at(40 * time.Minute)}}
-	p := newPolicy(t, c, func() []execs.Exec { return execList })
-	if state := p.Evaluate(epoch.Add(41 * time.Minute)); !state.LastActivityAt.Equal(*at(40 * time.Minute)) {
+	p := newPolicy(t, c, func(context.Context) []execs.Exec { return execList })
+	if state := p.Evaluate(context.Background(), epoch.Add(41*time.Minute)); !state.LastActivityAt.Equal(*at(40 * time.Minute)) {
 		t.Fatalf("last activity = %v, want the client's access", state.LastActivityAt)
 	}
 	execList = nil // the command finished and its record went with it
-	state := p.Evaluate(epoch.Add(42 * time.Minute))
+	state := p.Evaluate(context.Background(), epoch.Add(42*time.Minute))
 	if !state.LastActivityAt.Equal(*at(40 * time.Minute)) || state.LastActivity != "client on exec make-test" {
 		t.Fatalf("last activity = %v %q after the exec ended, want the access it reported", state.LastActivityAt, state.LastActivity)
 	}
@@ -195,13 +195,13 @@ func TestRemovingALeaseReleasesIt(t *testing.T) {
 	if err := os.Chtimes(lease, until, until); err != nil {
 		t.Fatal(err)
 	}
-	if state := p.Evaluate(epoch.Add(time.Minute)); !state.LastActivityAt.Equal(until) {
+	if state := p.Evaluate(context.Background(), epoch.Add(time.Minute)); !state.LastActivityAt.Equal(until) {
 		t.Fatalf("last activity = %v, want the lease", state.LastActivityAt)
 	}
 	if err := os.Remove(lease); err != nil {
 		t.Fatal(err)
 	}
-	if state := p.Evaluate(epoch.Add(2 * time.Minute)); !state.LastActivityAt.Equal(epoch) {
+	if state := p.Evaluate(context.Background(), epoch.Add(2*time.Minute)); !state.LastActivityAt.Equal(epoch) {
 		t.Fatalf("last activity = %v after the lease was removed, want the agent's start", state.LastActivityAt)
 	}
 }
@@ -233,7 +233,7 @@ func TestLeaseMtimeIsActivityIncludingTheFuture(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	state := p.Evaluate(epoch.Add(time.Minute))
+	state := p.Evaluate(context.Background(), epoch.Add(time.Minute))
 	if !state.LeaseUntil.Equal(until) {
 		t.Fatalf("lease until = %v, want %v", state.LeaseUntil, until)
 	}
@@ -245,7 +245,7 @@ func TestLeaseMtimeIsActivityIncludingTheFuture(t *testing.T) {
 	}
 
 	// Once the lease's time has passed it is ordinary past activity.
-	if state := p.Evaluate(until.Add(time.Minute)); !state.LeaseUntil.IsZero() {
+	if state := p.Evaluate(context.Background(), until.Add(time.Minute)); !state.LeaseUntil.IsZero() {
 		t.Fatalf("lease until = %v after it passed, want zero", state.LeaseUntil)
 	}
 }
@@ -268,13 +268,13 @@ func TestPrepareLeaseDirIsStickyAndWorldWritable(t *testing.T) {
 }
 
 // runPolicy runs p with a fast ticker and reports each power-off attempt.
-func runPolicy(t *testing.T, c *clock, list func() []execs.Exec, powerOff func() error) (*Policy, <-chan struct{}, context.CancelFunc) {
+func runPolicy(t *testing.T, c *clock, list func(context.Context) []execs.Exec, powerOff func() error) (*Policy, <-chan struct{}, context.CancelFunc) {
 	t.Helper()
 	calls := make(chan struct{}, 16)
 	dir := t.TempDir()
 	p := New(Config{
 		Execs:              list,
-		PrimaryStatus:      func() (*programstatus.Status, error) { return nil, nil },
+		PrimaryStatus:      func(context.Context) (*programstatus.Status, error) { return nil, nil },
 		LeaseDir:           filepath.Join(dir, "keepalive"),
 		SleepDir:           filepath.Join(dir, "sleep"),
 		WakeDir:            filepath.Join(dir, "wake"),
@@ -326,7 +326,7 @@ func TestRunPowersOffOnceIdle(t *testing.T) {
 func TestRunNeverPowersOffWhileAClientIsAttached(t *testing.T) {
 	c := &clock{now: epoch}
 	attached := []execs.Exec{{ID: "claude", AttacherCount: 1}}
-	_, calls, _ := runPolicy(t, c, func() []execs.Exec { return attached }, func() error { return nil })
+	_, calls, _ := runPolicy(t, c, func(context.Context) []execs.Exec { return attached }, func() error { return nil })
 	c.Set(epoch.Add(24 * time.Hour))
 	select {
 	case <-calls:
@@ -362,11 +362,11 @@ func TestRunRetriesAFailedPowerOff(t *testing.T) {
 func TestStatusOnlyWhileRunning(t *testing.T) {
 	c := &clock{now: epoch}
 	p := newPolicy(t, c, nil)
-	if _, ok := p.Status(); ok {
+	if _, ok := p.Status(context.Background()); ok {
 		t.Fatal("status reported before Run")
 	}
 	var nilPolicy *Policy
-	if _, ok := nilPolicy.Status(); ok {
+	if _, ok := nilPolicy.Status(context.Background()); ok {
 		t.Fatal("nil policy reported status")
 	}
 	nilPolicy.Hold("nothing")()
@@ -374,7 +374,7 @@ func TestStatusOnlyWhileRunning(t *testing.T) {
 	running, _, cancel := runPolicy(t, c, nil, func() error { return nil })
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if state, ok := running.Status(); ok {
+		if state, ok := running.Status(context.Background()); ok {
 			if !state.StopsAt.Equal(epoch.Add(30 * time.Minute)) {
 				t.Fatalf("stops at = %v", state.StopsAt)
 			}

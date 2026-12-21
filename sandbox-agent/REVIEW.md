@@ -1089,7 +1089,8 @@ user waits on every single start.
   observes each exec again: an unconditional signal wakes the watch into
   the listing that signals it, a listing every 250 ms for as long as anyone
   watches. A field added to `ExecState` is added to the comparison, or a
-  change to it alone is not sent.
+  change to it alone is neither sent nor stored.
+
 - **The watch's live tick reads, never records.** `Manager.Live` asks a
   shim's status socket or the rex run's state and nothing else: no
   systemd query, no observation, no runtime file written. Reading through
@@ -1102,6 +1103,28 @@ user waits on every single start.
   `metadata` in Go's map order, and a list compared by those bytes differed
   on every tick and was sent twice a second unchanged. Its tests had execs
   with no env. A watch test's exec carries maps.
+
+## Listing cost
+
+- **A listing costs what runs, never the box's history.** An observation
+  that matches the stored row writes nothing, a settled durable record is
+  listed as it is, and the store reads `exec_records` and `exec_states`
+  from its in-memory copy. A box with 1,500 execs once spent more than 5 s
+  in one status poll, a write transaction per exec, and stayed degraded
+  with a 22 GB WAL (#2650). A change that writes, scans a table, or starts
+  a goroutine per exec on `List` or `Get` brings that back.
+- **The store's copy of the exec tables is current only because every
+  write goes through the store's own methods.** A new writer of
+  `exec_records` or `exec_states`, in this process or another, updates the
+  copy too, or reads go stale.
+- **Status polls share one computation.** `GetSandboxAgentStatus` runs
+  through `sharedrun.Group` (`github.com/discobox-ai/x/pkg/sharedrun`): one
+  computation at a time, shared by the polls that overlap it and canceled
+  when they have all gone. Work it does takes the computation's context,
+  never `context.Background()`, so an abandoned poll stops. The computation
+  runs on a goroutine of its own, so a panic in it comes back as a
+  `*sharedrun.PanicError`, which the handler logs with its stack; nothing
+  else would.
 
 ## Platform observation
 

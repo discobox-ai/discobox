@@ -231,7 +231,7 @@ func TestConcurrentPrimaryLaunchesCollapseToOne(t *testing.T) {
 	if got := installer.calls.Load(); got != 1 {
 		t.Fatalf("installer ran %d times, want 1", got)
 	}
-	if got := countPrimaries(svc.List()); got != 1 {
+	if got := countPrimaries(svc.List(context.Background())); got != 1 {
 		t.Fatalf("primary terminals = %d, want 1", got)
 	}
 	if exec.ID == "" || !IsPrimary(exec) {
@@ -239,7 +239,7 @@ func TestConcurrentPrimaryLaunchesCollapseToOne(t *testing.T) {
 	}
 	// The attach must connect to the terminal it waited behind, not to whatever
 	// a fresh scan happens to pick.
-	if live, ok := livePrimary(svc.List()); !ok || live.ID != exec.ID {
+	if live, ok := livePrimary(svc.List(context.Background())); !ok || live.ID != exec.ID {
 		t.Fatalf("ResolvePrimary returned %q, want the live primary %q", exec.ID, live.ID)
 	}
 }
@@ -272,10 +272,10 @@ func TestConcurrentPrimaryLaunchesRunThePromptOnce(t *testing.T) {
 	if state.marks != 1 {
 		t.Fatalf("launched flag written %d times, want 1", state.marks)
 	}
-	if got := countPrimaries(svc.List()); got != 1 {
+	if got := countPrimaries(svc.List(context.Background())); got != 1 {
 		t.Fatalf("primary terminals = %d, want 1", got)
 	}
-	primary, ok := livePrimary(svc.List())
+	primary, ok := livePrimary(svc.List(context.Background()))
 	if !ok {
 		t.Fatal("no live primary")
 	}
@@ -427,7 +427,7 @@ func TestConcurrentRevivesOfOneTerminalCollapseToOne(t *testing.T) {
 	}
 	// One live terminal, not two.
 	live := 0
-	for _, exec := range svc.List() {
+	for _, exec := range svc.List(context.Background()) {
 		if exec.Status == execs.StatusStarting || exec.Status == execs.StatusRunning {
 			live++
 		}

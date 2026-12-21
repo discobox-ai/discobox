@@ -410,7 +410,7 @@ func TestAttachErrorStatus(t *testing.T) {
 		{errors.New("shim went away"), http.StatusInternalServerError},
 	} {
 		recorder := httptest.NewRecorder()
-		h.writeAttachError(recorder, "ex_1", tc.err)
+		h.writeAttachError(context.Background(), recorder, "ex_1", tc.err)
 		if recorder.Code != tc.want {
 			t.Errorf("%v: status %d, want %d", tc.err, recorder.Code, tc.want)
 		}

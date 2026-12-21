@@ -288,6 +288,9 @@ type AuditRecorder interface {
 	// survive the loss of their tmpfs runtime files across a reboot.
 	SaveExecRecord(context.Context, Exec) error
 	LoadExecRecords(context.Context) ([]Exec, error)
+	// LoadExecRecord is LoadExecRecords for one exec, for a read of that
+	// exec alone, and reports whether it has a record.
+	LoadExecRecord(context.Context, string) (Exec, bool, error)
 	// DeleteExecRecord removes an exec's durable record and its latest
 	// observed status, which is what Delete means by teardown. A record left
 	// behind is indistinguishable from an exec a reboot stranded, so it would
@@ -770,8 +773,16 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Exec, error) {
 	return current, nil
 }
 
-func (m *Manager) List() []Exec {
-	ctx := context.Background()
+// List returns every exec the sandbox knows: those of this boot, from their
+// runtime files, each refreshed against its unit and shim, and those a reboot
+// left only a durable record of. ctx bounds the questions it asks of systemd
+// and the shims, so a caller that gives up stops them.
+//
+// What it costs grows with what is running, not with the box's history: a
+// durable record that is settled is the last word on its run (settled), so it
+// is listed as it is, and observing an exec that has not changed writes
+// nothing.
+func (m *Manager) List(ctx context.Context) []Exec {
 	records := m.loadRecords(ctx)
 	execs := m.runtimeExecs()
 	seen := make(map[string]bool, len(execs))
@@ -789,7 +800,11 @@ func (m *Manager) List() []Exec {
 	// Surface execs whose tmpfs runtime files are gone (e.g. after a reboot)
 	// from their durable records, so history is not lost.
 	for id, record := range records {
-		if !seen[id] {
+		switch {
+		case seen[id]:
+		case settled(record):
+			execs = append(execs, m.withRuntimePaths(record))
+		default:
 			execs = append(execs, m.refreshExecWithUnit(ctx, m.withRuntimePaths(record), false, lookupUnit(byUnit, record.Unit)))
 		}
 	}
@@ -855,7 +870,7 @@ func (m *Manager) Sweep(ctx context.Context) {
 		_ = m.refreshExecWithUnit(ctx, exec, true, lookupUnit(byUnit, exec.Unit))
 	}
 	for id, record := range m.loadRecords(ctx) {
-		if seen[id] {
+		if seen[id] || settled(record) {
 			continue
 		}
 		_ = m.refreshExecWithUnit(ctx, m.withRuntimePaths(record), false, lookupUnit(byUnit, record.Unit))
@@ -961,23 +976,24 @@ func lookupUnit(byName map[string]UnitStatus, unit string) *UnitStatus {
 	return nil
 }
 
-func (m *Manager) Get(id string) (Exec, bool) {
-	ctx := context.Background()
-	records := m.loadRecords(ctx)
+// Get returns one exec, refreshed against its unit and shim as List refreshes
+// each. ctx bounds those questions.
+func (m *Manager) Get(ctx context.Context, id string) (Exec, bool) {
+	record, hasRecord := m.loadRecord(ctx, id)
 	exec, ok := m.readRuntime(id)
 	if !ok {
 		// The tmpfs runtime file is gone (e.g. after a reboot); fall back to the
 		// durable record so metadata and history survive. Reconcile it against
 		// the unit manager before returning it: the last durable observation may
 		// still say starting/running even though its runtime and unit are gone.
-		if record, ok := records[id]; ok {
+		if hasRecord {
 			return cloneExec(m.refreshExec(ctx, m.withRuntimePaths(record), false)), true
 		}
 		return Exec{}, false
 	}
 	exec = m.refreshExec(ctx, exec, true)
 	exec.CurrentBoot = true
-	if record, ok := records[id]; ok {
+	if hasRecord {
 		exec = hydrateMetadata(exec, record)
 	}
 	return cloneExec(exec), true
@@ -987,7 +1003,7 @@ func (m *Manager) Get(id string) (Exec, bool) {
 // to persisted observations on failure. Callers deciding whether it is safe to
 // sleep must distinguish no report from a shim that could not be read.
 func (m *Manager) ProgramStatus(ctx context.Context, id string) (*programstatus.Status, error) {
-	e, ok := m.Get(id)
+	e, ok := m.Get(ctx, id)
 	if !ok {
 		return nil, ErrNotFound
 	}
@@ -1006,7 +1022,7 @@ func (m *Manager) ProgramStatus(ctx context.Context, id string) (*programstatus.
 }
 
 func (m *Manager) Logs(ctx context.Context, id string) ([]LogEntry, error) {
-	if _, ok := m.Get(id); !ok {
+	if _, ok := m.Get(ctx, id); !ok {
 		return nil, ErrNotFound
 	}
 	return ReadExecLog(ctx, m.logs, id)
@@ -1024,7 +1040,7 @@ func (m *Manager) Logs(ctx context.Context, id string) ([]LogEntry, error) {
 // It is removed under the record lock, together with marking the deletion and
 // removing the runtime file, so no status write in flight lands after it.
 func (m *Manager) Delete(ctx context.Context, id string) error {
-	exec, ok := m.Get(id)
+	exec, ok := m.Get(ctx, id)
 	if !ok {
 		return ErrNotFound
 	}
@@ -1067,7 +1083,7 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 // unit unloaded and call the exec lost — true of a unit that vanished
 // underneath a live exec, and wrong for one that was asked to stop.
 func (m *Manager) Stop(ctx context.Context, id string) (Exec, error) {
-	exec, ok := m.Get(id)
+	exec, ok := m.Get(ctx, id)
 	if !ok {
 		return Exec{}, ErrNotFound
 	}
@@ -1209,7 +1225,7 @@ type RelaunchRequest struct {
 // terminal layer's business, carried here as StartupCommand like any other.
 // A record that is still starting or running is returned untouched.
 func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, error) {
-	exec, ok := m.Get(req.ID)
+	exec, ok := m.Get(ctx, req.ID)
 	if !ok {
 		return Exec{}, ErrNotFound
 	}
@@ -1368,7 +1384,7 @@ func (m *Manager) forgetRexRun(exec Exec) {
 func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Request, id string, replay bool, left func()) error {
 	left = sync.OnceFunc(left)
 	defer left()
-	exec, ok := m.Get(id)
+	exec, ok := m.Get(ctx, id)
 	if !ok {
 		return ErrNotFound
 	}
@@ -1383,7 +1399,7 @@ func (m *Manager) Attach(ctx context.Context, w http.ResponseWriter, r *http.Req
 	closed := sync.OnceFunc(func() {
 		// Described as it is now: the title a program sets is often what the
 		// session was doing, and it has usually changed since the attach.
-		if current, ok := m.Get(id); ok {
+		if current, ok := m.Get(ctx, id); ok {
 			exec = current
 		}
 		held := time.Since(opened)
@@ -1437,7 +1453,7 @@ var attachKeepalive = shimproxy.Keepalive{
 // Close when done. The exit status is left to the exec record, which is
 // authoritative.
 func (m *Manager) ConnectOneShot(ctx context.Context, id string) (*shimproxy.OneShot, error) {
-	exec, ok := m.Get(id)
+	exec, ok := m.Get(ctx, id)
 	if !ok {
 		return nil, ErrNotFound
 	}
@@ -1522,7 +1538,7 @@ func (m *Manager) WaitForExit(ctx context.Context, id string, timeout, poll time
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		exec, ok := m.Get(id)
+		exec, ok := m.Get(ctx, id)
 		if !ok {
 			return Exec{}, ErrNotFound
 		}
@@ -1807,7 +1823,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 			_ = m.observe(ctx, exec)
 		}
 		record.Unlock()
-		go m.retireRex(ctx, exec, retireLinger)
+		m.retireRexInBackground(ctx, exec, retireLinger)
 		return exec
 	}
 	// The record this observation is about, kept because the checks below
@@ -1907,7 +1923,7 @@ func (m *Manager) refreshExecWithUnit(ctx context.Context, exec Exec, runtimePre
 	_ = m.observe(ctx, exec)
 	record.Unlock()
 	if exec.Status.Ended() {
-		go m.retireRex(ctx, exec, retireLinger)
+		m.retireRexInBackground(ctx, exec, retireLinger)
 	}
 	return exec
 }
@@ -2133,6 +2149,18 @@ func (m *Manager) loadRecords(ctx context.Context) map[string]Exec {
 		out[record.ID] = record
 	}
 	return out
+}
+
+// loadRecord is loadRecords for one exec, best-effort.
+func (m *Manager) loadRecord(ctx context.Context, id string) (Exec, bool) {
+	if m.audit == nil {
+		return Exec{}, false
+	}
+	record, ok, err := m.audit.LoadExecRecord(ctx, id)
+	if err != nil {
+		return Exec{}, false
+	}
+	return record, ok
 }
 
 // hydrateMetadata restores an exec's metadata from its durable record when a

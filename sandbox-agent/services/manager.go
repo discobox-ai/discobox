@@ -164,14 +164,13 @@ func (m *Manager) discover() ([]Definition, error) {
 }
 
 // List is every declared service with the state of its run, in declaration
-// order. It takes no context because it cancels nothing: discovery is a
-// directory read and run state is already-collected exec records.
-func (m *Manager) List() ([]Service, error) {
+// order. ctx bounds the exec listing that run state is read from.
+func (m *Manager) List(ctx context.Context) ([]Service, error) {
 	defs, err := m.discover()
 	if err != nil {
 		return nil, err
 	}
-	byService := m.execsByService()
+	byService := m.execsByService(ctx)
 	out := make([]Service, 0, len(defs))
 	for _, def := range defs {
 		out = append(out, m.project(def, byService[def.ID]))
@@ -246,12 +245,12 @@ func (m *Manager) Declarations() ([]ports.Declaration, error) {
 }
 
 // Get is one declared service by id.
-func (m *Manager) Get(id string) (Service, error) {
+func (m *Manager) Get(ctx context.Context, id string) (Service, error) {
 	def, err := m.definition(id)
 	if err != nil {
 		return Service{}, err
 	}
-	return m.project(def, m.execsByService()[def.ID]), nil
+	return m.project(def, m.execsByService(ctx)[def.ID]), nil
 }
 
 // Start brings a service up, and is a no-op on one that is already running.
@@ -270,7 +269,7 @@ func (m *Manager) Start(ctx context.Context, id string) (Service, error) {
 	// Check live state under the lifecycle lock, but never hold it while
 	// provisioning waits: Stop must still be able to end a running service.
 	unlock := m.lock(def.ID)
-	if existing, ok := m.execFor(def.ID); ok && live(existing) {
+	if existing, ok := m.execFor(ctx, def.ID); ok && live(existing) {
 		unlock()
 		return m.project(def, &existing), nil
 	}
@@ -308,7 +307,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (Service, error) {
 	}
 	unlock := m.lock(def.ID)
 	defer unlock()
-	exec, ok := m.execFor(def.ID)
+	exec, ok := m.execFor(ctx, def.ID)
 	if !ok {
 		// Nothing has ever run it, which is the state stopping asks for.
 		return m.project(def, nil), nil
@@ -341,7 +340,7 @@ func (m *Manager) Restart(ctx context.Context, id string) (Service, error) {
 	}
 	unlock := m.lock(def.ID)
 	defer unlock()
-	if exec, ok := m.execFor(def.ID); ok && live(exec) {
+	if exec, ok := m.execFor(ctx, def.ID); ok && live(exec) {
 		if _, err := m.execs.Stop(ctx, exec.ID); err != nil {
 			return Service{}, err
 		}
@@ -360,7 +359,7 @@ func (m *Manager) Logs(ctx context.Context, id string) ([]execs.LogEntry, error)
 	if err != nil {
 		return nil, err
 	}
-	exec, ok := m.execFor(def.ID)
+	exec, ok := m.execFor(ctx, def.ID)
 	if !ok {
 		return nil, nil
 	}
@@ -491,7 +490,7 @@ func (m *Manager) setRefused(id string, refused bool) {
 // startLocked creates or relaunches the service's exec. The caller holds the
 // service's lifecycle lock.
 func (m *Manager) startLocked(ctx context.Context, def Definition) (execs.Exec, error) {
-	existing, exists := m.execFor(def.ID)
+	existing, exists := m.execFor(ctx, def.ID)
 	if exists && live(existing) {
 		return existing, nil
 	}
@@ -560,8 +559,8 @@ func (m *Manager) definition(id string) (Definition, error) {
 // service has at most one exec — relaunch reuses the id — but a listing is
 // taken from disk and a stale record could still double up, so the newest
 // wins rather than whichever was read first.
-func (m *Manager) execsByService() map[string]*execs.Exec {
-	list := m.execs.List()
+func (m *Manager) execsByService(ctx context.Context) map[string]*execs.Exec {
+	list := m.execs.List(ctx)
 	out := map[string]*execs.Exec{}
 	for i := range list {
 		id := strings.TrimSpace(list[i].Metadata[MetadataServiceID])
@@ -576,8 +575,8 @@ func (m *Manager) execsByService() map[string]*execs.Exec {
 	return out
 }
 
-func (m *Manager) execFor(id string) (execs.Exec, bool) {
-	exec, ok := m.execsByService()[id]
+func (m *Manager) execFor(ctx context.Context, id string) (execs.Exec, bool) {
+	exec, ok := m.execsByService(ctx)[id]
 	if !ok {
 		return execs.Exec{}, false
 	}
