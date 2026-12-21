@@ -3,6 +3,7 @@ package harnessconfigs
 import (
 	"context"
 	"errors"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -333,5 +335,22 @@ func TestLegacyParentCannotSupplyPersonalFilesToVariant(t *testing.T) {
 	child := newVariant(t, svc, parent, "work")
 	if len(child.FileOverrides) != 0 || slices.ContainsFunc(child.Files, func(f model.HarnessConfigFile) bool { return f.Path == "personal-account" }) {
 		t.Fatal("parent personal file inherited")
+	}
+}
+
+// A variant's name is held to the same check as a root's: what one caller
+// names a harness, another's terminal prints.
+func TestVariantCreateRefusesNameWithControlCharacters(t *testing.T) {
+	ctx := context.Background()
+	svc, _ := bundleService(t)
+	root := variantRoot(t, svc)
+	_, err := svc.CreateHarnessConfig(ctx, root.ProjectID, services.CreateHarnessConfigBody{
+		Extends: apigen.NewOptString(root.ID),
+		Slug:    apigen.NewOptString("bad"),
+		Name:    apigen.NewOptString("Bad\x1b[31mName"),
+	})
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.StatusCode() != http.StatusBadRequest || err.Error() != "harness config name holds a control or invisible character" {
+		t.Fatalf("create variant = %v, want a 400 refusing the name", err)
 	}
 }

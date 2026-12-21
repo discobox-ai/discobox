@@ -6,6 +6,3 @@
 - A credential stored for an address is not kept when a person changes the
   address. Why: keeping it sends one admin's credential wherever another points
   the pool's outbound proxy.
-- A name a person writes is checked on create and on update
-  (`services.CheckName`), and escaped where a terminal prints it. Why: anyone
-  who signs in can name what other people list.
