@@ -1338,6 +1338,92 @@ func TestMachineSandboxWhoseBaseHasNoSystemd(t *testing.T) {
 	}
 }
 
+// The first start of a new machine loses the guest before anything is placed,
+// and the pool answers the create stalled. The server sends the same create
+// again (ADR 26-12-12-853 §4), and that create starts the machine the first
+// one left stopped.
+func TestMachineCreateRetriedAfterItsFirstStartStalledStartsTheMachine(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	f.driver.systemdCheckLost.Store(true)
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
+	}
+	if sb, err := r.GetSandbox(ctx, "sbx_1"); err != nil || sb.Status != StatusStopped {
+		t.Fatalf("sandbox after the stalled create = %+v, %v; want its machine stopped", sb, err)
+	}
+	f.driver.takeEvents("sbx-1")
+	f.driver.systemdCheckLost.Store(false)
+
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("retried create = %s, want running", sb.Status)
+	}
+	if got, want := f.driver.takeEvents("sbx-1"), []string{"boot", "stop agent", "apply in place"}; !slices.Equal(got, want) {
+		t.Fatalf("retried create = %v, want %v", got, want)
+	}
+}
+
+// The server asks for a start on every create of a sandbox still waiting for
+// its source, so a create that asks for one leaves a machine alone when it
+// ran before and was stopped since.
+func TestMachineCreateLeavesAMachineThatRanStopped(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents("sbx-1")
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusStopped {
+		t.Fatalf("create of a stopped sandbox = %s, want it left stopped", sb.Status)
+	}
+	if got := f.driver.takeEvents("sbx-1"); len(got) != 0 {
+		t.Fatalf("create of a stopped sandbox = %v, want nothing booted", got)
+	}
+
+	// The driver gives the machine another instance ID: both of the pool's
+	// records name one the machine no longer has. The stop drops the kept
+	// answer of the create above, so the next create runs.
+	record, _, err := r.readMachineRecord("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Instance = "an-earlier-instance"
+	if err := r.writeMachineRecord("sbx_1", record); err != nil {
+		t.Fatal(err)
+	}
+	placed, _, err := r.readPlaced("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	placed.Container = "an-earlier-instance"
+	if err := r.writePlaced("sbx_1", placed); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.takeEvents("sbx-1")
+	if sb, err = r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusStopped {
+		t.Fatalf("create of a stopped sandbox under another instance ID = %s, want it left stopped", sb.Status)
+	}
+}
+
 // A machine on a driver that cannot freeze one is refused a suspend (ADR
 // 26-11-21-395 §3), and a machine's tree is its disk, so an export is refused.
 func TestMachineRefusesWhatItCannotDo(t *testing.T) {
@@ -1482,6 +1568,9 @@ type agentDriver struct {
 	agents *fakeMachineAgents
 	// noSystemd is a driver whose base carries no systemd.
 	noSystemd bool
+	// systemdCheckLost has the check for systemd lose its connection to the
+	// guest before it answers.
+	systemdCheckLost atomic.Bool
 	// cannotMountInPlace is an agent from before ADR 26-11-23-458, which
 	// does not wire a running machine in place: asked, it answers its
 	// usage, and the pool restarts the machine onto it.
@@ -1833,6 +1922,9 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	if slices.Equal(req.Argv, provisioner.SystemdCheck) {
 		// A fake guest's command runs on the host, whose systemd is not the
 		// machine's: the base has it unless the test says otherwise.
+		if m.driver.systemdCheckLost.Load() {
+			return nil, fmt.Errorf("guest of %s: %w", m.inst.Name, machine.ErrUnreachable)
+		}
 		if m.driver.noSystemd {
 			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"false"}})
 		}
