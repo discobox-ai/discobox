@@ -430,7 +430,7 @@ func (m *Manager) failTakeover(ctx context.Context, execID, block, reason string
 	}
 	record.Unlock()
 	m.endRexRun(ctx, current, RexGone)
-	_ = m.recordEvent(ctx, current, restoreCaller, "exec.start.failed", "start failed ("+reason+")", map[string]any{"error": reason})
+	_ = m.recordEvent(ctx, current, noCaller, "exec.start.failed", "start failed ("+reason+")", map[string]any{"error": reason})
 	// Its own unit's, and its block: the launcher path opens another.
 	if err := m.stopRun(context.WithoutCancel(ctx), current); err != nil {
 		slog.Warn("stop a failed takeover", "execID", execID, "error", err)
