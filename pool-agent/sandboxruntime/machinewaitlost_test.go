@@ -4,11 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/machine"
+
+	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
 
 // lostProvider is a driver whose provider stops answering reads of a
@@ -245,6 +251,37 @@ func TestAnAgentThatAnswersEndsTheWaitWithItsStateUnread(t *testing.T) {
 	}
 }
 
+// stallAgentWait stops the agent of sbx_1 and leaves the sandbox as a create or
+// a start that stalled in its wait for that agent does. A stalled operation
+// keeps no outcome for its retry to answer with, so what earlier ones kept is
+// dropped.
+func stallAgentWait(t *testing.T, f *machineFixture) {
+	t.Helper()
+	f.agents.stop("sbx-1")
+	f.driver.stateUnknown.Store(true)
+	f.runtime.agentReadyTimeout = 600 * time.Millisecond
+	if err := f.runtime.waitForSandboxAgent(t.Context(), "sbx_1"); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("waitForSandboxAgent = %v, want it stalled", err)
+	}
+	f.driver.stateUnknown.Store(false)
+	f.runtime.dropKept("sbx_1")
+	wantAgentUnseen(t, f, true)
+}
+
+// restoreAgent starts the agent that stop stopped.
+func restoreAgent(f *machineFixture, agent *fakeMachineAgent) {
+	f.agents.mu.Lock()
+	defer f.agents.mu.Unlock()
+	f.agents.servers["sbx-1"] = agent
+}
+
+func wantAgentUnseen(t *testing.T, f *machineFixture, want bool) {
+	t.Helper()
+	if unseen, err := f.runtime.agentUnseen("sbx_1"); err != nil || unseen != want {
+		t.Errorf("agentUnseen = %t, %v, want %t", unseen, err, want)
+	}
+}
+
 // A create that ended stalled in its wait for the agent is retried. The retry
 // finds the machine running, and must not answer until the agent does.
 func TestTheRetryOfAStalledAgentWaitWaitsForTheAgent(t *testing.T) {
@@ -255,26 +292,15 @@ func TestTheRetryOfAStalledAgentWaitWaitsForTheAgent(t *testing.T) {
 	}
 	agent := f.agents.get(t, "sbx_1")
 	delivered := len(agent.revisions())
-	f.agents.stop("sbx-1")
-	f.driver.stateUnknown.Store(true)
-	r.agentReadyTimeout = 600 * time.Millisecond
-	if err := r.waitForSandboxAgent(t.Context(), "sbx_1"); !errors.Is(PowerOutcome(err), ErrStalled) {
-		t.Fatalf("waitForSandboxAgent = %v, want it stalled", err)
-	}
 
-	// The wait above stands for the end of a stalled create, which keeps no
-	// outcome for its retry to answer with, so what each create here kept is
-	// dropped.
-	f.driver.stateUnknown.Store(false)
-	r.dropKept("sbx_1")
+	stallAgentWait(t, f)
 	if _, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1")); !errors.Is(err, errAgentNeverUp) {
 		t.Fatalf("a retry whose agent never answers = %v, want errAgentNeverUp", err)
 	}
+	wantAgentUnseen(t, f, false)
 
-	f.agents.mu.Lock()
-	f.agents.servers["sbx-1"] = agent
-	f.agents.mu.Unlock()
-	r.dropKept("sbx_1")
+	stallAgentWait(t, f)
+	restoreAgent(f, agent)
 	sb, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1"))
 	if err != nil || sb.Status != StatusRunning {
 		t.Fatalf("a retry whose agent answers = %+v, %v, want it running", sb, err)
@@ -282,7 +308,202 @@ func TestTheRetryOfAStalledAgentWaitWaitsForTheAgent(t *testing.T) {
 	if got := len(agent.revisions()); got <= delivered {
 		t.Errorf("runtime-config deliveries = %d, want more than %d: the retry delivers the document", got, delivered)
 	}
-	if unseen, err := r.agentUnseen("sbx_1"); err != nil || unseen {
-		t.Errorf("agentUnseen = %t, %v, want the mark gone once the agent answered", unseen, err)
+	wantAgentUnseen(t, f, false)
+}
+
+// shortHealthChecks sets the bound of one health check for the test.
+func shortHealthChecks(t *testing.T, bound time.Duration) {
+	t.Helper()
+	saved := machineAgentHealthTimeout
+	machineAgentHealthTimeout = bound
+	t.Cleanup(func() { machineAgentHealthTimeout = saved })
+}
+
+// A health check that hangs does not say the agent never came up when the end
+// of the wait cut it: the provider may have gone while it ran. One that ran to
+// its own bound was asked, and the provider is read again after it.
+func TestAHealthCheckThatHangsDoesNotHideTheProvider(t *testing.T) {
+	for name, tc := range map[string]struct {
+		check   time.Duration
+		lose    bool
+		stalled bool
+	}{
+		"the end of the wait cut the only check":           {check: time.Minute, lose: true, stalled: true},
+		"the provider went away during the check":          {check: 100 * time.Millisecond, lose: true, stalled: true},
+		"the provider still answers after a check ran out": {check: 100 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			r := f.runtime
+			f.agents.healthzHeld = make(chan struct{})
+			shortHealthChecks(t, tc.check)
+			provider := &lostProvider{Driver: r.engine.Driver}
+			provider.loseOnURL.Store(tc.lose)
+			r.engine.Driver = provider
+			r.agentReadyTimeout = 1500 * time.Millisecond
+			_, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1"))
+			if err == nil {
+				t.Fatal("the create succeeded with an agent that never answered")
+			}
+			if got := errors.Is(PowerOutcome(err), ErrStalled); got != tc.stalled {
+				t.Errorf("PowerOutcome(%v) stalled = %t, want %t", err, got, tc.stalled)
+			}
+			if got := errors.Is(err, errAgentNeverUp); got == tc.stalled {
+				t.Errorf("CreateSandbox = %v, marked errAgentNeverUp = %t, want %t", err, got, !tc.stalled)
+			}
+		})
+	}
+}
+
+// The retry of a stalled create whose source is not delivered yet waits for
+// the agent, under the wait's own bound, before it asks the agent about the
+// source.
+func TestTheRetryOfAStalledCreateWaitsForTheAgentBeforeItsSources(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	f.agents.healthzHeld = make(chan struct{})
+	shortHealthChecks(t, 100*time.Millisecond)
+	provider := &lostProvider{Driver: r.engine.Driver}
+	provider.loseOnURL.Store(true)
+	r.engine.Driver = provider
+	r.agentReadyTimeout = 1500 * time.Millisecond
+	create := func() *workerapimodel.PoolSandboxCreateRequest {
+		req := machineCreate("sbx_1")
+		req.Config.Source = workerclient.NewOptGitSource(workerapimodel.GitSource{
+			Kind:     workerclient.GitSourceKindGit,
+			Slug:     workerclient.NewOptString("repo"),
+			URL:      workerclient.NewOptURI(url.URL{Scheme: "https", Host: "git.example.com", Path: "/repo.git"}),
+			Delivery: workerclient.NewOptGitSourceDelivery(workerclient.GitSourceDeliveryClone),
+		})
+		return req
+	}
+	if _, err := r.CreateSandbox(t.Context(), create()); !errors.Is(PowerOutcome(err), ErrStalled) {
+		t.Fatalf("CreateSandbox = %v, want it stalled", err)
+	}
+	if doc, ok, err := r.readRuntimeConfig("sbx_1"); err != nil || !ok || doc.Document.SourcesDelivered() {
+		t.Fatalf("runtime config = %t, %v, delivered = %t, want a source left to deliver", ok, err, doc.Document.SourcesDelivered())
+	}
+
+	provider.loseOnURL.Store(false)
+	provider.lost.Store(false)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := r.CreateSandbox(ctx, create()); !errors.Is(err, errAgentNeverUp) {
+		t.Fatalf("a retry whose agent never answers = %v, want errAgentNeverUp", err)
+	}
+}
+
+// A start that ended stalled in its wait for the agent is sent again, and a
+// request to the sandbox starts it too. Each finds the machine running and
+// must not succeed until the agent answers.
+func TestTheRetryOfAStalledStartWaitsForTheAgent(t *testing.T) {
+	for name, start := range map[string]func(ctx context.Context, r *MachineSandboxRuntime) error{
+		"a start": func(ctx context.Context, r *MachineSandboxRuntime) error { return r.StartSandbox(ctx, "sbx_1", nil) },
+		"a wake": func(ctx context.Context, r *MachineSandboxRuntime) error {
+			return r.StartSandbox(ctx, "sbx_1", wakeStart(wakeTime))
+		},
+		"a request": func(ctx context.Context, r *MachineSandboxRuntime) error { return r.EnsureSandboxRunning(ctx, "sbx_1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMachineFixture(t, nil)
+			r := f.runtime
+			if _, err := r.CreateSandbox(t.Context(), machineCreate("sbx_1")); err != nil {
+				t.Fatal(err)
+			}
+			agent := f.agents.get(t, "sbx_1")
+
+			stallAgentWait(t, f)
+			if err := start(t.Context(), r); !errors.Is(err, errAgentNeverUp) {
+				t.Fatalf("a retry whose agent never answers = %v, want errAgentNeverUp", err)
+			}
+			// Known dead, the agent is not waited for by every request after.
+			wantAgentUnseen(t, f, false)
+
+			stallAgentWait(t, f)
+			restoreAgent(f, agent)
+			f.driver.takeEvents("sbx-1")
+			r.ObserveAgentReachability("sbx_1", time.Now(), AgentAnswered)
+			if err := start(t.Context(), r); err != nil {
+				t.Fatalf("a retry whose agent answers = %v, want nil", err)
+			}
+			// The machine was running, so nothing booted: it is told of no
+			// wake, and the run it is in is still the one that answered.
+			if got := agent.told(); slices.ContainsFunc(got, func(call string) bool { return strings.HasPrefix(call, "woken") }) {
+				t.Errorf("the agent was told %v, want no wake", got)
+			}
+			if got := f.driver.takeEvents("sbx-1"); len(got) != 0 {
+				t.Errorf("the retry did %v to the machine, want nothing", got)
+			}
+			wantAgentUnseen(t, f, false)
+			value, _ := r.agentReachability.Load("sbx_1")
+			if evidence, ok := value.(*agentReachability); !ok || !evidence.answered {
+				t.Errorf("agent evidence = %+v, want its run still known to have answered", evidence)
+			}
+		})
+	}
+}
+
+// A machine whose wait for its agent stalled, then whose root was found lost,
+// or whose guest was found to need a repair, by a start its provider left
+// running, runs no agent: a retried create refuses it at once, as a start
+// does, whether or not it asks for a start, rather than waiting for the agent
+// or settling its source through it.
+func TestTheRetryOfAStalledCreateRefusesWhatAStartRefuses(t *testing.T) {
+	type verdict struct {
+		mark    func(*machineRecord)
+		refused func(error) bool
+	}
+	verdicts := map[string]verdict{
+		"lost root": {func(m *machineRecord) { m.RootLost = true }, func(err error) bool { return errors.Is(err, ErrRootLost) }},
+		"guest repair": {func(m *machineRecord) { m.GuestRepairNeeded = true }, func(err error) bool {
+			repair := (*GuestRepairError)(nil)
+			return errors.As(err, &repair)
+		}},
+	}
+	for vname, v := range verdicts {
+		for sname, start := range map[string]bool{"a create that starts": true, "a create that does not start": false} {
+			t.Run(vname+"/"+sname, func(t *testing.T) {
+				f := newMachineFixture(t, nil)
+				r := f.runtime
+				f.agents.healthzHeld = make(chan struct{})
+				shortHealthChecks(t, 100*time.Millisecond)
+				provider := &lostProvider{Driver: r.engine.Driver}
+				provider.loseOnURL.Store(true)
+				r.engine.Driver = provider
+				r.agentReadyTimeout = 1500 * time.Millisecond
+				req := machineCreate("sbx_1")
+				req.Config.Source = workerclient.NewOptGitSource(workerapimodel.GitSource{
+					Kind:     workerclient.GitSourceKindGit,
+					Slug:     workerclient.NewOptString("repo"),
+					URL:      workerclient.NewOptURI(url.URL{Scheme: "https", Host: "git.example.com", Path: "/repo.git"}),
+					Delivery: workerclient.NewOptGitSourceDelivery(workerclient.GitSourceDeliveryClone),
+				})
+				if _, err := r.CreateSandbox(t.Context(), req); !errors.Is(PowerOutcome(err), ErrStalled) {
+					t.Fatalf("CreateSandbox = %v, want it stalled", err)
+				}
+				wantAgentUnseen(t, f, true)
+				provider.loseOnURL.Store(false)
+				provider.lost.Store(false)
+				record, ok, err := r.readMachineRecord("sbx_1")
+				if err != nil || !ok {
+					t.Fatalf("machine record = %t, %v", ok, err)
+				}
+				v.mark(&record)
+				if err := r.writeMachineRecord("sbx_1", record); err != nil {
+					t.Fatal(err)
+				}
+				f.agents.stop("sbx-1")
+				r.agentReadyTimeout = time.Minute
+				req.Config.Start = workerclient.NewOptBool(start)
+				began := time.Now()
+				_, err = r.CreateSandbox(t.Context(), req)
+				if !v.refused(err) {
+					t.Fatalf("a retried create = %v, want it refused with the %s", err, vname)
+				}
+				if took := time.Since(began); took > 10*time.Second {
+					t.Fatalf("a retried create took %s, want it refused without waiting for the agent", took)
+				}
+			})
+		}
 	}
 }

@@ -437,6 +437,10 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 	if begun, err := r.createBegun(sandboxID); err != nil || begun {
 		return false
 	}
+	// Its agent may never have come up: a start waits for it.
+	if unseen, err := r.agentUnseen(sandboxID); err != nil || unseen {
+		return false
+	}
 	current, err := r.placementCurrent(ctx, sandboxID, record.Instance)
 	return err == nil && current
 }
@@ -468,7 +472,12 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 				if err != nil {
 					return false, err
 				}
-				if !record.Frozen && !record.PoweredDown && !record.RootLost {
+				// One whose agent was never asked is waited for by the start too.
+				unseen, err := r.agentUnseen(sandboxID)
+				if err != nil {
+					return false, err
+				}
+				if !record.Frozen && !record.PoweredDown && !record.RootLost && !unseen {
 					if current, err := r.placementCurrent(stepCtx, sandboxID, sb.ID); err != nil || current {
 						return false, err
 					}
@@ -661,6 +670,15 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			}
 			if err != nil {
 				return err
+			}
+			// A start whose wait for the agent ended without asking it left
+			// the machine running, so the retry of that start waits for the
+			// agent before it succeeds. The state poll's resume waits for
+			// nothing: no caller asked for it, and the next use waits.
+			if !pollResume {
+				if err := r.awaitUnseenAgent(ctx, sandboxID); err != nil {
+					return err
+				}
 			}
 			// The pool's own freeze is thawed with the after-thaw steps
 			// (afterThaw), and so is a paused machine the pool powered
