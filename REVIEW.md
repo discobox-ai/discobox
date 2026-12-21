@@ -718,3 +718,9 @@ Global review expectations:
   made. Other tests run at the same time, and `test:e2e:cli` runs against a
   developer's own `task dev` server, which can have secrets and bindings of its
   own.
+- A test or `task` target that runs a Go tool's binary by its path builds it
+  with `go build -o`. It never runs the path `go tool -n <tool>` prints. With
+  `GOCACHEPROG` set, as on Depot's CI runners, that path is in a temporary
+  directory that Go deletes before it exits. A pull request from a fork has no
+  `GOCACHEPROG`, so its CI passes and `main` fails after the merge.
+  `build:vet-tool` and `test/releasepublish` build theirs.
