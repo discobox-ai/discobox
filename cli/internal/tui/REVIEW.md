@@ -103,8 +103,9 @@
   the way ends somebody else's line. Put a `statusDialog` up, carry it in the
   answer, and open the result only while `m.dialog` is still it
   (`askSettings`, the pool cards). The harness config card
-  (`harnessCardMsg`) predates this and does not: it is not the pattern to
-  copy, and a new card was copied from it and its removed sibling twice.
+  (`harnessCardMsg`) predates this rule and does not wait behind a status
+  card. Do not copy it. New cards have twice been copied from it and from the
+  harness-changes review card, which has since been removed.
   A status card is not the window's wait unless it is marked `windowWait`:
   the create's narration writes into, and its end takes down, only that one.
   Testing `kind == dlgStatus` instead let a create's progress overwrite the
@@ -433,22 +434,24 @@
   box it shows on.** A box can provoke it: a status its harness declares
   refuses the login (Claude Code's `403`) is one the agent can draw for a
   model or a policy it may not use (ADR 26-12-01-379). Whatever the band, its
-  press or its command says, the sign-in it points to is from a client
-  (`signInElsewhere`); a login typed into the box that showed the band is
-  readable by the code there.
+  press, or its command says, it points to a sign-in from a client
+  (`signInElsewhere`). A login typed into the box that showed the band is
+  readable by the code in that box.
 - **Nothing offers to set a harness up.** Every harness runs (ADR
-  26-11-02-152). A new action, card or band that sends somebody to configure a
-  harness out here is the model this replaced. The login picker (`l`) is the
-  one exception: it signs in to a provider the bundle declares, and nothing
-  requires it before a harness runs.
+  26-11-02-152). A new action, card, or band must not send somebody to
+  configure a harness outside a box, because that setup step was removed.
+  The login picker (`l`) is the one exception. It signs in to a provider the
+  bundle declares, and a harness does not need it to run.
 - **Nothing offers to save what a box changed.** A login made in a box stays
-  in that box (ADR 26-12-18-506). A card, band or help line that says a box's
-  settings or login can be reviewed, saved or shared describes a feature that
-  is gone; sharing one is a sign-in from here or a bound secret.
+  in that box (ADR 26-12-18-506). A card, band, or help line must not say
+  that a box's settings or login can be reviewed, saved, or shared, because
+  that feature is gone. To share a login with other boxes, a person signs in
+  from here or binds a secret.
 - **A band's leader key is bound in two places**: the pane's prefix bindings
   (`pane.go`) and `updateKey`'s over-the-audit switch, since the audit screen
-  covers the panes but still draws the band. A band key added to the first
-  and not the second typed into the audit's search.
+  covers the panes but still draws the band. A band key was once added to the
+  pane's prefix bindings and not to the audit switch, and over the audit
+  screen the key typed into the search.
 - **Moving a command into `actions()` moves its dispatch too.** An action's
   leader key arrives as `paneActionMsg`, which a tool's screen holds back
   (`underScreen`), not as `consoleCommandMsg`, which it does not; and the
@@ -465,10 +468,12 @@
   frame at the width where they compete.
 - **Nothing unprompted that answers to single letters comes up over
   typing.** A card that opens unasked over a focused terminal or the composer
-  takes the letter somebody was typing as its answer. A removed explainer
-  once saved a box's harness setup as the project's default from "run tests"
-  typed over it; the hold and arrow-only cursor it needed went with it. A new
-  unasked card needs that guard back first.
+  takes the letter somebody was typing as its answer. A first-time explainer
+  card, since removed, once saved a box's harness setup as the project's
+  default when somebody typed "run tests" over it. That card needed two
+  guards. It held keys until the keyboard was quiet, and its cursor moved
+  only on the arrow keys. Both guards were removed with the card. Restore
+  them before adding a new card that opens unasked.
 
 - An addition is promised only when it is granted as one. A use part asked
   as an addition with a secret other than the one delivering its variable is

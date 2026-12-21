@@ -1,9 +1,10 @@
 # Docker UX smoke
 
-`nix develop -c go tool task ci:ux-smoke` is the required Linux CI lane for
-send → send-key → wait → capture (and timeout exit 124), harness reset, and
-sandbox-requested adoption with person
-approval/denial and release. Missing prerequisites and failed cases fail the
+`nix develop -c go tool task ci:ux-smoke` is the required Linux CI lane. It
+tests three flows. The first is send, then send-key, then wait, then capture,
+including the timeout exit code 124. The second is harness reset. The third
+is adoption that a sandbox requests, with the person approving or denying it,
+and the release. Missing prerequisites and failed cases fail the
 job; there are no opt-in gates or skipped cases. It needs a Docker daemon.
 
 With a box running, the runner also stops the control plane until the pool has
@@ -26,11 +27,11 @@ the containerd image store, or a run-owned fallback builder on classic Docker.
 The selected builder is bootstrapped before concurrent builds connect, so a
 new fallback container must have a ready BuildKit socket first. On failure its
 container state and daemon logs are retained before the builder is removed.
-The synthetic shell harness ships a
-JSON settings file and declares an optional token; it has no login or
-external credential requirement. A plain reset keeps a file override, which a
-new box receives beside the bundle's settings file, and
-`reset --include-overrides` removes it.
+The synthetic shell harness ships a JSON settings file and declares an
+optional token. It needs no login and no external credential. The run checks
+that a plain reset keeps a file override, and that a new box receives the
+override beside the bundle's settings file. It then checks that
+`reset --include-overrides` removes the override.
 
 Bootstrap runs at most three builds concurrently, with both host binaries built
 in one Go invocation. It keeps the existing Go/BuildKit caches and performs a
@@ -59,6 +60,7 @@ database, including a pool seeded during failed bootstrap. Diagnostic collection
 is best effort: failures are printed and retained in
 `diagnostic-errors.log`, and collection continues for the other containers.
 Teardown errors fail an otherwise successful run and remain in
-`cleanup-errors.log`; they do not replace an existing smoke failure. CI retains
-command/server/pool logs and screen captures on failure for seven days; build archives and
-binaries are removed rather than uploaded.
+`cleanup-errors.log`; they do not replace an existing smoke failure. On
+failure, CI retains the command, server, and pool logs and the screen
+captures for seven days. Build archives and binaries are removed rather than
+uploaded.

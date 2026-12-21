@@ -13,15 +13,16 @@
   refused to start).
   `testdata/shipped-templates.json` holds the images' templates, from the tags.
 
-- Anything added to `Declaration` reaches the pool: the server sends a box's
-  `credentialFiles` and `credentialSettings` in the pool API's
-  `ResolvedHarnessConfig` (`pool-agent/api/openapi/pool.yaml`), whose schema
-  refuses a field it does not know, in every pool agent already released.
-  Either add the field to `pool.yaml` and keep it from pools that predate it,
-  or declare it outside `Declaration`, as `harness.providers` is. A field
-  missed here fails every box create on the harness that declares it (#1458's
-  first draft did, for `signIn`).
+- Anything added to `Declaration` reaches the pool. The server sends a box's
+  `credentialFiles` and `credentialSettings` to the pool in the pool API's
+  `ResolvedHarnessConfig` (`pool-agent/api/openapi/pool.yaml`). Every pool
+  agent already released rejects a field its copy of that API schema does not
+  know. So either
+  add the field to `pool.yaml` and keep it from pools that predate it, or
+  declare it outside `Declaration`, as `harness.providers` is. A field missed
+  here fails every box create on the harness that declares it. #1458's first
+  draft did that, for `signIn`.
 
-- A reader of a credential document works on whole entries (see
-  `DESIGN.md`). A change that writes, removes or repairs a single leaf of a
-  login can leave a login mixed from two accounts.
+- Code that reads a credential document works on whole entries, where an
+  entry is one login (see `DESIGN.md`). A change that writes, removes, or
+  repairs a single field of a login can leave a login mixed from two accounts.

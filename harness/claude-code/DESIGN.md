@@ -54,8 +54,8 @@ so the launcher records it as the managed drop-in
 `claude`. That makes it the sandbox's environment rather than a launch flag:
 the harness terminal launches at sandbox start, and a `claude` typed into
 any shell afterwards finds the same memory. The policy layer also keeps it
-out of `.claude/settings.json`, which is the user's own file, and outranks
-anything that file says.
+out of `.claude/settings.json`, which is the user's own file. The policy
+layer also outranks anything `.claude/settings.json` says.
 
 Claude Code's temp tree — session scratchpads among it — is environmental
 too: the image's env sets `CLAUDE_CODE_TMPDIR=/var/lib/claude-code` and
@@ -69,23 +69,24 @@ The harness declares two credential documents in `harness.credentialFiles`
 and `harness.credentialSettings`:
 
 - `~/.claude/.credentials.json` holds a subscription login's OAuth blob. Its
-  `claudeAiOauth.accessToken` is the secret leaf, bound to
-  `CLAUDE_CODE_OAUTH_TOKEN`, an `oauth` secret with the fixed Anthropic
-  `tokenUrl` and `clientId` from the provider definition, so the control
-  plane refreshes the access token as it expires (see
-  `resources/harnessconfigs/DESIGN.md`, OAuth secrets). The refresh token is
-  a placeholder. The blob's `scopes` and `subscriptionType` are not
-  credentials. They say what the login may do, and Claude Code gates Remote
-  Control on finding `user:profile` recorded beside the token, so they are
-  kept rather than assumed.
+  secret leaf is `claudeAiOauth.accessToken`, bound to
+  `CLAUDE_CODE_OAUTH_TOKEN`. That variable is an `oauth` secret with the fixed
+  Anthropic `tokenUrl` and `clientId` from the provider definition, so the
+  control plane refreshes the access token as it expires (see
+  `resources/harnessconfigs/DESIGN.md`, OAuth secrets). The blob's refresh
+  token is a placeholder. The blob's `scopes` and `subscriptionType` are not
+  credentials. They say what the login may do. Claude Code enables Remote
+  Control only when it finds `user:profile` recorded beside the token, so
+  Discobox keeps the recorded scopes rather than assuming them.
 - `primaryApiKey` in `~/.claude.json` holds an Anthropic Console account's
   long-lived managed key, a plain `token` secret (`ANTHROPIC_API_KEY`).
-  Startup also initializes this field from the current sentinel context when
-  it is absent or carries a known old alias. A newer local login is kept.
+  Startup also sets `primaryApiKey` from the current sentinel context when
+  the field is absent or carries a known old alias. Startup keeps a newer
+  local login.
 
-A `/login` inside a box writes one of these files with a real credential. It
-stays in that box: nothing reads it out, and the agent's install and restore
-loop leave a file holding it alone.
+A `/login` inside a box writes a real credential into one of these files. The
+login stays in that box. Nothing reads it out, and the agent's install and
+its restore loop leave a file that holds a real credential alone.
 
 Neither credential is exported as an environment variable. Both are declared
 `delivery: file` (`harness.SecretDeliveryFile`), so the sentinel is minted and
@@ -131,8 +132,9 @@ entry for a variable a sign-in holds or displaces.
   auto-mode nudge marker, and trust for the actual current directory into
   `.claude.json`, preserving other projects, preferences and newer local
   credentials. Malformed state is left intact and startup fails. The
-  initializer takes the credential lock (`harness-capture.lock`) while
-  merging, so it never interleaves with the agent's install or restore.
+  initializer takes the credential lock (`harness-capture.lock`) while it
+  merges, so its writes never interleave with the agent's install or
+  restore.
 - A `CLAUDE_CODE_OAUTH_TOKEN` bound with no credential document (a
   `claude setup-token` token, or any token bound by hand) logs in from the
   same sentinel context
@@ -145,9 +147,10 @@ entry for a variable a sign-in holds or displaces.
   writes when the file is absent, holds a known old alias, or is still the
   file `init` last wrote (its digest in
   `.config/discobox/claude-code-credentials.sha256`), so metadata that
-  arrives after the first launch reaches the next one. A delivered document
-  or a newer local login is kept. It is not a delivered document, so the
-  agent's restore loop does not repair it after a 401.
+  arrives after the first launch reaches the next one. `init` keeps a
+  delivered document or a newer local login. The file `init` writes is not a
+  delivered document, so the agent's restore loop does not repair it after a
+  401.
 - **A resume continues only a conversation there is.** `claude --continue`
   with none for its directory exits 1, leaving the login shell, and a primary
   relaunched before anyone sent a message has none. So the launcher continues

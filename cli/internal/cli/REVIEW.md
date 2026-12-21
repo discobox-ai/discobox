@@ -23,8 +23,10 @@
   people to an upgrade that cannot help a server or pool that is behind.
 
 - `indentedSize` must stay an upper bound on exactly what `json.Indent`
-  writes, since `indentAuditJSON`'s layout of a box's JSON is bounded by it: the whitespace indenting drops (before and between tokens)
-  may be taken off, the whitespace it keeps (after the last token) may not.
+  writes, because `indentAuditJSON` uses it to bound its layout of a box's
+  JSON. The size may leave out whitespace that indenting drops, before and
+  between tokens. It may not leave out whitespace that indenting keeps,
+  after the last token.
   `TestIndentedSizeIsAnUpperBound` holds it; add a case for any change to the
   scan. Its first fix counted a pretty-printed document twice, and the next
   under-counted a trailing run of spaces.

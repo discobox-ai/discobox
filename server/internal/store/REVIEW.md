@@ -65,11 +65,12 @@
 
 - A transaction that locks more than one secret row locks them in secret ID
   order, after any target (sandbox or harness config) it locks. Why: a
-  person's create held each of its secrets `FOR SHARE` while a harness
-  save-back, since removed, held every secret bound to its config
-  `FOR UPDATE`. Locked in the order each happened to list them, a create
-  naming B then A and a save-back holding A then B each waited on the other,
-  and Postgres failed one with a deadlock (#1171 review).
+  person's create held each of its secrets `FOR SHARE`, while a harness
+  save-back held every secret bound to its config `FOR UPDATE`. Save-back has
+  since been removed. Each transaction locked the secrets in the order it
+  happened to list them. A create naming B then A and a save-back holding A
+  then B each waited on the other, and Postgres failed one of them with a
+  deadlock (#1171 review).
 - Whether a write changes a secret's value is decided on plaintexts, opened from both sides, never on the bytes stored and handed over. Why: a sealed row is ciphertext, and sealing is not deterministic, so writing back the value already stored compared unequal on a sealed server only: the write was taken as a replacement, cleared the value's rejections and restarted its lifetime, which an unsealed server never did (#880). The one exception is a stored value that does not open (its key has moved on): it has no plaintext, so its bytes are compared, and a new value still replaces it. Never refuse that write instead, or the secret can no longer be mended and the start that retires exchange secrets fails.
 - New intent on a pool (a generation bump) is written with
   `UpdatePoolIntentWithGeneration`, never `UpdatePoolWithGeneration`, which

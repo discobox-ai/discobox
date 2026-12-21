@@ -126,11 +126,12 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    its provider as the file describes it. An entry that is wrong for this
    server, such as a type it cannot build, stops the start. An entry that
    conflicts with stored providers becomes a startup warning.
-   Then it starts the move of what harness save-back saved
+   Then it starts, in the background, the job that moves what
+   harness save-back saved into each config's own files and secrets
    (`harnessconfigs.Service.KeepMovingSavedHarnessData`, ADR 26-12-18-506
-   §3) in the background. The move runs a pass now, then one every minute
+   §3). The job runs one pass at once. It runs another pass every minute
    while a live server below `model.ServerLevelNoSaveBack` shares the
-   database, and a last one after it leaves. Then it starts the engine, whose reconciles resolve
+   database, and a last pass after the last such server leaves. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
    The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
@@ -155,7 +156,7 @@ It runs once the server has stopped serving, after the cluster member drains
 longer takes, let their leases go as it drains, alongside the stop rather
 than after it. `Service.Stop(ctx)` stops the
 engine first, waiting for in-flight reconciles,
-then the move of saved harness data, then the provider instance watch, so it builds no provider after the
+then the job that moves saved harness data, then the provider instance watch, so it builds no provider after the
 providers close, then the asset service, waiting for every fetch and resolution in flight,
 whoever started it, and the work it runs when the release moves, and the
 secret service, waiting for an OAuth token renewal in flight without canceling

@@ -214,21 +214,23 @@ this config's bundle next resolves.
 ## Every harness runs; credentials arrive by sign-in or binding
 
 There is no enable flag (ADR 26-11-02-152 §1). Create, a harness change, a
-transfer and project copy select any registered harness, and none refuses a
-harness for a declared credential nothing binds: the box starts its harness
-signed out. A person signs in there, which stays in that box, or signs in from
-a client, which puts the credential on the config for every box. See
+transfer, and project copy select any registered harness. None of them blocks
+a harness because nothing binds a credential it declares. The box starts its
+harness signed out instead. A person can sign in inside the box, and that
+login stays in that box. A person can instead sign in from a client, which puts
+the credential on the config for every box. See
 [Sign-ins from a client](#sign-ins-from-a-client). A person can also bind a
 secret of their own to the config at a declared variable.
 
 Nothing reads a credential or a file out of a box (ADR 26-12-18-506 §1). A
-login an older release saved from a box stays bound to the config as an
-ordinary secret: see [What save-back saved](#what-save-back-saved).
+login that an older release saved from a box stays bound to the config as an
+ordinary secret. See [What save-back saved](#what-save-back-saved).
 
 ## OAuth (rotating) secrets
 
-A sign-in may be of type `oauth` (the claude-code subscription login is), as
-may a login an older release saved. Its value carries the current access token in
+A sign-in can be of type `oauth`, as the claude-code subscription login is. A
+login that an older release saved can be of type `oauth` too. An `oauth`
+secret's value carries the current access token in
 `SecretValue.Token` — so the proxy swap is byte-identical to a `bearer` — plus
 the refresh material (`refreshToken`, `tokenUrl`, `clientId`,
 `accessTokenExpiresAt`) that **never leaves the control plane**: the resolve
@@ -244,9 +246,9 @@ matter what the token is actually good for.
 They are **captured at login, never assumed.** Which scopes a login yields
 depends on the account and the flow, and claiming one the token does not have
 trades a clear client-side refusal for an opaque upstream 401. The login is the
-only moment they are visible, because the authorization server returns them
-alongside the token and nowhere else, so the client's sign-in sends them with
-the tokens. A rotation carries them forward
+only moment the scopes are visible, because the authorization server returns
+them with the token and nowhere else. The client's sign-in therefore sends the
+scopes with the tokens. A rotation carries them forward
 untouched: a refresh mints a new token for the *same* authorization, not a new one.
 
 Refresh happens lazily inside `ResolveSandboxSecret` (`resources/secrets`), the
@@ -270,8 +272,8 @@ one place that decrypts and hands out a value:
 - The resolution's `ExpiresAt` is capped at `min(binding expiry, token expiry)`,
   so the proxy's per-`(client, sentinel, host)` cache lapses at token expiry and
   re-resolves — which is what triggers the next refresh. The **binding stays
-  persistent**: consent is the sign-in, not the 8-hour token
-  TTL, so tokens rotate silently without re-approval.
+  persistent**. Consent is the sign-in, not the 8-hour token
+  lifetime, so tokens rotate silently without re-approval.
 - A failed refresh is not fatal while a token is still on hand: it is served and
   a use-time `401` from upstream is left as the authority on liveness — unless
   the token is already past its expiry and the refresh got no verdict, which
@@ -356,8 +358,10 @@ flowchart LR
 - **Signing out** goes through `signOutTx`. The callers are `DELETE
   .../sign-ins/{provider}`, a sign-in of the same group, and reset.
   `signOutTx` deletes the secret with its bindings and sentinels and marks its
-  holders. It edits no file of the config (ADR 26-12-18-506 §3). The binding
-  the sign-in replaced, and a sign-in it signed out, are not restored.
+  holders. `signOutTx` edits none of the config's files (ADR 26-12-18-506
+  §3). It does not restore the binding that the sign-in replaced. It also
+  does not restore another sign-in of the same group that the sign-in signed
+  out.
 - **Delivery.** Every discobox on the config gets the sign-in at its
   variable, over its own binding and the project's there. The secret
   metadata names the sign-in, its provider, its type, its claims and the
@@ -377,21 +381,22 @@ delete it, and to make, change or remove a binding of it on its config.
 `HarnessConfig.SignInCovers` says which variables a sign-in covers: its own,
 the other variables of its `oneOfGroup`, and their numbered forms. A sign-in
 replaces the config's bindings at those variables. Reset and config deletion
-sign out. A project copy leaves sign-ins and their
+sign out every sign-in. A project copy leaves sign-ins and their
 bindings behind. A re-snapshot only narrows a sign-in's routes, as
 [Routes on a config's secrets](#routes-on-a-configs-secrets) says.
 
 ## Two file sets, each with one owner
 
-A config's files are two sets, kept **separate** so each writer can replace
-its own without reconstructing the other (ADR 26-11-04-028):
+A config's files are two separate sets, so each writer can replace its own
+set without rebuilding the other (ADR 26-11-04-028):
 
 | Set | Owner | Written by | Never written by |
 | --- | --- | --- | --- |
 | `Files` | the bundle | `snapshotImageMetadata` (create, seed, refresh) | any request |
-| `FileOverrides` | a person | `fileOverrides` on create/update, `harness edit`, the move of what save-back saved; cleared only by `reset --include-overrides` | seed, refresh, a plain reset |
+| `FileOverrides` | a person | `fileOverrides` on create/update, `harness edit`, the job that moves what save-back saved; cleared only by `reset --include-overrides` | seed, refresh, a plain reset |
 
-At each path a sandbox is given the override, else the bundle's file. The CLI
+At each path, a sandbox gets the override if there is one, and the bundle's
+file otherwise. The CLI
 sends a person's whole set back with only the named paths changed (`--file`,
 `--remove-file`, `--clear-file`), under the revision it read.
 
@@ -400,11 +405,13 @@ person-added files may still sit in `Files`. `splitFileOverrides` moves every
 `Files` path the freshly read bundle doesn't declare into it, once, at the
 first re-snapshot: `SeedBuiltIns` re-snapshots a built-in whose set is NULL
 even when its digests haven't moved, and a refresh splits a config registered
-by hand. A `Files` path a saved file (`SavedFiles`) also holds is left out:
-boxes received the saved file over it, and the move gives the path to the
-saved file ([ADR 26-12-18-506](../../../../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §3).
-Until then a write of the set is refused (409, naming the refresh),
-since it would end the split. Every config created since holds a non-nil set,
+by hand. The split leaves out a `Files` path that a saved file (`SavedFiles`)
+also holds. Boxes received the saved file at that path, so the job that moves
+what save-back saved gives the path to the saved file
+([ADR 26-12-18-506](../../../../docs/adr/26-12-18-506-save-back-is-removed-and-what-it-saved-stays-with-its-config.md) §3).
+Until the first re-snapshot splits a config, a write of its `FileOverrides` is
+blocked with a 409 that names the refresh, because the write would end the
+split. Every config created since holds a non-nil set,
 so code that writes one must never write nil.
 
 ## A person's environment
@@ -418,9 +425,9 @@ The environment is two fields, split the same way (ADR 26-12-15-359 §4):
 
 `EnvOverrides` holds plain values. `envOverridesFromAPI` refuses a name the
 box runs on (`sandboxconfig.RuntimeEnvVar`) and a variable the bundle
-declares for a credential, a declared secret or a provider's variable, with
-its numbered forms (`NAME_2`): a credential is bound as a
-secret and reaches a box as a sentinel. An entry the stored set holds
+declares for a credential, a declared secret, or a provider's variable, with
+its numbered forms (`NAME_2`). A credential is bound as a secret and reaches a
+box as a sentinel. An entry the stored set holds
 unchanged is not judged again, since a client sends the whole set back to
 change one name and a refresh may have declared a credential at a stored name
 since. Nil and empty both mean none; unlike
@@ -442,13 +449,14 @@ This package only stores the split; a later sandbox create resolves it into
 one effective set by path, mirroring ADR 0012's `Files` overlay rule (image and
 runtime entries merge by path, a matching path replaces):
 
-- `reconciler.createOptionsFromSandbox` reads the sets off the stored
-  `HarnessConfig` onto `sandbox.ResolvedHarnessConfig`'s matching fields,
-  with the config's credential declaration (`CredentialDeclaration`). Until
-  the move has taken a config's saved files, they go too, as
-  `ConfiguredFiles` (ADR 26-12-18-506 §3).
-- `poolruntime.agent_client` forwards them across the server→pool-agent
-  boundary as fields of `pool-agent/api/openapi/pool.yaml`'s
+- `reconciler.createOptionsFromSandbox` copies the sets from the stored
+  `HarnessConfig` into the matching fields of `sandbox.ResolvedHarnessConfig`,
+  along with the config's credential declaration (`CredentialDeclaration`).
+  Until the job that moves what save-back saved has moved a config's saved
+  files, those files are copied too, as `ConfiguredFiles` (ADR 26-12-18-506
+  §3).
+- `poolruntime.agent_client` forwards them across the boundary between the
+  server and the pool agent as fields of `pool-agent/api/openapi/pool.yaml`'s
   `ResolvedHarnessConfig` schema, since that boundary is an independently
   generated OpenAPI contract, not a shared Go type.
 - `pool-agent/sandboxruntime.buildSandboxDocument` assigns the bundle baseline to
@@ -462,26 +470,27 @@ runtime entries merge by path, a matching path replaces):
 ## Routes on a config's secrets
 
 A bundle may declare routes on a secret (ADR 26-10-02-924 §2; see
-[`harness/DESIGN.md`](../../../../harness/DESIGN.md)). They are snapshotted
-with the secret declarations and written onto the config's sign-ins only
-(ADR 26-12-18-506 §4). Any other secret bound to the config keeps the routes
-it has, a login an older release saved included. A re-snapshot narrows a
-sign-in's routes to its provider's routes for its type and never widens them.
-The sign-in keeps its token URL and client ID. A sign-in whose provider or
-variable the bundle dropped, or whose provider is marked `manualRoutes`,
-keeps its routes until it is signed out.
+[`harness/DESIGN.md`](../../../../harness/DESIGN.md)). The server snapshots
+them with the secret declarations and writes them onto the config's sign-ins
+only (ADR 26-12-18-506 §4). Every other secret bound to the config keeps the
+routes it has, including a login that an older release saved. A re-snapshot
+narrows a sign-in's routes to its provider's routes for its type and never
+widens them. The sign-in keeps its token URL and client ID. A sign-in keeps
+its routes until it is signed out if the bundle dropped its provider or its
+variable, or if its provider is marked `manualRoutes`.
 
 `syncSignInRoutes` appends independent restrictions
 (`Secret.RouteConstraints`, ADR 26-11-04-772) to each sign-in when the bundle
 is re-read (`RefreshHarnessConfigImage`, `SeedBuiltIns`). Previous route
-lists stay enforced. It runs in one transaction with the config's snapshot
-and marks the sentinel delivery of the sandboxes holding a changed secret
-(`MarkSecretHoldersDirtyTx`), so the routes, the snapshot and their delivery
-commit together; see [`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md).
+lists stay enforced. `syncSignInRoutes` runs in one transaction with the
+config's snapshot. It marks the sandboxes that hold a changed secret for
+sentinel delivery (`MarkSecretHoldersDirtyTx`), so the routes, the snapshot,
+and their delivery commit together. See
+[`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md).
 
-A binding a new constraint strands (#1105) names a body place the constraint
-allows nowhere, so the proxy would refuse it while it was still reported as
-granted. `removeStrandedBindingsTx` keeps the binding's routes that still
+A new constraint can strand a binding (#1105). A stranded binding names a
+body place that the constraint allows nowhere, so the proxy would block every
+use of the binding while it was still reported as granted. `removeStrandedBindingsTx` keeps the binding's routes that still
 work, and removes the binding when no open route is left. It records each
 change with its cause and marks the holders. See
 [the inventory](../../../../harness/credential-destinations.md).
@@ -489,20 +498,21 @@ change with its cause and marks the holders. See
 ## Reset
 
 Reset (`ResetHarnessConfig`, `POST .../reset`; ADR 26-11-02-152 §3) signs out
-the config's sign-ins. Every other secret bound to the config stays bound, a
-login an older release saved included (ADR 26-12-18-506 §4). A person's
-`FileOverrides` and `EnvOverrides` are kept too, unless the caller asks for
-them to go (`includeOverrides`, `admin harness reset --include-overrides`;
-ADR 26-11-04-711 §1, ADR 26-12-15-359 §4), which leaves the bundle's files
-and environment alone. It claims the row's revision first, so a write in
-flight against the old row conflicts. Nothing about whether the harness can
-run changes, so reset is allowed on the project default and on a harness with
-nothing to reset. The refusal to delete a built-in points at
-`reset --include-overrides` only when the config holds overrides.
+the config's sign-ins. Every other secret bound to the config stays bound,
+including a login that an older release saved (ADR 26-12-18-506 §4). Reset
+also keeps a person's `FileOverrides` and `EnvOverrides`. The exception is a
+caller that asks for the overrides to be cleared (`includeOverrides`,
+`admin harness reset --include-overrides`; ADR 26-11-04-711 §1, ADR
+26-12-15-359 §4). Clearing the overrides leaves the bundle's files and
+environment alone. Reset claims the row's revision first, so a write in
+flight against the old row conflicts. Reset does not change whether the
+harness can run, so reset is allowed on the project default and on a harness
+with nothing to reset. When a delete of a built-in is blocked, the error
+points at `reset --include-overrides` only if the config holds overrides.
 
 `UpdateHarnessConfig` can replace a person's set (`fileOverrides`), never the
-bundle's; that is how the CLI's file editing (`harness edit`, and `f` on the
-console's harnesses screen) applies hand edits. An edited bundle file becomes
+bundle's. The CLI's file editing (`harness edit`, and `f` on the console's
+harnesses screen) uses it to apply hand edits. An edited bundle file becomes
 an override, which a plain reset keeps.
 
 Deleting a default harness is fine: `store.DeleteHarnessConfig` clears the
@@ -532,15 +542,17 @@ and answers a taken one with a 409.
   file templating or public-config rendering context.
 - Launchers own directory trust and onboarding using the actual working
   directory. Shared preferences never carry those local paths.
-- `SandboxRuntime` is this package's whole seam onto sandboxes: config-change
-  fan-outs that mark binding and secret holders, converge egress policy, and
-  upgrade bundle pins. Nothing in it reaches into a box.
+- `SandboxRuntime` is the only interface this package uses to act on
+  sandboxes. When a config changes, its methods mark the holders of bindings
+  and secrets, converge egress policy, and upgrade bundle pins. None of its
+  methods reaches into a box.
 
 ## What save-back saved
 
-Save-back is gone (ADR 26-12-18-506). What it saved stays with its config,
-and the move (`move.go`) turns it into the config's own data, once per
-config:
+Save-back saved a harness's changed files and logins from a box onto its
+config. Save-back is gone (ADR 26-12-18-506), and what it saved stays with
+its config. A server job in `move.go`, called the move in this section, turns
+the saved data into the config's own data, once per config:
 
 ```mermaid
 flowchart LR
@@ -551,37 +563,38 @@ flowchart LR
 ```
 
 - **What it takes.** `HarnessConfig.TakeSavedData` moves each saved file
-  (`SavedFiles`, the `configured_files` column) into `FileOverrides` unless an
-  override already holds its path. It empties `SavedSecretIDs`
-  (`configured_secret_ids`); those secrets stay bound as ordinary secrets. It
-  copies save-back's credential fields (`SavedSaveBack`) into `Credentials`
-  when the config has no declaration of its own. The `save_back` column is
-  left as it is.
+  (`SavedFiles`, the `configured_files` column) into `FileOverrides`, unless
+  an override already holds its path. It empties `SavedSecretIDs` (the
+  `configured_secret_ids` column). The secrets on that list stay bound to the
+  config as ordinary secrets. It copies save-back's credential fields
+  (`SavedSaveBack`) into `Credentials` when the config has no credential
+  declaration of its own. The move leaves the `save_back` column as it is.
 - **One write.** `store.UpdateHarnessConfigSavedData` writes the config under
   its revision and clears the read-only saved columns in the same
-  transaction. A conflict leaves the config for the next pass. The saved
-  columns are read-only in the model, so nothing else writes them.
-- **Unsplit configs.** A config whose `FileOverrides` is NULL is split first
-  (`splitForMove`), against its pinned bundle's file list read leniently
-  (`harness.DeclaredFilePaths`). A config from before bundles had no file
-  list: every file goes to the overrides. Either way, the saved file wins at
-  a path both hold, as it did at delivery. A bundle the server cannot read
+  transaction. On a conflict, the move leaves the config for the next pass.
+  The saved columns are read-only in the model, so nothing else writes them.
+- **Unsplit configs.** The move first splits a config whose `FileOverrides`
+  is NULL (`splitForMove`). The split uses the file list of the config's
+  pinned bundle, read leniently (`harness.DeclaredFilePaths`). A config from
+  before bundles has no file list, so every one of its files goes to the
+  overrides. In both cases, the saved file wins at a path that both sets
+  hold, as it did at delivery. If the server cannot read the bundle, the move
   leaves the config for the next pass.
-- **While older servers run.** An older server can still save into the
-  columns, so the move repeats every minute while any live server is below
-  `model.ServerLevelNoSaveBack`, and once more after. That last pass also
-  deletes the queued work of the `harnessConfig` reconcile type older
-  servers delivered save-back's acknowledgments with
-  (`reconcile.ForgetTypeTx`), which no server claims any longer. Until it has taken a
-  config's files, a box created on it still gets them (`ConfiguredFiles` on
-  the pool wire).
+- **While older servers run.** An older server can still save into the saved
+  columns. The move therefore repeats every minute while any live server is
+  below `model.ServerLevelNoSaveBack`, and runs once more after the last one
+  leaves. That last pass also deletes the queued work of the `harnessConfig`
+  reconcile type (`reconcile.ForgetTypeTx`). Older servers used that type to
+  deliver save-back's acknowledgments, and no server claims it any longer.
+  Until the move has taken a config's files, a box created on the config
+  still gets them, as `ConfiguredFiles` in the create request to the pool.
 - **Project copy** takes the source's saved data the same way before it
-  copies, so the copy holds overrides and ordinary bindings.
+  copies the config, so the copy holds overrides and ordinary bindings.
 
-The config's credential declaration (`Credentials`) is snapshotted from its
-bundle with the rest of the manifest. A NULL column means neither a snapshot
-nor the move has filled it, so `CredentialDeclaration` falls back to the saved
-save-back's fields.
+The server snapshots the config's credential declaration (`Credentials`) from
+its bundle with the rest of the manifest. When neither a snapshot nor the move
+has filled the `Credentials` column, the column is NULL, and
+`CredentialDeclaration` falls back to save-back's saved credential fields.
 
 ## Bundle variants
 

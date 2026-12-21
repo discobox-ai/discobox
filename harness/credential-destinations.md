@@ -98,9 +98,10 @@ a live trace. Do not replace it with a vendor-wide GitHub allowlist.
 A Copilot credential saved before this allowlist (CLI, OpenCode or omp) keeps
 the earlier lists, whose read-only MCP, agent memory and token exchange were
 open routes inside blocks. A block now refuses them, and nothing rewrites a
-stored list: a refresh only adds one. Such a login is refused until a person
-signs in again, which takes the current routes, or binds a new secret with
-them (ADR 26-11-23-665, amended §3).
+stored list: a refresh only adds one. Such a login stays blocked until a
+person does one of two things. The person can sign in again, and the new
+sign-in takes the current routes. Or the person can bind a new secret that
+has the current routes (ADR 26-11-23-665, amended §3).
 
 ## Durable narrowing and custom endpoints
 
@@ -108,11 +109,12 @@ them (ADR 26-11-23-665, amended §3).
 Every list is ANDed with the original `routes`, bindings and delegation parent.
 An empty inner list denies all requests; no outer lists adds no restriction.
 A bundle refresh appends its provider's normalized, deduplicated policy to
-each sign-in's secret, and never replaces the original restrictions. Future
-refreshes can only narrow these historical lists. AutoMigrate adds the column
-without recreating rows. The update and holder dirty marks share the snapshot
-transaction. Every other secret bound to a harness config is not rewritten,
-including one a box saved before save-back was removed (ADR 26-12-18-506 §4).
+each sign-in's secret. It never replaces the secret's original restrictions.
+Future refreshes can only narrow these historical lists. AutoMigrate adds the
+column without recreating rows. The update and the holder dirty marks are
+written in the same transaction as the snapshot. A refresh does not rewrite
+any other secret bound to a harness config. That includes a secret that a box
+saved before save-back was removed (ADR 26-12-18-506 §4).
 
 This is the durable intersection form left open in the ADR. It deliberately
 keeps policy layers rather than trying to combine overlapping host/path/method
@@ -121,11 +123,12 @@ bound-credential listings and pool publication carry all lists.
 
 A refresh does not narrow a sign-in whose provider requires explicit routes
 (`manualRoutes`). To use a custom endpoint, create a person-owned secret with
-the exact endpoint routes and bind it to the harness config. Its credential document must
-reference that variable, as for other manually bound harness credentials.
+the exact endpoint routes and bind it to the harness config. Its credential
+document must reference that variable, as for other manually bound harness
+credentials.
 
 Narrowing can disable a legacy custom destination. Inspect `routeConstraints`
-on the secret when diagnosing a route refusal. Signing in again replaces a
+on the secret when diagnosing a blocked route. Signing in again replaces a
 sign-in's routes and drops its constraints. Any other secret keeps its
 constraints. Create and bind a separate person-owned secret when a
 wider destination policy is intended.

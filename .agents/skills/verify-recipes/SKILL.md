@@ -87,17 +87,22 @@ env -u DISCOBOX_SERVER HOME=$H XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$S/s
   the plan, so `{ sleep 1; <edit>; echo y; } | ... admin uninstall` acts
   between the plan and the answer.
 
-# Verifying the move of what harness save-back saved (ADR 26-12-18-506)
+# Verifying that the server moves what harness save-back saved (ADR 26-12-18-506)
 
-No dev server holds save-back's data any more, so the move is driven from a
-database an older release wrote. `go tool task
-release:validate-harness-migration CANDIDATE=<tag>` does that end to end: it
-saves files and logins on v0.19.5, upgrades, and checks that each config
-keeps them as file overrides and bindings and that a plain reset keeps them
-(`test/harness-migration/README.md`). It needs a published tag. For a change
-before one is cut, `go test ./server/internal/resources/harnessconfigs -run
-TestTheMove` drives the move against a store, and an older server beside a
-new one.
+"The move" is the server job that turns what harness save-back saved into
+each harness config's file overrides and bound secrets. No dev server holds
+save-back's data any more, so you test the move against a database that an
+older release wrote.
+
+`go tool task release:validate-harness-migration CANDIDATE=<tag>` tests the
+move end to end. It saves files and logins on v0.19.5, then upgrades the
+server. It checks that each config keeps the saved files as file overrides
+and the saved logins as bindings. It also checks that a plain reset keeps
+them (`test/harness-migration/README.md`). This task needs a published tag.
+
+To test a change before a tag is cut, run `go test
+./server/internal/resources/harnessconfigs -run TestTheMove`. The test runs
+the move against a store. It also runs an older server beside a new one.
 
 # Verifying a harness launcher with its real CLI (`harness/<id>/launch.sh`)
 

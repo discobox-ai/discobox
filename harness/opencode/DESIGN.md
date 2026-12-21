@@ -121,7 +121,7 @@ something is connected. See
 ChatGPT's browser sign-in calls back to 1455 and DigitalOcean's to 1456;
 ChatGPT also has a headless sign-in, and the rest connect with a key.
 
-`harness.providers` declares opencode's providers. Two carry the
+`harness.providers` declares opencode's providers. Two of them carry the
 `signIn` a client outside a box runs (ADR 26-12-15-359 §1): `openai`
 (`codex-device-code`, as Codex's) and `xai` (`device-code`, with the client
 and scopes pi's xAI login uses).
@@ -146,7 +146,7 @@ and scopes pi's xAI login uses).
 - **One secret per provider**, `OPENCODE_<PROVIDER>_CREDENTIAL`, from the
   provider's active credential. The name is stable per provider, so a sign-in
   that replaces a credential updates its secret in place. An `external`
-  credential holds no secret and has none.
+  credential holds no secret, so it has no secret of its own.
 - **The secret's type follows how the credential renews.** A key is a `token`.
   An OAuth sign-in whose `refresh_token` grant the control plane can perform —
   OpenAI (ChatGPT, the client and endpoint the codex image refreshes), xAI
@@ -154,7 +154,8 @@ and scopes pi's xAI login uses).
   `tokenRequestEncoding: form`) — is an `oauth` secret. Any other OAuth sign-in
   (GitHub Copilot; DigitalOcean and Snowflake, which cannot be renewed from
   here) is a `token` holding its access token.
-- **Delivery is an `opencode auth export` document as a credential document**,
+- **Delivery is an `opencode auth export` document, used as a credential
+  document**,
   `.config/discobox/opencode-credentials.json`: each entry under the image's
   own id, `cred_discobox_<provider>`, with the sentinel in place of its key or
   access token, `refresh` a placeholder that can never be spent (or the
@@ -174,28 +175,34 @@ and scopes pi's xAI login uses).
   which one is active. A configuration made under ADR
   0127 delivers opencode 1's `auth.json` instead; the helper reads it with
   opencode's own legacy mapping, so it keeps working until a new sign-in
-  replaces it, and on a sandbox that ran opencode 1 the switch keeps it active over
-  opencode's own import of the same file. The helper is the one place the
+  replaces it. On a sandbox that ran opencode 1, the switch keeps it active
+  over opencode's own import of the same file. The helper is the one place the
   image's entries are made (`own`). Its guard (`opencode-capture guard`)
   lets sync run only while the store holds nothing but what Discobox
-  delivered: no provider outside `harness.providers`, and every credential's
-  key or access token a known sentinel of its own provider's variable, or the
-  value of the record sync keeps of its image-owned credentials (a client
-  sign-in's entry included, written after a sync that failed too, from a
-  fresh export), or of the delivered document when there is no record. A
-  login made with `/login` in the box fails that test, so sync is skipped and
-  the login stays in that box. A sign-in is not in the delivered document, so with nothing
-  else bound there is no delivered document, and a sign-in or sign-out after
-  the first launch would never be synced.
+  delivered. The store passes when it has no provider outside
+  `harness.providers`, and when each credential's key or access token matches
+  one of these:
+  - a known sentinel of its own provider's variable;
+  - the value in the record that sync keeps of its image-owned credentials.
+    That record includes a client sign-in's entry. Sync writes the record
+    from a fresh export even after a sync that failed;
+  - the delivered document's value, when there is no record.
+
+  A login made with `/login` in the box fails that test. Sync is then skipped,
+  and the login stays in that box. The guard needs the record because a
+  sign-in is not in the delivered document. With nothing else bound, there is
+  no delivered document at all, and a sign-in or sign-out after the first
+  launch would never be synced.
 - **The policy baseline is `--auto`** on the launch, approving every tool use a
   rule does not deny. opencode's system layer, `/etc/opencode`, is its *managed*
   configuration, which outranks a project's own rules, and the user's global
-  config is replaced by a configured file, so neither is the place for it.
+  config is replaced by a configured file. Neither is the place for the
+  baseline.
   opencode has no workspace-trust step.
 - **Discobox's own settings for the harness** live in
   `.config/discobox/opencode-harness.json`, a plain harness file the image
-  declares: `webSearch`. It is set with `discobox admin harness edit opencode
-  .config/discobox/opencode-harness.json`. opencode 2 searches with every
+  declares, and it holds `webSearch`. A person sets it with `discobox admin
+  harness edit opencode .config/discobox/opencode-harness.json`. opencode 2 searches with every
   provider by default, through a keyless search service. The launcher reads
   `webSearch`: `false` denies the `websearch` permission through
   `OPENCODE_CONFIG_CONTENT`, which takes the tool away from the model; `true`
@@ -208,6 +215,6 @@ and scopes pi's xAI login uses).
 value}`, where the value is `{type: key, key}` or `{type: oauth, methodID,
 access, refresh, expires}` with the sentinel as the access token (see
 [A sign-in in the launcher](../DESIGN.md#a-sign-in-in-the-launcher)).
-`credentials.sh`'s sync then drops the delivered document's entries whose integration a
-sign-in holds and delivers the sign-in's in their place, so opencode's own
-`auth.json` is never edited.
+`credentials.sh`'s sync then drops the delivered document's entries for an
+integration a sign-in holds, and delivers the sign-in's entries in their
+place. Sync never edits opencode's own `auth.json`.

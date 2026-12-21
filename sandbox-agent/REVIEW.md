@@ -1285,16 +1285,18 @@ user waits on every single start.
   answers at once unless the caller named the version it has now — one
   opaque token joining the port snapshot's signal, provisioning's and the
   out-of-memory kills' (`statuswait.Wait`, ADR 26-11-11-560 §6, ADR
-  26-12-01-242 §3). A harness change moves none of them (ADR 26-12-18-506 §1);
-  the hold is the agent's (`statuswait.Hold`), never a parameter. A change to
+  26-12-01-242 §3). A harness change moves none of these signals, because
+  nothing reads a harness's files out of a box (ADR 26-12-18-506 §1). The
+  hold is the agent's (`statuswait.Hold`), never a parameter. A change to
   any must move the version, and a tick or rescan that changed nothing must not, or the pool
   re-pushes the same status twice a second.
 - **Moving the version is not free.** Each move the pool sees is a status
   computation here (git status for every source) and a control-plane write;
   a test run's short-lived listeners already move it on most ticks, which the
-  pool's per-sandbox wake spacing is what bounds. A change that makes the
-  version move more often, such as a new field in the snapshot or a finer
-  probe state, is weighed against that, not only against the scan.
+  pool's per-sandbox wake spacing is what bounds. Weigh a change that makes
+  the version move more often, such as a new field in the snapshot or a finer
+  probe state, against the status computation and control-plane write that
+  each move costs, not only against the scan.
 - **Output is not activity; a changed screen is.** `screenBuffer.sumText`
   hashes cell content only. Adding styles, the cursor, the scrollback (filled
   on every `CSI 2J`), or raw byte counts to it makes a self-drawn blinking
@@ -1335,41 +1337,46 @@ user waits on every single start.
 
 ## Routes told by their path
 
-- Match a route's scope using ogen's `uri.NormalizeEscapedPath` convention,
-  preserving encoded slashes. Comparing raw escaped literals misses a route
-  spelled with an escaped letter that ogen dispatches as the route. This
-  holds for every route a scope is told by its whole path (`routedPath`):
-  the autostop and cache-clear routes were matched on the raw escaped path,
-  so `cache/%63lear` reached the handler with no scope required at all.
-  Exercise the authenticator and generated router together when changing
-  these scopes; helper-only tests cannot detect disagreement between the two.
+- To match a route to its scope, normalize the path the way ogen's
+  `uri.NormalizeEscapedPath` does, and keep encoded slashes encoded. A
+  comparison of raw escaped literals misses a route spelled with an escaped
+  letter, which ogen still dispatches to that route. The same applies to
+  every route whose scope is chosen by its whole path (`routedPath`). The
+  autostop and cache-clear routes were matched on the raw escaped path, so
+  `cache/%63lear` reached the handler with no scope required at all. When
+  changing these scopes, exercise the authenticator and the generated router
+  together. Tests of the helper alone cannot detect a disagreement between
+  the two.
 
 ## Harness credential documents
 
-- **The restore loop never takes a login made in the box.** A file any of
-  whose secret leaves holds a value that is neither empty nor a sentinel the
-  box was delivered for its variable is left alone whole
-  (`FileInstaller.restore`, ADR 26-12-18-506 §5). A CLI that logs in may
-  change other entries of its file, so a change that judges or repairs each
-  entry alone, or that reads "delivered" as anything but the current
-  sentinels and `SentinelHistory`, can undo part of a login.
-- **The sentinel history is the agent's, never the run user's.** It lives
-  beside the agent's database (`config.SentinelHistoryPath`), never under the
-  home: a value the user could add there would make the loop overwrite the
-  login that holds it. The published `harness-sentinels.json` in the home is
-  the launchers' copy, and nothing in the agent reads it back.
-- **`harness-capture.lock` keeps its path.** Every bundle's launcher takes it
-  there, an older bundle's too, and the agent takes it around both the install
-  and the restore. A new writer of a credential file in the home takes it
-  too.
+- **The restore loop never overwrites a login made in the box.** The loop
+  leaves a file alone whole when any of the file's secret leaves holds a
+  value that is neither empty nor a sentinel the box was delivered for that
+  leaf's variable (`FileInstaller.restore`, ADR 26-12-18-506 §5). A CLI that
+  logs in may change other entries of its file too. So a change can undo
+  part of a login if it judges or repairs each entry alone. A change can also
+  undo part of a login if it counts anything as delivered other than the
+  current sentinels and the `SentinelHistory`.
+- **The sentinel history belongs to the agent, never to the run user.** The
+  history lives beside the agent's database (`config.SentinelHistoryPath`),
+  never under the home. If the user could add a value to the history, the
+  restore loop would overwrite the login that holds that value. The
+  `harness-sentinels.json` that the agent publishes in the home is the
+  launchers' copy, and nothing in the agent reads it back.
+- **`harness-capture.lock` keeps its path.** Every bundle's launcher takes
+  the lock at that path, an older bundle's launcher too. The agent takes the
+  lock around both the install and the restore. A new writer of a credential
+  file in the home must take the lock too.
 
 ## fsnotify watchers
 
 - **Never call an fsnotify watcher's `Add` or `Remove` on the goroutine that
-  drains its `Events` and `Errors`.** fsnotify's Windows backend services
-  `Add` and `Remove` on the thread that sends those events, `Errors` is
-  unbuffered, and a `Remove` sends while it is serviced: the loop waits on
-  the reply, the thread waits on the send, and the watch stops for good.
+  drains its `Events` and `Errors`.** fsnotify's Windows backend handles
+  `Add` and `Remove` on the same thread that sends those events. `Errors` is
+  unbuffered, and a `Remove` sends while the backend handles it. The
+  draining loop then waits for the `Remove` to return, the thread waits for
+  its send to be received, and the watch stops for good.
   Linux's inotify can't hit it, so only the `windows` job shows it, as a
   flake (#1303).
 - **Drop fsnotify watches by path only for a directory renamed away.** A

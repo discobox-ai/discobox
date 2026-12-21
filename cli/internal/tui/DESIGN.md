@@ -46,17 +46,24 @@ flowchart LR
     A -->|f| AExec["tea.Exec → EditHarnessFile"]
 ```
 
-The harnesses screen has no setup to run: every harness can run (ADR
-26-11-02-152), and is signed in to a provider from here (`l`) without opening
-a box (ADR 26-12-15-359). A login made inside a discobox stays in that
-discobox: nothing reads a harness's files out of a box (ADR 26-12-18-506). The
-screen keeps the project default (`s`), the config card (`v`, Enter), files
-(`f`), logins (`l`), and reset (`r`, `HarnessReset`), which asks first and signs
-out of every provider signed in to from here. A person's own files and
-environment are kept: on a harness that has any, the question offers "Reset,
-keep your files" first and "Reset your files too" (`HarnessResetOverrides`)
-second (ADR 26-11-04-711 §1). A file is the bundle's or the person's override
-of it (`HarnessFileSource`), and the card says which.
+The harnesses screen has no setup to run, because every harness can run (ADR
+26-11-02-152). A person signs a harness in to a provider from this screen
+(`l`) without opening a box (ADR 26-12-15-359). Nothing reads a harness's
+files out of a box (ADR 26-12-18-506), so a login made inside a discobox
+stays in that discobox. The screen has these keys:
+
+- `s` sets the project default.
+- `v` or Enter opens the config card.
+- `f` opens the files.
+- `l` opens the logins.
+- `r` resets the harness (`HarnessReset`). It asks first, then signs out of
+  every provider that was signed in to from here.
+
+A plain reset keeps the person's own files and environment. On a harness
+that has any, the reset question offers "Reset, keep your files" first and
+"Reset your files too" (`HarnessResetOverrides`) second (ADR 26-11-04-711
+§1). Each file is either the bundle's file or the person's override of it
+(`HarnessFileSource`), and the card says which.
 
 The file picker (`f`) also adds a new file of the person's own and edits the
 environment they set, one `NAME=VALUE` a line in `$EDITOR`, by the rules of
@@ -739,19 +746,25 @@ whole window is in view at once there, and the repeat would cost a row of a
 terminal that has few. `banner.go` owns it; each band supplies only its own
 sentence.
 
-There are two, in this order of precedence, and **only one is ever on screen**
-(`bannerShowing`): a credential an upstream has refused (`rejections.go`), then
-a credential request waiting on this discobox (`credentials.go`). A screen carrying two
+There are two bands, and **only one is ever on screen** (`bannerShowing`).
+In order of precedence, they are:
+
+1. a credential an upstream has refused (`rejections.go`);
+2. a credential request waiting on this discobox (`credentials.go`).
+
+A screen carrying two
 exception bars has a second header rather than an exception. Work that is ready
 ahead of spawn gets no band: the header and the list already say `ready`, and the band
 is for something that needs somebody.
 
-The server's sandbox event stream carries what raises each of them on a
-box (`approvals`, `rejections`;
-[ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)),
-so `discobox events` and anything watching it see a band come up without a
-console. The console itself still polls the inbox and the refusals; any rule
-for what raises a band changes on both sides.
+The server's sandbox event stream carries what raises each band on a box:
+`approvals` for the request band and `rejections` for the refused-credential
+band
+([ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)).
+`discobox events` and anything else watching the stream see a band come up
+without a console. The console itself still polls the credential inbox and
+the refusals. A change to the rule for what raises a band must be made in
+both places: the event stream and the console's polling.
 
 **The bell** (`bell.go`,
 [ADR 26-12-02-939](../../../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md)
@@ -780,17 +793,19 @@ The band is **painted, and the text keeps its own colors over it** (`bannerRow`,
 a mark, the subject in bold, the call to action in the middle, and the key in
 dim grey on the right. Reversed video puts the terminal's own background on a
 colored field — a slab at a glance, and a struggle to read at a sentence. Every
-band is a dark red field, `colAlertBG`, under an amber `⚠`: each is something
-to deal with, and the sentence says which. The key is pinned to the
+band is drawn on a dark red field, `colAlertBG`, with an amber `⚠` mark,
+because each band is something the person must deal with. The band's
+sentence says what. The key is pinned to the
 right and the subject is what gives way when the window narrows: a bar that says
 a credential is waiting but not what to press about it has said the less useful
 half.
 
 **Any band can be dismissed** — its `✕`, pinned after the key, or leader+`b` —
 and **a dismissal is of one occurrence, never of the band** (`banner.go`). Each
-band names what it is about (`bannerInstance`): the refusal by credential, host
-and when it was first seen; the request by the requests waiting (a set: answering one leaves the rest dismissed, a new
-one shows). A dismissal holds its band down only while it covers everything the
+band names what it is about (`bannerInstance`). The refused-credential band
+names the credential, the host, and when the refusal was first seen. The
+request band names the set of requests waiting. Answering one request leaves
+the rest dismissed, and a new request shows the band again. A dismissal holds its band down only while it covers everything the
 band would say, and every read that feeds a band — the listing, the refusals,
 the inbox — forgets what it shows is over (`pruneDismissed`), so something fixed
 and broken again is shown again even when nothing distinguishes the two. A band
@@ -815,24 +830,25 @@ looks exactly like Discobox failing to deliver one. Its call is the remedy, wher
 there is one. A harness's shared login has none this window can start (ADR
 26-12-01-379 §5): its band is a warning with no call and is inert, the
 palette's remedy command is off with the reason, and the band names
-the dismiss key. The band and the refusal key advise signing in again from a
-client (`discobox admin harness login`), never in a box: a box can provoke the
-refusal and read a login typed there, and that login stays in the box (ADR
-26-12-18-506). The band drops this advice whole at narrow widths. Any other
-secret's value is replaced out here, from the same card the secrets screen
-opens, and its call says *on this machine*. The rejections it draws from are
-polled
-beside the credential inbox and also mark the secrets screen's rows, so one
-read answers both.
+the dismiss key. The band and the refusal key tell the person to sign in
+again from a client with `discobox admin harness login`, never inside a box.
+A box can provoke the refusal and read a login typed inside it, and a login
+made in a box stays in that box (ADR 26-12-18-506). At narrow widths, the
+band drops this advice whole. For any other secret, the person replaces the
+value outside the box, from the same card the secrets screen opens, and the
+band's call says *on this machine*. The console polls the rejections beside
+the credential inbox. The same rejections also mark the secrets screen's
+rows, so one read answers both.
 
 **The request's chip throbs** (`armBannerPulse`): the field under `click to
 answer` steps up through `colAlertChip`/`colAlertMid`/`colAlertLit` and back,
 four beats of 400ms — a heartbeat rather than a blink, and never down to the
 band's own color, because a bar that flashes on and off is one the eye learns to
 look past. It is the only thing in the window that moves without somebody having
-done something. The refused band's chip is deliberately still: a credential
-that has been dead a while will still be so in a minute, and an animation
-spent on it is attention the waiting agent does not get. The clock is armed and disarmed from `Model.Update`, where every
+done something. The refused-credential band's chip does not move. A
+credential that has been refused for a while will still be refused in a
+minute, and animating its chip would draw attention away from the agent that
+is waiting. The clock is armed and disarmed from `Model.Update`, where every
 way the band can come and go is seen at once, and each beat names the run it
 belongs to so a band that goes and comes back is one clock rather than two.
 
@@ -847,10 +863,11 @@ is looking at. A band with nothing to open — a harness's refused login — is
 recorded as **inert** (`bannerSpan.inert`): only its ✕ is a button, and the
 rest of it is text the selection can take, the refused host included.
 
-**A click opens what the band is about** (`pressBanner`): the credential
-dialog or the card for a refused secret, the same place the band's leader key
-goes. An inert band is not pressed, and the
-key it names is the dismiss.
+**A click opens what the band is about** (`pressBanner`). The request band
+opens the credential dialog, and the refused-credential band opens the card
+for the refused secret. Each is the same place the band's leader key opens.
+A click does not press an inert band, and the key an inert band names is the
+dismiss key.
 
 Because the bands take their rows from the panes rather than adding them to the
 frame, the panes are re-laid out when one appears or goes — and the geometry is
@@ -1384,9 +1401,10 @@ workspace's box, or else the row under the cursor), which the data source reads
 from its server whatever else it does, so its title, diff stat and ports are
 never older than a beat. A whole listing is a summary one
 ([ADR 26-12-07-683](../../../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)):
-its rows (`Sandbox.Summary`) carry a program's state and kind, Git state and
-a final provisioning failure, but no ports, program text or provisioning text; the name and activity are the server's own fields,
-on every row. The rows with the rest are the focus and the boxes a followed
+its rows (`Sandbox.Summary`) carry a program's state and kind, Git state,
+and a final provisioning failure. They carry no ports, program text, or
+provisioning text. The name and activity are the server's own fields, on
+every row. The rows with the rest are the focus and the boxes a followed
 stream marked since the last whole listing (each read with `GetSandbox`); the
 next whole listing returns them to summaries, except the focus. A move of the
 focus to a summary row reads that box's detail at once (`readFocusDetail`,
@@ -3399,8 +3417,9 @@ the server's `activity`, ADR 26-11-19-075 §3): `fix the reaper: 1 shell still
 running`. It is never part of the name: the name is drawn whole first, and the
 activity takes only the cells the name leaves inside the name's own width, cut
 before anything else on the row is, and gone when fewer than three are left.
-It goes whenever the cursor puts something else in the name's place (an error,
-what a blocked agent asked, why a box is down, what it is provisioning), since that text is what the row is about then. The
+The activity goes whenever the cursor puts other text in the name's place:
+an error, what a blocked agent asked, why a box is down, or what the box is
+provisioning. That other text is then what the row is about. The
 origin qualifier and the tags below come after it.
 
 **A discobox created on another machine says so beside its name**
