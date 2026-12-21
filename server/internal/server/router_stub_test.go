@@ -358,6 +358,27 @@ func (s *routerTestServices) UnarchiveSandbox(_ context.Context, projectID, sand
 	return nil
 }
 
+func (s *routerTestServices) ProtectSandbox(_ context.Context, projectID, sandboxID string) error {
+	return s.setProtected(projectID, sandboxID, true)
+}
+
+func (s *routerTestServices) UnprotectSandbox(_ context.Context, projectID, sandboxID string) error {
+	return s.setProtected(projectID, sandboxID, false)
+}
+
+func (s *routerTestServices) setProtected(projectID, sandboxID string, protected bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, err := s.getSandbox(projectID, sandboxID); err != nil {
+		return err
+	}
+	sandbox := s.sandboxes[sandboxID]
+	sandbox.Protected = protected
+	s.sandboxes[sandboxID] = sandbox
+	return nil
+}
+
 func (s *routerTestServices) PurgeSandbox(_ context.Context, projectID, sandboxID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

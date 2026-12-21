@@ -568,6 +568,7 @@ container (ADR 0022 §1). See [ADR 0022](../../../../docs/adr/0022-sandbox-delet
 | `DELETE /sandboxes/{id}` | `archived` | orchestrated, 202 + the retention and purge time |
 | `POST .../unarchive` | `present` | orchestrated, 202 |
 | `POST .../purge` | `deleted` | **converges in the request**, 204 |
+| `POST .../protect`, `POST .../unprotect` | unchanged | 204; archive and purge of a protected sandbox answer 409 |
 | `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2); 409 while its pool has not answered, which goes on (below) |
 | an action on a failed sandbox with no container | `present` | the same repair intent, recorded once and waited for by the action ([above](#an-action-starts-the-sandbox-and-repairs-it-once)) |
 
@@ -580,6 +581,20 @@ reach those routes for the discoboxes they lead
 ([ADR 26-11-03-724](../../../../docs/adr/26-11-03-724-a-discobox-archives-the-discoboxes-it-created.md)
 §2). `archive.go` holds the archive branch and retention; `reconciler.go` holds
 the rest.
+
+A protected sandbox is never archived or deleted, whoever asks
+([ADR 26-12-21-993](../../../../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)).
+`writeSandboxIntent` refuses an `archived` or `deleted` intent on one with a
+409 that names `discobox unprotect`. The check reads the row under the lock
+the archive or delete transaction took first, which is the lock
+`store.SetSandboxProtected` takes too. Protecting an archived sandbox, or one
+being deleted, is refused, so a protected sandbox is always present and the
+retention purge never reaches one. `ProtectSandbox` leaves who may protect to
+the role tables, which give it to whoever may archive the sandbox.
+`UnprotectSandbox` refuses any caller that is not a person
+(`auth.Principal.Person`), on top of the role tables, which keep the route
+from discoboxes and workloads. Repair, upgrade, power and adoption are not
+affected by protection.
 
 An archive or delete intent also closes the sandbox's open secret, host trust,
 API access and adoption requests as denied by system, first in its transaction

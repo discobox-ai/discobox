@@ -392,6 +392,9 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if sandbox.DiscoboxAPI {
 		result.DiscoboxApi = serverapi.NewOptBool(true)
 	}
+	if sandbox.Protected {
+		result.Protected = serverapi.NewOptBool(true)
+	}
 	if sandbox.HarnessConfig != nil {
 		converted, err := Convert[serverapi.OptHarnessConfig](HarnessConfigFor(ctx, sandbox.HarnessConfig))
 		if err != nil {

@@ -1854,6 +1854,9 @@ type CreateSandboxBody struct {
 	// Let the new discobox call the discobox API through its pool, acting only on the discoboxes it
 	// leads (ADR 26-10-27-880 §9). A discobox creating one may set it only when it has it itself.
 	DiscoboxApi OptBool `json:"discoboxApi"`
+	// Create the sandbox protected, so that neither an archive nor a purge reaches it until a person
+	// clears the protection. Any caller allowed to create the sandbox may set it.
+	Protected OptBool `json:"protected"`
 	// Harness config to resolve at create time, by slug, name or ID.
 	HarnessName OptString `json:"harnessName"`
 	// Desired sandbox configuration. Omitted, it is an empty one.
@@ -1876,6 +1879,11 @@ func (s *CreateSandboxBody) GetSchema() OptURI {
 // GetDiscoboxApi returns the value of DiscoboxApi.
 func (s *CreateSandboxBody) GetDiscoboxApi() OptBool {
 	return s.DiscoboxApi
+}
+
+// GetProtected returns the value of Protected.
+func (s *CreateSandboxBody) GetProtected() OptBool {
+	return s.Protected
 }
 
 // GetHarnessName returns the value of HarnessName.
@@ -1911,6 +1919,11 @@ func (s *CreateSandboxBody) SetSchema(val OptURI) {
 // SetDiscoboxApi sets the value of DiscoboxApi.
 func (s *CreateSandboxBody) SetDiscoboxApi(val OptBool) {
 	s.DiscoboxApi = val
+}
+
+// SetProtected sets the value of Protected.
+func (s *CreateSandboxBody) SetProtected(val OptBool) {
+	s.Protected = val
 }
 
 // SetHarnessName sets the value of HarnessName.
@@ -3678,6 +3691,7 @@ func (*ErrorModelStatusCode) listTrustRequestsRes()              {}
 func (*ErrorModelStatusCode) mintSandboxAgentStatusTokensRes()   {}
 func (*ErrorModelStatusCode) mutateSandboxSkillsRes()            {}
 func (*ErrorModelStatusCode) postSandboxSourceResetRes()         {}
+func (*ErrorModelStatusCode) protectSandboxRes()                 {}
 func (*ErrorModelStatusCode) pullSandboxSourceRes()              {}
 func (*ErrorModelStatusCode) purgeSandboxRes()                   {}
 func (*ErrorModelStatusCode) putProjectGatewayRes()              {}
@@ -3710,6 +3724,7 @@ func (*ErrorModelStatusCode) startSandboxRes()                   {}
 func (*ErrorModelStatusCode) stopSandboxRes()                    {}
 func (*ErrorModelStatusCode) suspendSandboxRes()                 {}
 func (*ErrorModelStatusCode) unarchiveSandboxRes()               {}
+func (*ErrorModelStatusCode) unprotectSandboxRes()               {}
 func (*ErrorModelStatusCode) unsetDefaultHarnessConfigRes()      {}
 func (*ErrorModelStatusCode) unsetDefaultPoolRes()               {}
 func (*ErrorModelStatusCode) updateHarnessConfigRes()            {}
@@ -25610,6 +25625,11 @@ func (s *ProjectSkillsSource) SetURL(val string) {
 
 func (*ProjectSkillsSource) createProjectSkillsSourceRes() {}
 
+// ProtectSandboxNoContent is response for ProtectSandbox operation.
+type ProtectSandboxNoContent struct{}
+
+func (*ProtectSandboxNoContent) protectSandboxRes() {}
+
 // Ref: #/components/schemas/ProviderCheck
 type ProviderCheck struct {
 	// A URL to the JSON Schema for this object.
@@ -27663,6 +27683,9 @@ type Sandbox struct {
 	// The discobox may call the discobox API through its pool, in the sandbox role, acting only on the
 	// discoboxes it leads (ADR 26-10-27-880 §9).
 	DiscoboxApi OptBool `json:"discoboxApi"`
+	// The sandbox is protected. An archive or a purge of it is refused with a 409, whoever asks, until a
+	// person clears the protection. Absent when it is not protected.
+	Protected OptBool `json:"protected"`
 	// The discobox's own egress policy level (ADR 26-10-01-032). It is restricted when this or its
 	// project, pool, or harness level sets denyByDefault, and then reaches the union of their allow
 	// lists.
@@ -27746,6 +27769,11 @@ func (s *Sandbox) GetWarnings() []string {
 // GetDiscoboxApi returns the value of DiscoboxApi.
 func (s *Sandbox) GetDiscoboxApi() OptBool {
 	return s.DiscoboxApi
+}
+
+// GetProtected returns the value of Protected.
+func (s *Sandbox) GetProtected() OptBool {
+	return s.Protected
 }
 
 // GetEgress returns the value of Egress.
@@ -27876,6 +27904,11 @@ func (s *Sandbox) SetWarnings(val []string) {
 // SetDiscoboxApi sets the value of DiscoboxApi.
 func (s *Sandbox) SetDiscoboxApi(val OptBool) {
 	s.DiscoboxApi = val
+}
+
+// SetProtected sets the value of Protected.
+func (s *Sandbox) SetProtected(val OptBool) {
+	s.Protected = val
 }
 
 // SetEgress sets the value of Egress.
@@ -41741,6 +41774,11 @@ func (s *UnavailableAuditPool) SetPoolId(val string) {
 func (s *UnavailableAuditPool) SetReason(val string) {
 	s.Reason = val
 }
+
+// UnprotectSandboxNoContent is response for UnprotectSandbox operation.
+type UnprotectSandboxNoContent struct{}
+
+func (*UnprotectSandboxNoContent) unprotectSandboxRes() {}
 
 // Ref: #/components/schemas/UpdateHarnessConfigBody
 type UpdateHarnessConfigBody struct {

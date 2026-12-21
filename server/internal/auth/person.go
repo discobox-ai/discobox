@@ -137,6 +137,10 @@ var PersonRoutes = []PersonRoute{
 	{Method: "PATCH", Path: "sandboxes/*/meta", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/unarchive", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/purge", Need: member, own: ownSandbox},
+	// Protection follows archive: a member's on their own discobox, an
+	// admin's on any (ADR 26-12-21-993 §§2-3).
+	{Method: "POST", Path: "sandboxes/*/protect", Need: member, own: ownSandbox},
+	{Method: "POST", Path: "sandboxes/*/unprotect", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/start", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/stop", Need: member, own: ownSandbox},
 	{Method: "POST", Path: "sandboxes/*/suspend", Need: member, own: ownSandbox},

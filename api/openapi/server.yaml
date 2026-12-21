@@ -1015,6 +1015,9 @@ components:
                 discoboxApi:
                     description: Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads (ADR 26-10-27-880 §9). A discobox creating one may set it only when it has it itself.
                     type: boolean
+                protected:
+                    description: Create the sandbox protected, so that neither an archive nor a purge reaches it until a person clears the protection. Any caller allowed to create the sandbox may set it.
+                    type: boolean
                 harnessName:
                     description: Harness config to resolve at create time, by slug, name or ID
                     type: string
@@ -2792,6 +2795,9 @@ components:
                 createdBySandboxId:
                     description: The sandbox that created this one, when a sandbox did. It never changes.
                     type: string
+                protected:
+                    description: The sandbox is protected, so that neither an archive nor a purge reaches it until a person clears the protection. Absent when it is not protected. Setting or clearing it is an event.
+                    type: boolean
                 oomKill:
                     $ref: '#/components/schemas/SandboxOOMKill'
                     description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot. Present whether or not the sandbox is running, and absent once a new boot has reported no kill.
@@ -6651,6 +6657,9 @@ components:
                     type: array
                 discoboxApi:
                     description: The discobox may call the discobox API through its pool, in the sandbox role, acting only on the discoboxes it leads (ADR 26-10-27-880 §9).
+                    type: boolean
+                protected:
+                    description: The sandbox is protected. An archive or a purge of it is refused with a 409, whoever asks, until a person clears the protection. Absent when it is not protected.
                     type: boolean
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
@@ -12469,7 +12478,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}:
         delete:
             operationId: delete-sandbox
-            description: Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it can be restored with unarchive until its project's archive retention runs out, after which it is purged automatically. To destroy a sandbox and its data now, use purge.
+            description: Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it can be restored with unarchive until its project's archive retention runs out, after which it is purged automatically. To destroy a sandbox and its data now, use purge. A protected sandbox is refused with a 409 until a person clears its protection.
             parameters:
                 - description: Project ID
                   in: path
@@ -12652,7 +12661,7 @@ paths:
     /api/projects/{projectId}/sandboxes/{sandboxId}/purge:
         post:
             operationId: purge-sandbox
-            description: Destroy the sandbox and its data. Unlike every other existence change this is synchronous - the request does not return success until the pool agent has confirmed the container and the sandbox's data are both gone, because a 202 would be a promise the server could not later verify against a row it had just deleted. A failure leaves the delete intent recorded, so it converges in the background regardless.
+            description: Destroy the sandbox and its data. Unlike every other existence change this is synchronous - the request does not return success until the pool agent has confirmed the container and the sandbox's data are both gone, because a 202 would be a promise the server could not later verify against a row it had just deleted. A failure leaves the delete intent recorded, so it converges in the background regardless. A protected sandbox is refused with a 409 until a person clears its protection.
             parameters:
                 - description: Project ID
                   in: path
@@ -12679,6 +12688,70 @@ paths:
                                 $ref: '#/components/schemas/ErrorModel'
                     description: Error
             summary: Purge a sandbox and its data
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/protect:
+        post:
+            operationId: protect-sandbox
+            description: 'Protect the sandbox, so that an archive or a purge of it is refused with a 409, whoever asks, until a person clears the protection. Anyone who may archive the sandbox may protect it: a person on their own sandbox or, as a project admin, on any; a discobox on a discobox it leads; a workload on a sandbox it created. Protecting a protected sandbox changes nothing. An archived sandbox, or one being deleted, is refused with a 409: unarchive it first.'
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+            responses:
+                204:
+                    description: The sandbox is protected
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Protect a sandbox from archive and purge
+            tags:
+                - Sandboxes
+    /api/projects/{projectId}/sandboxes/{sandboxId}/unprotect:
+        post:
+            operationId: unprotect-sandbox
+            description: 'Clear the sandbox''s protection, so that it can be archived and purged again. Only a person may clear it: a person on their own sandbox or, as a project admin, on any. A discobox and a workload are refused, whatever they lead or created. Clearing an unprotected sandbox changes nothing.'
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Sandbox ID
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    description: Sandbox ID
+                    type: string
+            responses:
+                204:
+                    description: The sandbox is not protected
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: 'Clear a sandbox''s protection'
             tags:
                 - Sandboxes
     /api/projects/{projectId}/sandboxes/{sandboxId}/meta:

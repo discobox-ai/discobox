@@ -399,7 +399,8 @@ func (UnimplementedHandler) DeleteSSHKey(ctx context.Context, params DeleteSSHKe
 //
 // Archive the sandbox. Its container and runtime resources are removed and its data is kept, so it
 // can be restored with unarchive until its project's archive retention runs out, after which it is
-// purged automatically. To destroy a sandbox and its data now, use purge.
+// purged automatically. To destroy a sandbox and its data now, use purge. A protected sandbox is
+// refused with a 409 until a person clears its protection.
 //
 // DELETE /api/projects/{projectId}/sandboxes/{sandboxId}
 func (UnimplementedHandler) DeleteSandbox(ctx context.Context, params DeleteSandboxParams) (r DeleteSandboxRes, _ error) {
@@ -1233,6 +1234,19 @@ func (UnimplementedHandler) PostSandboxSourceReset(ctx context.Context, req *San
 	return r, ht.ErrNotImplemented
 }
 
+// ProtectSandbox implements protect-sandbox operation.
+//
+// Protect the sandbox, so that an archive or a purge of it is refused with a 409, whoever asks,
+// until a person clears the protection. Anyone who may archive the sandbox may protect it: a person
+// on their own sandbox or, as a project admin, on any; a discobox on a discobox it leads; a workload
+// on a sandbox it created. Protecting a protected sandbox changes nothing. An archived sandbox, or
+// one being deleted, is refused with a 409: unarchive it first.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/protect
+func (UnimplementedHandler) ProtectSandbox(ctx context.Context, params ProtectSandboxParams) (r ProtectSandboxRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // PullSandboxSource implements pull-sandbox-source operation.
 //
 // Have the pool pull a remote source over HTTPS, anonymously or with a credential lent for this
@@ -1252,7 +1266,8 @@ func (UnimplementedHandler) PullSandboxSource(ctx context.Context, req *PullSand
 // request does not return success until the pool agent has confirmed the container and the sandbox's
 // data are both gone, because a 202 would be a promise the server could not later verify against a
 // row it had just deleted. A failure leaves the delete intent recorded, so it converges in the
-// background regardless.
+// background regardless. A protected sandbox is refused with a 409 until a person clears its
+// protection.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/purge
 func (UnimplementedHandler) PurgeSandbox(ctx context.Context, params PurgeSandboxParams) (r PurgeSandboxRes, _ error) {
@@ -1746,6 +1761,17 @@ func (UnimplementedHandler) SuspendSandbox(ctx context.Context, req *SuspendSand
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/unarchive
 func (UnimplementedHandler) UnarchiveSandbox(ctx context.Context, params UnarchiveSandboxParams) (r UnarchiveSandboxRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// UnprotectSandbox implements unprotect-sandbox operation.
+//
+// Clear the sandbox's protection, so that it can be archived and purged again. Only a person may
+// clear it: a person on their own sandbox or, as a project admin, on any. A discobox and a workload
+// are refused, whatever they lead or created. Clearing an unprotected sandbox changes nothing.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/unprotect
+func (UnimplementedHandler) UnprotectSandbox(ctx context.Context, params UnprotectSandboxParams) (r UnprotectSandboxRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

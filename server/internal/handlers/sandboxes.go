@@ -125,6 +125,20 @@ func (h *Handler) PurgeSandbox(ctx context.Context, params serverapi.PurgeSandbo
 	return &serverapi.PurgeSandboxNoContent{}, nil
 }
 
+func (h *Handler) ProtectSandbox(ctx context.Context, params serverapi.ProtectSandboxParams) (serverapi.ProtectSandboxRes, error) {
+	if err := h.services.Sandboxes.ProtectSandbox(ctx, params.ProjectId, params.SandboxId); err != nil {
+		return apiError(err), nil
+	}
+	return &serverapi.ProtectSandboxNoContent{}, nil
+}
+
+func (h *Handler) UnprotectSandbox(ctx context.Context, params serverapi.UnprotectSandboxParams) (serverapi.UnprotectSandboxRes, error) {
+	if err := h.services.Sandboxes.UnprotectSandbox(ctx, params.ProjectId, params.SandboxId); err != nil {
+		return apiError(err), nil
+	}
+	return &serverapi.UnprotectSandboxNoContent{}, nil
+}
+
 func (h *Handler) StartSandbox(ctx context.Context, req *apimodel.StartSandboxBody, params serverapi.StartSandboxParams) (serverapi.StartSandboxRes, error) {
 	sandbox, err := h.services.Sandboxes.StartSandbox(ctx, params.ProjectId, params.SandboxId, *req)
 	if err != nil {
