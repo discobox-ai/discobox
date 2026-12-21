@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -279,6 +280,38 @@ func TestSandboxEventPruneReconciler(t *testing.T) {
 	position, err := st.GetSandboxEventPosition(ctx)
 	if err != nil || position.PrunedThrough != 1 {
 		t.Fatalf("pruned through %d, %v; want a's created", position.PrunedThrough, err)
+	}
+}
+
+// Free pages go back after a prune that removed events, and only then, and a
+// failure to give them back does not fail the prune (ADR 26-12-21-349 §§4, 5).
+func TestSandboxEventPruneReclaimsFreePages(t *testing.T) {
+	ctx := context.Background()
+	_, st := newBindingFixture(t)
+	a := createEventSandbox(t, st, "sandbox-a")
+	a.SetState(model.SandboxStateReady)
+	if err := st.UpdateSandbox(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed := 0
+	store.WithReclaim(func(context.Context) error {
+		reclaimed++
+		return errors.New("the disk is full")
+	})(st)
+	now := time.Now()
+	reconciler := &sandboxEventPruneReconciler{store: st, now: func() time.Time { return now }}
+	for _, step := range []struct {
+		name  string
+		after time.Duration
+		want  int
+	}{{"nothing due", 0, 0}, {"an event due", 25 * time.Hour, 1}, {"nothing left", 0, 1}} {
+		now = now.Add(step.after)
+		if _, err := reconciler.Reconcile(ctx, SandboxEventPruneID); err != nil {
+			t.Fatalf("%s: reconcile: %v", step.name, err)
+		}
+		if reclaimed != step.want {
+			t.Fatalf("%s: reclaimed %d times, want %d", step.name, reclaimed, step.want)
+		}
 	}
 }
 

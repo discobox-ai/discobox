@@ -17,7 +17,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/discobox-ai/discobox v0.0.0
 	github.com/discobox-ai/discobox/termpane v0.0.0
-	github.com/discobox-ai/x v0.0.0-20261221022825-824e4a565d6c
+	github.com/discobox-ai/x v0.0.0-20261221190947-2199881cb0f4
 	github.com/go-faster/jx v1.2.0
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/ogen-go/ogen v1.20.3

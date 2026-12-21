@@ -305,6 +305,7 @@ func Run(ctx context.Context) error {
 		IrohAdmission:                       irohGate,
 		Keyring:                             keyring,
 		DatabaseInDataDir:                   cfg.DatabaseInDataDir(),
+		ReclaimFreePages:                    db.ReclaimFreePages,
 		DispatcherPollInterval:              cfg.DispatcherPollInterval,
 		SandboxReconcileJobConcurrency:      cfg.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: cfg.SandboxPowerReconcileJobConcurrency,
