@@ -53,6 +53,8 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 			value.SetString(value.String() + "-changed")
 		case reflect.Map:
 			value.Set(reflect.ValueOf(map[string]string{"k": "other"}))
+		case reflect.Bool:
+			value.SetBool(!value.Bool())
 		case reflect.Pointer:
 			switch value.Interface().(type) {
 			case *string:

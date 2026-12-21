@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"time"
 
@@ -565,6 +566,12 @@ var sandboxWakeColumns = []string{"wake_at", "wake_epoch", "power_down"}
 // whole-row save of that copy would put the old answer back.
 const sandboxDiscoboxAPIColumn = "discobox_api"
 
+// sandboxProtectedColumn is whether the sandbox is protected from archive and
+// purge (ADR 26-12-21-993 §1), which create and SetSandboxProtected alone
+// write: a person clears it while a reconcile holds a copy of the row, and a
+// whole-row save of that copy would put the old answer back.
+const sandboxProtectedColumn = "protected"
+
 // sandboxAttachedHarnessColumn is the harness configs a sandbox was given
 // beside its own, which AttachSandboxHarnessConfig alone writes.
 const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
@@ -591,7 +598,7 @@ const sandboxModelUsageColumn = "model_usage"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxStallColumns...), sandboxDiscoboxAPIColumn, sandboxProtectedColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "provisioning_ended", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -739,6 +746,43 @@ func (s *Store) SetSandboxDiscoboxAPI(ctx context.Context, projectID, sandboxID 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetSandboxProtected writes whether a sandbox is protected from archive and
+// purge, and nothing else (ADR 26-12-21-993). It reads the sandbox under the
+// row lock an archive or a delete takes before it reads the protection
+// (DenySandboxOpenRequestsTx), so of a protect and an archive that race, one
+// sees the other: protecting an archived sandbox, or one being deleted, is
+// refused. Clearing is never refused here; who may clear is the caller's to
+// decide. Writing the value the sandbox already has changes nothing.
+func (s *Store) SetSandboxProtected(ctx context.Context, projectID, sandboxID string, protected bool) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		var box model.Sandbox
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "desired_state", sandboxProtectedColumn).
+			Where("project_id = ? AND id = ?", projectID, sandboxID).Take(&box).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if protected {
+			switch box.DesiredState {
+			case model.DesiredStateArchived:
+				return apperrors.NewStatusError(http.StatusConflict, "an archived sandbox cannot be protected; unarchive it first")
+			case model.DesiredStateDeleted:
+				return apperrors.NewStatusError(http.StatusConflict, "a sandbox being deleted cannot be protected")
+			}
+		}
+		if box.Protected == protected {
+			return nil
+		}
+		if err := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, sandboxID).
+			Update(sandboxProtectedColumn, protected).Error; err != nil {
+			return err
+		}
+		txStore.sandboxChanged(sandboxID)
+		return nil
+	})
 }
 
 func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, options ...SandboxGetOption) error {

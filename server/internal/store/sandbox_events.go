@@ -162,7 +162,7 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 // operation are what Sandbox.RuntimeMessage reads besides them. The harness config is used to match refusals.
 // Sandbox.LastOOMKill reads the memory size for a box limit.
 var sandboxEventColumns = []string{
-	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
+	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id", sandboxProtectedColumn,
 	"generation", "observed_generation", "repair_generation", "error_message", "agent_unreachable", "teardown_error", "teardown_error_generation", "stall_generation", "stalled_since", "stall_error", "power_operation", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, "size_memory_bytes",
 	"created_at", "pool_id", "source", "description", "origin_key", "origin",
 }
@@ -489,6 +489,7 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 	if sandbox.CreatedBySandboxID != nil {
 		data.CreatedBySandboxID = *sandbox.CreatedBySandboxID
 	}
+	data.Protected = sandbox.Protected
 	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
 		data.PowerDownReason = powerDown.Reason
 	}

@@ -57,6 +57,9 @@ var workloadRole = []struct {
 	{method: http.MethodPost, path: "sandboxes/*/repair", owned: true},
 	{method: http.MethodPost, path: "sandboxes/*/upgrade", owned: true},
 	{method: http.MethodDelete, path: "sandboxes/*", owned: true},
+	// Protecting a sandbox it created, as it may archive one (ADR
+	// 26-12-21-993 §2). Clearing protection is a person's alone (§3).
+	{method: http.MethodPost, path: "sandboxes/*/protect", owned: true},
 	{method: http.MethodPatch, path: "sandboxes/*/meta", owned: true},
 	{method: http.MethodGet, path: "sandboxes/*/agent/services", owned: true},
 	{method: http.MethodGet, path: "sandboxes/*/agent/services/*", owned: true},

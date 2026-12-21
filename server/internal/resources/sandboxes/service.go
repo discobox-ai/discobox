@@ -441,6 +441,9 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 				"a discobox gives the discobox API only when it has it itself")
 		}
 	}
+	// Any caller allowed to create the sandbox may create it protected
+	// (ADR 26-12-21-993 §2): a discobox creating one would be its parent.
+	sandbox.Protected = input.Protected.Or(false)
 	if createdBySandboxID != nil {
 		if err := s.refuseWiderThanCreator(ctx, *createdBySandboxID, sandbox); err != nil {
 			return nil, err

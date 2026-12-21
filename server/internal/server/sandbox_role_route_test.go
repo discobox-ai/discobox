@@ -286,6 +286,49 @@ func TestASandboxArchivesTheDiscoboxesItCreated(t *testing.T) {
 	}
 }
 
+// A discobox protects a discobox it leads, through the role, the handler and
+// the sandbox service, and is then refused its archive like anyone; it cannot
+// clear the protection, which is a person's (ADR 26-12-21-993 §§2-4).
+func TestASandboxProtectsTheDiscoboxesItLeads(t *testing.T) {
+	skipWithoutDocker(t)
+	ctx := context.Background()
+	db := newAppTestDB(ctx, t)
+	router := newTestApp(ctx, t, db)
+	projectID, key := seedCredentialRoutePool(ctx, t, db.Write, router)
+	allowDiscoboxAPI(ctx, t, db.Write, routeTestSandboxID)
+	token := signPoolAssertion(t, projectID, routeTestPoolID, key, poolauth.ScopeSandboxForward)
+	lead := routeTestSandboxID
+	worker := &model.Sandbox{ID: "sbx-worker", Name: "worker", CreatedBySandboxID: &lead, ParentSandboxID: &lead, ProjectID: projectID, PoolID: routeTestPoolID}
+	worker.DesiredState = model.DesiredStatePresent
+	if err := db.Write.WithContext(ctx).Create(worker).Error; err != nil {
+		t.Fatalf("create sandbox: %v", err)
+	}
+	read := func(t *testing.T) model.Sandbox {
+		t.Helper()
+		var sandbox model.Sandbox
+		if err := db.Read.WithContext(ctx).First(&sandbox, "id = ?", worker.ID).Error; err != nil {
+			t.Fatalf("read sandbox: %v", err)
+		}
+		return sandbox
+	}
+	for _, step := range []struct {
+		name, method, path string
+		status             int
+	}{
+		{"protect its worker", http.MethodPost, "/api/projects/default/sandboxes/sbx-worker/protect", http.StatusNoContent},
+		{"archive its protected worker", http.MethodDelete, "/api/projects/default/sandboxes/sbx-worker", http.StatusConflict},
+		{"unprotect its worker", http.MethodPost, "/api/projects/default/sandboxes/sbx-worker/unprotect", http.StatusForbidden},
+	} {
+		resp := forwardRoute(t, router, step.method, step.path, "", token, routeTestPoolID, lead)
+		if resp.Code != step.status {
+			t.Fatalf("%s: status = %d, want %d; body = %s", step.name, resp.Code, step.status, resp.Body.String())
+		}
+	}
+	if got := read(t); !got.Protected || got.DesiredState != model.DesiredStatePresent {
+		t.Fatalf("worker = protected %v, desired %q; want it protected and present", got.Protected, got.DesiredState)
+	}
+}
+
 // A discobox changes the meta of the discoboxes it created, and the call gets
 // past the role and the handler into the sandbox service: neither refuses a
 // sandbox caller (ADR 26-10-08-447 §1). The change both sets and removes one

@@ -521,6 +521,10 @@ type PostSandboxSourceResetRes interface {
 	postSandboxSourceResetRes()
 }
 
+type ProtectSandboxRes interface {
+	protectSandboxRes()
+}
+
 type PullSandboxSourceRes interface {
 	pullSandboxSourceRes()
 }
@@ -699,6 +703,10 @@ type SuspendSandboxRes interface {
 
 type UnarchiveSandboxRes interface {
 	unarchiveSandboxRes()
+}
+
+type UnprotectSandboxRes interface {
+	unprotectSandboxRes()
 }
 
 type UnsetDefaultHarnessConfigRes interface {

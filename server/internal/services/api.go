@@ -222,6 +222,10 @@ type SandboxService interface {
 	DeleteSandbox(ctx context.Context, projectID, sandboxID string) (SandboxArchive, error)
 	UnarchiveSandbox(ctx context.Context, projectID, sandboxID string) error
 	PurgeSandbox(ctx context.Context, projectID, sandboxID string) error
+	// ProtectSandbox keeps the sandbox from archive and purge, whoever asks,
+	// and UnprotectSandbox, a person's alone, clears it (ADR 26-12-21-993).
+	ProtectSandbox(ctx context.Context, projectID, sandboxID string) error
+	UnprotectSandbox(ctx context.Context, projectID, sandboxID string) error
 	StartSandbox(ctx context.Context, projectID, sandboxID string, input StartSandboxBody) (*model.Sandbox, error)
 	StopSandbox(ctx context.Context, projectID, sandboxID string, input StopSandboxBody) (*model.Sandbox, error)
 	RestartSandbox(ctx context.Context, projectID, sandboxID string, input RestartSandboxBody) (*model.Sandbox, error)

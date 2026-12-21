@@ -1722,6 +1722,13 @@ type Sandbox struct {
 	// never written by a whole-row save: a person changes it while the
 	// reconciler holds a copy of the row.
 	DiscoboxAPI bool `gorm:"column:discobox_api;not null;default:false" json:"discoboxApi,omitempty" doc:"The discobox may call the discobox API through its pool, acting only on the discoboxes it leads"`
+	// Protected keeps the sandbox from being archived or purged, by anyone,
+	// until a person clears it (ADR 26-12-21-993). Whoever may archive the
+	// sandbox may set it; only a person clears it. Like DiscoboxAPI it has its
+	// own setter (store.SetSandboxProtected) and is never written by a
+	// whole-row save: a person clears it while the reconciler holds a copy of
+	// the row.
+	Protected bool `gorm:"column:protected;not null;default:false" json:"protected,omitempty" doc:"Neither an archive nor a purge reaches the sandbox until a person clears this"`
 	// AttachedHarnessConfigIDs are the harness configs, beside its own, whose
 	// credentials the discobox was given to run a second harness in it
 	// (POST .../harness-secrets): their bindings apply to it, after its own

@@ -147,7 +147,8 @@ events, operation of boxes with that workload's `CreatedByUserID`, and
 read-only pools, harnesses, provider catalog and skills sources. `default`
 resolves to the rule's project. Pool views use the sandbox's fixed field list.
 The workload holds no secret grants. Creates refuse inline secrets, bindings
-and DiscoboxAPI. The event stream withholds secret rejections, and origin
+and DiscoboxAPI. A workload may protect a box it created, but it cannot clear
+the protection, because only a person may clear it (ADR 26-12-21-993 §3). The event stream withholds secret rejections, and origin
 delivery is held to its owned sandbox’s pool-cache namespace. The creator and audit actor use the reserved
 `oidc:<escaped-issuer>:<escaped-subject>` identity.
 
@@ -196,6 +197,10 @@ Current authorizers:
     its archive — `DELETE sandboxes/{id}`, which keeps its data for the
     project's retention
     ([ADR 26-11-03-724](../../../docs/adr/26-11-03-724-a-discobox-archives-the-discoboxes-it-created.md));
+    its protection from archive and purge, `POST .../protect`, which whoever
+    may archive a discobox may set
+    ([ADR 26-12-21-993](../../../docs/adr/26-12-21-993-a-protected-box-is-archived-by-no-one-until-a-person-clears-it.md)
+    §2);
     its meta — `PATCH .../meta`
     ([ADR 26-10-08-447](../../../docs/adr/26-10-08-447-a-discobox-tags-the-discoboxes-it-creates.md));
     its update, for its passthrough alone (ADR 26-10-31-819 §5);
@@ -219,14 +224,15 @@ Current authorizers:
   A route naming a discobox (`childDiscobox`) takes only one the caller
   leads (`Sandbox.ParentSandboxID`, ADR 26-10-27-880 §9); a discobox is
   not its own parent, so it never acts on itself. Not in the role: purge
-  and unarchive, on any discobox (ADR 26-11-03-724 §§2, 4), TCP and UDP tunnels, and fetching an
+  and unarchive, on any discobox (ADR 26-11-03-724 §§2, 4), `unprotect`,
+  which only a person may call (ADR 26-12-21-993 §3), TCP and UDP tunnels, and fetching an
   origin or what a pool's cache remembers of a remote (`git-caches`)
   ([ADR 26-10-10-545](../../../docs/adr/26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
   §7). No role path matches a segment that is empty, `.`, or `..`, so a path
   under `http/{port}` names where it goes.
 
   A route that writes to a discobox or sends into it (`withinCaller`) — source
-  delivery, terminal `input`, power, archive, meta, a service's `start`,
+  delivery, terminal `input`, power, archive, protect, meta, a service's `start`,
   `stop` or `restart`, and HTTP to a port — is also held to egress: the target's
   effective egress policy must be covered by the caller's
   (`store.EffectiveSandboxEgress`, `egress.Covers`;
