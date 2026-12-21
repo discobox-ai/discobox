@@ -119,11 +119,14 @@
   slot.** A new reason to leave a create unsettled multiplies the slot time
   one create holds; say what it costs against ADR 26-11-24-783's bound, as
   `DESIGN.md` does for `PoolComingBack`.
-- **`createPoolWaitCap` does not limit a repair whose pool cannot be
-  reached.** Until the repair settles, `ensure` runs its teardown again before
-  the create on every retry. An unanswered teardown returns before
-  `retryPoolComingBack` checks the cap. Do not count on the cap to end a
-  repair's wait, which has no limit by decision (#2704).
+- **`createPoolWaitCap` does not limit a repair whose teardown the pool does
+  not answer.** Until the repair settles, `ensure` runs its teardown again
+  before the create on every retry. An unanswered teardown returns before
+  `retryPoolComingBack` checks the cap. Do not count on the cap to end that
+  wait, which has no limit by decision (#2704). The cap does apply to the
+  repair of a sandbox still in `pending` or `awaiting_source`, because `ensure`
+  skips its teardown. A sandbox whose first create settled `failed` is not in
+  either state, so its repair runs the teardown.
 - **A clock kept across retries must be written on every generation the
   retry runs on.** Ensure also runs on an observed generation (a lost
   container rebuilt), so a write guarded on `observed_generation <
