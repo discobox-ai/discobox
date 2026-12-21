@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
@@ -1006,7 +1007,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 		if secret.FormatSet.Or(false) {
 			source = "set"
 		}
-		fmt.Fprintf(tw, "FORMAT\t%s (%s)\n", terminalSafe(format), source)
+		fmt.Fprintf(tw, "FORMAT\t%s (%s)\n", termsafe.EscapeHidden(format), source)
 	}
 	// What an OAuth credential is, which is the half of it that can be shown:
 	// where it renews, what it may do, and when the access token goes stale.
@@ -1038,7 +1039,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 	// A token's lifetime and how it is renewed (ADR 26-09-25-122): the
 	// command is advice to whoever renews it, shown as they would type it.
 	if command, ok := secret.RefreshCommand.Get(); ok && len(command) > 0 {
-		fmt.Fprintf(tw, "REFRESH COMMAND\t%s\n", terminalSafe(refreshcmd.Join(command)))
+		fmt.Fprintf(tw, "REFRESH COMMAND\t%s\n", refreshcmd.Display(command))
 	}
 	if ttl := secret.TtlSeconds.Or(0); ttl > 0 {
 		fmt.Fprintf(tw, "VALUE LIFETIME\t%s\n", formatSeconds(ttl))

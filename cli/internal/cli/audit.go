@@ -12,9 +12,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/spf13/cobra"
 
@@ -411,13 +411,13 @@ func (a *App) auditReadOptions(cmd *cobra.Command, since time.Time, limit int, f
 // is display data (ADR 0130 §6): printed raw, an escape sequence in a refusal's
 // reason could move the cursor and overwrite the row that said "blocked".
 func terminalSafe(value string) string {
-	return escapeNonPrinting(value, nil)
+	return termsafe.Escape(value, nil)
 }
 
 // terminalSafeMultiline is terminalSafe that keeps line breaks and tabs, for a
 // value printed as a block rather than into one cell.
 func terminalSafeMultiline(value string) string {
-	return escapeNonPrinting(value, isLayoutRune)
+	return termsafe.Escape(value, isLayoutRune)
 }
 
 // isLayoutRune reports whether r is a line break or a tab.
@@ -451,26 +451,4 @@ func writeTerminalSafeJSON(w io.Writer, value any) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
-}
-
-// escapeNonPrinting writes every rune of value that is neither printable nor
-// one keep lets through as its Go escape. A nil keep lets nothing through.
-func escapeNonPrinting(value string, keep func(rune) bool) string {
-	var b strings.Builder
-	for i := 0; i < len(value); {
-		r, size := utf8.DecodeRuneInString(value[i:])
-		switch {
-		case r == utf8.RuneError && size == 1:
-			fmt.Fprintf(&b, `\x%02x`, value[i])
-		case keep != nil && keep(r):
-			b.WriteRune(r)
-		case r == ' ' || unicode.IsPrint(r):
-			b.WriteRune(r)
-		default:
-			quoted := strconv.QuoteRune(r)
-			b.WriteString(quoted[1 : len(quoted)-1])
-		}
-		i += size
-	}
-	return b.String()
 }

@@ -176,7 +176,7 @@ reading it from the value gets it wrong, and is kept when the value changes.
 		// here, now, for the first one — the same run the window does when a
 		// person picks "get it from a command".
 		if command, ok := body.RefreshCommand.Get(); ok && len(command) > 0 && !body.Value.Token.IsSet() && !cmd.Flags().Changed("value-json") {
-			fmt.Fprintf(cmd.ErrOrStderr(), "running %s for the first value\n", refreshcmd.Join(command))
+			fmt.Fprintf(cmd.ErrOrStderr(), "running %s for the first value\n", refreshcmd.Display(command))
 			token, err := refreshcmd.Run(cmd.Context(), command)
 			if err != nil {
 				return err

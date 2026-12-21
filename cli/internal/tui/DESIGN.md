@@ -683,7 +683,7 @@ flowchart LR
   (`secretformat.Describe`), and Enter on it opens a card listing the syntax
   and every charset (`secretformat.Charsets`) with a live sample. A typed
   format is held to the rules every writer of a format is (`secretformat.ParseChosen`:
-  braces that pair and do not nest, a known charset and a positive length in
+  no hidden character, braces that pair and do not nest, a known charset and a positive length in
   each token, at least 64 random bits, the length bound) and to the value
   (`secretformat.CheckValue`: nothing but its own prefix copied from it; a
   value that does not fit is a warning), checked again when the step goes

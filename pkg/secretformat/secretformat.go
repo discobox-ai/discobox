@@ -22,6 +22,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/visibletext"
 )
 
 // charsets maps a template charset name to its alphabet.
@@ -149,11 +151,15 @@ func Parse(format string) (*Template, error) {
 const MinChosenBits = 64
 
 // ParseChosen compiles a template a person wrote, held to what an inferred
-// one never needs holding to: braces that pair and do not nest, no literal
+// one never needs holding to: no hidden character, since a person reads
+// the template on a terminal, braces that pair and do not nest, no literal
 // brace, at least MinChosenBits of randomness, and MaxLength, since every
 // sentinel minted for the secret generates it and nobody means a template
 // that generates megabytes. Its refusals say where, for a person to fix.
 func ParseChosen(format string) (*Template, error) {
+	if i := visibletext.FirstHidden(format); i >= 0 {
+		return nil, fmt.Errorf("the character at %d is a control or invisible character", i+1)
+	}
 	depth, open := 0, 0
 	for i, r := range format {
 		switch r {

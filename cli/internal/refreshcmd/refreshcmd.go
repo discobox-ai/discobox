@@ -17,6 +17,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 )
 
 const (
@@ -35,6 +37,8 @@ func Run(ctx context.Context, command []string) (string, error) {
 	if len(command) == 0 || strings.TrimSpace(command[0]) == "" {
 		return "", errors.New("no command to run")
 	}
+	// The errors name the program and quote its stderr, and are printed.
+	program := termsafe.Escape(command[0], nil)
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	//nolint:gosec // G204: the command is one a person saw and chose to run.
@@ -46,20 +50,20 @@ func Run(ctx context.Context, command []string) (string, error) {
 	cmd.Stderr = &limitedBuffer{buf: &stderr, limit: MaxOutput}
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("%s did not finish within %s", command[0], Timeout)
+		return "", fmt.Errorf("%s did not finish within %s", program, Timeout)
 	}
 	if err != nil {
 		if line := firstLine(stderr.String()); line != "" {
-			return "", fmt.Errorf("%s: %s", command[0], line)
+			return "", fmt.Errorf("%s: %s", program, termsafe.Escape(line, nil))
 		}
-		return "", fmt.Errorf("%s: %w", command[0], err)
+		return "", fmt.Errorf("%s: %s", program, termsafe.Escape(err.Error(), nil))
 	}
 	if stdout.overflow {
-		return "", fmt.Errorf("%s printed more than %d bytes; a credential is one line", command[0], MaxOutput)
+		return "", fmt.Errorf("%s printed more than %d bytes; a credential is one line", program, MaxOutput)
 	}
 	value := strings.TrimSpace(stdout.String())
 	if value == "" {
-		return "", fmt.Errorf("%s printed nothing", command[0])
+		return "", fmt.Errorf("%s printed nothing", program)
 	}
 	return value, nil
 }
@@ -111,7 +115,8 @@ func Split(line string) ([]string, error) {
 }
 
 // Join writes command the way Split reads it, quoting only the arguments that
-// need it, so a person reads exactly what will run.
+// need it. It keeps every character, so it is for an input a person edits and
+// for comparing commands. Text a person reads comes from Display.
 func Join(command []string) string {
 	parts := make([]string, len(command))
 	for i, arg := range command {
@@ -122,6 +127,13 @@ func Join(command []string) string {
 		parts[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 	}
 	return strings.Join(parts, " ")
+}
+
+// Display is Join for a person to read: a hidden character is written as its
+// escape. A terminal would act on it or draw nothing, and the command that ran
+// would not be the one read.
+func Display(command []string) string {
+	return termsafe.EscapeHidden(Join(command))
 }
 
 func firstLine(s string) string {

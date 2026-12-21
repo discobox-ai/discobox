@@ -53,3 +53,23 @@ func TestRun(t *testing.T) {
 		t.Fatalf("overflow err = %v", err)
 	}
 }
+
+// Display shows what a terminal would act on. Join keeps it, since it is what
+// an edit form holds and what commands are compared by.
+func TestDisplayEscapesWhatJoinKeeps(t *testing.T) {
+	command := []string{"touch", "a\x1b[2K\rb c", "d\u202e"}
+	if got, want := Display(command), `touch 'a\x1b[2K\rb c' d\u202e`; got != want {
+		t.Errorf("Display = %q, want %q", got, want)
+	}
+	if got, want := Join(command), "touch 'a\x1b[2K\rb c' d\u202e"; got != want {
+		t.Errorf("Join = %q, want %q", got, want)
+	}
+}
+
+// A failure names the program, which is another member's text.
+func TestRunEscapesTheProgramInAFailure(t *testing.T) {
+	_, err := Run(context.Background(), []string{"/no-such-dir/a\x1b[2K\rb"})
+	if err == nil || strings.ContainsAny(err.Error(), "\x1b\r") || !strings.Contains(err.Error(), `a\x1b[2K\rb`) {
+		t.Errorf("err = %v, want the program with its escapes visible", err)
+	}
+}

@@ -644,6 +644,12 @@ flowchart LR
   an older stamp, so it is not a restamp. A restamp answers open refresh
   requests but keeps recorded rejections: the same bytes are still the
   credential refused.
+- **A refresh command and a chosen format hold no hidden character.** A write
+  holding one (`pkg/visibletext`), a line break included, is a 400
+  (`normalizeRefreshCommand`, `secretformat.ParseChosen`). A person reads
+  the command before running it, and a control sequence could hide part of it.
+  Only writes are checked, so one stored earlier keeps working, and clients
+  still escape what they print.
 - **A discobox never reads a refresh command.** The sandbox role lists
   secrets for names (ADR 0140 §4); a command a person wrote can name a vault
   path or carry a credential, so it is withheld from a sandbox principal
@@ -838,8 +844,8 @@ harness login's rows carry one too. `Store.RefreshSecretFormats` runs at
 startup as the upgrade path: it re-reads every such row, so a shape stored under
 an older provider table (`sk-ant-{alnum:5}-` before the kind marker was kept) is
 corrected without anybody replacing the value. A person may set a format instead
-(`format` on create and update, held by `secretformat.ParseChosen` to braces
-that pair and do not nest, known charsets, at least 64 random bits — two
+(`format` on create and update, held by `secretformat.ParseChosen` to no hidden
+character, braces that pair and do not nest, known charsets, at least 64 random bits — two
 sentinels must never come out the same — and its length bound, and by
 `secretformat.CheckValue` to no text of eight bytes or more copied from the
 token past its prefix — a format is stored in the clear — checked against the

@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/discobox-ai/discobox/cli/internal/lifetime"
 	"github.com/discobox-ai/discobox/cli/internal/refreshcmd"
+	"github.com/discobox-ai/discobox/cli/internal/termsafe"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/bindingplan"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
@@ -193,9 +194,9 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 	sentinel.show = func(f *form) string {
 		switch {
 		case chosen != "":
-			return chosen
+			return termsafe.EscapeHidden(chosen)
 		case auto(f) != "":
-			return auto(f)
+			return termsafe.EscapeHidden(auto(f))
 		case f.chosen("source") == "command":
 			return "read from the command's output"
 		}
@@ -234,13 +235,13 @@ func (m *Model) enterNewCredential(req CredentialRequest, secrets []Secret, held
 			f.focus()
 			return nil
 		}
-		wait := statusDialog("Credential request", "running "+refreshcmd.Join(words)+" to read its format…")
+		wait := statusDialog("Credential request", "running "+refreshcmd.Display(words)+" to read its format…")
 		wait.onCancel = backToForm
 		m.dialog = wait
 		ctx := m.ctx
 		then := func(out string, err error) tea.Cmd {
 			if err != nil {
-				m.dialog = errorDialog("Credential request", refreshcmd.Join(words)+" failed: "+err.Error()+"\n\nNothing was stored.")
+				m.dialog = errorDialog("Credential request", refreshcmd.Display(words)+" failed: "+err.Error()+"\n\nNothing was stored.")
 				m.dialog.onCancel = backToForm
 				return nil
 			}
@@ -973,7 +974,7 @@ func (m *Model) sendAnswer(req CredentialRequest, ans requestAnswer) tea.Cmd {
 	if ans.fresh {
 		status = "storing " + ans.credential + "…"
 		if ans.command != nil && strings.TrimSpace(ans.value) == "" {
-			status = "running " + refreshcmd.Join(ans.command) + "…"
+			status = "running " + refreshcmd.Display(ans.command) + "…"
 		}
 	}
 	m.dialog = statusDialog("Credential request", status)
