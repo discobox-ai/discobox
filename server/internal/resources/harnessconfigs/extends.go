@@ -52,6 +52,9 @@ func (s *Service) createVariant(ctx context.Context, projectID string, input ser
 	if name == "" {
 		name = slug
 	}
+	if err := services.CheckName("harness config", name); err != nil {
+		return nil, err
+	}
 	if err := harnessdefs.ValidateSlug(slug); err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
