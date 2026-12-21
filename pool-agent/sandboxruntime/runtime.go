@@ -42,6 +42,7 @@ import (
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/discobox-ai/x/id"
+	"github.com/discobox-ai/x/pkg/sharedrun"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/events"
@@ -444,11 +445,11 @@ type DockerSandboxRuntime struct {
 	// handed to the daemon (daemonPath), so root and its translation are one.
 	hostStateRoot string
 	// starts holds every operation that can start a container, so a cache
-	// clear can keep sandboxes down while it empties the caches; clearRun is
-	// the clear under way, which concurrent requests share (see clearcache.go).
-	starts   startGate
-	clearMu  sync.Mutex
-	clearRun *cacheClear
+	// clear can keep sandboxes down while it empties the caches; clearRuns
+	// runs the clear under way, which concurrent requests share (see
+	// clearcache.go).
+	starts    startGate
+	clearRuns sharedrun.Group[[]string]
 	// sandboxBaseImage is the provider's sandbox base image, which every
 	// sandbox delivered its platform runs (ADR 26-10-16-423 §10).
 	sandboxBaseImage string

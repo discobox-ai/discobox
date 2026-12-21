@@ -167,24 +167,6 @@ func TestClearCacheAbandonedWhileDrainingReopensTheGate(t *testing.T) {
 		t.Fatalf("a start after the abandoned clear: %v", err)
 	}
 	second()
-
-	// The abandoned run winds down and clears itself away, so a later request
-	// starts a clear of its own rather than joining the one that gave up.
-	r.clearMu.Lock()
-	run := r.clearRun
-	r.clearMu.Unlock()
-	if run != nil {
-		select {
-		case <-run.done:
-		case <-time.After(time.Second):
-			t.Fatal("the abandoned clear never finished")
-		}
-	}
-	r.clearMu.Lock()
-	defer r.clearMu.Unlock()
-	if r.clearRun != nil {
-		t.Fatal("the abandoned clear is still the run a new request would join")
-	}
 }
 
 func TestMemoryRuntimeClearCacheStopsRunningSandboxes(t *testing.T) {
