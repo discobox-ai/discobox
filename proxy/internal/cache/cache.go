@@ -288,6 +288,11 @@ func (s *StreamingPut) Commit() error {
 	if err := s.file.Close(); err != nil {
 		return err
 	}
+	// Two stores of one key can commit at once. Publishing the entry and
+	// recording its size under one lock keeps the recorded size that of the
+	// file whose rename came last.
+	s.cache.mu.Lock()
+	defer s.cache.mu.Unlock()
 	// The sidecar is written before the entry is published, not after. It holds
 	// the only copy of the cache key and the index is rebuilt from it, so an
 	// entry renamed into place without one can never be looked up, counted
@@ -298,7 +303,12 @@ func (s *StreamingPut) Commit() error {
 		return err
 	}
 	if err := os.Rename(s.tempPath, s.path); err != nil {
-		_ = os.Remove(s.metaPath)
+		// The sidecar belongs to every store of the key, not to this one. An
+		// entry another store published still needs it: the next start
+		// deletes an entry that has no sidecar.
+		if info, statErr := os.Lstat(s.path); statErr != nil || !info.Mode().IsRegular() {
+			_ = os.Remove(s.metaPath)
+		}
 		return err
 	}
 	s.cache.recordStore(s.key, s.storedSize)
@@ -390,12 +400,11 @@ func (c *Cache) openEntry(key string) (*os.File, entryHeader, int64, int64, erro
 	return file, header, offset, info.Size() - offset, nil
 }
 
+// recordStore counts an entry just renamed into place, in place of the one it
+// replaced on disk, if any. The caller holds c.mu.
 func (c *Cache) recordStore(key string, size int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.index.add(key, size)
+	c.stats.CurrentSize += size - c.index.add(key, size)
 	c.stats.Stores++
-	c.stats.CurrentSize += size
 	c.evictToLimit()
 }
 
@@ -430,8 +439,10 @@ func (c *Cache) removeEntryFiles(hash string) {
 // counted against the size ceiling, or evicted, and the LRU bound silently
 // stops describing the directory.
 //
-// Startup is where these can be judged safely. This process has nothing in
-// flight, so an incomplete entry now is abandoned rather than pending.
+// Startup is where these can be judged. This process has nothing in flight, so
+// an incomplete entry is abandoned, or is a store of the proxy this one is
+// taking over from. Deleting that store's file only makes its Commit fail: its
+// client still gets the response, and the next request fetches it again.
 func (c *Cache) loadIndex() error {
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
@@ -477,8 +488,7 @@ func (c *Cache) loadIndex() error {
 		if err != nil {
 			continue
 		}
-		c.index.add(string(meta), size)
-		c.stats.CurrentSize += size
+		c.stats.CurrentSize += size - c.index.add(string(meta), size)
 	}
 	// A ceiling that was lowered, or a directory that grew while nothing was
 	// evicting it, is brought back into bounds now rather than at the next
@@ -507,15 +517,19 @@ func newLRUIndex() *lruIndex {
 	return &lruIndex{items: map[string]*lruItem{}, list: list.New()}
 }
 
-func (i *lruIndex) add(key string, size int64) {
+// add records key with size as the most recently used entry. It returns the
+// size it replaced, zero when key was not there.
+func (i *lruIndex) add(key string, size int64) int64 {
 	if item, ok := i.items[key]; ok {
+		replaced := item.size
 		item.size = size
 		i.list.MoveToBack(item.element)
-		return
+		return replaced
 	}
 	item := &lruItem{key: key, size: size}
 	item.element = i.list.PushBack(item)
 	i.items[key] = item
+	return 0
 }
 
 func (i *lruIndex) access(key string) {
