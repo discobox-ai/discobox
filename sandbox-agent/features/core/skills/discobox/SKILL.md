@@ -556,6 +556,7 @@ discobox console    open the console
 discobox run        launch a prompt in a new box
 discobox ls         every box (--source, --on, --tag narrow it)
 discobox rm         archive boxes (alias: delete)
+discobox protect    refuse archive and purge of boxes until a person unprotects them
 discobox start      start boxes
 discobox stop       stop boxes
 discobox restart    restart boxes
@@ -651,6 +652,20 @@ for up front so you can answer the boxes on your own.
 For the threat model and what discobox does not defend against, point at
 https://discobox.ai and https://discobox.ai/security. Parts of the security
 model are shipped and parts are designed; do not guess which.
+
+### Protected boxes
+
+A protected box cannot be archived or purged by anyone, the user included,
+until a person clears the protection with `discobox unprotect <box>`. You may
+protect a box you lead, with `discobox protect <box>` or with `discobox run
+--protect` when you create it. Protect the long-lived boxes you run that must
+not be archived. You cannot protect yourself, and you cannot clear a
+protection, even on a box you protected.
+
+When `discobox rm` answers 409 and says the box is protected, do not retry it
+and do not look for another way to remove the box. The protection is a
+person's decision. Tell the user, and leave the box alone unless they clear
+the protection.
 
 ### Adopt and release a child
 

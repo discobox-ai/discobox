@@ -322,6 +322,8 @@ See "%[1]s run --help" for everything run takes.`, name),
 		cmd.AddCommand(inGroup("basic", app.newLifecycleCommand(action)))
 	}
 	cmd.AddCommand(inGroup("basic", app.newRemoveCommand()))
+	cmd.AddCommand(inGroup("basic", app.newProtectCommand()))
+	cmd.AddCommand(inGroup("basic", app.newUnprotectCommand()))
 	cmd.AddCommand(inGroup("basic", app.newRenameCommand()))
 	cmd.AddCommand(inGroup("basic", app.newTagCommand()))
 	cmd.AddCommand(inGroup("automation", app.newSendCommand()))

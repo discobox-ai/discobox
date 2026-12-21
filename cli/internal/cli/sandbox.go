@@ -38,6 +38,7 @@ type sandboxCreateOptions struct {
 	bind                 []string
 	delegate             []string
 	discoboxAPI          bool
+	protect              bool
 	sourceURL            string
 	sourceRef            string
 	sourceRefType        string
@@ -689,6 +690,7 @@ func addCreateFlags(cmd *cobra.Command, opts *sandboxCreateOptions) {
 	cmd.Flags().StringArrayVar(&opts.bind, "bind", nil, "Bind a project secret to the new discobox, as SECRET[:VAR][@ROUTE,...]: the variable it receives the sentinel in (default the secret's name upper-snaked), and routes that narrow where it may be sent; repeat for more. A discobox creating one binds only what it may delegate")
 	cmd.Flags().StringArrayVar(&opts.delegate, "delegate", nil, "Let the new discobox give a project secret to the discoboxes it leads, as SECRET[@ROUTE,...]; repeat for more. A person's to give")
 	cmd.Flags().BoolVar(&opts.discoboxAPI, "discobox-api", false, "Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads. A discobox creating one may set it only when it has it itself")
+	cmd.Flags().BoolVar(&opts.protect, "protect", false, "Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs \"discobox unprotect\"")
 	cmd.Flags().StringArrayVarP(&opts.secret, "secret", "s", nil, "A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind")
 	cmd.Flags().StringVar(&opts.sourceURL, "source-url", "", "Source repository or archive URL")
 	cmd.Flags().StringVar(&opts.sourceRef, "source-ref", "", "Source branch, tag, or commit")
@@ -748,6 +750,9 @@ func createSandboxBody(ctx context.Context, opts sandboxCreateOptions, warn func
 	body.Bindings = bindings
 	if opts.discoboxAPI {
 		body.SetDiscoboxApi(apiclientgen.NewOptBool(true))
+	}
+	if opts.protect {
+		body.SetProtected(apiclientgen.NewOptBool(true))
 	}
 	sandboxcreate.SetCreateSandboxSize(config, opts.cpuVCPUs, opts.memory.bytes)
 	source, err := gitSourceFromCreateOptions(opts)

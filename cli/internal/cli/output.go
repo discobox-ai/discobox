@@ -124,7 +124,7 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 	if serverOf != nil {
 		header = append(header, "SERVER")
 	}
-	header = append(header, "STATE", "AGENT", "ACTIVITY", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "TOKENS", "TASK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
+	header = append(header, "STATE", "AGENT", "ACTIVITY", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "TOKENS", "TASK", "UPGRADE", "PROTECTED", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
 	fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, sandbox := range sandboxes {
 		git := sandboxGitStatus(sandbox)
@@ -133,7 +133,7 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 			fmt.Fprintf(tw, "%s\t", serverOf[sandbox.ID])
 		}
 		message, _ := sandboxErrorColumn(sandbox)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			sandboxDisplayState(sandbox),
 			programStatusColumn(sandbox),
 			truncateTableValue(sandboxActivityColumn(sandbox), sandboxActivityColumnWidth),
@@ -145,6 +145,7 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 			sandboxTokensColumn(sandbox),
 			sandboxTaskColumn(sandbox),
 			sandboxUpgradeState(sandbox),
+			sandboxProtectedColumn(sandbox),
 			truncateTableValue(sandboxTagsColumn(sandbox), 40),
 			truncateTableValue(message, 80),
 			formatTime(sandbox.CreatedAt),
@@ -153,6 +154,16 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 		)
 	}
 	return tw.Flush()
+}
+
+// sandboxProtectedColumn is the PROTECTED column of `discobox ls`: "yes" for a
+// discobox neither archive nor purge reaches until a person clears it
+// (ADR 26-12-21-993 §5), "-" otherwise.
+func sandboxProtectedColumn(sandbox apimodel.Sandbox) string {
+	if sandbox.Protected.Or(false) {
+		return "yes"
+	}
+	return "-"
 }
 
 // sandboxDiskColumn is what a discobox holds on its pool's disk, as its pool

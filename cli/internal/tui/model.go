@@ -2830,7 +2830,11 @@ func (m *Model) actions(targets []Sandbox) []action {
 	one := len(targets) == 1
 	anyUpgrade, anyRepair, anyRunning, anyStopped, anyPausable := false, false, false, false, false
 	anyArchived, allArchived := false, len(targets) > 0
+	var protected []Sandbox
 	for _, s := range targets {
+		if s.Protected {
+			protected = append(protected, s)
+		}
 		anyUpgrade = anyUpgrade || s.Upgrade
 		anyRepair = anyRepair || s.repairable()
 		// A paused box takes both: stop powers it off, start resumes it.
@@ -2857,6 +2861,17 @@ func (m *Model) actions(targets []Sandbox) []action {
 	if !one {
 		waitingWhy = "takes exactly one box"
 	}
+	// A protected box is archived and purged by no one until a person clears
+	// its protection (ADR 26-12-21-993 §4), so both say so rather than send
+	// what the server would refuse. A selection with one in it is refused
+	// whole, as the protection is the point of asking twice.
+	archivable, archiveWhy := !allArchived && len(protected) == 0, "already archived"
+	purgeable, purgeWhy := allArchived && len(protected) == 0, "archive it first — purge only takes archived boxes"
+	if len(protected) > 0 {
+		archiveWhy = protectedWhy(protected, "archived")
+		purgeWhy = protectedWhy(protected, "purged")
+	}
+	protection := protectAction(targets, protected, anyArchived)
 	return []action{
 		{key: "a", press: "a", label: "attach", detail: "join the harness terminal", enabled: attachable,
 			why: attachWhy(one, targets)},
@@ -2878,13 +2893,44 @@ func (m *Model) actions(targets []Sandbox) []action {
 			why: "already on, or archived"},
 		{key: pauseKey, press: pauseKey, label: "pause", detail: "freeze the box, keeping its memory, until it is started or used", enabled: anyPausable,
 			why: "not running"},
-		{key: "x", press: "x", label: "archive", detail: "put it away, disk and all, reversibly", enabled: !allArchived,
-			why: "already archived"},
+		{key: "x", press: "x", label: "archive", detail: "put it away, disk and all, reversibly", enabled: archivable,
+			why: archiveWhy},
 		{key: "U", press: "U", label: "unarchive", detail: "bring an archived box back", enabled: anyArchived,
 			why: "not archived"},
-		{key: "P", press: "P", label: "purge", detail: "destroy it and its data, for good", enabled: allArchived,
-			why: "archive it first — purge only takes archived boxes"},
+		{key: "P", press: "P", label: "purge", detail: "destroy it and its data, for good", enabled: purgeable,
+			why: purgeWhy},
+		protection,
 	}
+}
+
+// protectKey is the letter protect and unprotect answer to: L, for the lock
+// it puts on archive and purge.
+const protectKey = "L"
+
+// protectAction is protect, or unprotect when every target is protected
+// already: one key that does what the boxes under it can take. Protecting is
+// refused an archived box, which the server would refuse too; clearing is a
+// person's alone, which the server decides, since the window cannot tell who
+// it runs as.
+func protectAction(targets, protected []Sandbox, anyArchived bool) action {
+	if len(targets) > 0 && len(protected) == len(targets) {
+		return action{key: protectKey, press: protectKey, label: "unprotect", detail: "let the box be archived and purged again; a person's to do", enabled: true}
+	}
+	return action{key: protectKey, press: protectKey, label: "protect", detail: "refuse archive and purge, from anyone, until a person unprotects it", enabled: !anyArchived,
+		why: "an archived box cannot be protected — unarchive it first"}
+}
+
+// protectedWhy is why archive or purge cannot proceed on a selection holding
+// protected boxes, naming them and the way out.
+func protectedWhy(protected []Sandbox, done string) string {
+	names := make([]string, len(protected))
+	for i, box := range protected {
+		names[i] = sandboxLabel(box)
+	}
+	if len(names) == 1 {
+		return names[0] + " is protected, so it cannot be " + done + " until a person clears the protection with " + protectKey + " (unprotect)"
+	}
+	return strings.Join(names, ", ") + " are protected, so they cannot be " + done + " until a person clears the protection with " + protectKey + " (unprotect)"
 }
 
 // attachWhy names what is missing, which for the two ways a box can have no
@@ -3021,6 +3067,12 @@ func (m *Model) actOn(key string, targets []Sandbox) tea.Cmd {
 	}
 
 	verb, ok := verbs[key]
+	if key == protectKey {
+		verb, ok = VerbProtect, true
+		if chosen.label == "unprotect" {
+			verb = VerbUnprotect
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -4778,6 +4830,10 @@ func (m *Model) statusIdentity() string {
 	if box.ConfigName != "" {
 		out += "  " + m.st.name.Render(box.ConfigName)
 	}
+	// Nothing on the row says it, and it is what stops an archive.
+	if box.Protected {
+		out += "  " + m.st.dimText.Render("protected")
+	}
 	// What the box is for, in the words of whoever described it — the one
 	// thing about it no column has room for (ADR 0136).
 	if box.Description != "" {
@@ -5312,6 +5368,7 @@ func (m *Model) helpText() string {
 		"    t      stop            " + pauseKey + "  pause",
 		"    T      start           x  archive (Del too)",
 		"    U      unarchive       P  purge",
+		"    " + protectKey + "      protect, or unprotect a protected discobox",
 		"    A      show or hide archived discoboxes",
 		"    r      refresh now (the list also refreshes on its own)",
 		"    .      every action, as a menu",
@@ -5515,6 +5572,7 @@ func (m *Model) helpText() string {
 		"                   select and copy; press again to give it back",
 		"    " + leader + " u       upgrade      " + leader + " t / T   stop / start",
 		"    " + leader + " x / U   archive / unarchive",
+		"    " + leader + " " + protectKey + "       protect / unprotect",
 		"    " + leader + " R       repair       " + leader + " " + pauseKey + "       pause",
 		"",
 		"  Every other key goes to the focused pane, Ctrl-C included: there it",

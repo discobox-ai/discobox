@@ -877,6 +877,7 @@ discobox admin box create [--name NAME] [flags]
 | --pool | string |  | Pool to schedule the discobox into |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --prompt | stringArray | [] | Prompt argument the harness should run; repeat to pass multiple argv tokens, preserving the caller's exact tokens |
+| --protect | bool | false | Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs "discobox unprotect" Value when passed without an argument: true. |
 | --secret, -s | stringArray | [] | A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --skills | stringArray | [] | Skills to install in the discobox: a directory, whose subdirectories holding a SKILL.md are each copied in as a skill, or a repository, URL or GitHub OWNER/REPO, then [@REF][//PATH], checked out under ~/.discobox/skill-sources with each skill in PATH linked in, so an edit can be pushed back; repeat for more than one. A later directory wins on a skill of the same name, and every one wins over --user-skills, but a linked skill wins over a copied one |
@@ -5989,6 +5990,49 @@ Aliases: list.
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
 
+## discobox protect
+
+~~~~text
+Protect discoboxes from archive and purge.
+
+While a discobox is protected, "discobox rm" and a purge of it are refused,
+whoever asks: you, a project admin, or a discobox that leads it. Only a person
+clears the protection, with "discobox unprotect".
+
+Whoever may archive a discobox may protect it: a person their own discobox, a
+project admin any, and a discobox with API access a discobox it leads. An
+archived discobox cannot be protected; unarchive it first.
+
+Each argument names one of the discoboxes "discobox ls" shows: the NAME it is
+listed under, its ID, or a short prefix of that ID.
+
+With -o json it writes one object, {"results": [...]}, with an entry per
+argument in the order given: the "argument", and either the "id" it was acted
+on as and its "result", or its "error". A failure still makes the command fail.
+~~~~
+
+```text
+discobox protect DISCOBOX... [flags]
+```
+
+Examples:
+
+```text
+  discobox protect mybox
+  discobox protect sbx_9qk5 sbx_2f7p
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for protect Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
 ## discobox provision
 
 ~~~~text
@@ -6585,6 +6629,9 @@ binds only what it may delegate, and delegates nothing.
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
 
+--protect creates the discobox protected: "discobox rm" and a purge are refused
+for it, whoever asks, until a person runs "discobox unprotect".
+
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the new
 discobox's own egress level as part of its create, so it holds from the
 box's first request; "discobox admin box update" changes it afterwards. A
@@ -6749,6 +6796,7 @@ Examples:
 | --pool | string |  | Pool to create the discobox on, by ID or name; defaults to the project's default pool. The discobox runs on the platform the pool hosts, and every path placed in it is that platform's |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --prompt, -p | stringArray | [] | Prompt for the harness, as one argument; repeat to pass more argv tokens. The same thing as the words after SOURCE |
+| --protect | bool | false | Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs "discobox unprotect" Value when passed without an argument: true. |
 | --raw | bool | false | Create the discobox here and attach this terminal straight to its terminal, instead of making it in the window Value when passed without an argument: true. |
 | --secret, -s | stringArray | [] | A secret to store and bind as KEY: KEY reads $KEY from this shell, KEY=@FILE reads a file, KEY=VALUE takes the value itself (it then sits in shell history and the process list); add @HOST to send it to HOST alone, else it is sent anywhere. A value or path holding an @ ends with one. Repeat for more. A stored secret is bound with --bind |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -8360,6 +8408,45 @@ Aliases: revoke, delete, remove.
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for rm Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --token-file | string |  | Read the API bearer from this file for each request (overrides an environment token) |
+
+## discobox unprotect
+
+~~~~text
+Clear discoboxes' protection, so they can be archived and purged again.
+
+Only a person clears a protection: you on your own discobox, or a project admin
+on any. A discobox is refused, whatever it leads, so an agent cannot clear one
+to archive the discobox past it.
+
+Each argument names one of the discoboxes "discobox ls" shows: the NAME it is
+listed under, its ID, or a short prefix of that ID.
+
+With -o json it writes one object, {"results": [...]}, with an entry per
+argument in the order given: the "argument", and either the "id" it was acted
+on as and its "result", or its "error". A failure still makes the command fail.
+~~~~
+
+```text
+discobox unprotect DISCOBOX... [flags]
+```
+
+Examples:
+
+```text
+  discobox unprotect mybox
+  discobox unprotect mybox && discobox rm mybox
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for unprotect Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |

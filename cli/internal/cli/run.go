@@ -48,11 +48,13 @@ type runCommandOptions struct {
 	raw bool
 	// bind and delegate are --bind and --delegate as given, and bindings what
 	// the create makes of them: parsed from them, or read from a --from-json
-	// request. discoboxAPI is --discobox-api, or the request's "discoboxApi".
+	// request. discoboxAPI is --discobox-api, or the request's "discoboxApi",
+	// and protect --protect, or its "protected".
 	bind        []string
 	delegate    []string
 	bindings    []apimodel.SandboxBindingInput
 	discoboxAPI bool
+	protect     bool
 	// cpuVCPUs and memory are --cpu-vcpus and --memory, or the request's
 	// "cpuVcpus" and "memory": the discobox's size.
 	cpuVCPUs float64
@@ -264,6 +266,9 @@ binds only what it may delegate, and delegates nothing.
 --discobox-api lets the new discobox call the discobox API through its pool,
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
+
+--protect creates the discobox protected: "discobox rm" and a purge are refused
+for it, whoever asks, until a person runs "discobox unprotect".
 
 --egress-allow, --egress-deny-by-default and --egress-passthrough set the new
 discobox's own egress level as part of its create, so it holds from the
@@ -589,6 +594,7 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	}
 	parsedOpts.Bindings = opts.bindings
 	parsedOpts.DiscoboxAPI = opts.discoboxAPI
+	parsedOpts.Protected = opts.protect
 	parsedOpts.Egress = opts.egress
 	parsedOpts.CPUVCPUs, parsedOpts.MemoryBytes = opts.cpuVCPUs, opts.memory.bytes
 	if err := a.newSandboxSettings(cmd.Context(), client, projectID, opts.pool, !opts.noProjectSkills, getProject, &parsedOpts); err != nil {
@@ -671,6 +677,7 @@ func addRunFlags(cmd *cobra.Command, opts *runCommandOptions) {
 	flags.StringVar(&opts.prompt.Description, "description", "", "Describe the new discobox from its creation, as \"discobox tag --description\" would afterwards")
 	addEgressFlags(flags, &opts.egressFlags, "the discobox")
 	flags.BoolVar(&opts.discoboxAPI, "discobox-api", false, "Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads. A discobox creating one may set it only when it has it itself")
+	flags.BoolVar(&opts.protect, "protect", false, "Create the discobox protected: archiving and purging it are refused, whoever asks, until a person runs \"discobox unprotect\"")
 	addSizeFlags(flags, &opts.cpuVCPUs, &opts.memory)
 	flags.BoolVar(&opts.fromJSON, "from-json", false, "Read the request from stdin as one JSON object instead of from flags, create the discobox without attaching, and print it as JSON")
 	flags.BoolVar(&opts.machine, "machine", false, "For a program driving run: write its progress, questions and outcome to stdout as JSON lines, read the answers from stdin, and create without attaching")
@@ -994,6 +1001,7 @@ func (a *App) runWindowRequest(opts *runCommandOptions, prompt []string) tui.Run
 		Bind:                opts.bind,
 		Delegate:            opts.delegate,
 		DiscoboxAPI:         opts.discoboxAPI,
+		Protected:           opts.protect,
 		CPUVCPUs:            opts.cpuVCPUs,
 		MemoryBytes:         opts.memory.bytes,
 		Name:                opts.prompt.Name,
