@@ -220,6 +220,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := addSandboxAgentStatusEarlierRun(write); err != nil {
 		return err
 	}
+	// Before AutoMigrate for the same reason: once the column exists, nothing
+	// tells a sandbox past its first create from before it.
+	if err := addSandboxProvisioningEnded(write); err != nil {
+		return err
+	}
 	// Read before AutoMigrate adds the columns, which is the one moment a row
 	// with no image kind is known to be one from before kinds.
 	if err := prepareSecretRequestParts(write); err != nil {
@@ -499,6 +504,29 @@ func addSandboxAgentStatusEarlierRun(db *gorm.DB) error {
 		}
 		return tx.Model(&model.Sandbox{}).Where("runtime_state <> ?", model.SandboxRuntimeStateRunning).
 			UpdateColumn("agent_status_earlier_run", true).Error
+	})
+}
+
+// addSandboxProvisioningEnded adds sandboxes' provisioning_ended and sets it,
+// in one transaction, on every sandbox whose first create has ended: one in
+// any state but pending or awaiting_source, or in those and repaired since. A
+// sandbox waiting for its source again after an unarchive or an upgrade is not
+// told from one waiting for the first time, so its next create is measured as
+// its first. Once the column exists this does nothing.
+func addSandboxProvisioningEnded(db *gorm.DB) error {
+	migrator := db.Migrator()
+	if !migrator.HasTable(&model.Sandbox{}) || migrator.HasColumn(&model.Sandbox{}, "provisioning_ended") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Migrator().AddColumn(&model.Sandbox{}, "ProvisioningEnded"); err != nil {
+			return fmt.Errorf("add sandboxes.provisioning_ended: %w", err)
+		}
+		ended := tx.Where("state NOT IN ?", []string{model.SandboxStatePending, model.SandboxStateAwaitingSource})
+		if tx.Migrator().HasColumn(&model.Sandbox{}, "repair_generation") {
+			ended = ended.Or("repair_generation <> 0")
+		}
+		return tx.Model(&model.Sandbox{}).Where(ended).UpdateColumn("provisioning_ended", true).Error
 	})
 }
 

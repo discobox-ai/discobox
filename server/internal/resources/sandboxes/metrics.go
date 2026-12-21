@@ -36,26 +36,26 @@ func newProvisionDuration() metric.Float64Histogram {
 }
 
 // settleCreate writes a create that ended, ready or failed, and records how
-// long provisioning took if it was the sandbox's first (sandboxHasNeverRun).
-// A later create, for a repair, an upgrade or a lost container, is not
-// provisioning.
+// long provisioning took if it was the sandbox's first. A later create, for a
+// repair, an upgrade or a lost container, is not provisioning.
 //
-// Whether it was the first is read from the stored row, locked in the write's
-// own transaction, and never from this run's copy: a request that repairs a
-// sandbox runs its reconcile beside the engine's, and both can have loaded it
-// before either settled. It is recorded only once the write has committed, so
-// a run that lost to newer intent, or whose write failed and is retried,
-// records nothing.
-func (r *SandboxReconciler) settleCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, outcome string) error {
-	first := false
-	if err := r.updateAfterCreate(ctx, sandbox, generation, func(txStore *store.Store) error {
-		state, err := txStore.LockSandboxState(ctx, sandbox.ProjectID, sandbox.ID)
-		first = sandboxHasNeverRun(state)
+// firstCreate is whether the sandbox had never run when this run loaded it
+// (sandboxHasNeverRun), which is not enough to tell. A sandbox that failed or
+// was archived, and waits for its source again, reads the same as one waiting
+// for the first time. A request that repairs a sandbox runs its reconcile
+// beside the engine's, and both can have loaded it before either settled. So
+// the row keeps whether its first create has ended, and only the run that
+// marks it records. It records once the write has committed: a run that lost
+// to newer intent, or whose write failed and is retried, records nothing.
+func (r *SandboxReconciler) settleCreate(ctx context.Context, sandbox *model.Sandbox, generation int64, firstCreate bool, outcome string) error {
+	ended := false
+	if err := r.updateAfterCreate(ctx, sandbox, generation, func(txStore *store.Store) (err error) {
+		ended, err = txStore.EndSandboxProvisioning(ctx, sandbox.ProjectID, sandbox.ID)
 		return err
 	}); err != nil {
 		return err
 	}
-	if first {
+	if firstCreate && ended {
 		// Never negative: the server that created the row may keep another
 		// clock than this one.
 		took := max(time.Since(sandbox.CreatedAt), 0)

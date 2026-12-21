@@ -1255,18 +1255,22 @@ No label carries a resource ID, SQL, a query parameter, or an error message.
 
 **Provisioning.** Each sandbox is counted at most once, however many times its
 create is retried. The time includes the wait for the client to deliver the
-sandbox's source (`awaiting_source`). A repair, an upgrade, or a rebuild after
-the sandbox was first ready is not counted. A sandbox that is deleted or
-archived before its first create ends is not counted either.
+sandbox's source (`awaiting_source`). If the source does not arrive in time, the
+sandbox is counted as `failed`. After the first `ready` or `failed`, a repair,
+an upgrade, or a rebuild is not counted. A sandbox that is deleted or archived
+before its first create ends is not counted either.
 
 **Reconcile failures.** A run that asks to run again later is not a failure. A
 failure that the reconciler records on the resource and does not retry is
 counted. A harness change that is rejected because the sandbox is still running
 is not counted, since the user has to stop the sandbox first. A run that is cut
-short because the server is stopping is not counted. `error.type` is one of these:
+short because the server is stopping is not counted. `error.type` is one of
+these:
 
-- For any resource type: `claim_lost` (another server took over the run),
-  `panic`, `superseded`, `timeout`, `canceled`, and `other`.
+- For any resource type: `claim_lost`, `panic`, `superseded`, `timeout`,
+  `canceled`, and `other`. `claim_lost` means that this server lost its claim on
+  the resource. Either another server took the claim, or this server could not
+  renew it in time, for example because the database was slow.
 - For types that call a sandbox provider: `image_unavailable`,
   `pool_agent_unsupported`, `pool_operation_stalled`, `pool_host_filesystem`,
   `pool_config_apply`, `pool_unreachable`, `provider_unreachable`, and

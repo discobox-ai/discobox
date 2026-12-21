@@ -357,7 +357,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		}
 		sandbox.ObservedGeneration = generation
 		sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
-		if updateErr := r.settleCreate(ctx, sandbox, generation, provisionFailed); updateErr != nil {
+		if updateErr := r.settleCreate(ctx, sandbox, generation, firstCreate, provisionFailed); updateErr != nil {
 			return reconcile.Result{}, updateErr
 		}
 		return reconcile.Result{}, err
@@ -413,7 +413,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		landed := time.Now().UTC()
 		repair.LandedAt = &landed
 	}
-	if err := r.settleCreate(ctx, sandbox, generation, provisionReady); err != nil {
+	if err := r.settleCreate(ctx, sandbox, generation, firstCreate, provisionReady); err != nil {
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{}, nil
