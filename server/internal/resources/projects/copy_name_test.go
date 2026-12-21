@@ -2,6 +2,7 @@ package projects_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	apigen "github.com/discobox-ai/discobox/api/gen"
@@ -29,7 +30,13 @@ func (builtProvider) Initialize(context.Context, *model.SandboxProviderInstance)
 // the real services, whose creates refuse those names: the copies get the
 // names escaped, and the source keeps its own.
 func TestCreateProjectCopiesNamesStoredBeforeTheCheck(t *testing.T) {
-	const bad, escaped = "Bad\x1b[31mName", `Bad\x1b[31mName`
+	t.Run("short", func(t *testing.T) { copiesStoredName(t, "Bad\x1b[31mName", `Bad\x1b[31mName`) })
+	long := strings.Repeat("a", 195)
+	t.Run("at the limit", func(t *testing.T) { copiesStoredName(t, long+"\x1b[31m", long+`\x1b[`) })
+}
+
+func copiesStoredName(t *testing.T, bad, escaped string) {
+	t.Helper()
 	_, st, ctx := newService(t)
 	manager := sandbox.NewProviderManager(st)
 	manager.RegisterFactory("docker", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {

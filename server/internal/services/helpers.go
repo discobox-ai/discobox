@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 
@@ -77,19 +78,45 @@ func CheckName(what, name string) error {
 }
 
 // PrintableName is name with each character CheckName refuses written as its
-// Go escape, so CheckName accepts it. It names a copy of a row stored before
-// that check.
+// Go escape, so CheckName accepts it.
 func PrintableName(name string) string {
 	var b strings.Builder
 	for _, r := range name {
-		if unicode.IsPrint(r) {
-			b.WriteRune(r)
-			continue
-		}
-		quoted := strconv.QuoteRune(r)
-		b.WriteString(quoted[1 : len(quoted)-1])
+		b.WriteString(printableRune(r))
 	}
 	return b.String()
+}
+
+// maxCopiedName is the API's limit on a provider's or a pool's name, in
+// characters.
+const maxCopiedName = 200
+
+// CopiedName names a copy of a provider or a pool stored before CheckName
+// guarded its name: the PrintableName of name, cut to the API's limit at a
+// whole escape. An escape is longer than the character it stands for, and the
+// services a copy goes through do not hold a name to the limit. One name over
+// it fails a client's read of the whole listing.
+func CopiedName(name string) string {
+	var b strings.Builder
+	length := 0
+	for _, r := range name {
+		shown := printableRune(r)
+		length += utf8.RuneCountInString(shown)
+		if length > maxCopiedName {
+			break
+		}
+		b.WriteString(shown)
+	}
+	return b.String()
+}
+
+// printableRune is r, or its Go escape when CheckName refuses it.
+func printableRune(r rune) string {
+	if unicode.IsPrint(r) {
+		return string(r)
+	}
+	quoted := strconv.QuoteRune(r)
+	return quoted[1 : len(quoted)-1]
 }
 
 // RefuseRuntimeEnvVar is why no credential is delivered in name, when it is a

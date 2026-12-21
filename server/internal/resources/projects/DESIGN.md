@@ -106,8 +106,8 @@ for what is copied and why.
   seeding goes through `HarnessConfigs.SeedBuiltIns`.
 - A provider instance or pool named before names were checked can hold a
   character `services.CheckName` refuses. Its copy is named by
-  `services.PrintableName`, which writes such a character as its Go escape, so
-  the create accepts it. The source keeps its name.
+  `services.CopiedName`, which writes such a character as its Go escape, so the
+  create accepts it, and cuts the result to the API's 200 characters. The source keeps its name.
 - A disabled provider instance is copied disabled, and its pools are left
   behind: it takes no new pools, and the pool service would refuse them
   (ADR 26-11-22-507 §1).

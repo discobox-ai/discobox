@@ -236,7 +236,7 @@ func (s *Service) CopyDefaultProviderInstance(ctx context.Context, source model.
 	provider := &model.SandboxProviderInstance{
 		ProjectID:        projectID,
 		Type:             source.Type,
-		Name:             services.PrintableName(source.Name),
+		Name:             services.CopiedName(source.Name),
 		Config:           source.Config,
 		CarriedEndpoints: slices.Clone(source.CarriedEndpoints),
 		CopiedDefault:    true,

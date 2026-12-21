@@ -7,6 +7,7 @@
   address. Why: keeping it sends one admin's credential wherever another points
   the pool's outbound proxy.
 - A stored name copied through a create that checks it (a provider's or a
-  pool's) passes through `services.PrintableName` first. Why: a row from
-  before the check can hold a name its create refuses, which fails the whole
-  copy.
+  pool's) passes through `services.CopiedName` first. Why: a row from before
+  the check can hold a name its create refuses, which fails the whole copy,
+  and an escaped name can pass the API's length limit, which fails a client's
+  whole listing.
