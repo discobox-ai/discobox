@@ -1,7 +1,6 @@
 package database
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,9 +42,7 @@ type stallDumps struct {
 	last atomic.Int64
 }
 
-// watch registers the callbacks that time every statement db runs: a timer
-// starts before GORM's first callback and stops after its last, so the time
-// counted includes a wait for the connection.
+// watch starts a timer on every statement db runs (aroundStatements).
 func (d *stallDumps) watch(db *gorm.DB) error {
 	start := func(tx *gorm.DB) {
 		tx.InstanceSet(stallDumpKey, time.AfterFunc(d.after, d.dump))
@@ -56,22 +53,9 @@ func (d *stallDumps) watch(db *gorm.DB) error {
 			timer.Stop()
 		}
 	}
-	const startName, stopName = "discobox:stall_dump_start", "discobox:stall_dump_stop"
-	callbacks := db.Callback()
-	return errors.Join(
-		callbacks.Create().Before("*").Register(startName, start),
-		callbacks.Create().After("*").Register(stopName, stop),
-		callbacks.Query().Before("*").Register(startName, start),
-		callbacks.Query().After("*").Register(stopName, stop),
-		callbacks.Update().Before("*").Register(startName, start),
-		callbacks.Update().After("*").Register(stopName, stop),
-		callbacks.Delete().Before("*").Register(startName, start),
-		callbacks.Delete().After("*").Register(stopName, stop),
-		callbacks.Row().Before("*").Register(startName, start),
-		callbacks.Row().After("*").Register(stopName, stop),
-		callbacks.Raw().Before("*").Register(startName, start),
-		callbacks.Raw().After("*").Register(stopName, stop),
-	)
+	return aroundStatements(db, "discobox:stall_dump",
+		func(string) func(*gorm.DB) { return start },
+		func(string) func(*gorm.DB) { return stop })
 }
 
 // dump writes a goroutine dump unless one was taken less than every ago. It

@@ -81,6 +81,15 @@ and a WAL file keeps its largest size. A commit that runs the automatic
 checkpoint that takes 200ms or more shows in the write transaction log below
 as a slow commit.
 
+### Operation metrics
+
+`New` records the duration of every statement, `BEGIN`, and `COMMIT` on both
+pools in `discobox.db.operation.duration` (`metrics.go`). GORM callbacks time
+the statements, and `aroundStatements` registers those callbacks for the
+metrics and for the stall dumps below. A statement that GORM only builds, such
+as a subquery, is not recorded. The metric is described in
+[server/DESIGN.md](../../DESIGN.md#server-metrics).
+
 ### Stall diagnostics
 
 When every query slows together, the slow-statement log shows only that they

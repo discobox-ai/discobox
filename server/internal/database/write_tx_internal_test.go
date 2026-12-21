@@ -42,7 +42,11 @@ func openTimedWrites(t *testing.T, slow time.Duration) (*gormdb.Pools, *logLines
 	}
 	t.Cleanup(func() { _ = pools.Close() })
 	logged := &logLines{}
-	if err := timeWriteTransactions(pools.Write, slow, time.Hour, logged.logf); err != nil {
+	metrics, err := newOperationMetrics()
+	if err != nil {
+		t.Fatalf("operation metrics: %v", err)
+	}
+	if err := timeWriteTransactions(pools.Write, slow, time.Hour, logged.logf, metrics); err != nil {
 		t.Fatalf("time write transactions: %v", err)
 	}
 	if err := pools.Write.Exec("CREATE TABLE held (id INTEGER PRIMARY KEY)").Error; err != nil {
