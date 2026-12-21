@@ -14,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"github.com/discobox-ai/x/id"
 	"gorm.io/gorm"
@@ -108,6 +109,9 @@ func (s *Service) allowPeople(ctx context.Context) error {
 }
 
 func (s *Service) CreateOIDCIssuer(ctx context.Context, input api.CreateOIDCIssuerBody) (*model.OIDCIssuer, error) {
+	if err := services.CheckName("OIDC issuer", input.Label.Or("")); err != nil {
+		return nil, err
+	}
 	recordID, err := id.New("oidci")
 	if err != nil {
 		return nil, err
@@ -140,6 +144,9 @@ func (s *Service) CreateOIDCIssuer(ctx context.Context, input api.CreateOIDCIssu
 }
 
 func (s *Service) UpdateOIDCIssuer(ctx context.Context, id string, input api.UpdateOIDCIssuerBody) (*model.OIDCIssuer, error) {
+	if err := services.CheckName("OIDC issuer", input.Label.Or("")); err != nil {
+		return nil, err
+	}
 	issuer, err := s.Store.OIDCIssuerByID(ctx, id)
 	if err != nil {
 		return nil, apperrors.NotFound(err, "OIDC issuer not found")
@@ -178,6 +185,9 @@ func (s *Service) ListOIDCRules(ctx context.Context) ([]model.OIDCRule, error) {
 }
 
 func (s *Service) CreateOIDCRule(ctx context.Context, input api.CreateOIDCRuleBody) (*model.OIDCRule, error) {
+	if err := services.CheckName("OIDC rule", input.Label.Or("")); err != nil {
+		return nil, err
+	}
 	specific := false
 	for name := range input.Claims {
 		if strings.TrimSpace(name) == "" {

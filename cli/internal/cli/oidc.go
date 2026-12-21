@@ -62,7 +62,7 @@ admins grant each person a role (discobox admin project member).`,
 				writeWarnings(cmd, []string{impaired})
 			}
 			if a.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), item)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), item)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), item.ID)
 			return err
@@ -95,12 +95,12 @@ admins grant each person a role (discobox admin project member).`,
 				return writeResourceIDs(cmd.OutOrStdout(), body.Items, func(item api.OIDCIssuer) string { return item.ID })
 			}
 			if a.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), body)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), body)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tKIND\tURL\tAUDIENCE\tLABEL")
 			for _, item := range body.Items {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Kind.Or(api.OIDCIssuerKindWorkload), item.URL, item.Audience, item.Label.Or(""))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", item.ID, item.Kind.Or(api.OIDCIssuerKindWorkload), terminalSafe(item.URL), terminalSafe(item.Audience), terminalSafe(item.Label.Or("")))
 			}
 			if err := tw.Flush(); err != nil {
 				return err
@@ -159,7 +159,7 @@ func (a *App) newOIDCIssuerUpdateCommand() *cobra.Command {
 				return err
 			}
 			if a.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), item)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), item)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), item.ID)
 			return err
@@ -210,7 +210,7 @@ func (a *App) newOIDCRuleCommand() *cobra.Command {
 				return err
 			}
 			if a.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), item)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), item)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), item.ID)
 			return err
@@ -239,12 +239,12 @@ func (a *App) newOIDCRuleCommand() *cobra.Command {
 				return writeResourceIDs(cmd.OutOrStdout(), body.Items, func(item api.OIDCRule) string { return item.ID })
 			}
 			if a.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), body)
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), body)
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			fmt.Fprintln(tw, "ID\tISSUER\tPROJECT\tLABEL")
 			for _, item := range body.Items {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ID, item.IssuerId, item.ProjectId, item.Label.Or(""))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", item.ID, item.IssuerId, item.ProjectId, terminalSafe(item.Label.Or("")))
 			}
 			return tw.Flush()
 		},
