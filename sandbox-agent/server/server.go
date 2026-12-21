@@ -921,6 +921,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// shim's own runtime write for an ordinary exit, and systemd's unit signals
 	// for an end it could not write.
 	go execs.NewWatcher(execs.WatcherConfig{Manager: execManager, Logger: logger}).Run(ctx)
+	go execManager.RunPruner(ctx, logger, keepExec)
 	if built.rex != nil {
 		go built.rex.Run(ctx)
 	}
@@ -1079,6 +1080,17 @@ func startReprovisionedServices(ctx context.Context, logger *slog.Logger, tracke
 			logger.Error("start sandbox services after reprovisioning", "error", err)
 		}
 	}
+}
+
+// keepExec reports whether an ended exec is kept whatever its age, because
+// something can still run it again under its id: a harness terminal, the
+// primary among them, is resumed in place, and a service's or a monitor's exec
+// is found by its name and relaunched. A service or an enabled monitor has one
+// exec. An ended terminal stays until someone closes it, which deletes it.
+func keepExec(e execs.Exec) bool {
+	return terminal.HarnessID(e) != "" || terminal.IsPrimary(e) ||
+		e.Metadata[services.MetadataServiceID] != "" ||
+		e.Metadata[monitors.MetadataMonitorName] != ""
 }
 
 // newMonitorReconciler wires the monitors' reconciler to the run user's home,

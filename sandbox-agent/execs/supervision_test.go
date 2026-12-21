@@ -648,6 +648,10 @@ func (a *contractAudit) LoadExecRecord(_ context.Context, id string) (Exec, bool
 	return cloneExec(exec), ok, nil
 }
 
+func (a *contractAudit) DeleteExecEventsBefore(context.Context, time.Time) error {
+	return nil
+}
+
 func (a *contractAudit) DeleteExecRecord(_ context.Context, id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

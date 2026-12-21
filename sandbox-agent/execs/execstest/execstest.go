@@ -242,10 +242,11 @@ func (r *Trail) RecordExecEvent(_ context.Context, execID string, caller execcal
 	return nil
 }
 
-func (*Trail) ObserveExec(context.Context, execs.Exec) error         { return nil }
-func (*Trail) SaveExecRecord(context.Context, execs.Exec) error      { return nil }
-func (*Trail) LoadExecRecords(context.Context) ([]execs.Exec, error) { return nil, nil }
-func (*Trail) DeleteExecRecord(context.Context, string) error        { return nil }
+func (*Trail) ObserveExec(context.Context, execs.Exec) error           { return nil }
+func (*Trail) SaveExecRecord(context.Context, execs.Exec) error        { return nil }
+func (*Trail) LoadExecRecords(context.Context) ([]execs.Exec, error)   { return nil, nil }
+func (*Trail) DeleteExecRecord(context.Context, string) error          { return nil }
+func (*Trail) DeleteExecEventsBefore(context.Context, time.Time) error { return nil }
 func (*Trail) LoadExecRecord(context.Context, string) (execs.Exec, bool, error) {
 	return execs.Exec{}, false, nil
 }

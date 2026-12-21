@@ -1,0 +1,163 @@
+package execs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"time"
+)
+
+// HistoryRetention is how long what an exec leaves behind is kept: a settled
+// exec's record and state from its end, and each event and transcript chunk
+// from when it was written. It is a constant rather than sandbox-configurable:
+// nothing today needs a policy per sandbox.
+const HistoryRetention = 14 * 24 * time.Hour
+
+// pruneInterval is how often a running agent prunes. A box that is off prunes
+// as its agent next starts.
+const pruneInterval = time.Hour
+
+// RunPruner prunes what is older than HistoryRetention now, and then on an
+// interval until ctx ends. keep is Prune's.
+func (m *Manager) RunPruner(ctx context.Context, logger *slog.Logger, keep func(Exec) bool) {
+	ticker := time.NewTicker(pruneInterval)
+	defer ticker.Stop()
+	for {
+		pruned, err := m.Prune(ctx, time.Now().Add(-HistoryRetention), keep)
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("prune old execs", "error", err)
+		}
+		if pruned > 0 {
+			logger.Info("pruned old execs", "count", pruned)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Prune removes every exec that ended before the cutoff, with its record,
+// observed state and runtime files, and returns how many it removed. An exec
+// keep reports true for stays whatever its age: one a layer above can still
+// run again under its id, which this package cannot tell.
+//
+// Events and transcript chunks go by their own age, whichever exec they are
+// of. A kept or running exec goes on adding to both, and a deleted exec's
+// events outlive its record, so going by the exec would leave both to grow.
+//
+// One exec that cannot be pruned does not hold up the rest; the next prune
+// tries it again.
+func (m *Manager) Prune(ctx context.Context, before time.Time, keep func(Exec) bool) (int, error) {
+	var errs []error
+	pruned := 0
+	if m.audit != nil {
+		records, err := m.audit.LoadExecRecords(ctx)
+		if err != nil {
+			return 0, err
+		}
+		for _, record := range records {
+			if ctx.Err() != nil {
+				return pruned, ctx.Err()
+			}
+			if !endedBefore(record, before) || keep(record) {
+				continue
+			}
+			ok, err := m.pruneExec(ctx, record.ID, before)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("prune exec %s: %w", record.ID, err))
+			}
+			if ok {
+				pruned++
+			}
+		}
+		if err := m.audit.DeleteExecEventsBefore(ctx, before); err != nil {
+			errs = append(errs, fmt.Errorf("prune exec events: %w", err))
+		}
+	}
+	if m.logs != nil {
+		if err := m.logs.DeleteExecLogsBefore(ctx, before); err != nil {
+			errs = append(errs, fmt.Errorf("prune exec transcripts: %w", err))
+		}
+	}
+	return pruned, errors.Join(errs...)
+}
+
+// pruneExec removes one exec, if it still ended before the cutoff, and
+// reports whether it did.
+func (m *Manager) pruneExec(ctx context.Context, id string, before time.Time) (bool, error) {
+	// Only an exec with a runtime file has another process writing it, so one a
+	// reboot left only a record of is locked without costing a lock file.
+	lock := m.lockExec
+	if exec, ok := m.readRuntime(id); ok {
+		lock = m.lockRecord
+		// The run is of this boot, so its unit may still be up: a shim stays
+		// for the clients still attached to it. Stopped before the lock,
+		// which is never held across a systemd call; stopping an ended run's
+		// unit is harmless should the exec turn out to have moved on, since a
+		// relaunch runs in a unit of its own.
+		if !endedBefore(exec, before) {
+			return false, nil
+		}
+		if err := m.units.Stop(ctx, unitName(exec)); err != nil {
+			return false, err
+		}
+	}
+	record := lock(id)
+	defer record.Unlock()
+	if record.deleted {
+		return false, nil
+	}
+	exec, ok := m.readRuntime(id)
+	if !ok {
+		stored, found, err := m.audit.LoadExecRecord(ctx, id)
+		if err != nil || !found {
+			return false, err
+		}
+		exec = m.withRuntimePaths(stored)
+	}
+	if !endedBefore(exec, before) {
+		return false, nil
+	}
+	if err := m.discard(ctx, record, exec); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// discard removes an exec's durable record and then its files, and marks it
+// deleted, so that no write in flight brings it back. The caller holds record.
+// The durable record goes first because its removal is the one that can fail
+// and must be reported, and a failure must leave the exec whole.
+func (m *Manager) discard(ctx context.Context, record *recordLock, exec Exec) error {
+	if m.audit != nil {
+		if err := m.audit.DeleteExecRecord(ctx, exec.ID); err != nil {
+			return err
+		}
+	}
+	record.deleted = true
+	_ = os.Remove(exec.RuntimePath)
+	_ = os.Remove(m.rexRunPath(exec.ID))
+	_ = os.Remove(exec.SocketPath)
+	return nil
+}
+
+// endedBefore reports whether an exec's run is over and ended before t. It
+// goes by the end, not the creation: a long run that just ended is recent. A
+// run an earlier agent recorded as ended without saying when goes by its
+// start, the latest time known of it.
+func endedBefore(exec Exec, t time.Time) bool {
+	if !settled(exec) {
+		return false
+	}
+	switch {
+	case exec.ExitedAt != nil:
+		return exec.ExitedAt.Before(t)
+	case exec.StartedAt != nil:
+		return exec.StartedAt.Before(t)
+	}
+	return exec.CreatedAt.Before(t)
+}

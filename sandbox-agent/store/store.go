@@ -23,13 +23,6 @@ import (
 
 const DefaultDBPath = "/var/lib/discobox/sandbox-agent.db"
 
-// defaultLogRetention bounds how long exec transcript chunks are kept. It is
-// a fixed constant rather than sandbox-configurable: nothing today needs a
-// per-sandbox retention policy, and a long-lived terminal (the primary one
-// lives for the sandbox's whole lifetime) would otherwise grow its transcript
-// without bound even though individual chunks are compressed.
-const defaultLogRetention = 14 * 24 * time.Hour
-
 type Store struct {
 	pools *gormdb.Pools
 	write *gorm.DB
@@ -592,8 +585,8 @@ func (s *Store) SaveExecRecord(ctx context.Context, current execs.Exec) error {
 }
 
 // DeleteExecRecord removes an exec's durable record and observed status
-// together. Its events stay: they are the exec's history, and the upgrade
-// path above reads them.
+// together. Its events stay until they are old (DeleteExecEventsBefore): they
+// are the exec's history, and the upgrade path above reads them.
 func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	if s == nil {
 		return nil
@@ -621,6 +614,34 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	s.execCacheMu.Unlock()
 	s.execChanged()
 	return nil
+}
+
+// DeleteExecEventsBefore removes every exec event recorded before a time.
+func (s *Store) DeleteExecEventsBefore(ctx context.Context, before time.Time) error {
+	if s == nil {
+		return nil
+	}
+	return s.deleteBefore(ctx, &ExecEvent{}, "created_at", before)
+}
+
+// pruneBatch is how many rows one transaction of a prune by age removes. The
+// first prune of a box's history can cover most of the table, and the writer
+// it holds is the one every exec's shim appends its transcript through.
+const pruneBatch = 500
+
+// deleteBefore removes model's rows whose column, a time, is before a time,
+// pruneBatch rows to a transaction.
+func (s *Store) deleteBefore(ctx context.Context, model any, column string, before time.Time) error {
+	for {
+		old := s.read.Model(model).Select("id").Where(column+" < ?", before.UTC()).Limit(pruneBatch)
+		result := s.write.WithContext(ctx).Where("id IN (?)", old).Delete(model)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected < pruneBatch {
+			return nil
+		}
+	}
 }
 
 // LoadExecRecords returns the durable exec identity records joined with their
@@ -1139,7 +1160,7 @@ func hookRecord(row HarnessHookLog) HarnessHookRecord {
 }
 
 // AppendExecLogChunk durably persists one compressed transcript batch for an
-// exec, then prunes chunks for that exec older than defaultLogRetention in
+// exec, then prunes chunks for that exec older than execs.HistoryRetention in
 // the same transaction (mirrors RecordResourceSample's insert+prune
 // pattern, but time-bounded rather than count-bounded since compressed
 // chunk sizes vary with terminal output).
@@ -1168,7 +1189,7 @@ func (s *Store) AppendExecLogChunk(ctx context.Context, execID string, bucketSta
 		RawSize:     rawSize,
 		CreatedAt:   time.Now().UTC(),
 	}
-	cutoff := time.Now().UTC().Add(-defaultLogRetention)
+	cutoff := time.Now().UTC().Add(-execs.HistoryRetention)
 	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&row).Error; err != nil {
 			return err
@@ -1227,6 +1248,15 @@ func (s *Store) DeleteExecLog(ctx context.Context, execID string) error {
 		}
 	}
 	return nil
+}
+
+// DeleteExecLogsBefore hard-deletes every transcript chunk that started before
+// a time, whichever exec it is of.
+func (s *Store) DeleteExecLogsBefore(ctx context.Context, before time.Time) error {
+	if s == nil {
+		return nil
+	}
+	return s.deleteBefore(ctx, &ExecLogChunk{}, "bucket_start", before)
 }
 
 // createExecEventTx records an event that reports an exec's observed state,
