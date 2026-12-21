@@ -4060,15 +4060,23 @@ The same loop sweeps what an interrupted snapshot build left.
 
 The pool proxy applies the pool's destination rule to what goes through it. Two
 things leave a pool without it: `buildkitd` with its build steps, and the
-agent's `git fetch`. An nftables table on every pool refuses them a link-local
-or cloud metadata address (`publicaddr.LinkLocalOrMetadata`), as the proxy
-refuses a sandbox (#2573), whatever the operator allows. On a pool held to
-public addresses it also holds them to that rule (ADR 26-12-14-049 §6),
-refusing every address that is not public except the operator's allowed ones.
-The pool's name servers on port 53 are let through first, since a cloud's may
-be link-local (Google Cloud's is at `169.254.169.254`). They are read from
-`/etc/resolv.conf` and systemd-resolved's `/run/systemd/resolve/resolv.conf`,
-which BuildKit gives build steps in place of the resolved stub. An upstream
+agent's `git fetch`. An nftables table on the pool blocks their connections:
+
+- On every pool, the table blocks link-local and cloud metadata addresses
+  (`publicaddr.LinkLocalOrMetadata`). These are the addresses the proxy blocks
+  for a sandbox (#2573). No address the operator allows lifts this block.
+- On a pool held to public addresses, the table also blocks every address
+  that is not public, except the addresses the operator allows. ADR
+  26-12-14-049 §6 is the decision that limits a person's discoboxes to public
+  addresses.
+- The table lets the pool's name servers through on port 53 before either
+  block. A cloud's name server can be link-local: Google Cloud's is at
+  `169.254.169.254`. The agent reads the name servers from `/etc/resolv.conf`
+  and from systemd-resolved's `/run/systemd/resolve/resolv.conf`. When
+  `/etc/resolv.conf` names systemd-resolved's local stub, BuildKit gives build
+  steps the servers in the second file instead.
+
+An upstream
 proxy on a private address is refused like anything else unless the operator
 allows it, since a build step that reached it could ask it for any address it
 reaches.
@@ -4083,14 +4091,14 @@ The agent loads the table when it starts and each time a sandbox's destination
 rule is written or removed, and a create or update fails if a restricting rule cannot be
 loaded. A create loads its rule (`Runtime.FenceDestinations`) before it pulls
 a source, since the Git fetch runs beside the create and the create loads the
-rule only when it stages the sandbox. A running builder whose cgroup cannot be
-matched (cgroup v1) is refused the same way on a pool held to public
-addresses: the rule is not loaded without it. The builder's unit loads it again as an `ExecStartPre`
+rule only when it stages the sandbox. On a pool held to public addresses, a
+running builder whose cgroup the table cannot match (cgroup v1) is also an
+error, and the agent does not load the rule without that match. The builder's unit loads it again as an `ExecStartPre`
 (`destination-fence`), because a restart gives the unit a new cgroup, and fails
 if the rules restrict and there is no cgroup v2 to match. A pool
-with no restriction loads the link-local and metadata refusal alone; where it
-cannot be loaded (no nft, no right to load rules), or the builder's cgroup
-cannot be matched, the agent warns and the pool carries on. Allowed host names are resolved when the
+with no restriction loads only the link-local and metadata block. If that pool
+has no `nft`, has no permission to load rules, or cannot match the builder's
+cgroup, the agent logs a warning and the pool keeps running without the block. Allowed host names are resolved when the
 table is loaded.
 
 A builder that sends through an allowed upstream proxy is not held to the rule
