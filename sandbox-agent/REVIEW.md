@@ -1607,3 +1607,14 @@ user waits on every single start.
   `IgnoreOnIsolate=yes`.** A service requires its slice, so a slice stopped
   at shutdown or on an isolate stops them early, and the rest of the
   shutdown's log is lost.
+
+- **A block a client closes ends its run as a hangup, not as lost.** The
+  keeper reads a program's exit from rex after it ends. Rex answering "not
+  found" for the block means a client closed it (a window or layer close, or
+  `block.close`), so the run is recorded as ended by SIGHUP. Only rex not
+  answering reads as rex gone, which is lost and revives. Reading "not found"
+  as lost made every client close revive the terminal it had closed
+  (`execs/rexlive` `TestRexRoute`). The exit code 129 and its text are the
+  keeper's, since rex keeps no status for a closed block. A client closing
+  the primary's block ends the primary, so the box powers off as it does when
+  the shell exits.
