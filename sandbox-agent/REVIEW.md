@@ -1125,6 +1125,19 @@ user waits on every single start.
   runs on a goroutine of its own, so a panic in it comes back as a
   `*sharedrun.PanicError`, which the handler logs with its stack; nothing
   else would.
+- **A refresh whose context has ended records nothing.** `List` and `Get`
+  take the caller's context, and a status poll gives up at its deadline.
+  The unit's answer replaces the command's PID and start time with the
+  shim's, and only the shim's answer restores them. A refresh that went on
+  to write after the shim probe failed on a canceled context put the
+  shim's PID in the runtime file, where `endOrphanedCommand` looks for the
+  command's (#2658's review). A new write on the refresh path checks
+  `ctx.Err()` before it takes the record lock.
+- **An observation that changes nothing takes no write lock.**
+  `ObserveExec` compares with the in-memory copy before it takes
+  `execWriteMu`, which other writes hold across their SQL. Every listing
+  observes every exec that has a runtime file, so a listing that waited on
+  that mutex waited on whichever write was stalled on SQLite.
 
 ## Platform observation
 
