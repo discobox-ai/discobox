@@ -713,9 +713,11 @@ func (s *Store) ListEvents(ctx context.Context, filter ExecEventFilter) ([]Event
 	if limit <= 0 {
 		limit = 100
 	}
-	order := "created_at DESC, id DESC"
+	// Events recorded within one tick of the host's clock share a timestamp.
+	// rowid is the order the rows were written in. The ID is random.
+	order := "created_at DESC, rowid DESC"
 	if filter.Ascending {
-		order = "created_at ASC, id ASC"
+		order = "created_at ASC, rowid ASC"
 	}
 	query := s.read.WithContext(ctx).Order(order).Limit(limit)
 	if v := strings.TrimSpace(filter.ID); v != "" {

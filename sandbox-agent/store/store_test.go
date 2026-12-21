@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -415,10 +416,8 @@ func TestOpenPurgesRecordsOfDeletedExecs(t *testing.T) {
 
 // restamp spreads a table's rows one second apart in the order they were
 // written, and writes each row's new time back through the pointers given, so a
-// test that asserts an order does not depend on how finely the host's clock
-// ticks. A trail orders by time and breaks ties by ID, and an ID is random by
-// design (creation time lives in CreatedAt, not in the ID) — so rows sharing a
-// timestamp have no defined order to assert.
+// test that asserts what a time bound keeps does not depend on how finely the
+// host's clock ticks: a bound at a time two rows share keeps both of them.
 func restamp(ctx context.Context, t *testing.T, st *Store, table string, out ...*time.Time) {
 	t.Helper()
 	var ids []string
@@ -567,6 +566,49 @@ func TestListHarnessHooksFiltersAndReadsForward(t *testing.T) {
 				t.Fatalf("hooks = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// Events recorded within one tick of the host's clock share a timestamp, and
+// list in the order they were recorded all the same, whole or cut by a limit.
+func TestListEventsOrdersSharedTimestampsAsRecorded(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "events.db"))
+	var recorded []string
+	for i := range 20 {
+		message := fmt.Sprintf("event %d", i)
+		if err := st.RecordExecEvent(ctx, "ex_1", testCaller, "exec.started", message, nil); err != nil {
+			t.Fatal(err)
+		}
+		recorded = append(recorded, message)
+	}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := st.write.Model(&ExecEvent{}).Where("exec_id = ?", "ex_1").Update("created_at", at).Error; err != nil {
+		t.Fatal(err)
+	}
+	newestFirst := slices.Clone(recorded)
+	slices.Reverse(newestFirst)
+	for _, tc := range []struct {
+		name   string
+		filter ExecEventFilter
+		want   []string
+	}{
+		{"oldest first", ExecEventFilter{Ascending: true}, recorded},
+		{"newest first", ExecEventFilter{}, newestFirst},
+		{"the oldest five", ExecEventFilter{Since: at, Ascending: true, Limit: 5}, recorded[:5]},
+		{"the newest five", ExecEventFilter{Until: at, Limit: 5}, newestFirst[:5]},
+	} {
+		events, err := st.ListEvents(ctx, tc.filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, event := range events {
+			got = append(got, event.Message)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
