@@ -31,8 +31,8 @@ What is true at `aad65320b`:
   `auth.Principal` in its context. That includes the exec and service routes,
   SSH sessions (`sshd/session.go:315`) and the project's Rex endpoint
   (`rexproject/boxes.go:78`). The server's own calls use
-  `AcquireSandboxHTTPClientForServer`. Both end in
-  `sandboxAgentAuthTokenProvider`
+  `AcquireSandboxHTTPClientForServer`. For every scope the sandbox agent
+  checks, both end in `sandboxAgentAuthTokenProvider`
   (`server/providers/poolruntime/agent_client.go:903`), which signs a token
   naming the project, pool, sandbox and scopes only.
 - **The pool agent forwards that token and cannot change it.** It arrives in
@@ -52,9 +52,18 @@ What is true at `aad65320b`:
 - **One exec ID has many runs.** Services, monitors and terminals relaunch
   under the ID they were created with, and `exec_records` is written once.
 - **Signals and resizes are frames inside an attach.** A resize is not
-  recorded. A signal is recorded by the shim, a separate process, and only
-  when it was not carried as asked. Text typed by the input route leaves no
-  event at all.
+  recorded. A signal is recorded only when it was not carried as asked: by
+  the shim, a separate process, for a run on the shim, and by the agent
+  itself for a run on Rex (`sandbox-agent/execs/rexattach.go`, `signal`).
+  Text typed by the input route leaves no event at all.
+- **The sandbox agent does not answer every exec listing.** The server
+  answers a stopped box's from the inventory the box last posted
+  (`server/internal/resources/sandboxes/inventory.go`), whole and without
+  reading the query. The agent's own listing ignores its query too.
+- **The primary terminal has two launchers.** The agent launches or revives
+  it each time the agent starts, and an attach that arrives meanwhile joins
+  that launch or begins it (`sandbox-agent/terminal/service.go`,
+  `ensurePrimary`).
 
 ## Decision
 
@@ -76,6 +85,7 @@ caller as a required argument, so a new way into a box cannot leave it out.
 |---|---|
 | `kind` | One of the kinds below |
 | `id` | The principal's stable ID |
+| `user` | For a box, the ID of the user whose authority it carries |
 | `credential` | The ID of what authenticated it, when the principal's ID does not say: `peer:<peer ID>` or `ssh-key:<ID or fingerprint>` |
 | `reason` | What the operation was for |
 
@@ -89,7 +99,10 @@ caller as a required argument, so a new way into a box cannot leave it out.
 | `agent` | The box's sandbox agent on its own account | None |
 
 - **A box is recorded as itself**, not as the user whose authority it carries
-  (0140 §4). That user is on the calling box's row.
+  (0140 §4). That user's ID goes beside it in `user`, because the calling
+  box's row, which also has it, is deleted when the box is purged. That can
+  be a day after it is archived, well before the record it left here ages
+  out.
 - **`reason` is the server's or the agent's word, never the caller's.** For a
   call through the server it is the trigger the route already names, such as
   `exec create`, `ssh` or `service restart`. For the agent it is
@@ -116,7 +129,7 @@ changes while its ID does not.
 The CLI and the console show a name beside the ID when the reader may already
 list it: a box's from the sandbox listing, an SSH key's and a peer's from
 theirs. Otherwise they show the ID. A lookup that fails or is refused never
-fails the listing. A purged box shows as its ID.
+fails the listing. A purged box shows as its ID and its user's.
 
 A person's ID holds the subject their identity provider issued. A provider
 that uses an email address as the subject therefore puts that address in the
@@ -136,21 +149,28 @@ Each event that somebody caused carries the caller that caused it:
 | `exec.input` (new) | Who typed, without the text |
 
 Events that report what happened, such as `exec.exited` and
-`exec.status.changed`, carry none.
+`exec.status.changed`, carry none. Neither do `exec.prepared` and
+`exec.start.failed`: the create, start or relaunch they belong to has it.
 
 - **The request's caller is recorded when a request caused the operation, and
   the agent when none did.** A service the agent starts at boot is the
   agent's. A user's restart of it records that user on the restart's events,
   and the exec's record still says the agent created it.
-- **Creating the primary terminal is always the agent's act**, even when an
-  attach arrives first and triggers the launch. Otherwise the creator would
-  depend on which came first. Reviving an ended primary is the caller's whose
-  attach or start revived it.
-- **A launch several callers wait for is recorded once**, as the caller's that
-  began it. The others appear on their own attaches.
-- **Signals and resizes are not given a caller.** The attach they arrive on
-  has one. When two clients are attached at once, the record says both were
-  and not which one sent the signal.
+- **The primary terminal is the agent's until the agent's own launch of it is
+  over.** Each time the agent starts, it launches or revives the primary. A
+  creation or revival before that attempt has finished is recorded as the
+  agent's, with the reason `primary terminal`, even when an attach arrived
+  first and began it. After the attempt, whether it launched the primary,
+  found it running or failed, a revival is the caller's whose attach or start
+  caused it. The record then does not depend on which of the two came first,
+  and the attach has its own event either way.
+- **Any other launch several callers wait for is recorded once**, as the
+  caller's that began it. The others appear on their own attaches.
+- **A signal event names its caller on Rex and not on the shim.** On Rex the
+  agent serves the attach and records the event, so it knows whose signal it
+  was. The shim does not know who is attached. There, the attach the signal
+  arrived on has a caller, and when two clients are attached at once the
+  record does not say which one sent it. Resizes stay unrecorded.
 - **`exec.input` is recorded once for each call to the input route**, and once
   for each Rex connection and exec, on its first input. A Rex client types
   over a connection the exec API does not see, and would otherwise be absent
@@ -165,10 +185,21 @@ Events that report what happened, such as `exec.exited` and
 
 - `SandboxExec` and `SandboxExecEvent` gain an optional `caller`. It reaches
   the exec listing of a stopped box too, which is served from its inventory.
-- The exec listing and both event listings take a caller filter, applied by
-  the sandbox agent before the limit. It matches `kind`, `id` or
-  `credential`. The caller is stored in columns, not only in the event's JSON
-  details, so that the filter is a query.
+- The exec listing and both event listings take a caller filter. It matches
+  `kind`, `id` or `credential`. It does not match `user`, or asking for the
+  operator would return every box's execs as well. `unknown` selects what
+  has no recorded caller.
+- **Whoever answers the listing applies the filter**, before any limit: the
+  sandbox agent for a running box, and the server for a stopped box's
+  inventory. One shared function decides a match. The caller is stored in
+  columns, not only in the event's JSON details, so that the agent's filter
+  is a query.
+- **A filtered answer says that it was filtered.** It names the filter it
+  applied, and an exec listing also gives the number of execs with no
+  recorded caller, which only `unknown` selects. The CLI and the console
+  refuse an answer to a filtered request that does not name the filter, and
+  say that the box's agent or the server is too old to filter by caller. They never show it as if it
+  were filtered.
 - `discobox admin exec ls` and the exec trail in `discobox admin audit` show
   the caller and take the filter.
 - Whoever may read an exec may read its caller. No role gains a route.
@@ -187,6 +218,10 @@ evidence against somebody who controls the box.
 - A sandbox agent older than this ignores the claim. A newer agent behind an
   older server gets no claim and records `unknown`, never the agent or the
   default user. The pool agent needs no change to carry it.
+- An older agent, or an older server answering for a stopped box, ignores the
+  filter and returns everyone's execs. Its answer names no filter, so the
+  client refuses it (§5). An inventory posted by an older agent is filtered
+  by the server, and its execs are counted as having no recorded caller.
 
 ## Alternatives rejected
 
@@ -213,8 +248,12 @@ evidence against somebody who controls the box.
   tool that wants to label its execs has `metadata`.
 - **One caller per exec.** It is smaller, and wrong for a service or terminal
   that others restart, attach to and delete under one ID.
-- **Carrying the caller on every signal and resize.** It needs the shim's
-  protocol to identify each attach, and a resize event for every window drag.
+- **A caller on every signal and resize.** For a run on the shim it needs the
+  shim's protocol to identify each attach. A resize would need an event for
+  every step of a window drag.
+- **Filtering in the client alone.** It would work against any agent for the
+  exec listing. An event listing has a limit, so a client would filter a page
+  that had already left matches out.
 
 ## Consequences
 
@@ -225,6 +264,8 @@ evidence against somebody who controls the box.
   the manager polls over the local socket, its execs say `user` and
   `exec create`, the same as a command the operator typed. Telling them apart
   needs a credential of the program's own.
+- **A purged box has no name to show.** Its execs elsewhere still give its ID
+  and its user's ID, for as long as those records are kept.
 - #2671 can tell the agent's own execs from requested ones by `kind`.
 - Input adds one event per send. These events age out with the others under
   the pruning proposed in
@@ -234,8 +275,10 @@ evidence against somebody who controls the box.
   pool, is not affected. It goes from the box to a remote and starts no exec
   in the box, and the pool records it on the box's SOCKS trail. SSH into a
   box still ends at the server's sshd, which names the caller (§2).
-- Files, port tunnels, Git and HTTP into a box carry the same claim. Nothing
-  records it there, since none of them is an exec.
+- Files, port tunnels and Git into a box carry the same claim. Nothing
+  records it there, since none of them is an exec. HTTP to a box's port
+  carries no claim: the pool dials the port itself, and the sandbox agent
+  never sees the request.
 
 ## Deferred
 
@@ -252,4 +295,9 @@ evidence against somebody who controls the box.
 
 - The claim's encoding, the column names, and the filter's flag and query
   parameter names.
+- The `reason` for a route that names no trigger today, such as a reprovision
+  or the Rex endpoint's own reconnect.
+- Whether services that start again after a requested reprovision are the
+  agent's or the requester's.
+- Whether closing a Rex window or layer is recorded as closing its blocks is.
 - How the listing shows a caller in a narrow terminal.
