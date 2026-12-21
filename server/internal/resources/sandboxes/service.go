@@ -64,6 +64,9 @@ type Service struct {
 	// sandbox is pinned to: the platform and the agent (ADR 26-10-16-423 §7,
 	// ADR 26-10-24-953 §2). Nil pins none.
 	release ReleaseBundles
+	// childHolds is every open request of a sandbox to its child, ended when
+	// the authority it was admitted under changes.
+	childHolds *auth.Holds
 }
 
 // ReleaseBundles is what the release's bundles are pinned to.
@@ -82,6 +85,7 @@ func NewService(store *store.Store, manager *sandbox.ProviderManager, defaultUse
 		engine:           engine,
 		sandboxProviders: manager,
 		defaultUserID:    defaultUserID,
+		childHolds:       auth.NewHolds(childAuthorities{store: store}, childRecheckInterval),
 	}
 	return svc
 }
