@@ -158,4 +158,9 @@ func TestConsoleSecretOAuthFieldsAreEscaped(t *testing.T) {
 	if oauth.TokenURL != want || oauth.ClientID != want || oauth.SubscriptionType != want || len(oauth.Scopes) != 1 || oauth.Scopes[0] != want {
 		t.Fatalf("oauth = %+v, want each field %q", oauth, want)
 	}
+	// The card saves what is stored, so it is carried beside the shown text.
+	const raw = "a\x1b[31mb"
+	if stored := oauth.Stored; stored.TokenURL != raw || stored.ClientID != raw || len(stored.Scopes) != 1 || stored.Scopes[0] != raw {
+		t.Fatalf("stored = %+v, want each field %q", stored, raw)
+	}
 }

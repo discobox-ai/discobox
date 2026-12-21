@@ -117,8 +117,8 @@ func settingsDialog(box Sandbox, was BoxSettings, harnesses []Harness) *dialog {
 
 	f := newForm(name, harness, deny, allow, passthrough, api)
 	// The name is compared with what the field opened holding, not with what
-	// was read: the field drops a control character a stored name can carry,
-	// and a save of anything else would then rename the box as well.
+	// was read: the field trims the spaces around a stored name, and a save of
+	// anything else would then rename the box as well.
 	opened := f.value("name")
 	if was.Egress.DenyByDefault {
 		f.choose("deny", "yes")

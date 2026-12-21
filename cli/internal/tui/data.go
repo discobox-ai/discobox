@@ -1844,7 +1844,7 @@ type SecretPlan struct {
 
 // SecretOAuth is the half of an OAuth credential that can be shown: where it
 // renews, whose grant it is, what it may do, and when the access token goes
-// stale.
+// stale. Its text is terminal-safe, and is what the edit card opens on.
 type SecretOAuth struct {
 	TokenURL             string
 	ClientID             string
@@ -1852,6 +1852,17 @@ type SecretOAuth struct {
 	SubscriptionType     string
 	AccessTokenExpiresAt time.Time
 	Refreshable          bool
+	// Stored is the renewal material as the server holds it. It is never
+	// drawn: a replaced value sends it back for each field left as it opened.
+	Stored SecretRenewal
+}
+
+// SecretRenewal is where an OAuth credential renews, as whom, and for what.
+type SecretRenewal struct {
+	TokenURL string
+	ClientID string
+	// Scopes are in the order of SecretOAuth.Scopes, one for one.
+	Scopes []string
 }
 
 // Binding kinds: what a binding is on (ADR 26-10-27-880 §2), in the API's

@@ -459,16 +459,20 @@ func (d *apiDataSource) Secrets(ctx context.Context, server string) ([]tui.Secre
 			Updated:  s.UpdatedAt,
 		}
 		if oauth, ok := s.OAuth.Get(); ok {
+			stored := tui.SecretRenewal{
+				TokenURL: strings.TrimSpace(oauth.TokenUrl.Or("")),
+				ClientID: strings.TrimSpace(oauth.ClientId.Or("")),
+				Scopes:   oauth.Scopes.Or(nil),
+			}
 			row.OAuth = &tui.SecretOAuth{
-				TokenURL:         terminalSafe(strings.TrimSpace(oauth.TokenUrl.Or(""))),
-				ClientID:         terminalSafe(strings.TrimSpace(oauth.ClientId.Or(""))),
+				TokenURL:         terminalSafe(stored.TokenURL),
+				ClientID:         terminalSafe(stored.ClientID),
 				SubscriptionType: terminalSafe(strings.TrimSpace(oauth.SubscriptionType.Or(""))),
 				Refreshable:      oauth.Refreshable.Or(false),
+				Stored:           stored,
 			}
-			if scopes, ok := oauth.Scopes.Get(); ok {
-				for _, scope := range scopes {
-					row.OAuth.Scopes = append(row.OAuth.Scopes, terminalSafe(scope))
-				}
+			for _, scope := range stored.Scopes {
+				row.OAuth.Scopes = append(row.OAuth.Scopes, terminalSafe(scope))
 			}
 			if expires := oauth.AccessTokenExpiresAt.Or(0); expires > 0 {
 				row.OAuth.AccessTokenExpiresAt = time.UnixMilli(expires).UTC()

@@ -207,6 +207,12 @@
   not better: `ParseSandboxAddress` percent-decodes the path, so a link that
   is plain printable text turns into an ID carrying a real ESC.
 
+- **A form that opens on escaped text never saves the escapes for a field
+  left alone.** It leaves the field out of the update, or sends the stored
+  value carried beside the shown one (`SecretOAuth.Stored`). Why: the secret
+  card saved a stored client ID's U+200B as the text `\u200b` when only the
+  tokens were replaced.
+
 - **A service's text arrives terminal-safe; keep it that way where it is
   mapped.** Its name, description, status, problem, error and file name, a
   service exec's name, and a port's service name are escaped by
