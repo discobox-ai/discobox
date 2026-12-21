@@ -425,6 +425,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
 - Do not write fixtures where `uid == gid` — boot's passwd and group fakes
   included. That coincidence is what the rules must not rely on, so
   reproducing it hides the bug.
+- **A helper that an untagged test file uses lives in an untagged file.** One
+  in a `//go:build !windows` file, such as `execs/supervision_test.go`, leaves
+  the package's tests uncompilable on Windows, and a Linux run passes. `go
+  tool task check:windows` shows it.
 
 ## Testing a terminal wait
 

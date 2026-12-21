@@ -3,6 +3,7 @@ package execs
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"slices"
 	"testing"
@@ -87,17 +88,17 @@ func TestPruneTakesOnlySettledExecsPastTheCutoff(t *testing.T) {
 	f.seed(t, Exec{ID: "old-failed", Status: StatusFailed, ExitedAt: &old}, false)
 	f.seed(t, Exec{ID: "old-lost", Status: StatusLost, ExitedAt: &old}, false)
 	f.seed(t, Exec{ID: "old-this-boot", Status: StatusExited, ExitedAt: &old}, true)
-	// An older agent recorded some ends without their time.
-	f.seed(t, Exec{ID: "old-undated", Status: StatusExited}, false)
+	// Nothing says when it ended, and its start is no answer.
+	f.seed(t, Exec{ID: "undated", Status: StatusExited}, false)
 	f.seed(t, Exec{ID: "old-kept", Status: StatusExited, ExitedAt: &old, Metadata: map[string]string{"owner": "x"}}, true)
 	// Created long ago, ended just now: its age is its end's.
 	f.seed(t, Exec{ID: "recent", Status: StatusExited, ExitedAt: &recent}, false)
 	f.seed(t, Exec{ID: "running", Status: StatusStarting}, true)
 
-	if pruned := f.prune(t, func(e Exec) bool { return e.Metadata["owner"] != "" }); pruned != 5 {
-		t.Errorf("pruned %d execs, want 5", pruned)
+	if pruned := f.prune(t, func(e Exec) bool { return e.Metadata["owner"] != "" }); pruned != 4 {
+		t.Errorf("pruned %d execs, want 4", pruned)
 	}
-	if got, want := f.ids(t), []string{"old-kept", "recent", "running"}; !slices.Equal(got, want) {
+	if got, want := f.ids(t), []string{"old-kept", "recent", "running", "undated"}; !slices.Equal(got, want) {
 		t.Errorf("listed after the prune: %v, want %v", got, want)
 	}
 	if _, err := os.Stat(f.manager.runtimePath("old-this-boot")); !os.IsNotExist(err) {
@@ -163,5 +164,98 @@ func TestPruneFailureLeavesTheExecWhole(t *testing.T) {
 	f.units.stopErr = nil
 	if pruned := f.prune(t, keepNone); pruned != 1 {
 		t.Fatalf("the next prune removed %d execs, want 1", pruned)
+	}
+}
+
+// An earlier agent's runtime file can say a run ended and not when. Its
+// durable record's end, which the store always has, is what ages it.
+func TestPruneAgesAnUndatedRuntimeFileByItsRecord(t *testing.T) {
+	f := newPruneFixture(t)
+	old, recent := f.cutoff.Add(-time.Hour), f.cutoff.Add(time.Hour)
+	for id, end := range map[string]*time.Time{"old": &old, "recent": &recent} {
+		f.seed(t, Exec{ID: id, Status: StatusLost}, true)
+		record := f.audit.records[id]
+		record.ExitedAt = end
+		f.audit.records[id] = record
+	}
+	if pruned := f.prune(t, keepNone); pruned != 1 {
+		t.Errorf("pruned %d execs, want 1", pruned)
+	}
+	if got := f.ids(t); !slices.Equal(got, []string{"recent"}) {
+		t.Errorf("listed %v, want only the recent one", got)
+	}
+}
+
+// The pruner prunes as it starts, not an interval later, and ends with its
+// context.
+func TestRunPrunerPrunesAtOnceAndStops(t *testing.T) {
+	f := newPruneFixture(t)
+	old := f.cutoff.Add(-time.Hour)
+	f.seed(t, Exec{ID: "old", Status: StatusExited, ExitedAt: &old}, true)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.manager.RunPruner(ctx, slog.New(slog.DiscardHandler), keepNone)
+	}()
+	waitUntil(t, "the first prune", func() bool {
+		_, err := os.Stat(f.manager.runtimePath("old"))
+		return os.IsNotExist(err)
+	})
+	select {
+	case <-done:
+		t.Fatal("the pruner stopped after one prune")
+	default:
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pruner did not stop with its context")
+	}
+}
+
+type endedUnits struct{ fakeUnitManager }
+
+func (*endedUnits) Status(_ context.Context, unit string) (UnitStatus, error) {
+	// systemd still has the unit, on its way down, and gives no exit time.
+	return UnitStatus{Unit: unit, Loaded: true, Status: StatusLost}, nil
+}
+
+// lastObserved is a recordingAudit that keeps the state it was last given.
+type lastObserved struct {
+	*recordingAudit
+	exec Exec
+}
+
+func (a *lastObserved) ObserveExec(_ context.Context, exec Exec) error {
+	a.exec = cloneExec(exec)
+	return nil
+}
+
+// A run found ended with no time is recorded as ending when it was found, and
+// a later look does not move that.
+func TestRefreshRecordsAnEndNobodyGave(t *testing.T) {
+	audit := &lastObserved{recordingAudit: newRecordingAudit()}
+	manager, err := NewManagerWithConfig(ManagerConfig{WorkingRoot: "/workspace", RuntimeDir: t.TempDir(), Units: &endedUnits{}, Audit: audit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now().UTC().Add(-time.Hour)
+	exec := manager.withRuntimePaths(Exec{ID: "ex", Unit: "discobox-exec-ex", Status: StatusRunning, CreatedAt: started, StartedAt: &started})
+	if err := writeRuntime(exec.RuntimePath, exec); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UTC()
+	first, _ := manager.Get(t.Context(), "ex")
+	if first.Status != StatusLost || first.ExitedAt == nil || first.ExitedAt.Before(before) {
+		t.Fatalf("status %s, ended %v, want lost, ended when it was found", first.Status, first.ExitedAt)
+	}
+	if end := audit.exec.ExitedAt; end == nil || !end.Equal(*first.ExitedAt) {
+		t.Fatalf("recorded end %v, want %v", end, first.ExitedAt)
+	}
+	if second, _ := manager.Get(t.Context(), "ex"); second.ExitedAt == nil || !second.ExitedAt.Equal(*first.ExitedAt) {
+		t.Fatalf("the next refresh moved the end from %v to %v", first.ExitedAt, second.ExitedAt)
 	}
 }

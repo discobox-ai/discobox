@@ -191,7 +191,8 @@ platform.
 what is older than `execs.HistoryRetention`, 14 days:
 
 - **An ended exec** goes 14 days after its end, with its record, its state,
-  and its runtime files.
+  and its runtime files. An earlier agent recorded some ends without their
+  time; those runs count as ended when that agent last observed them.
 - **Events and transcript chunks** go 14 days after they were written,
   whichever exec they are of. A kept or running exec keeps adding both, and a
   deleted exec's events outlive its record.
