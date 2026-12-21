@@ -1,6 +1,6 @@
 # 26-12-21-993 — A protected box is archived by no one until a person clears it
 
-- **Status**: Proposed. Narrows
+- **Status**: Accepted by merging #2741, 2026-12-21. Narrows
   [26-11-03-724](26-11-03-724-a-discobox-archives-the-discoboxes-it-created.md)
   §1 and [0022](0022-sandbox-deletion-is-archive-then-confirmed-purge.md) §§2 and 3,
   for a protected box only: neither archive nor purge reaches one, whoever
