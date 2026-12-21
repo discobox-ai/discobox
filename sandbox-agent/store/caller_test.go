@@ -89,3 +89,23 @@ func TestExecRecordKeepsItsCaller(t *testing.T) {
 		}
 	}
 }
+
+// Only the events table is searched by caller, so only it pays for the
+// indexes.
+func TestOnlyEventsAreIndexedByCaller(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(ctx, t, filepath.Join(t.TempDir(), "harness.db"))
+	for table, want := range map[string][]string{
+		"exec_events":  {"caller_credential", "caller_id", "caller_kind"},
+		"exec_records": nil,
+	} {
+		var got []string
+		if err := st.read.Raw(`SELECT info.name FROM pragma_index_list(?) AS list, pragma_index_info(list.name) AS info
+			WHERE info.name LIKE 'caller_%' ORDER BY info.name`, table).Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s has indexes on %v, want %v", table, got, want)
+		}
+	}
+}
